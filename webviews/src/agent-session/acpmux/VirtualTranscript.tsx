@@ -3420,6 +3420,7 @@ function TranscriptView({
   }, [noteQueue, startFlow, endFlow]);
   const previousLayout = useRef<PlacedLayout | null>(null);
   const previousRows = useRef<readonly AcpmuxRow[]>(rows);
+  const previousCanLoadNewer = useRef(canLoadNewer);
   /// Rows of the latest pass when it brought a sent prompt: a send whose prompt landed before its
   /// own effect ran (one commit, loaded host) has nothing left to hold for.
   const promptLandedRows = useRef<readonly AcpmuxRow[] | undefined>(undefined);
@@ -4137,16 +4138,22 @@ function TranscriptView({
       last && last.sessionId === sessionId && last.width === rowWidth
         ? heightLeftAbove(last.rows, last.layout.geometry, rows)
         : 0;
-    // A rail jump made another page the held window (direct.ts `jumpWindow`): no row is the last pass's, so the
-    // room above is re-estimated for the new rows.
+    // A rail jump made another page the held window (direct.ts `jumpWindow`, `jumpNewer`, or `returnToLatest`):
+    // no row is the last pass's, so the room above is re-estimated for the new rows even when `canLoadNewer`
+    // flips false at the chat's end. Leaving the prior window's room (or an exhausted 0 from visiting turn 1)
+    // collapsed scrollHeight or stranded scrollTop in empty reserve.
+    const windowReplaced = Boolean(last && last.sessionId === sessionId && rowsReplaced(last.rows, rows));
     let nextOlderRoom = olderRoom.current;
-    if (last && last.sessionId === sessionId && canLoadNewer && rowsReplaced(last.rows, rows))
-      nextOlderRoom = undefined;
+    if (windowReplaced) nextOlderRoom = undefined;
     else if (leftAbove > 0 && nextOlderRoom)
       nextOlderRoom = roomWithLeftAbove(nextOlderRoom, leftAbove, placed.totalHeight - placedOrigin);
     // Gone until a page lands above the first row (a new first row), then re-estimated from that page's rows.
     const gone =
-      canLoadOlder && roomGone && roomGone.sessionId === sessionId && rows[0]?.id === roomGone.firstId
+      !windowReplaced &&
+      canLoadOlder &&
+      roomGone &&
+      roomGone.sessionId === sessionId &&
+      rows[0]?.id === roomGone.firstId
         ? roomGone
         : undefined;
     // What is left once the room went: rows drawing shorter than they were then (`giveRoomNearTop`) give the
@@ -4205,6 +4212,7 @@ function TranscriptView({
       olderRoom: reserved.state,
       footRoom: nextFootRoom,
       rowsHeight,
+      windowReplaced,
       ms: acpmuxPerf.enabled ? performance.now() - layoutStart : 0,
     };
   }, [
@@ -4223,7 +4231,6 @@ function TranscriptView({
     promptCount,
     roomGone,
     roomRose,
-    canLoadNewer,
     draggedHeight,
   ]);
   // Decide whether a short cut chat waits out of sight for its fill read before painting (transcript/openHold.ts).
@@ -4260,6 +4267,10 @@ function TranscriptView({
     lastPlaced.current = measured.placement;
     olderRoom.current = measured.olderRoom;
     footRoom.current = measured.footRoom;
+    if (measured.windowReplaced) {
+      olderPaintedFor.current = undefined;
+      windowReplaceHold.current = true;
+    }
     // Keep corrections skipped by an urgent commit: React can reuse an eagerly computed updater result later
     // without rerunning its dirty-ID write.
     if (drawnCommitted)
@@ -5072,6 +5083,7 @@ function TranscriptView({
       previousLayout.current = null;
       layoutBuffers.hold(null);
       previousRows.current = rows;
+      previousCanLoadNewer.current = canLoadNewer;
       scrolledTo.current = { top: 0, atLatest: false };
       seenAnchor.current = undefined;
       heldPlace.current = undefined;
@@ -5084,6 +5096,7 @@ function TranscriptView({
     }
     const old = switched ? null : previousLayout.current;
     const oldRows = previousRows.current;
+    const wasCanLoadNewer = previousCanLoadNewer.current;
     const node = ref.current;
     // The scroller's offset and height as this pass last read or wrote them, so it never reads back after
     // writing: each such read relaid the page out, per streamed token. Undefined where a branch moved the
@@ -5599,11 +5612,16 @@ function TranscriptView({
               anchorTop: logicalTop,
             });
         // If the rows went from the top and none the reader saw remain (a reconnect's shorter tail, a rebuild's empty frame), hold the reader's place (`heldPlace`), not the offset clamped to the end. A row renamed in place keeps the first row.
-        // Not for a rail jump that made the target's page the held window (canLoadNewer): the reader asked to leave.
+        // Not for a rail jump that made the target's page the held window (`canLoadNewer`) or left a window
+        // back to the chat's end (`wasCanLoadNewer`: `jumpNewer` reaching the tail, `returnToLatest`): the
+        // reader asked to leave, so holding the old window's anchor would yank scrollTop back to `layout.origin`
+        // and page backwards through the whole chat.
+        if (wasCanLoadNewer && !canLoadNewer && rowsReplaced(oldRows, rows)) heldPlace.current = undefined;
         if (
           kept === undefined &&
           !heldPlace.current &&
           !canLoadNewer &&
+          !wasCanLoadNewer &&
           oldRows.length > 0 &&
           rows[0]?.id !== oldRows[0]?.id
         )
@@ -5755,6 +5773,7 @@ function TranscriptView({
     // Next passes read this placement, so no estimate before them writes its arrays.
     layoutBuffers.hold(layout);
     previousRows.current = rows;
+    previousCanLoadNewer.current = canLoadNewer;
     previousViewport.current = { height, width, dockSpace, dockCard };
     passedWith.current = { first: range.first, room, lift, followResume };
     // With the composer's growth, which is room once the view stops following.
@@ -7542,6 +7561,9 @@ function TranscriptView({
   const olderRecheck = useRef<ReturnType<typeof setTimeout>>(undefined);
   /// Session whose rows have painted once; only then does it read older history ahead (`checkOlder`).
   const olderPaintedFor = useRef<string | undefined>(undefined);
+  /// Defer older/newer paging checks for one animation frame after a disjoint window jump (`rowsReplaced`)
+  /// so ThreadMinimap moves `scrollTop` to the target prompt before `checkOlder`/`checkNewer` read it.
+  const windowReplaceHold = useRef(false);
   /// The latest ask: only its settling re-arms the check, so a late answer to an earlier ask (a chat
   /// switched away from) cannot cancel the recheck of the later one.
   const olderAsk = useRef(0);
@@ -7607,7 +7629,10 @@ function TranscriptView({
     // one ~150 ms commit, and asked from the first commit it landed before the newest message's frame in 4 of 7
     // opens (goal chat-attach-p95: god p50 352 ms vs small chat's 222). Rows not reaching the view's top still
     // ask at once, so no band above is left blank.
-    if (!openIsHeld && olderPaintedFor.current !== sessionKey && node.scrollHeight - (layout.origin ?? 0) > view.height)
+    if (
+      olderPaintedFor.current !== sessionKey &&
+      (windowReplaceHold.current || (!openIsHeld && node.scrollHeight - (layout.origin ?? 0) > view.height))
+    )
       return;
     // Measured from the loaded rows' top, under the room held for history above them.
     const ahead = olderAhead.ahead(view.height * OLDER_AHEAD_VIEWPORTS, view.height, performance.now());
@@ -7657,7 +7682,11 @@ function TranscriptView({
   });
   useLayoutEffect(() => {
     olderScrollTarget.current = undefined;
+    windowReplaceHold.current = false;
   }, [sessionId]);
+  useLayoutEffect(() => {
+    if (measured.windowReplaced) olderScrollTarget.current = undefined;
+  }, [measured.windowReplaced, olderLoadKey]);
   useLayoutEffect(() => {
     const node = ref.current;
     const target = olderScrollTarget.current;
@@ -7675,14 +7704,17 @@ function TranscriptView({
     const frame = requestAnimationFrame(() => {
       task = setTimeout(() => {
         olderPaintedFor.current = sessionKey;
+        const heldJump = windowReplaceHold.current;
+        windowReplaceHold.current = false;
         checkOlderNow.current();
+        if (heldJump) checkNewerNow.current();
       }, 0);
     });
     return () => {
       cancelAnimationFrame(frame);
       clearTimeout(task);
     };
-  }, [hasRows, sessionKey]);
+  }, [hasRows, sessionKey, olderLoadKey]);
   useEffect(() => () => clearTimeout(olderRecheck.current), []);
   // Newer history a far-up reader let go of (canLoadNewer) pages back in near the rows' end, mirroring older
   // history: within OLDER_AHEAD_VIEWPORTS, once per page (`newerLoadKey`), retried after an ask that brought nothing.
@@ -7703,6 +7735,7 @@ function TranscriptView({
       setNewerRequested(undefined);
       return;
     }
+    if (windowReplaceHold.current && olderPaintedFor.current !== sessionKey) return;
     // The rows' end, under the room newer history left (conversation/newerReserve.ts).
     const rowsEnd = measured.layout.totalHeight + THREAD_TOP + topInset;
     if (rowsEnd - (layoutScrollTop(node) + node.clientHeight) >= node.clientHeight * OLDER_AHEAD_VIEWPORTS) {

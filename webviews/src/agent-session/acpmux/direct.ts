@@ -1673,9 +1673,10 @@ export class AcpmuxDirectClient {
     { delivery: PromptDelivery; rowId: string; timers: ReturnType<typeof setTimeout>[] }
   >();
   private firstSeq?: number;
-  /// Indexed rail-jump pages, keyed by generation (no cross-journal reuse); promises coalesce
-  /// click and scrub.
+  /// Indexed rail-jump pages, keyed by generation and target seq (no cross-journal reuse);
+  /// promises coalesce click and scrub, and resolved slices serve hits inside their range.
   private indexedPages = new Map<string, Promise<EventRecord[]>>();
+  private indexedPageData = new Map<string, EventRecord[]>();
   /// Index-named prompts missing from a sparse page: hold rail geometry until real rows land.
   private indexedPlaceholders = new Map<string, AcpmuxRow>();
   /// Gaps below an indexed page (`mergeIndexedPage`), newest first, filled a page at a time
@@ -17163,25 +17164,38 @@ export class AcpmuxDirectClient {
     readPage(cursor);
   }
 
-  /// Seeks an indexed prompt's page in one read (`_acpmux/events` takes both cursors);
-  /// `fetchOlder` walks from the held tail.
+  /// Seeks an indexed prompt's page in one forward read from `seq - 1` (no `beforeSeq`):
+  /// passing `beforeSeq` makes acpmux read newest-first, so a heavy tool turn after `seq` hits
+  /// `maxBytes` before reaching `seq` and forces `loadThrough` into an O(N) backward page walk
+  /// (Leo: "scroll rail clicking and fast scroll need to be able to respond quickly").
+  /// Keyed by exact target seq (never a coarse bucket that can return a byte-capped miss), while
+  /// resolved slices still serve nearby prompts they actually hold.
   private indexedPage(seq: number): Promise<EventRecord[]> | undefined {
     const sessionId = this.selectedSessionId;
     const generation = this.selectionGeneration;
     if (!sessionId || !Number.isFinite(seq) || seq < 1) return undefined;
-    const bucket = Math.floor(seq / INDEXED_PAGE_RADIUS);
-    const key = `${sessionId}:${generation}:${bucket}`;
+    const prefix = `${sessionId}:${generation}:`;
+    const key = `${prefix}${seq}`;
     const held = this.indexedPages.get(key);
     if (held) return held;
-    const after = Math.max(0, seq - INDEXED_PAGE_RADIUS);
-    const before = seq + INDEXED_PAGE_RADIUS + 1;
+    for (const [cachedKey, events] of this.indexedPageData) {
+      if (!cachedKey.startsWith(prefix) || events.length === 0) continue;
+      if (
+        events[0]!.seq <= seq &&
+        events.at(-1)!.seq > seq &&
+        events.some((event) => event.seq === seq) &&
+        events.some((event) => event.seq > seq && event.kind === "user_message")
+      ) {
+        return Promise.resolve(events);
+      }
+    }
+    const after = Math.max(0, seq - 1);
     const kinds = ["transcript", ...(this.localOrigin ? PRESET_APPROVAL_KINDS : [])];
     const read = this.typed(
       "_acpmux/events",
       {
         sessionId,
         afterSeq: after,
-        beforeSeq: before,
         limit: INDEXED_PAGE_LIMIT,
         maxBytes: OLDER_PAGE_BYTES,
         kinds,
@@ -17190,7 +17204,9 @@ export class AcpmuxDirectClient {
     )
       .then((result: any) => {
         if (this.closed || generation !== this.selectionGeneration || this.selectedSessionId !== sessionId) return [];
-        return records(result?.events);
+        const events = records(result?.events);
+        if (this.indexedPages.get(key) === read && events.length > 0) this.indexedPageData.set(key, events);
+        return events;
       })
       .catch(() => []);
     this.indexedPages.set(key, read);
@@ -17200,6 +17216,7 @@ export class AcpmuxDirectClient {
       const oldest = this.indexedPages.keys().next().value;
       if (oldest === undefined || oldest === key) break;
       this.indexedPages.delete(oldest);
+      this.indexedPageData.delete(oldest);
     }
     return read;
   }
@@ -17291,6 +17308,7 @@ export class AcpmuxDirectClient {
     // `?.`: test clients from prototype
     this.indexedPlaceholders?.clear();
     this.indexedPages?.clear();
+    this.indexedPageData?.clear();
     this.indexedGaps = [];
   }
 
