@@ -623,6 +623,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// What each chrome cell drew last (``listHeaderID``): ``redrawChrome()`` skips the same again.
     private var drawnChrome: [CellID: AnyHashable] = [:]
+    /// A header or footer whose id changed (``redrawChrome()``): reconfigured by the next update,
+    /// so the layout fits it again for the new id (a redraw of a visible cell alone asks for no fit
+    /// when the update changes nothing else).
+    private var rechromed: Set<CellID> = []
     /// The rows ``premeasure(_:done:)`` sizes, a few per frame, and what it calls when it is done.
     private var sizingQueue: [Item] = []
     private var sizingNext = 0
@@ -1020,11 +1024,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if let input, drawnChrome[id] == input { continue }
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) as? PagedListCell else { continue }
+            // A new id says the header draws something else: the update reconfigures it, and its fit
+            // measures it for the new id (its height for that id isn't kept).
+            if input != nil {
+                rechromed.insert(id)
+                continue
+            }
             timed("chrome.redraw") { configureChrome(cell, id) }
-            // A new id says the header draws something else: the layout fits it again (measured, as
-            // its height for this id isn't kept), even when the new view's size matches the old one
-            // and SwiftUI asks the cell for no new fit.
-            if input != nil { cell.invalidateIntrinsicContentSize() }
         }
     }
 
@@ -1439,6 +1445,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
+        changed += rechromed.sorted { $0 == .listHeader && $1 != .listHeader }
+        rechromed = []
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
