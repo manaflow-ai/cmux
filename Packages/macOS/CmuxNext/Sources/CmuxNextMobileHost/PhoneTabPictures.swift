@@ -173,8 +173,8 @@ public final class PhoneTabPictures {
     /// leaves the phones' cache folder and the host's replay, so no hostd started from now gets it; its favicon stays.
     /// A running hostd keeps the thumbnail it read until the tab's next one or its close (no line clears one part).
     public func dropThumbnail(tab key: String) {
+        guard let surface = surfaces[key] else { return } // never offered (an offer names its surface before it encodes): nothing to drop
         thumbnailDrops[key] = (thumbnailDrops[key] ?? 0) &+ 1 // an encode begun before this drop is not offered
-        guard let surface = surfaces[key] else { return }
         let part = "\(surface)-\(Part.thumb.rawValue)"
         turns[part] = (turns[part] ?? 0) &+ 1
         if let file = sent.removeValue(forKey: part)?.file { Self.remove([file]) }
