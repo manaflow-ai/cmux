@@ -42,8 +42,6 @@ public final class LinkController {
     public var dialGeneration: Int { machine.generation }
     /// The Mac holds the current link while the app is suspended.
     public var isParked: Bool { machine.isParked }
-    /// The app is in the background as far as this link knows (`.background` until `.resume`).
-    public var isBackgrounded: Bool { machine.isBackgrounded }
     @ObservationIgnored private let dialer: any MacLinkDialer
     /// Resolves a Mac id to a dial endpoint (nil until the phone is registered).
     @ObservationIgnored public var endpoint: @MainActor (String) -> LinkEndpoint? = { _ in nil }
@@ -343,7 +341,9 @@ public final class LinkController {
             events.media(media)
         }
         if case .waiting(_, _, let reason, _) = machine.phase { lastFailure = reason }
-        if machine.phase.isConnected { lastFailure = nil }
+        // Connected, closed (idle) or the Mac offline: a failure from before is not this Mac's state
+        // now (Connect your Mac would say "Can't reach" for a Mac that came back).
+        if machine.phase.isConnected || machine.phase == .idle || machine.phase == .macOffline { lastFailure = nil }
         // Before the effects: a background probe still out is cancelled first, so a probe an
         // effect starts now (a short resume's quick probe) is the one that runs.
         if wasBackgrounded != machine.isBackgrounded, phase.isConnected {
