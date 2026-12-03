@@ -2997,7 +2997,12 @@ async fn foreground_probe(link: Link) {
                     .clamp(DATAGRAM_PING_RESEND, FOREGROUND_RESEND_CAP)
             };
             let due = probe.due(wait);
+            // Biased: when the probe's step and the beat fall due together,
+            // the step runs first. Unbiased, select picked the beat half the
+            // time, found the probe still out and skipped the beat, so the
+            // next probe slipped a whole beat late.
             let step = tokio::select! {
+                biased;
                 _ = closed.wait_for(Option::is_some) => return,
                 changed = on.changed() => {
                     if changed.is_err() {
