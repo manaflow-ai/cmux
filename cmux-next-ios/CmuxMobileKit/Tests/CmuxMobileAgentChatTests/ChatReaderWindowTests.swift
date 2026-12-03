@@ -38,12 +38,12 @@ import UIKit
 
     /// The turns in memory are one run with no turn twice or out of order: the window's (shown)
     /// and, behind the newer spill, the newest ones.
-    static func expectInOrder(_ store: AgentChatStore, _ where: String) {
+    static func expectInOrder(_ store: AgentChatStore, _ step: String) {
         let shown = store.shownTurns.map(index)
         let all = store.turns.map(index)
-        #expect(zip(shown, shown.dropFirst()).allSatisfy { $1 == $0 + 1 }, "shown turns out of order \(where)")
-        #expect(zip(all, all.dropFirst()).allSatisfy { $1 > $0 }, "turns out of order \(where)")
-        if store.showsNewest { #expect(shown == all, "every turn in memory shows \(where)") }
+        #expect(zip(shown, shown.dropFirst()).allSatisfy { $1 == $0 + 1 }, "shown turns out of order \(step)")
+        #expect(zip(all, all.dropFirst()).allSatisfy { $1 > $0 }, "turns out of order \(step)")
+        if store.showsNewest { #expect(shown == all, "every turn in memory shows \(step)") }
     }
 
     @Test func scrollingUpTenThousandTurnsHoldsTheCapAndFlatMemory() async {
