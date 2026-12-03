@@ -57,12 +57,30 @@ fn list_method(method: &str) -> Option<&'static str> {
     [MUX_SESSIONS, MUX_WATCH, SESSION_LIST].into_iter().find(|known| *known == method)
 }
 
-/// List filters absent, null or empty: the whole list.
+/// List filters absent, null, empty or a flag sent false (which asks for nothing, as
+/// `refuse_watch_filters` reads it): the whole list.
 fn whole(params: &Value) -> bool {
-    let unset = |k: &str| params.get(k).is_none_or(|v| v.is_null() || v.as_str() == Some(""));
-    ["limit", "cursor", "peer", "status", "localOnly", "topLevelOnly", "excludeStatus", "orderBy"]
-        .into_iter()
-        .all(unset)
+    let unset = |k: &str| {
+        params.get(k).is_none_or(|v| {
+            v.is_null() || v.as_str() == Some("") || (k != "archived" && *v == Value::Bool(false))
+        })
+    };
+    [
+        "limit",
+        "cursor",
+        "peer",
+        "status",
+        "localOnly",
+        "topLevelOnly",
+        "excludeStatus",
+        "orderBy",
+        "query",
+        "archived",
+        "idsOnly",
+        "ids",
+    ]
+    .into_iter()
+    .all(unset)
 }
 
 fn excludes_closed(params: &Value) -> bool {
@@ -207,6 +225,12 @@ async fn list(
     if crate::hub::session_pages::bool_filter(params, "pendingOnly")? {
         return pending(hub, raw, params);
     }
+    if params.get("ids").is_some_and(|ids| !ids.is_null()) {
+        return by_ids(hub, conn, params).await;
+    }
+    if crate::hub::session_pages::bool_filter(params, "idsOnly")? {
+        return ids_page(hub, conn, params);
+    }
     let unset = |k: &str| params.get(k).is_none_or(|v| v.is_null() || v.as_str() == Some(""));
     let by_bytes = unset("limit") && unset("orderBy");
     let tools = with_tools(params)?;
@@ -216,10 +240,105 @@ async fn list(
     whole_read(hub, conn, params, tools, reach(conn), cursor).await
 }
 
+/// The most ids an `idsOnly` page holds: 4096 ids of about 40 bytes, about 160 KB.
+pub(super) const IDS_PAGE_MOST: u64 = 4096;
+
+/// `_acpmux/sessions {idsOnly: true, limit}` (capability `session-list-query-v1`): the ids of the
+/// page `limit` and the other filters pick (a search's matches, `session_list_search.rs`), in its
+/// order, as `sessionIds`, with `more` and the `nextCursor` of the rest. No row is built or sent: a
+/// search hop that needs only the ids (the phone's Workspaces search) read 256 summaries of about
+/// 2.7 KB each, about 690 KB, for them.
+fn ids_page(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    let limit = params.get("limit").and_then(Value::as_u64);
+    if !limit.is_some_and(|limit| (1..=IDS_PAGE_MOST).contains(&limit)) {
+        return Err(RpcError::invalid_params(format!(
+            "idsOnly takes a limit of 1 to {IDS_PAGE_MOST}"
+        )));
+    }
+    let reach = reach(conn);
+    // A search reads each chat's metadata: off the runtime's workers, as a page is built.
+    let (ids, next) =
+        crate::qos::off_worker(|| hub.session_page_in(params, reach).map(|page| page.ids()))?;
+    Ok(ids_reply(ids, next))
+}
+
+/// An `idsOnly` page's reply: `sessions` empty, `sessionIds`, `more`, `nextCursor` (null at the
+/// end).
+pub(super) fn ids_reply(ids: Vec<String>, next: Option<Value>) -> Value {
+    let more = matches!(next, Some(Value::String(_)));
+    json!({"sessions": [], "sessionIds": ids, "more": more, "nextCursor": next.unwrap_or(Value::Null)})
+}
+
+/// The most chats one `_acpmux/sessions {ids}` read names.
+pub(super) const IDS_MOST: usize = 64;
+
+/// `_acpmux/sessions {ids}` (capability `session-list-ids-v1`): the rows of the chats `ids`
+/// names, newest first and built as a list page builds them, and as `missing` the ids it has no
+/// row for, in the order asked. For a client that holds part of the list and needs a few rows it
+/// does not hold (the phone's capped link hub: a chat a screen shows, a workspace row's chat
+/// title), without paging the list to find them. At most [`IDS_MOST`] ids. It takes `localOnly`
+/// and no other filter, page, order or `withTools`, and every row it finds goes, each cut to its
+/// share of the reply's bytes (`Hub::rows_by_id_text`), so it has no cursor.
+async fn by_ids(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcError> {
+    const OTHERS: [&str; 12] = [
+        "limit",
+        "cursor",
+        "peer",
+        "status",
+        "topLevelOnly",
+        "excludeStatus",
+        "orderBy",
+        "pendingOnly",
+        "withTools",
+        "query",
+        "archived",
+        "idsOnly",
+    ];
+    // A flag sent false asks for nothing; `archived: false` is a scope (only the chats not
+    // archived), which a read by id does not take.
+    let set = |k: &str, v: &Value| !v.is_null() && (k == "archived" || *v != Value::Bool(false));
+    if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(|v| set(k, v))) {
+        return Err(RpcError::invalid_params(format!("ids takes no {name}")));
+    }
+    let ids = asked_ids(params)?;
+    let reach = if crate::hub::session_pages::bool_filter(params, "localOnly")? {
+        crate::hub::page_replies::Reach::OWN
+    } else {
+        reach(conn)
+    };
+    let raw = conn.raw_text;
+    // Built off the runtime's workers, as a page is.
+    let text = crate::qos::off_worker(|| {
+        within_limit(raw, LIST_PAGE_BYTES, |budget| Ok(hub.rows_by_id_text(&ids, reach, budget)))
+    })?;
+    send_list(hub, conn, text).await
+}
+
+/// `ids`: 1 to [`IDS_MOST`] chat ids, each a non-empty string, in the order asked; a repeat is
+/// read once.
+fn asked_ids(params: &Value) -> Result<Vec<String>, RpcError> {
+    let Some(Value::Array(ids)) = params.get("ids") else {
+        return Err(RpcError::invalid_params("ids must be an array of chat ids"));
+    };
+    if ids.is_empty() || ids.len() > IDS_MOST {
+        return Err(RpcError::invalid_params(format!("ids takes 1 to {IDS_MOST} chat ids")));
+    }
+    let mut asked: Vec<String> = Vec::with_capacity(ids.len());
+    for id in ids {
+        let Some(id) = id.as_str().filter(|id| !id.is_empty()) else {
+            return Err(RpcError::invalid_params("ids must hold chat ids, non-empty strings"));
+        };
+        if !asked.iter().any(|seen| seen == id) {
+            asked.push(id.to_owned());
+        }
+    }
+    Ok(asked)
+}
+
 /// `_acpmux/sessions {pendingOnly: true}`: the sessions with a pending ask
 /// (`Hub::pending_session_summaries`): it summarizes only those chats. It takes no other filter.
 fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
-    const OTHERS: [&str; 8] = [
+    const OTHERS: [&str; 12] = [
         "limit",
         "peer",
         "status",
@@ -228,6 +347,10 @@ fn pending(hub: &Hub, raw: bool, params: &Value) -> Result<Value, RpcError> {
         "excludeStatus",
         "orderBy",
         "withTools",
+        "query",
+        "archived",
+        "idsOnly",
+        "ids",
     ];
     if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(|v| !v.is_null())) {
         return Err(RpcError::invalid_params(format!("pendingOnly takes no {name}")));
@@ -574,7 +697,14 @@ mod tests {
             assert_eq!(reply_line(&id, &result.to_string()), line);
         }
         assert!(whole(&json!({"limit": null, "peer": "", "enabled": true})));
-        for p in [json!({"limit": 5}), json!({"cursor": "k1.2"}), json!({"status": 3})] {
+        assert!(whole(&json!({"idsOnly": false, "localOnly": false, "topLevelOnly": false})));
+        for p in [
+            json!({"limit": 5}),
+            json!({"cursor": "k1.2"}),
+            json!({"status": 3}),
+            json!({"archived": false}),
+            json!({"idsOnly": true}),
+        ] {
             assert!(!whole(&p), "{p}");
         }
     }
