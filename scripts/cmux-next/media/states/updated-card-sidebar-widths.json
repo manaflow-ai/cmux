@@ -126,7 +126,7 @@
    "shot": false
   },
   {
-   "title": "The Updated card at a 216 pt sidebar",
+   "title": "The Updated card at a 216 pt sidebar, dragged back from 480",
    "rpc": {
     "method": "debug.window_snapshot",
     "params": {
@@ -135,7 +135,7 @@
     }
    },
    "wait": 0.3,
-   "collect": "updated-card-216.png"
+   "collect": "updated-card-216-back.png"
   },
   {
    "title": "Dark",
