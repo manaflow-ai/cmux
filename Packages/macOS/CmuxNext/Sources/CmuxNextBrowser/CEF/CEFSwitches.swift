@@ -46,6 +46,9 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// at startup, page by page or not. Off otherwise: the person's VoiceOver still turns pages on
     /// through `CEFAccessibility`, and a run without a client builds no tree.
     var forcesRendererAccessibility = false
+    /// In-tree pages are on for this launch (`InTreePages.isRequested`, latched before Chromium starts): the engine
+    /// gets the in-tree frame-path switches its fork API has (``inTreeFrameSwitches``).
+    var inTreePages = false
 
     /// Chromium's switch for page accessibility on from launch, in every renderer.
     static let forceRendererAccessibility = "force-renderer-accessibility"
@@ -58,6 +61,13 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     /// size only up to a deadline the app sets (the same version as `CEFLayerHosting.resizeSyncForkAPI`,
     /// which is main-actor isolated; this value is read where the switches are worked out, off it).
     static let resizeSyncForkAPI: Int32 = 27
+
+    /// The first fork API whose in-tree page catches up with a new size in the step that gave it the size
+    /// (`--cmux-in-tree-draw-now`, fork patch cmux_in_tree_draw_now): `missed` begins the page compositor's frame at
+    /// once instead of at its next display tick.
+    static let inTreeDrawNowForkAPI: Int32 = 40
+    /// The fork's draw-now mode for in-tree pages (`missed`, `sync` or `off`).
+    static let inTreeDrawNow = "cmux-in-tree-draw-now=missed"
 
     /// Pages draw overlay scrollbars whatever the system's scroller style. Chromium's default
     /// (`OverlayScrollbar` mode `device`) follows `NSScroller.preferredScrollerStyle`, which flips
@@ -89,6 +99,18 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     static let persistentHistogramsOff = "disable-features=PersistentHistograms"
     /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
+    /// The fork's switch that runs no CPU health tracker and no page resource monitor (cef#80).
+    static let noPerformanceDetection = "cmux-no-performance-detection"
+    /// A page's `window.close()` closes only what Chrome lets it close: a window a script opened, or one
+    /// with a single history entry. CEF's default lets every script close its window
+    /// (`renderer_prefs::SetDefaultPrefs` sets `allow_scripts_to_close_windows` unless this switch is
+    /// on), and Blink then skips that rule (`DOMWindow::Close`), so a page closed the cmux tab it was
+    /// typed into after the person had browsed in it (page-sync window.close check, NIGHTLY 8b287d67:
+    /// a tab with two history entries closed). A switch, not `CefBrowserSettings.javascript_close_windows`:
+    /// CEF applies its default before Chrome's own preferences, which let extension pages close their
+    /// window (`extension_webkit_preferences::SetPreferences`), and a browser setting after them, which
+    /// would take that from extension pages too.
+    static let scriptsCloseOnlyTheirWindows = "disable-javascript-close-windows"
 
     var arguments: [String] {
         var result: [String] = []
@@ -100,6 +122,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // Non-official builds otherwise enable the field trial testing config
         // (features that need helpers cmux does not ship).
         result.append("disable-field-trial-config")
+        // Chrome's window.close() rule (``scriptsCloseOnlyTheirWindows``); popups a page opened stay closable.
+        result.append(Self.scriptsCloseOnlyTheirWindows)
         // Web notifications must not make CEF's Alerts helper request a separate macOS
         // notification authorization: DesktopNotifier owns the one app-level request, made when
         // cmux posts a banner. Chromium's macOS notification bridge, made for the profile at
@@ -129,6 +153,11 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // frees almost nothing for it to return between passes. (Chromium 154's disk-space poll,
         // every 5 s, has no feature gate: no switch turns it off.)
         result.append(Self.memoryReclaimerInterval)
+        // Chromium's CpuHealthTracker (a system CPU probe every 15 s, then per-tab CPU queries) and
+        // PageResourceMonitor (every page's CPU and memory every 2 min, for UMA) woke the main thread about
+        // 0.3 times a second at idle (cmux20-bench trace, 2026-12-02). cmux shows no performance intervention UI
+        // and uploads no UMA; the fork (cef#80) runs neither with this switch. Older forks ignore it.
+        result.append(Self.noPerformanceDetection)
         result.append(Self.youngGeneration)
         // A page draws when it has a frame, not when the display asks (`CEFFramePacing`): off by
         // default, since it also lets an animating page draw frames the display never shows.
@@ -215,8 +244,28 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             result.append("profile-directory=" + initialProfileDirectory)
         }
         if forcesRendererAccessibility { result.append(Self.forceRendererAccessibility) }
+        result.append(contentsOf: inTreeFrameSwitches)
         result.append(contentsOf: extraSwitches)
         return result
+    }
+
+    /// The in-tree frame-path switches this launch passes: none unless in-tree pages are on and the engine's fork API
+    /// has draw-now (40). A divider or window drag resizes the page in a layout step on the app's main thread; with
+    /// draw-now the step that gave the page its size begins the page's frame at once, instead of at the page
+    /// compositor's next display tick. It acts only on in-tree pages, so a child-window page in the same process is
+    /// unchanged. A development switch (`CMUX_NEXT_CEF_EXTRA_SWITCHES`) with the same name replaces the default here,
+    /// so one build A/B tests the mode (`cmux-in-tree-draw-now=off`, or `=sync`).
+    var inTreeFrameSwitches: [String] {
+        guard inTreePages else { return [] }
+        var switches: [String] = []
+        if forkAPIVersion >= Self.inTreeDrawNowForkAPI { switches.append(Self.inTreeDrawNow) }
+        let overridden = Set(extraSwitches.map(Self.switchName))
+        return switches.filter { !overridden.contains(Self.switchName($0)) }
+    }
+
+    /// A switch's name, without its value.
+    static func switchName(_ entry: String) -> Substring {
+        entry.prefix { $0 != "=" }
     }
 
     /// Chrome's own promotions, tips and first-run prompts are for Google
@@ -293,7 +342,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         keepsUnpackedEnabled: Bool = false,
         asyncLiveResize: Bool = true,
         initialProfileDirectory: String? = nil,
-        keepsCodeSignClone: Bool = false
+        keepsCodeSignClone: Bool = false,
+        inTreePages: Bool = false
     ) -> CEFSwitches {
         let bundle = bundleIdentifier ?? ""
         let dev = bundle.contains(".debug") || bundle.hasSuffix(".dev") || environment["CMUX_MOCK_KEYCHAIN"] == "1"
@@ -334,7 +384,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
             noFrameRateLimit: CEFFramePacing.noFrameRateLimit.settledValue,
             initialProfileDirectory: initialProfileDirectory,
             keepsCodeSignClone: keepsCodeSignClone,
-            forcesRendererAccessibility: AssistiveClientRequests(environment: environment).forced
+            forcesRendererAccessibility: AssistiveClientRequests(environment: environment).forced,
+            inTreePages: inTreePages
         )
     }
 

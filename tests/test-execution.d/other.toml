@@ -30,6 +30,10 @@ path = "tests/test_advisory_job_names.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_algo_stays_private.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_api_workerd_green_marker.py"
 lane = "linux-guard"
 
@@ -92,8 +96,7 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_base_coalesce_until_done.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_base_coalesce_until_done.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_base_merge_warning.py"
@@ -152,11 +155,6 @@ lane = "linux-guard"
 [[test]]
 path = "tests/test_car_guards.py"
 lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cargo_groups_lead_is_critical_path.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cargo_groups_lead_is_critical_path.py"
 
 [[test]]
 path = "tests/test_cargo_lock_local_versions.py"
@@ -243,6 +241,10 @@ lane = "linux-guard"
 path = "tests/test_cli_swap.py"
 lane = "manual"
 reason = "Run by the lane that changes cli-swap.py (kept manual under the 2026-10-23 no-new-CI rule, since lifted): python3 tests/test_cli_swap.py; needs only python3."
+
+[[test]]
+path = "tests/test_clippy_base_seed_due.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_compile_string_catalogs.py"
@@ -391,6 +393,10 @@ lane = "manual"
 reason = "Lawrence 2026-10-23: no new CI tests (lifted 2026-11-18). Proves cmux Files (dev) never reaches a shipped build (docs/cmux-files-host.md, Production): runs the real embed-files-host-dev.sh for every Release configuration and shipped bundle id against a stub asset, and checks FilesHost's #if DEBUG gate. Run python3 tests/test_files_host_dev_only.py on a fleet Mac after changing the embed phase, FilesHost or the pin (seconds; macOS ditto and codesign, no build)."
 
 [[test]]
+path = "tests/test_fleet_down_verdict_infra.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_fleet_fallback.py"
 lane = "linux-guard"
 
@@ -488,8 +494,7 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_head_compile.py"
-lane = "manual"
-reason = "No workflow step runs it. Unit tests of the feat-cmux-next head compile helper; run python3 tests/test_head_compile.py after changing it (seconds, no build)."
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_head_tier.py"
@@ -767,6 +772,10 @@ path = "tests/test_merged_before_compile.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_merged_compile_gate.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_migrate_journey_key.py"
 lane = "linux-guard"
 
@@ -792,7 +801,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_move_inline_tests.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_move_inline_tests.py"
 
 [[test]]
 path = "tests/test_needs_verdict.py"
@@ -857,6 +867,11 @@ lane = "macos-cli-no-socket"
 [[test]]
 path = "tests/test_nushell_shim_path_refront.py"
 lane = "macos-cli-no-socket"
+
+[[test]]
+path = "tests/test_one_agent_cursor.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Guards that browser use, Computer Use and the Cloud desktop viewer draw the one shared AgentCursorKite (no second cursor comes back). Run it yourself: python3 tests/test_one_agent_cursor.py"
 
 [[test]]
 path = "tests/test_outbound_hosts.py"
@@ -1008,6 +1023,10 @@ lane = "linux-guard"
 path = "tests/test_python_guard_logs_survive_closed_pipe.py"
 lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Checks that a Python script's line right before it stops a process never skips the kill on a closed stdout (BrokenPipeError): behaviour rows on three cmux-next cleanups and an AST scan of scripts/; run python3 -I tests/test_python_guard_logs_survive_closed_pipe.py yourself after adding or changing a script that prints right before it stops a process (about 20 s; python3 and ps)."
+
+[[test]]
+path = "tests/test_python_http_server_no_lookup.py"
+lane = "linux-guard"
 
 [[test]]
 path = "tests/test_python_tests_reading_changes.py"
@@ -1321,6 +1340,11 @@ lane = "manual"
 reason = "No new CI tests (Lawrence 2026-10-23; lifted 2026-11-18). Pins that each tool measuring a branch's own change from where HEAD meets origin/feat-cmux-next (affected tests, the Rust panic ratchet, build_class, gate-plan, the test-determinism scan, codebase-health, a manual arch-ratchet run) fetches that base first; run python3 -I tests/test_stale_base_readers.py yourself after changing one (a few seconds, no build)."
 
 [[test]]
+path = "tests/test_static_analysis_daily_findings.py"
+lane = "manual"
+reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
+
+[[test]]
 path = "tests/test_static_analysis_ratchet.py"
 lane = "linux-guard"
 
@@ -1328,11 +1352,6 @@ lane = "linux-guard"
 path = "tests/test_stress_bench_starve.py"
 lane = "manual"
 reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_stress_bench_starve.py"
-
-[[test]]
-path = "tests/test_static_analysis_daily_findings.py"
-lane = "manual"
-reason = "No new CI tests (Lawrence 2026-10-23). Fixtures for scripts/static-analysis/daily_findings.py (finding keys, baseline, issue dedupe, deny.toml baseline); run python3 -m unittest tests/test_static_analysis_daily_findings.py yourself after changing it (under 1 s, no network)."
 
 [[test]]
 path = "tests/test_stress_cli_socket_api.py"
@@ -1365,6 +1384,10 @@ reason = "No new CI tests (Lawrence 2026-10-23). Run it yourself: python3 tests/
 
 [[test]]
 path = "tests/test_swiftpm_test_product.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_tab_popup_shown.py"
 lane = "linux-guard"
 
 [[test]]

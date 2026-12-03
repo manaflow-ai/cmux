@@ -1,4 +1,15 @@
-import { memo, startTransition, useEffect, useState, Fragment } from "react";
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  Fragment,
+  type CSSProperties,
+  type FocusEvent,
+  type ReactNode,
+} from "react";
 import type { SchemaRow } from "../schema";
 import type { CategoryGroup } from "../categories";
 import { locale, text } from "../strings";
@@ -12,6 +23,7 @@ import { GroupHeader } from "./GroupHeader";
 import { BackgroundShelf } from "./BackgroundShelf";
 import { Card } from "./cardModules";
 import { Phase1CustomRow } from "./Phase1Rows";
+import { useFocusAfterDraw, useNearViewport } from "../nearViewport";
 
 /** Rows a category draws in its first frame: more than a tall window shows. */
 const FIRST_FRAME_ROWS = 24;
@@ -48,7 +60,7 @@ export function shownGroupTitle(title: string, pageTitle?: string): string {
 
 /**
  * Rows under their group titles, separated by spacing and hairlines; no fills. With `shown` (a
- * filter), rows and groups outside it collapse in place instead of unmounting. With `pageTitle`
+ * search's matches), only the matching groups and rows draw (SearchGroup). With `pageTitle`
  * (a category's page), a group title never repeats it (shownGroupTitle).
  */
 export function GroupList({
@@ -56,7 +68,7 @@ export function GroupList({
   query,
   focus,
   shown,
-  mounted,
+  eager,
   pageTitle,
   groupHelp,
 }: {
@@ -64,8 +76,9 @@ export function GroupList({
   query?: string;
   focus?: string | null;
   shown?: ReadonlySet<string>;
-  /** With a filter: the rows that draw their editors (the rest are empty collapsed slots). */
-  mounted?: ReadonlySet<string>;
+  /** With a search: the matching rows that draw their editors in the search's first frame (those a
+   * window shows first); the others, and their groups, draw when they come near the viewport. */
+  eager?: ReadonlySet<string>;
   /** The category page's own title; its groups' titles leave it out (shownGroupTitle). */
   pageTitle?: string;
   groupHelp?: Readonly<Record<string, string>>;
@@ -78,35 +91,48 @@ export function GroupList({
     drewFirstCategory = true;
     if (!all) startTransition(() => setAll(true));
   }, [all]);
-  const limit = shown || all ? Number.POSITIVE_INFINITY : Math.max(FIRST_FRAME_ROWS, focusIndex + 1);
+  const limit = all ? Number.POSITIVE_INFINITY : Math.max(FIRST_FRAME_ROWS, focusIndex + 1);
+  // A search draws only its matching groups and rows; a group far from the viewport is one box
+  // (SearchGroup), so a one-letter search that matches 300 rows draws the rows a window shows.
+  if (shown)
+    return groups.map((group) => {
+      const keys = group.rows.filter((row) => shown.has(row.key)).map((row) => row.key);
+      if (keys.length === 0) return null;
+      const proposed = group as ArrangedGroup;
+      return (
+        <SearchGroup
+          key={group.key}
+          group={group}
+          title={proposed.untitled ? "" : text(group.title)}
+          help={groupHelp?.[group.key]}
+          keys={keys.join("\n")}
+          eager={eager ? keys.filter((key) => eager.has(key)).join("\n") : keys.join("\n")}
+          query={query ?? ""}
+        />
+      );
+    });
   let before = 0;
   return groups.map((group) => {
     const first = before;
     before += group.rows.length;
     if (first >= limit) return null;
     const rows = group.rows.slice(0, limit - first);
-    const open = !shown || group.rows.some((row) => shown.has(row.key));
     const proposed = group as ArrangedGroup;
     const title = proposed.untitled ? "" : shownGroupTitle(text(group.title), pageTitle);
     const help = groupHelp?.[group.key];
     return (
-      <section
-        className={shown ? "group collapse" : "group"}
-        key={group.key}
-        data-group={group.key}
-        data-open={shown && open ? "" : undefined}
-      >
-        <div className={shown ? "collapse-body" : undefined}>
+      <section className="group" key={group.key} data-group={group.key}>
+        <div>
           {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
           <div className="rows">
-            {!shown && proposed.leadWidget === "updateHero" && (
+            {proposed.leadWidget === "updateHero" && (
               <Card card="appUpdate" focus={null} workspace={null} reveal={false} embedded />
             )}
-            {!shown && proposed.leadWidget === "textSize" && (
+            {proposed.leadWidget === "textSize" && (
               <Card card="textSize" focus={null} workspace={null} reveal={false} embedded />
             )}
-            {!shown && proposed.leadWidget === "backgroundShelf" && <BackgroundShelf focus={focus} />}
-            {!shown && proposed.entries
+            {proposed.leadWidget === "backgroundShelf" && <BackgroundShelf focus={focus} />}
+            {proposed.entries
               ? // visible-only-ok: bounded settings section rows
                 proposed.entries.map((entry) =>
                   entry.kind === "custom" ? (
@@ -120,28 +146,15 @@ export function GroupList({
                   ),
                 )
               : // visible-only-ok: bounded settings section rows
-                rows.map((row) =>
-                  shown ? (
-                    <SearchSlot
-                      key={row.key}
-                      row={row}
-                      open={shown.has(row.key)}
-                      drawn={mounted?.has(row.key) ?? true}
-                      // Only the terms the row's title, summary or key show: a row outside the filter,
-                      // or one matched on its help or keywords alone, highlights nothing, so its props
-                      // stay equal and it skips the keystroke's render.
-                      query={shown.has(row.key) ? markingQuery(query ?? "", shownText(row)) : undefined}
-                    />
-                  ) : (
-                    <Fragment key={row.key}>
-                      <SettingRow row={row} query={query} focused={row.key === focus} />
-                      {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
-                      {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
-                    </Fragment>
-                  ),
-                )}
+                rows.map((row) => (
+                  <Fragment key={row.key}>
+                    <SettingRow row={row} query={query} focused={row.key === focus} />
+                    {/* The menus keep the launch language: a Relaunch row under Language while they differ. */}
+                    {row.key === APP_LANGUAGE_KEY && <LanguageRelaunchRow />}
+                  </Fragment>
+                ))}
             {/* The card's More Options row and the rows it opens (rowLevels.ts). */}
-            {!shown && proposed.more && proposed.more.length > 0 && <MoreOptions rows={proposed.more} focus={focus} />}
+            {proposed.more && proposed.more.length > 0 && <MoreOptions rows={proposed.more} focus={focus} />}
           </div>
         </div>
       </section>
@@ -159,27 +172,251 @@ const shownText = (row: SchemaRow) => {
   ];
 };
 
+/** Characters of a row's summary on one line, about: what a sketch counts its summary's lines by. */
+const SUMMARY_LINE_CHARS = 64;
+
 /**
- * A row's slot in the search results: open while the row matches, collapsed in place while it does
- * not; its editor draws once the row has matched. Its props are the row and three plain values, so a
- * keystroke draws only the slots whose match or highlight changed.
+ * A search result not drawn yet is a sketch: its slot alone, about as tall as the row (its title
+ * line, its key line and its summary's lines, counted from its length: `data-sketch`, layout.css),
+ * with no element and no text inside. A one-letter search sketches some 200 rows; laying out their
+ * words cost the key 40 ms in the app.
+ */
+const sketchLines = (row: SchemaRow) => {
+  const language = locale();
+  const kept = sketched.get(row);
+  if (kept?.language === language) return kept.lines;
+  const lines = String(Math.min(4, 1 + Math.ceil(shownText(row)[1].length / SUMMARY_LINE_CHARS)));
+  sketched.set(row, { language, lines });
+  return lines;
+};
+/** Each row's sketch in the page's language, counted once: a one-letter search's groups ask for
+ * some 300 on every key. */
+const sketched = new WeakMap<SchemaRow, { language: string; lines: string }>();
+
+const edgeOf = (key: string, first: string | undefined, last: string | undefined) =>
+  key === first ? (key === last ? "first last" : "first") : key === last ? "last" : undefined;
+
+/** The rows of a group, in order, whose keys `keys` lists (one per line). */
+const rowsOf = (group: CategoryGroup | ArrangedGroup, keys: string) => {
+  const wanted = new Set(keys.split("\n"));
+  return group.rows.filter((row) => wanted.has(row.key));
+};
+
+/** Which end of a box the focus came in at: the end a hand-off named (`data-enter`, a category that
+ * drew its groups as boxes, useFocusAfterDraw), else from the element the focus left. */
+const enteredFrom = (event: FocusEvent<HTMLElement>): "first" | "last" => {
+  const named = event.currentTarget.dataset.enter;
+  if (named === "first" || named === "last") return named;
+  const from = event.relatedTarget;
+  const below =
+    from instanceof Node &&
+    (event.currentTarget.compareDocumentPosition(from) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+  return below ? "last" : "first";
+};
+
+/** A sketched category's height (layout.css `.category-sketch`): its matching groups, those with
+ * a title, and their rows as a group's box counts them. */
+const categorySketchStyle = (groups: (CategoryGroup | ArrangedGroup)[], shown: ReadonlySet<string>) => {
+  let count = 0;
+  let titled = 0;
+  let rows = 0;
+  let more = 0;
+  for (const group of groups) {
+    let matched = 0;
+    for (const row of group.rows)
+      if (shown.has(row.key)) {
+        matched += 1;
+        more += Number(sketchLines(row)) - 1;
+      }
+    if (matched === 0) continue;
+    count += 1;
+    rows += matched;
+    if (!(group as ArrangedGroup).untitled) titled += 1;
+  }
+  return {
+    "--sketch-groups": String(count),
+    "--sketch-titled": String(titled),
+    "--sketch-rows": String(rows),
+    "--sketch-more-lines": String(more),
+  } as CSSProperties;
+};
+
+/**
+ * A category in the search results: its title over its matching groups. Until it holds one of the
+ * search's first rows (`eager`) or comes near the viewport, the groups are one empty box about as
+ * tall as they are (`.category-sketch`): a one-letter search matches some 25 categories and 80
+ * groups, and a box per group still cost the key most of its work for groups no window shows (VM
+ * ablation, 2026-12-03: the first letters' p50 60 ms drawing every category's groups, 33 ms drawing
+ * two). Up and Down step onto the box (keyboard.ts): its groups draw and the first stop (or the last,
+ * when the focus came from below) takes the focus.
+ */
+export function SearchCategory({
+  id,
+  eager,
+  title,
+  groups,
+  shown,
+  children,
+}: {
+  id: string;
+  eager: boolean;
+  title: ReactNode;
+  /** The groups the drawn category lists, for the box's height. */
+  groups: (CategoryGroup | ArrangedGroup)[];
+  shown: ReadonlySet<string>;
+  /** The category's groups (and cards), drawn once it is near. */
+  children: () => ReactNode;
+}) {
+  const [drawn, setDrawn] = useState(eager);
+  if (eager && !drawn) setDrawn(true);
+  const draw = useCallback(() => setDrawn(true), []);
+  const near = useNearViewport<HTMLElement>(!drawn, draw);
+  const handOff = useFocusAfterDraw(drawn, near, "[data-row-key], .search-slot[data-sketch], [data-group-sketch]");
+  return (
+    <section ref={near} className="result-section" data-section={id} data-open="">
+      {title}
+      {drawn ? (
+        children()
+      ) : (
+        <div
+          className="category-sketch"
+          data-group-sketch=""
+          data-category-sketch=""
+          tabIndex={-1}
+          style={categorySketchStyle(groups, shown)}
+          onFocus={(event) => {
+            if (event.target !== event.currentTarget) return;
+            handOff(enteredFrom(event));
+            setDrawn(true);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+/** A sketched group's height (layout.css `.group-sketch`): its rows, and the detail lines past each one's first. */
+const groupSketchStyle = (rows: SchemaRow[]) =>
+  ({
+    "--sketch-rows": String(rows.length),
+    "--sketch-more-lines": String(rows.reduce((sum, row) => sum + Number(sketchLines(row)) - 1, 0)),
+  }) as CSSProperties;
+
+/**
+ * A group in the search results: its matching rows (`keys`, one per line) under its title. Until it
+ * holds one of the search's first rows (`eager`) or comes near the viewport, its card is one empty
+ * box about as tall as its rows (`.group-sketch`): a one-letter search matches some 80 groups and
+ * 300 rows, and a slot per row cost the key 25 ms in the app, most of them for rows no window shows.
+ * Up and Down step onto the box (keyboard.ts): it draws its rows and hands the focus to the first
+ * one, or to the last when the focus came from below. A keystroke draws each matching group again
+ * (its rows' highlights follow the query): a box is one element, and a drawn group's slots draw
+ * again only for a changed edge or highlight (SearchSlot).
+ */
+const SearchGroup = memo(function SearchGroup({
+  group,
+  title,
+  help,
+  keys,
+  eager,
+  query,
+}: {
+  group: CategoryGroup | ArrangedGroup;
+  title: string;
+  help: string | undefined;
+  keys: string;
+  /** The group's rows among the search's first ones, one per line; empty for none. */
+  eager: string;
+  query: string;
+}) {
+  const rows = useMemo(() => rowsOf(group, keys), [group, keys]);
+  const sketchStyle = useMemo(() => groupSketchStyle(rows), [rows]);
+  const first = useMemo(() => new Set(eager ? eager.split("\n") : []), [eager]);
+  const [drawn, setDrawn] = useState(eager !== "");
+  if (eager !== "" && !drawn) setDrawn(true);
+  const draw = useCallback(() => setDrawn(true), []);
+  const near = useNearViewport<HTMLElement>(!drawn, draw);
+  const handOff = useFocusAfterDraw(drawn, near, "[data-row-key], .search-slot[data-sketch]");
+  const firstKey = rows[0]?.key;
+  const lastKey = rows[rows.length - 1]?.key;
+  return (
+    <section ref={near} className="group" data-group={group.key} data-open="">
+      <div>
+        {title && (help ? <GroupHeader title={title} help={help} /> : <h3 className="group-title">{title}</h3>)}
+        <div className="rows">
+          {drawn ? (
+            // visible-only-ok: a drawn group is near the viewport; its rows draw their editors there (SearchSlot)
+            rows.map((row) => (
+              <SearchSlot
+                key={row.key}
+                row={row}
+                eager={first.has(row.key)}
+                edge={edgeOf(row.key, firstKey, lastKey)}
+                // Only the terms the row's title, summary or key show: a row matched on its help or
+                // keywords alone highlights nothing, so its props stay equal and it skips the key's render.
+                query={markingQuery(query, shownText(row))}
+              />
+            ))
+          ) : (
+            <div
+              className="group-sketch"
+              data-group-sketch=""
+              tabIndex={-1}
+              style={sketchStyle}
+              onFocus={(event) => {
+                if (event.target !== event.currentTarget) return;
+                handOff(enteredFrom(event));
+                setDrawn(true);
+              }}
+            />
+          )}
+        </div>
+      </div>
+    </section>
+  );
+});
+
+/**
+ * A matching row's slot in a drawn search group. Its editor draws once the row is among the search's
+ * first rows (`eager`) or near the viewport; until then the slot is the row's sketch (sketchLines),
+ * about as tall as the row, so rows drawing above the viewport move nothing under it. Its props are
+ * the row and plain values, so a keystroke draws only the slots whose edge or highlight changed.
  */
 const SearchSlot = memo(function SearchSlot({
   row,
-  open,
-  drawn,
+  eager,
+  edge,
   query,
 }: {
   row: SchemaRow;
-  open: boolean;
-  drawn: boolean;
+  eager: boolean;
+  edge: string | undefined;
   query: string | undefined;
 }) {
+  const [drawn, setDrawn] = useState(eager);
+  if (eager && !drawn) setDrawn(true);
+  const draw = useCallback(() => setDrawn(true), []);
+  const near = useNearViewport<HTMLDivElement>(!drawn, draw);
+  // Up/Down step onto a sketch (keyboard.ts): it draws its row at once and hands it the focus.
+  const handOff = useFocusAfterDraw(drawn, near, "[data-row-key]");
   return (
-    <div className="collapse" data-open={open ? "" : undefined}>
-      <div className="collapse-body">
-        {drawn && <SettingRow row={row} query={query} searching={open} filtered={!open} />}
-      </div>
+    <div
+      ref={near}
+      className="search-slot"
+      data-open=""
+      data-edge={edge}
+      data-sketch={drawn ? undefined : sketchLines(row)}
+      tabIndex={drawn ? undefined : -1}
+      onFocus={
+        drawn
+          ? undefined
+          : (event) => {
+              if (event.target !== event.currentTarget) return;
+              handOff("first");
+              setDrawn(true);
+            }
+      }
+    >
+      {drawn && <SettingRow row={row} query={query} searching lazyEditor />}
     </div>
   );
 });

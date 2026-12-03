@@ -126,13 +126,8 @@ public final class AppStore {
     /// Live mode: where each Mac's workspaces came from (cached, live, ...).
     /// Empty states read this, never `workspaces` alone (`macDataPhase`).
     public var macData: [String: MacDataMachine] = [:]
-    /// Live mode: this phone's connection to each Mac it dials. A connected one marks its Mac
-    /// ``MacDevice/linked``, so every screen reads it as up.
-    public var macConnection: [String: MacConnection] = [:] { didSet { markLinkedMacs() } }
-    /// Live mode: why this phone's last try at each Mac failed (``MacReachability``); nil once it works.
-    public var macFailure: [String: MacLinkFailure] = [:]
-    /// Live mode: a Retry from a Mac's view, step by step (``MacRecoveryAttempt``).
-    public var macRecovery: [String: MacRecoveryAttempt] = [:]
+    /// Live mode: this phone's connection to each Mac it dials.
+    public var macConnection: [String: MacConnection] = [:]
     /// What each Mac's host said it does (`version` service `capabilities`), for
     /// Macs this phone has linked to. Absent: unknown (older host, or never linked).
     public var macCapabilities: [String: Set<String>] = [:]
@@ -247,34 +242,8 @@ public final class AppStore {
 
     /// Replaces a team's Macs (presence snapshot or update).
     public func setMacs(_ macs: [MacDevice], teamID: String) {
-        let macs = linkMarked(macs)
         guard let index = teams.firstIndex(where: { $0.id == teamID }), teams[index].macs != macs else { return }
         teams[index].macs = macs
-    }
-
-    /// The Macs with ``MacDevice/linked`` set from this phone's links: the service's presence
-    /// (``MacDevice/listedOnline``) arrives without it.
-    func linkMarked(_ macs: [MacDevice]) -> [MacDevice] {
-        macs.map { mac in
-            var mac = mac
-            mac.linked = macConnection[mac.id] == .connected
-            return mac
-        }
-    }
-
-    /// A link came up or went down: its Mac's ``MacDevice/linked`` follows, in one write.
-    private func markLinkedMacs() {
-        var next = teams
-        var changed = false
-        for team in next.indices {
-            for index in next[team].macs.indices {
-                let linked = macConnection[next[team].macs[index].id] == .connected
-                guard next[team].macs[index].linked != linked else { continue }
-                next[team].macs[index].linked = linked
-                changed = true
-            }
-        }
-        if changed { teams = next }
     }
 
     /// The team's picked Mac (``Team/pickedMacID``): the one this phone focuses.
@@ -368,7 +337,7 @@ public final class AppStore {
     }
 
     /// A Stack Auth team as the account reports it.
-    public struct AccountTeam: Hashable, Sendable, Codable {
+    public struct AccountTeam: Hashable, Sendable {
         public let id: String
         public let name: String
 
@@ -462,12 +431,6 @@ public final class AppStore {
         let id = resolvedWorkspaceID(id)
         return workspaces.first { $0.id == id }
     }
-
-    /// The workspace as this phone last saved it (the live snapshot on disk), for a screen that
-    /// opens before `workspaces` lists it: a cold open from a notification while the list loads,
-    /// a workspace past the first screen of cached rows. Nil when the phone never saved it.
-    /// Live mode sets it (`LiveCoordinator`); it is never observed and reads no network.
-    @ObservationIgnored public var savedWorkspace: (String) -> Workspace? = { _ in nil }
 
     /// Follows a created placeholder to its real workspace id.
     public func resolvedWorkspaceID(_ id: String) -> String {
@@ -615,13 +578,6 @@ public final class AppStore {
         let tab = workspaces[index].tabs.remove(at: from)
         workspaces[index].tabs.insert(tab, at: max(0, min(position, workspaces[index].tabs.count)))
         return from
-    }
-
-    /// Sets a workspace's pane layout (a drag on the Panes page, before the Mac lists it, or its rollback).
-    public func setLayout(_ layout: WorkspaceLayout?, in workspaceID: String) {
-        let workspaceID = resolvedWorkspaceID(workspaceID)
-        guard let index = workspaces.firstIndex(where: { $0.id == workspaceID }) else { return }
-        workspaces[index].layout = layout
     }
 
     /// Puts back a tab whose close the Mac refused, at its old position.

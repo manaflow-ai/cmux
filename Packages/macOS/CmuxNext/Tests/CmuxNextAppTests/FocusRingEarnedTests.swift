@@ -14,7 +14,7 @@ import Testing
 /// TURNING IT OFF THIS IS NOT WORKING". Only the person's keys earn the focus ring; a click on
 /// the focused pane or Escape takes it away at once; Toggle Focus Ring turns every pane ring off.
 @MainActor
-@Suite(.closesItsWindows, .serialized)
+@Suite(.closesItsWindows, .serialized, .inTreePagesOff)
 struct FocusRingEarnedTests {
     final class Panes: LayoutPaneContentProvider {
         func makeContentView(for pane: PaneID) -> NSView { NSView() }

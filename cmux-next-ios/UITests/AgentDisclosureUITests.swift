@@ -26,7 +26,7 @@ final class AgentDisclosureUITests: XCTestCase {
         // A prompt gets the demo's short turn: a thought, then "Read a file, ran a command" and
         // the answer under it, the chat following its newest row.
         // The agent chat shows its composer collapsed until tapped.
-        let bar = app.buttons["agentChat.composer.collapsed"]
+        let bar = app.buttons["Reply to Claude"]
         XCTAssertTrue(bar.waitForExistence(timeout: 20), "the composer bar is shown\n\(app.debugDescription)")
         bar.tap()
         let field = app.textViews["chat.composer.field"]
@@ -37,8 +37,7 @@ final class AgentDisclosureUITests: XCTestCase {
         }
         field.typeText("What is in the README?")
         app.buttons["Send"].firstMatch.tap()
-        // A short turn can end, and fold under "Worked for", before the group is seen.
-        let group = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@ OR label BEGINSWITH %@", "Read a file", "Worked for")).firstMatch
+        let group = Self.lines(app).matching(NSPredicate(format: "label BEGINSWITH %@", "Read a file")).firstMatch
         XCTAssertTrue(group.waitForExistence(timeout: 20), "the turn's tool group arrives\n\(app.debugDescription)")
         let stop = app.buttons["Stop"].firstMatch
         expect(stop, "exists == false", "the turn ends")
@@ -76,8 +75,8 @@ final class AgentDisclosureUITests: XCTestCase {
         XCTAssertEqual(closed.midY, before.midY, accuracy: 2, "closed, '\(label)' moved from \(before.midY) to \(closed.midY)")
     }
 
-    /// Where disclosure lines are looked up: every element, not only buttons, since a "Worked for"
-    /// line can reach the tree as its text and chevron.
+    /// Where disclosure lines are looked up: every element, not only buttons, since a drawn line
+    /// can reach the tree as its text and chevron.
     @MainActor
     private static func lines(_ app: XCUIApplication) -> XCUIElementQuery {
         app.descendants(matching: .any)
@@ -86,7 +85,7 @@ final class AgentDisclosureUITests: XCTestCase {
     /// The disclosure line nearest the bottom of the transcript that is on screen and tappable.
     @MainActor
     private func lowestDisclosure(in app: XCUIApplication) -> (label: String, nth: Int) {
-        let pattern = NSPredicate(format: "label MATCHES %@", "^(Worked for|Read|Ran|Edited|Searched|Thought|Running|Reading).*")
+        let pattern = NSPredicate(format: "label MATCHES %@", "^(Read|Ran|Edited|Searched|Thought|Running|Reading).*")
         let candidates = Self.lines(app).matching(pattern)
         XCTAssertTrue(candidates.firstMatch.waitForExistence(timeout: 15), "the demo chat has a disclosure\n\(app.debugDescription)")
         let screen = app.windows.firstMatch.frame

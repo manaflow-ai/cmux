@@ -5,7 +5,8 @@ import SwiftUI
 /// The Chats list (``AgentChatsList``, on the shared ``PagedList``) on fixed chats, for screenshots
 /// and UI tests of every state (verify/paged-list.md). Scenarios: `pages` (three pages of 20 chats,
 /// 0.6 s each, then the end), `edgefail` (the second page fails once; Try Again reads it), `slow`
-/// (6 s older pages: the edge's spinner), `empty`, `firstfail` (no chats: the screen's failure),
+/// (6 s older pages: the edge's spinner), `stall` (older pages never answer: the spinner stays while a
+/// test looks at it), `empty`, `firstfail` (no chats: the screen's failure),
 /// `dupes` (the first page sends one chat twice), `emptythenone` (empty until a pull to refresh reads one chat).
 public struct AgentChatsGallery: View {
     @State private var model: AgentChatsModel
@@ -54,7 +55,8 @@ final class GalleryChatsBackend: AgentChatsBackend {
 
     func agentChats(on macID: String, cursor: String?) async throws -> AgentChatPage {
         // motion: not an animation; the gallery's Mac answers after a network-like delay.
-        try await Task.sleep(for: scenario == "slow" && cursor != nil ? .seconds(6) : .milliseconds(600))
+        try await Task.sleep(for: cursor == nil ? .milliseconds(600)
+                             : scenario == "stall" ? .seconds(600) : scenario == "slow" ? .seconds(6) : .milliseconds(600))
         if scenario == "firstfail" { throw Refused() }
         if scenario == "empty" { return AgentChatPage(chats: [], nextCursor: nil) }
         if scenario == "emptythenone", cursor == nil {

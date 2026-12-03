@@ -146,7 +146,7 @@ const NATIVE_CHECKOUT_ERRORS = {
 } as const satisfies Record<NativeCheckoutError, { actionCode: string; action: string; status: number }>;
 
 /** The refusal's JSON; a page action becomes an absolute URL on `request`'s own origin. */
-function nativeCheckoutError(request: Request, error: NativeCheckoutError) {
+function nativeCheckoutError(request: NextRequest, error: NativeCheckoutError) {
   const { status, actionCode, action } = NATIVE_CHECKOUT_ERRORS[error];
   const resolved = action.startsWith("/") ? new URL(action, requestOrigin(request)).toString() : action;
   return NextResponse.json({ error, actionCode, action: resolved }, { status });

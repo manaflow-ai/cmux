@@ -223,15 +223,16 @@ final class PagedListUITests: XCTestCase {
 
     // MARK: States
 
-    /// A first page that keeps failing says why past the quiet bound (10 s), with no button, and the
-    /// list reads it again on its own (AutoRetry, #50367) until the rows come.
-    @MainActor func testFirstPageFailureRetriesOnItsOwn() {
+    /// A first page that failed says why, with Try Again, which reads it again.
+    @MainActor func testFirstPageFailureThenTryAgain() {
         let app = launch("down:firstfail")
         let failed = app.descendants(matching: .any)["lab.list.failed"]
-        XCTAssertTrue(failed.waitForExistence(timeout: 20), "no first-page failure state past the quiet bound")
-        XCTAssertFalse(failed.buttons.firstMatch.exists, "the first-page failure offers a button to tap")
+        XCTAssertTrue(failed.waitForExistence(timeout: 10), "no first-page failure state")
+        let tryAgain = failed.buttons.firstMatch
+        XCTAssertTrue(tryAgain.exists, "the first-page failure offers no Try Again")
         attach(app, "down-firstfail")
-        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 45), "the list did not read the first page again on its own")
+        tryAgain.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["lab.row.0"].waitForExistence(timeout: 10), "Try Again did not read the first page")
         attach(app, "down-firstfail-recovered")
     }
 
@@ -331,9 +332,11 @@ final class PagedListUITests: XCTestCase {
         let app = launch("agentchats:dupes")
         let list = app.collectionViews["agentChats.list"]
         XCTAssertTrue(app.descendants(matching: .any)["agentChats.row.chat-0"].waitForExistence(timeout: 10), "no chats")
-        let next = app.descendants(matching: .any)["agentChats.row.chat-25"]
-        for _ in 0..<10 where !next.exists { list.swipeUp(velocity: .fast) }
-        XCTAssertTrue(next.waitForExistence(timeout: 10), "the next page did not load")
+        // Any row of a later page (chat-20 on): a fast swipe can carry the list past one row of it.
+        let later = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier IN %@", (20..<60).map { "agentChats.row.chat-\($0)" }))
+        for _ in 0..<10 where !later.firstMatch.exists { list.swipeUp(velocity: .fast) }
+        XCTAssertTrue(later.firstMatch.waitForExistence(timeout: 10), "the next page did not load")
         XCTAssertEqual(app.state, .runningForeground, "the app crashed on a repeated id")
         attach(app, "agentchats-repeated-id")
     }
@@ -354,8 +357,9 @@ final class PagedListUITests: XCTestCase {
     // MARK: Changes while the reader holds still mid-list
 
     /// Each change the list can get while someone reads the middle of it, none of which may move a
-    /// row on screen: the reading row removed or moved to the newest end, a row above it growing, a
-    /// newest row arriving, a top banner coming and going, the first page read again, and a rotation.
+    /// row on screen: the reading row removed or moved to the newest end, the row above it (cut by the
+    /// top edge) or one above the screen growing, a newest row arriving, a top banner coming and going,
+    /// the first page read again, and a rotation.
     @MainActor func testDownKeepsTheReaderThroughChanges() { assertKeepsTheReader("down:normal", direction: .down) }
     @MainActor func testUpKeepsTheReaderThroughChanges() { assertKeepsTheReader("up:normal", direction: .up) }
 
@@ -374,7 +378,8 @@ final class PagedListUITests: XCTestCase {
         waitFor("an idle edge", timeout: 10) { self.hud(app).edge == "more" }
         settle(app.collectionViews["lab.list"].cells.firstMatch)
         var results: [String] = []
-        for (op, name) in [("grow", "a row above grows"), ("insert", "a newest row arrives"), ("banner", "a top banner shows"),
+        for (op, name) in [("grow", "the row above grows"), ("above", "a row above the screen grows"),
+                           ("insert", "a newest row arrives"), ("banner", "a top banner shows"),
                            ("banner", "the top banner goes"), ("remove", "the reading row is removed"),
                            ("move", "the reading row moves to the newest end"), ("reload", "the first page is read again")] {
             let before = readableTops(app)

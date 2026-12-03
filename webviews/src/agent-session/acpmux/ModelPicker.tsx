@@ -46,7 +46,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, hostTabBrand, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, familyTabs, leadRoute } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -145,12 +145,9 @@ function sectionsFor(
   const cached = choiceCache.get(entry);
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
-  // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];
-    if (hostBrand && agentBrand(model.id) !== hostBrand) return [];
     if (seen.has(model.id)) return [];
     seen.add(model.id);
     const rawName = readableShortName(model.shortName) || model.name || model.id;
@@ -251,7 +248,6 @@ function railByHarness(
   list: QuickFamily[],
   running: string | undefined,
   profiles: Readonly<Record<string, readonly PickerProfile[]>> = {},
-  signedOut: (id: string) => boolean = () => false,
   setupRoute: (route: QuickFamily) => QuickFamily = (route) => route,
 ): QuickFamily[] {
   const seen = new Set<string>();
@@ -289,7 +285,6 @@ function railByHarness(
         if (
           seen.has(profile.id) ||
           profile.unavailable ||
-          signedOut(profile.id) ||
           !profile.name ||
           profile.name === own.name ||
           names.some((other) => other.id !== profile.id && other.name === profile.name)
@@ -1405,35 +1400,45 @@ export function ModelPicker(props: ModelPickerProps) {
     // One tab per model family (QuickModelMenu's familyTabs): entries running one brand's models are
     // routes of its tab, chosen in the menu's Account row.
     const running = harness ?? current?.id;
-    const rail = railByHarness(
-      list,
-      running,
-      props.profiles,
-      (id) => signedOut?.[id] !== undefined,
-      cloudServed
-        ? (route) => {
-            const state = cloudPickerState(cloudServed, route.id);
-            if (state !== "unsupported" && state !== "disconnected") return route;
-            const entry = {
-              id: route.id,
-              ids: [route.id],
-              name: route.name,
-              family: route.accountFamily,
-              models: [],
-              pickable: true,
-            };
-            const action = signInActionFor(entry);
-            return {
-              ...route,
-              note: signInNoteFor(entry),
-              logIn: action?.run,
-              logInLabel: action?.label,
-              cloudSoon: state === "unsupported",
-              ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
-            };
-          }
-        : undefined,
-    );
+    const rail = railByHarness(list, running, props.profiles, (route) => {
+      if (cloudServed) {
+        const state = cloudPickerState(cloudServed, route.id);
+        if (state !== "unsupported" && state !== "disconnected") return route;
+        const entry = {
+          id: route.id,
+          ids: [route.id],
+          name: route.name,
+          family: route.accountFamily,
+          models: [],
+          pickable: true,
+        };
+        const action = signInActionFor(entry);
+        return {
+          ...route,
+          note: signInNoteFor(entry),
+          logIn: action?.run,
+          logInLabel: action?.label,
+          cloudSoon: state === "unsupported",
+          ...(state === "disconnected" ? { locked: true, cloudReason: signInNoteFor(entry) } : {}),
+        };
+      }
+      if (signedOut?.[route.id] === undefined) return route;
+      const entry = {
+        id: route.id,
+        ids: [route.id],
+        name: route.name,
+        family: route.accountFamily,
+        models: [],
+        pickable: true,
+      };
+      const action = signInActionFor(entry);
+      return {
+        ...route,
+        note: signInNoteFor(entry),
+        logIn: action?.run,
+        logInLabel: action?.label,
+      };
+    });
     // A started chat lists models of its own harness and each profile Continue In… can take (Leo
     // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
     // catalog family; a pick of another's is held for the next message, never a fork now. Uninstalled
@@ -1565,7 +1570,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
     if (state === "unsupported" || state === "disconnected") return;
     const owner = allHarnesses.find((entry) => entry.id === id);
-    if (owner && needsSetup(owner)) return;
+    if (owner && (needsSetup(owner) || staleHere(owner))) return;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
       // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
@@ -2227,17 +2232,27 @@ export function ModelPicker(props: ModelPickerProps) {
           )}
           <div className="acpmux-mp-content flex min-w-0 flex-1 flex-col">
             {!cloudServed && sessionAuthText && (
-              <output className="acpmux-mp-auth flex flex-none items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
-                <span className="min-w-0 flex-1">{sessionAuthText}</span>
-                {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={() => props.onSessionLogin?.()}>
-                    {authLoginText(props.sessionAuth, t)}
-                  </Button>
-                )}
-                {props.onSessionAuthRefresh && (
-                  <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
-                    {t("harnesses.checkAgain")}
-                  </Button>
+              <output className="acpmux-mp-auth flex flex-none flex-wrap items-center gap-2 border-b-[0.5px] border-edge px-3 py-2 text-detail text-muted">
+                <span className="min-w-[min(12em,100%)] flex-auto">{sessionAuthText}</span>
+                {/* The actions move as one group: beside the words when they fit, else on their own line. */}
+                {((canSessionLogin(props.sessionAuth) && props.onSessionLogin) || props.onSessionAuthRefresh) && (
+                  <div className="flex max-w-full flex-none flex-wrap items-center gap-2 [&>button]:min-w-0 [&>button]:max-w-full">
+                    {canSessionLogin(props.sessionAuth) && props.onSessionLogin && (
+                      <Button
+                        bare
+                        type="button"
+                        className="acpmux-mp-auth-action"
+                        onClick={() => props.onSessionLogin?.()}
+                      >
+                        {authLoginText(props.sessionAuth, t)}
+                      </Button>
+                    )}
+                    {props.onSessionAuthRefresh && (
+                      <Button bare type="button" className="acpmux-mp-auth-action" onClick={props.onSessionAuthRefresh}>
+                        {t("harnesses.checkAgain")}
+                      </Button>
+                    )}
+                  </div>
                 )}
               </output>
             )}
