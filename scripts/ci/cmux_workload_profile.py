@@ -29,6 +29,13 @@ PROFILE_RE = re.compile(r"^cmux\.[a-z0-9][a-z0-9.-]{1,80}$")
 PARAM_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}$")
 STAGE_RE = re.compile(r"^[a-z][a-z0-9_]{0,47}$")
 RESULTS = {"passed", "failed", "timed_out", "ambiguous"}
+# How a profile's source identity treats submodules. "frozen": a materialized
+# submodule must sit clean at its gitlink (its bytes are the workload's input).
+# "unread": the workload never reads submodule bytes (the CI guard profile reads
+# workflows and scripts), so a submodule a persistent or warm checkout left at
+# another commit is not a source change for it; main's canonical guard profile
+# refused on `M ghostty` from such a checkout (2026-12-02).
+SUBMODULE_POLICIES = {"frozen", "unread"}
 STATE_CLASSES = {
     "cold",
     "dependency-warm",
@@ -153,6 +160,7 @@ def validate_registry(registry: dict[str, Any]) -> None:
                 "parameters",
                 "runtime_inputs",
                 "artifacts",
+                "submodules",
             },
             "profile",
         )
@@ -164,6 +172,8 @@ def validate_registry(registry: dict[str, Any]) -> None:
         ):
             raise ProfileError("profile id is invalid or duplicated")
         seen.add(profile_id)
+        if profile["submodules"] not in SUBMODULE_POLICIES:
+            raise ProfileError(f"{profile_id}: submodules must be one of {sorted(SUBMODULE_POLICIES)}")
         if type(profile["generation"]) is not int or profile["generation"] < 1:
             raise ProfileError(f"{profile_id}: generation must be a positive integer")
         entrypoint = profile["entrypoint"]
@@ -303,7 +313,15 @@ def git_text(*arguments: str) -> str:
     return completed.stdout.rstrip("\n")
 
 
-def source_identity(expected_commit: str | None, expected_tree: str | None) -> dict[str, str]:
+def source_identity(
+    expected_commit: str | None,
+    expected_tree: str | None,
+    submodules: str = "frozen",
+) -> dict[str, str]:
+    if submodules not in SUBMODULE_POLICIES:
+        raise ProfileError("submodule policy is invalid")
+    unread = submodules == "unread"
+    ignore = ["--ignore-submodules=all"] if unread else []
     commit = git_text("rev-parse", "HEAD^{commit}")
     tree = git_text("rev-parse", "HEAD^{tree}")
     if OID_RE.fullmatch(commit) is None or OID_RE.fullmatch(tree) is None:
@@ -313,13 +331,13 @@ def source_identity(expected_commit: str | None, expected_tree: str | None) -> d
     if expected_tree is not None and tree != expected_tree:
         raise ProfileError("checkout tree differs from frozen request")
     tracked_dirty = subprocess.run(
-        ["/usr/bin/git", "diff", "--quiet", "HEAD", "--"],
+        ["/usr/bin/git", "diff", "--quiet", *ignore, "HEAD", "--"],
         cwd=ROOT,
         check=False,
         env=git_environment(),
     ).returncode
     index_dirty = subprocess.run(
-        ["/usr/bin/git", "diff", "--cached", "--quiet", "HEAD", "--"],
+        ["/usr/bin/git", "diff", "--cached", "--quiet", *ignore, "HEAD", "--"],
         cwd=ROOT,
         check=False,
         env=git_environment(),
@@ -328,7 +346,7 @@ def source_identity(expected_commit: str | None, expected_tree: str | None) -> d
         # Name what changed, so a red run says which step left it (2026-11-27: two runs on persistent Linux runners
         # refused here with no path to follow).
         changed = subprocess.run(
-            ["/usr/bin/git", "diff", "--name-status", "HEAD", "--"],
+            ["/usr/bin/git", "diff", "--name-status", *ignore, "HEAD", "--"],
             cwd=ROOT,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -343,14 +361,16 @@ def source_identity(expected_commit: str | None, expected_tree: str | None) -> d
         "status",
         "--porcelain=v1",
         "--untracked-files=all",
-        "--ignore-submodules=dirty",
+        "--ignore-submodules=all" if unread else "--ignore-submodules=dirty",
     )
     if untracked:
         lines = untracked.splitlines()
         shown = "; ".join(lines[:10]) + (f"; and {len(lines) - 10} more" if len(lines) > 10 else "")
         raise ProfileError(f"checkout has non-ignored source changes: {shown}")
-    submodules = git_text("submodule", "status", "--recursive")
-    for line in submodules.splitlines():
+    if unread:
+        return {"repository": "manaflow-ai/cmux", "commit": commit, "tree": tree}
+    submodule_status = git_text("submodule", "status", "--recursive")
+    for line in submodule_status.splitlines():
         if not line:
             continue
         marker = line[0]
@@ -974,7 +994,7 @@ def run_profile(args: argparse.Namespace) -> int:
             f"current {profile['generation']}"
         )
     validate_platform(profile)
-    source = source_identity(args.commit, args.tree)
+    source = source_identity(args.commit, args.tree, profile["submodules"])
     parameters = parse_parameters(profile, args.param)
     if args.state_class not in profile["benchmark_state_classes"]:
         raise ProfileError(
@@ -1036,7 +1056,7 @@ def run_profile(args: argparse.Namespace) -> int:
             reaped_exit_code = child.wait()
         if exit_code != 124 and reaped_exit_code != exit_code:
             raise ProfileError("workload child exit status changed while reaping")
-        source_after = source_identity(source["commit"], source["tree"])
+        source_after = source_identity(source["commit"], source["tree"], profile["submodules"])
         if source_after != source:
             raise ProfileError("checkout source identity changed during workload")
         inputs_after = runtime_inputs(profile)
@@ -1107,7 +1127,7 @@ def plan_profile(args: argparse.Namespace) -> int:
     profile = profile_by_id(registry, args.profile)
     if args.generation is not None and args.generation != profile["generation"]:
         raise ProfileError("profile generation mismatch")
-    source = source_identity(args.commit, args.tree)
+    source = source_identity(args.commit, args.tree, profile["submodules"])
     parameters = parse_parameters(profile, args.param)
     if args.state_class not in profile["benchmark_state_classes"]:
         raise ProfileError(

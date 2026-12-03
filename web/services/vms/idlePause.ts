@@ -3,7 +3,9 @@ import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./dri
 /**
  * Idle auto-pause for Cloud machines (pilot blocker 1a). A 4 vCPU / 8 GB
  * machine costs about $0.26/h until someone pauses it, and Freestyle's own
- * idle timer is off on every machine (FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS):
+ * idle timer is off on every production and staging machine
+ * (FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS; dev and preview machines keep a
+ * 12 h provider timer as a backstop, FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS):
  * it counts only network and exec traffic, so it would pause a machine whose
  * agent is mid-turn and quiet. The server decides instead, from what the
  * machine itself runs:

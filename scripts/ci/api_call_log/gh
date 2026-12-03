@@ -158,6 +158,9 @@ word() { case $1 in *[!a-z-]* | "") echo "?" ;; *) echo "$1" ;; esac; }
 # a job that makes a handful; a loop of hundreds is what drains the hour, and it is still paced from its 41st call.
 # Risk evidence slept 120 s of a 162 s job for about ten calls (cmux#70814, #70872; cmuxterm-hq
 # docs/handbook/billed-runner-sleeps-for-pace.md).
+# A wait that cannot reach the line or the reset inside that bound is not taken: it only holds the runner and the call
+# spends the same quota 2 minutes later (12-01 09-12Z, after #71020: resolve, post and path-route jobs slept 120 s
+# 1,015-1,856 calls ahead, 13-23 minutes off the line, and the call still met "rate limit exceeded").
 # It changes only when a call starts, never its argv, output or status. One `job-token-pace:` line per wait.
 if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "${meth:-}" != GRAPHQL ] &&
   [ "${ep:-}" != /rate_limit ] && [ -d "$API_CALL_LOG_DIR" ]; then
@@ -194,6 +197,7 @@ if [ "${API_CALL_LOG_PACE:-}" != off ] && [ -n "${API_CALL_LOG_DIR:-}" ] && [ "$
               allowed = int(l * (0.04 + 0.96 * share)); a = u - allowed
               if (a <= 0 || l <= 0) { print 0; exit }
               s = a / (l * 0.96 / 60) * 60; if (s > r - n) s = r - n; if (s <= 0) { print 0; exit }
+              if (s > left) { print 0; exit }
               s += rand() * 30; if (s > left) s = left; print int(s + 0.999) }')
             case $due in *[!0-9]* | "") due=0 ;; esac
             if [ "$due" -gt 0 ]; then

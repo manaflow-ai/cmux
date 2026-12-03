@@ -219,7 +219,8 @@
     "footer": "Adgang administreres af cmux."
   },
   "common": {
-    "downloadForMac": "Download til Mac",
+    "downloadAccessibleName": "Download til Mac",
+    "download": "Download",
     "viewOnGitHub": "Se på GitHub",
     "closeMenu": "Luk menu",
     "openMenu": "Åbn menu",
@@ -5773,13 +5774,5 @@
     "unavailableTitle": "Vi kunne ikke bekræfte dit login",
     "unavailableBody": "Vores login-tjeneste er optaget. Vent et par sekunder, og åbn invitationen igen. Du behøver ikke at logge ind igen.",
     "retry": "Prøv igen"
-  },
-  "analyticsConsent": {
-    "label": "Analyse",
-    "message": "Må vi bruge analyse til at se, hvordan siden bruges? Intet indsamles, og der sættes ingen analysecookie, medmindre du tillader det.",
-    "privacy": "Privatlivspolitik",
-    "accept": "Tillad",
-    "decline": "Nej tak",
-    "settings": "Analyseindstillinger"
   }
 }

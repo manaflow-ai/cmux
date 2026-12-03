@@ -64,6 +64,14 @@ class NotRunTests(unittest.TestCase):
         self.assertIn("steps.tui.outputs.path == ''", step(self.job, "name: Journey not run"))
         self.assertIn("steps.journey.outcome != 'skipped'", step(self.job, "name: Open, update or close the red-journey issue"))
 
+    def test_the_issue_step_is_bounded_and_never_the_verdict(self):
+        # Run 46626935983: 35 of 56 min in this step's rate-limited lookups, which kept runs overlapping.
+        issue = step(self.job, "name: Open, update or close the red-journey issue")
+        m = re.search(r"timeout-minutes: (\d+)", issue)
+        self.assertIsNotNone(m, "the issue step has no timeout-minutes")
+        self.assertLessEqual(int(m.group(1)), 10)
+        self.assertIn("continue-on-error: true", issue)
+
     def test_every_run_deletes_its_own_machines(self):
         cleanup = step(self.job, "name: Delete this run's machines")
         self.assertIn("if: always()", cleanup)

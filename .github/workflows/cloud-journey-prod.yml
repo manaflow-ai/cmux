@@ -302,6 +302,9 @@ jobs:
             echo "::warning title=Journey not run::the cmux-tui build failed and no published build was available"
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         if: env.SELECTED == 'true'
         with:
           bun-version: "1.4.4"
@@ -345,6 +348,9 @@ jobs:
           # mac_back (dispatch): the Mac side cut mid-turn N times, the turn left to the VM, each reconnect timed.
           case "$MAC_BACK" in ''|*[!0-9]*) echo "::error::mac_back must be a whole number 0-100, got '$MAC_BACK'"; exit 2;; esac
           if [ "$MAC_BACK" -gt 0 ]; then home_chat_args+=(--mac-back "$MAC_BACK"); fi
+          # The Claude stub's first turn takes the provider's 429 and 529 answers first, so the agent's retry path runs as it
+          # does against the real API (Leo, 2026-12-01: "we can just mock anthopic tho"). It adds about 2 s to that turn.
+          if [ "$AGENT" = claude ] && [ "$MODEL" = stub ]; then home_chat_args+=(--stub-retries); fi
           # --cmux: execs and the carrier dial (the app's own connect over the machine's relay slot) go through the
           # cmux-tui this job built, so the hourly run times the connect the app makes, not only connect_info.
           bun scripts/cmux-next/cloud-journey.ts --backend prod --sign-in oidc --agent "$AGENT" --model "$MODEL" --out "$out" --probe-out "$out/probe.json" --probe "$probe" --skip "$skip" \
@@ -410,9 +416,14 @@ jobs:
       # A run that never started its journey (no cmux-tui) is not run: it neither opens nor closes the issue.
       - name: Open, update or close the red-journey issue
         if: always() && env.SELECTED == 'true' && steps.journey.outcome != 'skipped' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        # Bounded and never the run's verdict: run 46626935983 spent 35 of its 56 min here, one rate-limited `gh run view`
+        # per cmux VM deploy run, paced 120 s each, which kept the run in flight past the next ticks (their pending runs
+        # were cancelled) and within minutes of the job's 75. The journey step's outcome is the result.
+        timeout-minutes: 8
+        continue-on-error: true
         env:
           GH_SPARE_TOKENS: ${{ steps.spare.outputs.cmux-bot }} ${{ steps.spare.outputs.glaeda-route }}
-          GH_SPARE_WAIT_SECONDS: "600"  # after the journey, inside the job's 75 min
+          GH_SPARE_WAIT_SECONDS: "120"  # inside the step's 8 min
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           OUTCOME: ${{ steps.journey.outcome }}
@@ -525,6 +536,9 @@ jobs:
           test -x target/debug/cmux-tui
           echo "path=$PWD/target/debug/cmux-tui" >> "$GITHUB_OUTPUT"
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          # Why: a private HOME gives setup-bun its own ~/.bun/bin (tests/test_ci_setup_bun_private_home.py).
+          HOME: ${{ runner.temp }}/setup-bun-home
         with:
           bun-version: "1.4.4"
       - name: Mint the private HQ preclaim store token
