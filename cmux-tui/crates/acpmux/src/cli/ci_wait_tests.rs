@@ -381,3 +381,54 @@ fn a_spent_daemon_budget_backs_off_instead_of_reading_directly() {
     assert_eq!(daemon_backoff("GitHub answered HTTP 404 for repos/o/r/pulls/7"), None);
     assert_eq!(daemon_backoff("connection refused"), None);
 }
+
+/// A daemon that holds the lock and never answers: each read is bounded, and the wait goes on
+/// directly instead of hanging past its own --timeout.
+#[tokio::test]
+async fn a_daemon_that_never_answers_cannot_hold_the_wait() {
+    let schedule = Schedule { base: Duration::from_millis(20), cap: Duration::from_millis(40) };
+    let bodies = pending_then_green();
+    let (origin, log) = fake_github(bodies).await;
+    let hung: DaemonRead = Arc::new(|_params: Value| Box::pin(std::future::pending::<anyhow::Result<Value>>()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut reader = Reader::with_daemon(origin, Cache::new(dir.path().into()), hung).unwrap();
+    reader.daemon_timeout = Duration::from_millis(50);
+    reader.token = Some("t".into());
+    let started = std::time::Instant::now();
+    let (state, _) =
+        wait(&mut reader, "o/r", Kind::Pr, "7", Duration::from_secs(10), schedule).await.unwrap();
+    assert!(matches!(state, State::Green { .. }), "{state:?}");
+    assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(reader.daemon.is_none(), "a daemon that did not answer: the rest reads directly");
+    assert!(!log.lock().unwrap().is_empty());
+}
+
+/// GitHub's limit met by the daemon's login (429, or a 403) backs off; it never sends the read
+/// to the caller's token, which is the same login. A 403 that does not clear ends the wait.
+#[tokio::test]
+async fn a_github_limit_on_the_daemon_backs_off_and_never_reads_directly() {
+    for (refusal, status) in [
+        ("GitHub answered HTTP 429 for repos/o/r/pulls/7", 429u16),
+        ("GitHub answered HTTP 403 for repos/o/r/pulls/7", 403),
+    ] {
+        let bodies = pending_then_green();
+        let (origin, log) = fake_github(bodies.clone()).await;
+        let (daemon, _) = fake_daemon(bodies, Some(refusal));
+        let dir = tempfile::tempdir().unwrap();
+        let mut reader =
+            Reader::with_daemon(origin, Cache::new(dir.path().into()), daemon).unwrap();
+        for look in 1..=DAEMON_FORBIDDEN_LIMIT {
+            let read = reader.get("/repos/o/r/pulls/7").await;
+            if status == 403 && look == DAEMON_FORBIDDEN_LIMIT {
+                let err = read.err().expect("the third 403 in a row ends the wait");
+                assert!(err.to_string().contains("HTTP 403"), "{err}");
+            } else {
+                assert!(matches!(read, Ok(Read::Throttled(_))), "{refusal}: look {look}");
+            }
+        }
+        assert!(reader.daemon.is_some(), "{refusal}: still reading through the daemon");
+        assert!(reader.token.is_none(), "{refusal}: no token was asked for");
+        assert!(log.lock().unwrap().is_empty(), "{refusal}: nothing went direct");
+    }
+    assert_eq!(daemon_limit_status("GitHub answered HTTP 404 for repos/o/r/pulls/7"), None);
+}

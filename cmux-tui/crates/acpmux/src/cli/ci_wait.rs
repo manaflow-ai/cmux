@@ -57,6 +57,13 @@ const MAX_PAGES: usize = 10;
 const DAEMON_FRESH_SECS: u64 = 10;
 /// A daemon refusal with no `retry after` and the budget spent: how long the wait backs off.
 const DAEMON_SPENT_BACKOFF: Duration = Duration::from_secs(60);
+/// How long finding a running daemon may take before the wait reads directly: a live process can
+/// hold the daemon lock and never answer, and `connect_running` waits on such a holder.
+const DAEMON_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+/// GitHub 403s from the daemon in a row before the wait ends with that refusal. The daemon reads
+/// with this machine's own GitHub login, so a direct read would be refused the same way; a 403
+/// that is GitHub's rate limit clears within a backoff or two.
+const DAEMON_FORBIDDEN_LIMIT: u32 = 3;
 
 #[derive(Subcommand, Debug, PartialEq, Eq)]
 pub enum CiCmd {
@@ -280,6 +287,10 @@ pub struct Reader {
     cache: Cache,
     /// The daemon's read, while it answers; gone after a refusal that is not a spent budget.
     daemon: Option<DaemonRead>,
+    /// The bound on each daemon read ([`REQUEST_TIMEOUT`]; a test shortens it).
+    daemon_timeout: Duration,
+    /// GitHub 403s from the daemon in a row ([`DAEMON_FORBIDDEN_LIMIT`]).
+    forbidden: u32,
     /// The last body each daemon-read path gave this wait, to tell a change.
     seen: HashMap<String, Value>,
     pub counts: Counts,
@@ -292,6 +303,8 @@ enum DaemonAnswer {
     Read(Read),
     /// Read this one directly, and every later one: the daemon did not answer it.
     Direct(String),
+    /// End the wait with this refusal: a direct read with the same login would get it too.
+    Fail(String),
 }
 
 /// A read's outcome: the body and whether it changed, or how long to back off.
@@ -313,6 +326,8 @@ impl Reader {
             token: Some(token),
             cache,
             daemon: None,
+            daemon_timeout: REQUEST_TIMEOUT,
+            forbidden: 0,
             seen: HashMap::new(),
             counts: Counts::default(),
             remaining: None,
@@ -336,6 +351,7 @@ impl Reader {
                     eprintln!("acpmux ci wait: reading GitHub directly: {why}");
                     self.daemon = None;
                 }
+                DaemonAnswer::Fail(why) => return Err(anyhow!(why)),
             }
         }
         self.direct_get(path).await
@@ -346,16 +362,46 @@ impl Reader {
     /// refused, or no answer: the direct read.
     async fn daemon_get(&mut self, daemon: &DaemonRead, path: &str) -> DaemonAnswer {
         let params = json!({"path": path.trim_start_matches('/'), "freshSecs": DAEMON_FRESH_SECS});
-        let reply = match daemon(params).await {
-            Ok(reply) => reply,
-            Err(e) => {
+        // Every daemon read is bounded like a direct request: `ci wait` is no one-shot call, so the
+        // client's own call has no deadline, and a wedged daemon would hold the wait past --timeout.
+        let reply = match tokio::time::timeout(self.daemon_timeout, daemon(params)).await {
+            Ok(Ok(reply)) => reply,
+            Err(_) => {
+                return DaemonAnswer::Direct(format!(
+                    "the daemon did not answer {path} within {}s",
+                    self.daemon_timeout.as_secs()
+                ));
+            }
+            Ok(Err(e)) => {
                 let text = e.to_string();
-                return match daemon_backoff(&text) {
-                    Some(wait) => DaemonAnswer::Read(Read::Throttled(wait)),
-                    None => DaemonAnswer::Direct(format!("the daemon did not read {path}: {text}")),
-                };
+                if let Some(wait) = daemon_backoff(&text) {
+                    self.forbidden = 0;
+                    return DaemonAnswer::Read(Read::Throttled(wait));
+                }
+                // GitHub's own limit, met by the daemon's login: back off as for a spent budget,
+                // never past it onto the caller's token (the same login, the same limit).
+                match daemon_limit_status(&text) {
+                    Some(429) => {
+                        self.forbidden = 0;
+                        return DaemonAnswer::Read(Read::Throttled(DAEMON_SPENT_BACKOFF));
+                    }
+                    Some(_) => {
+                        self.forbidden = self.forbidden.saturating_add(1);
+                        if self.forbidden >= DAEMON_FORBIDDEN_LIMIT {
+                            return DaemonAnswer::Fail(format!(
+                                "{text} ({} times in a row; the daemon reads with this machine's own \
+                                 GitHub login, so a direct read would be refused too)",
+                                self.forbidden
+                            ));
+                        }
+                        return DaemonAnswer::Read(Read::Throttled(DAEMON_SPENT_BACKOFF));
+                    }
+                    None => {}
+                }
+                return DaemonAnswer::Direct(format!("the daemon did not read {path}: {text}"));
             }
         };
+        self.forbidden = 0;
         self.counts.daemon = self.counts.daemon.saturating_add(1);
         let body = reply.get("data").cloned().unwrap_or(Value::Null);
         let changed = self.seen.get(path) != Some(&body);
@@ -433,6 +479,12 @@ fn daemon_backoff(text: &str) -> Option<Duration> {
         .and_then(|rest| rest.split('s').next())
         .and_then(|n| n.trim().parse::<u64>().ok());
     Some(secs.map_or(DAEMON_SPENT_BACKOFF, |s| Duration::from_secs(s.max(1))))
+}
+
+/// The GitHub status of a daemon refusal that is a limit or a refusal of the login itself
+/// (`pr_poller`: "GitHub answered HTTP 403 ..."): 403 or 429, else `None`.
+fn daemon_limit_status(text: &str) -> Option<u16> {
+    [403u16, 429].into_iter().find(|status| text.contains(&format!("HTTP {status}")))
 }
 
 fn is_secondary_limit(text: &str) -> bool {
@@ -640,7 +692,11 @@ pub async fn run(cmd: CiCmd, json_out: bool) -> Result<()> {
     // The daemon reads github.com only; a named API (GitHub Enterprise) reads directly.
     let daemon = match named_api {
         Some(_) => None,
-        None => crate::daemon::connect_running().await.ok().map(daemon_read),
+        None => tokio::time::timeout(DAEMON_CONNECT_TIMEOUT, crate::daemon::connect_running())
+            .await
+            .ok()
+            .and_then(|connected| connected.ok())
+            .map(daemon_read),
     };
     let mut reader = match daemon {
         Some(daemon) => Reader::with_daemon(api, cache, daemon)?,
