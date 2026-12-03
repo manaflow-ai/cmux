@@ -32,6 +32,8 @@ enum BrowserMetrics {
     /// in: the button corner plus that padding (Lawrence 2026-11-15: "all dialogs needs concentric padding with
     /// buttons inside").
     static var promptCornerRadius: CGFloat { Metrics.buttonContainer(padding: overlayPadding).outerRadius }
+    /// The shared find pill's height (FindPillMetrics), the same over every pane.
+    static var findBarHeight: CGFloat { FindPillMetrics.height }
     static var promptMinWidth: CGFloat { Metrics.paletteWidth / 2 }
     static var promptMaxWidth: CGFloat { Metrics.paletteWidth * 3 / 4 }
 

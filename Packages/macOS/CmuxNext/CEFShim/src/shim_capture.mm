@@ -200,6 +200,8 @@ void HandleLine(uint64_t generation, std::string line) {
     }
   }
   EndDevices(ended, reason.c_str());
+  // Location lines go to Chromium's location source (shim_location.mm).
+  LocationLine(object);
   // The sink is released only by a later UI-thread task (prepare, ForgetCaptures), never during this one.
   if (sink.on_line) sink.on_line(sink.context, line.c_str());
 }
@@ -217,10 +219,35 @@ void WorkerGone(uint64_t generation) {
   }
   EndDevices(devices, "the capture helper ended");
   client.reset();
+  LocationWorkerGone();
   if (sink.on_line) sink.on_line(sink.context, "{\"gone\":{}}");
 }
 
 }  // namespace
+
+bool CaptureShuttingDown() {
+  return ShuttingDown();
+}
+
+bool SendToCaptureWorker(const std::string& line) {
+  std::lock_guard<std::mutex> hold(lock());
+  ExternalCapture& s = state();
+  return !ShuttingDown() && s.client && s.client->pid() && s.client->Send(line);
+}
+
+bool OpenLocationInCaptureWorker(uint64_t id, int64_t browser_id, const std::string& origin) {
+  std::lock_guard<std::mutex> hold(lock());
+  ExternalCapture& s = state();
+  if (ShuttingDown() || !s.client || !s.client->pid()) return false;
+  // The consent never leaves this lock: minted for this tab and origin, sent once.
+  return s.client->OpenLocation(id, s.client->Mint("location", "location", browser_id, origin));
+}
+
+bool CloseLocationInCaptureWorker(const std::string& origin) {
+  std::lock_guard<std::mutex> hold(lock());
+  ExternalCapture& s = state();
+  return !ShuttingDown() && s.client && s.client->pid() && s.client->CloseLocation(origin);
+}
 
 void InstallExternalCapture() {
   if (Supported()) fork_api().set_external_capture_handler(&Handler(), nullptr);
@@ -299,7 +326,10 @@ int cmux_shim_capture_prepare(cmux_shim_capture_line_fn on_line, void* context) 
   // Joins the old client's threads, so nothing of its generation is posted after this; what was
   // posted before is dropped (its generation is gone) and never reads the old sink. Its NULL line
   // follows on a later UI turn, not inside the host's call.
+  const bool had_worker = replaced != nullptr;
   replaced.reset();
+  // Pages' location sessions ended with the old worker.
+  if (had_worker) LocationWorkerGone();
   if (released.on_line) CefPostTask(TID_UI, base::BindOnce(&ReleaseSink, released));
   return fd;
 }

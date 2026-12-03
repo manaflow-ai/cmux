@@ -89,6 +89,16 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
     static let persistentHistogramsOff = "disable-features=PersistentHistograms"
     /// The PartitionAlloc memory reclaimer's period (Chromium's default is 4 s).
     static let memoryReclaimerInterval = "enable-features=PartitionAllocMemoryReclaimer:interval/30s"
+    /// A page's `window.close()` closes only what Chrome lets it close: a window a script opened, or one
+    /// with a single history entry. CEF's default lets every script close its window
+    /// (`renderer_prefs::SetDefaultPrefs` sets `allow_scripts_to_close_windows` unless this switch is
+    /// on), and Blink then skips that rule (`DOMWindow::Close`), so a page closed the cmux tab it was
+    /// typed into after the person had browsed in it (page-sync window.close check, NIGHTLY 8b287d67:
+    /// a tab with two history entries closed). A switch, not `CefBrowserSettings.javascript_close_windows`:
+    /// CEF applies its default before Chrome's own preferences, which let extension pages close their
+    /// window (`extension_webkit_preferences::SetPreferences`), and a browser setting after them, which
+    /// would take that from extension pages too.
+    static let scriptsCloseOnlyTheirWindows = "disable-javascript-close-windows"
 
     var arguments: [String] {
         var result: [String] = []
@@ -100,6 +110,8 @@ nonisolated struct CEFSwitches: Equatable, Sendable {
         // Non-official builds otherwise enable the field trial testing config
         // (features that need helpers cmux does not ship).
         result.append("disable-field-trial-config")
+        // Chrome's window.close() rule (``scriptsCloseOnlyTheirWindows``); popups a page opened stay closable.
+        result.append(Self.scriptsCloseOnlyTheirWindows)
         // Web notifications must not make CEF's Alerts helper request a separate macOS
         // notification authorization: DesktopNotifier owns the one app-level request, made when
         // cmux posts a banner. Chromium's macOS notification bridge, made for the profile at

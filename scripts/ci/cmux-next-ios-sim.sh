@@ -244,6 +244,7 @@
 #                          events-burst (events-500, then 2000 records in 1 s)
 #                          events-filter (events-500 at 20 records/s while "tool_call"
 #                          is typed into Filter and cleared, repeating)
+#                          ws-10000 (10,000 workspaces, one pass at 8000 pt/s: MEM-CAP)
 #                          ws-heavy-live feed-live ws-2000 (the first two: a
 #                          busy Mac on the real live path, ListStressSettings
 #                          CMUX_MOBILE_LIST_FLOOD)
@@ -269,8 +270,12 @@
 #             reps=N       repetitions of every case (1-5, default 1)
 #             seconds=S    seconds sampled per case (10-1800, default 30)
 #             cases=A,B    cases by label (default: every case but drift-30m,
-#                          hidden-terminals-4 and the running-chat ones):
+#                          hidden-terminals-4, the running-chat ones and the
+#                          ws-10000 ones):
 #                          idle-home idle-home-5000 idle-chat-400 tabs-10
+#                          idle-ws-10000 scroll-ws-10000 (10,000 workspaces held, then
+#                          scrolled top to bottom and back at 8000 pt/s, always
+#                          sampled 120 s: the Workspaces list's MEM-CAP)
 #                          scroll-chat-200 stream-chat background-home drift-30m
 #                          hidden-terminals-4 (4 warm terminal tabs streaming,
 #                          hidden behind the workspaces list)
@@ -625,6 +630,7 @@ listperf_table=(
   "ws-heavy-live   workspaces  LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 LIST_FLOOD_BURST=500 LIST_PASSES=3 LIST_SPEED=2400"
   "feed-live       feed        LIST_FLOOD=45 LIST_FLOOD_ROWS=200 LIST_FLOOD_ADD_SECONDS=3 FEED_STRESS=320 LIST_PASSES=2 LIST_SPEED=2400"
   "ws-2000         workspaces  LIST_COUNT=2000 LIST_PASSES=1"
+  "ws-10000        workspaces  LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "coord-sim       chat        LIST_EVENTS=coord-sim LIST_PASSES=3"
 )
 listperf_base="" listperf_reps=2
@@ -654,6 +660,8 @@ fi
 energy_table=(
   "idle-home        home    idle        -     LIST_COUNT=20 LIST_PASSES=0"
   "idle-home-5000   home    idle        -     LIST_COUNT=5000 LIST_PASSES=0"
+  "idle-ws-10000    workspaces idle     -     LIST_COUNT=10000 LIST_PASSES=0"
+  "scroll-ws-10000  workspaces scroll   120   LIST_COUNT=10000 LIST_PASSES=1 LIST_SPEED=8000"
   "idle-chat-400    chat    idle        -     LIST_COUNT=400 LIST_PASSES=0"
   "tabs-10          tabs    idle        -     LIST_COUNT=10 LIST_PASSES=0"
   "hidden-terminals-4 terminals stream -    LIST_COUNT=4 LIST_STREAM=1 LIST_PASSES=0"

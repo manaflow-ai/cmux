@@ -35,6 +35,7 @@ struct ChatRow: Equatable, Identifiable, Sendable {
         case toolGroup([ACPToolCall], turnRunning: Bool)
         /// A finished edit's snippet; `files` is nil while its diff computes.
         case edit(ACPToolCall, files: [ChatDiffCache.EditPreview]?)
+        case plan([ACPPlanEntry])
         /// `offersChoices`: the composer took the bar's place ("Reply instead"); the card
         /// brings the choices back.
         case permission(PermissionRecord, offersChoices: Bool)
@@ -115,7 +116,7 @@ final class ChatTranscriptBuilder {
     /// Which transcript the rows are for.
     enum Mode: Sendable {
         /// An agent chat: the session line, the prompt's edit actions, the answer's action row,
-        /// working, stopped and failed rows, next-step cards, edited files, the "Worked for" fold.
+        /// working, stopped and failed rows, next-step cards, edited files.
         case chat
         /// A subagent's transcript (one turn): its task, then its work and answers. None of the
         /// chat's turn rows: a subagent is not prompted, retried or forked from the phone.
@@ -274,27 +275,15 @@ final class ChatTranscriptBuilder {
                 prompt = envelope.task
                 gap = 6
             }
-            // A prompt with nothing to show (a turn started by a notice or another agent with no
-            // text, an image-only prompt whose images were left out) draws no bubble: an empty grey
-            // bubble is a placeholder (Leo, 2026-11-24: "chase all these placeholders down and
-            // prevent them"). Its turn's rows keep the gap the bubble would have taken.
-            if turn.incoming == nil, turn.attachments.isEmpty,
-               prompt.allSatisfy({ $0.isWhitespace || $0.isNewline }) {
-                nextGap = gap
-            } else {
-                rows.append(ChatRow(id: "u-\(turnID)", turnID: turnID,
-                                    kind: turn.incoming.map { .incoming(Self.toned($0, context.senderTones), attachments: turn.attachments, at: turn.promptAt) }
-                                        ?? .prompt(text: prompt, attachments: turn.attachments, at: turn.promptAt, isLast: chat && context.isLast),
-                                    gap: gap))
-            }
+            rows.append(ChatRow(id: "u-\(turnID)", turnID: turnID,
+                                kind: turn.incoming.map { .incoming(Self.toned($0, context.senderTones), attachments: turn.attachments, at: turn.promptAt) }
+                                    ?? .prompt(text: prompt, attachments: turn.attachments, at: turn.promptAt, isLast: chat && context.isLast),
+                                gap: gap))
         }
-        let running = turn.status == .running
         // A turn's rows as the source keeps them (a subagent's long transcript, `SubagentRowsMemo`),
         // else grouped here.
-        let grouped = self.turnRows?(turn) ?? turn.rows
-        // Ended, a steer the agent was finishing when it came draws over its final reply (Leo,
-        // 2026-11-25); running, every row draws as it came.
-        let turnRows = running ? grouped : TurnRow.lateSteersLast(grouped)
+        let turnRows = self.turnRows?(turn) ?? turn.rows
+        let running = turn.status == .running
         // The agent's own wrap-up call (WrapUp.swift) is the card, not a row of its work, and goes
         // before a tagged ask in its prose. Where nothing can answer it, it keeps its recap alone.
         let wrote = turn.status == .completed && chat ? NextStepAsk.lastWrapUp(turnRows) : nil
@@ -363,6 +352,8 @@ final class ChatTranscriptBuilder {
                     if files == nil { waits = true }
                     add(row.id, .edit(call, files: files))
                 }
+            case .plan(_, let entries):
+                add(row.id, .plan(entries))
             case .permission(let record):
                 add(row.id, .permission(record, offersChoices: record.request.id == context.choicesFor))
             case .question(let id):
@@ -442,8 +433,7 @@ enum ChatNativeEligibility {
         // The native snippet draws its lines unwrapped; with "Wrap code and diff lines" on, the
         // SwiftUI snippet wraps them.
         case .edit: return !wrapCode
-        // A call holding pictures draws them in SwiftUI under its line (`ToolOutputImages`).
-        case .tool(let call): return !call.hasImages && isOpen("tool-\(call.id)") != true
+        case .tool(let call): return isOpen("tool-\(call.id)") != true
         case .toolGroup(let calls, _): return isOpen("group-\(calls.first?.id ?? "")") != true
         case .thought: return isOpen("thought-\(row.id)") == nil
         default: return true

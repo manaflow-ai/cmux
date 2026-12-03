@@ -1,5 +1,5 @@
 #if os(iOS)
-@testable import CmuxMobileDesign
+import CmuxMobileDesign
 import SwiftUI
 import Testing
 import UIKit
@@ -65,14 +65,10 @@ import UIKit
         return Host(window: window, navigation: navigation, list: list, view: view)
     }
 
-    /// Gives the main run loop time (its display link draws the frames) until `done`, for at most 10 s.
-    /// A sleep, not `Task.yield()`: a main actor that only yields keeps the main queue hot, and a
-    /// loaded CI simulator left the slot open past the old 3 s bound (2026-11-27).
+    /// Yields to the main run loop (its display link draws the frames) until `done`, for at most 3 s.
     private func frames(until done: () -> Bool) async {
-        let deadline = CACurrentMediaTime() + 10
-        while !done(), CACurrentMediaTime() < deadline {
-            try? await Task.sleep(for: .milliseconds(10)) // test: polls the slide until a deadline
-        }
+        let deadline = CACurrentMediaTime() + 3
+        while !done(), CACurrentMediaTime() < deadline { await Task.yield() }
     }
 
     private func views(in root: UIView, where match: (UIView) -> Bool) -> [UIView] {
@@ -167,11 +163,6 @@ import UIKit
         #expect(!refresh.isRefreshing)
         #expect(list.contentInset.top == ListPullToRefresh.slotHeight, "the slot closed while UIKit was still moving the list")
         // At rest inside the slot (20 pt into it): the slot closes and the rows move with it, a little per frame.
-        // The test draws the frames at 120 Hz on a clock of its own: with the display link, a main
-        // thread busy with the bundle's other UI suites drew the whole slide in 2 frames (ios-fast
-        // 46538723418), and the count below measured the load, not the slide.
-        var clock: CFTimeInterval = 0
-        refresh.steppedClock = { clock }
         list.coasting = false
         list.contentOffset.y = -40
         var offsets: [CGFloat] = []
@@ -179,13 +170,8 @@ import UIKit
             if let y = change.newValue?.y { MainActor.assumeIsolated { offsets.append(y) } }
         }
         refresh.endedDecelerating()
-        #expect(refresh.isSliding, "the slot closed at once, with no slide")
-        for _ in 0..<1_000 where refresh.isSliding {
-            clock += 1.0 / 120
-            refresh.stepSlide()
-        }
+        await frames { list.contentInset.top == 0 }
         watch.invalidate()
-        #expect(!refresh.isSliding, "the slide never ended")
         #expect(list.contentInset.top == 0)
         #expect(list.contentOffset.y == 0)
         // The rows glide up with the slot over several frames, never back down (a jump would skip the

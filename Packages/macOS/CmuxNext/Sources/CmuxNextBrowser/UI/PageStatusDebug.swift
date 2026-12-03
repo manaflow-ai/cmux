@@ -18,15 +18,12 @@ import WebKit
 /// one to press. `gone_text` is the sad tab's title, message and button;
 /// `page_pid` a WebKit tab's WebContent process (crash e2e, cx-d0d.2).
 /// `can_go_back` and `can_go_forward` are "1" while the toolbar offers Back
-/// and Forward (restore journey). The find bar's and zoom bubble's fields and
-/// their `press` actions are ``BrowserBubblesDebug``'s.
+/// and Forward (restore journey).
 @MainActor
 public struct PageStatusDebug {
     public let fields: [String: String]
 
     public init(_ chrome: BrowserChromeView, press: String? = nil) {
-        // The find bar's and zoom bubble's actions first, so the holes and fields below see their result.
-        let bubbles = BrowserBubblesDebug(chrome, press: press)
         let status = chrome.pageStatus
         // Only the views made so far: a view never shown is hidden (and stays unmade).
         let error = status.errorViewIfMade.flatMap { $0.isHidden ? nil : $0 }
@@ -42,7 +39,7 @@ public struct PageStatusDebug {
         case "reload" where gone: goneView?.pressReload(); pressed = true
         case "wait" where unresponsive: card?.onWait?(); pressed = true
         case "exit" where unresponsive: card?.onExit?(); pressed = true
-        default: pressed = bubbles.pressed
+        default: pressed = false
         }
         fields = [
             "pressed": pressed ? "1" : "0",
@@ -58,7 +55,7 @@ public struct PageStatusDebug {
             "title": chrome.tab.state.title ?? "",
             "holes": "\(((chrome.tab as? CEFTab)?.pageWindowHoles ?? []).map { [$0.minX, $0.minY, $0.width, $0.height] })",
             "events": CEFEventTrace.recent((chrome.tab as? CEFTab)?.browserID).joined(separator: " | "),
-        ].merging(bubbles.fields) { own, _ in own }
+        ]
     }
 
     private static func webProcess(_ webView: WKWebView) -> Int32? {
