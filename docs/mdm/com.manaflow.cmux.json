@@ -4379,6 +4379,12 @@
       "title" : "Customization notices",
       "type" : "boolean"
     },
+    "customize.editThisView" : {
+      "default" : true,
+      "description" : "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it.",
+      "title" : "Edit This View",
+      "type" : "boolean"
+    },
     "customize.fromTheApp" : {
       "default" : false,
       "description" : "Hold Option over a part of the window to see what changes it, and right-click it for Customize…. Turn this off to hide both.",

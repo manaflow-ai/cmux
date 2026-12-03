@@ -1315,6 +1315,14 @@
           "group": "Customize cmux"
         },
         {
+          "key": "customize.editThisView",
+          "title": "Edit This View",
+          "help": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Customize cmux"
+        },
+        {
           "key": "editor.default",
           "title": "Open in Editor",
           "help": "The app Open in Editor opens a folder or file in; Text Editor, when set, opens files and picks it here. One not installed uses the first editor found.",

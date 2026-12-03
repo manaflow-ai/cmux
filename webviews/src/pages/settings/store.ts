@@ -63,7 +63,6 @@ import {
   type AccountsRun,
   type AllotmentSet,
   type AllotmentView,
-  type BillingSummary,
   type AccountsState,
   type AgentsRun,
   type AgentsState,
@@ -137,6 +136,7 @@ import {
   type CreatedToken,
   type DeveloperTokensRun,
   type DeveloperTokensState,
+  type BillingSummary,
   type CloudPlanLimits,
 } from "./ops";
 
@@ -1425,6 +1425,15 @@ export class SettingsStore {
    * while the person watches. */
   async askCmux(words: string): Promise<Reply<unknown>> {
     return this.runAction("customize.open", { draft: `/customize ${words.trim().replace(/\s+/g, " ")}` });
+  }
+
+  /** Edit this view (on by default, Settings > General: customize.editThisView): the Customize chat opens with a request naming the
+   * section, its React source and `cmux live start`, so the agent's edits show in this page live and
+   * end with Keep or Revert. */
+  async editThisView(section: string, title: string): Promise<Reply<unknown>> {
+    return this.runAction("customize.open", {
+      draft: `/customize ${t("settingsPage.editThisView.draft", title, section)}`,
+    });
   }
 
   /** Runs one of the page's catalog actions (`target` is `kind:id`), then re-reads the lists. */

@@ -466,6 +466,7 @@ contextMenus.showCustomizeItem
 customize.checklist.done
 customize.checklist.enabled
 customize.doctorNotice
+customize.editThisView
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice

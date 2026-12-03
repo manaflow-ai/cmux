@@ -30,6 +30,7 @@ import { arrangeGroups } from "../rowLevels";
 import { PHASE1_CARDS } from "../phase1Overhaul";
 import { Card } from "./cardModules";
 import { LinkMissing } from "./LinkLanding";
+import { SectionTitle } from "./EditThisView";
 import { useLinkLanding } from "./linkLandingModel";
 
 /** One category: its title, the cards before its groups, the groups, the cards after, actions. */
@@ -119,7 +120,7 @@ export function SectionView({
   const cards = arrangeGroups(category.id, groups, focus);
   return (
     <div className="section" data-section={category.id}>
-      <h1 className="section-title">{text(category.title)}</h1>
+      <SectionTitle section={category.id} title={text(category.title)} />
       {unmatched && <LinkMissing name={unmatched} />}
       {lead.map((card) => (
         <CardSlot key={card} card={card} focus={focus} workspace={workspace} reveal={reveal === card} />

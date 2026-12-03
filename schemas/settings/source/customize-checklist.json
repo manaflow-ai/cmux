@@ -34,6 +34,28 @@
           ]
         },
         {
+          "key": "customize.editThisView",
+          "name": "editThisView",
+          "note": "Settings shows an Edit this view button beside each section's title (wow-20 idea 16). It opens the Customize chat with a request that names the section, its React source (webviews/src/pages/settings) and cmux live start, so the agent's edits show in the running page and end with Keep or Revert. On by default for everyone, a normal feature rather than Labs (Leo: \"you should be able to just change your app\"); this switch hides it.",
+          "title": {
+            "key": "settings.customizeChecklist.editThisView",
+            "text": "Edit This View"
+          },
+          "help": {
+            "key": "settings.customizeChecklist.editThisView.help",
+            "text": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it."
+          },
+          "kind": "toggle",
+          "default": true,
+          "keywords": [
+            "edit",
+            "view",
+            "customize",
+            "agent",
+            "live"
+          ]
+        },
+        {
           "key": "customize.checklist.done",
           "name": "done",
           "note": "The ids of the checklist steps the person checked off by hand (cmux-customize checklist.rs STEPS); a step a setting or connection already marks is done without it. An id of a step since removed is ignored.",
