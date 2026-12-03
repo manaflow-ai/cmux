@@ -1,13 +1,24 @@
 import AppKit
 import CmuxNextDesign
+import CmuxNextWakeups
 
 /// The notice at the bottom of the page (the WebKit fallback when Chromium cannot start, a crashed page,
 /// an added extension): the app's shared toast (``CmuxToastView``) with one line of text, an optional
 /// action and a close button, in the toast style the person picked (Lawrence 2026-11-13: one style, picked
 /// in the Toast Playground, for every toast). It belongs to its tab's page, not the window, so the chrome
-/// places it (`PageFloatingOverlays`); it never takes focus, and it waits until closed.
+/// places it (`PageFloatingOverlays`); it never takes focus. It ends on its own after ``shownDuration``
+/// (manaflow-ai/cmux#73296: the WebKit fallback notice stayed until closed); the pointer on it holds it, and
+/// leaving starts its full time again, as every app toast does (``CmuxToastCenter/setHovered(_:_:)``).
 final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
+    /// How long a notice that only informs shows.
+    static let informationalDuration: Duration = .seconds(5)
+    /// How long a notice with an action button shows (a blocked download's Site settings): reading it and
+    /// reaching for the button takes longer, but the offer goes stale, so it still ends on its own.
+    static let actionDuration: Duration = .seconds(10)
+
     var onClose: (() -> Void)?
+    /// Runs when the notice's time ends; the chrome then fades it as the close button does.
+    var onTimeout: (() -> Void)?
     /// The notice's one action (a button before the close button), if any.
     var action: (title: String, run: () -> Void)? {
         didSet { rebuild() }
@@ -24,10 +35,21 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
     /// The toast the notice draws, rebuilt when its text, action or the picked style changes.
     private(set) var toastView: CmuxToastView?
     private let styles: CmuxToastStyleStore
+    private let timer: DemandTimer
+    /// The pointer is on the notice: its time waits.
+    private(set) var isHeld = false
 
-    /// - Parameter styles: The picked toast style (the shared center's), followed while the notice shows.
-    init(styles: CmuxToastStyleStore = CmuxToastCenter.shared.styles) {
+    /// How long this notice shows: longer when it has an action.
+    var shownDuration: Duration { action == nil ? Self.informationalDuration : Self.actionDuration }
+    /// Whether the notice's time is running (tests, diagnostics).
+    var isTimerRunning: Bool { timer.isScheduled }
+
+    /// - Parameters:
+    ///   - styles: The picked toast style (the shared center's), followed while the notice shows.
+    ///   - clock: The clock its time runs on; tests inject a manual one.
+    init(styles: CmuxToastStyleStore = CmuxToastCenter.shared.styles, clock: any Clock<Duration> = ContinuousClock()) {
         self.styles = styles
+        timer = DemandTimer(owner: "browser.notice", clock: clock)
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         styles.follow(self)
@@ -39,7 +61,28 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
 
     func toastStyleDidChange(_ style: CmuxToastStyle) { rebuild() }
 
+    /// Starts the notice's full time over (shown, replaced, or the pointer left it); while the pointer is
+    /// on it, the time waits instead.
+    func restartTimer() {
+        guard !isHeld else { return timer.cancel() }
+        timer.schedule(after: shownDuration, reason: "browser notice timeout") { @MainActor [weak self] in
+            self?.onTimeout?()
+        }
+    }
+
+    /// Stops the notice's time (it is closing, or parked while its tab is hidden).
+    func stopTimer() { timer.cancel() }
+
+    /// The pointer came onto or left the notice: on it, the notice holds; off it, its full time starts again.
+    func pointerChanged(_ hovering: Bool) {
+        guard hovering != isHeld else { return }
+        isHeld = hovering
+        if hovering { timer.cancel() } else if !isDismissing { restartTimer() }
+    }
+
     private func rebuild() {
+        // The old toast goes with whatever hover it had: no exit will come from it, so the hold ends here.
+        if toastView != nil, isHeld { pointerChanged(false) }
         toastView?.removeFromSuperview()
         let toast = CmuxToast(id: "browser.notice", message: text, action: action.map { CmuxToast.Action(title: $0.title) },
                               duration: CmuxToast.untilClosed)
@@ -48,6 +91,7 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
         view.surface?.samplesBehindWindow = false
         view.onAction = { [weak self] in self?.action?.run() }
         view.onClose = { [weak self] in self?.onClose?() }
+        view.onHover = { [weak self] hovering in self?.pointerChanged(hovering) }
         addSubview(view)
         NSLayoutConstraint.activate([
             view.leadingAnchor.constraint(equalTo: leadingAnchor),
