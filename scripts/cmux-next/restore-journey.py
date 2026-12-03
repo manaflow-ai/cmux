@@ -1391,6 +1391,24 @@ def seed_tagents():
         cli("tab", ws["tab_id"], "focus")
 
 
+def tagents_still():
+    """After every row: the terminal agents' workspace shown, each tab in turn, and a still of
+    the window (`final-tagents-<label>.png`), the picture of each agent back in its tab."""
+    if not TAGENTS:
+        return
+    for agent in TAGENTS:
+        if agent.get("tab"):
+            cli("tab", agent["tab"], "focus", quiet=True)
+        time.sleep(1)  # one frame of the shown tab; the still is evidence only, no row reads it
+        topo = topology()
+        tagents = {ws.get("id") for ws in rj_workspaces(topo) if ws.get("name") == "rj-tagents"}
+        for window in topo.get("windows", []):
+            if tagents & set(window.get("workspaces", [])):
+                rpc("debug.window_snapshot", {"window": window.get("key"),
+                                              "path": os.path.join(opts.out, f"final-tagents-{agent['label']}.png")}, timeout=60)
+                break
+
+
 def chat_items(label, items, raw):
     """Rows for each seeded chat: where its tab is, what its acpmux record keeps, what its page
     shows, and a new turn it answers (live)."""
@@ -1893,6 +1911,11 @@ def snapshot(label):
     if os.path.exists(PIDFILE):
         pid = int(open(PIDFILE).read().strip() or 0)
     for tp, term in terms.items():
+        if not term:
+            # A tab with no terminal id at the snapshot (one still respawning): a failing row,
+            # not a crash of the run.
+            items[f"{tp}.terminal"] = "no terminal id at the snapshot"
+            continue
         info = terminal_items(term)
         raw[f"terminal {tp}"] = info
         raw[f"terminal {tp} rows"] = HISTORY_BY_SHA.get(info["history_sha"])
@@ -3075,6 +3098,7 @@ def main():
     say(f"local pages at {base}; daemon {daemon_socket()}")
     try:
         journey(base)
+        tagents_still()
     except SystemExit as stop:  # --max-seconds, a signal, or the parent gone: keep the rows so far
         RESULTS.append(("journey finished", False, f"stopped early: {stop.code}", "harness"))
     finally:
