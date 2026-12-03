@@ -16,8 +16,13 @@ final class DevSwitchesUITests: XCTestCase {
                                 "-cmuxMobile.settings.appearance", appearance] + extra
         app.launch()
         app.passFirstRunSetup()
-        // Switches persist in the app's defaults (another suite's run, an earlier failure): start clean.
+        // Switches persist in the app's defaults (another suite's run, an earlier failure): start clean,
+        // and let the reset land before the test opens its own links (two quick opens can apply out of order).
+        XCTAssertTrue(app.buttons["settings.devswitch.tabs.history"].waitForExistence(timeout: 30), "Switches page\n\(app.debugDescription)")
         app.open(URL(string: "cmux-dev://switch?reset=1")!)
+        XCTAssertTrue(waitFor(app.buttons["settings.devswitch.tabs.history"], showing: "Thumb Dock"), "reset landed")
+        XCTAssertTrue(app.buttons["settings.devswitch.resetAll"].waitForExistence(timeout: 5))
+        pause(1.5)
         return app
     }
 
@@ -26,10 +31,13 @@ final class DevSwitchesUITests: XCTestCase {
         for appearance in ["light", "dark"] {
             let app = launchOnSwitches(appearance)
             // A stored switch the catalog does not list (another lane's).
+            let other = app.descendants(matching: .any)["settings.devswitch.other.demo.lane"].firstMatch
             app.open(URL(string: "cmux-dev://switch?name=demo.lane&value=b")!)
+            // One more open if a late reset from the launch cleared it.
+            if !other.waitForExistence(timeout: 5) { app.open(URL(string: "cmux-dev://switch?name=demo.lane&value=b")!) }
             let row = app.buttons["settings.devswitch.tabs.history"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(appearance): Tab History row\n\(app.debugDescription)")
-            XCTAssertTrue(app.descendants(matching: .any)["settings.devswitch.other.demo.lane"].firstMatch.waitForExistence(timeout: 5),
+            XCTAssertTrue(other.waitForExistence(timeout: 5),
                           "\(appearance): the uncataloged switch is listed")
             pause(1)
             attach(app, "switches-\(appearance)-1-page")
