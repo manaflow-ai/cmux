@@ -38,6 +38,12 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var contextMenu: ((Item) -> UIMenu?)?
+    var canEdit: ((Item) -> Bool)?
+    var holdsReorders = false
+    var control: PagedListControl<Item.ID>?
+    /// The screen's EditButton (``pagedEditable(_:)``).
+    @Environment(\.editMode) private var editMode
     var endLabel: LocalizedStringKey?
     // placeholder-ok: the first page of a list with nothing kept to draw (a screen with kept rows passes `.loaded`).
     var loadingLabel: LocalizedStringKey = "Loading…"
@@ -185,7 +191,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
-                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway)
+                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
+                        contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
+                        holdsReorders: holdsReorders, control: control)
     }
 
     @ViewBuilder private var plain: some View {
@@ -295,6 +303,45 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public func pagedOnAwayChange(_ action: @escaping @MainActor (Bool) -> Void) -> Self {
         var copy = self
         copy.onAway = action
+        return copy
+    }
+
+    /// A long press on a row opens this menu, built from the row's value as the menu opens (nil: no
+    /// menu for that row). The lifted preview is the row's cell, and the menu goes back to it.
+    public func pagedContextMenu(_ menu: @escaping (Item) -> UIMenu?) -> Self {
+        var copy = self
+        copy.contextMenu = menu
+        return copy
+    }
+
+    /// The list edits with the screen's `EditButton` (the environment's edit mode): rows `canEdit`
+    /// accepts show the delete control, which reveals their trailing swipe actions
+    /// (``pagedSwipeActions(allowsFullSwipe:_:)``, where the screen's Delete or Remove lives), as a
+    /// SwiftUI `List` row with `onDelete` does. Without swipe actions the control shows but does nothing.
+    /// For short lists (Settings Devices): an editable list draws every row in a list cell, which asks
+    /// its hosted row for a separator inset on each layout (costly on a long list).
+    public func pagedEditable(_ canEdit: @escaping (Item) -> Bool = { _ in true }) -> Self {
+        var copy = self
+        copy.canEdit = canEdit
+        return copy
+    }
+
+    /// A reorder (the rows shown, in another order or other sections: a row into or out of Needs You,
+    /// a pin) waits while the person scrolls, and lands in one pass when the list rests: a list never
+    /// reorders under the finger. At rest at the top the rows slide to their new places (none with
+    /// Reduce Motion); below it the row being read stays put. Rows that arrive or leave, and new
+    /// values for rows shown, apply at once.
+    public func pagedHoldsReorders(_ holds: Bool = true) -> Self {
+        var copy = self
+        copy.holdsReorders = holds
+        return copy
+    }
+
+    /// Lets the screen scroll the list to a row and read where its visible area ends
+    /// (``PagedListControl``).
+    public func pagedControl(_ control: PagedListControl<Item.ID>) -> Self {
+        var copy = self
+        copy.control = control
         return copy
     }
 
@@ -580,6 +627,11 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var contextMenu: ((Item) -> UIMenu?)?
+    var canEdit: ((Item) -> Bool)?
+    var isEditing = false
+    var holdsReorders = false
+    var control: PagedListControl<Item.ID>?
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -611,6 +663,10 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway
+        controller.contextMenu = contextMenu
+        controller.canEdit = canEdit
+        controller.holdsReorders = holdsReorders
+        controller.attach(control)
         controller.loadMore = loadMore
         controller.loadNewer = loadNewer ?? {}
         controller.onReading = onReading
@@ -625,6 +681,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.setRefresh(refresh)
         if listHeader != nil || listFooter != nil { controller.redrawChrome() }
         controller.update(sections: sections, edge: edge, newerEdge: newerEdge)
+        controller.setEditing(isEditing)
     }
 }
 
