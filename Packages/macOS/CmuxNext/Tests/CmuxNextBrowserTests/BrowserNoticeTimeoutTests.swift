@@ -91,6 +91,27 @@ import Testing
         #expect(timeouts == 0)
     }
 
+    @Test func aParkedNoticeWaitsAndStartsItsFullTimeWhenBackOnScreen() async throws {
+        let clock = ManualClock()
+        let notice = BrowserNoticeView(clock: clock)
+        var timeouts = 0
+        notice.onTimeout = { timeouts += 1 }
+        notice.restartTimer()
+        try await Self.advance(clock, by: .seconds(4))
+        notice.pageOverlayOnScreenChanged(false)
+        notice.restartTimer()
+        #expect(notice.isParked && !notice.isTimerRunning, "off screen, a new show still waits")
+        clock.advance(by: .seconds(60))
+        await Self.settle()
+        #expect(timeouts == 0)
+        notice.pageOverlayOnScreenChanged(true)
+        try await Self.advance(clock, by: .seconds(4))
+        #expect(timeouts == 0, "back on screen, it has its full five seconds")
+        clock.advance(by: .seconds(1))
+        await Self.settle()
+        #expect(timeouts == 1)
+    }
+
     // MARK: Through the chrome and the tab state
 
     private static func chrome(clock: ManualClock) -> (BrowserChromeView, NSWindow, MockBrowserTab) {
@@ -171,6 +192,30 @@ import Testing
         chrome.bind(a, state: stateA)
         try await Self.advance(clock, by: .seconds(4))
         #expect(chrome.noticeText == "for a", "back on screen, it has its full time again")
+        clock.advance(by: .seconds(1))
+        await Self.settle()
+        #expect(chrome.noticeText == nil)
+    }
+
+    @Test func aNoticeOnAHiddenPageWaitsUntilThePageShowsAgain() async throws {
+        let clock = ManualClock()
+        let (chrome, window, tab) = Self.chrome(clock: clock)
+        defer {
+            window.close()
+            BrowserPageRetirement(tab: tab, chrome: chrome).retire()
+        }
+        chrome.showNotice("Opened in WebKit")
+        try await Self.advance(clock, by: .seconds(3))
+        // The pane hid without a tab switch (PageFloatingOverlays parks the card).
+        chrome.isHidden = true
+        chrome.syncPageOverlays()
+        clock.advance(by: .seconds(30))
+        await Self.settle()
+        #expect(chrome.noticeText == "Opened in WebKit", "no time runs while nobody can see it")
+        chrome.isHidden = false
+        chrome.syncPageOverlays()
+        try await Self.advance(clock, by: .seconds(4))
+        #expect(chrome.noticeText == "Opened in WebKit", "shown again, it gets its full five seconds")
         clock.advance(by: .seconds(1))
         await Self.settle()
         #expect(chrome.noticeText == nil)

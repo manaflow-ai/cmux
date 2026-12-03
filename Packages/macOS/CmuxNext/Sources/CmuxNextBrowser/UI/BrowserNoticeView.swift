@@ -9,7 +9,7 @@ import CmuxNextWakeups
 /// places it (`PageFloatingOverlays`); it never takes focus. It ends on its own after ``shownDuration``
 /// (manaflow-ai/cmux#73296: the WebKit fallback notice stayed until closed); the pointer on it holds it, and
 /// leaving starts its full time again, as every app toast does (``CmuxToastCenter/setHovered(_:_:)``).
-final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
+final class BrowserNoticeView: NSView, CmuxToastStyleFollowing, PageOverlayPresence {
     /// How long a notice that only informs shows.
     static let informationalDuration: Duration = .seconds(5)
     /// How long a notice with an action button shows (a blocked download's Site settings): reading it and
@@ -38,6 +38,9 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
     private let timer: DemandTimer
     /// The pointer is on the notice: its time waits.
     private(set) var isHeld = false
+    /// Its page is off screen (another tab shows, the pane hid): its time waits, and starts over in full when
+    /// it shows again (``PageFloatingOverlays`` reports it).
+    private(set) var isParked = false
 
     /// How long this notice shows: longer when it has an action.
     var shownDuration: Duration { action == nil ? Self.informationalDuration : Self.actionDuration }
@@ -64,7 +67,7 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
     /// Starts the notice's full time over (shown, replaced, or the pointer left it); while the pointer is
     /// on it, the time waits instead.
     func restartTimer() {
-        guard !isHeld else { return timer.cancel() }
+        guard !isHeld, !isParked else { return timer.cancel() }
         timer.schedule(after: shownDuration, reason: "browser notice timeout") { @MainActor [weak self] in
             self?.onTimeout?()
         }
@@ -72,6 +75,11 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
 
     /// Stops the notice's time (it is closing, or parked while its tab is hidden).
     func stopTimer() { timer.cancel() }
+
+    func pageOverlayOnScreenChanged(_ onScreen: Bool) {
+        isParked = !onScreen
+        if onScreen, !isDismissing { restartTimer() } else { timer.cancel() }
+    }
 
     /// The pointer came onto or left the notice: on it, the notice holds; off it, its full time starts again.
     func pointerChanged(_ hovering: Bool) {
@@ -100,6 +108,11 @@ final class BrowserNoticeView: NSView, CmuxToastStyleFollowing {
             view.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         toastView = view
+        // A toast swapped in under a still pointer gets no enter event: compute its hover now that it is placed.
+        if let window {
+            layoutSubtreeIfNeeded()
+            PointerHover.refresh(in: window)
+        }
     }
 
     /// This view's tree with each frame and any label text (diagnostics:
