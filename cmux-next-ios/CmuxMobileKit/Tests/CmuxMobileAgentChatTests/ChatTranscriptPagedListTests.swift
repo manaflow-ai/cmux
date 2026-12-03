@@ -243,6 +243,37 @@ import UIKit
 
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
     /// streams below them. The layout's own correction and PagedList's anchor both run then.
+    /// A row above the reader gets its native layout after it shows at its estimate (an older
+    /// page's rows land in pieces, the slower the host the later): nothing PagedList holds changes,
+    /// so the layout takes the row's real height outside PagedList's update and must keep the row
+    /// being read itself. It moved by the row's height difference on slow hosts (165 pt, review r5).
+    @Test func aRowAboveTheReaderLaidOutLateMovesNothingTheyRead() async throws {
+        let transcript = try await transcript(turns: 0 ..< 90)
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 2, animated: false)
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        let readerTop = try #require(list.layout.top(of: before.id))
+        // Rows above the reader still at their estimate, whose native layout can be made now.
+        let waiting = list.layout.items.filter { item in
+            !item.exact && list.canLayOut(item.id) && (list.layout.top(of: item.id) ?? .infinity) < readerTop
+        }
+        try #require(!waiting.isEmpty, "no row above the reader waits for its layout")
+        var worst: CGFloat = 0
+        var grew: CGFloat = 0
+        for item in waiting.suffix(12) {
+            let height = list.layout.height(of: item.id) ?? 0
+            list.layOutNow(item.id)
+            await transcript.settle()
+            grew += abs((list.layout.height(of: item.id) ?? height) - height)
+            let top = try #require(list.layout.top(of: before.id))
+            worst = max(worst, abs((top - transcript.scroll.contentOffset.y) - before.y))
+        }
+        try #require(grew > 1, "the rows laid out kept their estimated heights: the test changes nothing")
+        #expect(worst <= 0.5, "rows above the reader taking their real height (\(grew) pt in all) moved the row being read \(worst) pt")
+    }
+
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
@@ -261,7 +292,7 @@ import UIKit
                 + "readerY=\(y.map { String(format: "%.2f", $0) } ?? "-") applies=\(list.applies) shown=\(list.shownIDs.count) "
                 + "layout=\(list.layout.items.count) cv=\(list.collectionView.numberOfItems(inSection: 0)) exact=\(list.layout.items.filter(\.exact).count) "
                 + "turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") loadingEarlier=\(transcript.store.isLoadingEarlier) "
-                + "following=\(transcript.surface.following) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
+                + "following=\(transcript.surface.following) keeps=\(list.layout.readerKeeps) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
         }
         transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
         await transcript.settle()
