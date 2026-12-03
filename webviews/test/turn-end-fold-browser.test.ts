@@ -222,7 +222,8 @@ await requireBrowserLane("turn-end-fold-browser.test.ts", async () => {
     family: string,
     openGroup: boolean,
     reducedMotion: "reduce" | "no-preference" = "no-preference",
-    look?: string,
+    // `fade`, whose fold plays, unless a test names another (the shipped `anchored-snap` draws the swap in one frame).
+    look = "fade",
   ) {
     summary.harness = family;
     summary.family = family;

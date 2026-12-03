@@ -3,7 +3,7 @@
 // (bench/linkModel.ts) and the numbers read from a relaunch's painted frames (bench/restartSettled.ts).
 import { describe, expect, test } from "bun:test";
 import { LinkPipe, linkProfile, linkProfiles, schedule, ZLIB_MIN_BYTES, zlibWire } from "../bench/linkModel";
-import { movedPx, restartSettled, goneRows } from "../bench/restartSettled";
+import { movedPx, restartSettled, goneRows, turnEndFrame } from "../bench/restartSettled";
 import { classifyFrames, type FrameRecord } from "../src/agent-session/acpmux/firstLoadFrames";
 
 describe("link model", () => {
@@ -67,7 +67,11 @@ describe("link model", () => {
 });
 
 const COMPOSER = { top: 680, height: 96 };
-const frame = (t: number, rows: { id: string; top: number; text?: string }[], composer = COMPOSER): FrameRecord => ({
+const frame = (
+  t: number,
+  rows: { id: string; top: number; text?: string; error?: boolean }[],
+  composer = COMPOSER,
+): FrameRecord => ({
   t,
   copyShown: false,
   rows,
@@ -88,6 +92,9 @@ describe("restart to settled", () => {
       shiftPxSum: 0,
       goneRows: 0,
       goneFrames: 0,
+      foldedRows: 0,
+      errorsGone: 0,
+      turnEndShifts: 0,
     });
   });
 
@@ -127,10 +134,10 @@ describe("restart to settled", () => {
         { id: "reply", top: 140 },
       ]),
     ];
-    expect(goneRows(frames)).toEqual({ rows: 2, frames: 2 });
+    expect(goneRows(frames)).toMatchObject({ rows: 2, frames: 2 });
     expect(restartSettled(frames, classifyFrames(frames), 650)).toMatchObject({ goneRows: 2, goneFrames: 2 });
-    expect(goneRows([frame(80, [{ id: "a", top: 100 }])])).toEqual({ rows: 0, frames: 0 });
-    expect(goneRows([])).toEqual({ rows: 0, frames: 0 });
+    expect(goneRows([frame(80, [{ id: "a", top: 100 }])])).toMatchObject({ rows: 0, frames: 0 });
+    expect(goneRows([])).toMatchObject({ rows: 0, frames: 0 });
   });
 
   test("a row drawn under another id with the same words is the same row, not a gone one", () => {
@@ -139,14 +146,77 @@ describe("restart to settled", () => {
       frame(80, [{ id: "evt-9", top: 100, text: "Answer" }]),
       frame(700, [{ id: "row-9", top: 100, text: "Answer" }]),
     ];
-    expect(goneRows(frames)).toEqual({ rows: 0, frames: 0 });
+    expect(goneRows(frames)).toMatchObject({ rows: 0, frames: 0 });
     frames.unshift(frame(60, [{ id: "evt-8", top: 60, text: "Ran 4 commands" }]));
-    expect(goneRows(frames)).toEqual({ rows: 1, frames: 1 });
+    expect(goneRows(frames)).toMatchObject({ rows: 1, frames: 1 });
   });
 
   test("a composer that grew counts its growth; sub-pixel rounding counts nothing", () => {
     const rows = [{ id: "a", top: 100 }];
     expect(movedPx(frame(0, rows), frame(1, rows, { top: 660, height: 116 }))).toBe(20);
     expect(movedPx(frame(0, rows), frame(1, [{ id: "a", top: 100.5 }]))).toBe(0);
+  });
+
+  // Leo, 2026-11-30 (ask-8789813421): "THERE WAS A FUCKIGN ERROR MESSAGE AND THEN IT FUCKING
+  // DISAPPEARED ... EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP".
+  test("a row folded under a Worked for the last frame draws is there, not gone; an error that went is counted", () => {
+    const running = frame(80, [
+      { id: "user-2", top: 40 },
+      { id: "worked-user-2", top: 80 },
+      { id: "note", top: 120 },
+      { id: "notice-1", top: 160, error: true },
+      { id: "thinking-live", top: 200 },
+    ]);
+    const ended = frame(700, [
+      { id: "user-2", top: 80 },
+      { id: "worked-user-2", top: 120 },
+      { id: "notice-1", top: 160, error: true },
+      { id: "answer", top: 200 },
+    ]);
+    expect(goneRows([running, ended], true)).toEqual({ rows: 0, frames: 0, folded: 1, errors: 0 });
+    // The error folded too: counted, never as folded.
+    const lost = frame(700, [
+      { id: "user-2", top: 80 },
+      { id: "worked-user-2", top: 160 },
+      { id: "answer", top: 200 },
+    ]);
+    expect(goneRows([running, lost], true)).toEqual({ rows: 1, frames: 1, folded: 1, errors: 1 });
+    // No fold left over them: gone.
+    const flat = frame(700, [{ id: "answer", top: 200 }]);
+    expect(goneRows([running, flat], true)).toMatchObject({ folded: 0, errors: 1 });
+  });
+
+  test("the turn ends in the first frame after the last one with its live line, and shifts count from it", () => {
+    const live = (t: number, top: number) =>
+      frame(t, [
+        { id: "worked-user-2", top },
+        { id: "thinking-live", top: top + 40 },
+      ]);
+    const done = (t: number, top: number) =>
+      frame(t, [
+        { id: "worked-user-2", top },
+        { id: "answer", top: top + 40 },
+      ]);
+    const frames = [live(80, 100), live(96, 100), done(112, 100), done(128, 140), done(144, 140)];
+    expect(turnEndFrame(frames)).toBe(2);
+    expect(turnEndFrame(frames.slice(0, 2))).toBeUndefined();
+    expect(turnEndFrame([done(80, 100)])).toBeUndefined();
+    const settled = restartSettled(frames, classifyFrames(frames), 100, true);
+    expect(settled.turnEndShifts).toBeGreaterThan(0);
+    const still = [live(80, 100), done(112, 100), done(128, 100)];
+    expect(restartSettled(still, classifyFrames(still), 100, true).turnEndShifts).toBe(0);
+    // The turn's footer drawn under the answer in the space the live line kept, nothing moving, is no
+    // shift; the same footer pushing the answer up is one.
+    const footer = (t: number, top: number) =>
+      frame(t, [
+        { id: "worked-user-2", top },
+        { id: "answer", top: top + 40 },
+        { id: "summary-turn-2", top: top + 80 },
+      ]);
+    const inPlace = [live(80, 100), done(112, 100), footer(128, 100)];
+    expect(classifyFrames(inPlace).shiftAt.length).toBe(2);
+    expect(restartSettled(inPlace, classifyFrames(inPlace), 100, true).turnEndShifts).toBe(0);
+    const pushed = [live(80, 100), done(112, 100), footer(128, 60)];
+    expect(restartSettled(pushed, classifyFrames(pushed), 100, true).turnEndShifts).toBe(1);
   });
 });

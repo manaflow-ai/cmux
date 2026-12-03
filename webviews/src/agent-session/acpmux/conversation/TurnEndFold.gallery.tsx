@@ -6,7 +6,7 @@
 // "Worked for" on the house settle (turnEndFold.ts). The arms compare how the rows that fold go
 // (`data-turn-end-fold`): `wipe` (the fold matrix's pick, scripts/fold-matrix.ts) slides nothing:
 // an edge runs down from the Worked for line, the new frame above it and the old below; `snapshot`
-// cross-dissolves the two frames in place; `fade`, shipped, fades each where it was while the answer and the rows
+// cross-dissolves the two frames in place; `fade`, shipped until 2026-12-02 (now `anchored-snap`), fades each where it was while the answer and the rows
 // above slide to the folded line; `tuck` slides them up under the line as they fade; `stagger` fades
 // them from the last up. `live` stops before the end: the work in sight, nothing folded. The `-long`
 // states run a longer turn (a third run of calls) whose fold moves the answer far: it still ends with
@@ -350,6 +350,10 @@ export default componentEntry<{
     "edge-long": { props: { variant: "edge", long: true }, play: runToFold },
     anchored: { props: { variant: "anchored" }, play: runToFold },
     "anchored-long": { props: { variant: "anchored", long: true }, play: runToFold },
+    // Leo, 2026-11-30: "EITHER KEEP THE RENDER OR REMOVE THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP".
+    // Shipped (2026-12-02), beside `fade` (one setting away) and `anchored`: the fold in one frame, the reader's row held in place.
+    "anchored-snap": { props: { variant: "anchored-snap" }, play: runToFold },
+    "anchored-snap-long": { props: { variant: "anchored-snap", long: true }, play: runToFold },
     wipe: { props: { variant: "wipe" }, play: runToFold },
     "wipe-long": { props: { variant: "wipe", long: true }, play: runToFold },
     snapshot: { props: { variant: "snapshot" }, play: runToFold },

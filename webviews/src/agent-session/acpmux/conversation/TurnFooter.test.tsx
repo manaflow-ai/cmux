@@ -324,3 +324,17 @@ test("a failed turn that said nothing draws no footer once its card is gone", ()
   const spoke = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, text: "Half an answer", recovered: true }} />);
   expect(spoke).toContain("cv-turn-actions");
 });
+
+// The same ask, on a failed turn that did work before it failed: once its card went, its row is any
+// turn's row (shown on hover), never Copy, Fork and Pin held in sight under no card.
+test("a failed turn that did work keeps its row but stops holding its icons in sight once its card is gone", () => {
+  const failedRow = footer({ status: "failed", error: "boom", seq: 4, toolCount: 2, turnCopy: [{ text: "ran ls" }] });
+  const live = renderToStaticMarkup(<TurnFooter row={failedRow} />);
+  expect(live).toContain("cv-turn-error");
+  expect(live).toContain("cv-turn-actions--failed");
+  const recovered = renderToStaticMarkup(<TurnFooter row={{ ...failedRow, recovered: true }} />);
+  expect(recovered).not.toContain("cv-turn-error");
+  expect(recovered).toContain("cv-turn-actions");
+  expect(recovered).not.toContain("cv-turn-actions--failed");
+  expect(recovered).toContain('aria-label="Copy"');
+});

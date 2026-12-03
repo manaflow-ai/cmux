@@ -451,6 +451,9 @@ if (FIXTURE !== "plain" && (RUNNING || CONTENT !== "plain"))
 /// (turn_end on) and session ready, pushed live. goneRows then also counts rows the fold removed (Leo: "i see this rush
 /// and barrage of tool calls and message on a sort of "renewed-load" of chats. but they get folded/hidden anyways").
 const OPEN = process.env.OPEN === "1";
+const EXPERIMENTS: Record<string, string> | undefined = process.env.EXPERIMENTS
+  ? (JSON.parse(process.env.EXPERIMENTS) as Record<string, string>)
+  : undefined;
 if (OPEN && FIXTURE !== "work") throw new Error("OPEN=1 needs FIXTURE=work");
 const OPEN_ENDS_MS = OPEN ? Number(process.env.OPEN_ENDS_MS ?? 1500) : 0;
 const [workRecords, openEnd] = (() => {
@@ -1158,13 +1161,15 @@ function recordFrames({ windowMs, latest, hostTag }: { windowMs: number; latest:
     const rootHidden = !host && document.getElementById("root")?.style.opacity === "0";
     const scroller = scope.querySelector<HTMLElement>(".acpmux-scroll");
     const view = rootHidden ? undefined : scroller?.getBoundingClientRect();
-    const rows: (Row & { text: string })[] = [];
+    const rows: (Row & { text: string; error?: boolean })[] = [];
     if (view)
       for (const row of Array.from(scope.querySelectorAll<HTMLElement>(".acpmux-row[data-row-id]"))) {
         const box = row.getBoundingClientRect();
         if (box.height <= 0 || box.bottom <= view.top || box.top >= view.bottom) continue;
         if (Number(getComputedStyle(row).opacity) === 0) continue;
-        rows.push({ id: row.dataset.rowId ?? "", top: box.top, text: row.textContent ?? "" });
+        // An error row: a notice (rows/NoticeRow) or a failed turn's card (TurnRows.tsx TurnFailure).
+        const error = row.classList.contains("acpmux-notice") || row.querySelector(".cv-turn-error") !== null;
+        rows.push({ id: row.dataset.rowId ?? "", top: box.top, text: row.textContent ?? "", ...(error && { error }) });
       }
     rows.sort((a, b) => a.top - b.top);
     const composer = rootHidden
@@ -1941,6 +1946,13 @@ try {
     ends = false,
   ) => {
     await installPaintedFrames(page);
+    // EXPERIMENTS='{"turn-end-fold-look":"anchored-snap"}': dev-setting arms for the page (experiment.ts
+    // `cmuxExperiments`), so a replay compares arms on one fixture.
+    if (EXPERIMENTS)
+      await page.addInitScript((arms) => {
+        const scope = globalThis as { cmuxExperiments?: Record<string, string> };
+        scope.cmuxExperiments = { ...scope.cmuxExperiments, ...arms };
+      }, EXPERIMENTS);
     if (BRIDGE) await serveBridge(page);
     await page.addInitScript(installHost, {
       tail,
@@ -2656,6 +2668,9 @@ try {
       goneRows: median(settled.map((one) => one.goneRows)),
       goneFrames: median(settled.map((one) => one.goneFrames)),
       goneRowsMax: max(settled.map((one) => one.goneRows)),
+      foldedRows: median(settled.map((one) => one.foldedRows)),
+      errorsGone: max(settled.map((one) => one.errorsGone)),
+      turnEndShifts: max(settled.map((one) => one.turnEndShifts)),
       bytesDown: median(rounds.map((r) => r.bytesDown)),
       wireDown: median(rounds.map((r) => r.wireDown)),
       zlib: LINK_ZLIB,
@@ -2856,6 +2871,18 @@ try {
   }
   console.log(`FIRST_LOAD_JSON ${JSON.stringify(json)}`);
   printProfile();
+  // A turn that ends in the run (OPEN_ENDS_MS) fails it when its end took an error row off the
+  // screen, or moved what the reader had in view (Leo, 2026-11-30: "EITHER KEEP THE RENDER OR REMOVE
+  // THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP"). Rows folded under a closed "Worked for" are there.
+  const turnEnd = Object.values(json)
+    .filter((value): value is { errorsGone?: number; turnEndShifts?: number } => typeof value === "object" && !!value)
+    .filter((value) => "turnEndShifts" in value);
+  if (OPEN_ENDS_MS > 0 && turnEnd.some((one) => (one.errorsGone ?? 0) > 0 || (one.turnEndShifts ?? 0) > 0)) {
+    console.error(
+      `first-load-after-restart: the open turn's end took an error row away or moved the view (${JSON.stringify(turnEnd.map(({ errorsGone, turnEndShifts }) => ({ errorsGone, turnEndShifts })))})`,
+    );
+    process.exitCode = 1;
+  }
   if (GATE && failed) {
     console.error(
       "first-load-after-restart: a round exceeded 2000 ms to transcript, blanked after content, moved it, lost a composer chip it had drawn, or never drew live content (GATE=1)",

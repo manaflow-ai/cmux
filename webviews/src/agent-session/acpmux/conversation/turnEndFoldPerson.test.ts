@@ -12,6 +12,9 @@ import type { AcpmuxRow } from "../model";
 import { foldCrossesPerson, TURN_END_PACE_MS, type TurnEndCapture } from "./turnEndFold";
 import { LIVE_THINKING } from "./turns";
 
+/// A page whose folds play the `fade` look (the shipped `anchored-snap` draws the swap in one frame).
+const FADE_PAGE = '<!doctype html><html data-turn-end-fold="fade"><main></main></html>';
+
 const drawn = (id: string, top: number, extra: { person?: boolean; gone?: boolean } = {}) => ({
   id,
   top,
@@ -79,7 +82,7 @@ for (const [steered, snap] of [
   test(`a turn's end ${steered ? (snap ? "with a steer, snap, plays nothing" : "with a steer plays the crossing fold") : "with no steer folds"}, read off the drawn rows`, async () => {
     const { JSDOM } = await import("jsdom");
     const { captureTurnEnd, playTurnEnd, settleTurnEnd } = await import("./turnEndFold");
-    const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+    const dom = new JSDOM(FADE_PAGE, { pretendToBeVisual: true });
     const thread = dom.window.document.querySelector<HTMLElement>("main")!;
     if (snap) thread.setAttribute("data-turn-end-cross", "snap");
     const proto = dom.window.HTMLElement.prototype;
@@ -173,7 +176,7 @@ for (const [steered, snap] of [
 test("a kept row the swap draws across the person's message goes with the copies", async () => {
   const { JSDOM } = await import("jsdom");
   const { captureTurnEnd } = await import("./turnEndFold");
-  const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+  const dom = new JSDOM(FADE_PAGE, { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   const proto = dom.window.HTMLElement.prototype;
   Object.defineProperty(proto, "offsetTop", {
@@ -230,7 +233,7 @@ test("the crossing fold's clocks are the page's settle token", async () => {
   const { JSDOM } = await import("jsdom");
   const { turnEndCrossTiming } = await import("./turnEndFold");
   const { MOTION_MS, MOTION_SETTLE_MS } = await import("../../../motion/scale.generated");
-  const dom = new JSDOM("<!doctype html><main></main>", { pretendToBeVisual: true });
+  const dom = new JSDOM(FADE_PAGE, { pretendToBeVisual: true });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
   // The shipped pace (120 ms) scales the settle's clocks; the settle's own pace (180) reads them as set.
   expect(turnEndCrossTiming(thread)).toMatchObject({

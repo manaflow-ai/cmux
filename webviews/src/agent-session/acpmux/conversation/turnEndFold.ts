@@ -72,6 +72,9 @@ import { turnEndFoldLook, turnEndRecapLook, turnEndSubagentLook, turnEndCrossLoo
 ///   row travels farther than it is seen (long turns otherwise bring rows from hundreds of px up).
 /// - `anchored` (view offset): `fade`, scrolled so the kept row nearest the center lands where it was
 ///   drawn; the height change goes to rows around it (at the bottom, the bottom wins).
+/// - `anchored-snap`: the swap in one frame, no motion and no space held between, scrolled at once so
+///   the kept row nearest the center stays where the reader saw it (Leo, 2026-11-30: "EITHER KEEP THE
+///   RENDER OR REMOVE THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP").
 ///
 /// Reveal/replace family (Leo, 2026-11-22: "the folding or whatever so-called you... have identified
 /// interesting things. but these have conflating variables ... go explore"): nothing slides. Moved rows
@@ -99,6 +102,7 @@ export type TurnEndLook =
   | "water"
   | "edge"
   | "anchored"
+  | "anchored-snap"
   | "snapshot"
   | "wipe"
   | "sprout"
@@ -120,6 +124,7 @@ export const TURN_END_LOOKS: readonly TurnEndLook[] = [
   "water",
   "edge",
   "anchored",
+  "anchored-snap",
   "snapshot",
   "wipe",
   "sprout",
@@ -315,6 +320,8 @@ export type TurnEndCapture = {
   /// rule 1). Still captured so the end settles the earlier fold, follow motion and tail glide's held clip;
   /// without it a paused clip hid the reply's last lines (review of cmux#41034).
   silent?: boolean;
+  /// The view was at its end then (the reader following the latest row): `anchored-snap` keeps it there.
+  atEnd?: boolean;
 };
 
 /// What a fold plays, so a later fold or an unmount can settle it first.
@@ -451,7 +458,8 @@ export function captureTurnEnd(
         (replaces || (swapsSubagents && isSubagentNode(node))) && { snapshot: snapshotOf(node, id) }),
     };
   });
-  return { rows, scrollTop: scroller.scrollTop, sessionId };
+  const atEnd = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop <= 1;
+  return { rows, scrollTop: scroller.scrollTop, sessionId, ...(atEnd && { atEnd }) };
 }
 
 /// Kept rows the swap draws across a person's message from where they are now (turns.ts
@@ -514,7 +522,7 @@ export function turnEndLook(node: Element): TurnEndLook {
   const set = node.closest(`[${TURN_END_LOOK_ATTR}]`)?.getAttribute(TURN_END_LOOK_ATTR);
   if (TURN_END_LOOKS.includes(set as TurnEndLook)) return set as TurnEndLook;
   const arm = experimentArm(turnEndFoldLook);
-  return TURN_END_LOOKS.includes(arm) ? arm : "fade";
+  return TURN_END_LOOKS.includes(arm) ? arm : "anchored-snap";
 }
 
 /// `glide`'s curve: soft start and landing, so no frame takes the biggest step first.
@@ -1204,6 +1212,38 @@ function playReplace(
 }
 
 /// Plays the fold the swap after `capture` makes, from the pass that placed the new rows. Rows drawn before and now slide to their place, removed rows get a copy where they were drawn, added rows fade in. Rows are re-placed while it plays (new row measured, bottom pinned): each time every start is re-read against the new place on the fold's one clock, so motion lands where rows are, not where an estimate put them. Undefined when nothing moves (another chat, or no row both drawn then and now, or gone). Passes stop with the fold: its timer, a later fold, or unmount.
+/// The kept row the reader is on: the one drawn nearest the view's center before the swap.
+function readerRow(rows: readonly Drawn[], scroller: HTMLElement): Drawn | undefined {
+  const view = scroller.getBoundingClientRect();
+  const center = view.top + scroller.clientHeight / 2;
+  const away = (row: Drawn) => {
+    const bottom = row.top + (row.height ?? 0);
+    return row.top <= center && center <= bottom ? 0 : Math.min(Math.abs(row.top - center), Math.abs(bottom - center));
+  };
+  let best: Drawn | undefined;
+  for (const row of rows) if (!row.copy && (!best || away(row) < away(best))) best = row;
+  return best;
+}
+
+/// `anchored-snap`: the swap is drawn as rendered, in its frame, and the view scrolls once so the row
+/// the reader is on (``readerRow``) is where it was. What folds above or below it closes around it.
+/// Following at the latest row (`atEnd`) the view stays at its end, so the answer and its footer stay put.
+function snapToReader(thread: HTMLElement, capture: TurnEndCapture, scroller: HTMLElement | null | undefined) {
+  if (!scroller) return;
+  if (capture.atEnd) {
+    scroller.scrollTop = scroller.scrollHeight - scroller.clientHeight;
+    return;
+  }
+  const anchor = readerRow(capture.rows, scroller);
+  if (!anchor) return;
+  for (const node of mounted(thread)) {
+    if (node.dataset.rowId !== anchor.id) continue;
+    const moved = node.getBoundingClientRect().top - anchor.top;
+    if (Math.abs(moved) > 0.5) scroller.scrollTop += moved;
+    return;
+  }
+}
+
 export function playTurnEnd(
   thread: HTMLElement,
   capture: TurnEndCapture,
@@ -1216,6 +1256,10 @@ export function playTurnEnd(
   const cross = foldCrossesPerson(capture) ? turnEndCrossTiming(thread) : undefined;
   if (foldCrossesPerson(capture) && !cross) return undefined;
   const look = cross ? "fade" : turnEndLook(thread);
+  if (look === "anchored-snap") {
+    snapToReader(thread, capture, scroller);
+    return undefined;
+  }
   if (REPLACE_LOOKS.has(look)) return playReplace(thread, capture, look, scroller);
   const recapLook = turnEndRecap(thread);
   const subagentLook = turnEndSubagent(thread);

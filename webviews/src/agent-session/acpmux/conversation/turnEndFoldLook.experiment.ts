@@ -10,6 +10,10 @@ import { MOTION_MS } from "../../../motion/scale.generated";
 /// and it draws no doubled text (snapshot's dissolve does for ~100 ms). The shipped `fade` stays the default
 /// until Leo tries `wipe` in his build (the chat-hold rule: a new default look is his call). A `data-turn-end-fold` attribute
 /// over the transcript (the gallery's variants) wins over this.
+/// Shipped since 2026-12-02: `anchored-snap`, after the first-load replay (OPEN_ENDS_MS 1500, 120 turns)
+/// measured 8 shift frames at the turn's end under `fade` and 0 under it (Leo, ask-8789813421: "EITHER KEEP
+/// THE RENDER OR REMOVE THE SPACE IT AND ITS ICONS WOULDVE TAKEN UP"; his asks ship on). `fade` stays one
+/// setting away here.
 /// Compare in `agent-pane.turn-end-fold` and `agent-pane.big-claude-fold`.
 export const turnEndFoldLook = defineExperiment({
   id: "turn-end-fold-look",
@@ -17,7 +21,7 @@ export const turnEndFoldLook = defineExperiment({
   description: "How the rows a finished turn folds away go, and how the rest closes over them.",
   arms: {
     fade: {
-      label: "Fade, then close (shipped)",
+      label: "Fade, then close",
       description: "The folded rows fade in 40 ms, then the rows around them close on the house settle.",
     },
     tuck: { label: "Tuck", description: "The folded rows slide up under the Worked for line as they fade." },
@@ -76,6 +80,11 @@ export const turnEndFoldLook = defineExperiment({
       label: "Anchored",
       description: "Fade, with the view scrolled so the row under its center stays where the reader saw it.",
     },
+    "anchored-snap": {
+      label: "Anchored, at once (shipped)",
+      description:
+        "No motion: the fold closes in one frame with no space held, and the row under the view's center stays where the reader saw it.",
+    },
     snapshot: {
       label: "Snapshot dissolve",
       description:
@@ -95,7 +104,7 @@ export const turnEndFoldLook = defineExperiment({
       description: `The old frame stays until you scroll, type or click (at most ${MOTION_MS.large * 4} ms), then wipes.`,
     },
   },
-  defaultArm: "fade",
+  defaultArm: "anchored-snap",
 });
 
 /// How the turn's closing recap card comes in as the turn folds (turnEndFold.ts `TurnEndRecap`). Leo,

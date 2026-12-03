@@ -48,7 +48,8 @@ afterEach(() => {
 /// A page whose rows are laid out by their inline top and height, with the frames and timers the test
 /// runs by hand, recording every animation.
 function page() {
-  const dom = new JSDOM("<!doctype html><main></main>", {
+  // The `fade` look, whose fold plays (the shipped `anchored-snap` draws the swap in one frame).
+  const dom = new JSDOM('<!doctype html><html data-turn-end-fold="fade"><main></main></html>', {
     pretendToBeVisual: true,
   });
   const thread = dom.window.document.querySelector<HTMLElement>("main")!;
