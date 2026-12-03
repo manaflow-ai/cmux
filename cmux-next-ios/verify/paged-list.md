@@ -18,7 +18,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
 | Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
-| New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
+| New rows at the newest end slide in (`.up`); a `.down` list stays at its top | A critically damped spring on the display link ("New rows at the newest end"); a `.down` list at rest at its top is put back there after the update (I8-7) | `testUpStaysOnNewestThroughKeyboardAndSend` (slide frames > 5), `testDownNewRowShowsAtTheTop`, `PagedListDownArrivalTests` |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
 | Pages are read once | "Paging guards" | `PagedListModelGuardTests` |
 | Sections hold the reader too | A section, a section header or footer, or the list's header that comes, goes or resizes above the reader is kept like a row: the anchor, the restore and the shift measure place rows by their position in the list's flat order across sections ("Sections") | `PagedListSectionsTests`, the stress cases `STRESS-{down,up}-medium-sections` |
@@ -106,8 +106,12 @@ once.
 
 A reader at the newest end sees rows that arrive slide in, as in Messages: an `.up` list keeps its
 offset for the frame the row lands (it is under the composer), then `PagedListScrollSpring` slides the
-offset to the new bottom; a `.down` list keeps the rows in place for that frame, then slides to the
-new top. The spring is critically damped (no overshoot), its response is the theme's `smooth` motion
+offset to the new bottom. A `.down` list at rest at its top stays there: the new rows show at the
+top and the ones read move down under them, as UIKit's table did (I8-7: holding the rows and sliding
+left the list off its top for each arrival, UIKit's offset restore inside the update moved it by the
+new rows' height first, and the list counted itself away from its newest row; with a row a second it
+never got back). Mid-slide (the indicator's jump), a `.down` list keeps its rows and the slide goes on
+to the new top. The spring is critically damped (no overshoot), its response is the theme's `smooth` motion
 (0.35 s), it runs on a `CADisplayLink` at up to 120 Hz and places the offset for each frame's
 `targetTimestamp`. The target is read every frame, so another arrival, a row that grows or the
 keyboard mid-slide retarget it with no seam, and the spring starts each frame from where the list
@@ -300,15 +304,18 @@ work as for SwiftUI rows.
   row's bottom.
   A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
   the reader back on every tick (`PagedListLiveValuesTests`).
-- **Rows that come or go out of view.** An update where up to 8 rows arrive or leave, every one above
-  the reader's top edge or below the viewport, and no other row moves or changes section (a busy Mac's
-  row from a page not read yet moving to the top, a window dropping its far row), edits the shown
-  snapshot: those rows inserted or deleted, nothing rebuilt or diffed. The update's own pass keeps the
-  row being read (the layout's target offset for the update), so no restore pass follows it; one that
-  misses puts the row back and counts as a restore. More rows, a row in view, a new section, an edge or
-  rows arriving at a followed newest end take the full path: the whole snapshot and the reader's anchor.
-  The full path cost 11.6 ms an update under the Workspaces rig's scroll (ws-500-live8, 113 of them in
-  22 s) (`PagedListMembershipTests`; tests count `fullApplies`, `membershipApplies`, `restores`).
+- **Rows that come or go out of view.** An update where rows arrive or leave, any number of them, every
+  one above the reader's top edge or below the viewport, and no other row moves or changes section (a busy
+  Mac's row from a page not read yet moving to the top, a windowed model's move: a hundred rows dropped
+  above the reader and a hundred read back below), edits the shown snapshot: those rows inserted or
+  deleted (a run of new rows in one insert), nothing rebuilt or diffed. A paging edge that appears, leaves
+  or changes state out of view goes with them (the spinner of a window that left the newest rows). The
+  update's own pass keeps the row being read (its offset set from the layout's frame for that row after
+  the edit, before the pass), so no restore pass follows it; one that misses puts the row back and counts
+  as a restore. A row or an edge in view, a new section, or rows arriving at a followed newest end take
+  the full path: the whole snapshot and the reader's anchor. The full path cost 11.6 ms an update under
+  the Workspaces rig's scroll (ws-500-live8, 113 of them in 22 s), and each window move took it twice
+  (`PagedListMembershipTests`; tests count `fullApplies`, `membershipApplies`, `restores`).
 - **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
   in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
   for 0.1 s, so reorders wait as under a finger and the rest check lands them, and it decides whether the
