@@ -1329,7 +1329,7 @@ class SettledEvidence(unittest.TestCase):
 
     BASE_LIST = f"repos/{REPO}/actions/workflows/7/runs?branch=feat-cmux-next&per_page={excuse.BASE_RUNS_PAGE}"
     HEAD_JOBS = f"repos/{REPO}/actions/runs/10/jobs?filter=all&per_page=30&page=1"
-    HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100"
+    HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
