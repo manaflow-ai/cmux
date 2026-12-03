@@ -407,7 +407,6 @@ public final class AcpmuxHub {
                 }
             } else {
                 // The whole list: a pinned chat it does not hold is missing.
-                listCurrent = true
                 resolvePins()
             }
             // With a cursor, only the page's chats: older rows kept from the last connection carry
@@ -665,6 +664,8 @@ public final class AcpmuxHub {
         if let source = existing.last(where: { !$0.replay.requiresResync }) { return source }
         let source = AcpmuxSessionSource(hub: self, sessionID: sessionID, summary: summary)
         sources[sessionID] = (existing + [source]).map { WeakSource(source: $0) }
+        // An open chat stays held (MEM-CAP): one the hub does not hold is read by id.
+        if sessions[sessionID] == nil { resolvePins() }
         return source
     }
 
@@ -912,7 +913,7 @@ public final class AcpmuxHub {
         setSession(session.id, session)
         toldSinceWatch.insert(session.id)
         heard[session.id] = Date()
-        missingIDs.remove(session.id)
+        if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
         // A chat the hub did not hold (new, or one the cap let go): the oldest go past the cap.
         if added { capSessions() }
         let seq = Int(params["seq"]?.numberValue ?? 0)
@@ -929,7 +930,7 @@ public final class AcpmuxHub {
             setSession(session.id, nil)
             heard[session.id] = nil
             purgedSinceWatch.insert(session.id)
-            if pins.ids.contains(session.id) { missingIDs.insert(session.id) }
+            if kept.contains(session.id) { missingIDs.insert(session.id) }
         }
     }
 

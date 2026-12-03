@@ -128,7 +128,8 @@ extension AcpmuxHub {
     /// while they are). An id the Mac has no chat for is ``isMissing(_:)``.
     public func pin(_ ids: [String], for holder: PinHolder) {
         guard pins.set(ids, for: holder.name) else { return }
-        missingIDs.formIntersection(pins.ids)
+        let kept = kept
+        if !missingIDs.isSubset(of: kept) { missingIDs.formIntersection(kept) }
         resolvePins()
     }
 
@@ -167,7 +168,7 @@ extension AcpmuxHub {
         evicting = true
         sessions = next
         evicting = false
-        heard = heard.filter { next[$0.key] != nil }
+        pruneHeard()
         listWhole = false
         evictedCount &+= drop.count
         if pending > 0 {
@@ -176,11 +177,19 @@ extension AcpmuxHub {
         return drop.count
     }
 
-    /// Reads the pinned chats the hub does not hold, unless the list is still being read on this
-    /// connection (its end reads them) or the hub holds the Mac's whole list (they are missing).
+    /// Lets go of what ``heard`` says of chats the hub no longer holds.
+    func pruneHeard() {
+        if heard.count > sessions.count || heard.keys.contains(where: { sessions[$0] == nil }) {
+            heard = heard.filter { sessions[$0.key] != nil }
+        }
+    }
+
+    /// Reads the kept chats (pinned, open) the hub does not hold, unless the list is still being
+    /// read on this connection (its end reads them) or the hub holds the Mac's whole list (they are
+    /// missing).
     func resolvePins() {
         guard isReady, let connection, !readingRest else { return }
-        let wanted = pins.ids.filter { sessions[$0] == nil && !missingIDs.contains($0) && !resolvingIDs.contains($0) }
+        let wanted = kept.filter { sessions[$0] == nil && !missingIDs.contains($0) && !resolvingIDs.contains($0) }
         guard !wanted.isEmpty else { return }
         if listWhole {
             missingIDs.formUnion(wanted)
@@ -252,12 +261,12 @@ extension AcpmuxHub {
         var next = sessions
         var read: [AcpmuxSession] = []
         for row in rows where !purgedSinceWatch.contains(row.id) {
-            missingIDs.remove(row.id)
+            if missingIDs.contains(row.id) { missingIDs.remove(row.id) }
             read.append(row)
             if toldSinceWatch.contains(row.id), next[row.id] != nil { continue }
             next[row.id] = row
         }
-        for id in missing where next[id] == nil { missingIDs.insert(id) }
+        for id in missing where next[id] == nil && !missingIDs.contains(id) { missingIDs.insert(id) }
         if next != sessions {
             sessions = next
             capSessions()

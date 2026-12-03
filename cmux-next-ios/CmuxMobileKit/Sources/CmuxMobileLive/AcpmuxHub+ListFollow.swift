@@ -134,7 +134,7 @@ extension AcpmuxHub {
         for session in follow.rows where !purgedSinceWatch.contains(session.id) {
             setSession(session.id, session)
             heard[session.id] = now
-            missingIDs.remove(session.id)
+            if missingIDs.contains(session.id) { missingIDs.remove(session.id) }
             followed.changed[session.id] = session
             followed.gone.remove(session.id)
         }

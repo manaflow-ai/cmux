@@ -61,7 +61,10 @@ extension AcpmuxHub {
         }
         sessions = next
         listWhole = whole
+        // Whole: every row is current to the list's position, so the next watch follows from it.
+        listCurrent = whole
         capSessions()
+        pruneHeard()
         return (ids, sessions != previous)
     }
 
@@ -147,6 +150,7 @@ extension AcpmuxHub {
         if !droppedSinceWatch {
             let current = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
             if current.count != sessions.count { sessions = current }
+            pruneHeard()
         }
         listWhole = next == nil && !listed.contains { sessions[$0] == nil && !purgedSinceWatch.contains($0) }
         listCurrent = true
@@ -173,6 +177,7 @@ extension AcpmuxHub {
         readingRest = false
         let previous = sessions
         sessions = sessions.filter { listed.contains($0.key) || toldSinceWatch.contains($0.key) }
+        pruneHeard()
         if sessions != previous {
             onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
         }
