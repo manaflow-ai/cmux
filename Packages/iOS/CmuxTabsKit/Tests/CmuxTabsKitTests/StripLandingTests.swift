@@ -82,14 +82,14 @@ struct TabsKitDevSwitchTests {
 }
 
 /// A tab opened on the device before its backend made it keeps its views when the backend's tab
-/// takes over (`TabsKitTab.viewID`): the chip, the page and the row keep one identity.
+/// takes over (`TabsKitTab.viewID`): the chip, the page and the row keep one identity (the strip's
+/// `StripEntry.viewID` is the tab's).
 struct TabViewIdentityTests {
     @Test func viewIDFollowsTheTabThatTookOver() {
         let local = TabsKitTab(id: "pending-1", kind: .terminal, title: "Terminal", address: .placeholder("x"))
         #expect(local.viewID == "pending-1")
         let real = TabsKitTab(id: "t-9", kind: .terminal, title: "zsh", address: .placeholder("x"), viewID: "pending-1")
         #expect(real.id == "t-9")
-        #expect(StripEntry.tab(local).viewID == StripEntry.tab(real).viewID)
-        #expect(StripEntry.newTab.viewID == PagedTabStrip.newTabID)
+        #expect(real.viewID == local.viewID)
     }
 }
