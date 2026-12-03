@@ -671,7 +671,7 @@ final class CEFRuntime {
             gate: pumpGate
         )
         self.pump = pump
-        pump.start()
+        pump.start(shim: shim, environment: environment)
 
         // The profile root, the kept log, the person's ad blocker and the built-in manifest were read ahead off the
         // main thread (`prep`): no disk read here.
