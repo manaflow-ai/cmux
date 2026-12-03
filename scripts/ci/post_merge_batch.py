@@ -68,7 +68,7 @@ import time
 import urllib.parse
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from functools import lru_cache
+from functools import lru_cache, partial
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -224,7 +224,7 @@ def hand_off(repo: str, number: int, author: str, api=None) -> str:
 API_WAIT_BUDGET = {"seconds": 0.0}
 # A judge whose reads are rate limited past JUDGE_DEFER["seconds"] gives back its runner instead of sleeping on it: it
 # leaves DEFER_MARK in RUNNER_TEMP and exits DEFER_EXIT; the workflow's DEFER_STEP then fails, and the next tick reruns
-# that judge job alone (rerun_deferred_judges) once the limit has reset. Before this the judge slept up to 3,900 s on a
+# that judge job alone (rerun_deferred_jobs). Before this the judge slept up to 3,900 s on a
 # cmux-linux runner: probe run 46538462440 (11-30 23:42Z) held one 14 min to sleep 832 s and judged in seconds after.
 # POST_MERGE_JUDGE_DEFER_SECONDS=0 sleeps the whole budget again.
 JUDGE_DEFER = {"seconds": 0.0}
@@ -232,13 +232,16 @@ DEFER_DEFAULT_SECONDS = 180.0
 DEFER_EXIT = 75
 DEFER_MARK = "post-merge-judge-deferred"
 DEFER_STEP = "Rerun this judge after the GitHub rate limit resets"
-# The tick reruns a deferred judge at most this many attempts of its run, and only in runs at most this old.
+PLAN_DEFER_MARK = "post-merge-plan-deferred"
+PLAN_DEFER_STEP = "Rerun this plan after the GitHub rate limit resets"
+PLAN_WAIT_SECONDS = 30.0
+# The tick reruns deferred jobs only this many times and only in recent runs.
 DEFER_MAX_ATTEMPTS = 4
 DEFER_LOOKBACK_HOURS = 6
 
 
 class RateLimitDeferred(Exception):
-    """Every token is rate limited past JUDGE_DEFER: not a RuntimeError, so no caller reads it as one unreadable run."""
+    """Every token is rate limited past the job's wait budget. History fallbacks must not catch this."""
 
     def __init__(self, what: str, reset: float | None) -> None:
         super().__init__(what)
@@ -299,7 +302,8 @@ def write_tokens() -> list[str]:
     return _distinct(env("GH_TOKEN", ""), env("GH_FALLBACK_TOKEN", ""))
 
 
-def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=subprocess.run, sleep=time.sleep, clock=time.time, reset_at=None, tokens=None) -> object:
+def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=subprocess.run, sleep=time.sleep, clock=time.time,
+           reset_at=None, tokens=None, defer_on_exhaustion=False) -> object:
     """One GitHub API call through gh. A call tries each of read_tokens() (a read) or write_tokens() (a write) in
     turn when one is rate limited. Fields go as JSON on stdin. Once every token is rate limited it waits for the reset and
     retries within API_WAIT_BUDGET."""
@@ -333,7 +337,11 @@ def gh_api(path: str, *, method: str = "GET", fields: dict | None = None, run=su
             if i + 1 < len(tokens):
                 print(f"gh api {method} {path}: rate limited; trying the next token", file=sys.stderr)
         reset = reset_at()
-        pause = rate_limit_wait(clock(), reset, API_WAIT_BUDGET["seconds"])
+        now = clock()
+        left = API_WAIT_BUDGET["seconds"]
+        pause = rate_limit_wait(now, reset, left)
+        if defer_on_exhaustion and rate_limit_wait(now, reset, float("inf")) > left:
+            raise RateLimitDeferred(f"gh api {method} {path}: reset exceeds the remaining {left:.0f} s wait budget", reset)
         if JUDGE_DEFER["seconds"] > 0 and pause > JUDGE_DEFER["seconds"]:
             raise RateLimitDeferred(f"gh api {method} {path}: rate limited for {pause:.0f} s", reset)
         if pause <= 0:
@@ -813,6 +821,17 @@ def waiting_on_runner(jobs: list[dict], now: datetime) -> bool:
                and (now - parse_time(j["created_at"])).total_seconds() / 60 >= QUEUED_STALL_MINUTES for j in jobs)
 
 
+def batch_age_minutes(run: dict, now: datetime) -> float:
+    started = run["created_at"]
+    if int(run.get("run_attempt") or 1) > 1:
+        # A queued retry may not have reported its new start time yet.
+        if run.get("status") == "queued":
+            started = run.get("updated_at") or started
+        else:
+            started = run.get("run_started_at") or started
+    return (now - parse_time(started)).total_seconds() / 60
+
+
 def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda run_id: True,
                     self_run_id: int = 0, waiting=lambda run_id: True) -> list[dict]:
     """The live batch runs (never self_run_id) whose judge job has not started (judging(run id) is False) and that
@@ -822,7 +841,7 @@ def stalled_batches(runs: list[dict], now: datetime, stall: int, judging=lambda 
         return []
 
     def stalled(r: dict) -> bool:
-        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        age = batch_age_minutes(r, now)
         if age < stall or judging(r["id"]):
             return False
         return age >= max(stall, RUNNING_STALL_MINUTES) or waiting(r["id"])
@@ -914,40 +933,64 @@ def hourly_kick(args: argparse.Namespace, tip: str, now: datetime, api=None) -> 
         return "error"
 
 
-def deferred_judge(jobs: list[dict]) -> dict | None:
-    """The run's judge job when it ended deferred (its DEFER_STEP failed), else None."""
+def deferred_job(jobs: list[dict]) -> dict | None:
+    """Find a job whose dedicated rate-limit step failed."""
+    steps = {"judge": DEFER_STEP, "plan": PLAN_DEFER_STEP}
     for j in jobs:
-        if j.get("name") == "judge" and j.get("conclusion") == "failure" and any(
-                st.get("name") == DEFER_STEP and st.get("conclusion") == "failure" for st in j.get("steps") or []):
+        step = steps.get(j.get("name"))
+        if step and j.get("conclusion") == "failure" and any(
+                st.get("name") == step and st.get("conclusion") == "failure" for st in j.get("steps") or []):
             return j
     return None
 
 
-def rerun_deferred_judges(args: argparse.Namespace, runs: list[dict], now: datetime, jobs_of, self_run_id: int = 0) -> list[dict]:
-    """Rerun the judge job alone (its needs' results kept) of each recent run whose judge deferred on a rate limit,
-    and return RUNS with those runs read as queued: a batch whose judge is rerun is in flight, not one with no
-    verdict, so tick_decision starts no second batch (a full batch is about 1.3k runner-min; a judge, one or two)."""
-    out = []
-    for r in runs:
-        age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
-        if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
-                or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
-            out.append(r)
-            continue
-        job = deferred_judge(jobs_of(r["id"]))
-        if not job:
-            out.append(r)
-            continue
-        print(f"rerun: run {r.get('id')}'s judge (job {job.get('id')}) deferred on a rate limit; rerunning it alone")
+def batch_judged(jobs: list[dict]) -> bool:
+    return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs)
+
+
+def rerun_deferred_jobs(args: argparse.Namespace, runs: list[dict], now: datetime, jobs_of, self_run_id: int = 0) -> list[dict]:
+    """Retry a judge with its existing suite results, or retry a plan and its dependents at the original SHA."""
+    out = list(runs)
+
+    def retry(index: int, job: dict) -> None:
+        how = "with its dependent jobs" if job["name"] == "plan" else "alone"
+        print(f"rerun: run {out[index]['id']}'s {job['name']} (job {job['id']}) deferred on a rate limit; rerunning it {how}")
         if not args.dry_run:
             try:
                 gh_api(f"repos/{args.repo}/actions/jobs/{job['id']}/rerun", method="POST")
             except RuntimeError as err:
-                print(f"::warning::rerun of judge job {job.get('id')} failed: {str(err)[-200:]}")
-                out.append(r)
+                if job["name"] == "plan":
+                    # A rejected or ambiguous retry isn't grounds to dispatch a second batch.
+                    raise
+                print(f"::warning::rerun of {job['name']} job {job['id']} failed: {str(err)[-200:]}")
+                return
+        out[index] = {**out[index], "status": "queued"}
+
+    plans = []
+    covered = set()
+    for index, r in enumerate(runs):
+        age_h = (now - parse_time(r.get("created_at") or "")).total_seconds() / 3600 if r.get("created_at") else 99
+        if (r.get("status") != "completed" or r.get("conclusion") != "failure" or r.get("id") == self_run_id
+                or age_h > DEFER_LOOKBACK_HOURS or int(r.get("run_attempt") or 1) >= DEFER_MAX_ATTEMPTS):
+            continue
+        job = deferred_job(jobs_of(r["id"]))
+        if not job:
+            continue
+        if job["name"] == "judge":
+            retry(index, job)
+        else:
+            plans.append((index, job))
+    # A plan retry can launch a whole batch. Keep it behind any batch already in flight.
+    if plans and not any(is_batch(r) and r.get("status") != "completed" and r.get("id") != self_run_id for r in out):
+        for index, job in plans:
+            same_sha = (r for r in out if r["id"] != out[index]["id"] and r.get("head_sha") == out[index]["head_sha"]
+                        and is_batch(r) and (r.get("status") == "completed" or r["id"] == self_run_id))
+            if any(r["id"] == self_run_id or batch_judged(jobs_of(r["id"])) for r in same_sha):
+                covered.add(index)
                 continue
-        out.append({**r, "status": "queued"})
-    return out
+            retry(index, job)
+            break
+    return [r for index, r in enumerate(out) if index not in covered]
 
 
 def cmd_tick(args: argparse.Namespace) -> int:
@@ -971,9 +1014,6 @@ def tick(args: argparse.Namespace) -> int:
     tip = gh_api(f"repos/{args.repo}/commits/{args.branch}")["sha"]
     hourly_kick(args, tip, datetime.now(timezone.utc))
     runs = list_runs(args.repo, args.branch)
-    def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in run_jobs(args.repo, run_id))
-
     self_run_id = int(getattr(args, "self_run_id", 0) or 0)
 
     live_jobs: dict[int, list[dict]] = {}
@@ -983,6 +1023,9 @@ def tick(args: argparse.Namespace) -> int:
             live_jobs[run_id] = run_jobs(args.repo, run_id)
         return live_jobs[run_id]
 
+    def judged(run_id: int) -> bool:
+        return batch_judged(jobs_of(run_id))
+
     def judging(run_id: int) -> bool:
         return any(j.get("name") == "judge" and j.get("status") in ("in_progress", "completed") for j in jobs_of(run_id))
 
@@ -991,7 +1034,7 @@ def tick(args: argparse.Namespace) -> int:
     stalled = stalled_batches(runs, now, stall, judging, self_run_id,
                               waiting=lambda run_id: waiting_on_runner(jobs_of(run_id), now))
     for r in stalled:
-        age = (now - parse_time(r["created_at"])).total_seconds() / 60
+        age = batch_age_minutes(r, now)
         # A batch with a job waiting on a runner is bounded by stall at any age; else by the running bound.
         bound = stall if waiting_on_runner(jobs_of(r["id"]), now) else max(stall, RUNNING_STALL_MINUTES)
         how = "force-cancel" if age >= bound + FORCE_CANCEL_AFTER_MINUTES else "cancel"
@@ -1005,7 +1048,7 @@ def tick(args: argparse.Namespace) -> int:
                 if "HTTP 409" not in str(err):  # 409: it completed since the list; nothing left to cancel
                     raise
     runs = superseded(runs, stalled)
-    runs = rerun_deferred_judges(args, runs, now, jobs_of, self_run_id)
+    runs = rerun_deferred_jobs(args, runs, now, jobs_of, self_run_id)
     action, reason = tick_decision(
         tip, runs, now, window_minutes(args.window_minutes), judged,
         every_merges(getattr(args, "every_merges", None)), lambda base: ahead_by(args.repo, base, tip), self_run_id,
@@ -1183,22 +1226,32 @@ def cmd_plan(args: argparse.Namespace) -> int:
         else:
             summary(args.summary, f"Probe: `{args.suite}` job `{args.only or '(all)'}` at `{args.probe_sha}`.")
         return 0
+
+    run_id = int(os.environ.get("GITHUB_RUN_ID") or 0)
+    attempt = int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+    # A quota outage should delay path routing, not turn it into a full batch. The last attempt
+    # retains the conservative fallback if history is still unavailable.
+    api = partial(gh_api, defer_on_exhaustion=attempt < DEFER_MAX_ATTEMPTS)
+
     @lru_cache(maxsize=None)
     def jobs_for(run_id: int) -> list[dict]:
-        return run_jobs(args.repo, run_id)
+        return run_jobs(args.repo, run_id, api=api)
 
     def judged(run_id: int) -> bool:
-        return any(j.get("name") == "judge" and j.get("conclusion") == "success" for j in jobs_for(run_id))
+        return batch_judged(jobs_for(run_id))
 
     try:
-        plan = plan_batch(args.sha, list_runs(args.repo, args.branch), suites, lambda base: changed_files(base, args.sha),
+        runs = list_runs(args.repo, args.branch, api=api)
+        # A retried plan still tests its original SHA. A batch created since then cannot be its baseline.
+        earlier = [r for r in runs if not run_id or r["id"] < run_id]
+        plan = plan_batch(args.sha, earlier, suites, lambda base: changed_files(base, args.sha),
                           judged, args.branch, lambda rid: tip_compile_passed(jobs_for(rid)),
                           lambda rid, key: batch_ran_suite(jobs_for(rid), key))
     except RuntimeError as err:
         # Past the wait budget the runs are unreadable: run every suite rather than none, so the
         # tip is still tested; the next batch's judge compares against this run as usual.
         print(f"plan: earlier batch runs unreadable, running every suite: {err}", file=sys.stderr)
-        summary(args.summary, "- Earlier batch runs could not be read (rate limit): every suite runs.")
+        summary(args.summary, "- Earlier batch runs could not be read: every suite runs.")
         plan = plan_batch(args.sha, [], suites, lambda base: [], branch=args.branch)
     write_outputs(
         args.github_output,
@@ -2786,7 +2839,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--github-output", default=os.environ.get("GITHUB_OUTPUT"))
         p.add_argument("--summary", default=os.environ.get("GITHUB_STEP_SUMMARY"))
         p.add_argument("--dry-run", action="store_true")
-        p.add_argument("--api-wait-seconds", type=float, default=None, help="total wait for a spent rate limit (judge 3900, plan 420, revert 900, tick 120)")
+        p.add_argument("--api-wait-seconds", type=float, default=None, help="total wait for a spent rate limit (judge 3900, batch plan 30, probe plan 420, revert 900, tick 120)")
 
     def probe_args(p: argparse.ArgumentParser) -> None:
         p.add_argument("--mode", choices=[BATCH, PROBE], default=BATCH)
@@ -2843,17 +2896,20 @@ def main(argv: list[str] | None = None) -> int:
     p.set_defaults(func=cmd_revert)
 
     args = parser.parse_args(argv)
-    # Within each job's timeout-minutes (judge 70, plan 10); the tick's shim is short and skips on a refusal. The
+    # Within each job's timeout; the tick's shim is short and skips on a refusal. The
     # judge's budget outlasts a whole hourly reset: a judge that gives up ends its probe's bisect chain (its first
     # read, its own run's jobs, has no re-dispatch). With 600 s, probe run 46155774726 (11-28 14:40Z) waited the
     # whole budget, retried at 14:50:08 against a reset at 14:51:46 and died.
     budgets = {"judge": 3900.0, "plan": 420.0, "revert": 900.0}
-    API_WAIT_BUDGET["seconds"] = args.api_wait_seconds if args.api_wait_seconds is not None else budgets.get(args.cmd, 120.0)
+    default_budget = PLAN_WAIT_SECONDS if args.cmd == "plan" and args.mode == BATCH else budgets.get(args.cmd, 120.0)
+    API_WAIT_BUDGET["seconds"] = args.api_wait_seconds if args.api_wait_seconds is not None else default_budget
     if args.cmd == "judge":
         JUDGE_DEFER["seconds"] = defer_seconds(os.environ.get("POST_MERGE_JUDGE_DEFER_SECONDS"))
     try:
         return args.func(args)
     except RateLimitDeferred as err:
+        if args.cmd == "plan":
+            return defer_job(err, PLAN_DEFER_MARK, "Plan", "the next tick retries this plan at the same commit")
         return defer_judge(err)
 
 
@@ -2867,9 +2923,13 @@ def defer_seconds(value: str | None) -> float:
 
 def defer_judge(err: RateLimitDeferred) -> int:
     """Leave the deferral mark for the workflow's DEFER_STEP and give the runner back."""
+    return defer_job(err, DEFER_MARK, "Judge", "the next tick reruns this judge")
+
+
+def defer_job(err: RateLimitDeferred, mark: str, title: str, retry: str) -> int:
     until = time.strftime("%H:%MZ", time.gmtime(err.reset)) if err.reset else "the reset"
-    Path(os.environ.get("RUNNER_TEMP") or ".", DEFER_MARK).write_text(f"{err.reset or ''}\n")
-    print(f"::warning title=Judge deferred::{err}; not holding the runner until {until}: the next tick reruns this judge")
+    Path(os.environ.get("RUNNER_TEMP") or ".", mark).write_text(f"{err.reset or ''}\n")
+    print(f"::warning title={title} deferred::{err}; giving back the runner until {until}: {retry}")
     return DEFER_EXIT
 
 

@@ -199,6 +199,13 @@ jobs:
           python3 scripts/ci/post_merge_batch.py plan --branch "$BRANCH" --mode "$MODE" --sha "$GITHUB_SHA" \
             --suite "$SUITE" --job "$JOB" --only "$ONLY" --probe-sha "$PROBE_SHA" --good "$GOOD" --pieces "$PIECES" --confirm "$CONFIRM" \
             --reuse "$REUSE" --states "$STATES"
+      - name: Rerun this plan after the GitHub rate limit resets
+        if: ${{ failure() && steps.plan.outcome == 'failure' }}
+        run: |
+          if [ -f "$RUNNER_TEMP/post-merge-plan-deferred" ]; then
+            echo "::error title=Plan deferred::The next post-merge tick can rerun the plan and its dependent jobs at this commit."
+            exit 1
+          fi
 
   # One caller job per suite in .github/post-merge-batch.json; its name is the suite key.
   drill:
