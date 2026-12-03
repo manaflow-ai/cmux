@@ -124,10 +124,16 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
 order (`PagedListOrder`, a linked list: a change anywhere is O(1)) but only about N values, the rows
-around the reader (at least 120). As the reader moves, the window recenters on them (when they leave
-its middle half); values that leave go to the list's spill file (`PagedListSpill`, one append-only
-file in Caches, an index in memory, one serial queue off the main thread) and values that enter are
-read back from it. The list shows the contiguous run in memory and an edge (spinner) at a side still
+around the reader (at least 120). A quarter of them (`PagedListMemory.readAhead(window:)`, 50 of 200)
+are the rows just past the end of the rows shown that the reader heads to, read back from disk ahead of
+the reader, off the main thread, and held unshown; the list shows the rest (150 of 200), the reader in
+their middle. When the reader is as far from that middle as the rows read ahead reach, the rows shown
+move by that much (50 rows), taking the rows read ahead from memory: the rows that leave and the rows
+that come land in one update, with no disk read and no second update between, once per 50 rows read
+(I9-4; it was two updates per 50, the trim and then the rows read back). At most N values are in memory,
+the rows read ahead included. Values that leave go to the list's spill file (`PagedListSpill`, one append-only
+file in Caches, an index in memory, one serial queue off the main thread), or stay as read-ahead rows
+when the reader turns back toward them. The list shows the contiguous run in memory and an edge (spinner) at a side still
 reading from disk, the same edge a page read shows. All lists' files share a 1 GB cap
 (`PagedListSpillBudget`); past it a row stays in memory, so nothing is lost. Files go with their model,
 and an earlier launch's files are deleted when the first windowed list is made. A live arrival beyond
@@ -135,9 +141,14 @@ the window counts toward the indicator's `unseen`; the jump brings the newest ro
 
 The window's own guards:
 
-- Reaching the window's end moves it around the row being read, which ends a quarter window from the
-  side the window leaves. Asking again, before or after the rows are back, moves nothing, and no move
-  starts while a disk read runs, so the window never passes the reader.
+- The window follows the row being read, which it keeps in its middle; reaching the window's end reads
+  ahead on that side and moves nothing more (with no reader reported, the end is taken as the reader).
+  Asking again, before or after the rows are back, moves nothing, and no move starts while the window
+  waits on a disk read, so the window never passes the reader. A scroll faster than the read-ahead
+  (more than the rows read ahead between two reported rows) reads the rest from disk as before:
+  that side's edge spins until they land.
+- Nothing the model publishes is set again unchanged: a call that changes nothing the list shows (a read
+  ahead landing, an edit to a row out of the window) costs the screen no update.
 - A row changed while its disk read runs keeps the change: the read's older value is dropped and the
   row read again. A list read again from its first page drops every older read's answer.
 - A row the disk cannot give back (a failed read, a damaged record) is dropped from the list once
