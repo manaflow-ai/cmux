@@ -161,6 +161,46 @@ class StartChat(unittest.TestCase):
         self.assertIn("no chat id", str(none))
         self.assertEqual(len(calls), 1)
 
+    def test_chief_fallback_and_mode_refusal_retry_without_mode(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
+
+        def fake_call(cli, env, words, timeout=660):
+            calls.append(list(words))
+            if len(calls) == 1:
+                err = {"code": "chat.create_failed", "message": "cannot start the chat: no harnesses configured",
+                       "retryable": False}
+                return 3, err, json.dumps(err)
+            return 0, CHAT_NEW, json.dumps(CHAT_NEW)
+
+        with mock.patch.object(cmv, "call", fake_call), mock.patch.object(cmv.time, "sleep"), \
+                mock.patch("builtins.print"):
+            sid = cmv.start_chat("cmux", {}, "/f", Path(tmp.name), {})
+        self.assertEqual(sid, "01a225f2-f95f-7605-9cf9-45762bbfaf8d")
+        self.assertEqual(len(calls), 2)
+        self.assertIn("--mode", calls[0])
+        self.assertIn("--harness", calls[1])
+        self.assertIn("chief", calls[1])
+        self.assertNotIn("--mode", calls[1])
+
+    def test_non_retryable_create_failure_stops_without_retrying(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        calls = []
+
+        def fake_call(cli, env, words, timeout=660):
+            calls.append(list(words))
+            err = {"code": "chat.create_failed", "message": "fatal setup error", "retryable": False}
+            return 3, err, json.dumps(err)
+
+        with mock.patch.object(cmv, "call", fake_call), mock.patch.object(cmv.time, "sleep"), \
+                mock.patch.object(cmv, "diagnose"), mock.patch("builtins.print"):
+            with self.assertRaises(cmv.NoChat) as ctx:
+                cmv.start_chat("cmux", {}, "/f", Path(tmp.name), {})
+        self.assertIn("fatal setup error", str(ctx.exception))
+        self.assertEqual(len(calls), 1)
+
 
 class StartPlace(unittest.TestCase):
     """Run 46523868758: with cloud.autoCloud on the new chat starts on AutoCloud; the start read moved it to local."""
