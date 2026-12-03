@@ -142,6 +142,14 @@ private struct DesignCatalogPresenter: ViewModifier {
             .onOpenURL { url in
                 if let opened = DesignCatalogLink(url: url) { link = opened }
             }
+            // Test hook (DEBUG only, as RootView's): a launch handed `CMUX_MOBILE_OPEN_URL` opens it as the
+            // system would, without the "Open in" prompt `simctl openurl` puts up. The capture scripts use it.
+            .onAppear {
+                if link == nil, let text = ProcessInfo.processInfo.environment["CMUX_MOBILE_OPEN_URL"],
+                   let url = URL(string: text), let opened = DesignCatalogLink(url: url) {
+                    link = opened
+                }
+            }
             .fullScreenCover(isPresented: Binding(get: { link != nil }, set: { if !$0 { link = nil } })) {
                 if let link {
                     // A new link while open rebuilds the stack on its page, with no dismiss.
