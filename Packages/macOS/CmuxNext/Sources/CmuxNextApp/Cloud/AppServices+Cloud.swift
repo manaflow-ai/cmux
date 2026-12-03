@@ -6,7 +6,6 @@ import CmuxNextAgentPane
 import CmuxNextBrowser
 import CmuxNextCompat
 import CmuxNextCloud
-import CmuxNextCloudPlace
 import CmuxNextCloudUI
 import CmuxNextDaemon
 import CmuxNextDesign
@@ -88,11 +87,7 @@ extension AppServices {
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: { [weak self] in await self?.phoneCloudLinks() ?? MobileHostCloudLinks() },
-                    chatMove: { [weak self] session, toCloud in
-                        let reasons = CloudPlacePhoneMoveReasons(noTab: CloudPhoneMoveStrings.noTab, moving: CloudPhoneMoveStrings.moving,
-                                                                 onCloud: CloudPhoneMoveStrings.onCloud, onThisMac: CloudPhoneMoveStrings.onThisMac)
-                        return self?.phoneChatMove(session: session, toCloud: toCloud, reasons: reasons) ?? reasons.noTab
-                    },
+                    chatMove: { [weak self] in self?.phoneChatMove(session: $0, toCloud: $1) ?? CloudPhoneMoveStrings.noTab },
                     settings: { [weak self] in self?.settings },
                     bundleID: environment.launch.bundleID, computerName: { await MacName().computerName() })
         iphone.pairWindow = { [weak self] in self?.windows.active?.window }
