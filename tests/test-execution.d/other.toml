@@ -133,11 +133,6 @@ path = "tests/test_bench_relevance_map.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_bench_tab_discard.py"
-lane = "manual"
-reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_bench_tab_discard.py"
-
-[[test]]
 path = "tests/test_browser_host_release_package.py"
 lane = "linux-guard"
 
