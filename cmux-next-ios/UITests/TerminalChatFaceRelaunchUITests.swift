@@ -90,15 +90,6 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         XCTAssertEqual(seen, wanted, "\(step): the tab shows \(seen ?? "no face row")\n\(app.debugDescription)")
     }
 
-    /// Starts the open tab on its terminal. A fresh install opens there; a face an earlier test
-    /// in this class left is kept across launches (the simulator's app data outlives a test), so
-    /// a tab left on chat is put back first.
-    @MainActor
-    func startOnTerminal(_ app: XCUIApplication, _ step: String) {
-        if face(app) == "chat" { show(app, "terminal") }
-        expectFace(app, "terminal", step)
-    }
-
     /// A tap on the page menu's row that shows `face`.
     @MainActor
     func show(_ app: XCUIApplication, _ face: String) {
@@ -114,7 +105,7 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
 
         // Claude Code: opens on its terminal; the person shows its chat.
         open(app, Self.claude)
-        startOnTerminal(app, "01-claude-opens-on-terminal")
+        expectFace(app, "terminal", "01-claude-opens-on-terminal")
         show(app, "chat")
         expectFace(app, "chat", "02-before-relaunch-claude-on-chat")
 

@@ -48,6 +48,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import cmux_next_route as route_mod  # noqa: E402
+import swift_static_suites as static_suites  # noqa: E402
 
 CMUX_CI = "~/.local/bin/cmux-ci"  # unquoted in the step line, so bash expands ~
 
@@ -356,15 +357,22 @@ def skip_only_suites(files: list[Path]) -> set[str]:
 
 
 def drop_skip_only(suites: list[str], files: list[Path]) -> tuple[list[str], list[str]]:
-    """(suites a step host can run, suites it skips whole), each sorted."""
+    """(suites a step host can run, suites it skips whole), each sorted. A name that holds no test the Debug
+    build compiles (a helper type named *Tests, a suite inside an #if the build leaves out, a suite in a string
+    literal) is dropped too: package-test-lane.sh would fail its shard on it after the build (2026-12-03,
+    AddMachineShotsTests and BlockingCheckCostTests: two shards, about 1 h 45 min of gate time)."""
     skip = skip_only_suites(files)
-    return sorted(s for s in suites if s not in skip), sorted(s for s in suites if s in skip)
+    compiled, _ = static_suites.runnable(suites, files, static_suites.package_defines(ROOT / CMUXNEXT_DIR, "debug"))
+    compiled = set(compiled)
+    return (sorted(s for s in suites if s not in skip and s in compiled),
+            sorted(s for s in suites if s in skip or s not in compiled))
 
 
 def skipped_note(skipped: list[str]) -> str:
     if not skipped:
         return ""
-    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled"
+    return (f"; SKIPPED {len(skipped)} suites whose every test needs a variable the step does not set or is disabled,"
+            f" or that hold no test the Debug build compiles"
             f" (a gallery or bench; run it with its variable, e.g. CMUX_TEST_REQUIRE_GUI=1 on a display step):"
             f" {', '.join(skipped)}")
 
@@ -444,6 +452,53 @@ def nx_worker(hq: Path, name: str) -> Path:
         if (base / ".cmux-scratch" / "nx-worker" / name).is_file():
             return base / ".cmux-scratch" / "nx-worker" / name
     return hq / ".cmux-scratch" / "nx-worker" / name
+
+
+def declared_webviews_bun() -> str:
+    """The bun webviews/package.json declares (scripts/webviews_bun_version.py, the one reader); "" when none."""
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "webviews_bun_version.py"),
+                           str(ROOT / "webviews" / "package.json")], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+
+
+def webviews_bun_problem(tool: Path, want: str) -> str | None:
+    """Why `tool` (a freestyle-run.sh) would run the web bundle build with a bun older than `want`, or None.
+    Its webviews snapshot carries WEBVIEWS_BUN (freestyle-run/main.ts); a tool that installs the bun the
+    checkout declares (declaredBun + bunStep, hq#36436) is fine whatever its snapshot has."""
+    try:
+        source = (tool.parent / "freestyle-run" / "main.ts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return f"{tool}: no freestyle-run/main.ts beside it"
+    if "function declaredBun" in source and "function bunStep" in source:
+        return None
+    baked = re.search(r'WEBVIEWS_BUN\s*=\s*"([^"]+)"', source)
+    if not want or (baked and _version(baked.group(1)) >= _version(want)):
+        return None
+    return (f"{tool}: its webviews snapshot has bun {baked.group(1) if baked else '(unknown)'} and it does not"
+            f" install the bun webviews/package.json declares ({want}); build-web-bundles.sh would refuse on the VM")
+
+
+def freestyle_run_tool(hq: Path, want: str) -> Path:
+    """The freestyle-run.sh a gate step names: the installed copy of hq main ($CMUX_HQ_TOOLS_HOME/current, which
+    hq_installed.py keeps at main) before the hq checkout's own, which can be months behind (2026-12-03: the
+    primary checkout was 32,818 commits behind and its webviews snapshot had bun 1.4.2, so every web bundle step
+    of the omnibar gate failed). The first whose webviews VM gets the declared bun; none stops the plan."""
+    home = Path(os.environ.get("CMUX_HQ_TOOLS_HOME") or Path.home() / ".local" / "share" / "cmux" / "hq-tools")
+    problems = []
+    for tool in (home / "current" / "scripts" / "freestyle-run.sh", hq / "scripts" / "freestyle-run.sh"):
+        if not tool.is_file():
+            continue
+        problem = webviews_bun_problem(tool, want)
+        if problem is None:
+            return tool
+        problems.append(problem)
+    raise SystemExit("gate-plan: no freestyle-run.sh fits the web bundle step: " + ("; ".join(problems) or "none found")
+                     + ". Update hq main's installed tools (any hq entrypoint, e.g. scripts/new-cmux-worktree.sh) or set HQ_ROOT"
+                     " to a current hq checkout.")
 
 
 # A tool path in an installed release (hq_installed.py: $CMUX_HQ_TOOLS_HOME/versions/<main sha>/...). Pruning keeps only
@@ -611,7 +666,7 @@ def main(argv: list[str]) -> int:
         left_out.append("Release compile: the change reaches no native tier")
 
     if any(fnmatch.fnmatch(p, pattern) for p in changed for pattern in route_mod.BUNDLE_INPUTS):
-        steps.append(shlex.join([str(hq / "scripts" / "freestyle-run.sh"), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
+        steps.append(shlex.join([str(freestyle_run_tool(hq, declared_webviews_bun())), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
                                  "--", "./scripts/cmux-next/build-web-bundles.sh", "--force"]))
         notes.append("#   web bundles: a bundle input changed (safe-push needs this build in the receipt)")
 

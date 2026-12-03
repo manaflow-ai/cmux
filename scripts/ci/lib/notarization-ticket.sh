@@ -40,7 +40,7 @@ PY
       return 1
     fi
     printf '%s=%s\n' "$arch" "$hash"
-  done <<< "$architectures"
+  done < <(printf '%s\n' "$architectures")
 }
 
 # Info.plist is hashed into each slice's CodeDirectory. A new nonce before

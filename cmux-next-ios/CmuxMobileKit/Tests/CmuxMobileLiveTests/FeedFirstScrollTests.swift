@@ -118,13 +118,13 @@ import UIKit
         try #require(below.count > 20, "the rows to prefetch were not in the table: \(rows()) rows")
         feed.prefetchDataSource?.tableView(feed, prefetchRowsAt: below)
         let deadline = Date().addingTimeInterval(8)
-        // Until the warm-up has been idle a while: nothing queued, no snapshot, layout batch or
-        // prefetch on its way (a prefetch's rows join the queue when their layouts come back).
+        // Until the warm-up has been idle a while: nothing queued, no snapshot or layout batch on
+        // its way.
         var idleSince: Date?
         var seen = -1
         while Date() < deadline {
             let busy = controller.warmQueueCount > 0 || controller.warmItemsDone == 0 || controller.hasPendingWork
-                || controller.isPrefetching || controller.warmItemsDone != seen
+                || controller.warmItemsDone != seen
             seen = controller.warmItemsDone
             if busy { idleSince = nil } else if idleSince == nil { idleSince = Date() }
             if let idleSince, Date().timeIntervalSince(idleSince) > 0.3 { break }

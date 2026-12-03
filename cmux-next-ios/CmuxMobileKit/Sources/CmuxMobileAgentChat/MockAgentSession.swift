@@ -1,9 +1,7 @@
 // DEBUG and Demo builds only: mock content is never compiled into Production.
 #if DEBUG
 import CmuxAgentQuestion
-import CmuxMobileDesign
 import CmuxMobileModel
-import CmuxMobileTransport
 import Foundation
 
 /// An offline `AgentSessionSource` that streams a realistic Claude Code style
@@ -20,11 +18,6 @@ public final class MockAgentSession: AgentSessionSource {
     private var turnCount = 0
     private var permissionWaiter: CheckedContinuation<String?, Never>?
     private var questionWaiter: CheckedContinuation<AgentQuestionAnswer?, Never>?
-    /// A decision or answer that came before its turn began waiting: the waiting turn's card is
-    /// out (its events are sent at once, `eventsWithHead()`) before the turn's task reaches its
-    /// wait, so a quick reply is held for it, not lost (the turn would wait for good).
-    private var heldPermission: String??
-    private var heldAnswer: AgentQuestionAnswer??
     private var pendingPermissionID: String?
     private var pendingQuestionID: String?
     private var richTurnUsed = false
@@ -56,18 +49,6 @@ public final class MockAgentSession: AgentSessionSource {
     }
 
     public func events() -> AsyncStream<AgentSessionEvent> {
-        open(headed: false).rest
-    }
-
-    /// The mock holds its whole history (``loadsHistory`` is false), so it is the head: the
-    /// store has it before the chat's first frame. Streamed, it landed a tick later, and that
-    /// first frame was a new chat's: the composer played the new-chat entrance on a chat with
-    /// history, rising 24 pt over a dozen frames (#59189, disclosure-chat).
-    public func eventsWithHead() -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
-        open(headed: true)
-    }
-
-    private func open(headed: Bool) -> (head: [AgentSessionEvent], rest: AsyncStream<AgentSessionEvent>) {
         let (stream, continuation) = AsyncStream<AgentSessionEvent>.makeStream(bufferingPolicy: .unbounded)
         self.continuation = continuation
         // History (and a waiting turn's opening) arrive as one change.
@@ -76,43 +57,14 @@ public final class MockAgentSession: AgentSessionSource {
         if summary.status == .waiting { startWaitingTurn() }
         let replayed = batch ?? []
         batch = nil
-        #if os(iOS)
-        // The mock stands in for the Mac: its history is the chat's reply (R2), never a phone cache.
-        if !replayed.isEmpty { LaunchMarks.shared.firstContent("chat", cached: false) }
-        #endif
-        var head: [AgentSessionEvent] = [.batch(replayed)]
-        // `CMUX_MOBILE_MOCK_LINK=down`: the chat's history is there, its Mac is not.
-        if link == .down { head.append(.status(.disconnected)) }
-        observeHostLoad()
-        guard !headed else { return (head, stream) }
-        for event in head { continuation.yield(event) }
-        return ([], stream)
+        continuation.yield(.batch(replayed))
+        return stream
     }
-
-    /// The link to the "Mac" (`CMUX_MOBILE_MOCK_LINK`): a slow one holds what each side
-    /// sends and lets it through in bursts; a down one carries nothing.
-    let link = MockLinkCondition.current
-    private var held: [AgentSessionEvent] = []
-    private var burst: Task<Void, Never>?
 
     public func send(_ intent: AgentClientIntent) {
-        switch link {
-        case .healthy: receive(intent)
-        case .down: return
-        case .slow:
-            Task { [weak self] in
-                try? await Task.sleep(for: MockLinkCondition.burst)
-                self?.receive(intent)
-            }
-        }
-    }
-
-    private func receive(_ intent: AgentClientIntent) {
         switch intent {
-        case .prompt(let text, let attachments, let steer, let sentID, _):
-            // The client's id comes back on the echo, as acpmux does: the store
-            // matches its send to it (`chat_send_acked`, a resend's dedupe).
-            let promptID = sentID.isEmpty ? UUID().uuidString : sentID
+        case .prompt(let text, let attachments, let steer, _, _):
+            let promptID = UUID().uuidString
             if running != nil, !steer {
                 queued.append((promptID, text, attachments))
                 emit(.queued(text: text, promptId: promptID, position: queued.count))
@@ -125,11 +77,7 @@ public final class MockAgentSession: AgentSessionSource {
             running?.cancel()
             // A turn waiting on the person ends too (an agent cancels its
             // outstanding request when the prompt is cancelled).
-            if let id = pendingPermissionID {
-                emit(.permissionDecision(permissionId: id, optionId: nil))
-                resolvePermission(nil)
-            }
-            if pendingQuestionID != nil { resolveQuestion(nil) }
+            if let id = pendingPermissionID { emit(.permissionDecision(permissionId: id, optionId: nil)) }
             pendingPermissionID = nil
             pendingQuestionID = nil
             permissionWaiter?.resume(returning: nil)
@@ -154,7 +102,8 @@ public final class MockAgentSession: AgentSessionSource {
             guard id == pendingQuestionID else { return }
             emit(.questionAnswered(questionId: id, answer: answer))
             pendingQuestionID = nil
-            resolveQuestion(answer)
+            questionWaiter?.resume(returning: answer)
+            questionWaiter = nil
         case .setModel(let id):
             currentModel = id
             emit(.modelsAvailable(Self.models, current: id))
@@ -198,84 +147,14 @@ public final class MockAgentSession: AgentSessionSource {
     private func decide(permission id: String, optionID: String?) {
         emit(.permissionDecision(permissionId: id, optionId: optionID))
         pendingPermissionID = nil
-        resolvePermission(optionID)
-    }
-
-    /// The waiting turn's permission decided: to its wait, or held until it waits.
-    private func resolvePermission(_ optionID: String?) {
-        if let waiter = permissionWaiter {
-            permissionWaiter = nil
-            waiter.resume(returning: optionID)
-        } else {
-            heldPermission = .some(optionID)
-        }
-    }
-
-    /// The waiting turn's question answered: to its wait, or held until it waits.
-    private func resolveQuestion(_ answer: AgentQuestionAnswer?) {
-        if let waiter = questionWaiter {
-            questionWaiter = nil
-            waiter.resume(returning: answer)
-        } else {
-            heldAnswer = .some(answer)
-        }
-    }
-
-    /// The turn's wait for the person's permission decision (one made already is taken at once).
-    private func awaitPermission() async -> String? {
-        if let held = heldPermission {
-            heldPermission = nil
-            return held
-        }
-        return await withCheckedContinuation { permissionWaiter = $0 }
-    }
-
-    /// The turn's wait for the person's answer (one given already is taken at once).
-    private func awaitAnswer() async -> AgentQuestionAnswer? {
-        if let held = heldAnswer {
-            heldAnswer = nil
-            return held
-        }
-        return await withCheckedContinuation { questionWaiter = $0 }
-    }
-
-    /// `HostLoadSim`'s observers (DEBUG host load).
-    private var hostLoad: [NSObjectProtocol] = []
-
-    /// `HostLoadSim`: a heavy tick re-sends the session's status (every other
-    /// tick, as the daemon's status events do while an agent works); a cut
-    /// disconnects it.
-    private func observeHostLoad() {
-        guard hostLoad.isEmpty else { return }
-        if HostLoadSim.mode == .cut { emit(.status(.disconnected)) }
-        let center = NotificationCenter.default
-        hostLoad.append(center.addObserver(forName: HostLoadSim.tick, object: nil, queue: .main) { [weak self] note in
-            let tick = note.object as? Int ?? 0
-            MainActor.assumeIsolated {
-                guard let self, tick % 2 == 0 else { return }
-                self.emit(.status(self.summary.status))
-            }
-        })
-        hostLoad.append(center.addObserver(forName: HostLoadSim.cut, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.emit(.status(.disconnected)) }
-        })
+        permissionWaiter?.resume(returning: optionID)
+        permissionWaiter = nil
     }
 
     func emit(_ event: AgentSessionEvent) {
         if batch != nil {
             batch?.append(event)
-        } else if link == .slow {
-            held.append(event)
-            guard burst == nil else { return }
-            burst = Task { [weak self] in
-                try? await Task.sleep(for: MockLinkCondition.burst)
-                guard let self else { return }
-                let events = self.held
-                self.held = []
-                self.burst = nil
-                for event in events { self.continuation?.yield(event) }
-            }
-        } else if link == .healthy {
+        } else {
             continuation?.yield(event)
         }
     }
@@ -414,8 +293,6 @@ public final class MockAgentSession: AgentSessionSource {
                 self.permissionWaiter = nil
                 self.questionWaiter?.resume(returning: nil)
                 self.questionWaiter = nil
-                self.heldPermission = nil
-                self.heldAnswer = nil
                 self.emit(.turnResult(turnId: turnID, status: .cancelled, errorText: nil, at: Date()))
             }
             self.running = nil
@@ -455,12 +332,12 @@ public final class MockAgentSession: AgentSessionSource {
             guard let self else { return }
             do {
                 if asksQuestion {
-                    let answer = await self.awaitAnswer()
+                    let answer = await withCheckedContinuation { self.questionWaiter = $0 }
                     try Task.checkCancellation()
                     let cellular = answer.flatMap { $0.selections["default"]?.optionIDs.first } ?? "webrtc"
                     try await self.stream(MockScript.finalAnswer(cellular: cellular), messageID: "m-waiting-final")
                 } else {
-                    let choice = await self.awaitPermission()
+                    let choice = await withCheckedContinuation { self.permissionWaiter = $0 }
                     try Task.checkCancellation()
                     let allowed = choice != nil && choice != "deny"
                     self.emit(.update(.toolCallUpdate(ACPToolCallUpdate(
@@ -583,7 +460,7 @@ public final class MockAgentSession: AgentSessionSource {
             ACPPermissionOption(id: "always", name: "Always allow cargo test in this workspace", kind: .allowAlways),
             ACPPermissionOption(id: "deny", name: "Deny", kind: .rejectOnce),
         ], cwd: "~/Development/cmux")))
-        let choice = await self.awaitPermission()
+        let choice = await withCheckedContinuation { self.permissionWaiter = $0 }
         try Task.checkCancellation()
         let allowed = choice != nil && choice != "deny"
         if let choice, choice != "deny" {
@@ -599,7 +476,7 @@ public final class MockAgentSession: AgentSessionSource {
         let question = S.question(session: summary.id)
         pendingQuestionID = question.id
         emit(.question(question))
-        let answer = await self.awaitAnswer()
+        let answer = await withCheckedContinuation { self.questionWaiter = $0 }
         try Task.checkCancellation()
         let cellular = answer.flatMap { $0.selections["default"]?.optionIDs.first } ?? "webrtc"
         try await tool(
