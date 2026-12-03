@@ -174,9 +174,11 @@ struct CloudFrontedChatsTests {
 
     @MainActor final class Counter { var count = 0 }
 
-    /// Waits until `count` timers sleep on `clock`, so an advance reaches each of them.
+    /// Waits (up to 5 s on the wall clock) until `count` timers sleep on `clock`, so an advance reaches each of them.
     private static func sleepers(_ count: Int, on clock: ManualClock) async {
-        for _ in 0..<10_000 where clock.sleeperCount < count { await Task.yield() }
+        let end = ContinuousClock.now + .seconds(5)
+        while clock.sleeperCount < count, ContinuousClock.now < end { await Task.yield() }
+        #expect(clock.sleeperCount >= count, "a reconnect timer never went to sleep on the manual clock")
     }
 
     /// Lets a timer's main-actor action run after the clock moved.
