@@ -117,15 +117,16 @@ import UIKit
     @Test func aLiveItemBelowTheReaderStaysInMemoryAndTakesItsUpdate() async throws {
         let (store, folder) = Self.windowed(1500, running: true)
         defer { try? FileManager.default.removeItem(at: folder) }
+        // A tool item's id is "c-" and its call's.
         let live = ACPToolCall(id: "live", title: "Run tests", kind: .execute, status: .inProgress)
         store.apply(.subagentUpdate(subagentID: "s", .toolCall(live)))
         for n in 1500..<1700 { store.apply(.subagentUpdate(subagentID: "s", SubagentWindowTests.item(n))) }
         _ = await Self.scrollToStart(store)
         let items = try #require(store.subagent("s")).items
-        #expect(items.contains { $0.id == "live" }, "the running call went to disk")
+        #expect(items.contains { $0.id == "c-live" }, "the running call went to disk")
         store.apply(.subagentUpdate(subagentID: "s", .toolCallUpdate(ACPToolCallUpdate(toolCallId: "live", status: .completed))))
         let after = try #require(store.subagent("s")).items
-        #expect(after.filter { $0.id == "live" }.count == 1, "the update found the call in memory")
+        #expect(after.filter { $0.id == "c-live" }.count == 1, "the update found the call in memory")
         #expect(Self.total(store) == 1701)
     }
 

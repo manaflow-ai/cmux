@@ -1568,15 +1568,16 @@ public final class AgentChatStore {
         guard subagentWindowLimit != nil, let index = subagents.firstIndex(where: { $0.id == id }) else { return (0, 0) }
         let older = subagentSpills[id], newerWindow = subagentNewer[id]
         if older?.loading == true || newerWindow?.loading == true || newerWindow?.draining == true { return (0, 0) }
-        var items = subagents[index].items
+        // Rows are made from the shown items alone: over the shown and the newest held behind the
+        // window together, a run of calls at the gap would join across it (its row then reached
+        // past the gap, and a spill took newest items with it, out of order).
+        let gap = subagentGapIndex(id, in: subagents[index].items)
+        var items = gap.map { Array(subagents[index].items[...$0]) } ?? subagents[index].items
         var rows = Self.subagentRows(items)
         guard var reader = rows.ids.firstIndex(of: reading) else { return (0, 0) }
-        let gap = subagentGapIndex(id, in: items)
-        // The rows shown end at the gap's row (the gap is a row's last item).
-        let shownRows = gap.map { g in rows.starts.lastIndex { $0 <= g }.map { $0 + 1 } ?? 0 } ?? rows.ids.count
-        if reader >= shownRows { return (0, 0) }
+        let shownRows = rows.ids.count
         var newer = 0
-        var boundary = gap == nil ? max(rows.ids.count - Self.subagentNewestKeep, 0) : shownRows
+        var boundary = gap == nil ? max(shownRows - Self.subagentNewestKeep, 0) : shownRows
         // A live item stays in memory with every row after it; with no window yet, one above the
         // reader stops it all (a jump must move every shown item to the older spill).
         func row(of item: Int) -> Int { rows.starts.lastIndex { $0 <= item } ?? 0 }
@@ -1590,7 +1591,8 @@ public final class AgentChatStore {
         // Above: the older trim, from the reader's row less `keepAbove`.
         var moved = 0
         if newer > 0 {
-            items = subagents[index].items
+            let gap = subagentGapIndex(id, in: subagents[index].items)
+            items = gap.map { Array(subagents[index].items[...$0]) } ?? subagents[index].items
             rows = Self.subagentRows(items)
             reader = rows.ids.firstIndex(of: reading) ?? reader
         }
