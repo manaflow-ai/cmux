@@ -193,10 +193,11 @@ import UIKit
         host.settle()
         // A step from code, as the rig's display link takes one each frame.
         host.place(40)
-        host.list.contentOffset.y += 1
         host.a.remove(at: 5)
         host.b.insert(Row(id: 5), at: 0)
         host.change(44) { $0.tall = true }
+        // The step lands right before the update, so a stalled host can't age it past the 0.1 s window.
+        host.list.contentOffset.y += 1
         host.show()
         #expect(host.controller.heldReorders == 1, "the reorder landed under the scroll from code")
         #expect(host.rows(inSection: "a").contains(5))

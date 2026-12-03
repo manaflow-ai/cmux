@@ -1115,7 +1115,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // correction above the reader's top edge, `keepReader` at rest, `holdAcrossPass` under a
         // scroll). A `reconfigureItems` snapshot for each live value re-solved the list's layout and
         // put the reader back on every update, a busy Mac's every tick.
-        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged {
+        // Except an `.up` list on its newest row under a finger, a fling or its slide: no pass then keeps
+        // its newest row's bottom (UIKit keeps a resized cell's top), so the snapshot path below
+        // anchors it from the bottom as before.
+        let keepsNewestBottom = direction == .up && followsNewest
+            && (collectionView.isTracking || collectionView.isDecelerating || spring.isRunning)
+        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged, !keepsNewestBottom {
             items = next
             applies += 1
             inPlaceApplies += 1
