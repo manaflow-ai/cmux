@@ -22,7 +22,8 @@ import Testing
         store.apply(.turnResult(turnId: id, status: .completed, errorText: nil, at: Date()))
     }
 
-    final class Flag { var fired = false }
+    /// Set from `onChange`, which runs on the thread that changes the store: this test's main actor.
+    final class Flag: @unchecked Sendable { var fired = false }
 
     @Test func readingTheCandidatesObservesNothing() {
         let store = AgentChatStore(source: Recorder())
