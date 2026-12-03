@@ -283,7 +283,10 @@ import Testing
             let card = try #require(center.dialog(id)?.cardRect.map { region.convert($0, to: nil) })
             let rects = WindowOverlayHost.inWindowOverlayRects(of: window)
             #expect(rects.contains { $0.contains(NSPoint(x: card.midX, y: card.midY)) }, "the card is under the page's paint: \(rects)")
-            #expect(!rects.contains { $0.contains(NSPoint(x: 5, y: 5)) }, "the page beside the card keeps its paint: \(rects)")
+            // Points of the page beside the card, past the overlay's 8 pt inset.
+            for beside in [NSPoint(x: 40, y: 40), NSPoint(x: 860, y: 560), NSPoint(x: card.midX, y: card.maxY + 30)] {
+                #expect(!rects.contains { $0.contains(beside) }, "the page at \(beside) keeps its paint: \(rects)")
+            }
         }
     }
 
