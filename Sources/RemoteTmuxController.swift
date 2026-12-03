@@ -36,6 +36,9 @@ final class RemoteTmuxController {
     /// the same endpoint+session reuse the existing connection.
     private var connectionsByHostSession: [String: RemoteTmuxControlConnection] = [:]
     private var connectionObserverTokensByHostSession: [String: RemoteTmuxControlConnection.ObserverToken] = [:]
+    /// How many `remote.tmux.attach` requests are waiting on each connection right now. A request
+    /// that gives up releases only its own interest; see ``attachControlStreamWhenReady(host:sessionName:createIfMissing:deadline:clock:)``.
+    private var controlAttachWaitsByConnection: [ObjectIdentifier: Int] = [:]
     /// Per-session channels scoping a shared multiplexed view connection down to a
     /// single tmux session, keyed like ``connectionsByHostSession``. Non-private so
     /// the ``RemoteTmuxController+Multiplexer`` extension (a separate file) can wire
@@ -254,11 +257,23 @@ final class RemoteTmuxController {
             sessionName: sessionName,
             createIfMissing: createIfMissing
         )
+        let waitID = ObjectIdentifier(connection)
+        controlAttachWaitsByConnection[waitID, default: 0] += 1
+        let connected = await connection.waitUntilConnected()
+        if let waits = controlAttachWaitsByConnection[waitID], waits > 1 {
+            controlAttachWaitsByConnection[waitID] = waits - 1
+        } else {
+            controlAttachWaitsByConnection[waitID] = nil
+        }
         // A cancelled wait answers false, but control mode can win that race. A connection the
         // caller no longer expects must not stay cached and mirroring either.
-        guard await connection.waitUntilConnected(), !Task.isCancelled else {
-            // Only a connection this attach launched, or one that has ended, is its to stop.
-            if !reused || connection.exited {
+        guard connected, !Task.isCancelled else {
+            // Stop it only when nobody else has it: this attach launched it, no other attach is
+            // waiting on it, and no mirror has picked it up. One that has ended is always cleaned up.
+            let ownedElsewhere = reused
+                || controlAttachWaitsByConnection[waitID] != nil
+                || sessionMirrors.values.contains { ($0.connection as? RemoteTmuxControlConnection) === connection }
+            if connection.exited || !ownedElsewhere {
                 stopCachedConnectionIfCurrent(connection, host: host, sessionName: sessionName)
             }
             try Task.checkCancellation()
