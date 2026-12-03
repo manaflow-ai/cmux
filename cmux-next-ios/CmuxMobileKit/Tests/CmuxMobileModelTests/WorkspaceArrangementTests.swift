@@ -167,9 +167,10 @@ import Testing
             groups: [.init(id: "grp_1", name: "Cloud", index: 0, topIndex: 740), .init(id: "grp_2", name: "PRs", index: 1, topIndex: 888)],
             documentItems: doc.items, documentRows: doc.rows, documentGroups: doc.groups)
         arrangement.apply(to: &list, registryID: "reg", legacyPinned: [])
-        let ordered = list.sorted { $0.sidebarIndex < $1.sidebarIndex }
-        #expect(ordered.map(\.id) == ["a", "c", "b", "d", "e"])
-        #expect(ordered.map { $0.group?.id } == [nil, "grp_1", nil, "grp_2", nil])
+        #expect(list.allSatisfy { $0.sidebarIndex != nil })
+        let ordered = list.sorted { ($0.sidebarIndex ?? .max) < ($1.sidebarIndex ?? .max) }
+        #expect(ordered.map { (ws: Workspace) in ws.id } == ["a", "c", "b", "d", "e"])
+        #expect(ordered.map { (ws: Workspace) -> String? in ws.group?.id } == [nil, "grp_1", nil, "grp_2", nil])
         #expect(ordered[1].group?.isCollapsed == true)
     }
     #endif
