@@ -165,7 +165,9 @@ impl Guard {
             v["owner"] = json!(true);
         }
         if self.vm_boundary {
-            v["vmBoundary"] = json!(true);
+            if let Some(map) = v.as_object_mut() {
+                map.insert("vmBoundary".into(), json!(true));
+            }
         }
         v
     }
@@ -197,7 +199,7 @@ impl Guard {
             return Err(guard_error("guard", "the stored guard has no roots"));
         }
         let owner = control == Control::Peer && v["owner"] == true;
-        let vm_boundary = control == Control::Peer && v["vmBoundary"] == true;
+        let vm_boundary = control == Control::Peer && v.get("vmBoundary") == Some(&json!(true));
         Ok(Some(Guard { control, roots, owner, vm_boundary }))
     }
 

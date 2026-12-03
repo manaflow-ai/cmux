@@ -816,7 +816,9 @@ fn prepare(mux: &Mux, client: u64, verb: Verb) -> Result<Prepared, Failure> {
             // folder must be local and the move's projected one is `fuse.cmux` (acpmux
             // `transfer_guard.rs` `vm_boundary`, which honours it only on a machine that takes it).
             if host.cloud && agent_session_start::callers_own_cloud_vm(mux, &vm_kind) {
-                guard["vmBoundary"] = json!(true);
+                if let Some(map) = guard.as_object_mut() {
+                    map.insert("vmBoundary".into(), json!(true));
+                }
             }
             // Before acpmux makes a receive, so a refused one leaves nothing
             // there (calls racing past this overshoot by at most MAX_CALLS).
