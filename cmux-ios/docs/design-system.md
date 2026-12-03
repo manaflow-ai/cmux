@@ -66,8 +66,10 @@ read by Settings, which shows it in DEBUG builds.
    `ListColumn.grouped` (a 22 pt icon column and 14 pt), conversation lists
    `ListColumn.conversation` (a 26 pt gutter, the avatar and 12 pt). All three grow with the
    person's text size. Grouped lists keep the system's own section headers.
-4. **A 4 pt grid.** `Spacing` steps are multiples of four, with one 2 pt half step (`xxs`).
-   Every rounded shape is continuous and takes its radius from `Radius`.
+4. **A 4 pt grid.** `Spacing` steps are multiples of four, with `xxs` (2) and three half steps
+   between them: `tight` (6), `snug` (10), `roomy` (14). Every rounded shape is continuous and
+   takes its radius from `Radius`. A control or row that cannot be used fades whole, by a
+   `Dimming` value; its colors never change.
 5. **A color is a token.** A view takes `Palette.label2`, never a literal. A token carries its
    dark and light values and, where it has them, its Increase Contrast values, and resolves from
    the view's own environment.
@@ -75,7 +77,9 @@ read by Settings, which shows it in DEBUG builds.
    fixed point size is only for a glyph sized to its container (an avatar's initial).
 7. **Motion is a token.** A view animates with a `Motion` spring through `.motion(_:value:)`.
    Under Reduce Motion a move becomes the `snap` crossfade, the shimmer stops and the spinner
-   holds still.
+   holds still. A change that only fades or recolors (a selection, a stroke) takes
+   `.animation(Motion.snap.animation.unlessReduceMotion, value:)`, which does not animate at
+   all under Reduce Motion, as in the current app.
 8. **A held button changes only its fill.** The label never dims, shrinks or changes weight
    (`PressFillStyle`). A loading button keeps its width and its colors.
 9. **Switches are green.** A screen with switches takes `.neutralControlTint()`, so links and
@@ -88,6 +92,12 @@ read by Settings, which shows it in DEBUG builds.
 One agent owns the existing files. A feature that needs a token or a component the system lacks
 adds it in a new file named for its area (`Tokens/ChiefsPalette.swift`,
 `Components/WorkspacesParts.swift`), and it is added to the catalog and to the tables below.
+
+A feature keeps no copy of a component or a token. `CmuxSessionFeature` and `CmuxSettingsFeature`
+have none: their buttons, field, code boxes, shake, pressed look, settings rows, avatars, team
+row and Mac tag are the ones here, and their sizes, gaps, fades and times are tokens. What stays
+in a feature is what only it draws (the welcome's wordmark animation, the appearance tiles'
+little pictures) and the words it says.
 
 ## The catalog
 
@@ -149,6 +159,10 @@ third are under `cmux-next-ios/CmuxMobileKit/Sources`.
 | Retry spin, toast time (`Motion.retryMinimumSpin`, `toastDuration`) | `Tokens/Motion.swift` | `CmuxMobileDesign/RetryButton.swift`, `CmuxMobileDesign/States.swift` (`ToastHost`) |
 | Haptics and Low Power Mode (`Haptics`, `LowPowerMode`, `.haptic`) | `Tokens/Haptics.swift` | `CmuxMobileDesign/Theme.swift` (`CmuxMobileHaptics`), `CmuxMobileDesign/LowPowerMode.swift` |
 | Brand mark geometry and gradient (`BrandMark`) | `Tokens/SessionBrand.swift` | `CmuxMobileOnboarding/WelcomeGlide.swift` (`Chevron`) |
+| Half-step gaps (`Spacing.tight`, `snug`, `roomy`) | `Tokens/Metrics.swift` | The 6, 10 and 14 pt gaps written as numbers in `CmuxMobileOnboarding/EmailSignIn.swift`, `CmuxMobileSettings/SettingsScreen.swift`, `SettingsPages.swift`, `DevicesPage.swift` |
+| Fades of what cannot be used (`Dimming`) | `Tokens/Metrics.swift` | `CmuxMobileDesign/Buttons.swift` (a disabled primary, 0.4), `CmuxMobileOnboarding/EmailSignIn.swift` (verifying, resend, 0.4), `CmuxMobileSettings/DevicesPage.swift` (a Mac being removed, 0.5) |
+| Selection stroke, appearance tile, version line, status dot cap, Account header avatar (`Sizing.selectionStroke`, `appearanceTile`, `versionFooterTop`, `statusDotMax`, `accountHeaderAvatar`) | `Tokens/Metrics.swift` | `CmuxMobileSettings/SettingsScreen.swift` (`AppearanceTiles`, the version footer), `SettingsPages.swift` (Account), `DevicesPage.swift` (the Mac's dot), `CmuxMobileDesign/Materials.swift` (the code box's stroke) |
+| Welcome and sign-in sizes and intro times (`WelcomeSizing`, `WelcomeMotion`) | `Tokens/WelcomeTokens.swift` | `CmuxMobileOnboarding/Welcome.swift`, `WelcomeGlide.swift` (`CursorRhythm`), `LaunchMarks.swift` |
 | Chiefs list colors, type, sizes (`ChiefsPalette`, `ChiefsTypeface`, `ChiefsSizing`) | `Tokens/ChiefsPalette.swift` | `CmuxMobileChief/ConversationsHome.swift` (the monogram, the row; the swipe tints are the system's blue, orange and indigo) |
 | Chief conversation chrome (`Palette.chat*`, `Typeface.chat*`) | `Tokens/ChatTokens.swift` | UIKit's system colors, as `Packages/iOS/CmuxConversation` draws the transcript (added by the Chiefs feature; see the file's note) |
 | Workspace tab grid colors (`Palette.tabGrid*`, `tabsAccent`, `tabGroup`) | `Tokens/WorkspaceTabsTokens.swift` | The workspace tabs screen in `CmuxMobileWorkspaces` (added by the Workspaces feature; see the file's note) |
@@ -176,7 +190,8 @@ third are under `cmux-next-ios/CmuxMobileKit/Sources`.
 | `StatusBanner` | `Components/Rows.swift` | `CmuxMobileDesign/ConnectionBanner.swift` |
 | `Toast`, `.toast` | `Components/Rows.swift` | `CmuxMobileDesign/States.swift` (`CmuxMobileToast`, `ToastHost`) |
 | `.switchTint`, `.neutralControlTint`, `GreenSwitchToggleStyle` | `Components/Rows.swift` | `CmuxMobileDesign/Controls.swift` |
-| `TeamRow`, `MacPresenceDots`, `MacNameTag` | `Components/TeamParts.swift` | `CmuxMobileDesign/TeamRow.swift` |
+| `TeamRow`, `MacPresenceDots`, `MacNameTag` | `Components/TeamParts.swift` | `CmuxMobileDesign/TeamRow.swift`. The initializer without `dots` (no presence line) is for a list that does not know the teams' Macs (Settings → Teams) |
+| `UnbrokenText` | `Components/UnbrokenText.swift` | `CmuxMobileDesign/UnbrokenText.swift` |
 | `EmptyStateView`, `FailureCard` | `Components/States.swift` | `CmuxMobileDesign/States.swift` (`EmptyState`, `FailureCard`) |
 | `Shimmer`, `SkeletonRow`, `SkeletonList` | `Components/States.swift` | `CmuxMobileDesign/States.swift` (`ShimmerModifier`, `SkeletonList`) |
 | `.glassCircle`, `.glassCapsule`, `.composerGlass`, `.inputFieldSurface` | `Components/Materials.swift` | `CmuxMobileDesign/Materials.swift` |

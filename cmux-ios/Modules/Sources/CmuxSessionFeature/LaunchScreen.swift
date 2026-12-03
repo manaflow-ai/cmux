@@ -18,15 +18,12 @@ public struct LaunchScreen: View {
     public var body: some View {
         // Full screen, so the mark centers on the screen as iOS centers the launch image, not in
         // the safe area.
-        CmuxLogoMark(chevronHeight: Self.markHeight)
+        CmuxLogoMark(chevronHeight: WelcomeSizing.launchMark)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Palette.bg)
             .ignoresSafeArea()
             .onDisappear { intro.launchFrameDidLeave() }
     }
-
-    /// The solid chevron's height on the launch screen.
-    static let markHeight: CGFloat = 72
 }
 
 /// The cmux chevron: the chevron layer of the app icon, the image the launch screen shows

@@ -32,13 +32,25 @@ struct ChiefsList: View {
             .pagedLabels(loading: "Loading conversations…", failure: "Couldn't load conversations")
             .pagedRefresh { await feed.refresh() }
             .pagedIdentifier("chiefs.list")
-            // Under the bars while it draws rows, so the bar follows its scrolling and the search
-            // field tucks away; its loading, failed and empty states stay between the bars.
-            .pullDownSearchList(isReady: hasRows && !isSearch, reachesUnderBars: hasRows)
+            // Under the bars once it has loaded, so the bar follows its scrolling and the search
+            // field tucks away; its loading and failed states stay between the bars.
+            .pullDownSearchList(form)
     }
 
-    /// The list draws rows or tiles (not its loading, failed or empty state).
-    private var hasRows: Bool { !feed.model.items.isEmpty }
+    /// What the list draws, for the search field above it.
+    private var form: PullDownSearchListForm {
+        let model = feed.model
+        if !model.items.isEmpty { return .rows }
+        guard model.phase == .loaded else { return .waiting }
+        // A header or a footer keeps the list a list, with no row.
+        return !isSearch && (showsHeader || chrome.hiddenCount > 0) ? .rows : .empty
+    }
+
+    /// The list has a header: its tiles or first row's separator, the Chief being created, or why
+    /// the create was refused.
+    private var showsHeader: Bool {
+        !feed.model.items.isEmpty || chrome.isCreating || chrome.createError != nil
+    }
 
     /// The list with its header and footer, which it takes only when they have something to draw:
     /// a list with either never shows its loading, failure or empty state.
@@ -62,7 +74,7 @@ struct ChiefsList: View {
             ChiefsEmptyNote(isSearch: isSearch)
         }
         guard isLoaded, !isSearch else { return list }
-        if hasRows || chrome.isCreating || chrome.createError != nil {
+        if showsHeader {
             list = list.pagedHeader {
                 ChiefsListHeader(tiles: tiles, chrome: chrome, actions: actions, open: open)
             }

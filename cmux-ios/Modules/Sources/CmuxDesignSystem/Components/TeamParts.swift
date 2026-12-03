@@ -43,12 +43,15 @@ public struct MacPresenceDots: View {
 
 /// A team's row in a list of teams: its 36 pt avatar, its name, and its Macs' presence dots.
 /// 60 pt tall; the selected row gets a `fillSelected` rounded background and a semibold name.
+///
+/// A list that does not know the teams' Macs uses the initializer without `dots`: the row is
+/// the avatar and the name alone, never a made-up "No Macs".
 public struct TeamRow: View {
     let name: String
     let colorHex: String?
     let glyph: String?
     let transparent: Bool
-    let dots: [Bool]
+    let dots: [Bool]?
     let overflow: Int
     let isSelected: Bool
 
@@ -75,8 +78,25 @@ public struct TeamRow: View {
         self.isSelected = isSelected
     }
 
+    /// A team whose Macs are not known here: no presence line.
+    public init(name: String, colorHex: String?, glyph: String? = nil, transparent: Bool = false, isSelected: Bool) {
+        self.name = name
+        self.colorHex = colorHex
+        self.glyph = glyph
+        self.transparent = transparent
+        dots = nil
+        overflow = 0
+        self.isSelected = isSelected
+    }
+
+    /// What VoiceOver reads after the name: the Macs' presence, or nothing when it is not known.
+    public nonisolated static func presenceWords(dots: [Bool]?, overflow: Int) -> String {
+        guard let dots else { return "" }
+        if dots.isEmpty { return "No Macs" }
+        return "\(dots.filter { $0 }.count) of \(dots.count + overflow) Macs online"
+    }
+
     public var body: some View {
-        let online = dots.filter { $0 }.count
         HStack(spacing: Self.avatarGap) {
             TeamAvatar(name: name, colorHex: colorHex, glyph: glyph, size: Sizing.teamAvatar, transparent: transparent)
             VStack(alignment: .leading, spacing: 5) {
@@ -84,7 +104,7 @@ public struct TeamRow: View {
                     .font(isSelected ? Typeface.rowTitleStrong : Typeface.rowTitle)
                     .foregroundStyle(Palette.label)
                     .lineLimit(1)
-                MacPresenceDots(dots: dots, overflow: overflow)
+                if let dots { MacPresenceDots(dots: dots, overflow: overflow) }
             }
             Spacer(minLength: 0)
         }
@@ -98,7 +118,7 @@ public struct TeamRow: View {
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(name)
-        .accessibilityValue(dots.isEmpty ? "No Macs" : "\(online) of \(dots.count + overflow) Macs online")
+        .accessibilityValue(Self.presenceWords(dots: dots, overflow: overflow))
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
     }
 }

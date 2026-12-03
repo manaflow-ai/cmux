@@ -74,7 +74,7 @@ The project is generated: `xcodegen generate` in this directory, then scheme `Cm
 
 | Launch argument | Effect |
 | --- | --- |
-| `-cmux-fixture populated` | The whole app on sample data. Also `empty`, `failing`, `slow`, `signedOut`. |
+| `-cmux-fixture populated` | The whole app on sample data. Also `empty`, `failing`, `slow`, `signedOut`, `large` (10,000 rows per list). |
 | `-cmux-tab workspaces` | Opens on that tab (`chiefs`, `workspaces`, `settings`). |
 | `-cmux-open chief` | DEBUG. Pushes a page at launch: `chief`, `workspace`, `macs`, `catalog`. |
 | `-cmux-workspace ws-1` | DEBUG, with `-cmux-open workspace`: which workspace. |

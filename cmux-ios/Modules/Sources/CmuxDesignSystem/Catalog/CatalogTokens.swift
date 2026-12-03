@@ -111,12 +111,12 @@ struct CatalogMetrics: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
-        CatalogSection("Metrics", note: "A 4 pt grid. Every rounded shape is continuous.") {
+        CatalogSection("Metrics", note: "A 4 pt grid, with xxs and three half steps (tight, snug, roomy) between its steps. Every rounded shape is continuous.") {
             CatalogGroup("Spacing") {
                 ForEach(Spacing.all, id: \.name) { step in
                     HStack(spacing: Spacing.m) {
                         Text(verbatim: step.name).font(Typeface.code).foregroundStyle(Palette.label)
-                            .frame(width: 44, alignment: .leading)
+                            .frame(width: 52, alignment: .leading)
                         Text(verbatim: CatalogFormat.points(step.value)).font(Typeface.code).foregroundStyle(Palette.label2)
                             .frame(width: 28, alignment: .trailing)
                         Rectangle().fill(Palette.label).frame(width: step.value, height: 12)
@@ -155,6 +155,18 @@ struct CatalogMetrics: View {
                 CatalogValueRow("minHeight", CatalogFormat.points(ListRowMetrics.minHeight))
                 CatalogValueRow("compactMinHeight", CatalogFormat.points(ListRowMetrics.compactMinHeight))
                 CatalogValueRow("separatorTrailing", CatalogFormat.points(ListRowMetrics.separatorTrailing))
+            }
+            CatalogGroup("Dimming", source: "a control or row that cannot be used fades whole") {
+                ForEach(Dimming.all, id: \.name) { step in
+                    CatalogSpecimen("\(step.name) \(CatalogFormat.points(step.value))") {
+                        CapsuleButton("Continue", size: .inline) {}.allowsHitTesting(false).opacity(step.value)
+                    }
+                }
+            }
+            CatalogGroup("Welcome and sign-in", source: "WelcomeSizing") {
+                ForEach(WelcomeSizing.all, id: \.name) { size in
+                    CatalogValueRow(size.name, CatalogFormat.points(size.value))
+                }
             }
             CatalogGroup("Chiefs list", source: "ChiefsSizing") {
                 CatalogValueRow("gutter", CatalogFormat.points(ChiefsSizing.gutter))

@@ -53,10 +53,10 @@ private struct TeamSwitchRow: View {
     var body: some View {
         Button(action: select) {
             TeamRow(team: choice.team, isSelected: choice.isSelected)
-                .motion(Motion.snap, value: choice.isSelected)
+                .animation(Motion.snap.animation.unlessReduceMotion, value: choice.isSelected)
         }
-        .buttonStyle(PressFillButtonStyle(cornerRadius: TeamRow.selectionRadius))
-        .padding(.horizontal, TeamRow.selectionInset)
+        .buttonStyle(PressFillStyle(cornerRadius: Radius.selectedRow))
+        .padding(.horizontal, Sizing.selectedRowInset)
         .contextMenu {
             Button("Copy team name", systemImage: "doc.on.doc") {
                 UIPasteboard.general.string = choice.team.name
@@ -67,39 +67,10 @@ private struct TeamSwitchRow: View {
     }
 }
 
-/// A team row: a 36 pt avatar and the team's name, 60 pt tall; the selected row has a
-/// `fillSelected` rounded background and a semibold name.
-struct TeamRow: View {
-    let team: Team
-    let isSelected: Bool
-
-    /// The gap from the avatar column to the name.
-    static let avatarGap: CGFloat = 12
-    /// A team row's height.
-    static let height: CGFloat = 60
-    /// How far the selected row's background sits inside the screen's edges.
-    static let selectionInset: CGFloat = 10
-    static let selectionRadius: CGFloat = Radius.input
-
-    var body: some View {
-        HStack(spacing: Self.avatarGap) {
-            TeamAvatar(name: team.name, colorHex: team.colorHex, glyph: team.glyph, size: Sizing.teamAvatar)
-            Text(verbatim: team.name)
-                .font(Typeface.rowTitle.weight(isSelected ? .semibold : .regular))
-                .foregroundStyle(Palette.label)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, Spacing.xl - Self.selectionInset)
-        .frame(height: Self.height)
-        .background {
-            RoundedRectangle(cornerRadius: Self.selectionRadius, style: .continuous)
-                .fill(Palette.fillSelected)
-                .opacity(isSelected ? 1 : 0)
-        }
-        .contentShape(.rect)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(verbatim: team.name))
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+extension TeamRow {
+    /// The design system's team row for a team of the account. The session does not know a
+    /// team's Macs, so the row has no presence line.
+    init(team: Team, isSelected: Bool) {
+        self.init(name: team.name, colorHex: team.colorHex, glyph: team.glyph, isSelected: isSelected)
     }
 }

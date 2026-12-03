@@ -48,9 +48,24 @@ public protocol MacDirectory: AnyObject, Observable {
     func refresh() async
     /// Forgets a Mac: the phone stops dialing it and the Mac drops this phone.
     func remove(_ id: Mac.ID) async throws(UserFacingError)
+
+    /// The Mac whose Chiefs the Chiefs list shows: the phone follows one Mac's Chiefs at a time.
+    /// Nil: none yet. Default: nil.
+    var focusedMacID: Mac.ID? { get }
+    /// Whether the person can choose the focused Mac. False: the Chiefs bar shows no Mac button.
+    /// Default: false.
+    var offersFocus: Bool { get }
+    /// Remembers `id` as the active team's Mac and, when the Mac is online, links it and makes it
+    /// the focused one (its Chiefs show). Default: does nothing (never called while `offersFocus`
+    /// is false).
+    func focus(_ id: Mac.ID) async
 }
 
 extension MacDirectory {
     public var connected: [Mac] { macs.filter(\.link.isConnected) }
     public func mac(_ id: Mac.ID) -> Mac? { macs.first { $0.id == id } }
+
+    public var focusedMacID: Mac.ID? { nil }
+    public var offersFocus: Bool { false }
+    public func focus(_ id: Mac.ID) async {}
 }

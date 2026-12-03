@@ -16,10 +16,12 @@ struct WelcomeGlide: View {
     var t: Double
 
     /// How long the entrance runs (the welcome's timeline stays awake that long).
-    static var entranceDuration: Double { CursorRhythm.welcome.moveAt + flight + 0.25 }
+    static var entranceDuration: Double { CursorRhythm.welcome.moveAt + flight + WelcomeMotion.landingTail }
     /// The cursor's flight home.
-    private static var flight: Double { 0.5 }
-    private static let word = GlyphOutline.make("cmux", font: Geist.semibold.ctFont(size: 100), tracking: -2.5)
+    private static var flight: Double { WelcomeMotion.flight }
+    private static let word = GlyphOutline.make(
+        "cmux", font: Geist.semibold.ctFont(size: WelcomeSizing.wordmarkFontSize), tracking: WelcomeSizing.wordmarkTracking
+    )
 
     var body: some View {
         let word = Self.word
@@ -38,7 +40,7 @@ struct WelcomeGlide: View {
         // As the cursor lands, the icon's own chevron (its pixels, glow included) comes in over
         // the drawn one, which matches it exactly.
         let landAt = rhythm.moveAt + flight
-        let landed = IntroEase.out(IntroEase.seg(t, landAt - 0.04, landAt + 0.22))
+        let landed = IntroEase.out(IntroEase.seg(t, landAt - WelcomeMotion.landingLead, landAt + WelcomeMotion.landingFade))
         Canvas { context, size in
             typealias E = IntroEase
             let scale = size.width / width
@@ -49,11 +51,11 @@ struct WelcomeGlide: View {
 
             // Typing: one letter per 0.1 s; the cursor steps after each, measured from the
             // word's left edge.
-            let typedAt = word.glyphs.indices.map { rhythm.typeStart + 0.1 * Double($0) }
+            let typedAt = word.glyphs.indices.map { rhythm.typeStart + WelcomeMotion.letterInterval * Double($0) }
             let step = xh * 0.1
             var cursorOffset: CGFloat = 0
             for (glyph, at) in zip(word.glyphs, typedAt) {
-                let p = CGFloat(E.outQuint(E.seg(t, at, at + 0.08)))
+                let p = CGFloat(E.outQuint(E.seg(t, at, at + WelcomeMotion.cursorStep)))
                 cursorOffset += (glyph.x + glyph.advance + step - cursorOffset) * p
             }
             let m = E.inOut(E.seg(t, rhythm.moveAt, rhythm.moveAt + flight))
@@ -100,7 +102,7 @@ struct WelcomeGlide: View {
             }
 
             for (glyph, at) in zip(word.glyphs, typedAt) {
-                let shown = E.out(E.seg(t, at, at + 0.1))
+                let shown = E.out(E.seg(t, at, at + WelcomeMotion.letterFade))
                 guard shown > 0 else { continue }
                 var letter = context
                 letter.opacity = shown
@@ -123,8 +125,8 @@ struct WelcomeGlide: View {
             }
             .allowsHitTesting(false)
         }
-        .frame(maxWidth: 292)
-        .padding(.horizontal, 40)
+        .frame(maxWidth: WelcomeSizing.wordmarkWidth)
+        .padding(.horizontal, WelcomeSizing.wordmarkMargin)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: "cmux"))
         .accessibilityAddTraits(.isHeader)
@@ -140,16 +142,16 @@ struct WelcomeGlide: View {
 private struct CursorRhythm: Sendable {
     /// The welcome's: a 450 ms blink. Off 0.31 to 0.49 s, typing from 0.66 s, off again 1.23 to
     /// 1.41 s, moving at 1.68 s.
-    static let welcome = CursorRhythm(cycle: 0.45)
+    static let welcome = CursorRhythm(cycle: WelcomeMotion.cursorCycle)
 
     var cycle: Double
 
-    var onAt: Double { 0.04 }
+    var onAt: Double { WelcomeMotion.cursorOnAt }
     var offAt: Double { onAt + 0.6 * cycle }
     var backAt: Double { offAt + 0.4 * cycle }
     var typeStart: Double { backAt + cycle * 11 / 30 }
     /// When the x is typed (the fourth letter).
-    var lastTyped: Double { typeStart + 0.3 }
+    var lastTyped: Double { typeStart + 3 * WelcomeMotion.letterInterval }
     var finalOffAt: Double { lastTyped + 0.6 * cycle }
     var finalBackAt: Double { finalOffAt + 0.4 * cycle }
     /// When the cursor starts to bend into the chevron and fly home.

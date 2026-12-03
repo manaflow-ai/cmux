@@ -11,9 +11,13 @@ import SwiftUI
 /// another.
 public struct AppRoot: View {
     let environment: any AppEnvironment
+    /// The app target's screen of one workspace (its tabs with their content). Nil: the tabs
+    /// screen whose tabs say what they are.
+    let workspaceScreen: WorkspaceScreenBuilder?
 
-    public init(environment: any AppEnvironment) {
+    public init(environment: any AppEnvironment, workspaceScreen: WorkspaceScreenBuilder? = nil) {
         self.environment = environment
+        self.workspaceScreen = workspaceScreen
     }
 
     public var body: some View {
@@ -35,7 +39,7 @@ public struct AppRoot: View {
             if let scope = environment.scope {
                 MainTabs(
                     scope: scope, session: environment.session, build: environment.build,
-                    isSampleData: environment.isSampleData
+                    isSampleData: environment.isSampleData, workspaceScreen: workspaceScreen
                 )
                 .id(account.id)
                 .transition(.opacity)

@@ -12,7 +12,7 @@ import SwiftUI
 public struct WelcomeScreen: View {
     let session: any SessionService
     private let intro: WelcomeIntroClock
-    @State private var showsEmail = false
+    @State private var showsEmail = SessionLaunchArguments.opensEmailSheet
     /// The intro has started (the scene is active).
     @State private var started: Bool
     /// The timeline runs while the intro plays. Only `runClock` writes it.
@@ -52,12 +52,13 @@ public struct WelcomeScreen: View {
     private func content(t rawT: Double) -> some View {
         typealias E = IntroEase
         // Reduce Motion: everything crossfades into its settled state.
-        let fade = reduceMotion ? E.seg(rawT, 0, 0.35) : 1
+        let fade = reduceMotion ? E.seg(rawT, 0, WelcomeMotion.reducedFade) : 1
         let t = reduceMotion ? .infinity : rawT
         // The buttons and legal line are at 35% on the first frame and reach 100% together in
         // 0.22 s: no stagger, no rise. Until the intro starts, the welcome is the launch screen:
         // the 72 pt mark alone (iOS is still crossfading its launch screen into it).
-        let controls = !intro.showsControls ? 0 : reduceMotion ? fade : 0.35 + 0.65 * E.out(E.seg(t, 0, 0.22))
+        let rest = WelcomeMotion.controlsStartOpacity
+        let controls = !intro.showsControls ? 0 : reduceMotion ? fade : rest + (1 - rest) * E.out(E.seg(t, 0, WelcomeMotion.controlsFade))
         return ZStack {
             Palette.bg.color.ignoresSafeArea()
             ViewThatFits(in: .vertical) {
@@ -80,9 +81,9 @@ public struct WelcomeScreen: View {
             WelcomeGlide(t: t)
                 .opacity(fade)
                 // Optical center: a little above the middle of the free space.
-                .offset(y: fills ? -16 : 0)
+                .offset(y: fills ? -WelcomeSizing.wordmarkLift : 0)
                 .padding(.vertical, fills ? 0 : Spacing.xxxl)
-            if fills { Spacer(minLength: 72) }
+            if fills { Spacer(minLength: WelcomeSizing.wordmarkToButtons) }
             SignInButtons(methods: session.methods, busy: busy, choose: choose)
                 .opacity(controls)
                 .overlay(alignment: .top) { errorLine }
@@ -101,9 +102,9 @@ public struct WelcomeScreen: View {
         typealias E = IntroEase
         return GeometryReader { proxy in
             let center = CGPoint(x: proxy.size.width / 2, y: proxy.size.height / 2)
-            let dissolve = reduceMotion ? E.seg(t, 0, 0.35) : E.out(E.seg(t, 0, 0.3))
-            CmuxLogoMark(chevronHeight: LaunchScreen.markHeight)
-                .scaleEffect(reduceMotion ? 1 : 1 - 0.12 * dissolve)
+            let dissolve = reduceMotion ? E.seg(t, 0, WelcomeMotion.reducedFade) : E.out(E.seg(t, 0, WelcomeMotion.markDissolve))
+            CmuxLogoMark(chevronHeight: WelcomeSizing.launchMark)
+                .scaleEffect(reduceMotion ? 1 : 1 - WelcomeMotion.markShrink * dissolve)
                 .position(center)
                 .opacity(1 - dissolve)
         }
@@ -124,7 +125,7 @@ public struct WelcomeScreen: View {
     private func runClock() async {
         guard started else { return }
         let clock = ContinuousClock()
-        let end = reduceMotion ? 0.4 : WelcomeGlide.entranceDuration + 0.05
+        let end = reduceMotion ? WelcomeMotion.reducedSettle : WelcomeGlide.entranceDuration + WelcomeMotion.settleMargin
         while let t = intro.t, t < end {
             try? await clock.sleep(for: .seconds(end - t))
             guard !Task.isCancelled else { return }
@@ -169,12 +170,12 @@ public struct WelcomeScreen: View {
                     .multilineTextAlignment(.center)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity)
-                    .transition(.opacity.combined(with: .offset(y: 6)))
+                    .transition(.opacity.combined(with: .offset(y: Spacing.tight)))
                     .accessibilityIdentifier("welcome.error")
             }
         }
-        .alignmentGuide(.top) { $0[.bottom] + 12 }
-        .animationUnlessReduceMotion(Motion.snap.animation, value: failure)
+        .alignmentGuide(.top) { $0[.bottom] + Spacing.m }
+        .animation(Motion.snap.animation.unlessReduceMotion, value: failure)
     }
 
     // MARK: Legal
@@ -186,7 +187,7 @@ public struct WelcomeScreen: View {
             .tint(Palette.label.color)
             .multilineTextAlignment(.center)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 340)
+            .frame(maxWidth: WelcomeSizing.legalWidth)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, Spacing.xl)
             // The links open in the browser, whatever the host does with other links.

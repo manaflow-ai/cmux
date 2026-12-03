@@ -43,6 +43,8 @@ public struct WorkspacesScreen: View {
                     NewWorkspaceButton(target: target, choices: macs.connected, chosen: $chosenTarget, actions: actions)
                 }
             }
+            // The search belongs to the list: the pages shown instead of it (no Mac yet, loading,
+            // failed) have no field.
             .pullDownSearch(text: $search)
             .modifier(WorkspacesDialogs(actions: actions) { id in
                 macs.mac(id).map { WorkspaceStamp.presence($0, now: .now) } ?? "Offline"

@@ -4,7 +4,9 @@ import SwiftUI
 ///
 /// - `primary`: a solid `accent` fill with `onAccent` text. One per screen. Neutral, always.
 /// - `secondary`: Liquid Glass, for the action that floats beside or under a primary.
-/// - `text`: a plain label in a 44 pt target, for the quietest choice.
+/// - `text`: a plain label in a 44 pt target, for the quietest choice. Its words stay `label`
+///   when it is disabled; the caller dims the whole button (`Dimming.disabled`) where it should
+///   read as unavailable.
 /// - `tonal`: a `fillSelected` capsule with `label` text: Retry, and the second choice in a card.
 /// - `destructive`: a `fillSelected` capsule with `danger` text.
 ///
@@ -120,7 +122,7 @@ public struct CapsuleButtonStyle: ButtonStyle {
                 .pressWash(configuration.isPressed, rest: AnyShapeStyle(Palette.accent), in: Capsule())
                 .contentShape(.capsule)
                 // Disabled: the same capsule at 40%, still shaped.
-                .opacity(isEnabled ? 1 : 0.4)
+                .opacity(isEnabled ? 1 : Dimming.disabled)
         }
 
         /// The filled gray capsule (and the primary in the bar and compact sizes).
@@ -172,7 +174,7 @@ public struct CapsuleButtonStyle: ButtonStyle {
         private var text: some View {
             configuration.label
                 .font(Typeface.cta)
-                .foregroundStyle(isEnabled ? Palette.label : Palette.label3)
+                .foregroundStyle(Palette.label)
                 .frame(minHeight: Sizing.touch)
                 .contentShape(.rect)
                 .pressWash(configuration.isPressed, in: RoundedRectangle(cornerRadius: Radius.press, style: .continuous))

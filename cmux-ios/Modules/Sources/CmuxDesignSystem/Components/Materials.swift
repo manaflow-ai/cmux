@@ -21,7 +21,7 @@ extension View {
     /// growing with its text so it never clips.
     public func inputFieldSurface() -> some View {
         padding(.horizontal, Spacing.l)
-            .padding(.vertical, 14)
+            .padding(.vertical, Spacing.roomy)
             .frame(minHeight: Sizing.input)
             .background(Palette.surfaceRaised, in: .rect(cornerRadius: Radius.input, style: .continuous))
     }
@@ -93,6 +93,7 @@ public struct CodeBoxes: View {
     let contentType: UITextContentType?
     let boxSize: CGSize
     let focusesOnAppear: Bool
+    let fieldIdentifier: String
     @FocusState private var isFocused: Bool
     /// The boxes grow with the digits' text style.
     @ScaledMetric(relativeTo: .title2) private var scale: CGFloat = 1
@@ -106,13 +107,16 @@ public struct CodeBoxes: View {
     ///   - contentType: `.oneTimeCode` so iOS offers the code from Mail or Messages.
     ///   - boxSize: The box size at the default text size.
     ///   - focusesOnAppear: The keyboard comes up with the boxes.
+    ///   - fieldIdentifier: The hidden field's accessibility identifier, for tests; none by
+    ///     default.
     public init(
         text: Binding<String>,
         groups: [Int] = [6],
         characters: CodeEntryCharacters,
         contentType: UITextContentType? = .oneTimeCode,
         boxSize: CGSize = Sizing.codeBox,
-        focusesOnAppear: Bool = true
+        focusesOnAppear: Bool = true,
+        fieldIdentifier: String = ""
     ) {
         _text = text
         self.groups = groups
@@ -120,6 +124,7 @@ public struct CodeBoxes: View {
         self.contentType = contentType
         self.boxSize = boxSize
         self.focusesOnAppear = focusesOnAppear
+        self.fieldIdentifier = fieldIdentifier
     }
 
     private var length: Int { groups.reduce(0, +) }
@@ -145,6 +150,7 @@ public struct CodeBoxes: View {
                 .accessibilityLabel("Code")
                 // The normalized code (what the boxes show), not the raw field text.
                 .accessibilityValue(Text(verbatim: text))
+                .accessibilityIdentifier(fieldIdentifier)
 
             Group {
                 if dynamicTypeSize.isAccessibilitySize, groups.count == 1, length.isMultiple(of: 2) {
@@ -190,7 +196,7 @@ public struct CodeBoxes: View {
             .background(Palette.surfaceRaised, in: .rect(cornerRadius: Radius.codeBox, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: Radius.codeBox, style: .continuous)
-                    .strokeBorder(Palette.label, lineWidth: isCurrent ? 2 : 0)
+                    .strokeBorder(Palette.label, lineWidth: isCurrent ? Sizing.selectionStroke : 0)
             }
             .animation(Motion.snap.animation.unlessReduceMotion, value: isCurrent)
     }

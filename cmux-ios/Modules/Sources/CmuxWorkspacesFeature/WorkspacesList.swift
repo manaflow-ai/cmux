@@ -88,7 +88,7 @@ struct WorkspacesListView: View {
                 list(feed).id(ObjectIdentifier(feed))
                     // Under the bars, as the old list: UIKit insets the rows by them, the bar
                     // follows the scrolling and the search field tucks away.
-                    .pullDownSearchList(isReady: !feed.model.items.isEmpty)
+                    .pullDownSearchList(feed.model.items.isEmpty ? .empty : .rows)
             }
         } else {
             WorkspacesSkeleton()

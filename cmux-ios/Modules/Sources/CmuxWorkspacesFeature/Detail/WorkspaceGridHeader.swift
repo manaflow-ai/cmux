@@ -67,10 +67,19 @@ struct GlassPressStyle: ButtonStyle {
 /// time SwiftUI could have reset them (appear and layout), with a delegate that allows them only
 /// when there is something to go back to.
 struct InteractivePopEnabler: UIViewControllerRepresentable {
+    /// Whether a drag that starts at a point of the window belongs to the tab's content, so
+    /// neither swipe starts there (`TabContentProvider.excludesSwipeBack(at:in:)`).
+    var excludes: @MainActor (CGPoint, UIWindow?) -> Bool = { _, _ in false }
+
     func makeUIViewController(context: Context) -> Controller { Controller() }
-    func updateUIViewController(_ controller: Controller, context: Context) { controller.enable() }
+    func updateUIViewController(_ controller: Controller, context: Context) {
+        controller.excludes = excludes
+        controller.enable()
+    }
 
     final class Controller: UIViewController, UIGestureRecognizerDelegate {
+        var excludes: @MainActor (CGPoint, UIWindow?) -> Bool = { _, _ in false }
+
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             enable()
@@ -95,11 +104,15 @@ struct InteractivePopEnabler: UIViewControllerRepresentable {
 
         func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
             guard (navigationController?.viewControllers.count ?? 0) > 1 else { return false }
+            let start = Self.startPoint(of: recognizer, in: view.window)
+            // Not from where the tab's content says a drag is its own (a terminal's key bar, which
+            // reaches both screen edges): neither swipe.
+            if excludes(start, view.window) { return false }
             // This delegate replaces UIKit's own for the full-width swipe, so it also keeps that
             // swipe off views with their own sideways drag. The edge swipe starts at the screen
             // edge, where none of these live.
             if recognizer === navigationController?.interactiveContentPopGestureRecognizer,
-               Self.startsOnOwnDrag(Self.startPoint(of: recognizer, in: view.window), in: view.window) {
+               Self.startsOnOwnDrag(start, in: view.window) {
                 return false
             }
             return true

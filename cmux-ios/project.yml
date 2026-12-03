@@ -56,8 +56,13 @@ targets:
         product: CmuxDomain
       - package: CmuxModules
         product: CmuxFixtures
+      - package: CmuxModules
+        product: CmuxWorkspacesFeature
       - package: CmuxLiveBridge
         product: CmuxLiveBridge
+      # What a workspace's tabs show (the terminal), handed to the shell by the app target.
+      - package: CmuxLiveBridge
+        product: CmuxLiveTabContent
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(CMUX_BUNDLE_ID)

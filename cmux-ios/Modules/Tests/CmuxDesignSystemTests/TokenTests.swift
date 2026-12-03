@@ -4,12 +4,18 @@ import Testing
 
 /// Spacing, radii, sizes and the list column math.
 @MainActor @Suite struct MetricsTests {
-    /// Spacing is a 4 pt grid; `xxs` is its one half step.
+    /// Spacing is a 4 pt grid; `xxs` and the three half steps sit halfway between its steps.
     @Test func spacingIsOnTheFourPointGrid() {
-        for step in Spacing.all where step.name != "xxs" {
-            #expect(step.value.truncatingRemainder(dividingBy: 4) == 0, "\(step.name) = \(step.value)")
+        for step in Spacing.all {
+            let onGrid = step.value.truncatingRemainder(dividingBy: 4) == 0
+            let halfway = step.value.truncatingRemainder(dividingBy: 4) == 2
+            #expect(Spacing.halfSteps.contains(step.name) ? halfway : onGrid, "\(step.name) = \(step.value)")
         }
         #expect(Spacing.xxs == 2)
+        #expect(Spacing.tight == 6)
+        #expect(Spacing.snug == 10)
+        #expect(Spacing.roomy == 14)
+        #expect(Spacing.all.count == 11)
         #expect(Spacing.all.map(\.value) == Spacing.all.map(\.value).sorted())
         #expect(Set(Spacing.all.map(\.value)).count == Spacing.all.count)
         #expect(Spacing.xl == 20, "the screen's side margin")
@@ -33,12 +39,12 @@ import Testing
             "ctaCompactPadding": 12, "ctaWelcome": 50, "ctaWelcomeGap": 8, "sidebarCapsule": 48,
             "settingsRow": 52, "settingsIcon": 22, "settingsSymbol": 17, "settingsSymbolMax": 34,
             "disclosureChevron": 13, "listRow": 60, "listRowCompact": 48, "teamRow": 60, "selectedRowInset": 10,
-            "avatar": 45, "avatarMax": 64, "accountAvatar": 40, "teamAvatar": 36, "teamAvatarSmall": 28,
-            "statusDot": 8, "unreadDot": 10, "macDot": 7, "macDotSpacing": 4, "chip": 36, "chipPadding": 14,
+            "avatar": 45, "avatarMax": 64, "accountAvatar": 40, "accountHeaderAvatar": 64, "teamAvatar": 36,
+            "teamAvatarSmall": 28, "statusDot": 8, "statusDotMax": 16, "unreadDot": 10, "macDot": 7, "macDotSpacing": 4, "chip": 36, "chipPadding": 14,
             "banner": 36, "input": 52, "codeBox.width": 48, "codeBox.height": 56, "codeBoxGap": 8,
             "composerMinHeight": 96, "composerSideMargin": 12, "emptyStateWidth": 300, "emptyStateSymbol": 28,
-            "skeletonTitleBar": 14, "skeletonSubtitleBar": 11, "hairline": 0.5, "sidebarParallax": 40,
-            "cardShadowRadius": 20,
+            "skeletonTitleBar": 14, "skeletonSubtitleBar": 11, "hairline": 0.5, "selectionStroke": 2,
+            "appearanceTile": 64, "versionFooterTop": 28, "sidebarParallax": 40, "cardShadowRadius": 20,
         ]
         let actual = Dictionary(uniqueKeysWithValues: Sizing.all.map { ($0.name, $0.value) })
         #expect(actual == expected)

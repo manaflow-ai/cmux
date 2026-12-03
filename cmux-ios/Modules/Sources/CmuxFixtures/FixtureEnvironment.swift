@@ -45,11 +45,11 @@ public final class FixtureEnvironment: AppEnvironment {
         let latency: Duration = scenario == .slow ? .seconds(4) : .milliseconds(250)
         let macs = scenario == .empty ? [] : FixtureMacDirectory.sample
         let chiefs = FixtureChiefRepository(
-            rows: scenario == .populated || scenario == .slow ? FixtureData.chiefs() : [],
+            rows: scenario.hasRows ? FixtureData.chiefs(scenario.rowCounts.chiefs) : [],
             latency: latency, failure: failure
         )
         let workspaces = FixtureWorkspaceRepository(
-            workspaces: scenario == .populated || scenario == .slow ? FixtureData.workspaces(macs: macs) : [],
+            workspaces: scenario.hasRows ? FixtureData.workspaces(scenario.rowCounts.workspaces, macs: macs) : [],
             macs: macs, latency: latency, failure: failure
         )
         return AccountScope(

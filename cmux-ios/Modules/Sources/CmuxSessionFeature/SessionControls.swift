@@ -1,150 +1,30 @@
-import CmuxDesignSystem
 import CmuxDomain
 import SwiftUI
 
-// The sign-in sheet's controls, with the values the sheet has always had. They sit here, not in
-// the design system, because its capsule differs where it shows (held and disabled looks).
+// What the sign-in sheet needs that is not a look: its countdown's schedule, an error's one
+// line, and where a DEBUG launch starts. Its buttons, field, code boxes and shake are the design
+// system's.
 
-/// The sheet's one solid capsule: the neutral fill (black in light, white in dark), 52 pt, full
-/// width, growing with Dynamic Type. Held: the pressed wash over the fill, the label unchanged.
-/// Disabled: the same capsule at 40%. Loading: a spinner in place of the label, the width kept,
-/// and no second tap.
-struct SolidCapsuleButton: View {
-    let title: String
-    let isLoading: Bool
-    let action: () -> Void
-
-    init(_ title: String, isLoading: Bool = false, action: @escaping () -> Void) {
-        self.title = title
-        self.isLoading = isLoading
-        self.action = action
+/// Where a DEBUG launch starts the signed-out screens, so a UI test or a screenshot can begin on
+/// the email sheet. Always the welcome alone in a release build.
+enum SessionLaunchArguments {
+    /// `-cmux-email YES` opens the email sheet over the welcome at launch.
+    static var opensEmailSheet: Bool {
+        #if DEBUG
+        UserDefaults.standard.bool(forKey: "cmux-email")
+        #else
+        false
+        #endif
     }
 
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Text(title).opacity(isLoading ? 0 : 1)
-                if isLoading { Spinner(tint: Palette.onAccent) }
-            }
-        }
-        .buttonStyle(SolidCapsuleStyle())
-        .allowsHitTesting(!isLoading)
-    }
-}
-
-private struct SolidCapsuleStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        Content(configuration: configuration)
-    }
-
-    private struct Content: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var isEnabled
-
-        var body: some View {
-            configuration.label
-                .font(Typeface.cta)
-                .foregroundStyle(Palette.onAccent)
-                .frame(maxWidth: .infinity)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, Sizing.ctaInlinePadding)
-                // Grows with Dynamic Type instead of clipping its label.
-                .padding(.vertical, Spacing.m)
-                .frame(minHeight: Sizing.ctaLarge)
-                .pressFill(configuration.isPressed, rest: Palette.accent, in: Capsule())
-                .contentShape(.capsule)
-                .opacity(isEnabled ? 1 : 0.4)
-        }
-    }
-}
-
-/// A plain text button in `label`, `cta` font, at least 44 pt tall. Held: the pressed wash behind
-/// the words; the words never dim.
-struct TextButton: View {
-    let title: String
-    let action: () -> Void
-
-    init(_ title: String, action: @escaping () -> Void) {
-        self.title = title
-        self.action = action
-    }
-
-    var body: some View {
-        Button(action: action) {
-            Text(title)
-                .font(Typeface.cta)
-                .foregroundStyle(Palette.label)
-                .frame(minHeight: Sizing.touch)
-                .contentShape(.rect)
-        }
-        .buttonStyle(PressFillStyle())
-    }
-}
-
-/// The pressed look of a plain button: the label stays exactly as it is and only the fill behind
-/// it changes.
-private struct PressFillStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .tint(Color.primary)
-            .pressFill(configuration.isPressed, in: RoundedRectangle(cornerRadius: Spacing.s, style: .continuous))
-    }
-}
-
-extension View {
-    /// `rest` behind the view in `shape`, with the pressed wash over it while `isPressed`.
-    fileprivate func pressFill(_ isPressed: Bool, rest: ColorToken? = nil, in shape: some Shape) -> some View {
-        background {
-            ZStack {
-                if let rest { shape.fill(rest) }
-                shape.fill(Palette.fillPressed).opacity(isPressed ? 1 : 0)
-            }
-        }
-    }
-
-    /// An inset input field's ground: `surfaceRaised`, radius 14, at least 52 pt tall, growing
-    /// with its text so it never clips.
-    func sessionInputField() -> some View {
-        padding(.horizontal, Spacing.l)
-            .padding(.vertical, 14)
-            .frame(minHeight: Sizing.input)
-            .background(Palette.surfaceRaised, in: .rect(cornerRadius: Radius.input, style: .continuous))
-    }
-
-    /// Animates changes of `value` with `animation`; with Reduce Motion the change lands in one
-    /// frame instead.
-    func animationUnlessReduceMotion(_ animation: Animation, value: some Equatable) -> some View {
-        modifier(UnlessReduceMotion(animation: animation, value: value))
-    }
-}
-
-private struct UnlessReduceMotion<Value: Equatable>: ViewModifier {
-    let animation: Animation
-    let value: Value
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func body(content: Content) -> some View {
-        content.animation(reduceMotion ? nil : animation, value: value)
-    }
-}
-
-/// A horizontal shake: the "invalid" answer. Increment `trigger` to play.
-struct ShakeEffect: GeometryEffect {
-    var animatableData: CGFloat
-
-    init(trigger: Int) {
-        animatableData = CGFloat(trigger)
-    }
-
-    func effectValue(size: CGSize) -> ProjectionTransform {
-        let offsets = Motion.shakeOffsets
-        let t = animatableData - animatableData.rounded(.down)
-        guard t > 0 else { return ProjectionTransform(.identity) }
-        let position = t * CGFloat(offsets.count - 1)
-        let i = Int(position)
-        let fraction = position - CGFloat(i)
-        let a = offsets[i], b = offsets[min(i + 1, offsets.count - 1)]
-        return ProjectionTransform(CGAffineTransform(translationX: a + (b - a) * fraction, y: 0))
+    /// `-cmux-email-code ADDRESS` (with `-cmux-email YES`) starts the sheet on its code step, as
+    /// if a code had been sent to that address.
+    static var codeStepAddress: String? {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "cmux-email-code")
+        #else
+        nil
+        #endif
     }
 }
 

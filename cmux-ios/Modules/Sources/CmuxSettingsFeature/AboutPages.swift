@@ -15,7 +15,7 @@ struct VersionFooter: View {
             .foregroundStyle(Palette.label3)
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
-            .padding(.top, 28)
+            .padding(.top, Sizing.versionFooterTop)
             .accessibilityElement(children: .combine)
             .accessibilityIdentifier("settings.version")
     }
@@ -41,7 +41,7 @@ struct CopyLogsRow: View {
             }
         } label: {
             HStack {
-                SettingsRowLabel("Copy Logs", symbol: "doc.on.clipboard", value: copied ? "Copied" : nil)
+                SettingsLabel("Copy Logs", symbol: "doc.on.clipboard", value: copied ? "Copied" : nil)
                 if copying {
                     Spacer()
                     Spinner()
@@ -109,10 +109,10 @@ private struct AcknowledgementRow: View {
 
     var body: some View {
         Link(destination: item.url) {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 HStack {
                     Text(verbatim: item.name).font(Typeface.rowTitle).foregroundStyle(Palette.label)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: Spacing.s)
                     Text(verbatim: item.license).font(Typeface.meta).foregroundStyle(Palette.label2)
                 }
                 Text(verbatim: item.use).font(Typeface.meta).foregroundStyle(Palette.label2)

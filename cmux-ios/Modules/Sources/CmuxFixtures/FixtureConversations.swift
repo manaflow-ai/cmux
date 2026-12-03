@@ -47,7 +47,7 @@ public struct FixtureConversationScript: Sendable, Equatable {
             return Self(failure: UserFacingError(title: "Chief isn't available", message: "Check your connection and try again."))
         case .slow:
             return Self(latency: .seconds(4), unreadCount: chief.unreadCount)
-        case .populated:
+        case .populated, .large:
             var script = Self(unreadCount: chief.unreadCount)
             if chief.preview == nil { script.historyCount = 0 }
             if chief.isTyping { script.startsWorking = true }

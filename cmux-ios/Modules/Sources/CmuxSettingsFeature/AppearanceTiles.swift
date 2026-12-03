@@ -7,29 +7,29 @@ struct AppearanceTiles: View {
     @Binding var selection: AppearanceMode
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: Spacing.m) {
             ForEach(AppearanceMode.allCases) { mode in
                 let selected = mode == selection
                 Button {
                     selection = mode
                     Haptics.selection()
                 } label: {
-                    VStack(spacing: 8) {
+                    VStack(spacing: Spacing.s) {
                         AppearancePreview(mode: mode)
-                            .frame(height: 64)
+                            .frame(height: Sizing.appearanceTile)
                             .clipShape(.rect(cornerRadius: Radius.input, style: .continuous))
                             .overlay {
                                 RoundedRectangle(cornerRadius: Radius.input, style: .continuous)
-                                    .strokeBorder(selected ? Palette.label.color : Palette.separator.color, lineWidth: selected ? 2 : Sizing.hairline)
+                                    .strokeBorder(selected ? Palette.label.color : Palette.separator.color, lineWidth: selected ? Sizing.selectionStroke : Sizing.hairline)
                             }
-                            .motion(Motion.snap, value: selected)
+                            .animation(Motion.snap.animation.unlessReduceMotion, value: selected)
                         Text(verbatim: mode.title)
                             .font(Typeface.meta.weight(selected ? .semibold : .regular))
                             .foregroundStyle(selected ? Palette.label : Palette.label2)
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .buttonStyle(PressFillButtonStyle())
+                .buttonStyle(.pressFill)
                 .accessibilityAddTraits(selected ? .isSelected : [])
                 .accessibilityIdentifier("settings.appearance.\(mode.rawValue)")
             }

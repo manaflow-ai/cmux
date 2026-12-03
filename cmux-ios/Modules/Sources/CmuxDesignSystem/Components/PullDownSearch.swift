@@ -2,13 +2,13 @@ import SwiftUI
 import UIKit
 
 // The app's list search (Chiefs and Workspaces alike): the native navigation-bar drawer, tucked
-// under the bar when the list first shows, so it appears on a pull-down (Mail). One
-// implementation, so both tabs look and behave the same.
+// under the bar when the list shows, so it appears on a pull-down (Mail). One implementation, so
+// both tabs look and behave the same.
 //
 // It takes two modifiers because the two halves sit at different places of a screen:
 //
 //     list                                   // the screen's PagedList
-//         .pullDownSearchList(isReady: hasRows)
+//         .pullDownSearchList(hasRows ? .rows : isLoaded ? .empty : .waiting)
 //     ...
 //     screen
 //         .pullDownSearch(text: $query)      // once, on the screen
@@ -16,64 +16,84 @@ import UIKit
 // The list reaches under the bars (UIKit insets its rows by them), which is what lets the
 // navigation bar follow the list's scrolling and fold the drawer away.
 
+/// What a searched list draws now.
+public enum PullDownSearchListForm: Sendable, Equatable {
+    /// Its loading or failed state: nothing scrolls, so a field could not tuck, and the screen
+    /// offers none. The state is laid out in the room between the bars.
+    case waiting
+    /// Its empty state, which scrolls on its own (SwiftUI's scroll view reaches under the bars by
+    /// itself and the navigation bar follows it).
+    case empty
+    /// Its rows (or a header or footer without rows): the UIKit list.
+    case rows
+}
+
 public extension View {
     /// The screen's search field: the navigation bar's drawer, hidden at rest and shown by a
-    /// pull-down. The screen's list says when its rows are up with ``pullDownSearchList(isReady:reachesUnderBars:)``.
+    /// pull-down. The screen's list says what it draws with ``pullDownSearchList(_:)``.
     func pullDownSearch(text: Binding<String>) -> some View {
         modifier(PullDownSearchModifier(text: text))
     }
 
-    /// Marks the list a ``pullDownSearch(text:)`` screen searches.
-    /// - Parameters:
-    ///   - isReady: The list's rows are on screen. The drawer tucks once, the first time this is true.
-    ///   - reachesUnderBars: The list is laid out under the navigation bar and the tab bar (its
-    ///     scroll view insets the rows by them). Pass false while the list draws a state that is
-    ///     placed in the room between the bars instead (loading, failed).
-    func pullDownSearchList(isReady: Bool, reachesUnderBars: Bool = true) -> some View {
-        ignoresSafeArea(.container, edges: reachesUnderBars ? .vertical : [])
-            .background { PullDownSearchListAnchor(isUnderBars: reachesUnderBars) }
-            .preference(key: PullDownSearchReadyKey.self, value: isReady)
+    /// Marks the list a ``pullDownSearch(text:)`` screen searches. With rows the list is laid out
+    /// under the navigation bar and the tab bar (its scroll view insets the rows by them). The
+    /// drawer tucks each time the list changes form.
+    func pullDownSearchList(_ form: PullDownSearchListForm) -> some View {
+        ignoresSafeArea(.container, edges: form == .rows ? .vertical : [])
+            .background { PullDownSearchListAnchor(form: form) }
+            .preference(key: PullDownSearchFormKey.self, value: form)
     }
 }
 
-/// Whether any list under a ``pullDownSearch(text:)`` screen has its rows up.
-private struct PullDownSearchReadyKey: PreferenceKey {
-    static let defaultValue = false
+/// The form of the list under a ``pullDownSearch(text:)`` screen (rows win over an empty state,
+/// which wins over waiting, when two lists cross during a change).
+private struct PullDownSearchFormKey: PreferenceKey {
+    static let defaultValue = PullDownSearchListForm.waiting
 
-    static func reduce(value: inout Bool, nextValue: () -> Bool) {
-        value = value || nextValue()
+    static func reduce(value: inout PullDownSearchListForm, nextValue: () -> PullDownSearchListForm) {
+        let next = nextValue()
+        if next == .rows || value == .waiting { value = next }
     }
 }
 
 private struct PullDownSearchModifier: ViewModifier {
     @Binding var text: String
-    @State private var isReady = false
+    @State private var form = PullDownSearchListForm.waiting
 
     func body(content: Content) -> some View {
         content
-            .onPreferenceChange(PullDownSearchReadyKey.self) { isReady = $0 }
-            .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
-            .background { PullDownSearchProbe(isReady: isReady, isSearching: !text.isEmpty) }
+            .onPreferenceChange(PullDownSearchFormKey.self) { form = $0 }
+            // The field belongs to the list: a screen whose list is not up (loading, failed, a page
+            // shown instead of the list) has none, as nothing could tuck it. It hangs on a view
+            // of its own, so offering or withdrawing it never rebuilds the screen. A search under
+            // way keeps its field whatever the list does.
+            .background {
+                if form != .waiting || !text.isEmpty {
+                    Color.clear
+                        .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            }
+            .background { PullDownSearchProbe(form: form, isSearching: !text.isEmpty) }
     }
 }
 
 /// Makes the list its screen's content scroll view, so the navigation bar's scroll edge and the
 /// search drawer follow it. (UIKit finds a screen's scroll view by itself only when it is the
-/// screen's first view; a list hosted in SwiftUI is not.)
+/// screen's first view; a UIKit list hosted in SwiftUI is not.)
 private struct PullDownSearchListAnchor: UIViewRepresentable {
-    let isUnderBars: Bool
+    let form: PullDownSearchListForm
 
     func makeUIView(context: Context) -> Anchor { Anchor() }
 
     func updateUIView(_ view: Anchor, context: Context) {
-        view.isUnderBars = isUnderBars
+        view.form = form
         view.claimSoon()
     }
 
     final class Anchor: UIView {
-        var isUnderBars = false
+        var form = PullDownSearchListForm.waiting
 
         override func didMoveToWindow() {
             super.didMoveToWindow()
@@ -82,16 +102,16 @@ private struct PullDownSearchListAnchor: UIViewRepresentable {
 
         /// One pass later: the list is in the hierarchy after this anchor.
         func claimSoon() {
-            guard window != nil, isUnderBars else { return }
+            guard window != nil, form == .rows else { return }
             DispatchQueue.main.async { [weak self] in self?.claim() }
         }
 
         private func claim() {
-            guard window != nil, isUnderBars, let controller = PullDownSearchLookup.owningController(of: self),
-                  let scroll = PullDownSearchLookup.firstCollectionView(in: controller.view),
-                  controller.contentScrollView(for: .top) !== scroll else { return }
-            controller.setContentScrollView(scroll, for: .top)
-            controller.setContentScrollView(scroll, for: .bottom)
+            guard window != nil, form == .rows, let controller = PullDownSearchLookup.owningController(of: self),
+                  let list = PullDownSearchLookup.collectionView(in: controller.view),
+                  controller.contentScrollView(for: .top) !== list else { return }
+            controller.setContentScrollView(list, for: .top)
+            controller.setContentScrollView(list, for: .bottom)
         }
     }
 }
@@ -119,10 +139,19 @@ private enum PullDownSearchLookup {
     }
 
     /// The screen's list: the first collection view on screen.
-    static func firstCollectionView(in view: UIView) -> UICollectionView? {
+    static func collectionView(in view: UIView) -> UICollectionView? {
+        first(in: view) { $0 as? UICollectionView }
+    }
+
+    /// The screen's scroll view when it shows no list (an empty state that scrolls).
+    static func scrollView(in view: UIView) -> UIScrollView? {
+        first(in: view) { $0 as? UIScrollView }
+    }
+
+    private static func first<Match: UIView>(in view: UIView, _ match: (UIView) -> Match?) -> Match? {
         for subview in view.subviews {
-            if let match = subview as? UICollectionView, match.window != nil { return match }
-            if let match = firstCollectionView(in: subview) { return match }
+            if let found = match(subview), found.window != nil { return found }
+            if let found = first(in: subview, match) { return found }
         }
         return nil
     }
@@ -130,23 +159,28 @@ private enum PullDownSearchLookup {
 
 /// Starts the list with the search field tucked under the navigation bar. `.searchable`'s drawer
 /// is otherwise open at the top when the screen first shows; UIKit hides it once the list's offset
-/// passes the field, so the list starts that far down, once.
+/// passes the field, so the list starts that far down. Once for each form the list takes (its
+/// empty state and its rows are different scroll views), never while a search is under way.
 private struct PullDownSearchProbe: UIViewRepresentable {
-    let isReady: Bool
+    let form: PullDownSearchListForm
     let isSearching: Bool
 
     func makeUIView(context: Context) -> Probe { Probe() }
 
     func updateUIView(_ view: Probe, context: Context) {
-        view.isReady = isReady
+        view.form = form
         view.isSearching = isSearching
         view.tuckSoon()
     }
 
     final class Probe: UIView {
-        var isReady = false
+        var form = PullDownSearchListForm.waiting {
+            // The field goes away with the list; the next list gets a new field, to tuck again.
+            didSet { if form == .waiting { tucked = .waiting } }
+        }
         var isSearching = false
-        private var done = false
+        /// The form the field was last tucked for.
+        private var tucked = PullDownSearchListForm.waiting
         /// Passes spent waiting for the list to be laid out under the bar.
         private var waits = 0
 
@@ -157,7 +191,8 @@ private struct PullDownSearchProbe: UIViewRepresentable {
 
         /// One pass later: the list is in the hierarchy, and laid out, after this probe.
         func tuckSoon() {
-            guard window != nil, isReady, !done else { return }
+            guard window != nil, form != .waiting, form != tucked else { return }
+            waits = 0
             DispatchQueue.main.async { [weak self] in self?.tuck() }
         }
 
@@ -169,25 +204,35 @@ private struct PullDownSearchProbe: UIViewRepresentable {
         }
 
         private func tuck() {
-            guard !done, window != nil, isReady else { return }
+            let form = form
+            guard window != nil, form != .waiting, form != tucked else { return }
+            #if DEBUG
+            // `-cmux-search-shown YES` leaves the field open at rest, so a UI test or a screenshot
+            // can see it without a pull-down.
+            guard !UserDefaults.standard.bool(forKey: "cmux-search-shown") else {
+                tucked = form
+                return
+            }
+            #endif
             // A search already under way keeps its field.
             guard !isSearching else {
-                done = true
+                tucked = form
                 return
             }
             guard let controller = PullDownSearchLookup.owningController(of: self),
-                  let search = PullDownSearchLookup.navigationItemWithSearch(from: controller)?.searchController,
-                  let scroll = PullDownSearchLookup.firstCollectionView(in: controller.view) else { return wait() }
+                  let search = PullDownSearchLookup.navigationItemWithSearch(from: controller)?.searchController else { return wait() }
             guard !search.isActive else {
-                done = true
+                tucked = form
                 return
             }
+            let list = form == .rows ? PullDownSearchLookup.collectionView(in: controller.view) : nil
+            guard let scroll = list ?? (form == .empty ? PullDownSearchLookup.scrollView(in: controller.view) : nil) else { return wait() }
             let height = search.searchBar.frame.height
             // The list is not under the bar yet, or the bar does not follow it yet (its first layout
             // pass is still to come): look again.
-            guard height > 0, scroll.adjustedContentInset.top >= height, scroll.bounds.height > 0,
-                  controller.contentScrollView(for: .top) === scroll else { return wait() }
-            done = true
+            guard height > 0, scroll.bounds.height > 0, scroll.adjustedContentInset.top >= height,
+                  list == nil || controller.contentScrollView(for: .top) === scroll else { return wait() }
+            tucked = form
             // Only from the top: a list the person already scrolled stays where it is.
             guard scroll.contentOffset.y <= -scroll.adjustedContentInset.top + 1 else { return }
             scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top + height), animated: false)

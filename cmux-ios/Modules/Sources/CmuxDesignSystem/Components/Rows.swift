@@ -7,8 +7,12 @@ import SwiftUI
 /// starts at one x (``ListColumn``). The gutter keeps its width whatever the mark is: a row with
 /// no mark (an empty `mark` closure, or a branch that draws nothing) starts its text at the same
 /// x as its neighbors.
+///
+/// Give it the column itself, or the list's kind (`GutterRow(.grouped) { ... }`), which follows
+/// the text size without the caller reading it.
 public struct GutterRow<Mark: View, Content: View, Trailing: View>: View {
-    let column: ListColumn
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    let kind: ListKind
     let minHeight: CGFloat
     let alignment: VerticalAlignment
     let mark: Mark
@@ -23,7 +27,25 @@ public struct GutterRow<Mark: View, Content: View, Trailing: View>: View {
         @ViewBuilder content: () -> Content,
         @ViewBuilder trailing: () -> Trailing = { EmptyView() }
     ) {
-        self.column = column
+        kind = .fixed(column)
+        self.minHeight = minHeight
+        self.alignment = alignment
+        self.mark = mark()
+        self.content = content()
+        self.trailing = trailing()
+    }
+
+    /// A row in a list of `kind`, its column following the text size. `minHeight` is 0 by
+    /// default: a system list sets its rows' height itself (`Sizing.settingsRow` in Settings).
+    public init(
+        _ kind: ListKind,
+        minHeight: CGFloat = 0,
+        alignment: VerticalAlignment = .center,
+        @ViewBuilder mark: () -> Mark,
+        @ViewBuilder content: () -> Content,
+        @ViewBuilder trailing: () -> Trailing = { EmptyView() }
+    ) {
+        self.kind = kind
         self.minHeight = minHeight
         self.alignment = alignment
         self.mark = mark()
@@ -32,6 +54,7 @@ public struct GutterRow<Mark: View, Content: View, Trailing: View>: View {
     }
 
     public var body: some View {
+        let column = kind.column(dynamicTypeSize)
         HStack(alignment: alignment, spacing: 0) {
             // The stack is the gutter: it has the column's width even when `mark` is no view at
             // all (a frame on an empty view is no view either, and the text would slide left).
@@ -175,13 +198,14 @@ public struct SettingsIcon: View {
         Image(systemName: symbol)
             .font(.system(size: min(size, Sizing.settingsSymbolMax)))
             .frame(width: ListColumn.grouped(dynamicTypeSize).mark)
-            .accessibilityHidden(true)
     }
 }
 
 /// A settings row's label: a monochrome line icon in a fixed column, the title, and an optional
 /// trailing value. At accessibility text sizes the value goes under the title, as in iOS
-/// Settings, so the title never has to share its line.
+/// Settings, and the title is ``UnbrokenText``, so it never breaks mid-word.
+///
+/// It sets no height: the list's own row height does (`Sizing.settingsRow`).
 public struct SettingsLabel: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let title: String
@@ -202,7 +226,7 @@ public struct SettingsLabel: View {
             SettingsIcon(symbol).foregroundStyle(tint)
             if dynamicTypeSize.isAccessibilitySize {
                 VStack(alignment: .leading, spacing: Spacing.xxs) {
-                    Text(title).font(Typeface.rowTitle).foregroundStyle(tint)
+                    UnbrokenText(title).foregroundStyle(tint)
                     if let value {
                         Text(value).font(Typeface.rowTitle).foregroundStyle(Palette.label2)
                     }
@@ -215,8 +239,6 @@ public struct SettingsLabel: View {
                 }
             }
         }
-        // 52 pt with a grouped list's 11 pt row insets.
-        .frame(minHeight: Sizing.settingsRow - 22)
     }
 }
 

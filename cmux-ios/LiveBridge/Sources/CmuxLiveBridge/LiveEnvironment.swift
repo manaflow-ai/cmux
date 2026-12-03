@@ -255,6 +255,8 @@ public final class LiveAccount {
 
     /// The App Review demo account: made-up Macs and workspaces from the old store, no links.
     let isReviewDemo: Bool
+    /// What a tab's content needs of the old layer (`TabContentAccess.swift`).
+    package let tabContent: TabContentAccess
     private let liveMacs: LiveMacDirectory
     private let liveWorkspaces: LiveWorkspaces
     private let liveChiefs: LiveChiefs
@@ -263,6 +265,7 @@ public final class LiveAccount {
     init(account: Account, store: AppStore, coordinator: LiveCoordinator?, isReviewDemo: Bool) {
         self.account = account
         self.isReviewDemo = isReviewDemo
+        tabContent = TabContentAccess(store: store, coordinator: coordinator, accountID: account.id, isReviewDemo: isReviewDemo)
         liveMacs = LiveMacDirectory(store: store, coordinator: coordinator)
         liveWorkspaces = LiveWorkspaces(store: store, coordinator: coordinator)
         liveChiefs = LiveChiefs(store: store, coordinator: coordinator, accountID: account.id)
@@ -304,6 +307,9 @@ public final class LiveAppEnvironment: AppEnvironment {
                          conversations: $0.conversations)
         }
     }
+
+    /// The signed-in account's door to the old layer for tab content (`TabContentAccess.swift`).
+    package var tabContent: TabContentAccess? { live.account?.tabContent }
 }
 
 extension BuildInfo {

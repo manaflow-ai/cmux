@@ -53,7 +53,9 @@ public struct WorkspaceScreen<Content: TabContentProvider>: View {
             .background(Palette.bg.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
             .toolbar(.hidden, for: .tabBar)
-            .background(InteractivePopEnabler())
+            .background(InteractivePopEnabler(excludes: { [source] point, window in
+                source.provider.excludesSwipeBack(at: point, in: window)
+            }))
             .onAppear {
                 source.exit = { dismiss() }
                 source.screenAppeared()

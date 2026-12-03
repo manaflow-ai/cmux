@@ -326,6 +326,12 @@ final class WorkspaceTabsSource<Provider: TabContentProvider>: TabsDataSource {
 
     func overviewSelectingChanged(_ selecting: Bool) { isSelectingTabs = selecting }
 
+    func overviewScrollingChanged(_ scrolling: Bool) { provider.gridScrollingChanged(scrolling) }
+
+    func showStaticCard(for id: TabsKitTab.ID) -> Bool {
+        port.tab(id).map { provider.showsStaticCard(for: $0) } ?? false
+    }
+
     /// The grid's view still counts as visible in the background: its cards stop following there.
     func sceneActiveChanged(_ active: Bool) {
         guard active != sceneActive else { return }

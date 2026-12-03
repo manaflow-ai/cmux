@@ -1,6 +1,7 @@
 import CmuxDesignSystem
 import CmuxDomain
 import SwiftUI
+import UIKit
 
 // The seam between the tabs screen and what a tab shows.
 //
@@ -152,8 +153,18 @@ public protocol TabContentProvider {
     /// The grid became visible (true) or a page covered it (false): cards follow their tabs only
     /// while it is visible, and never when the app is in the background.
     func gridVisibilityChanged(_ visible: Bool)
+    /// The grid started (true) or stopped (false) scrolling: a card changes nothing in a scroll frame.
+    func gridScrollingChanged(_ scrolling: Bool)
+    /// True for a tab whose page becomes a picture while the grid shows (a terminal: its card is
+    /// the frame it last drew, so the zoom never shows a renderer mid-resize). Default: false, the
+    /// live page stays under its card.
+    func showsStaticCard(for tab: WorkspaceTab) -> Bool
     /// The tab closed: drop what was kept for it.
     func didClose(_ id: WorkspaceTab.ID)
+    /// True when a drag that starts at `point` (in `window`'s coordinates) belongs to the content
+    /// and must not start the swipe back to the list (a terminal's key bar: its keys scroll and
+    /// repeat). Default: false.
+    func excludesSwipeBack(at point: CGPoint, in window: UIWindow?) -> Bool
 }
 
 extension TabContentProvider where Accessory == EmptyView {
@@ -170,7 +181,10 @@ extension TabContentProvider {
     public func willShow(_ tab: WorkspaceTab, in workspace: Workspace, isNew: Bool) {}
     public func gridWillAppear(active: WorkspaceTab?, tabs: [WorkspaceTab], in workspace: Workspace) {}
     public func gridVisibilityChanged(_ visible: Bool) {}
+    public func gridScrollingChanged(_ scrolling: Bool) {}
+    public func showsStaticCard(for tab: WorkspaceTab) -> Bool { false }
     public func didClose(_ id: WorkspaceTab.ID) {}
+    public func excludesSwipeBack(at point: CGPoint, in window: UIWindow?) -> Bool { false }
 }
 
 /// The content of a build that does not show tabs' contents yet: each page and card says what the

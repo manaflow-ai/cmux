@@ -13,6 +13,13 @@ public enum FixtureScenario: String, Sendable, CaseIterable {
     case slow
     /// Not signed in.
     case signedOut
+    /// Ten thousand Chiefs and ten thousand workspaces: the lists' memory and scrolling at length.
+    case large
+
+    /// The scenario has rows to show.
+    var hasRows: Bool { self == .populated || self == .slow || self == .large }
+    /// How many Chiefs and workspaces a scenario with rows makes.
+    var rowCounts: (chiefs: Int, workspaces: Int) { self == .large ? (10_000, 10_000) : (240, 1200) }
 }
 
 /// An in-memory paged list. Rows are kept newest first; a cursor is the offset of the next page.

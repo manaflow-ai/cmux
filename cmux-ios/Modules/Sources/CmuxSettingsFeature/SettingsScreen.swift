@@ -13,6 +13,11 @@ public struct SettingsScreen: View {
     let macs: any MacDirectory
     let build: BuildInfo
     @State private var preferences = SettingsPreferences()
+    #if DEBUG
+    /// `-cmux-settings account|teams` (DEBUG) pushes that page at launch, so a UI test or a
+    /// screenshot can start on it. (Devices has the shell's `-cmux-open macs`.)
+    @State private var launchPage = UserDefaults.standard.string(forKey: "cmux-settings")
+    #endif
 
     public init(session: any SessionService, macs: any MacDirectory, build: BuildInfo) {
         self.session = session
@@ -39,7 +44,18 @@ public struct SettingsScreen: View {
         .settingsPage("Settings")
         .settingsAppearance()
         .accessibilityIdentifier("settings")
+        #if DEBUG
+        .navigationDestination(isPresented: launches("account")) { AccountScreen(session: session) }
+        .navigationDestination(isPresented: launches("teams")) { TeamsScreen(session: session) }
+        #endif
     }
+
+    #if DEBUG
+    /// True while the page a DEBUG launch asked for is the one pushed; going back clears it.
+    private func launches(_ page: String) -> Binding<Bool> {
+        Binding(get: { launchPage == page }, set: { if !$0 { launchPage = nil } })
+    }
+    #endif
 }
 
 /// The account card: initials, name and email. Opens the Account page.
@@ -52,16 +68,16 @@ private struct AccountSection: View {
             NavigationLink {
                 AccountScreen(session: session)
             } label: {
-                HStack(spacing: 14) {
-                    InitialsBadge(InitialsBadge.initials(of: account.displayName), size: 40)
-                    VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: Spacing.roomy) {
+                    Avatar(.initial(of: account.displayName), size: Sizing.accountAvatar, scalesWithText: true)
+                    VStack(alignment: .leading, spacing: Spacing.xxs) {
                         UnbrokenText(account.displayName, weight: .semibold)
                         if let email = account.email {
                             EmailText(email).font(Typeface.meta).foregroundStyle(Palette.label2)
                         }
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, Spacing.xs)
             }
             .accessibilityIdentifier("settings.account")
         }
@@ -79,8 +95,11 @@ private struct TeamSection: View {
             NavigationLink {
                 TeamsScreen(session: session)
             } label: {
-                SettingsGutterRow {
-                    ScaledTeamAvatar(name: team.name, colorHex: team.colorHex, glyph: team.glyph, size: 28)
+                GutterRow(.grouped) {
+                    TeamAvatar(
+                        name: team.name, colorHex: team.colorHex, glyph: team.glyph,
+                        size: Sizing.teamAvatarSmall, scalesWithText: true
+                    )
                 } content: {
                     UnbrokenText(team.name)
                 }
@@ -99,7 +118,7 @@ private struct ConnectionSection: View {
             NavigationLink {
                 MacsScreen(macs: macs)
             } label: {
-                SettingsRowLabel("Devices", symbol: "laptopcomputer.and.iphone", value: count)
+                SettingsLabel("Devices", symbol: "laptopcomputer.and.iphone", value: count)
             }
             .accessibilityIdentifier("settings.devices")
         } header: {
@@ -121,9 +140,9 @@ private struct AppearanceSection: View {
     var body: some View {
         Section {
             AppearanceTiles(selection: $preferences.appearance)
-                .listRowInsets(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
+                .listRowInsets(EdgeInsets(top: Spacing.roomy, leading: Spacing.l, bottom: Spacing.roomy, trailing: Spacing.l))
             Toggle(isOn: $preferences.hapticsEnabled) {
-                SettingsRowLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
+                SettingsLabel("Haptic feedback", symbol: "iphone.radiowaves.left.and.right")
             }
             .accessibilityIdentifier("settings.haptics")
         } header: {
@@ -144,12 +163,12 @@ private struct DeveloperSection: View {
                     .navigationTitle("Design System")
                     .navigationBarTitleDisplayMode(.inline)
             } label: {
-                SettingsRowLabel("Design System", symbol: "swatchpalette")
+                SettingsLabel("Design System", symbol: "swatchpalette")
             }
             .accessibilityIdentifier("settings.developer.designSystem")
             if let commit = build.commit {
                 HStack {
-                    SettingsRowLabel("Commit", symbol: "number")
+                    SettingsLabel("Commit", symbol: "number")
                     Spacer()
                     Text(verbatim: commit)
                         .foregroundStyle(Palette.label3)
@@ -185,7 +204,7 @@ private struct AboutSection: View {
             NavigationLink {
                 AcknowledgementsScreen()
             } label: {
-                SettingsRowLabel("Acknowledgements", symbol: "info.circle")
+                SettingsLabel("Acknowledgements", symbol: "info.circle")
             }
             .accessibilityIdentifier("settings.acknowledgements")
         } header: {
@@ -205,7 +224,7 @@ private struct SignOutSection: View {
             Button(role: .destructive) {
                 confirmsSignOut = true
             } label: {
-                SettingsGutterRow {
+                GutterRow(.grouped) {
                     SettingsIcon("rectangle.portrait.and.arrow.right").accessibilityHidden(true)
                 } content: {
                     Text("Sign out").font(Typeface.rowTitle)

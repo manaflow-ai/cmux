@@ -8,27 +8,28 @@ struct MacRow: View {
     let value: MacRowValue
     let requestRemoval: @MainActor (Mac) -> Void
     @Environment(\.dynamicTypeSize) private var typeSize
-    @ScaledMetric(relativeTo: .body) private var dotSize: CGFloat = 8
-    @ScaledMetric(relativeTo: .body) private var dotLift: CGFloat = 6
+    @ScaledMetric(relativeTo: .body) private var dotSize: CGFloat = Sizing.statusDot
+    /// About half the name's cap height: the dot's center above the name's baseline.
+    @ScaledMetric(relativeTo: .body) private var dotLift: CGFloat = Spacing.tight
 
     var body: some View {
         let mac = value.mac
         let lift = dotLift
-        SettingsGutterRow(alignment: .firstTextBaseline) {
+        GutterRow(.grouped, alignment: .firstTextBaseline) {
             // 8 pt at Large, growing with the text up to 16 pt; centered on the name's line, not on
             // the block of lines (the offset from the baseline is about half the cap height).
-            StatusDot(MacLinkWords.dot(for: mac.link), size: min(dotSize, 16))
+            StatusDot(MacLinkWords.dot(for: mac.link), size: min(dotSize, Sizing.statusDotMax))
                 .motion(Motion.snap, value: mac.link)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }
         } content: {
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: Spacing.xxs) {
                 if typeSize.isAccessibilitySize {
                     // The tag on its own line: beside the name it would squeeze the name into one
                     // word per line.
                     UnbrokenText(mac.name)
                     if let tag = value.tag { MacNameTag(tag) }
                 } else {
-                    HStack(spacing: 6) {
+                    HStack(spacing: Spacing.tight) {
                         Text(verbatim: mac.name).font(Typeface.rowTitle).foregroundStyle(Palette.label)
                         if let tag = value.tag { MacNameTag(tag) }
                     }
@@ -45,7 +46,7 @@ struct MacRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .opacity(value.isRemoving ? 0.5 : 1)
+        .opacity(value.isRemoving ? Dimming.leaving : 1)
         .contentShape(.rect)
         .contextMenu {
             if !value.isRemoving {
@@ -55,27 +56,6 @@ struct MacRow: View {
         .accessibilityElement(children: .combine)
         // By id: same-name Macs stay distinct for tests.
         .accessibilityIdentifier("settings.pairedMacs.\(mac.id)")
-    }
-}
-
-/// The tag that tells same-name Macs apart ("3F2A"), drawn next to the name. 11 pt at Large,
-/// growing with Dynamic Type up to twice that.
-struct MacNameTag: View {
-    let tag: String
-    @ScaledMetric(relativeTo: .caption2) private var size: CGFloat = 11
-
-    init(_ tag: String) {
-        self.tag = tag
-    }
-
-    var body: some View {
-        Text(verbatim: tag)
-            .font(.system(size: min(size, 22), weight: .semibold, design: .monospaced))
-            .foregroundStyle(Palette.label2)
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
-            .background(Palette.fillSelected, in: .rect(cornerRadius: 6, style: .continuous))
-            .fixedSize()
     }
 }
 

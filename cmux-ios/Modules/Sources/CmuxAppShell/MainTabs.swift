@@ -7,6 +7,9 @@ import SwiftUI
 
 /// The three tabs. Each owns a `NavigationStack`, so a push in one tab never moves another, and
 /// each stack's path is plain data (``Route``) that a notification or a link can set.
+///
+/// The tabs are the card of the team drawer (docs/team-drawer.md): the drawer's page sits under
+/// them, and each tab's root has the menu button that pushes them aside to show it.
 struct MainTabs: View {
     enum TabID: String, Hashable {
         case chiefs, workspaces, settings
@@ -21,17 +24,76 @@ struct MainTabs: View {
     let session: any SessionService
     let build: BuildInfo
     let isSampleData: Bool
+    /// The app target's screen of one workspace. Nil: the tabs screen without tab content.
+    var workspaceScreen: WorkspaceScreenBuilder?
     @State private var tab = TabID.atLaunch
     @State private var chiefsPath: [Route] = []
     @State private var workspacesPath: [Route] = []
     @State private var settingsPath: [Route] = []
     @State private var needsYou = 0
+    @State private var drawer = TeamDrawerModel()
+    /// A short message over the whole app (the drawer's: an invitation sent, a failure).
+    @State private var toast: Toast?
 
     var body: some View {
+        TeamDrawerHost(model: drawer) {
+            TeamDrawer(
+                session: session, macs: scope.macs,
+                willSwitch: {
+                    // The old team's lists fade into the new team's, and a page that shows the
+                    // old team's Mac (an open workspace) closes. Chiefs and Settings stay.
+                    drawer.crossfadeContent()
+                    workspacesPath.removeAll()
+                },
+                close: { drawer.close() },
+                notify: { toast = $0 }
+            )
+            // Each side of the drawer is hosted on its own: the app's tint is set again inside.
+            .tint(Palette.accent.color)
+        } content: {
+            tabs.tint(Palette.accent.color)
+        }
+        .ignoresSafeArea()
+        .toast($toast)
+        // A rightward pan opens the drawer only on a tab's root; on a pushed page it is Back.
+        .onChange(of: isAtRoot, initial: true) { _, atRoot in drawer.allowsInteractiveOpen = atRoot }
+        #if DEBUG
+        // `-cmux-drawer YES` opens the team drawer at launch, for a UI test or a screenshot.
+        .task {
+            if UserDefaults.standard.bool(forKey: "cmux-drawer") { drawer.open() }
+        }
+        #endif
+    }
+
+    /// Whether the selected tab shows its root (nothing pushed).
+    private var isAtRoot: Bool {
+        switch tab {
+        case .chiefs: chiefsPath.isEmpty
+        case .workspaces: workspacesPath.isEmpty
+        case .settings: settingsPath.isEmpty
+        }
+    }
+
+    /// The directory's answer to "which Mac's Chiefs show", when it has one and there is a choice
+    /// to make (more than one Mac). Without it the Chiefs bar has no Mac button.
+    private var macFocus: (any ChiefsMacFocus)? {
+        scope.macs.macs.count > 1 ? scope.macs as? any ChiefsMacFocus : nil
+    }
+
+    private var tabs: some View {
         TabView(selection: $tab) {
             Tab("Chiefs", systemImage: "message", value: TabID.chiefs) {
                 NavigationStack(path: $chiefsPath) {
                     ChiefsScreen(chiefs: scope.chiefs) { chiefsPath.append(.chief($0)) }
+                        // The menu button, and the Mac button before the screen's own compose.
+                        .barItemsBefore {
+                            TeamsBarItem(drawer: drawer)
+                            if let macFocus {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    ChiefsMacMenu(macs: scope.macs, focus: macFocus)
+                                }
+                            }
+                        }
                         .modifier(SampleDataNotice(isShown: isSampleData))
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
@@ -44,6 +106,7 @@ struct MainTabs: View {
                         open: { workspacesPath.append(.workspace($0)) },
                         connectMac: { workspacesPath.append(.macs) }
                     )
+                    .toolbar { TeamsBarItem(drawer: drawer) }
                     .modifier(SampleDataNotice(isShown: isSampleData))
                     .navigationDestination(for: Route.self) { destination($0) }
                 }
@@ -53,6 +116,7 @@ struct MainTabs: View {
             Tab("Settings", systemImage: "gearshape", value: TabID.settings) {
                 NavigationStack(path: $settingsPath) {
                     SettingsScreen(session: session, macs: scope.macs, build: build)
+                        .toolbar { TeamsBarItem(drawer: drawer) }
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
                 .modifier(TabBarVisibility(isHidden: settingsPath.contains(where: \.hidesTabBar)))
@@ -110,7 +174,11 @@ struct MainTabs: View {
             }
         case let .workspace(workspace):
             if let tabs = scope.workspaces.tabs(of: workspace) {
-                WorkspaceScreen(workspace: workspace, tabs: tabs)
+                if let workspaceScreen {
+                    workspaceScreen(workspace, tabs)
+                } else {
+                    WorkspaceScreen(workspace: workspace, tabs: tabs)
+                }
             } else {
                 WorkspaceDetailScreen(workspace: workspace)
             }

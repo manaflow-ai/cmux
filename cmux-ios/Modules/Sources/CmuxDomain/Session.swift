@@ -24,14 +24,32 @@ public struct Team: Identifiable, Sendable, Equatable, Codable {
     public var colorHex: String?
     /// The glyph on the team's avatar. Nil draws the name's first letter.
     public var glyph: String?
+    /// One entry per Mac of the team that runs cmux, true when the Mac is online. Nil: the
+    /// adapter does not know this team's Macs, and a team row then shows no presence line.
+    public var macsOnline: [Bool]?
 
-    public init(id: String, name: String, isPersonal: Bool = false, colorHex: String? = nil, glyph: String? = nil) {
+    public init(
+        id: String, name: String, isPersonal: Bool = false, colorHex: String? = nil, glyph: String? = nil,
+        macsOnline: [Bool]? = nil
+    ) {
         self.id = id
         self.name = name
         self.isPersonal = isPersonal
         self.colorHex = colorHex
         self.glyph = glyph
+        self.macsOnline = macsOnline
     }
+}
+
+/// What a session can do with teams beyond listing and switching. A screen leaves out the
+/// controls of a capability the session lacks.
+public struct TeamCapabilities: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    /// Invite someone to a team by email.
+    public static let invite = TeamCapabilities(rawValue: 1 << 0)
+    /// Create a team, and join one with an invite link.
+    public static let membership = TeamCapabilities(rawValue: 1 << 1)
 }
 
 /// Where the session is. `restoring` lasts from launch until the saved session is read; a screen
@@ -87,8 +105,38 @@ public protocol SessionService: AnyObject, Observable {
     func verifyCode(_ code: String) async throws(UserFacingError)
     func selectTeam(_ id: Team.ID) async
     func signOut() async
+
+    /// How far the first read of `teams` has got. A screen never says "No teams" while loading.
+    /// Default: `.loaded`.
+    var teamsPhase: LoadPhase { get }
+    /// What this session can do with teams. Default: nothing.
+    var teamCapabilities: TeamCapabilities { get }
+    /// Emails `email` an invitation to join the team. Default: throws "Couldn't send the invitation".
+    func invite(email: String, to team: Team.ID) async throws(UserFacingError)
+    /// Creates a team and returns it; the caller switches to it with `selectTeam`. Default: throws
+    /// "Couldn't create the team".
+    func createTeam(named name: String) async throws(UserFacingError) -> Team
+    /// Joins the team an invite link is for. Default: throws "That invite link didn't work".
+    func joinTeam(inviteLink: String) async throws(UserFacingError)
 }
 
 extension SessionService {
     public var activeTeam: Team? { teams.first { $0.id == activeTeamID } }
+
+    public var teamsPhase: LoadPhase { .loaded }
+    public var teamCapabilities: TeamCapabilities { [] }
+
+    // A session offers these (``teamCapabilities``) only once it has them; until then no screen
+    // calls them, and a call says so instead of pretending the change was made.
+    public func invite(email: String, to team: Team.ID) async throws(UserFacingError) {
+        throw UserFacingError(title: "Couldn't send the invitation", isRetryable: false)
+    }
+
+    public func createTeam(named name: String) async throws(UserFacingError) -> Team {
+        throw UserFacingError(title: "Couldn't create the team", isRetryable: false)
+    }
+
+    public func joinTeam(inviteLink: String) async throws(UserFacingError) {
+        throw UserFacingError(title: "That invite link didn't work", isRetryable: false)
+    }
 }

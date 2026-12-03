@@ -42,7 +42,7 @@ public struct MacsScreen: View {
         .background(Palette.bgGrouped.color.ignoresSafeArea())
         .navigationTitle("Devices")
         .navigationBarTitleDisplayMode(.inline)
-        .settingsControlTint()
+        .neutralControlTint()
         .task { await macs.refresh() }
         // A centered alert, not a dialog on the row: with same-name Macs a popover could point at
         // the other Mac. The title names the Mac with its tag.
@@ -157,13 +157,13 @@ struct MacsRowView: View {
             Text(verbatim: text)
                 .font(Typeface.meta)
                 .foregroundStyle(Palette.label2)
-                .settingsTextColumn()
+                .textColumn(.grouped)
                 .frame(maxWidth: .infinity, alignment: .leading)
         case let .failure(text):
             Text(verbatim: text)
                 .font(Typeface.meta)
                 .foregroundStyle(Palette.danger)
-                .settingsTextColumn()
+                .textColumn(.grouped)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
     }

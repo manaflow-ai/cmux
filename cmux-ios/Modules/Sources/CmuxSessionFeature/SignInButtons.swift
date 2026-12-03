@@ -11,16 +11,13 @@ struct SignInButtons: View {
     let choose: (SignInMethod) -> Void
     /// The sign-in icons grow with their labels (18 pt at the default size, capped at 28 pt so a
     /// two-line label still fits beside it).
-    @ScaledMetric(relativeTo: .headline) private var scaledIcon: CGFloat = 18
-
-    /// The gap between rows.
-    private static let gap: CGFloat = 8
+    @ScaledMetric(relativeTo: .headline) private var scaledIcon: CGFloat = WelcomeSizing.signInIcon
 
     var body: some View {
-        let icon = min(scaledIcon, 28)
+        let icon = min(scaledIcon, WelcomeSizing.signInIconMax)
         // One container so the rows' glass samples together; spacing 0 keeps them apart.
         GlassEffectContainer(spacing: 0) {
-            VStack(spacing: Self.gap) {
+            VStack(spacing: Sizing.ctaWelcomeGap) {
                 ForEach(methods) { method in
                     ProviderButton(
                         method: method, title: method.welcomeTitle, isPrimary: method == methods.first,
@@ -83,19 +80,20 @@ private struct ProviderButton: View {
     let action: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     /// Half the `cta` cap height: centers the icon on the first line.
-    @ScaledMetric(relativeTo: .headline) private var iconLift: CGFloat = 6
+    @ScaledMetric(relativeTo: .headline) private var iconLift: CGFloat = WelcomeSizing.signInIconLift
     /// The icon's slot: 22 pt, growing with the label like the icon (capped).
-    @ScaledMetric(relativeTo: .headline) private var iconSlot: CGFloat = 22
+    @ScaledMetric(relativeTo: .headline) private var iconSlot: CGFloat = WelcomeSizing.signInIconSlot
 
     var body: some View {
         let lift = iconLift
+        let slot = min(iconSlot, WelcomeSizing.signInIconSlotMax)
         return Button(action: action) {
-            HStack(alignment: .firstTextBaseline, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: Spacing.snug) {
                 ZStack {
                     SignInMethodGlyph(method: method, size: iconSize).opacity(isBusy ? 0 : 1)
                     if isBusy { Spinner(tint: isPrimary ? Palette.onAccent : Palette.label) }
                 }
-                .frame(width: min(iconSlot, 30), height: min(iconSlot, 30))
+                .frame(width: slot, height: slot)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + lift }
                 Text(title)
                     .multilineTextAlignment(.center)
@@ -104,7 +102,7 @@ private struct ProviderButton: View {
             .font(Typeface.cta)
             .foregroundStyle(isPrimary ? Palette.onAccent : Palette.label)
             // Accessibility sizes: a little less side room, for the larger icon.
-            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : 4)
+            .padding(.horizontal, dynamicTypeSize.isAccessibilitySize ? 0 : Spacing.xs)
             .frame(maxWidth: .infinity)
         }
         .modifier(ProviderGlass(isPrimary: isPrimary))

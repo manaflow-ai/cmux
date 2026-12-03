@@ -161,29 +161,39 @@ struct CatalogRows: View {
                             SettingsValueRow("Devices", symbol: "laptopcomputer.and.iphone", value: "13")
                             DisclosureChevron()
                         }
+                        .frame(minHeight: settingsRowContent)
                         ListSeparator(leading: column.text)
                         HStack(spacing: Spacing.s) {
                             SettingsLabel("Screen Sharing", symbol: "rectangle.on.rectangle")
                             Spacer(minLength: Spacing.s)
                             DisclosureChevron()
                         }
+                        .frame(minHeight: settingsRowContent)
                     }
                 }
                 settingsCard {
                     Toggle(isOn: $hapticsOn) { SettingsLabel("Haptic Feedback", symbol: "hand.tap") }
+                        .frame(minHeight: settingsRowContent)
                     ListSeparator(leading: column.text)
                     Toggle(isOn: $compactOn) { SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2") }
+                        .frame(minHeight: settingsRowContent)
                     ListSeparator(leading: column.text)
                     SettingsValueRow("Version", symbol: "info.circle", value: "1.0.0 (412)")
+                        .frame(minHeight: settingsRowContent)
                 }
                 .neutralControlTint()
                 settingsCard {
                     SettingsLabel("Sign Out", symbol: "rectangle.portrait.and.arrow.right", role: .destructive)
+                        .frame(minHeight: settingsRowContent)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
     }
+
+    /// A settings row's content height here: the list gives a row 52 pt with 11 pt above and
+    /// below, and this page draws its rows outside a list.
+    private var settingsRowContent: CGFloat { Sizing.settingsRow - 22 }
 
     private func settingsCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 11) { content() }
@@ -199,6 +209,8 @@ struct CatalogRows: View {
                 TeamRow(name: "Manaflow", colorHex: "#BF5AF2", dots: [true, true, false], isSelected: true)
                 TeamRow(name: "Rocket", colorHex: "#0A84FF", glyph: "🚀", dots: [true, false, false, false, false], overflow: 3, isSelected: false)
                 TeamRow(name: "Personal", colorHex: nil, dots: [], isSelected: false)
+                // A list that does not know the teams' Macs: no presence line.
+                TeamRow(name: "Manaflow", colorHex: "#BF5AF2", isSelected: false)
             }
         }
     }
@@ -340,6 +352,11 @@ struct CatalogMotion: View {
                 }
                 .buttonStyle(.pressFillInLabel)
                 CatalogCaption("offsets \(Motion.shakeOffsets.map(CatalogFormat.points).joined(separator: ", ")) over \(CatalogFormat.points(Motion.shakeDuration)) s")
+            }
+            CatalogGroup("Welcome intro", source: "WelcomeMotion, seconds on the intro's one clock") {
+                ForEach(WelcomeMotion.all, id: \.name) { time in
+                    CatalogValueRow(time.name, CatalogFormat.points(time.value))
+                }
             }
             CatalogGroup("Loops") {
                 CatalogSpecimen("ShimmeringText: a line that says work is under way") {

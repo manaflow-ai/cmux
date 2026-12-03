@@ -8,7 +8,7 @@ struct EmailSignInSheet: View {
     let session: any SessionService
     @State private var email = ""
     /// The address a code was sent to, when the code step is on screen.
-    @State private var path: [String] = []
+    @State private var path: [String] = SessionLaunchArguments.codeStepAddress.map { [$0] } ?? []
     @State private var isSending = false
     @State private var failure: String?
     @FocusState private var emailFocused: Bool
@@ -28,7 +28,7 @@ struct EmailSignInSheet: View {
                             .font(Typeface.rowSubtitle)
                             .foregroundStyle(Palette.label2)
                             .fixedSize(horizontal: false, vertical: true)
-                            .padding(.top, 6)
+                            .padding(.top, Spacing.tight)
                         TextField("Email", text: $email, prompt: Text(verbatim: "name@example.com").foregroundStyle(Palette.label3))
                             .textContentType(.emailAddress)
                             .keyboardType(.emailAddress)
@@ -37,7 +37,7 @@ struct EmailSignInSheet: View {
                             .submitLabel(.continue)
                             .focused($emailFocused)
                             .font(Typeface.body)
-                            .sessionInputField()
+                            .inputFieldSurface()
                             .padding(.top, Spacing.xl)
                             .onSubmit(send)
                             .accessibilityIdentifier("email.address")
@@ -45,7 +45,7 @@ struct EmailSignInSheet: View {
                             Text(failure)
                                 .font(Typeface.meta)
                                 .foregroundStyle(Palette.dangerText)
-                                .padding(.top, 10)
+                                .padding(.top, Spacing.snug)
                                 .accessibilityIdentifier("email.failure")
                         }
                     }
@@ -53,7 +53,7 @@ struct EmailSignInSheet: View {
                 }
                 .scrollBounceBehavior(.basedOnSize)
                 // The next screen says a code was sent.
-                SolidCapsuleButton("Continue", isLoading: isSending, action: send)
+                CapsuleButton("Continue", isLoading: isSending, action: send)
                     .disabled(!isValidEmail)
                     .padding(.vertical, Spacing.m)
                     .accessibilityIdentifier("email.continue")

@@ -4,17 +4,39 @@ import SwiftUI
 public enum Spacing {
     public static let xxs: CGFloat = 2
     public static let xs: CGFloat = 4
+    /// Half step: a title to the line under it, a name to its tag.
+    public static let tight: CGFloat = 6
     public static let s: CGFloat = 8
+    /// Half step: a field to the message under it, an icon to its title in a button.
+    public static let snug: CGFloat = 10
     public static let m: CGFloat = 12
+    /// Half step: an input's inner padding, an avatar to the text beside it in a card.
+    public static let roomy: CGFloat = 14
     public static let l: CGFloat = 16
     /// The screen's side margin: toolbar circles, text columns and capsules all start here.
     public static let xl: CGFloat = 20
     public static let xxl: CGFloat = 24
     public static let xxxl: CGFloat = 32
 
+    /// The steps off the 4 pt grid: `xxs` and the three half steps between its neighbors.
+    public static let halfSteps: Set<String> = ["xxs", "tight", "snug", "roomy"]
+
     public static let all: [(name: String, value: CGFloat)] = [
-        ("xxs", xxs), ("xs", xs), ("s", s), ("m", m), ("l", l), ("xl", xl), ("xxl", xxl), ("xxxl", xxxl),
+        ("xxs", xxs), ("xs", xs), ("tight", tight), ("s", s), ("snug", snug), ("m", m), ("roomy", roomy),
+        ("l", l), ("xl", xl), ("xxl", xxl), ("xxxl", xxxl),
     ]
+}
+
+/// How much a control or row fades when it cannot be used. Only the whole control fades: its
+/// colors stay.
+public enum Dimming {
+    /// A disabled control (a primary capsule with nothing to send, a resend still counting
+    /// down), and content waiting on its own request (code boxes while the code is checked).
+    public static let disabled: Double = 0.4
+    /// A row whose removal is under way.
+    public static let leaving: Double = 0.5
+
+    public static let all: [(name: String, value: Double)] = [("disabled", disabled), ("leaving", leaving)]
 }
 
 /// Corner radii. Every rounded shape is continuous (`RoundedRectangle(cornerRadius:style: .continuous)`).
@@ -98,13 +120,15 @@ public enum Sizing {
     /// A conversation avatar in a list, and the most it grows to with the text.
     public static let avatar: CGFloat = 45
     public static let avatarMax: CGFloat = 64
-    /// The account's avatar in Settings.
+    /// The account's avatar in Settings: in its row, and as the Account page's header.
     public static let accountAvatar: CGFloat = 40
+    public static let accountHeaderAvatar: CGFloat = 64
     /// A team avatar, and the one in a settings row.
     public static let teamAvatar: CGFloat = 36
     public static let teamAvatarSmall: CGFloat = 28
-    /// A status dot.
+    /// A status dot, and the most it grows to with the text.
     public static let statusDot: CGFloat = 8
+    public static let statusDotMax: CGFloat = 16
     /// An unread dot in a list gutter.
     public static let unreadDot: CGFloat = 10
     /// A Mac's presence dot under a team's name: its size, the gap between dots, and how many show.
@@ -132,6 +156,13 @@ public enum Sizing {
     public static let skeletonSubtitleBar: CGFloat = 11
     /// A hairline, and the stroke of the page pushed aside by a drawer.
     public static let hairline: CGFloat = 0.5
+    /// The `label` stroke around the selected one of a few choices (the code box being typed,
+    /// the chosen appearance tile).
+    public static let selectionStroke: CGFloat = 2
+    /// An appearance tile's preview.
+    public static let appearanceTile: CGFloat = 64
+    /// The version line's distance under the last settings group.
+    public static let versionFooterTop: CGFloat = 28
     /// How far the page behind a drawer slides.
     public static let sidebarParallax: CGFloat = 40
     /// The shadow of the page pushed aside by a drawer.
@@ -153,14 +184,17 @@ public enum Sizing {
         ("settingsSymbol", settingsSymbol), ("settingsSymbolMax", settingsSymbolMax),
         ("disclosureChevron", disclosureChevron), ("listRow", listRow), ("listRowCompact", listRowCompact),
         ("teamRow", teamRow), ("selectedRowInset", selectedRowInset), ("avatar", avatar), ("avatarMax", avatarMax),
-        ("accountAvatar", accountAvatar), ("teamAvatar", teamAvatar), ("teamAvatarSmall", teamAvatarSmall),
-        ("statusDot", statusDot), ("unreadDot", unreadDot), ("macDot", macDot), ("macDotSpacing", macDotSpacing),
+        ("accountAvatar", accountAvatar), ("accountHeaderAvatar", accountHeaderAvatar),
+        ("teamAvatar", teamAvatar), ("teamAvatarSmall", teamAvatarSmall),
+        ("statusDot", statusDot), ("statusDotMax", statusDotMax), ("unreadDot", unreadDot), ("macDot", macDot), ("macDotSpacing", macDotSpacing),
         ("chip", chip), ("chipPadding", chipPadding), ("banner", banner), ("input", input),
         ("codeBox.width", codeBox.width), ("codeBox.height", codeBox.height), ("codeBoxGap", codeBoxGap),
         ("composerMinHeight", composerMinHeight), ("composerSideMargin", composerSideMargin),
         ("emptyStateWidth", emptyStateWidth), ("emptyStateSymbol", emptyStateSymbol),
         ("skeletonTitleBar", skeletonTitleBar), ("skeletonSubtitleBar", skeletonSubtitleBar),
-        ("hairline", hairline), ("sidebarParallax", sidebarParallax), ("cardShadowRadius", cardShadowRadius),
+        ("hairline", hairline), ("selectionStroke", selectionStroke), ("appearanceTile", appearanceTile),
+        ("versionFooterTop", versionFooterTop), ("sidebarParallax", sidebarParallax),
+        ("cardShadowRadius", cardShadowRadius),
     ]
 }
 

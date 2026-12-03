@@ -12,7 +12,7 @@ struct AccountScreen: View {
                 Section {
                     AccountHeader(account: account)
                         .listRowBackground(Color.clear)
-                        .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                        .listRowInsets(EdgeInsets(top: Spacing.xs, leading: Spacing.l, bottom: Spacing.xs, trailing: Spacing.l))
                 }
             }
         }
@@ -25,9 +25,12 @@ private struct AccountHeader: View {
     let account: Account
 
     var body: some View {
-        VStack(spacing: 6) {
-            InitialsBadge(InitialsBadge.initials(of: account.displayName), size: 64, background: InitialsBadge.onGrouped)
-                .padding(.bottom, 6)
+        VStack(spacing: Spacing.tight) {
+            Avatar(
+                .initial(of: account.displayName), size: Sizing.accountHeaderAvatar,
+                background: Palette.avatarOnGrouped, scalesWithText: true
+            )
+            .padding(.bottom, Spacing.tight)
             UnbrokenText(account.displayName, style: .title2, weight: .semibold, alignment: .center)
                 .foregroundStyle(Palette.label)
                 .multilineTextAlignment(.center)

@@ -141,15 +141,33 @@ public struct Avatar: View {
     }
 
     let content: Content
-    let size: CGFloat
+    let baseSize: CGFloat
     let background: ColorToken
+    let scalesWithText: Bool
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
-    /// - Parameter background: The circle under a symbol, initials or the mark; `avatarOnGrouped`
-    ///   where the avatar sits on the grouped ground with no row behind it.
-    public init(_ content: Content, size: CGFloat = Sizing.avatar, background: ColorToken = Palette.surfaceRaised) {
+    /// - Parameters:
+    ///   - background: The circle under a symbol, initials or the mark; `avatarOnGrouped` where
+    ///     the avatar sits on the grouped ground with no row behind it.
+    ///   - scalesWithText: The avatar grows with Dynamic Type, up to twice `size` (the account's
+    ///     initials in Settings).
+    public init(
+        _ content: Content,
+        size: CGFloat = Sizing.avatar,
+        background: ColorToken = Palette.surfaceRaised,
+        scalesWithText: Bool = false
+    ) {
         self.content = content
-        self.size = size
+        baseSize = size
         self.background = background
+        self.scalesWithText = scalesWithText
+    }
+
+    private var size: CGFloat { Self.side(baseSize, textScale: scalesWithText ? textScale : 1) }
+
+    /// An avatar's side at a text scale: it grows with the text to twice its size at most.
+    public nonisolated static func side(_ size: CGFloat, textScale: CGFloat) -> CGFloat {
+        size * min(textScale, 2)
     }
 
     /// A name's initials: the first letters of its first two words, uppercased; "?" for no name.
@@ -201,22 +219,30 @@ public struct TeamAvatar: View {
     let name: String
     let colorHex: String?
     let glyph: String?
-    let size: CGFloat
+    let baseSize: CGFloat
     let transparent: Bool
+    let scalesWithText: Bool
+    @ScaledMetric(relativeTo: .body) private var textScale: CGFloat = 1
 
+    /// - Parameter scalesWithText: The avatar grows with Dynamic Type, up to twice `size` (the
+    ///   team's row in Settings).
     public init(
         name: String,
         colorHex: String?,
         glyph: String? = nil,
         size: CGFloat = Sizing.teamAvatar,
-        transparent: Bool = false
+        transparent: Bool = false,
+        scalesWithText: Bool = false
     ) {
         self.name = name
         self.colorHex = colorHex
         self.glyph = glyph
-        self.size = size
+        baseSize = size
         self.transparent = transparent
+        self.scalesWithText = scalesWithText
     }
+
+    private var size: CGFloat { Avatar.side(baseSize, textScale: scalesWithText ? textScale : 1) }
 
     /// Transparent only over a typed character: never an empty badge.
     private var isTransparent: Bool { transparent && glyph?.isEmpty == false }

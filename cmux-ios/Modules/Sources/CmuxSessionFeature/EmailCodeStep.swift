@@ -42,13 +42,13 @@ struct EmailCodeStep: View {
             Text("Enter the code we sent to \(email).")
                 .font(Typeface.rowSubtitle)
                 .foregroundStyle(Palette.label2)
-                .padding(.top, 6)
-            CodeBoxes(text: $code, length: entry.length, characters: entry.characters)
+                .padding(.top, Spacing.tight)
+            CodeBoxes(text: $code, groups: [entry.length], characters: entry.characters, fieldIdentifier: "email.code")
                 .modifier(ShakeEffect(trigger: shakes))
-                .animationUnlessReduceMotion(.linear(duration: Motion.shakeDuration), value: shakes)
+                .animation(.linear(duration: Motion.shakeDuration).unlessReduceMotion, value: shakes)
                 .disabled(isVerifying)
                 // Verifying: the boxes dim and the spinner sits on them.
-                .opacity(isVerifying ? 0.4 : 1)
+                .opacity(isVerifying ? Dimming.disabled : 1)
                 .overlay { if isVerifying { Spinner() } }
                 .frame(maxWidth: .infinity)
                 .padding(.top, Spacing.xxl)
@@ -57,12 +57,12 @@ struct EmailCodeStep: View {
                     .font(Typeface.meta)
                     .foregroundStyle(Palette.dangerText)
                     .frame(maxWidth: .infinity)
-                    .padding(.top, 14)
+                    .padding(.top, Spacing.roomy)
                     .accessibilityIdentifier("email.failure")
             }
             resend
                 .padding(.top, Spacing.xl)
-            TextButton("Use a different email", action: useDifferentEmail)
+            CapsuleButton("Use a different email", kind: .text, size: .inline, action: useDifferentEmail)
                 .frame(maxWidth: .infinity)
             Spacer(minLength: 0)
         }
@@ -78,9 +78,11 @@ struct EmailCodeStep: View {
     private var resend: some View {
         TimelineView(CountdownSchedule(from: .now, until: resendAvailableAt)) { context in
             let remaining = max(0, Int(resendAvailableAt.timeIntervalSince(context.date).rounded(.up)))
-            TextButton(remaining > 0 ? "Resend in 0:\(String(format: "%02d", remaining))" : "Resend code") { sendAgain() }
-                .disabled(remaining > 0)
-                .opacity(remaining > 0 ? 0.4 : 1)
+            CapsuleButton(remaining > 0 ? "Resend in 0:\(String(format: "%02d", remaining))" : "Resend code", kind: .text, size: .inline) {
+                sendAgain()
+            }
+            .disabled(remaining > 0)
+            .opacity(remaining > 0 ? Dimming.disabled : 1)
                 .frame(maxWidth: .infinity)
         }
     }

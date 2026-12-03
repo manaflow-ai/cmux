@@ -115,6 +115,52 @@ import UIKit
         #expect(TeamRow.textLeading == CGFloat(20 + 36 + 12))
     }
 
+    /// A list that does not know a team's Macs says nothing about them: never "No Macs".
+    @Test func teamRowWithoutPresenceSaysNothingAboutMacs() {
+        #expect(TeamRow.presenceWords(dots: nil, overflow: 0) == "")
+        #expect(TeamRow.presenceWords(dots: [], overflow: 0) == "No Macs")
+        #expect(TeamRow.presenceWords(dots: [true, false], overflow: 1) == "1 of 3 Macs online")
+    }
+
+    /// A row given the list's kind has the same gutter as one given that kind's column.
+    @MainActor @Test func gutterRowFollowsItsListKind() {
+        let column = ListColumn.grouped(.large)
+        let byKind = GutterRow(.grouped) {
+            Color.black.frame(width: 8, height: 8)
+        } content: {
+            Color.black.frame(width: 50, height: 20)
+        }
+        .environment(\.dynamicTypeSize, .large)
+        #expect(Self.idealWidth(of: byKind) == column.text + 50)
+    }
+
+    /// An avatar that grows with the text stops at twice its size.
+    @Test func scalingAvatarsStopAtTwiceTheirSize() {
+        #expect(Avatar.side(40, textScale: 1) == 40)
+        #expect(Avatar.side(40, textScale: 1.5) == 60)
+        #expect(Avatar.side(40, textScale: 3) == 80)
+    }
+
+    /// Unbroken text shrinks until its longest word fits, to half its size at most.
+    @Test func unbrokenTextShrinksToFitItsLongestWord() {
+        #expect(UnbrokenText.scale(longestWord: 80, lineWidth: 100) == 1)
+        #expect(UnbrokenText.scale(longestWord: 200, lineWidth: 0) == 1, "the width is not known yet")
+        #expect(UnbrokenText.scale(longestWord: 110, lineWidth: 100) == CGFloat(99) / CGFloat(110))
+        #expect(UnbrokenText.scale(longestWord: 400, lineWidth: 100) == 0.5)
+    }
+
+    /// The welcome intro's times stay in order on its one clock.
+    @Test func welcomeIntroTimesAreInOrder() {
+        #expect(WelcomeMotion.cursorOnAt < WelcomeMotion.cursorCycle)
+        #expect(WelcomeMotion.controlsFade < WelcomeMotion.reducedFade)
+        #expect(WelcomeMotion.reducedFade < WelcomeMotion.reducedSettle)
+        #expect(WelcomeMotion.controlsStartOpacity > 0 && WelcomeMotion.controlsStartOpacity < 1)
+        #expect(WelcomeSizing.signInIcon < WelcomeSizing.signInIconMax)
+        #expect(WelcomeSizing.signInIconSlot < WelcomeSizing.signInIconSlotMax)
+        #expect(Dimming.disabled == 0.4)
+        #expect(Dimming.leaving == 0.5)
+    }
+
     @Test func codeEntryKeepsOnlyWhatACodeHolds() {
         #expect(CodeEntryCharacters.digits.normalized("12a3-4", length: 6) == "1234")
         #expect(CodeEntryCharacters.alphanumeric.normalized("ab12cd", length: 6) == "AB12CD")
