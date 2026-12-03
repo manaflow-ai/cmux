@@ -21,6 +21,8 @@
 // and "../../../../../cmux-tui/crates/cmux-tui-core/src/server/list_window_chunk_tests.rs"), so a change to any of
 // the three runs this workspace's tests.
 #[allow(dead_code, unused_imports, clippy::all, clippy::pedantic, clippy::nursery)]
+// The daemon's files keep cmux-tui's formatting (its rustfmt.toml), not this workspace's.
+#[rustfmt::skip]
 #[path = "../../../../../cmux-tui/crates/cmux-tui-core/src/server/list_window.rs"]
 mod daemon;
 
