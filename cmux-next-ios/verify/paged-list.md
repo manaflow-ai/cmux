@@ -338,14 +338,15 @@ by `heightCap(rows:)` (four times the rows held, at least 1000); the heights use
 A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
 one, and entering or leaving edit mode sizes rows again with the reader kept in place.
 
-**Heights by shape.** `.pagedHeightShape { item in AnyHashable? }` names a row's shape: rows the
+**Heights by shape.** `.pagedHeightShape { item, textSize in AnyHashable? }` names a row's shape: rows the
 closure gives the same non-nil value draw at the same height at a width and text size (the Workspaces
 list's rows: icon kind, one line or two). The first row of a shape is measured; a row the list never
 showed takes that height at the same exact width, text size and edit-mode table, so a jump far down or
 a windowed model's rows read back from disk measure nothing (the ws-2000 probe measured 197 never-shown
 rows in 45 edits, about 26 ms each, before). A row's own measured height always wins over its shape's.
 Nil (the default, and for any row the closure can't promise, such as wrapping text at accessibility
-sizes) measures the row itself. Shapes are kept per table (at most 64; past that the table starts
+sizes: the closure is asked at the text size each row is sized at, so a change of size asks again)
+measures the row itself. Shapes are kept per table (at most 64; past that the table starts
 again) and dropped with their text size. In debug builds the second row of each shape per table is
 measured too, and a different height is logged (`shapeMismatches`), not asserted.
 `PagedListHeightShapeTests`.
