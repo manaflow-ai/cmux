@@ -31,6 +31,25 @@ private enum ConnectOutcome: Equatable, Sendable {
     case timedOut
 }
 
+/// Hands the first outcome to the waiting test and drops the rest. The test waits on this, not on the
+/// FFI task, so a foreign future that never completes (and ignores cancellation) cannot hold it.
+private final class FirstOutcome: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<ConnectOutcome, Never>?
+
+    init(_ continuation: CheckedContinuation<ConnectOutcome, Never>) {
+        self.continuation = continuation
+    }
+
+    func resume(_ outcome: ConnectOutcome) {
+        lock.lock()
+        let waiting = continuation
+        continuation = nil
+        lock.unlock()
+        waiting?.resume(returning: outcome)
+    }
+}
+
 @Suite struct LinuxLinkageTests {
     @Test func aStringComesBackFromRust() {
         // The checksum check in the binding's init already ran: a mismatched library fails here.
@@ -62,6 +81,9 @@ private enum ConnectOutcome: Equatable, Sendable {
 
     @Test func integersAndOptionalsCrossWhole() {
         // A u64 above 32 bits comes back whole: the next beat of a 2^40 ms grid is nearly a period away.
+        // The first call fixes the grid's anchor (a whole minute of the wall clock, taken after the call's
+        // own instant): measured on that call, a minute's first millisecond would put the beat at zero.
+        _ = keepaliveBeatDelayMs(periodMs: 1)
         let period: UInt64 = 1 << 40
         let wait = keepaliveBeatDelayMs(periodMs: period)
         #expect(wait <= period)
@@ -84,31 +106,32 @@ private enum ConnectOutcome: Equatable, Sendable {
     @Test func anAsyncCallCallsASwiftObserverAndLiftsItsError() async {
         // An empty backend address is refused before any socket opens. On the way Rust calls the Swift
         // observer (connecting, then disconnected), and the refusal must come back through the
-        // foreign-future poll and the error lift instead of hanging.
+        // foreign-future poll and the error lift instead of hanging. A hang ends the test as timedOut
+        // after 60 s; the stuck call is left behind rather than awaited.
         let observer = RecordingObserver()
-        let outcome = await withTaskGroup(of: ConnectOutcome.self) { group in
-            group.addTask {
+        var timer: Task<Void, Never>?
+        let outcome = await withCheckedContinuation { (continuation: CheckedContinuation<ConnectOutcome, Never>) in
+            let first = FirstOutcome(continuation)
+            Task {
                 do {
                     _ = try await connect(
                         baseUrl: "", token: "", teamId: "linkage",
                         deviceId: "a2b4c6d8-1e3f-4a5b-8c7d-9e0f1a2b3c4d",
                         macDeviceId: "6f1c2a7e-0b1d-4c55-9a43-2d8e5b7f3c10",
                         transport: .webRtc, observer: observer)
-                    return .connected
+                    first.resume(.connected)
                 } catch let error as CmuxMobileError {
-                    return .threw(error)
+                    first.resume(.threw(error))
                 } catch {
-                    return .threwOther(String(describing: error))
+                    first.resume(.threwOther(String(describing: error)))
                 }
             }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                return .timedOut
+            timer = Task {
+                guard (try? await Task.sleep(nanoseconds: 60_000_000_000)) != nil else { return }
+                first.resume(.timedOut)
             }
-            let first = await group.next() ?? .timedOut
-            group.cancelAll()
-            return first
         }
+        timer?.cancel()
         #expect(outcome == .threw(.InvalidArgument(message: "base_url is empty")))
         #expect(observer.events == [
             .connecting(transport: .webRtc),
