@@ -54,6 +54,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     /// The list's scroll view (PagedList's), found from a row view once one is in it.
     @ObservationIgnored private(set) weak var list: UIScrollView?
     @ObservationIgnored private var offsetWatch: NSKeyValueObservation?
+    @ObservationIgnored private var sizeWatch: NSKeyValueObservation?
     /// The newest-rows indicator's jump (scroll to the top), as PagedList last gave it.
     @ObservationIgnored var jumpToTop: (@MainActor () -> Void)?
     /// The reader is moving the list (a drag, a fling's deceleration): web views wait, heights are held.
@@ -271,6 +272,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         offsetWatch = scroll.observe(\.contentOffset, options: []) { [weak self] _, _ in
             MainActor.assumeIsolated { self?.scrolled() }
         }
+        sizeWatch = scroll.observe(\.contentSize, options: []) { [weak self] _, _ in
+            MainActor.assumeIsolated { self?.holdKeptTop() }
+        }
         #if DEBUG
         if FeedStressRig.shared.config.autoscrollPasses != nil { FeedScreenRig.scroller.attach(scroll) }
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
@@ -294,8 +298,12 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     private func scrolled() {
         #if DEBUG
-        if let list { FeedShiftProbe.shared.scrolled(list) }
+        if let list {
+            FeedShiftProbe.shared.scrolled(list)
+            traceRestMove(list)
+        }
         #endif
+        holdKeptTop()
         syncWebBodies()
     }
 
@@ -429,9 +437,50 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         open(item)
     }
 
-    func rowToggleExpanded(_ id: String) { mutateState(id) { $0.expanded.toggle() } }
+    func rowToggleExpanded(_ id: String) {
+        keepTop(of: id)
+        mutateState(id) { $0.expanded.toggle() }
+    }
 
-    func rowToggleQuote(_ id: String) { mutateState(id) { $0.quoteExpanded.toggle() } }
+    func rowToggleQuote(_ id: String) {
+        keepTop(of: id)
+        mutateState(id) { $0.quoteExpanded.toggle() }
+    }
+
+    // MARK: A toggled row keeps its top
+
+    /// The row the person just toggled (Show more or less, a quote) and where its top was on screen: it stays
+    /// there while its new height lands, also when the list's top edge cuts it (the first row on screen, partly
+    /// read). PagedList keeps the rows under a cut row still, so a cut row that grows would push its own top up
+    /// by its growth, the Show more out of sight (FeedShowMoreAnchorUITests); the Feed's table kept it.
+    @ObservationIgnored private var keptTop: (id: String, screenY: CGFloat, until: CFTimeInterval)?
+    @ObservationIgnored private var holdingTop = false
+
+    private func keepTop(of id: String) {
+        guard let list, let shown = shownRows().first(where: { $0.cell.layout?.key.item.id == id }) else { return }
+        keptTop = (id, shown.rect.minY - list.contentOffset.y, CACurrentMediaTime() + 1)
+    }
+
+    /// Puts the toggled row's top back where it was (each offset or content size change for a second after
+    /// the toggle, while the person does not move the list).
+    private func holdKeptTop() {
+        guard !holdingTop, let kept = keptTop, let list else { return }
+        guard CACurrentMediaTime() < kept.until, !list.isTracking, !list.isDecelerating else {
+            keptTop = nil
+            return
+        }
+        guard let shown = shownRows().first(where: { $0.cell.layout?.key.item.id == kept.id }) else { return }
+        let drift = shown.rect.minY - list.contentOffset.y - kept.screenY
+        guard abs(drift) > 0.5 else { return }
+        let lowest = -list.adjustedContentInset.top
+        let highest = max(lowest, list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height)
+        let y = min(max(list.contentOffset.y + drift, lowest), highest)
+        guard abs(y - list.contentOffset.y) > 0.5 else { return }
+        trace("kept toggled \(kept.id) \(Int(list.contentOffset.y))->\(Int(y))")
+        holdingTop = true
+        list.contentOffset.y = y
+        holdingTop = false
+    }
 
     func rowToggleReply(_ id: String) {
         let opening = !(states[id]?.replying ?? false)
@@ -739,6 +788,24 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     #if DEBUG
+    @ObservationIgnored private var tracedOffset: CGFloat?
+
+    /// DEBUG: an offset move of more than 2 pt while the person does not move the list goes to the trace with
+    /// who made it (the Feed's own frames and PagedList's, from the call stack): a list at rest moved only by
+    /// the list's own keeping, a jump to the newest, or the Feed.
+    private func traceRestMove(_ list: UIScrollView) {
+        let y = list.contentOffset.y
+        defer { tracedOffset = y }
+        guard let was = tracedOffset, abs(y - was) > 2, !list.isTracking, !list.isDecelerating else { return }
+        let who = Thread.callStackSymbols.dropFirst(3).compactMap { frame -> String? in
+            for name in ["PagedList", "Feed", "UICollectionView", "UIScrollView", "Accessibility", "AX"] where frame.contains(name) {
+                return String(frame.split(separator: " ").dropFirst(3).first ?? "").prefix(90).description
+            }
+            return nil
+        }.prefix(6).joined(separator: " < ")
+        trace("rest move \(Int(was))->\(Int(y)) by \(who)")
+    }
+
     @ObservationIgnored private var jumpTrace: [String] = []
     @ObservationIgnored private var traceCap = 40
     @ObservationIgnored private var shownLink: CADisplayLink?
@@ -942,19 +1009,29 @@ final class FeedRowContentView: UIView, UIContentView {
         setNeedsLayout()
     }
 
-    override func didMoveToSuperview() {
-        super.didMoveToSuperview()
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
         nameCell()
     }
 
-    /// The list's cell carries the row's accessibility identifier (`feed.row.<id>`, a fold line's own), as the
-    /// Feed's table cell did: UI tests and VoiceOver find a row as one cell of the list, not a cell in a cell.
-    /// The row view inside gives its identifier up.
+    /// The list's cell is the row for accessibility (UI tests, VoiceOver): it carries the row's identifier
+    /// (`feed.row.<id>`, a fold line's own id), as the Feed's table cell did, and its elements are the row view's
+    /// content. The row view is a table cell class kept from the table; left in the tree it read as a cell inside
+    /// the cell, and a query for the row found two.
     private func nameCell() {
-        guard let view = rowView else { return }
-        let id = view.accessibilityIdentifier ?? superview?.accessibilityIdentifier
-        if view.accessibilityIdentifier != nil { view.accessibilityIdentifier = nil }
-        if let cell = superview as? UICollectionViewCell, cell.accessibilityIdentifier != id { cell.accessibilityIdentifier = id }
+        let name = content.row.isFold ? content.row.id : "feed.row.\(content.row.id)"
+        if let cell = superview?.superview as? UICollectionViewCell ?? superview as? UICollectionViewCell,
+           cell.accessibilityIdentifier != name {
+            cell.accessibilityIdentifier = name
+        }
+    }
+
+    override var accessibilityElements: [Any]? {
+        get {
+            if content.row.isFold { return fold.map { [$0.contentView] } }
+            return event.map { [$0.contentView] }
+        }
+        set {}
     }
 
     override func layoutSubviews() {
