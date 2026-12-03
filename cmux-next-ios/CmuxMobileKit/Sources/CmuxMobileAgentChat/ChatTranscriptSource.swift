@@ -35,10 +35,13 @@ struct ChatTranscriptSource {
         var edge: () -> PagedListEdge = { .end }
     }
 
-    /// An agent chat: the store's turns.
+    /// An agent chat: the store's turns, or the reader's window of them while newer turns wait on
+    /// disk (`AgentChatStore.shownTurns`; the newest turn, running or not, is not shown then).
     static func chat(_ store: AgentChatStore) -> ChatTranscriptSource {
-        ChatTranscriptSource(turns: { [unowned store] in store.turns },
-                             runningTurn: { [unowned store] in store.isRunning ? store.turns.last?.id : nil },
+        ChatTranscriptSource(turns: { [unowned store] in store.shownTurns },
+                             runningTurn: { [unowned store] in
+                                 store.isRunning && store.showsNewest ? store.turns.last?.id : nil
+                             },
                              pagesHistory: true, mode: .chat)
     }
 

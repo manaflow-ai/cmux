@@ -1,0 +1,269 @@
+#if os(iOS)
+import CmuxMobileDesign
+import CmuxMobileModel
+import Foundation
+import SwiftUI
+import Testing
+import UIKit
+@testable import CmuxMobileAgentChat
+
+/// MEM-CAP for the agent chat transcript (L6, acceptance amendment "MEM-CAP"): a reader who scrolls
+/// up through a long chat holds a window of turns around the one they read, not every turn they
+/// paged through. Before, scrolling up through 10,000 turns put all 10,000 back in memory: the
+/// window only dropped older turns while the reader rested on the newest one.
+@MainActor
+@Suite(.serialized) struct ChatReaderWindowTests {
+    static func store() -> AgentChatStore {
+        let store = AgentChatSpillTests.store()
+        let directory = FileManager.default.temporaryDirectory.appending(path: "agentspill-newer-\(UUID().uuidString)")
+        store.makeNewerSpill = { RowSpill(directory: directory, pageSize: AgentChatStore.spillPageSize, maxRows: 100_000) }
+        return store
+    }
+
+    /// A chat of `count` ended turns, opened on its newest: the rest wait on disk, as a long chat the
+    /// reader rested on keeps them (`ChatTranscriptList.spillIfResting`).
+    static func longChat(_ count: Int, replyBytes: Int = 64) -> AgentChatStore {
+        let store = store()
+        var first = 0
+        while first < count {
+            let batch = min(500, count - first)
+            AgentChatSpillTests.fill(store, count: batch, replyBytes: replyBytes, from: first)
+            store.spillOlder(keeping: AgentChatStore.windowKeep)
+            first += batch
+        }
+        return store
+    }
+
+    static func index(_ turn: AgentTurn) -> Int { Int(turn.id.dropFirst())! }
+
+    /// The turns in memory are one run with no turn twice or out of order: the window's (shown)
+    /// and, behind the newer spill, the newest ones.
+    static func expectInOrder(_ store: AgentChatStore, _ where: String) {
+        let shown = store.shownTurns.map(index)
+        let all = store.turns.map(index)
+        #expect(zip(shown, shown.dropFirst()).allSatisfy { $1 == $0 + 1 }, "shown turns out of order \(where)")
+        #expect(zip(all, all.dropFirst()).allSatisfy { $1 > $0 }, "turns out of order \(where)")
+        if store.showsNewest { #expect(shown == all, "every turn in memory shows \(where)") }
+    }
+
+    @Test func scrollingUpTenThousandTurnsHoldsTheCapAndFlatMemory() async {
+        let store = Self.longChat(10_000)
+        #expect(store.turns.count == AgentChatStore.windowKeep)
+        #expect(store.turnsOnDisk == 10_000 - AgentChatStore.windowKeep)
+        let startBytes = store.residentBytes()
+        var held = store.turns.count
+        var bytes: [Int] = []
+        var pages = 0
+        // The reader scrolls up: they read the oldest turn shown, and the page before it lands.
+        while store.turnsOnDisk > 0 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+            held = max(held, store.turns.count)
+            pages += 1
+            if pages % 25 == 0 {
+                bytes.append(store.residentBytes())
+                Self.expectInOrder(store, "at page \(pages)")
+            }
+        }
+        #expect(store.shownTurns.first?.id == "t0", "the reader reached the chat's first turn")
+        #expect(held <= AgentChatStore.turnsCap, "turns held \(held) > cap \(AgentChatStore.turnsCap)")
+        #expect(store.turnsOnDiskNewer > 9_000, "the turns below the reader went to disk")
+        // Flat: what the chat holds at the top is what it held at the bottom, give or take the window.
+        let most = bytes.max() ?? 0
+        #expect(most <= startBytes * 4, "resident bytes grew from \(startBytes) to \(most)")
+        #expect((bytes.last ?? 0) <= (bytes.first ?? 0) * 3 / 2 + 1, "resident bytes kept growing: \(bytes.first ?? 0) to \(bytes.last ?? 0)")
+        Self.expectInOrder(store, "at the top")
+
+        // And back down: the turns below come back in order, and the window still holds.
+        held = 0
+        while !store.showsNewest {
+            let reading = store.shownTurns[store.shownTurns.count - 1].id
+            await store.loadNewerNow()
+            store.keepWindow(around: reading)
+            held = max(held, store.turns.count)
+        }
+        #expect(held <= AgentChatStore.turnsCap, "turns held \(held) > cap scrolling down")
+        #expect(store.turns.last?.id == "t9999")
+        #expect(store.turnsOnDiskNewer == 0)
+        Self.expectInOrder(store, "back at the newest turn")
+    }
+
+    @Test func jumpToLatestShowsTheNewestTurnsAndScrollingUpReadsEveryTurnInOrder() async {
+        let store = Self.longChat(1_000)
+        // Up to about the middle.
+        while (store.shownTurns.first.map(Self.index) ?? 0) > 500 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+        }
+        #expect(!store.showsNewest)
+        #expect(store.turns.last?.id == "t999", "the newest turns stay in memory behind the window")
+        #expect(store.shownTurns.last.map(Self.index).map { $0 < 900 } == true)
+
+        await store.showNewestNow()
+        #expect(store.showsNewest)
+        #expect(store.shownTurns.last?.id == "t999")
+        #expect(store.turnsOnDiskNewer == 0)
+        #expect(store.turns.count <= AgentChatStore.windowKeep)
+        // Scrolling up from the newest turn reads every turn back, newest first, none twice or lost.
+        var seen = store.turns.map(Self.index)
+        while store.turnsOnDisk > 0 {
+            let reading = store.shownTurns[0].id
+            let first = Self.index(store.turns[0])
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+            let back = store.turns.map(Self.index).filter { $0 < first }
+            #expect(back == Array((first - back.count)..<first), "a page came back out of order: \(back)")
+            seen += back
+        }
+        #expect(Set(seen) == Set(0..<1_000), "every turn came back")
+        #expect(seen.count == 1_000, "no turn came back twice")
+    }
+
+    @Test func aTurnThatArrivesBehindTheWindowStaysLiveAndCounts() async {
+        let store = Self.longChat(600)
+        while (store.shownTurns.first.map(Self.index) ?? 0) > 200 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+        }
+        #expect(!store.showsNewest)
+        let shown = store.shownTurns
+        store.apply(.batch(SmoothChatTests.turn(600, finished: false)))
+        #expect(store.isRunning, "the new turn runs")
+        #expect(store.turns.last?.id == "t600")
+        #expect(store.shownTurns == shown, "the window the reader reads is unchanged")
+        #expect(store.arrivedBehindWindow == 1)
+        store.apply(.update(.agentMessageChunk(text: " more", messageId: "m600")))
+        #expect(store.turns.last?.answerMarkdown.hasSuffix("more") == true, "its stream finds it in memory")
+        await store.showNewestNow()
+        #expect(store.shownTurns.last?.id == "t600")
+        #expect(store.arrivedBehindWindow == 0)
+    }
+
+    @Test func aReplayOfTurnsOnTheNewerDiskChangesNothing() async throws {
+        let store = Self.longChat(400)
+        while (store.shownTurns.first.map(Self.index) ?? 0) > 100 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+        }
+        let turns = store.turns
+        #expect(store.turnsOnDiskNewer > 0)
+        // A reattach replays the turns on the newer disk (those between the window and the newest).
+        let lastShown = Self.index(store.shownTurns[store.shownTurns.count - 1])
+        let firstNewest = try #require(store.turns.map(Self.index).first { $0 > lastShown })
+        #expect(firstNewest - lastShown - 1 == store.turnsOnDiskNewer)
+        AgentChatSpillTests.fill(store, count: firstNewest - lastShown - 1, from: lastShown + 1)
+        #expect(store.turns == turns, "a replay of turns on disk added or changed turns in memory")
+    }
+
+    @Test func aMemoryWarningUnderAWindowKeepsTheReadersTurnAndTheOrder() async {
+        let store = Self.longChat(800)
+        while (store.shownTurns.first.map(Self.index) ?? 0) > 300 {
+            let reading = store.shownTurns[0].id
+            await store.loadEarlierFromDisk()
+            store.keepWindow(around: reading)
+        }
+        let reading = store.shownTurns[10].id
+        store.spillOlder(keeping: AgentChatStore.pressureKeep, protecting: reading)
+        #expect(store.shownTurns.first?.id == reading)
+        Self.expectInOrder(store, "after a memory warning")
+        await store.showNewestNow()
+        var seen = store.turns.map(Self.index)
+        while store.turnsOnDisk > 0 {
+            let first = Self.index(store.turns[0])
+            await store.loadEarlierFromDisk()
+            seen += store.turns.map(Self.index).filter { $0 < first }
+            store.keepWindow(around: store.turns[0].id)
+        }
+        #expect(Set(seen) == Set(0..<800) && seen.count == 800, "a turn went missing or came back twice")
+    }
+
+    // MARK: The list
+
+    @MainActor struct Transcript {
+        let controller: ChatTranscriptController
+        let store: AgentChatStore
+        let surface: AgentChatSurface
+        let scroll: UIScrollView
+        let window: UIWindow
+
+        func settle(until done: () -> Bool = { false }) {
+            for _ in 0 ..< 50 {
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+                controller.view.layoutIfNeeded()
+                CATransaction.flush()
+                if done() { return }
+            }
+        }
+
+        /// The first row under the reader's top edge and its window y.
+        func reading() -> (id: String, y: CGFloat)? {
+            let list = controller.transcriptList
+            let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            for id in list.visibleRowIDs {
+                guard let cell = list.cell(for: id), cell.frame.minY >= top - 0.5 else { continue }
+                return (id, cell.frame.minY - scroll.contentOffset.y)
+            }
+            return nil
+        }
+    }
+
+    func transcript(_ store: AgentChatStore) throws -> Transcript {
+        store.nextFrame = nil
+        let surface = AgentChatSurface()
+        let controller = ChatTranscriptController(
+            placement: .owned, surface: surface, store: store,
+            empty: AnyView(EmptyView()), dock: AnyView(Color.clear.frame(height: 96)), jump: nil
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.view.layoutIfNeeded()
+        let scroll = try #require(controller.view.subviews.lazy.compactMap { $0 as? ChatTranscriptCollectionView }.first)
+        let transcript = Transcript(controller: controller, store: store, surface: surface, scroll: scroll, window: window)
+        transcript.settle { scroll.contentSize.height > 2000 }
+        return transcript
+    }
+
+    @Test func aReaderScrollingUpThroughTheListHoldsTheWindowAndNothingTheyReadMoves() throws {
+        // Turns taller than the read-ahead's share of a screen, so the list keeps the store's own
+        // minimum on each side (shorter turns keep every turn within the read-ahead).
+        let store = Self.longChat(500, replyBytes: 900)
+        let transcript = try transcript(store)
+        defer { transcript.window.isHidden = true }
+        var held = store.turns.count
+        var worst: CGFloat = 0
+        for _ in 0 ..< 200 where store.turnsOnDisk > 0 {
+            transcript.controller.scrollTranscript(toContentY: 0, animated: false)
+            transcript.settle()
+            guard let before = transcript.reading() else { continue }
+            // The page lands and the window trims below, with the reader at rest.
+            let onDisk = store.turnsOnDisk
+            transcript.settle { store.turnsOnDisk < onDisk }
+            transcript.settle()
+            held = max(held, store.turns.count)
+            if let cell = transcript.controller.transcriptList.cell(for: before.id) {
+                worst = max(worst, abs((cell.frame.minY - transcript.scroll.contentOffset.y) - before.y))
+            }
+        }
+        #expect(store.turnsOnDisk == 0, "the reader reached the first turn")
+        #expect(held <= AgentChatStore.turnsCap, "turns held \(held) > cap")
+        #expect(store.turnsOnDiskNewer > 0, "turns below the reader went to disk")
+        #expect(!transcript.surface.following, "the bottom of a reader's window is not the newest turn")
+        #expect(worst <= 0.5, "a page or a trim moved the row being read \(worst) pt")
+
+        // Jump to latest brings the newest turn on screen.
+        transcript.controller.scrollTranscript(toTop: false, animated: false)
+        transcript.settle { store.showsNewest && transcript.surface.following }
+        transcript.settle()
+        #expect(store.showsNewest)
+        #expect(transcript.surface.following)
+        let list = transcript.controller.transcriptList
+        let turns = list.visibleRowIDs.compactMap { list.row($0)?.turnID }
+        #expect(turns.contains("t499"), "the newest turn shows after the jump: \(turns.suffix(3))")
+    }
+}
+#endif

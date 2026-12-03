@@ -58,6 +58,9 @@ struct AgentChatFindBar: View {
         .glassEffect(.regular, in: .capsule)
         .padding(.horizontal, 12)
         .onAppear { focused = surface.findFieldFocused }
+        // Find searches every turn in memory: a reader's window that hides the newest ones gives
+        // way first, so a match among them is in the list (`AgentChatStore.showNewest`).
+        .task { if !store.showsNewest { await store.showNewest() } }
         .onChange(of: surface.findFieldFocused) { _, wanted in if wanted != focused { focused = wanted } }
         .onChange(of: focused) { _, now in surface.findFieldFocused = now }
         .onChange(of: find.query) { find.search(store.turns) }

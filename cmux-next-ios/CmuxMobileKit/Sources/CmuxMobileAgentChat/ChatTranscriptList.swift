@@ -677,13 +677,15 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         paged = PagedListEngineList(direction: .up, engine: self)
         let collectionView = paged.collectionView
         paged.delegate = self
-        paged.follows = { [weak surface] in surface?.following ?? true }
+        // A reader's window that hides the newest turns (`AgentChatStore.shownTurns`) has no newest
+        // turn to follow: its bottom is history.
+        paged.follows = { [weak self] in self.map { $0.surface.following && $0.showsNewest } ?? true }
         // The store reads one more page ahead of this (`AgentChatStore.readAheadScreens`).
         paged.readAheadScreens = CGFloat(AgentChatStore.readAheadScreens)
         paged.loadMore = { [weak self] in self?.loadOlder() }
         collectionView.onLayout = { [weak self] in self?.laidOut() }
         lookup.showAll = { [weak self] id in self?.showAll(id) }
-        layout.followsBottom = { [weak surface] in surface?.following ?? true }
+        layout.followsBottom = { [weak self] in self.map { $0.surface.following && $0.showsNewest } ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
         if heightMemory != nil {
             layout.remembered = { [weak self] items, width in self?.rememberedHeights(items, width) ?? items.map { _ in nil } }
@@ -771,6 +773,58 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         scrollDelegate?.scrollViewDidScroll?(scrollView)
+        keepReaderWindow()
+    }
+
+    // MARK: Reader window (MEM-CAP)
+
+    /// The list shows the newest turn (no reader's window hides it below).
+    var showsNewest: Bool { !source.pagesHistory || store.showsNewest }
+
+    /// On each scroll step and each update: a reader away from the newest turn holds a window of
+    /// turns around the one they read (`AgentChatStore.keepWindow`), and turns below it on disk
+    /// come back as they near the bottom. Rows that leave above the reader keep what they read in
+    /// place (PagedList); rows that leave or land below it move nothing in an `.up` list.
+    func keepReaderWindow() {
+        guard source.pagesHistory, loaded, !surface.holdsTranscript, collectionView.bounds.height > 0 else { return }
+        if !store.showsNewest, collectionView.pagedScreensToNewest(.up) < paged.readAheadScreens {
+            store.loadNewer()
+        }
+        guard !surface.following || !store.showsNewest else { return }
+        let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
+        guard let reading = layout.firstRow(below: top).flatMap({ rows[$0.id]?.turnID }) else { return }
+        // Every turn within the read-ahead stays (and a screen more): a trim never takes a turn the
+        // list would ask for again at once, however short the turns are.
+        let reach = (paged.readAheadScreens + 1) * max(collectionView.bounds.height, 1)
+        let turns = source.turns()
+        guard let at = turns.firstIndex(where: { $0.id == reading }) else { return }
+        func index(at y: CGFloat) -> Int? {
+            layout.firstRow(below: y).flatMap { rows[$0.id]?.turnID }.flatMap { id in turns.firstIndex { $0.id == id } }
+        }
+        let above = at - (index(at: max(0, top - reach)) ?? 0)
+        let below = (index(at: top + collectionView.bounds.height + reach) ?? turns.count - 1) - at
+        store.keepWindow(around: reading, above: above, below: below)
+    }
+
+    /// Jump to latest over a reader's window: the newest turns show first (the shown ones go to the
+    /// older spill), then `done` scrolls there. Nil when nothing hides the newest turn.
+    func showNewest(then done: @escaping @MainActor () -> Void) -> Bool {
+        guard source.pagesHistory, !store.showsNewest else { return false }
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            // An older page on its way first (the shown turns can't go above it yet).
+            while !(await self.store.showNewest()) {
+                let store = self.store
+                // Nothing else holds the window (a reconnect gap filling): the jump goes as far as it can.
+                guard store.isLoadingEarlier else { break }
+                await withCheckedContinuation { (landed: CheckedContinuation<Void, Never>) in
+                    withObservationTracking { _ = store.isLoadingEarlier } onChange: { landed.resume() }
+                }
+            }
+            self.reload()
+            done()
+        }
+        return true
     }
 
     /// The older edge's state for PagedList: `.more` while older history waits (on the Mac, on
@@ -1267,6 +1321,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             willApply()
         }
         loaded = true
+        // A page that landed may leave the reader near the bottom of their window still: the next
+        // reads then, not on the next scroll step (after this update, outside its observation).
+        if source.pagesHistory, !store.showsNewest || !surface.following {
+            Task { @MainActor [weak self] in self?.keepReaderWindow() }
+        }
         // Launch to the chat's latest output on screen (LaunchMarks `chat_latest_output_frame`): the
         // first frame that presents transcript rows while the list follows its end, so the newest
         // line is the one shown. Once per process; the open-live sim mode reads it, with the line
