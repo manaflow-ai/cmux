@@ -73,6 +73,8 @@ class RunnerSetTests(unittest.TestCase):
         hosted = "github.run_attempt == 1 && 'ubuntu-24.04'"
         cases = {
             ("cmux-next.yml", "path_route"): "|| 'cmux-linux' }}",
+            # #70563 moved this Python-only rollup to the owned lane-host pool (a pool runner takes the label
+            # once it has queued a while): docs/ci/cmux-next-workflow-notes/2026-11-30-owned-first-light-jobs.md.
             ("ci-guards.yml", "guard-status"): "|| 'cmux-lane-host-linux' }}",
         }
         for (workflow, name), tail in cases.items():
