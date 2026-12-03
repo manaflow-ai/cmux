@@ -1180,10 +1180,21 @@ class StepEnvironmentTests(unittest.TestCase):
             self.assertEqual(env["CMUX_AUTOMATIONS_DIR"], automations)
             self.assertNotIn("ACPMUX_HARNESS_FIXTURE", env, "only the app's files, not every launch knob")
 
-    def test_with_no_tour_settings_the_caller_keeps_its_own(self) -> None:
+    def test_with_no_tour_settings_each_run_starts_from_an_empty_settings_file(self) -> None:
+        """A tagged DEV app keeps its settings file between launches, so a tour with no `settings` used to inherit
+        what the last tour on that tag wrote: a1422's omnibar tour ended on `cmux settings set appearance.density
+        spacious`, its next run on the same tag started at Spacious, and its Default shots looked like Spacious, which
+        read as "the density setting does nothing" (2026-12-03). Every run gets its own empty file instead."""
         with tempfile.TemporaryDirectory() as temp, mock.patch.dict(os.environ, {"CMUX_NEXT_CONFIG_FILE": "/runner/own.json"}):
-            env = self.app(Path(temp)).environment()
-            self.assertEqual(env["CMUX_NEXT_CONFIG_FILE"], "/runner/own.json")
+            root = Path(temp)
+            first = self.app(root / "first")
+            first_file = Path(first.environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(first_file, root / "first/work/cmux-next.json")
+            self.assertEqual(json.loads(first_file.read_text(encoding="utf-8")), {})
+            first_file.write_text(json.dumps({"appearance": {"density": "spacious"}}), encoding="utf-8")
+            second_file = Path(self.app(root / "second").environment()["CMUX_NEXT_CONFIG_FILE"])
+            self.assertEqual(json.loads(second_file.read_text(encoding="utf-8")), {},
+                             "the last run's `settings set` must not reach the next run of the same tag")
 
     def test_a_clip_that_installs_a_theme_has_its_own_settings_file(self) -> None:
         """`theme install` writes the settings file and the themes beside it; without the tour's own file that is
