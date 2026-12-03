@@ -1443,6 +1443,8 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step cancelled before its EXIT trap leaves the base worktree registered but gone: clear it.
+  git worktree prune 2>/dev/null || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
