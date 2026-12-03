@@ -1643,9 +1643,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard let onReading, id != lastReported else { return }
         lastReported = id
         if let reportScreenRows {
-            reportScreenRows(collectionView.indexPathsForVisibleItems.count(where: { indexPath in
+            let rows = collectionView.indexPathsForVisibleItems.count { indexPath in
                 if case .row? = dataSource.itemIdentifier(for: indexPath) { true } else { false }
-            })
+            }
+            reportScreenRows(rows)
         }
         onReading(id)
     }
