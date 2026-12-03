@@ -58,6 +58,9 @@ final class QuickSlideUITests: XCTestCase {
     @MainActor func testDockLight40() throws { try run("dock", "light", 40) }
     @MainActor func testDockDark40() throws { try run("dock", "dark", 40) }
 
+    // I22 before: the dock with 50 tabs, test only (the app is the base's).
+    @MainActor func testDockDark50() throws { try run("dock", "dark", 50) }
+
     // MARK: Slow side by side: the old strip and the dock, the same slow slide over 12 tabs
 
     @MainActor func testSlowScrubDark12() throws { try slow("scrub", "dark") }
