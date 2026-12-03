@@ -264,6 +264,14 @@ export class ProviderUnfinished extends Error {
  */
 export const PROVIDER_STALL_MS = 5_000;
 
+/**
+ * How long a stalled guest's daemon gets to come ready after the listen poll, before the clone is replaced. Roll
+ * 46828651885 (2026-12-02) replaced four clones the moment their 30 s listen poll ran out (first exec 11.5 to 46 s
+ * after the create returned) and failed with the image's own clone 1 ready; the stalled clones of rolls 43953739384
+ * and 46265509897 were ready at 67 to 145 s, which a replacement never waited to see.
+ */
+export const STALLED_READY_WAIT_S = 150;
+
 /** Why a clone whose daemon missed the listen poll is the provider's stall, or undefined when it is the image's. */
 export function providerStall(createApiMs: number, createToFirstExecMs: number, listenCode: number): string | undefined {
   const firstExecAfterCreate = createToFirstExecMs - createApiMs;
@@ -287,8 +295,11 @@ export async function measureClone(fs: ReturnType<typeof freestyleClient>, ledge
   // The poll prints its wait before it judges; without that line the guest never ran it.
   if (!/guest-wait-ms \d+/.test(listen.stdout)) throw new ProviderUnfinished(clone, `listen exec returned ${listen.code} without running: ${listen.stderr.slice(-200)}`);
   const stall = providerStall(createMs, firstExecMs, listen.code);
-  if (stall) throw new ProviderUnfinished(clone, stall);
-  const ready = await run(vm, devboxWaitForDaemonCommand(60), 90_000).catch(providerUnfinished(clone, "ready exec"));
+  // A stalled guest gets the longer wait before it counts as the provider's: one whose daemon still comes ready
+  // proved the image boots, and is a late listener (lateListeners), not a replacement.
+  const readyWaitS = stall ? STALLED_READY_WAIT_S : 60;
+  const ready = await run(vm, devboxWaitForDaemonCommand(readyWaitS), (readyWaitS + 30) * 1000).catch(providerUnfinished(clone, "ready exec"));
+  if (stall && ready.code !== 0) throw new ProviderUnfinished(clone, `${stall}, nor ready in the ${readyWaitS} s wait after it`);
   const readyMs = Date.now() - t0;
   const guestWaitMs = Number(/guest-wait-ms (\d+)/.exec(listen.stdout)?.[1] ?? Number.NaN);
   // createTo* include the provider's create call; createDoneTo* start when it returned, the image's part.
