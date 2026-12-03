@@ -263,6 +263,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
       # A later push of a pull request that leaves every path this workflow runs on (`pull_request.paths`, this file
       # among them) as an earlier green run of this shard had them reuses that verdict (.github/actions/tree-result,
       # scripts/ci/paths_tree_key.py): on 11-23T22..11-24T22, 55 of 333 backend PR runs tested inputs identical to an
@@ -448,6 +449,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -735,6 +737,7 @@ jobs:
         working-directory: backend/db
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -775,6 +778,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -836,6 +840,7 @@ jobs:
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -868,6 +873,7 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # The guard compares the pushed tree with the previous head's: two commits and no ancestry. checkout's
@@ -985,6 +991,7 @@ jobs:
       - id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
@@ -1176,6 +1183,7 @@ jobs:
       - id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
@@ -1300,6 +1308,7 @@ jobs:
       - name: Set the journey's deadline
         run: echo "JOURNEY_DEADLINE_EPOCH=$(( $(date +%s) + 47 * 60 ))" >> "$GITHUB_ENV"
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false
@@ -1446,6 +1455,7 @@ jobs:
       - id: checkout
         continue-on-error: true
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           filter: blob:none
           sparse-checkout-cone-mode: false # patterns: .github/checkout-lean.json
@@ -1630,6 +1640,7 @@ jobs:
       candidate: ${{ steps.gates.outputs.candidate }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # Ancestry (the lineage recheck, rev-list, production's source SHA) needs feat-cmux-next's history, not
@@ -1738,6 +1749,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ needs.promote-gates.outputs.candidate }}
           persist-credentials: false
@@ -1766,6 +1778,7 @@ jobs:
       # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
       - name: Check out the Node pins
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -1850,6 +1863,7 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # feat-cmux-next's history alone, not fetch-depth 0's every branch and tag (why: promote-gates).
@@ -2023,6 +2037,7 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -2118,6 +2133,7 @@ jobs:
       actions: read
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # The rollback reads production's source tags as commits (prod-promote.ts): feat-cmux-next's history,

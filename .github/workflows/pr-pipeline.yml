@@ -132,6 +132,7 @@ jobs:
       - name: Checkout the merge commit and the base tip
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -359,6 +360,7 @@ jobs:
       - name: Checkout the merge commit and the base tip
         if: ${{ !startsWith(runner.name, 'cmux-runner-pool-') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -739,6 +741,7 @@ jobs:
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -833,6 +836,7 @@ jobs:
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -1093,6 +1097,7 @@ jobs:
       - name: Checkout the merge commit (hosted Mac, without verify/ media)
         if: ${{ format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted') }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -1107,6 +1112,7 @@ jobs:
       - name: Checkout the merge commit
         if: ${{ !(format('{0}', vars.CI_IOS_FAST_SPARSE_CHECKOUT) != '0' && (startsWith(runner.name, 'blacksmith') || runner.environment == 'github-hosted')) }}
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
@@ -1292,6 +1298,7 @@ jobs:
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2
@@ -1456,6 +1463,7 @@ jobs:
     steps:
       - name: Checkout the merge commit and the base tip
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           fetch-depth: 2

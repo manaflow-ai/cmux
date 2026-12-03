@@ -152,6 +152,7 @@ jobs:
     steps:
       - name: Checkout the commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
@@ -282,6 +283,7 @@ jobs:
     steps:
       - name: Checkout the commit
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.sha || '' }}
           persist-credentials: false
@@ -334,6 +336,7 @@ jobs:
     steps:
       # ci/ for the route, scripts/ci for the fleet clients.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           ref: ${{ inputs.sha || '' }}
           filter: blob:none

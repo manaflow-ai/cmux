@@ -67,11 +67,13 @@ jobs:
             ref: ${{ github.event_name == 'workflow_dispatch' && inputs.after || github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ matrix.ref }}
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: 3281c18ad94f0e8ba5d8ddffeaa7ab5227c8015c
@@ -82,6 +84,7 @@ jobs:
           sparse-checkout-cone-mode: false
 
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           path: .floor
@@ -93,6 +96,7 @@ jobs:
 
       # The simctl arm's script from this workflow's own commit (a leg's ref may predate it).
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
           ref: ${{ github.sha }}

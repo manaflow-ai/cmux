@@ -85,6 +85,7 @@ jobs:
             known_gap: true
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           # A batch run or probe tests inputs.sha; under the batch caller github.sha is its tip.

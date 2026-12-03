@@ -53,11 +53,13 @@ jobs:
     steps:
       - name: Checkout probe
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           persist-credentials: false
       # main does not carry the NEXT signed-artifact and launch helpers.
       - name: Checkout pinned NEXT runtime
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        timeout-minutes: 20
         with:
           ref: 407f098797fdb7d98b61dd6f00970fa126b53983
           path: runtime

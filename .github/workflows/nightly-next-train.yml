@@ -128,6 +128,7 @@ jobs:
           # (tests/test_mirror_checkout_keeps_history.py). The drop step at the end removes it.
           keep-git: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 45
         if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
@@ -344,6 +345,7 @@ jobs:
         run: rm -f "${GITHUB_WORKSPACE:-$PWD}/.git/index.lock" 2>/dev/null || true
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           persist-credentials: false
           submodules: false

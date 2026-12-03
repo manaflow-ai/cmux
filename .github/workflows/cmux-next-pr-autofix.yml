@@ -687,6 +687,7 @@ jobs:
         run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -885,6 +886,7 @@ jobs:
       # branch's commits and trees (about 33,000 refs, 0.6 GB) into a workspace the last step wipes, so each
       # run paid 2.3 to 15 min of checkout (median 4.8 of 40 runs, 2026-11-22 00:15-02:15Z) inside its 40-minute limit.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           fetch-depth: 1
@@ -1176,6 +1178,7 @@ jobs:
       # on the GCP pool, and on Freestyle VMs a fetch silent for 60 s that git gave up on three times
       # (25 of 37 runs failed there, 2026-11-23 00:55-03:36Z).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        timeout-minutes: 20
         with:
           ref: ${{ github.sha }}
           filter: blob:none
