@@ -198,8 +198,11 @@ import UIKit
                                    "New Workspace toolbar button missing: \(describeItems(in: window))")
         #expect(initial.item.isEnabled, "New Workspace should be enabled once bound: \(describeItems(in: window))")
 
-        // The Mac closes the daemon channel: the sync unbinds itself.
+        // The Mac closes the daemon channel: the sync unbinds itself (its reader ends off the main
+        // actor, so give the close the main actor before reading the bar).
         first.finish()
+        for _ in 0..<200 where sync.daemon != nil { try await Task.sleep(for: .milliseconds(10)) }
+        try #require(sync.daemon == nil, "the sync kept the closed daemon channel")
         let dropped = try #require(waitForItem(in: window, enabled: false))
         #expect(!dropped.item.isEnabled, "New Workspace should disable when the daemon channel closes")
 
@@ -227,7 +230,7 @@ import UIKit
         await sync.unbind()
     }
 
-    @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonEnablesWhenBackendAttachesAndLinkMarksMacOnline() async throws {
+    @Test(.timeLimit(.minutes(1))) func newWorkspaceToolbarButtonEnablesWhenBackendAttachesAndMacComesOnline() async throws {
         let mac = "mac-offline-\(UUID().uuidString.prefix(8).lowercased())"
 
         let store = AppStore(
@@ -268,10 +271,13 @@ import UIKit
 
         creator.backend = LiveWorkspaceCreationBackend(sync: sync, link: controller)
         store.macConnection[mac] = .connected
+        // On this code the team's presence says a Mac is online (a connected link does not mark it,
+        // as the later `MacDevice.linked` does), so the Mac comes online by presence here.
+        store.teams[0].macs[0].isOnline = true
 
         let enabled = try #require(waitForItem(in: window, enabled: true))
         #expect(enabled.item.isEnabled,
-                "New Workspace stayed disabled after backend attached and live link marked Mac online: \(describeItems(in: window))")
+                "New Workspace stayed disabled after backend attached and the Mac came online: \(describeItems(in: window))")
         #expect(enabled.control?.isEnabled ?? true,
                 "New Workspace control stayed disabled after backend attached: \(describeItems(in: window))")
 
