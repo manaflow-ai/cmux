@@ -68,6 +68,12 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             model.open = { open($0) }
             probe.scrolling = { [model] moving in model.setMoving(moving) }
             #if DEBUG
+            if FeedShiftProbe.enabled {
+                // PagedList's own moves of the offset (I8-10): the shift probe counts them as corrections.
+                probe.offsetCorrected = { delta in FeedShiftProbe.shared.offsetCorrected(delta) }
+                // PagedList's frame-shift measure of the same frames, beside the probe's own.
+                probe.frameShift = { shift in FeedShiftProbe.shared.libraryShift(shift) }
+            }
             FeedStressRig.shared.start(store: store)
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_EVENT=<event id> scrolls that event to the top.
             if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_EVENT"], !event.isEmpty {
