@@ -31,7 +31,7 @@ import UIKit
         store.useSpill(FeedSpillTests.spill())
         defer { store.useSpill(nil) }
         // 40 open asks, then 700 newer events: the window keeps the newest 500 and the asks, and
-        // the 200 between them go to disk.
+        // the 200 between them go to disk (two pages of 100).
         for index in 0..<40 { store.insert(Self.item(index, ask: true), atTop: true) }
         for index in 100..<800 { store.insert(Self.item(index), atTop: true) }
         #expect(store.visibleItems.count == 540)
@@ -63,13 +63,17 @@ import UIKit
             try? await Task.sleep(for: .milliseconds(16))
         }
         if store.olderOnDisk == 200 { await store.loadOlderPage() }
-        #expect(store.olderOnDisk == 100)
-        // The page (e299 to e200) is older than the window's events and newer than the asks.
-        #expect(store.visibleItems.count == 640)
-        #expect(store.visibleItems.firstIndex { $0.id == "e200" }.map { $0 < store.visibleItems.firstIndex { $0.id == "e39" } ?? 0 } == true)
+        // One page or both: this list gives its rows exact heights, so the rows near its end show
+        // in one layout pass and more than one of them can ask for a page before the first is read.
+        let readBack = 200 - store.olderOnDisk
+        #expect(readBack == 100 || readBack == 200)
+        #expect(store.visibleItems.count == 540 + readBack)
+        // The pages (e299 down) are older than the window's events and newer than the asks.
+        let lastReadBack = store.visibleItems.lastIndex { (Int($0.id.dropFirst()) ?? 0) >= 100 && (Int($0.id.dropFirst()) ?? 0) < 300 }
+        #expect(lastReadBack.map { $0 < store.visibleItems.firstIndex { $0.id == "e39" } ?? 0 } == true)
 
         update()
-        await FeedListSettle.settle(window, list, rows: 640)
+        await FeedListSettle.settle(window, list, rows: 540 + readBack)
         #expect(control.newAbove == 0, "the pill counts \(control.newAbove) events read back from disk as new")
         #expect(Self.topRow(table) == before, "the reader's row moved: \(Self.topRow(table) ?? "none") at the top, not \(before ?? "none")")
     }
