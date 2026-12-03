@@ -92,8 +92,7 @@ fn agent_history_after_a_restart_folds_only_the_records_after_its_saved_cursor()
     // Sealed first, then folded: the fold reads the sealed segments once.
     let sealed = seal_whole_journal(&mux, "history_agent_fold");
     assert_eq!(list_agent_session_ids(&mux), vec!["history-agent-before".to_owned()]);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     // The sealed prefix was folded before the restart. A fold that reads it
     // again fails on these segments (and on a real journal spends minutes
@@ -110,8 +109,7 @@ fn agent_history_after_a_restart_folds_only_the_records_after_its_saved_cursor()
         vec!["history-agent-after".to_owned(), "history-agent-before".to_owned()],
         "the restart keeps the folded sessions and adds only the new one"
     );
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -155,8 +153,7 @@ fn agent_history_save_does_not_wait_for_the_workspace_registry_lock() {
     assert_eq!(version, 1);
     assert_eq!(stored_cursor, cursor);
     assert!(snapshot.contains("history-agent-save"), "the saved fold holds the session");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -194,8 +191,7 @@ fn a_queued_agent_clear_keeps_a_session_active_after_its_click() {
     crate::history_ops::mutate_for_test(&mux, "clear-until-now", "history.clear", &fields)
         .expect("the clear answers");
     assert!(list_agent_session_ids(&mux).is_empty(), "a clear until now left the session");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -246,8 +242,7 @@ fn a_history_list_with_the_agent_fold_behind_answers_through_the_router() {
         .filter_map(|entry| entry["session_id"].as_str())
         .collect::<Vec<_>>();
     assert_eq!(sessions, vec!["history-agent-behind"]);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -360,8 +355,7 @@ fn turn_ends_below_one_journal_page_do_not_save_the_agent_history_again() {
     let rows = journal_kinds_after(&mux, first_cursor);
     let last = saved_agent_fold(&mux);
     let last_cursor = last.as_ref().map_or(0, |(cursor, _)| *cursor);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let _ = std::fs::remove_dir_all(&root);
 
     assert_eq!(
