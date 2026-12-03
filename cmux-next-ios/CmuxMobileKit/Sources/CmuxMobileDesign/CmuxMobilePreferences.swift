@@ -34,6 +34,9 @@ public enum CmuxMobilePreferences {
         /// active tab's pane's tabs as a paged strip of chips (Conductor's iPhone toolbar) in place of the
         /// title capsule. The tab grid stays.
         public static let horizontalTabs = "cmuxMobile.settings.horizontalTabs"
+        /// Developer switch: how the horizontal tabs' strip jumps many tabs at once (a quick
+        /// slide, `TabsKitQuickSlide`'s raw values): `off`, `rail`, `scrub`, `drop`, `fling`, `dock`.
+        public static let quickSlide = "devswitch.tabs.quickSlide"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
     }
@@ -49,6 +52,14 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
     public static let defaultHorizontalTabs = true
+    /// The quick slide a build starts with: the fisheye dock in DEV builds (Aziz, 2026-12-03, on
+    /// the hold-and-scrub strip: "I expected something smoother and more elaborate"), off in
+    /// release builds until one is picked.
+    #if DEBUG
+    public static let defaultQuickSlide = "dock"
+    #else
+    public static let defaultQuickSlide = "off"
+    #endif
 
     /// Whether a workspace's top bar shows the paged strip of its pane's tabs.
     public static func horizontalTabs(_ defaults: UserDefaults = .standard) -> Bool {
