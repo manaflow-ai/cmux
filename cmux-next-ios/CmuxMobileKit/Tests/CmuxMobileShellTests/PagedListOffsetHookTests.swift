@@ -193,7 +193,8 @@ import UIKit
         let readItem = try #require(list.indexPathForItem(at: CGPoint(x: 10, y: coastStart + list.adjustedContentInset.top + 200))?.item)
         let readBefore = try #require(top(list, readItem))
         var steps: CGFloat = 0
-        for _ in 0 ..< 12 {
+        // Far enough up that rows the jump never laid out come into view above the reader and measure.
+        for _ in 0 ..< 60 {
             scroll(list, by: -30)
             steps -= 30
             list.layoutIfNeeded()
@@ -339,12 +340,15 @@ import UIKit
         let row30 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 30, section: 0)))
         list.contentOffset.y = row30.frame.minY + 50 - list.adjustedContentInset.top
         settle(list)
+        // Mid-fling, as the Feed's case (the list puts the reader back with its own correction then).
+        list.deceleratesInTests = true
         let beforeUpdate = list.contentOffset.y
         let observedBeforeUpdate = watcher.scroll + list.unnotifiedMoves
         let notifiedBeforeUpdate = watcher.notifications
         rows[30].height = 160
         rig.controller.update(items: rows, edge: .end)
         settle(list)
+        list.deceleratesInTests = false
         let updateMove = list.contentOffset.y - beforeUpdate
         #expect(abs(updateMove) > 1, "the update moved the offset \(updateMove) pt for a row above that grew")
         #expect(abs((watcher.scroll + list.unnotifiedMoves - observedBeforeUpdate) - updateMove) < 0.01, "the observer saw \(watcher.scroll + list.unnotifiedMoves - observedBeforeUpdate) pt of the update's \(updateMove) pt")
