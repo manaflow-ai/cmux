@@ -23,7 +23,8 @@ Then the upload leg (on a ref whose app has UploadProbe): a sparse file of about
 old 100 MiB cap, with marked pages at its start, middle and end, is streamed by the app's own
 `LinkUpload.upload(fileAt:)` over the paired link to the Mac's Chat Folder; it passes when the file
 lands in `<folder>/.cmux/attachments/phone-<session>/` with the same size and SHA-256 and the app's
-memory footprint grew by less than a fifth of the file (no whole-file Data).
+memory footprint grew by less than UPLOAD_FOOTPRINT_LIMIT (a fifth of the file, at least the link's
+64 MiB channel buffer plus 16 MiB: no whole-file Data).
 Once paired, the theme-file leg: the rig's cmux-next.json names a theme file (`<rig>/themes/pair-e2e.json`),
 the phone opens the Mac's terminal, and ten atomic saves alternating two terminal backgrounds are each
 timed from the save to the phone's `terminal theme of ... background #hex` log line (with the Mac's
@@ -77,6 +78,18 @@ PAIRED = re.compile(r"phone (\w+) paired from the dev auto-approve")
 # The upload leg: past the old 100 MiB cap and not a multiple of LinkUpload's 192 KiB chunk.
 UPLOAD_BYTES = (150 << 20) + 12_345
 UPLOAD_NAME = "cmux-upload-probe.bin"
+# The link holds up to 64 MiB of a channel's bytes before its sender waits (cmux-mobile-link
+# CHANNEL_BUFFER_BYTES), whatever the file's size: an upload that streams a chunk at a time may
+# still peak near that much. A whole-file read peaks at the file's size (150 MB here) or more.
+UPLOAD_LINK_BUFFER = 64 << 20
+UPLOAD_FOOTPRINT_SLACK = 16 << 20
+
+
+def upload_footprint_limit(size):
+    """The most the phone's footprint may grow while it streams `size` bytes: a fifth of the file, and
+    never less than the link's channel buffer plus slack (the 11-22 app's LinkUpload streams into that
+    buffer without its own bound and peaked at +30 MiB on 157 MB, a hair over a fifth; run 47089838351)."""
+    return max(size // 5, UPLOAD_LINK_BUFFER + UPLOAD_FOOTPRINT_SLACK)
 
 
 def redact(text):
@@ -1461,6 +1474,12 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
     bad = [("a refused appearance.accent \"purple\"", theme_file_text({**looks[current], "appearance.accent": "purple"})),
            ("a half-written file", theme_file_text(looks[current])[:20])]
     results, fallback_ok, seen = [], True, set()
+    # The refusal toast is off by default since #57694 (Leo 2026-11-25: refusals show at their Settings
+    # row, not as a popup); this leg turns it on in its own tagged app (Debug Settings'
+    # settings.diagnosticToast) so the notice's text can be read, and puts the default back after.
+    toast_on = rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": "untilClosed"}, timeout=5)
+    if not isinstance(toast_on, dict) or toast_on.get("error"):
+        results.append(f"the refusal toast could not be turned on ({redact(str(toast_on))[:160]})")
     for what, text in bad:
         mark = time.monotonic()
         write_theme_file(themes_dir, text)
@@ -1480,6 +1499,7 @@ def theme_file_leg(simctl, udid, bundle_id, phone_env, phone_log, mac_log, phone
         results.append(f"{what}: phone {'kept ' + good if kept else 'MOVED to ' + moved[1].group(0)[-7:]} for "
                        f"{THEME_FILE_HOLD} s; Mac notice {('names it: ' + repr(named[0][:160])) if named else 'NAMES NO FILE'}")
     write_theme_file(themes_dir, theme_file_text(looks[current]))  # the last good look again
+    rpc("debug.tunables", {"action": "set", "key": "settings.diagnosticToast", "value": None}, timeout=5)
     note(f"- theme-file fallback {'PASS' if fallback_ok else 'FAIL'}: " + "; ".join(results))
     return ok and fallback_ok
 
@@ -1992,7 +2012,7 @@ def upload_leg(simctl, udid, bundle_id, phone_env, root, mac_name, size=UPLOAD_B
         "in <cwd>/.cmux/attachments/phone-<session>/": os.path.dirname(folder) == os.path.join(root, ".cmux", "attachments")
         and os.path.basename(folder).startswith("phone-"),
         "same size and SHA-256": os.path.isfile(stored) and sha256(stored) == want,
-        "footprint grew < 1/5 of the file": grew < size // 5,
+        f"footprint grew < {upload_footprint_limit(size) >> 20} MiB": grew < upload_footprint_limit(size),
     }
     failed = [name for name, ok in checks.items() if not ok]
     return not failed, (f"{'PASSED' if not failed else 'FAIL: ' + ', '.join(failed)}; {size:,} {'random' if random_bytes else 'sparse'} bytes"
