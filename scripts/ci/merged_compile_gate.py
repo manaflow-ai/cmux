@@ -17,9 +17,14 @@ tests/test_gh_merge_green.py). It:
    (#73676's was 22 commits behind the tip, 2026-12-03), so otherwise it makes the merge itself in a cmux checkout
    (`git merge-tree` of tip and head, fixed dates), pushes it to the custom ref refs/cmux-ci/merge-check/N/SHA (no
    workflow runs on it; deleted after the compile) and uses that. A head that does not merge cleanly is exit 1.
-3. Compiles that commit on the build fleet: `cmux-ci compile-check --ref MERGE --app --release` (the app and every
-   target it links, plus the cmux-tui crates it bundles), and for a Swift change `--package CmuxNext` beside it (the
-   test targets). Both run at once.
+3. Compiles that commit on the build fleet: `cmux-ci compile-check --ref MERGE --app --recipe-version 2` (the app
+   and every target it links, Debug, plus the cmux-tui crates it bundles), with `--package CmuxNext` for a Swift
+   change (the test targets) in the same job: on 2026-12-03 #73676's gate sent `--app --release` and
+   `--package CmuxNext` as two jobs, and the package job waited 1121 s for a second pool VM, then ran 1070 s cold
+   (36.5 min); the pool image keeps the Debug app build warm, so the package leg rides with it on one VM (1180 s wall
+   at d6b080b3). A Swift change also sends `--app --release --recipe-version 2` at the same moment, to a second
+   Mac: Release is what the Nightly ships, and a `#if DEBUG`-only read compiles in Debug only. It ran 575-796 s, so
+   beside the Debug job it adds no wall time; the verdict waits for both, and either one failing refuses the merge.
 4. Reads the tip again. A change to one of this pull request's files that landed during the compile makes the
    verdict stale (exit 3); other changes do not (the compile takes minutes, and the branch takes several Swift
    merges an hour).
@@ -111,10 +116,14 @@ def parse_fleet(code: int, output: str) -> tuple[str, list[str]]:
 
 
 def fleet_calls(merge: str, routes: Mapping[str, bool]) -> list[list[str]]:
-    calls = [["compile-check", "--ref", merge, "--app", "--release", "--priority", "agent"]]
-    if routes["swift"]:
-        calls.append(["compile-check", "--ref", merge, "--package", "CmuxNext", "--priority", "agent"])
-    return calls
+    """The fleet jobs of step 3, run at once: the Debug app with the cmux-tui crates (recipe 2), and CmuxNext's test
+    targets for a Swift change; for a Swift change also the Release app (recipe 2), the configuration the Nightly ships
+    and the post-merge cmux-next/compile reads."""
+    tail = ["--recipe-version", "2", "--priority", "agent"]
+    debug = ["compile-check", "--ref", merge, "--app"]
+    if not routes["swift"]:
+        return [debug + tail]
+    return [debug + ["--package", "CmuxNext"] + tail, ["compile-check", "--ref", merge, "--app", "--release"] + tail]
 
 
 class Conflict(Exception):
@@ -245,7 +254,7 @@ def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
         results = list(pool.map(compile_check, calls))
     verdicts = [parse_fleet(code, text) for code, text in results]
-    out["compiled"] = {" ".join(c[3:c.index("--priority")]): what for c, (what, _) in zip(calls, verdicts)}
+    out["compiled"] = {" ".join(c[3:c.index("--recipe-version")]): what for c, (what, _) in zip(calls, verdicts)}
     failed = [errors for what, errors in verdicts if what == "fail"]
     if failed:
         return {**out, "verdict": "fail", "errors": [e for errors in failed for e in errors],
@@ -323,7 +332,8 @@ def main(argv: list[str] | None = None) -> int:
             changed = [str(f.get("filename") or "") for f in gh_pages.items(gh_api, f"repos/{a.repo}/pulls/{a.pr}/files")]
         except (RuntimeError, ValueError, TypeError, AttributeError, OSError, subprocess.SubprocessError) as error:
             unread = f"cannot read the changed files: {error}"
-    cmux_ci = a.cmux_ci or shutil.which("cmux-ci") or ""
+    # A named client that is not there is no client: compiling with it would only fail after reading GitHub.
+    cmux_ci = shutil.which(a.cmux_ci or "cmux-ci") or ""
     needed = any(compile_inputs(changed).values())
     if unread:
         verdict = {**empty, "verdict": "unknown", "why": unread}
