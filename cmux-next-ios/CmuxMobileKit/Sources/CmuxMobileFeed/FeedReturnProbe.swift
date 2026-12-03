@@ -9,15 +9,16 @@ import UIKit
 /// thousand rows and more it did not finish (fleet, 2026-12-03). A UI test launches the app, records
 /// the screen and attaches what this writes.
 ///
-/// Each round: scroll down in bursts (resting between them, as a reader does, so pages load) until a
-/// row #1,100 or older shows; the status bar's return; deep again; the "N new" pill's action once it
-/// shows. The status bar's return is UIKit's path without the touch: `scrollViewShouldScrollToTop`,
-/// then, when it says yes (base), an animated scroll to the top (UIKit's own also ends in
-/// `scrollViewDidScrollToTop`, which the base list does not implement). After each return: the
-/// landing (the offset at the top, no jump under way), then the offset and the first event row (id,
-/// top) about every 16 ms (`n=`) until 3 s after the Feed's newest event is the first row (see
-/// `measure`). Lines go to `Documents/memcap-return.txt` and the log (`dev.cmux.mobile`, `memcap`),
-/// the last `MEMCAP-DONE`.
+/// Each round: scroll down in bursts (resting between them, as a reader does, so pages load) to
+/// #1,500, and where the store has a newer spill (the head) on until its newest went to disk; the
+/// status bar's return through UIKit's own path (`_scrollToTopIfPossible:`, which asks the list's
+/// `scrollViewShouldScrollToTop`), without the touch; deep again; the "N new" pill's action once it
+/// shows. After each return: the landing (the offset at the top, no jump under way), then the offset
+/// and the first event row (id, top) about every 16 ms (`n=`) until 3 s after the Feed's newest event
+/// is the first row (see `measure`). The DEEP lines and each landing carry the store's spill counts.
+/// Lines go to `Documents/memcap-return.txt` and the log (`dev.cmux.mobile`, `memcap`), the last
+/// `MEMCAP-DONE`. Run it with `CMUX_MOBILE_FEED_STRESS_PLAIN=1`: open asks and failures stay in
+/// memory whatever the window, and the default seed's asks keep the head from ever spilling.
 @MainActor
 final class FeedReturnProbe {
     static let nonce = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_RETURN_PROBE"]
@@ -63,7 +64,7 @@ final class FeedReturnProbe {
             if rows > 0 { break }
         }
         await pause(4)
-        note("MEMCAP-TOP rows=\(rows) first=\(first()?.id ?? "none")")
+        note("MEMCAP-TOP rows=\(rows) first=\(first()?.id ?? "none") \(spillLabel())")
         for round in 0..<rounds {
             await deep(round: round)
             await statusBar(round: round)
@@ -98,11 +99,36 @@ final class FeedReturnProbe {
             .compactMap { $0.hasPrefix("stress-") ? Int($0.dropFirst("stress-".count)) : nil }.max() ?? 0
     }
 
+    /// The depth both sides read to: past the head's cap (1,000 events) with a plain seed.
+    private let depth = 1500
+
+    /// The store's spill counts. `newerOnDisk` is read by reflection: the merge base has no newer
+    /// spill (nil there), and the probe is the same file on both sides.
+    private func spillCounts() -> (items: Int, older: Int, newer: Int?) {
+        guard let store = list?.context.store else { return (0, 0, nil) }
+        let newer = Mirror(reflecting: store).children
+            .first { $0.label == "_newerOnDisk" || $0.label == "newerOnDisk" }?.value as? Int
+        return (store.items.count, store.olderOnDisk, newer)
+    }
+
+    private func spillLabel() -> String {
+        let c = spillCounts()
+        return "items=\(c.items) olderOnDisk=\(c.older) newerOnDisk=\(c.newer.map(String.init) ?? "n/a")"
+    }
+
+    /// Reads down to `depth`; where the store has a newer spill (the head), on until its newest went to
+    /// disk (`newerOnDisk > 0`), at most to #2,900, so the return reads them back.
     private func deep(round: Int) async {
         guard let table else { return }
         let t0 = Date()
         var steps = 0
-        while steps < 600, deepest() < 1100 {
+        func done() -> Bool {
+            let d = deepest()
+            guard d >= depth else { return false }
+            guard let newer = spillCounts().newer else { return true }
+            return newer > 0 || d >= 2900
+        }
+        while steps < 1200, !done() {
             for _ in 0..<4 {
                 let bottom = max(topOffset, table.contentSize.height - table.bounds.height + table.adjustedContentInset.bottom)
                 table.setContentOffset(CGPoint(x: 0, y: min(bottom, table.contentOffset.y + table.bounds.height * 1.5)), animated: false)
@@ -112,17 +138,33 @@ final class FeedReturnProbe {
             // A reader's pause: the list rests and the pages near the edges come in.
             await pause(0.4)
         }
-        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(deepest())\(deepest() < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
         await pause(1)
+        let d = deepest()
+        let newer = spillCounts().newer
+        let flag = d < depth ? " shallow" : (newer == 0 ? " no-newer-on-disk" : "")
+        note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0)))")
     }
 
+    /// A status-bar tap's own path in UIKit (`_scrollToTopIfPossible:`, which asks the delegate's
+    /// `scrollViewShouldScrollToTop` and then scrolls as UIKit does), without the touch. Where the
+    /// selector is missing: the delegate, then an animated scroll to the top (logged as such).
     private func statusBar(round: Int) async {
         guard let table else { return }
-        // As UIKit does for a status-bar tap: the delegate first, then its own scroll to the top.
         let known = newestKnown()
-        let uikit = table.delegate?.scrollViewShouldScrollToTop?(table) ?? true
-        if uikit { table.setContentOffset(CGPoint(x: table.contentOffset.x, y: topOffset), animated: true) }
-        await measure("round=\(round) via=statusbar-\(uikit ? "uikit" : "list")", newest: known)
+        let before = spillLabel()
+        let selector = NSSelectorFromString("_scrollToTopIfPossible:")
+        let via: String
+        if table.responds(to: selector), let imp = table.method(for: selector) {
+            // A BOOL argument: called through its C signature (`perform(_:with:)` passes an object).
+            typealias ScrollToTop = @convention(c) (AnyObject, Selector, Bool) -> Void
+            unsafeBitCast(imp, to: ScrollToTop.self)(table, selector, true)
+            via = "uikit"
+        } else {
+            let scrolls = table.delegate?.scrollViewShouldScrollToTop?(table) ?? true
+            if scrolls { table.setContentOffset(CGPoint(x: table.contentOffset.x, y: topOffset), animated: true) }
+            via = scrolls ? "emulated" : "emulated-list"
+        }
+        await measure("round=\(round) via=statusbar-\(via) before=[\(before)]", newest: known)
     }
 
     private func pill(round: Int) async {
@@ -139,8 +181,9 @@ final class FeedReturnProbe {
         }
         // The pill's action (`FeedScreen`: `list.scrollToTop()`).
         let known = newestKnown()
+        let before = spillLabel()
         list.control.scrollToTop()
-        await measure("round=\(round) via=pill count=\(shown)", newest: known)
+        await measure("round=\(round) via=pill count=\(shown) before=[\(before)]", newest: known)
     }
 
     private static func live(_ id: String) -> Int? {
@@ -163,7 +206,14 @@ final class FeedReturnProbe {
         guard let table, let list else { return }
         let t0 = Date()
         var landed: TimeInterval?
+        var path: [String] = []
+        var nextMark = 0.0
         while Date().timeIntervalSince(t0) < 60 {
+            let t = Date().timeIntervalSince(t0)
+            if t >= nextMark {
+                path.append("\(String(format: "%.1f", t)):\(Int(table.contentOffset.y - topOffset))")
+                nextMark += 0.5
+            }
             if !list.control.jumpingToTop, abs(table.contentOffset.y - topOffset) < 1, first() != nil {
                 landed = Date().timeIntervalSince(t0)
                 break
@@ -171,7 +221,7 @@ final class FeedReturnProbe {
             await pause(1.0 / 60)
         }
         guard let landed, let start = first() else {
-            note("MEMCAP-SLIDE \(label) landed=no atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none")")
+            note("MEMCAP-SLIDE \(label) landed=no atTop=\(list.control.atTop) offTop=\(Int(table.contentOffset.y - topOffset)) first=\(first()?.id ?? "none") \(spillLabel()) path=[\(path.suffix(30).joined(separator: " "))]")
             return
         }
         func isNewest(_ id: String) -> Bool { (Self.live(id) ?? -1) >= known }
@@ -209,7 +259,7 @@ final class FeedReturnProbe {
         }
         func f(_ v: TimeInterval?) -> String { v.map { String(format: "%.2f", $0) } ?? "no" }
         let firstLabel = "\(start.id)@\(String(format: "%.1f", start.y))"
-        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
+        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.2f", landed))s newestShownAfter=\(f(newestAt))s atTopAfter=\(f(atTopAt))s knownNewest=stress-live-\(known) after=[\(spillLabel())] maxSlide=\(String(format: "%.1f", max(offsetSlide, rowSlide)))pt offsetSlide=\(String(format: "%.1f", offsetSlide)) rowSlide=\(String(format: "%.1f", rowSlide)) firstRow=\(firstLabel) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples) changes=[\(trail.joined(separator: " "))]")
         await pause(1)
     }
 }

@@ -1,6 +1,6 @@
 import XCTest
 
-/// MEM-CAP evidence (PR #73376): a Feed of 3,000 events (more than the window holds; the head keeps
+/// MEM-CAP evidence (PR #73376): a Feed of 3,000 plain events (more than the window holds; the head keeps
 /// the rest on disk), read deep, then back to the top by the status bar's return and by the "N new"
 /// pill, with the top measured for 3 s after each landing. The app's return probe
 /// (`CMUX_MOBILE_FEED_RETURN_PROBE`, `FeedReturnProbe`) drives and measures in the app: an
@@ -18,6 +18,9 @@ final class FeedMemCapReturnUITests: XCTestCase {
         // Live events while the reader is deep: the pill counts them.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "2"
         app.launchEnvironment["CMUX_MOBILE_FEED_RETURN_PROBE"] = nonce
+        // Answers and finished cards only: open asks and failures stay in memory whatever the window,
+        // and with the default seed's (3 in 8 asks) the head never had to spill.
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_PLAIN"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
 
@@ -30,7 +33,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
         // up), and never after 2 minutes: a query on the Feed walks its rows.
         var text = ""
         let t0 = Date()
-        let deadline = t0.addingTimeInterval(25 * 60)
+        let deadline = t0.addingTimeInterval(40 * 60)
         while Date() < deadline {
             text = Self.probeText(nonce: nonce) ?? ""
             if text.contains("MEMCAP-DONE") { break }
