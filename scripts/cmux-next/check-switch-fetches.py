@@ -82,6 +82,9 @@ ALLOWED_LISTENERS = {
     "the page hides, so they don't replay on return; reads no data",
     (f"{ACPMUX}/conversation/sendTuck.ts", "visibilitychange"): "ends a send's tuck animation and "
     "removes its copies as the page hides; reads no data",
+    (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight as "
+    "the page hides, so its copies never stay frozen over the final reply (#71704); only while a fold "
+    "runs (removed when it ends); reads no data",
     (f"{ACPMUX}/conversation/shimmerCadence.ts", "visibilitychange"): "pauses and restarts decorative "
     "shimmer timers as the page hides or shows; reads no data",
     (f"{ACPMUX}/chatPerfCapture.ts", "visibilitychange"): "`cmux app chat perf` notes when the "

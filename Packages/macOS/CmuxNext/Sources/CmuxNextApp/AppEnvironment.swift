@@ -44,6 +44,8 @@ struct AppEnvironment: Sendable {
     /// (`UpdateRelaunchFocus`): it starts behind the user's app (`InputVerificationService.startNoActivateGuard`). Only the
     /// real app process reads it.
     var relaunchBehind: UpdateRelaunchFocus?
+    /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` beside a running copy (`SingleInstanceGuard`'s `.launchBeside`): no Chromium, an attached acpmux.
+    var secondCopy = false
     /// What every local terminal of this app gets on top of its filtered
     /// login environment: the launch identity (`LaunchIdentity`) and the
     /// terminal identity Ghostty gives its shells (`TerminalEnvironment.instance.ghostty`),

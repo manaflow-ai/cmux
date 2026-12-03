@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 896,
+  "count": 897,
   "sections": [
     {
       "id": "general",
@@ -7262,11 +7262,19 @@
           }
         },
         {
+          "key": "browser.learnedWebKitSites",
+          "title": "Sites Moved to WebKit",
+          "help": "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+          "kind": "host_list",
+          "default": [],
+          "group": "Engine"
+        },
+        {
           "key": "browser.links.cmdClick",
           "title": "Command-Click",
           "help": "In Chromium tabs, Download keeps Chrome's default.",
           "kind": "choice",
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "group": "Links",
           "values": [
             "linkPlacement",

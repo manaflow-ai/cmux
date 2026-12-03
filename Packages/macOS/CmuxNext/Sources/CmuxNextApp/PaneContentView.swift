@@ -184,15 +184,15 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
         // the browser fills the pane (its band holds the strip's place).
         let shown = shownStripHeight
         toolbar?.view.isHidden = shown <= 0
-        let room = bounds.width - toolbarWidth(shown: shown, sharing: true), held = content.map { contentHost.placesInHold($0) } ?? false, row = content.map { contentHost.keepsOutOfTabRowInHold($0) } ?? false ? nil : tabRowSharer // held: a key hold's area places a terminal's host or a browser's chrome (and the Home, which keeps its size: the row stays the strip's); any other content lays out here in each frame
+        let shownTools = toolbarWidth(shown: shown, sharing: true), room = bounds.width - shownTools, held = content.map { contentHost.placesInHold($0) } ?? false, row = content.map { contentHost.keepsOutOfTabRowInHold($0) } ?? false ? nil : tabRowSharer // held: a key hold's area places a terminal's host or a browser's chrome (and the Home, which keeps its size: the row stays the strip's); any other content lays out here in each frame
         let rowContent = row?.fitsTabRow(room: room) == true ? row : nil, rowTools = rowContent?.tabRowWidth(room: room) ?? 0, rowNeed = rowContent?.tabRowNeedWidth(room: room) ?? 0, tools = toolbarWidth(shown: shown, sharing: rowTools > 0)
         // The strip shows at every tab count (#34327); a chat alone in its pane hides its tab only with tabs.hideLoneChatTab on.
         stripView.isHidden = shown <= 0 || rowTools > 0 && rowContent?.tabRowTakesLoneTab == true && stripView.model.hidesLoneTab
-        let (slot, accessoryRoom) = TabRowAccessoryFit.fit(base: TabRowSlotFit.base(kept: shown <= 0 ? 0 : toolbar?.view.stripSlot(tools + rowNeed, in: bounds.width, of: stripView.model, recording: !held && hostsContent && paintHold.kept == nil && !(rowContent is LaunchImageTabRowStandIn), sharer: onTop && !isBandActive ? content as? PaneTabRowSharing : nil) ?? tools + rowNeed, own: tools + rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth), // crowded tabs take back room kept for other tabs' buttons (TabRowSlotFit)
+        let (slot, accessoryRoom) = TabRowAccessoryFit.fit(base: TabRowSlotFit.base(kept: shown <= 0 ? 0 : toolbar?.view.stripSlot(tools + rowNeed, in: bounds.width, of: stripView.model, recording: !held && hostsContent && paintHold.kept == nil && !(rowContent is LaunchImageTabRowStandIn), sharer: onTop && !isBandActive ? content as? PaneTabRowSharing : nil) ?? tools + rowNeed, own: shownTools + rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth), // crowded tabs take back room kept for other tabs' buttons and for pins that do not show (TabRowSlotFit)
                                                            accessory: rowTools - rowNeed, width: bounds.width, tabs: stripView.isHidden ? 0 : stripView.naturalWidth) // the summary: only what the tabs leave at full width (#53314)
         if !isBandActive {
             stripView.frame = NSRect(x: 0, y: onTop ? 0 : bounds.height - shown, width: bounds.width - slot, height: shown)
-            toolbar?.view.frame = NSRect(x: bounds.width - tools, y: stripView.frame.minY, width: tools, height: shown)
+            toolbar?.view.frame = TabRowSlotFit.toolbarFrame(width: bounds.width, minY: stripView.frame.minY, height: shown, slot: slot, tools: tools, shown: shownTools, rowNeed: rowNeed)
         }
         // A toolbar row under the strip (a browser's omnibar) or content sharing the tab row (the docked Home, msg 31502): no divider.
         stripView.meetsToolbar = onTop && !isBandActive && shown > 0 && (rowTools > 0 || (visibleContent as? any ToolbarEdgeHosting)?.showsToolbarRowAtTop == true)
@@ -456,8 +456,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
     override func viewDidUnhide() { super.viewDidUnhide(); if let content { takeBack(content) } }
-    /// Its window draws again (`AgentRenderHome`): the tab an agent drove off screen comes back if this pane still shows it.
-    func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
+    /// Its window draws again (`AgentRenderHome`) or its render panel was suspended: the tab an agent drove off screen comes back if this pane still shows it.
+    func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window == nil || view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
@@ -471,9 +471,9 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
     }
 }
 // A terminal or page edge inside the titlebar band never moves the window;
-// the strip, hit before this view, answers for its own empty space.
+// the strip, hit before this view, answers for its own empty space and the row past it.
 extension PaneContentView: TitlebarPressDeciding {
-    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { .staysPut }
+    func titlebarPress(atWindowPoint windowPoint: CGPoint) -> TitlebarPress { stripView.trailingRowPress(atWindowPoint: windowPoint, in: self) }
 }
 
 /// Tab switch timeline marks (cx-asb1): wall-clock ms, so a bench can line
