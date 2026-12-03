@@ -1,8 +1,8 @@
 import XCTest
 
 /// Landing on a tab of the paged strip changes nothing on screen (Aziz, 2026-12-01: "the tab content
-/// shouldn't shift when i scroll to it"), and New Tab after the last tab is a page ready before it
-/// is reached (Aziz, 2026-12-01: "always warm so that the user experiences no delay").
+/// shouldn't shift when i scroll to it"), and rolling past the last tab onto the New Tab chip opens
+/// the chip's menu of new-tab kinds while the tab on screen stays as it was (Aziz, 2026-12-02).
 ///
 /// The app's strip probe (`-cmux-strip-probe`, label `tabs.strip.probe`) says, for each landing,
 /// whether the page landed on was already a live page when the swipe began. A page built only at
@@ -40,80 +40,117 @@ final class PagedTabLandingUITests: XCTestCase {
             let released = fling(center)
             let settle = measureSettle(app, region: region, from: released)
             let kind = kinds[id] ?? "?"
-            print("CMUX_STRIP_SETTLE appearance=\(a) tab=\(id) kind=\(kind) lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
+            record("CMUX_STRIP_SETTLE appearance=\(a) tab=\(id) kind=\(kind) lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
             shot(app, "\(a)-\(String(format: "%02d", step + 1))-landed-\(id)")
             XCTAssertEqual(activeID(app), id, "each fling pages one tab")
             let landing = lastLanding(app)
-            print("CMUX_STRIP_LANDING appearance=\(a) tab=\(id) \(landing.map { "\($0)" } ?? "none")")
+            record("CMUX_STRIP_LANDING appearance=\(a) tab=\(id) \(landing.map { "\($0)" } ?? "none")")
             XCTAssertEqual(landing?["id"] as? String, id, "the probe saw the landing on \(id)")
             XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true,
                            "\(id) (\(kind)) slid in as its own live page, not a picture swapped at the landing")
-            // A page that is not live (a web page loading) may still change; the others must
-            // have stopped changing by the end of the slide (about 0.6 s).
-            if kind != "browser" {
+            // Agent and page tabs must have stopped changing by the end of the slide (about
+            // 0.6 s). The mock terminals play a scripted session (ls, git log, a build), so their
+            // pixels keep changing with their output, before and after the fix alike: they are
+            // measured, and their landing is checked by the probe above.
+            if kind != "terminal" {
                 XCTAssertLessThanOrEqual(settle.lastChangeMs, 750, "\(id) (\(kind)) kept changing after the slide ended")
             }
         }
 
-        // Past the last tab: New Tab's page, drawn before the swipe reached it.
+        // Past the last tab: the strip rolls onto the New Tab chip, the chip opens its menu, and the
+        // tab on screen stays exactly as it was (Aziz, 2026-12-02: "I prefer it to preserve the
+        // current tab, but once we roll to the new tab chip, the new tab chip surfaces a menu").
+        let lastTab = activeID(app)
+        let lower = CGRect(x: 0, y: app.frame.height * 0.52, width: app.frame.width, height: app.frame.height * 0.3)
+        let still = isStill(app, region: lower)
+        let before = XCUIScreen.main.screenshot().image
         let released = fling(center)
-        let settle = measureSettle(app, region: region, from: released)
-        let page = app.descendants(matching: .any)["tabs.newTabPage"]
-        let found = page.exists && page.isHittable
-        let foundMs = Int(Date().timeIntervalSince(released) * 1000)
-        print("CMUX_STRIP_SETTLE appearance=\(a) tab=newTab kind=newTab lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
-        print("CMUX_STRIP_NEWTAB appearance=\(a) pageHittable=\(found) atMs=\(foundMs) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
-        shot(app, "\(a)-06-new-tab-page")
-        XCTAssertTrue(found, "New Tab's page is there and usable at the landing\n\(app.debugDescription)")
-        if !found {
-            // Before New Tab had a page: a swipe stopped at the last tab, and the New Tab chip made
-            // a tab on the Mac. Time from that tap to the new tab being the active one.
-            let chip = app.buttons["tabs.strip.new"]
-            let before = chipIDs(app)
-            if chip.exists {
-                let tapped = Date()
-                if chip.isHittable { chip.tap() } else {
-                    app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: chip.frame.minX + 12, dy: chip.frame.midY)).tap()
-                }
-                var opened: String?
-                while opened == nil, Date().timeIntervalSince(tapped) < 10 {
-                    opened = chipIDs(app).first { !before.contains($0) && activeID(app) == $0 }
-                    if opened == nil { pause(0.05) }
-                }
-                print("CMUX_STRIP_NEWTAB_CHIP appearance=\(a) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
-                pause(1.0)
-                shot(app, "\(a)-06b-new-tab-by-chip")
-            }
+        var frames: [UIImage] = []
+        while Date().timeIntervalSince(released) < 1.2 { frames.append(XCUIScreen.main.screenshot().image) }
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        let shown = menu.waitForExistence(timeout: 3)
+        let shownMs = Int(Date().timeIntervalSince(released) * 1000)
+        // Below the menu: the tab on screen, compared with the screen before the fling.
+        let region = shown ? CGRect(x: 0, y: max(lower.minY, menu.frame.maxY + 12), width: app.frame.width,
+                                    height: max(40, app.frame.height * 0.82 - max(lower.minY, menu.frame.maxY + 12))) : lower
+        let base = gray(before, region: region)
+        let moved = frames.map { difference(gray($0, region: region), base) }.max() ?? 1
+        record("CMUX_STRIP_NEWTAB_MENU appearance=\(a) shown=\(shown) atMs=\(shownMs) kept=\(lastTab ?? "none") still=\(still) maxMoved=\(String(format: "%.3f", moved)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
+        shot(app, "\(a)-06-new-tab-menu")
+        XCTAssertTrue(shown, "rolling onto the New Tab chip opens its menu\n\(app.debugDescription)")
+        if still {
+            XCTAssertLessThanOrEqual(moved, 0.02, "the tab on screen did not move while the strip rolled onto the New Tab chip")
         }
         let landing = lastLanding(app)
-        XCTAssertEqual(landing?["newTab"] as? Bool, true, "the last landing was New Tab")
-        XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true, "New Tab's page was drawn before the swipe reached it")
+        XCTAssertEqual(landing?["newTab"] as? Bool, true, "the last landing was the New Tab chip")
+        XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true, "nothing on screen was built for the New Tab landing")
 
-        // A kind picked on it opens in its place.
-        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabPage.'"))
-        print("CMUX_STRIP_NEWTAB_ROWS \(rows.allElementsBoundByIndex.map(\.identifier))")
-        if let first = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
-            let before = chipIDs(app)
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabMenu.'"))
+        let options = rows.allElementsBoundByIndex.map { $0.identifier.replacingOccurrences(of: "tabs.newTabMenu.", with: "") }
+        record("CMUX_STRIP_NEWTAB_ROWS \(options)")
+
+        // Dismissed: a tap outside the menu closes it; the strip rolls back and the tab is untouched.
+        if shown {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.93)).tap()
+            let gone = waitGone(menu, timeout: 3)
+            pause(0.8)
+            let after = difference(gray(XCUIScreen.main.screenshot().image, region: region), base)
+            record("CMUX_STRIP_NEWTAB_DISMISS appearance=\(a) gone=\(gone) active=\(activeID(app) ?? "none") moved=\(String(format: "%.3f", after))")
+            shot(app, "\(a)-07-menu-dismissed")
+            XCTAssertTrue(gone, "a tap outside closes the New Tab menu")
+            XCTAssertEqual(activeID(app), lastTab, "dismissing the menu leaves the tab on screen active")
+            if still { XCTAssertLessThanOrEqual(after, 0.02, "dismissing the menu leaves the tab on screen untouched") }
+        }
+
+        // Each kind: roll to the chip, pick it, and the tab it makes opens (the kinds that ask first
+        // open their sheet instead; they are recorded and closed).
+        let direct = ["agent", "terminal", "browser"]
+        for (n, option) in (options.filter { direct.contains($0) } + options.filter { !direct.contains($0) }).enumerated() {
+            var tries = 0
+            while !menu.exists, tries < 8 {
+                _ = fling(center)
+                _ = menu.waitForExistence(timeout: 1.2)
+                tries += 1
+            }
+            let row = app.buttons["tabs.newTabMenu.\(option)"]
+            guard menu.exists, row.exists else {
+                record("CMUX_STRIP_NEWTAB_OPTION appearance=\(a) option=\(option) menu=false")
+                XCTFail("the New Tab menu did not open for \(option)")
+                continue
+            }
+            let chips = chipIDs(app)
+            let from = activeID(app)
             let tapped = Date()
-            first.tap()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
             var opened: String?
             while opened == nil, Date().timeIntervalSince(tapped) < 10 {
-                opened = chipIDs(app).first { !before.contains($0) }
-                if opened == nil { pause(0.05) }
+                if let id = activeID(app), !chips.contains(id) { opened = id } else { pause(0.05) }
             }
-            print("CMUX_STRIP_NEWTAB_OPEN appearance=\(a) row=\(first.identifier) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000))")
-            pause(1.0)
-            shot(app, "\(a)-07-new-tab-opened")
-            if let opened { XCTAssertEqual(activeID(app), opened, "the new tab is the active one") }
+            let ms = Int(Date().timeIntervalSince(tapped) * 1000)
+            pause(0.9)
+            record("CMUX_STRIP_NEWTAB_OPTION appearance=\(a) option=\(option) from=\(from ?? "none") opened=\(opened ?? "none") ms=\(ms) menuClosed=\(!menu.exists)")
+            shot(app, "\(a)-08-\(n)-picked-\(option)")
+            XCTAssertFalse(menu.exists, "picking \(option) closes the menu")
+            if direct.contains(option) {
+                XCTAssertNotNil(opened, "\(option) made its tab and it is the active one")
+            } else if opened == nil {
+                // A sheet (choose an agent, Screen Sharing): close it to go on.
+                for label in ["Cancel", "Close", "Done"] where app.buttons[label].exists {
+                    app.buttons[label].firstMatch.tap()
+                    break
+                }
+                if app.sheets.count > 0 || app.otherElements["PopoverDismissRegion"].exists { app.swipeDown() }
+                pause(1.0)
+            }
         }
 
         // Back from the last tab: the drag the other way lands on a live page too.
         let back = fling(center, dx: 120)
         let backSettle = measureSettle(app, region: region, from: back)
-        print("CMUX_STRIP_SETTLE appearance=\(a) tab=back kind=back lastChangeMs=\(backSettle.lastChangeMs) samples=\(backSettle.samples)")
+        record("CMUX_STRIP_SETTLE appearance=\(a) tab=back kind=back lastChangeMs=\(backSettle.lastChangeMs) samples=\(backSettle.samples)")
         shot(app, "\(a)-08-back")
         XCTAssertEqual(lastLanding(app)?["liveBeforeSwipe"] as? Bool, true, "paging back lands on a live page")
-        print("CMUX_STRIP_PROBE appearance=\(a) \(probeText(app))")
+        record("CMUX_STRIP_PROBE appearance=\(a) \(probeText(app))")
     }
 
     // MARK: Helpers
@@ -183,6 +220,19 @@ final class PagedTabLandingUITests: XCTestCase {
         return drawn ? data : []
     }
 
+    /// The region shows the same thing twice 0.3 s apart (no scripted output playing in it).
+    private func isStill(_ app: XCUIApplication, region: CGRect) -> Bool {
+        let one = gray(XCUIScreen.main.screenshot().image, region: region)
+        pause(0.3)
+        return difference(gray(XCUIScreen.main.screenshot().image, region: region), one) <= 0.02
+    }
+
+    private func waitGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let start = Date()
+        while element.exists, Date().timeIntervalSince(start) < timeout { pause(0.05) }
+        return !element.exists
+    }
+
     /// The share of cells that differ by more than 12 levels.
     private func difference(_ a: [UInt8], _ b: [UInt8]) -> Double {
         guard a.count == b.count, !a.isEmpty else { return 1 }
@@ -210,6 +260,25 @@ final class PagedTabLandingUITests: XCTestCase {
     private func activeID(_ app: XCUIApplication) -> String? {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
             .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+    }
+
+    /// The measurements, kept as a text attachment too (the fleet step exports attachments, not
+    /// the runner's console).
+    private var lines: [String] = []
+
+    private func record(_ line: String) {
+        print(line)
+        lines.append(line)
+    }
+
+    override func tearDown() {
+        if !lines.isEmpty {
+            let a = XCTAttachment(string: lines.joined(separator: "\n"))
+            a.name = "landing-measurements"
+            a.lifetime = .keepAlways
+            add(a)
+        }
+        super.tearDown()
     }
 
     private func pause(_ seconds: TimeInterval) {

@@ -242,6 +242,18 @@ struct QuickSlideLayer: View {
     /// place), then the tab is made active under it and the dock fades away.
     private func land() {
         guard let target = state.landingTarget else { return state.end() }
+        if entries.indices.contains(target), entries[target].isNewTab {
+            // New Tab is a chip with a menu over the tab on screen (paged tabs, 2026-12-02): no page
+            // to grow into. The dock folds back into the strip and the chip's menu opens.
+            context.onJump(target)
+            withAnimation(reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.86)) {
+                state.dockOpen = 0
+            } completion: {
+                state.landingTarget = nil
+                if state.phase == .landing { state.end() }
+            }
+            return
+        }
         let grow: Animation = reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.36, dampingFraction: 0.9)
         withAnimation(grow) {
             state.landProgress = 1
