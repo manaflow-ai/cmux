@@ -438,7 +438,7 @@ pub(super) async fn run_bounded(
 /// once and the command's end ([`late_outcome`]) once it exits, so the result of a command the
 /// caller stopped waiting on is kept, not dropped.
 pub(super) async fn run_bounded_noting(
-    command: cmux_process::Command,
+    mut command: cmux_process::Command,
     program: &str,
     argv: &[String],
     stdin: Option<&str>,

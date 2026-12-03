@@ -48,35 +48,6 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      # acpmux --features hub-carrier (#69636) links libghostty-vt, built with Zig from the ghostty-next
-      # submodule (cmux-tui-build-package.yml's steps). Run 46424760821 failed without them:
-      # "ghostty-next is missing build.zig".
-      - name: Init ghostty submodules
-        run: |
-          bash scripts/ci/init-submodule.sh ghostty
-          bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Resolve Ghostty Zig version
-        id: ghostty-zig-version
-        env:
-          GHOSTTY_ZIG_SOURCE: ghostty-next
-        run: |
-          version="$(bash ./scripts/ghostty-zig-version.sh)"
-          [[ -n "$version" ]]
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-      - name: Install zig
-        uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5
-        with:
-          version: ${{ steps.ghostty-zig-version.outputs.version }}
-          use-cache: false
-
-      - name: Restore the Zig global cache (feat-cmux-next pushes save it)
-        uses: ./.github/actions/zig-global-cache
-
-      - name: Fetch the ghostty-next Zig packages (cached, deadlined, retried)
-        uses: ./.github/actions/ghostty-zig-packages
-
       - name: Set up cmux-tui Rust
         uses: ./.github/actions/setup-cmux-tui-rust
 
@@ -86,7 +57,6 @@ jobs:
         env:
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
-          GHOSTTY_ZIG_SOURCE: ghostty-next
         run: |
           set -euo pipefail
           source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"

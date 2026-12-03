@@ -1,5 +1,8 @@
-//! ScreenCaptureKit capture, bound at run time (`super::sys`). Each changed frame replaces
-//! the newest buffer, adds dirty rects, and wakes poll(2) via a pipe. Zero-copy (IOSurface).
+//! Display capture with ScreenCaptureKit, bound at run time (`super::sys`). The stream delivers
+//! a frame only when the display changed (an idle frame carries no pixels and is ignored);
+//! each complete frame replaces the newest pixel buffer, adds its dirty rectangles, and writes
+//! one byte to a pipe whose read end wakes the session's poll(2) loop. Nothing is copied: the
+//! encoder reads the pixel buffer's IOSurface.
 
 use super::sys::{
     self, block, cf, cg, cm, cv, msg, objc, sck, sel, AutoreleasePool, Block, CGRect,
@@ -19,15 +22,17 @@ use std::time::{Duration, Instant};
 #[cfg(feature = "bench")]
 const PRESENTED_QUEUE_CAPACITY: usize = 4096;
 
-/// H.264 level 5.2's 60 fps limit; larger displays are GPU-scaled, aspect kept.
+/// The largest picture the viewer's H.264 level (5.2) decodes at 60 fps. A larger display is
+/// scaled down on the GPU by ScreenCaptureKit, keeping its aspect ratio.
 const MAX_SIZE: (f64, f64) = (3840.0, 2160.0);
-/// SCK frames in flight: one held for recovery keyframes, one encoding.
+/// Frames ScreenCaptureKit may have in flight. The session holds one (the newest, so a
+/// recovery keyframe can be encoded with no new capture) and encodes another.
 const QUEUE_DEPTH: c_long = 4;
 /// ScreenCaptureKit's accepted queue depths.
 const QUEUE_DEPTH_RANGE: std::ops::RangeInclusive<c_long> = 3..=8;
 /// The frame rate when the display's refresh rate cannot be read.
 pub const FALLBACK_FPS: u32 = 60;
-/// Mode refresh cap (viewer allows up to 240).
+/// The highest refresh rate taken from a display mode (the viewer's settings allow up to 240).
 const MAX_REFRESH_FPS: u32 = 240;
 /// kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange.
 const PIXEL_420V: u32 = u32::from_be_bytes(*b"420v");
@@ -36,17 +41,21 @@ const OUTPUT_SCREEN: c_long = 0;
 const FRAME_COMPLETE: i64 = 0;
 /// How long a session end waits for ScreenCaptureKit to confirm the stop.
 const STOP_TIMEOUT: Duration = Duration::from_secs(2);
-/// Wait in [`Capture::ready`] for a fresh-list frame before restart.
+/// How long [`Capture::ready`] waits for a frame filtered with a list that changed since the
+/// stream opened before it restarts the stream.
 const FRESH_FRAME: Duration = Duration::from_millis(250);
 /// How long ScreenCaptureKit may take to answer (it asks the window server).
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(10);
-/// SCStreamErrorUserStopped: Stop Sharing from the menu bar; ends the session, no restart.
+/// SCStreamErrorUserStopped: the person stopped this capture from the macOS menu bar's
+/// screen-recording item. That is their Stop Sharing, so the session ends and is never restarted.
 const STOPPED_BY_PERSON: c_long = -3817;
-/// Other stops (recording, display change, sleep) restart this often per [`RESTART_WINDOW`],
-/// then end with the reason.
+/// A stream ScreenCaptureKit stops for any other reason (another app's recording, a display
+/// change or sleep) is restarted, at most this many times within [`RESTART_WINDOW`]; past that
+/// the session ends with the reason instead of leaving the viewer on a frozen or black picture.
 const MAX_RESTARTS: usize = 3;
 const RESTART_WINDOW: Duration = Duration::from_secs(30);
-/// Retries for a window SCK doesn't list yet (ids come as it first shows).
+/// How often, and how far apart, an exclusion update asks again for a window ScreenCaptureKit does
+/// not list yet (the app sends a window's id as it first shows).
 const MISSING_WINDOW_RETRIES: u32 = 8;
 const MISSING_WINDOW_RETRY: Duration = Duration::from_millis(250);
 
@@ -64,7 +73,8 @@ pub struct Bounds {
 pub struct PixelBuffer(Retained);
 
 impl PixelBuffer {
-    /// Reads the marker zero-copy; unlocks on every return.
+    /// Read the observer's marker without copying a captured image. The lock is
+    /// released on every return, including an invalid marker or read failure.
     #[cfg(feature = "bench")]
     pub fn marker(&self, origin: (usize, usize), cell: usize) -> Option<u16> {
         struct Unlock(sys::CVPixelBufferRef);
@@ -130,7 +140,7 @@ impl PixelBuffer {
         }
     }
 
-    /// Luma sample for local bench quality.
+    /// Bounded luma sample for explicitly enabled, local benchmark quality evidence.
     #[cfg(feature = "bench")]
     pub fn eval_roi(&self) -> Option<Vec<u8>> {
         let buffer = self.0.as_ptr().cast_mut();
@@ -164,16 +174,16 @@ impl PixelBuffer {
 #[derive(Default)]
 struct Shared {
     newest: Option<PixelBuffer>,
-    /// Newest (shown, arrived), protocol µs.
+    /// The newest frame's display time and its arrival here, on the protocol clock in µs.
     newest_times: Option<(u64, u64)>,
     /// The exclusion list generation `newest` was filtered with.
     newest_generation: u64,
-    /// Dropped a stale-list frame since `newest`.
+    /// A frame was dropped since `newest` (made before the newest exclusion list took effect).
     dropped: bool,
     dirty: Vec<Rect>,
-    /// `stream:didStopWithError:` code and text.
+    /// ScreenCaptureKit stopped the stream (`stream:didStopWithError:`): its error code and text.
     stopped: Option<(c_long, String)>,
-    /// `window.rs` news; [`Capture::window_news`].
+    /// A shared window's news from its watcher (`window.rs`), taken by [`Capture::window_news`].
     window: WindowNews,
     #[cfg(feature = "bench")]
     presented: Option<crate::observe::PresentedSampleQueue>,
@@ -206,7 +216,7 @@ pub struct PresentedBatch {
 struct Fd(RawFd);
 
 impl Fd {
-    /// A full pipe already holds a wake-up.
+    /// One byte into the pipe; a full pipe already holds a wake-up, so nothing is lost.
     fn wake(&self) {
         // SAFETY: writing one byte from a local to the pipe end this value owns.
         unsafe { libc::write(self.0, [1u8].as_ptr().cast(), 1) };
@@ -227,7 +237,8 @@ struct Sink {
     /// Stream pixels per display point, and the stream size.
     scale: f64,
     size: (u32, u32),
-    /// Whole-frame damage; window rects aren't display points.
+    /// Each frame damages the whole picture (a window's capture, whose dirty rectangles are
+    /// not in display points).
     whole_frames: bool,
     /// Which exclusion list the stream feeding this sink filters with.
     filter: Arc<FilterGen>,
@@ -235,9 +246,11 @@ struct Sink {
     marker: Option<MarkerConfig>,
 }
 
-/// SECURITY: a filter's exclusion list generation and its mach start time. Only frames from
-/// the newest list composited after it count, so none predates the newest `exclude_windows`
-/// line (e.g. a handshake stream).
+/// SECURITY: the generation of the exclusion list a stream's filter was made with, and the mach
+/// time it took effect. A frame is kept only when its stream filters with the newest list and was
+/// composited after that list took effect, so a frame captured before the app's newest
+/// `exclude_windows` line (a stream opened during the handshake, before the line arrived) is never
+/// a session's frame.
 #[derive(Default)]
 struct FilterGen {
     generation: AtomicU64,
@@ -252,14 +265,15 @@ impl FilterGen {
         })
     }
 
-    /// Never lets an older list replace a newer.
+    /// The list `generation` took effect at mach time `at`; an older one never replaces a newer.
     fn applied(&self, generation: u64, at: u64) {
         if self.generation.fetch_max(generation, Ordering::AcqRel) <= generation {
             self.since_mach.fetch_max(at, Ordering::AcqRel);
         }
     }
 
-    /// Frame at `shown` (or untimed) has the newest list.
+    /// Whether a frame composited at mach time `shown` (None: no display time) left out the newest
+    /// exclusion list.
     fn current(&self, shown: Option<u64>) -> bool {
         frame_current(
             self.generation.load(Ordering::Acquire),
@@ -277,10 +291,13 @@ fn requested_generation() -> u64 {
     REQUESTED_GENERATION.load(Ordering::Acquire)
 }
 
+/// Whether a frame filtered with list `generation` and composited at `shown` may be kept, when
+/// list `requested` is the newest and took effect on its stream at `since`.
 fn frame_current(generation: u64, since: u64, requested: u64, shown: Option<u64>) -> bool {
     generation >= requested && shown.is_none_or(|shown| shown >= since)
 }
 
+/// Whether a capture's newest frame was filtered with the newest exclusion list.
 fn filtered_with_newest_list(shared: &Shared) -> bool {
     shared.newest.is_some() && shared.newest_generation >= requested_generation()
 }
@@ -288,15 +305,18 @@ fn filtered_with_newest_list(shared: &Shared) -> bool {
 /// The live output objects (by address) and their sinks.
 type SinkList = Mutex<Vec<(usize, Arc<Sink>)>>;
 
-/// Live outputs' sinks by address: the handler gets only the pointer.
+/// The live output objects and their sinks, by object address. The handler runs on the
+/// capture queue with only the object pointer to go on.
 fn sinks() -> &'static SinkList {
     static SINKS: OnceLock<SinkList> = OnceLock::new();
     SINKS.get_or_init(Mutex::default)
 }
 
-/// SECURITY: window ids (`NSWindow.windowNumber`) every capture omits: local-only prompts (join
-/// consent, revealed password); `sharingType = .none` fails since macOS 15.4. From
-/// `exclude_windows`; sorted, unique, no 0.
+/// SECURITY: the windows every capture leaves out, by window id (CGWindowID, the app's
+/// `NSWindow.windowNumber`): prompts only the person at this Mac may see, such as the join consent
+/// ask or a revealed password. Their `NSWindow.sharingType = .none` alone does not keep them out of
+/// a ScreenCaptureKit capture since macOS 15.4. The app sends the list (`serve`'s
+/// `exclude_windows` line); sorted, no duplicates, no 0.
 fn excluded_ids() -> &'static Mutex<Vec<u32>> {
     static IDS: OnceLock<Mutex<Vec<u32>>> = OnceLock::new();
     IDS.get_or_init(Mutex::default)
@@ -308,17 +328,18 @@ fn current_exclusions() -> (u64, Vec<u32>) {
     (requested_generation(), ids.clone())
 }
 
-/// (SCStream address, display id, filter list).
+/// A running stream: its SCStream address, display id and which list its filter leaves out.
 type LiveStream = (usize, u32, Arc<FilterGen>);
 
-/// Held over start, restart and list updates: new streams get the newest list; a stream
-/// leaves before release.
+/// The running streams. Held while a capture starts or restarts and while a new exclusion list is
+/// applied, so a stream made during a change still gets the newest list, and a stream leaves the
+/// list (under this lock) before its capture releases it.
 fn live_streams() -> &'static Mutex<Vec<LiveStream>> {
     static STREAMS: OnceLock<Mutex<Vec<LiveStream>>> = OnceLock::new();
     STREAMS.get_or_init(Mutex::default)
 }
 
-/// No window has id 0.
+/// The ids as the list keeps them: sorted, no duplicates, no 0 (no window has it).
 fn exclusion_list(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
     let mut ids: Vec<u32> = ids.into_iter().filter(|&id| id != 0).collect();
     ids.sort_unstable();
@@ -326,8 +347,10 @@ fn exclusion_list(ids: impl IntoIterator<Item = u32>) -> Vec<u32> {
     ids
 }
 
-/// Excludes `ids` from all captures; running ones refilter on a thread (SCK refetch is slow).
-/// Returns at once. Only `serve` (`link`).
+/// Leaves the windows `ids` out of every capture: those that start or restart later, and the
+/// running ones, whose filters are replaced on a background thread (ScreenCaptureKit is asked for
+/// its window list again, which may take a moment). Returns at once. Only `serve` (the `link`
+/// feature) sends it.
 #[cfg_attr(not(feature = "link"), allow(dead_code))]
 pub fn set_excluded_windows(ids: impl IntoIterator<Item = u32>) {
     let ids = exclusion_list(ids);
@@ -337,13 +360,15 @@ pub fn set_excluded_windows(ids: impl IntoIterator<Item = u32>) {
             return;
         }
         *current = ids;
-        // Under the list lock: generation matches list. Frames drop until refiltered.
+        // Under the list's lock, so a generation is never read with another generation's list.
+        // From here every stream's frames are dropped until its filter leaves out this list.
         REQUESTED_GENERATION.fetch_add(1, Ordering::AcqRel);
     }
     spawn_apply_exclusions();
 }
 
-/// Passes apply the newest list under the streams lock; overlaps end on the last.
+/// Runs [`apply_exclusions`] on its own thread. Each pass applies the newest list once it holds the
+/// live streams' lock, so updates that overlap still end on the last list sent.
 fn spawn_apply_exclusions() {
     let spawned =
         std::thread::Builder::new().name("cmux-rd-exclude".into()).spawn(apply_exclusions);
@@ -352,7 +377,9 @@ fn spawn_apply_exclusions() {
     }
 }
 
-/// Refilters every live stream with the newest list, retrying a not-yet-listed new window.
+/// Replaces every live stream's filter with one that leaves out the newest list. A window the app
+/// just showed may not be in ScreenCaptureKit's window list yet: while one is missing, it asks again
+/// a few times, [`MISSING_WINDOW_RETRY`] apart.
 fn apply_exclusions() {
     for attempt in 0..=MISSING_WINDOW_RETRIES {
         if attempt > 0 {
@@ -365,10 +392,12 @@ fn apply_exclusions() {
     eprintln!("cmux-rd host: an excluded window is not in ScreenCaptureKit's window list");
 }
 
-/// One pass; false if an excluded window is missing. Frames count again once all are out, or
-/// after the `last` pass (SCK doesn't show the rest).
+/// One pass of [`apply_exclusions`]; false when an excluded window was not found (so not left out).
+/// A stream's frames count again once its filter leaves out every window of the newest list, or
+/// after the `last` pass (a window still missing then is one ScreenCaptureKit does not show).
 fn apply_exclusions_once(last: bool) -> bool {
-    // Retained copies, so slow SCK answers never block start, restart or end.
+    // The running streams, each retained, so the update below runs with the list unlocked: a slow
+    // ScreenCaptureKit answer never holds a capture's start, restart or end.
     let streams: Vec<LiveStream> = {
         let live = live_streams().lock().unwrap_or_else(|p| p.into_inner());
         live.iter()
@@ -447,10 +476,12 @@ fn apply_exclusions_once(last: bool) -> bool {
     all_found
 }
 
-/// Filter (+1/null) omitting `excluded`; count found.
+/// A filter (+1 reference, null when ScreenCaptureKit makes none) on `display` that leaves out the
+/// windows of `content` whose id is in `excluded`, and how many of those windows it found.
 ///
 /// # Safety
-/// `display` from live `content`; pool in place.
+/// `content` is a live SCShareableContent and `display` one of its SCDisplays; an autorelease
+/// pool is in place.
 unsafe fn display_filter(content: Id, display: Id, excluded: &[u32]) -> (Id, usize) {
     let mut found = 0;
     let windows = sys::send_id(sys::class(c"NSMutableArray"), c"array");
@@ -486,7 +517,7 @@ unsafe fn display_filter(content: Id, display: Id, excluded: &[u32]) -> (Id, usi
 
 pub struct Capture {
     stream: Id,
-    /// Added (removed before stream release).
+    /// The output was added to the stream (removed again before the stream is released).
     added: bool,
     output: Id,
     queue: sys::DispatchQueue,
@@ -495,15 +526,17 @@ pub struct Capture {
     size: (u32, u32),
     bounds: Bounds,
     restart: Restart,
-    /// Exclusion generation, shared with sink.
+    /// Which exclusion list this capture's stream filters with (shared with its sink).
     filter: Arc<FilterGen>,
-    /// In [`live_streams`]; only started captures are.
+    /// The stream is in [`live_streams`] (only a started capture is; `start` holds that lock while
+    /// a failed one drops).
     registered: bool,
     /// A shared window's watcher, stopped first on drop.
     watch: Option<super::window::Watch>,
 }
 
-/// SCDisplay + id, or SCWindow + CGWindowID, global frame, pixel size.
+/// What a capture streams: an SCDisplay and its display id, or an SCWindow, its CGWindowID,
+/// frame in global points and the stream's pixel size.
 #[derive(Clone, Copy)]
 enum Source {
     Display(Id, u32),
@@ -513,9 +546,9 @@ enum Source {
 /// What a restart needs to make the same stream again, and when it last did.
 struct Restart {
     display: u32,
-    /// CGWindowID when sharing one window.
+    /// The shared window (a CGWindowID), when the stream is one window rather than `display`.
     window: Option<u32>,
-    /// Fit width, reused on refit.
+    /// The width the window's picture was fitted into, to fit it the same way again.
     max_width: Option<u32>,
     fps: u32,
     shows_cursor: bool,
@@ -523,7 +556,8 @@ struct Restart {
     at: Vec<Instant>,
 }
 
-/// Restart OK? `at`: restarts in [`RESTART_WINDOW`] (+`now` if OK); Err: why it ends.
+/// Whether a stream ScreenCaptureKit stopped with `code` may restart now, given the restarts
+/// `at` (kept to the last [`RESTART_WINDOW`], `now` added when it may); else why the session ends.
 fn restart_allowed(code: c_long, reason: &str, at: &mut Vec<Instant>, now: Instant) -> Res<()> {
     if code == STOPPED_BY_PERSON {
         return Err("sharing was stopped from the macOS menu bar".into());
@@ -536,10 +570,12 @@ fn restart_allowed(code: c_long, reason: &str, at: &mut Vec<Instant>, now: Insta
     Ok(())
 }
 
-/// Filter (+1): display minus `excluded` (all found?), or one window.
+/// The filter (+1 reference) for `source`: a display leaving out the windows of `content` whose
+/// id is in `excluded` (and whether every one was found), or one window alone.
 ///
 /// # Safety
-/// `source` from live `content`; pool in place.
+/// `content` is a live SCShareableContent and `source` holds one of its displays or windows; an
+/// autorelease pool is in place.
 unsafe fn source_filter(content: Id, source: Source, excluded: &[u32]) -> (Id, bool) {
     match source {
         Source::Display(display, _) => {
@@ -552,10 +588,12 @@ unsafe fn source_filter(content: Id, source: Source, excluded: &[u32]) -> (Id, b
     }
 }
 
-/// Stream of `filter` (+1, consumed) at `size`; `delegate` hears stops.
+/// A stream through `filter` (+1 reference, released here) at `size`, its stops reported to
+/// `delegate` (the capture's output); `whole_frames` (one window) scales the window to fill it.
 ///
 /// # Safety
-/// `filter`: SCContentFilter/null; live `delegate`; pool.
+/// `filter` is an SCContentFilter (or null) and `delegate` a live CmuxRdCaptureOutput; an
+/// autorelease pool is in place.
 unsafe fn new_stream(
     filter: Id,
     size: (u32, u32),
@@ -591,14 +629,17 @@ unsafe fn new_stream(
             sel(c"setQueueDepth:"),
             queue_depth(std::env::var("CMUX_RD_SCK_QUEUE_DEPTH").ok().as_deref()),
         );
-        // Viewer draws the cursor (cap `cursor`): avoid a double cursor.
+        // Without the cursor when the viewer draws it from metadata (cap `cursor`): one
+        // cursor on the viewer's screen, not the local one over a baked-in copy.
         msg::<unsafe extern "C" fn(Id, Sel, bool)>()(config, sel(c"setShowsCursor:"), shows_cursor);
         msg::<unsafe extern "C" fn(Id, Sel, *const c_void)>()(
             config,
             sel(c"setColorSpaceName:"),
             cg::kCGColorSpaceSRGB(),
         );
-        // Delegate hears stops; else a stopped stream froze the viewer silently.
+        // The delegate hears `stream:didStopWithError:`: without one a stream ScreenCaptureKit
+        // stopped (another app's recording, a display change) left the viewer on a stale or
+        // black picture with no error.
         let stream = msg::<unsafe extern "C" fn(Id, Sel, Id, Id, Id) -> Id>()(
             sys::send_id(sys::class(c"SCStream"), c"alloc"),
             sel(c"initWithFilter:configuration:delegate:"),
@@ -658,7 +699,8 @@ fn start_stream(stream: Id) -> Res<()> {
 // messages (stop, release); the session owns the capture on one thread.
 unsafe impl Send for Capture {}
 
-/// Fit to [`MAX_SIZE`]/`max_width`, aspect kept, even (4:2:0).
+/// The display's size in pixels fitted into [`MAX_SIZE`] and `max_width`, keeping its aspect;
+/// even, as 4:2:0 needs.
 pub(super) fn fit(width: u32, height: u32, max_width: Option<u32>) -> (u32, u32) {
     let limit = max_width.map_or(MAX_SIZE.0, |w| f64::from(w).min(MAX_SIZE.0));
     let scale = (limit / f64::from(width)).min(MAX_SIZE.1 / f64::from(height)).min(1.0);
@@ -714,7 +756,8 @@ pub(super) fn native_size(display: u32) -> (u32, u32) {
     }
 }
 
-/// Current mode Hz, rounded; None for no mode or 0 (some built-in panels).
+/// A display's refresh rate in Hz from its current mode, rounded (59.94 is 60). None when the mode
+/// reads 0, as some built-in panels' modes do, or there is no mode.
 fn refresh_rate(display: u32) -> Option<u32> {
     // SAFETY: a display id; the copied mode is released here.
     let hz = unsafe {
@@ -729,20 +772,25 @@ fn refresh_rate(display: u32) -> Option<u32> {
     hz_to_fps(hz)
 }
 
-/// 90% of 1/fps: SCK drops frames arriving under the minimum after the last. At exactly 1/fps, a
-/// cap dividing the refresh (60 fps on 120 Hz, the 0 Hz fallback) sits on the display cadence, so
-/// rounding drops random frames, delaying changes a refresh. SCK never beats the display; the
-/// session's frame gate holds the cap.
+/// ScreenCaptureKit's minimum frame interval for `fps`: 90% of the frame interval, not all of it.
+/// ScreenCaptureKit drops a frame whose display time comes less than the minimum after the last
+/// one it delivered. At exactly 1/fps, a cap that is a whole fraction of the refresh rate (60 fps on
+/// a 120 Hz panel, the fallback when a built-in panel's mode reads 0 Hz) sits on the display's own
+/// cadence (two 8.33 ms refreshes are 16.67 ms), so timestamp rounding drops frames at random and
+/// that frame's change shows one refresh later. ScreenCaptureKit never delivers faster than the
+/// display, and the session's frame gate still holds the cap.
 fn min_frame_interval(fps: u32) -> CMTime {
     let fps = fps.clamp(1, MAX_REFRESH_FPS);
     CMTime { value: 9, timescale: (fps * 10) as i32, flags: CM_TIME_VALID, epoch: 0 }
 }
 
+/// A mode's refresh rate as a frame rate: rounded, at most [`MAX_REFRESH_FPS`], None for 0.
 fn hz_to_fps(hz: f64) -> Option<u32> {
     (hz.is_finite() && hz >= 1.0).then(|| (hz.round() as u32).min(MAX_REFRESH_FPS))
 }
 
-/// Refresh of display `which` (as [`Capture::start`]), else [`FALLBACK_FPS`].
+/// The refresh rate of the display `which` names (`main`, an index or `id:<n>`, as [`Capture::start`] picks
+/// it), else [`FALLBACK_FPS`] when it reads 0 or the display list is not available.
 pub fn refresh_fps(which: &str) -> u32 {
     let Ok((content, displays)) = shareable_displays() else { return FALLBACK_FPS };
     let rate = pick(&displays, which).ok().and_then(|(_, id)| {
@@ -753,14 +801,15 @@ pub fn refresh_fps(which: &str) -> u32 {
     rate.unwrap_or(FALLBACK_FPS)
 }
 
-/// `CMUX_RD_SCK_QUEUE_DEPTH` (does a deeper pool change Screen tail?), clamped; else [`QUEUE_DEPTH`].
+/// The queue depth from `CMUX_RD_SCK_QUEUE_DEPTH` (measurement: does a deeper surface pool change
+/// the Screen stage's tail?), clamped to what ScreenCaptureKit accepts; [`QUEUE_DEPTH`] without it.
 fn queue_depth(asked: Option<&str>) -> c_long {
     asked
         .and_then(|v| v.trim().parse::<c_long>().ok())
         .map_or(QUEUE_DEPTH, |d| d.clamp(*QUEUE_DEPTH_RANGE.start(), *QUEUE_DEPTH_RANGE.end()))
 }
 
-/// Mode shape for the refresh raise.
+/// One display mode as the refresh raise compares them: pixel size, point size, Hz.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct ModeShape {
     pixels: (usize, usize),
@@ -768,7 +817,8 @@ struct ModeShape {
     hz: f64,
 }
 
-/// Fastest same-size mode, if faster beyond rounding (59.94 vs 60 isn't).
+/// The index of the fastest mode with the current mode's pixel and point size, when it is faster
+/// than the current one by more than rounding (59.94 against 60 is no raise).
 fn faster_mode(current: ModeShape, modes: &[ModeShape]) -> Option<usize> {
     modes
         .iter()
@@ -779,22 +829,26 @@ fn faster_mode(current: ModeShape, modes: &[ModeShape]) -> Option<usize> {
         .map(|(index, _)| index)
 }
 
-/// Setup line `raise_refresh` (opt-in, default off); set by `cmux rd serve` pre-capture.
+/// The session's setup line asked for the display's fastest refresh (`raise_refresh`, the
+/// person's opt-in; off by default). Set once by `cmux rd serve` before the capture opens.
 static RAISE_REFRESH: AtomicBool = AtomicBool::new(false);
 
-/// `cmux rd serve`: opt-in for this session.
+/// `cmux rd serve`: the person sharing turned the faster refresh on for this session.
 pub(crate) fn set_raise_refresh(on: bool) {
     RAISE_REFRESH.store(on, Ordering::Relaxed);
 }
 
-/// Opt-in or `CMUX_RD_MAC_MAX_REFRESH=1`.
+/// Whether to raise the refresh: the setup line's opt-in, or `CMUX_RD_MAC_MAX_REFRESH=1`.
 fn raise_refresh_asked(setup_on: bool, env: Option<&std::ffi::OsStr>) -> bool {
     setup_on || env.is_some_and(|v| v == "1")
 }
 
-/// If asked, switch to the fastest same-size mode for this process. Input waits ~1.5 refreshes
-/// (compositor, frame); 120 Hz halves that. kCGConfigureForAppOnly restores on exit. Once per
-/// display; offered rates always logged.
+/// `raise_refresh` on the setup line or `CMUX_RD_MAC_MAX_REFRESH=1` (both off by default): switch the captured display to
+/// its fastest mode at the current pixel and point size, for this process only. The window server
+/// composites at the display's refresh, so a press waits on average half a refresh for the
+/// compositor and about a refresh more for its frame; at 120 Hz both halve. The switch uses
+/// kCGConfigureForAppOnly, so the window server puts the old mode back when the host exits. Once
+/// per display per process; the rates the display offers at its size are logged either way.
 fn raise_refresh_if_asked(display: u32) {
     let env = std::env::var_os("CMUX_RD_MAC_MAX_REFRESH");
     if !raise_refresh_asked(RAISE_REFRESH.load(Ordering::Relaxed), env.as_deref()) {
@@ -900,8 +954,9 @@ extern "C" fn shareable_content_done(
     }
 }
 
-/// Retained SCShareableContent (caller releases; also `super::cu_host`); errors without Screen
-/// Recording.
+/// What ScreenCaptureKit can capture now, as a retained SCShareableContent the caller releases
+/// (also the Computer Use screenshots, `super::cu_host`). An error when Screen Recording is not
+/// allowed.
 pub(super) fn shareable_content() -> Res<Id> {
     sys::load()?;
     let _pool = AutoreleasePool::new();
@@ -923,7 +978,8 @@ pub(super) fn shareable_content() -> Res<Id> {
     Ok(content)
 }
 
-/// (retained SCDisplay, id) left to right; none without Screen Recording.
+/// The displays ScreenCaptureKit offers, as (SCDisplay retained, display id), left to right.
+/// Empty, or an error, when Screen Recording is not allowed.
 fn shareable_displays() -> Res<(Id, Vec<(Id, u32)>)> {
     let content = shareable_content()?;
     let _pool = AutoreleasePool::new();
@@ -955,11 +1011,13 @@ fn release_all(content: Id, displays: &[(Id, u32)]) {
     sys::release(content);
 }
 
-/// Streamed sizes, picked index, display ids.
+/// Every display's streamed size, the index `which` picks, and every display's CGDirectDisplayID.
 pub type Displays = (Vec<(u32, u32)>, usize, Vec<u32>);
 
-/// Streamed sizes (as sessions fit them) left to right, `which`'s index (per
-/// [`Capture::start`]), ids. Only `serve` (`link`).
+/// Every display's streamed size (native pixels fitted to the decoder, as a session
+/// captures it), left to right, the index of the display `which` picks (as [`Capture::start`]
+/// picks it), and every display's CGDirectDisplayID in the same order. Only `serve` (the `link`
+/// feature) asks.
 #[cfg_attr(not(feature = "link"), allow(dead_code))]
 pub fn displays(which: &str) -> Res<Displays> {
     let (content, displays) = shareable_displays()?;
@@ -978,8 +1036,10 @@ pub fn displays(which: &str) -> Res<Displays> {
     Ok((sizes, current, ids))
 }
 
-/// [`Capture::start_for_session`]'s `main` size via CoreGraphics, so the encoder starts early;
-/// None otherwise (SCK order). Check vs [`Capture::size`].
+/// The stream size [`Capture::start_for_session`] will pick for `main`, read from CoreGraphics
+/// without asking ScreenCaptureKit, so work that needs only the size (the encoder session) can
+/// start beside the stream. None for an index or an id (their order is ScreenCaptureKit's
+/// list); the caller checks the guess against [`Capture::size`].
 pub fn expected_size(which: &str, max_width: Option<u32>) -> Option<(u32, u32)> {
     (which == "main").then(|| {
         // SAFETY: CGMainDisplayID has no preconditions.
@@ -988,7 +1048,8 @@ pub fn expected_size(which: &str, max_width: Option<u32>) -> Option<(u32, u32)> 
     })
 }
 
-/// `main` (menu bar), left-to-right index, or `id:<n>` CGDirectDisplayID (virtual).
+/// `main` (the menu bar display), a display's index counted left to right, or `id:<n>`, the
+/// display whose CGDirectDisplayID is n (a run's virtual display, from a screen link).
 fn pick(displays: &[(Id, u32)], which: &str) -> Res<(Id, u32)> {
     if displays.is_empty() {
         return Err(crate::permissions::no_display_here().into());
@@ -1000,7 +1061,9 @@ fn pick(displays: &[(Id, u32)], which: &str) -> Res<(Id, u32)> {
     Ok(displays[index])
 }
 
-/// (numer, denom): ns per tick. Deprecated for `mach2`, which we don't depend on; not broken.
+/// The mach timebase (numerator, denominator: ns a tick). The Mach timebase and clock calls are
+/// deprecated in favour of the `mach2` crate, which cmux-rd-host does not depend on; they are not
+/// defective.
 #[allow(deprecated)]
 fn mach_timebase() -> (u32, u32) {
     static BASE: OnceLock<(u32, u32)> = OnceLock::new();
@@ -1032,7 +1095,7 @@ fn number(dictionary: *const c_void, key: *const c_void) -> Option<i64> {
     (ok != 0).then_some(out)
 }
 
-/// SCStreamOutput callback, capture queue.
+/// `-[CmuxRdCaptureOutput stream:didOutputSampleBuffer:ofType:]`, on the capture queue.
 extern "C" fn did_output(
     this: Id,
     _cmd: Sel,
@@ -1075,8 +1138,9 @@ extern "C" fn did_output(
                 }
             }
         }
-        // Read together: the display time (mach vsync, often ahead) maps to the protocol clock by
-        // its offset from `mach`.
+        // Both clocks read together: the display time (mach absolute time: the vsync the window
+        // server composited this frame for, usually still ahead when the frame arrives here)
+        // moves onto the protocol clock by its distance from `mach`, ahead or behind.
         let mach = mach_now();
         let arrived = crate::clock::now_ns() / 1000;
         let display_mach = number(info, sck::SCStreamFrameInfoDisplayTime()).map(|d| d as u64);
@@ -1085,7 +1149,8 @@ extern "C" fn did_output(
             crate::clock::mach_to_protocol_us(arrived, mach, display, numer, denom)
         });
         let frame = (!buffer.is_null()).then(|| PixelBuffer(Retained::retain(buffer.cast_const())));
-        // SECURITY: drop frames composited before the newest list took effect.
+        // SECURITY: only a frame filtered with the newest exclusion list becomes a session's
+        // frame; one composited before that list took effect on this stream is dropped.
         let current = sink.filter.current(display_mach);
         #[cfg(feature = "bench")]
         let (counter, nonce) = sink.marker.map_or((None, None), |marker| {
@@ -1119,7 +1184,8 @@ extern "C" fn did_output(
                 shared.newest = Some(frame);
                 shared.newest_times = shown.map(|shown| (shown, arrived));
                 shared.newest_generation = sink.filter.generation.load(Ordering::Acquire);
-                // No rects, or after drops: damage the whole picture.
+                // A complete frame with no dirty rectangles still changed something; after
+                // dropped frames, their changes are in this one too: the whole picture.
                 if rects.is_empty() || std::mem::take(&mut shared.dropped) {
                     rects.clear();
                     rects.push(Rect { x: 0, y: 0, width: sink.size.0, height: sink.size.1 });
@@ -1131,7 +1197,8 @@ extern "C" fn did_output(
     sink.wake.wake();
 }
 
-/// SCStreamDelegate stop: records why, wakes the session to restart or end.
+/// `-[CmuxRdCaptureOutput stream:didStopWithError:]` (SCStreamDelegate), on a ScreenCaptureKit
+/// queue: records why and wakes the session, whose next drain restarts the stream or ends it.
 extern "C" fn did_stop(this: Id, _cmd: Sel, _stream: Id, error: Id) {
     let sink = {
         let sinks = sinks().lock().unwrap_or_else(|p| p.into_inner());
@@ -1150,7 +1217,8 @@ extern "C" fn did_stop(this: Id, _cmd: Sel, _stream: Id, error: Id) {
     sink.wake.wake();
 }
 
-/// Registered once: NSObject, SCStreamOutput + SCStreamDelegate.
+/// The output class, registered once: an NSObject that conforms to SCStreamOutput and, for the
+/// stream's stop, SCStreamDelegate.
 fn output_class() -> Res<Class> {
     static CLASS: OnceLock<Result<usize, String>> = OnceLock::new();
     let class = CLASS.get_or_init(|| {
@@ -1207,13 +1275,14 @@ extern "C" fn capture_stopped(block: *mut Block<SyncSender<()>>, _error: Id) {
 }
 
 impl Capture {
-    /// Cursor drawn; for bench `observe.rs` only.
+    /// A capture that draws the cursor, for the bench's observer (`observe.rs`, its one caller).
     #[cfg(feature = "bench")]
     pub fn start(which: &str, fps: u32, max_width: Option<u32>) -> Res<Self> {
         Self::start_with_marker(which, fps, max_width, true, None)
     }
 
-    /// `shows_cursor` false: viewer draws it (cap `cursor`).
+    /// A session's capture: `shows_cursor` false leaves the cursor out of the pictures (the
+    /// viewer draws it from cursor metadata, cap `cursor`).
     pub fn start_for_session(
         which: &str,
         fps: u32,
@@ -1241,7 +1310,8 @@ impl Capture {
         #[cfg(feature = "bench")] marker: Option<MarkerConfig>,
         #[cfg(not(feature = "bench"))] marker: Option<()>,
     ) -> Res<Self> {
-        // Held until the stream is live, so a list change meanwhile reaches it.
+        // Held from reading the exclusion list until the stream is in the live list: a change sent
+        // meanwhile is applied to this stream once it is there.
         let mut streams = live_streams().lock().unwrap_or_else(|p| p.into_inner());
         let (generation, excluded) = current_exclusions();
         crate::permissions::require_screen_recording()?;
@@ -1267,8 +1337,10 @@ impl Capture {
         Ok(capture)
     }
 
-    /// One window (from `windows`), fitted to `max_width`. Its watcher re-maps on move, ends on
-    /// close/resize ([`Capture::window_news`]). No exclusions apply.
+    /// A session sharing one window (a CGWindowID from the `windows` line): ScreenCaptureKit
+    /// captures the window alone at its pixel size fitted into `max_width`; a watcher reads
+    /// its frame again, so a move re-maps the pointer and a close or resize ends the session
+    /// ([`Capture::window_news`]). It is not in the live list: exclusions never apply to it.
     pub fn start_window(
         id: u32,
         fps: u32,
@@ -1305,7 +1377,8 @@ impl Capture {
         Ok(capture)
     }
 
-    /// Unretained SCWindow `id` of `content`, global frame, streamed size.
+    /// The SCWindow `id` of `content` (not retained: it lives as long as `content`), its frame
+    /// in global points and its streamed pixel size.
     fn find_window(content: Id, id: u32, max_width: Option<u32>) -> Res<(Id, Bounds, (u32, u32))> {
         let frame = super::window::frame(id).ok_or_else(|| format!("window {id} was closed"))?;
         let window = super::window::content_windows(content)
@@ -1335,7 +1408,8 @@ impl Capture {
         let _pool = AutoreleasePool::new();
         let (window, bounds, size) = Self::find_window(content, id, max_width)?;
         let source = Source::Window(window, id, bounds, size);
-        // One window alone: every frame counts regardless of lists.
+        // A window's capture shows that window alone: no exclusion list applies, so every
+        // frame counts whatever list the app sends later.
         let filter = FilterGen::new(u64::MAX, 0);
         Self::stream(content, source, fps, max_width, shows_cursor, &[], filter, None)
             .map(|made| made.0)
@@ -1351,7 +1425,7 @@ impl Capture {
             .ok_or_else(|| "the capture has no output".into())
     }
 
-    /// Since last call; none for a display.
+    /// What happened to the shared window since the last call (nothing for a display).
     pub fn window_news(&self) -> WindowNews {
         std::mem::take(&mut self.shared.lock().unwrap_or_else(|p| p.into_inner()).window)
     }
@@ -1384,7 +1458,8 @@ impl Capture {
                 let native = native_size(id);
                 (bounds, fit(native.0, native.1, max_width), format!("display {id}"), id, None)
             }
-            // Window streams skip exclusions; restart refinds by id.
+            // No display id: a window's stream is never in the live list (exclusions skip it)
+            // and its restart finds the window again by id.
             Source::Window(_, id, bounds, size) => {
                 (bounds, size, format!("window {id}"), 0, Some(id))
             }
@@ -1395,7 +1470,7 @@ impl Capture {
         // just created (alloc/init pairs return +1 references this capture releases); `content`
         // and `display` are retained by `start_with_marker` for this call, under the pool above.
         unsafe {
-            // First: later error paths release them.
+            // The pipe, the output and its queue first: every later error path releases them.
             let (wake_read, wake_write) = wake_pipe()?;
             let class = output_class()?;
             let output = sys::send_id(sys::send_id(class, c"alloc"), c"init");
@@ -1476,8 +1551,9 @@ impl Capture {
         self.wake_read.0
     }
 
-    /// Restarts a stopped stream, or Err: menu-bar stop ends; else at most [`MAX_RESTARTS`]
-    /// per [`RESTART_WINDOW`].
+    /// After ScreenCaptureKit stopped the stream: the same stream again, or the reason the
+    /// session ends. A stop the person made from the macOS menu bar ends it (their Stop
+    /// Sharing); any other stop restarts, at most [`MAX_RESTARTS`] times in [`RESTART_WINDOW`].
     pub fn recover(&mut self) -> Res<()> {
         let stopped = self.shared.lock().unwrap_or_else(|p| p.into_inner()).stopped.take();
         let Some((code, reason)) = stopped else { return Ok(()) };
@@ -1487,17 +1563,19 @@ impl Capture {
         })
     }
 
-    /// Swaps in a like stream (same output, queue, wake pipe): handles stay valid.
+    /// Replaces the stopped stream with a new one of the same display, size and rate, with the
+    /// same output, queue and wake pipe: the session and the encode thread keep their handles.
     fn restart_stream(&mut self) -> Res<()> {
         let _pool = AutoreleasePool::new();
-        // See `start_with_marker`: held until listed so no exclusion change is missed.
+        // As in `start_with_marker`: held from reading the exclusion list until the new stream
+        // replaces the old one in the live list, so a change sent meanwhile reaches it.
         let mut streams = live_streams().lock().unwrap_or_else(|p| p.into_inner());
         let (generation, excluded) = current_exclusions();
         crate::permissions::require_screen_recording()?;
         let (content, displays) = shareable_displays()?;
         let wanted = self.restart.display;
         let source = match self.restart.window {
-            // Same window; encoder size is fixed.
+            // The same window again; its size must not have changed (the encoder's is fixed).
             Some(id) => Self::find_window(content, id, self.restart.max_width).and_then(
                 |(window, bounds, size)| {
                     if size != self.size {
@@ -1532,7 +1610,7 @@ impl Capture {
         });
         release_all(content, &displays);
         let (stream, all_found) = made?;
-        // Swap into the live list before release.
+        // The new stream takes the old one's place in the live list before the old is released.
         if self.registered {
             if let Some(entry) = streams.iter_mut().find(|e| e.0 == self.stream as usize) {
                 entry.0 = stream as usize;
@@ -1579,7 +1657,7 @@ impl Capture {
         {}
     }
 
-    /// Waits on the wake pipe until `done`.
+    /// Blocks on the wake pipe until `done` holds for the shared state, or for `timeout_ns`.
     fn wait_for(&self, timeout_ns: u64, done: impl Fn(&Shared) -> bool) -> Res<()> {
         let deadline = crate::clock::now_ns() + timeout_ns;
         loop {
@@ -1597,9 +1675,12 @@ impl Capture {
         }
     }
 
-    /// SECURITY: waits for a frame filtered by the newest exclusion list, so a capture opened in
-    /// `serve`'s handshake shows nothing predating `exclude_windows`. A still screen sends no
-    /// frame, so none in [`FRESH_FRAME`] restarts the stream.
+    /// SECURITY: blocks until the newest frame was filtered with the newest exclusion list, so a
+    /// session starts on it: a capture opened before the app's `exclude_windows` line (`serve`
+    /// opens it during the handshake) shows no frame from before the line. ScreenCaptureKit sends
+    /// no new frame of a still screen, so once the stream runs, a fresh frame that does not come
+    /// within [`FRESH_FRAME`] restarts the stream, whose first frame then is. Costs nothing when
+    /// the list did not change since the stream opened.
     pub fn ready(&mut self, timeout_ns: u64) -> Res<()> {
         // The stream runs once any frame came, kept or dropped.
         self.wait_for(timeout_ns, |s| s.newest.is_some() || s.dropped)?;
@@ -1615,7 +1696,7 @@ impl Capture {
         self.wait_for(timeout_ns, filtered_with_newest_list)
     }
 
-    /// Bounded stop for `restart_stream`.
+    /// Stops the running stream and waits for it (bounded), so `restart_stream` can replace it.
     fn stop_stream(&self) {
         let _pool = AutoreleasePool::new();
         let (tx, rx) = sync_channel::<()>(1);
@@ -1637,7 +1718,8 @@ impl Capture {
         out.append(&mut self.shared.lock().unwrap_or_else(|p| p.into_inner()).dirty);
     }
 
-    /// Newest frame (kept for recovery keyframes), with times when SCK gave them.
+    /// The newest complete frame (kept, so a recovery keyframe needs no new capture), with its
+    /// display and arrival times when ScreenCaptureKit gave a display time.
     #[cfg(feature = "bench")]
     pub fn newest(&self) -> Option<(PixelBuffer, Option<(u64, u64)>)> {
         self.frames().newest()
@@ -1660,11 +1742,13 @@ impl Capture {
     }
 }
 
-/// A [`Capture`]'s newest frame, read by the encode thread.
+/// The newest captured frame of a [`Capture`], read from another thread (the session's encode
+/// thread) while the capture's owner drains damage.
 pub struct Frames(Arc<Mutex<Shared>>);
 
 impl Frames {
-    /// Newest frame (kept for recovery keyframes), with times when SCK gave them.
+    /// The newest complete frame (kept, so a recovery keyframe needs no new capture), with its
+    /// display and arrival times when ScreenCaptureKit gave a display time.
     pub fn newest(&self) -> Option<(PixelBuffer, Option<(u64, u64)>)> {
         let shared = self.0.lock().unwrap_or_else(|p| p.into_inner());
         shared.newest.clone().map(|frame| (frame, shared.newest_times))
@@ -1675,7 +1759,8 @@ impl Drop for Capture {
     fn drop(&mut self) {
         // The window watcher first: it writes into this capture's state.
         drop(self.watch.take());
-        // Unlist first so no exclusion update messages it after release.
+        // Out of the live list first (waiting for an exclusion update that uses it), so nothing
+        // messages the stream after it is released below.
         if self.registered {
             live_streams()
                 .lock()

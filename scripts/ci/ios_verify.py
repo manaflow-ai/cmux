@@ -116,30 +116,10 @@ def now() -> str:
 GH_TRIES = max(int(os.environ.get("CMUX_IOS_VERIFY_GH_TRIES", "4")), 1)
 GH_BACKOFF_S = float(os.environ.get("CMUX_IOS_VERIFY_GH_BACKOFF_S", "5"))
 
-# A pool token (CI_POOL_GH_TOKEN) lives an hour from its mint; a verify run that waits on the Mac queue outlives it,
-# and the last `gh pr view` came back "HTTP 401: Bad credentials" after every step passed (job 141654347767,
-# 2026-11-30, 96 min). The job's own github.token lives as long as the job, so a 401 is tried once more on it.
-GH_FALLBACK_ENV = "IOS_VERIFY_GH_FALLBACK_TOKEN"
-
-
-def gh_expired(stderr: str) -> bool:
-    return "HTTP 401" in stderr or "Bad credentials" in stderr
-
-
 def sh(*cmd: str, check: bool = True, cwd: Path | None = None, env: dict | None = None) -> str:
     tries = GH_TRIES if cmd and cmd[0] == "gh" else 1
-    fallback = os.environ.get(GH_FALLBACK_ENV, "") if cmd and cmd[0] == "gh" else ""
     for i in range(tries):
         p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
-        if p.returncode and fallback and gh_expired(p.stderr):
-            base = dict(env if env is not None else os.environ)
-            if base.get("GH_TOKEN") != fallback:
-                print(f"ios verify: {' '.join(cmd[:3])} got 401 (token expired); trying once on the job's token",
-                      file=sys.stderr, flush=True)
-                env = {**base, "GH_TOKEN": fallback}
-                env.pop("GITHUB_TOKEN", None)
-                p = subprocess.run(cmd, capture_output=True, text=True, cwd=cwd, env=env)
-            fallback = ""
         if not p.returncode or i + 1 == tries or not proof_record.gh_transient(p.returncode, p.stderr):
             break
         print(f"ios verify: {' '.join(cmd[:3])} failed ({p.returncode}): {p.stderr.strip()[-200:]}; "
@@ -837,7 +817,7 @@ def head_takes_slim(head: str) -> bool:
 # auto.yml) runs this tool from the protected branch, so the head's scripts run in a worktree of the head, with no
 # token in their environment (SCRUBBED): head code never sees the token that posts the record.
 SCRUBBED = ("GH_TOKEN", "GITHUB_TOKEN", "TOKENS", "GH_TOKEN_SPARES", "CI_POOL_GH_TOKEN", "CI_POOL_GH_TOKEN_SPARES",
-            "CMUX_IOS_VERIFY_POST_TOKEN", "IOS_VERIFY_GH_FALLBACK_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
+            "CMUX_IOS_VERIFY_POST_TOKEN", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", *AGENT_KEYS)
 SCRIPTS_AT: Path | None = None
 
 

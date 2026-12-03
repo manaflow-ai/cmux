@@ -5,7 +5,6 @@
 # trying to reward hack, of course" and "ya ok i'd like us to aim for smooth 120hz tbh".
 #   cmux-ci run --class exclusive --measurement --label measure --script scripts/measure/chats-felt-nightly.sh \
 #     --ref <sha> --artifact artifacts/chats-felt-nightly/report.json [--arg=--seconds=20] [--arg=--cpu-load]
-#     [--arg=--vdisplay=120]
 #
 # It launches, relaunches, quits and kills nothing of the app, and touches no window: a NIGHTLY that is not running
 # is reported as such. It reads:
@@ -35,12 +34,6 @@
 #      then perf.frames read: the frame intervals of a real scroll of whatever is under the window's center.
 #   5. the unified log's Release chat-open lines for the last hour (AgentPaneOpenTiming, `painted ms=N`): the open
 #      times of real opens on this Mac, if anyone opened a chat.
-# --vdisplay=HZ (opt-in) measures at HZ on a fleet Mac whose own panel is 60 Hz. Leo, 2026-11-29, on "fleet has no
-# 120 Hz Mac,": "just give it a virtual screen tho?" It builds scripts/ci/frame-pacing/vdisplay.m and runs
-# `VDisplay HZ HOLD mirror`: a virtual display at HZ, with every other display mirroring it for the helper's life only
-# (kCGConfigureForAppOnly), so the running NIGHTLY's windows sit on it and its display link ticks at HZ. The helper
-# is stopped by its PID when the read ends and the old arrangement comes back with it. facts.vdisplay holds its
-# ready line (measured interval) or why there was none; without a ready line the read runs on the real display.
 # --cpu-load runs hw.ncpu / 4 + 1 spinners of 4 threads (scripts/measure/qos-load-bench/spin.c, as split-spring.sh)
 # through the frame read, stopped by PID after it.
 # Writes artifacts/chats-felt-nightly/report.json (chats-felt-nightly/v1): facts, the answers, the frame read, the
@@ -48,14 +41,13 @@
 # Release NIGHTLY to answer it. Exit 0 with a report, 2 on bad arguments.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)" || exit 3
-seconds=20 cpu_load=0 drive_scroll=0 fleet=0 vdisplay_hz=""
+seconds=20 cpu_load=0 drive_scroll=0 fleet=0
 for arg in "$@"; do
   case "$arg" in
     --seconds=*) seconds="${arg#--seconds=}" ;;
     --cpu-load) cpu_load=1 ;;
     --drive-scroll) drive_scroll=1 ;;
     --fleet) fleet=1 ;;
-    --vdisplay=*) vdisplay_hz="${arg#--vdisplay=}" ;;
     *) echo "chats-felt-nightly: unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
@@ -66,17 +58,11 @@ if [ "$seconds" -lt 1 ] || [ "$seconds" -gt 300 ]; then echo "chats-felt-nightly
 if [ "$fleet" = 1 ]; then
   python3 -I scripts/measure/chats-felt-fleet.py --check || exit 4
 fi
-case "$vdisplay_hz" in ''|[1-9][0-9]|[1-9][0-9][0-9]) ;; *) echo "chats-felt-nightly: --vdisplay takes a refresh rate in Hz" >&2; exit 2 ;; esac
 out="$(pwd)/artifacts/chats-felt-nightly"
 mkdir -p "$out"
 scratch="$(mktemp -d)"
-spin_pids="" vdisplay_pid=""
+spin_pids=""
 cleanup() {
-  if [ -n "$vdisplay_pid" ]; then
-    kill "$vdisplay_pid" 2>/dev/null || true  # the helper this script started, by its PID
-    wait "$vdisplay_pid" 2>/dev/null || true  # the display arrangement is back once it has exited
-    vdisplay_pid=""
-  fi
   for pid in $spin_pids; do kill "$pid" 2>/dev/null || true; done  # only the spinners this script started
   for pid in $spin_pids; do wait "$pid" 2>/dev/null || true; done
   spin_pids=""
@@ -90,29 +76,6 @@ app=""
 for a in "/Applications/cmux NIGHTLY.app" "$HOME/Applications/cmux NIGHTLY.app"; do
   if [ -f "$a/Contents/Info.plist" ]; then app="$a"; break; fi
 done
-vdisplay_line=""
-if [ -n "$vdisplay_hz" ]; then
-  vd="$scratch/VDisplay.app/Contents/MacOS"
-  mkdir -p "$vd"
-  if xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -framework AppKit -framework CoreVideo \
-      scripts/ci/frame-pacing/vdisplay.m -o "$vd/VDisplay" 2>"$scratch/vdisplay-clang.err"; then
-    cp scripts/ci/frame-pacing/VDisplay-Info.plist "$scratch/VDisplay.app/Contents/Info.plist"
-    codesign -s - --force "$scratch/VDisplay.app" 2>/dev/null || true
-    "$vd/VDisplay" "$vdisplay_hz" $((seconds * 2 + 180)) mirror 1920x1200 >"$scratch/vdisplay.out" 2>"$scratch/vdisplay.err" &
-    vdisplay_pid=$!
-    for _ in $(seq 60); do
-      grep -q '^ready\|^error' "$scratch/vdisplay.out" 2>/dev/null && break
-      kill -0 "$vdisplay_pid" 2>/dev/null || break
-      sleep 0.5
-    done
-    vdisplay_line="$(grep -m1 '^ready\|^error' "$scratch/vdisplay.out" 2>/dev/null || true)"
-    [ -n "$vdisplay_line" ] || vdisplay_line="error: no ready line ($(head -c 300 "$scratch/vdisplay.err" 2>/dev/null | tr '\n' ' '))"
-    case "$vdisplay_line" in ready*) sleep 2 ;; esac  # the NIGHTLY's windows settle on the mirrored display
-  else
-    vdisplay_line="error: vdisplay.m did not compile ($(head -c 300 "$scratch/vdisplay-clang.err" | tr '\n' ' '))"
-  fi
-  echo "chats-felt-nightly: VDISPLAY ${vdisplay_hz} Hz: $vdisplay_line"
-fi
 system_profiler -json SPDisplaysDataType >"$scratch/displays.json" 2>/dev/null || echo '{}' >"$scratch/displays.json"
 ps -axo pid=,user=,command= | grep -F 'cmux NIGHTLY.app/Contents/MacOS/' | grep -v -e grep -e Helper -e helper \
   >"$scratch/gui.txt" 2>/dev/null || true
@@ -145,12 +108,11 @@ if [ "$fleet" = 1 ]; then
   exit "$status"
 fi
 
-python3 -I - "$out/report.json" "$app" "$seconds" "$scratch" "$cpu_json" "$drive_scroll" "$vdisplay_hz" "$vdisplay_line" <<'PY'
+python3 -I - "$out/report.json" "$app" "$seconds" "$scratch" "$cpu_json" "$drive_scroll" <<'PY'
 import json, os, plistlib, re, socket, subprocess, sys, time
 
 report_path, app, seconds, scratch, cpu_json = sys.argv[1], sys.argv[2], int(sys.argv[3]), sys.argv[4], sys.argv[5]
 drive_scroll = sys.argv[6] == "1"
-vdisplay_hz, vdisplay_line = sys.argv[7], sys.argv[8]
 home = os.path.expanduser("~")
 
 
@@ -166,10 +128,6 @@ facts = {"host": run("hostname", "-s"), "user": run("id", "-un"), "model": run("
          "load": run("sysctl", "-n", "vm.loadavg")}
 console = run("stat", "-f", "%Su", "/dev/console")
 facts["console_user"] = console or None
-if vdisplay_hz:
-    m = re.match(r"ready (\d+) ([\d.]+)", vdisplay_line)
-    facts["vdisplay"] = {"requested_hz": float(vdisplay_hz), "ok": bool(m), "display": int(m.group(1)) if m else None,
-                         "refresh_ms": float(m.group(2)) if m else None, "line": vdisplay_line}
 
 displays = []
 try:
@@ -326,19 +284,12 @@ report = {"schema": "chats-felt-nightly/v1", "facts": facts, "nightly": nightly,
           "debug_methods_answer": debug_answers, "frames": frames, "input_latency": input_latency, "scroll": scroll, "cpu_load": json.loads(cpu_json), "bounds": bounds}
 with open(report_path, "w") as f:
     json.dump(report, f, indent=1)
-print(json.dumps({"host": facts["host"], "model": facts["model"], "vdisplay": facts.get("vdisplay"), "displays": [(d.get("name"), d.get("hz"), d.get("promotion")) for d in displays],
+print(json.dumps({"host": facts["host"], "model": facts["model"], "displays": [(d.get("name"), d.get("hz"), d.get("promotion")) for d in displays],
                   "nightly": {k: nightly.get(k) for k in ("build", "commit", "socket")}, "gui": nightly["gui"],
                   "debug_methods_answer": debug_answers,
                   "answers": {k: (v.get("ok"), str(v.get("error"))[:120]) for k, v in answers.items()},
                   "frames": {k: read.get(k) for k in ("frames", "refresh_ms", "p50_ms", "p95_ms", "p99_ms", "max_ms", "missed")},
                   "opens": len(opens)}, indent=1))
-# A run that read no frame interval is not a reading (exit 5; the report is still written). 2026-11-30: this probe
-# exited 0 on zero frames and looked green.
-if not (frames or {}).get("intervals_n"):
-    why = "the NIGHTLY's debug socket did not answer perf.probes.enable" if frames is None else \
-        f"perf.frames read no intervals ({(frames or {}).get('read_error') or 'empty read'})"
-    print(f"chats-felt-nightly: no reading: {why}", file=sys.stderr)
-    sys.exit(5)
 PY
 status=$?
 for pid in $spin_pids; do kill "$pid" 2>/dev/null || true; done

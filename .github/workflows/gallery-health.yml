@@ -706,17 +706,8 @@ jobs:
           cd "$GITHUB_WORKSPACE/scripts/gallery-matrix"
           # Three workers per four vCPUs past 8: two threads share each core there, and 12 workers on 16
           # vCPU rendered as fast as 16 with a lower p90 (3.0 s against 4.3) and less ready-CPU drift.
-          # The CPUs are this job's share of the host: a pool host runs two runners (runner, runner2) on one OS,
-          # and nproc counts both. Two shards on one host each sized to the whole host (batch runs 2026-11-29
-          # to 11-30: 8 of 8 shards that shared a host with another took past 950 s, mean 1105 s, against
-          # 10 of 124 alone, mean 711 s, under a 1200 s step limit) ran into the step timeout or the ready-time
-          # budget. Every running job has one Runner.Worker process, whichever user runs it.
-          jobs_here=$(pgrep -c -f 'Runner\.Worker' 2>/dev/null || true)
-          [ "${jobs_here:-0}" -ge 1 ] 2>/dev/null || jobs_here=1
-          cpus=$(( $(nproc) / jobs_here ))
-          [ "$cpus" -ge 2 ] || cpus=2
+          cpus=$(nproc)
           workers=$(( cpus > 8 ? cpus * 3 / 4 : cpus ))
-          echo "gallery render: $jobs_here job(s) on this host, $cpus CPUs for this one, $workers workers"
           bun health.ts --manifest "$RUNNER_TEMP/manifest.json" --gallery-dir "$RUNNER_TEMP/gallery" \
             --output-dir "$RUNNER_TEMP/health" --shard-count "$SHARDS" --shard-index "$SHARD" --concurrency "$workers"
 

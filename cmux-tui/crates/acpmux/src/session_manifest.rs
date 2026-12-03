@@ -21,11 +21,6 @@
 //! Step 7: a move asks its target about the recorded env names before it freezes anything
 //! ([`env_to_ask`], [`env_lacking`]): the target builds the env a start of the chat would get
 //! there and names what it lacks, and the move says so before it begins.
-//! Step 19 adds the session's working set ([`SessionManifest::prefetched`], RFD 0181 T9): the
-//! files in its folder a turn's prefetch attached (`hub/prefetch.rs`), as paths relative to the
-//! folder, so a move or same-folder fork carries which files the chat works on instead of
-//! learning them again from later prompts. Kept as each turn attaches them ([`keep_prefetched`]);
-//! `_acpmux/info` shows the count only ([`prefetched_shown`]).
 //!
 //! Off unless [`SWITCH_ENV`] is `1`: then the record is kept and read. Off, nothing is recorded
 //! and every start derives as before; the counter still counts, so the before number is the same
@@ -65,14 +60,7 @@ pub struct SessionManifest {
     /// [`MAX_PORTS`]; kept as each shows ([`keep_port`]).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ports: Vec<u16>,
-    /// The files in its folder a turn's prefetch attached, relative to the folder, sorted, at
-    /// most [`MAX_PREFETCHED`]; kept as each turn attaches them ([`keep_prefetched`]).
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub prefetched: Vec<String>,
 }
-
-/// The most working-set files a manifest keeps: the files a chat keeps naming, not a file list.
-pub const MAX_PREFETCHED: usize = 32;
 
 /// The most ports a manifest keeps: a chat that serves more is not one whose port plan helps.
 pub const MAX_PORTS: usize = 16;
@@ -304,7 +292,6 @@ pub fn to_record(
         codex: None,
         env: Vec::new(),
         ports: Vec::new(),
-        prefetched: Vec::new(),
     })
 }
 
@@ -500,49 +487,6 @@ pub fn ports_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<
             "takenAtStart": ports_taken(),
         })
     })
-}
-
-/// Adds `files`, the canonical paths a turn's prefetch attached, to `manifest`'s working set when
-/// the switch is on and the manifest holds for `cwd`: only files under `folder` (the canonical
-/// form of `cwd`), kept relative to it, so a move that rebinds the folder keeps them valid; a file
-/// outside the folder (its git root above it, the home folder) is never kept. Up to
-/// [`MAX_PREFETCHED`]. True when one was added, so the caller saves the meta only then.
-pub fn keep_prefetched(
-    on: bool,
-    manifest: &mut Option<SessionManifest>,
-    cwd: &Path,
-    folder: &Path,
-    files: &[PathBuf],
-) -> bool {
-    let Some(m) = manifest.as_mut().filter(|m| on && m.folder == cwd) else { return false };
-    let mut added = false;
-    for file in files {
-        let Some(rel) = file.strip_prefix(folder).ok().and_then(Path::to_str) else { continue };
-        if rel.is_empty() {
-            continue;
-        }
-        match m.prefetched.binary_search_by(|p| p.as_str().cmp(rel)) {
-            Ok(_) => {}
-            Err(_) if m.prefetched.len() >= MAX_PREFETCHED => {}
-            Err(at) => {
-                m.prefetched.insert(at, rel.to_owned());
-                added = true;
-            }
-        }
-    }
-    added
-}
-
-/// The working set a manifest holds, for `_acpmux/info`'s `manifestPrefetch` (step 19): how many
-/// files its turns' prefetch attached ([`keep_prefetched`]). A count only, never a path; none
-/// while the switch is off. A live check reads it to tell a fork or move carried the working set.
-pub fn prefetched_shown(manifest: Option<&SessionManifest>) -> Option<Value> {
-    prefetched_shown_with(on(), manifest)
-}
-
-/// [`prefetched_shown`] with the switch given.
-pub fn prefetched_shown_with(on: bool, manifest: Option<&SessionManifest>) -> Option<Value> {
-    on.then(|| serde_json::json!({"recorded": manifest.map_or(0, |m| m.prefetched.len())}))
 }
 
 /// A fork's manifest: its parent's while it works in the same folder; a fork into another

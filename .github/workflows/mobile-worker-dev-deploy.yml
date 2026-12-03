@@ -17,14 +17,11 @@
 # Worker that reads it. The dev Worker reads the `mobile_*` tables of cmux-next-vitess
 # `development` through Hyperdrive (PS_MYSQL); their migrations live in
 # backend/db/drizzle-mysql (the old Postgres drizzle/ directory under cmux-next-ios/backend is
-# no longer bound). With the environment secret CMUX_NEXT_VITESS_DEV_ADMIN_URL (an admin password
-# on cmux-next-vitess `development`, which holds no real data) the job applies every pending expand
-# migration there before the deploy, as backend.yml's deploy-staging does for staging; contract files
-# wait for an operator. Without it, DEV_DB_LATEST_MOBILE_MIGRATION records the newest drizzle-mysql
-# migration touching `mobile_*` tables that is applied to `development`, and a tree with a newer one
-# stops before the deploy: apply it (`bun migrate-mysql.ts --branch development` in backend/db), then
-# raise DEV_DB_LATEST_MOBILE_MIGRATION. 0005_mobile_model_kind (#43444) held every dev deploy red
-# for 33 h that way (run 46439177705), with nobody holding the credential to apply it.
+# no longer bound). This job holds no database credentials, so it cannot read or apply them.
+# DEV_DB_LATEST_MOBILE_MIGRATION records the newest drizzle-mysql migration touching `mobile_*`
+# tables that is applied to `development`; a tree with a newer one stops before the deploy.
+# Apply it (`bun migrate-mysql.ts --branch development` in backend/db), then raise
+# DEV_DB_LATEST_MOBILE_MIGRATION in the same PR.
 #
 # Secrets: the job runs in the GitHub environment `cmux-next-development`, the one backend.yml's
 # deploy-development uses to deploy the NEXT development Worker on the same Cloudflare account
@@ -66,8 +63,6 @@ env:
 jobs:
   deploy-dev:
     environment: cmux-next-development
-    env:
-      HAS_DEV_ADMIN_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL != '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     defaults:
@@ -115,20 +110,7 @@ jobs:
             exit 1
           fi
 
-      - name: "Vitess development: install the migration runner"
-        if: env.HAS_DEV_ADMIN_URL == 'true'
-        working-directory: backend
-        run: bun install --frozen-lockfile
-
-      - name: "Vitess development: expand migrations before the deploy"
-        if: env.HAS_DEV_ADMIN_URL == 'true'
-        working-directory: backend/db
-        env:
-          VITESS_DEV_URL: ${{ secrets.CMUX_NEXT_VITESS_DEV_ADMIN_URL }}
-        run: bun migrate-mysql.ts --url-env VITESS_DEV_URL --phase expand
-
       - name: No mobile migration newer than the dev database
-        if: env.HAS_DEV_ADMIN_URL != 'true'
         working-directory: backend/db/drizzle-mysql
         run: |
           latest="$(grep -lE '\bmobile_' -- [0-9][0-9][0-9][0-9]_*.sql | sort | tail -n 1)"

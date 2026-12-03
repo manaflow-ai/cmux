@@ -14,44 +14,14 @@ fn get<'a>(vars: &'a [(&'static str, String)], key: &str) -> &'a str {
 fn lane_19s_slot_sizes_tsgolint_and_cargo_to_its_room() {
     // fs-agent-lane-19, 2026-11-29: a 16.9 GB session ceiling on 32 cores at 75%.
     let vars = for_budget(&budget(16_900 << 20, 2400), 32);
-    // 14.5 GiB of room: 6 tenths (8.7 GiB) for Claude Code's tool cgroup, where the harness's
-    // commands run, and the values size to that share.
-    assert_eq!(get(&vars, "GOMEMLIMIT"), "6237MiB");
-    assert_eq!(get(&vars, "GOMAXPROCS"), "5");
-    // 4 rustc at 2 GB in 8.7 GiB, not 24 at once, nor the tasks share's 2.
-    assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "4");
+    // 14.5 GiB of room: 6 tenths for Claude Code's tool cgroup, 4 for the tasks slice. The tools
+    // size to the smaller share (5.8 GiB), since a tool may run under either cap.
+    assert_eq!(get(&vars, "GOMEMLIMIT"), "4158MiB");
+    assert_eq!(get(&vars, "GOMAXPROCS"), "3");
+    // 2 rustc at 2 GB in 5.8 GiB, not 24 at once.
+    assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "2");
     let room = (16_900u64 << 20) - 2 * G;
     assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), (room / 10 * 6).to_string());
-
-    // A background task runs in the tasks slice, the other 4 tenths (5.8 GiB).
-    let tasks = for_tasks(&budget(16_900 << 20, 2400), 32);
-    assert_eq!(get(&tasks, "GOMEMLIMIT"), "4158MiB");
-    assert_eq!(get(&tasks, "GOMAXPROCS"), "3");
-    assert_eq!(get(&tasks, "CARGO_BUILD_JOBS"), "2");
-    assert!(!tasks.iter().any(|(k, _)| *k == "CLAUDE_CODE_TOOL_MEMORY_LIMIT"));
-}
-
-#[test]
-fn a_background_task_takes_the_tasks_share_unless_someone_set_the_value() {
-    let b = budget(16_900 << 20, 2400);
-    let (harness, tasks) = (for_budget(&b, 32), for_tasks(&b, 32));
-    let mut env: std::collections::BTreeMap<String, String> =
-        harness.iter().map(|(k, v)| ((*k).to_owned(), v.clone())).collect();
-    // The person's profile set its own job count.
-    env.insert("CARGO_BUILD_JOBS".to_owned(), "12".to_owned());
-    retarget(&mut env, &harness, &tasks);
-    assert_eq!(env["GOMEMLIMIT"], "4158MiB");
-    assert_eq!(env["GOMAXPROCS"], "3");
-    assert_eq!(env["CARGO_BUILD_JOBS"], "12");
-    // The tool cgroup's limit is Claude's, not the task's to change.
-    assert_eq!(
-        env["CLAUDE_CODE_TOOL_MEMORY_LIMIT"],
-        get(&harness, "CLAUDE_CODE_TOOL_MEMORY_LIMIT")
-    );
-    // A key the harness never got (no ceiling then) is not added.
-    let mut bare = std::collections::BTreeMap::new();
-    retarget(&mut bare, &[], &tasks);
-    assert!(bare.is_empty());
 }
 
 #[test]
@@ -68,8 +38,7 @@ fn cores_cap_the_jobs_when_memory_is_plenty() {
 fn a_small_scope_still_runs_one_job_and_keeps_half_for_the_agent() {
     let vars = for_budget(&budget(2 * G, 800), 8);
     // The reserve is at most half the ceiling: 1 GiB of room.
-    assert_eq!(get(&vars, "GOMEMLIMIT"), "430MiB");
-    assert_eq!(get(&for_tasks(&budget(2 * G, 800), 8), "GOMEMLIMIT"), "286MiB");
+    assert_eq!(get(&vars, "GOMEMLIMIT"), "286MiB");
     assert_eq!(get(&vars, "GOMAXPROCS"), "1");
     assert_eq!(get(&vars, "CARGO_BUILD_JOBS"), "1");
     assert_eq!(get(&vars, "CLAUDE_CODE_TOOL_MEMORY_LIMIT"), (G / 10 * 6).to_string());
@@ -78,7 +47,6 @@ fn a_small_scope_still_runs_one_job_and_keeps_half_for_the_agent() {
 #[test]
 fn no_ceiling_sets_nothing() {
     assert!(for_budget(&budget(0, 2400), 32).is_empty());
-    assert!(for_tasks(&budget(0, 2400), 32).is_empty());
 }
 
 #[cfg(target_os = "linux")]

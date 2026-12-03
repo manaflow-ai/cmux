@@ -300,11 +300,7 @@ impl Hub {
                 "GitHub Copilot credentials require an agent launch",
             ));
         }
-        let mut env = crate::agent::command_env(&cmd).into_iter().collect();
-        // Its Go and cargo values sized to the tasks slice it runs in, not the harness's tool
-        // cgroup (`heavy_tool_env.rs`).
-        crate::heavy_tool_env::retarget_for_tasks(&mut env);
-        Ok(env)
+        Ok(crate::agent::command_env(&cmd).into_iter().collect())
     }
 
     /// The folder's tasks, oldest first: only records of its own generation, so a runner that

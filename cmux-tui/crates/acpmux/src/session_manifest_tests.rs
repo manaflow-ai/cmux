@@ -113,7 +113,6 @@ fn a_folder_that_changed_under_the_record_is_derived_again() {
         codex: None,
         env: Vec::new(),
         ports: Vec::new(),
-        prefetched: Vec::new(),
     };
     let all = all_tools_with(true, Some(&kept), std::path::Path::new("/new"), || {
         calls.set(calls.get() + 1);
@@ -164,7 +163,6 @@ fn the_mark_holds_only_for_its_folder_and_replaces_a_profiles_own() {
         codex: None,
         env: Vec::new(),
         ports: Vec::new(),
-        prefetched: Vec::new(),
     };
     let mut env = BTreeMap::from([(RECORDED_ENV.to_owned(), "1".to_owned())]);
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/repo"));
@@ -341,7 +339,6 @@ fn the_codex_mark_holds_only_for_its_folder() {
         codex: Some(record.clone()),
         env: Vec::new(),
         ports: Vec::new(),
-        prefetched: Vec::new(),
     };
     let mut env = BTreeMap::from([(CODEX_ENV.to_owned(), "forged".to_owned())]);
     mark_with(true, &mut env, Some(&m), std::path::Path::new("/repo"));
@@ -516,7 +513,6 @@ fn tools_shown_names_the_tool_settings_and_no_env_or_entry_command() {
         }),
         env: vec!["OPENAI_API_KEY".into()],
         ports: vec![3000],
-        prefetched: vec!["src/a.rs".into()],
     };
     let shown = tools_shown_with(true, Some(&m)).unwrap();
     assert_eq!(
@@ -568,38 +564,4 @@ fn ports_shown_are_counts_never_ports() {
     assert!(!text.contains("5173") && !text.contains("3000"), "no port number: {text}");
     assert_eq!(ports_shown_with(true, None).unwrap()["recorded"], 0);
     assert_eq!(ports_shown_with(false, chat.manifest.as_ref()), None, "off: nothing shown");
-}
-
-/// The working set (step 19): files under the folder a turn's prefetch attached, kept relative,
-/// once each, never one outside the folder, only while the manifest holds for the chat's folder;
-/// `manifestPrefetch` shows a count, never a path.
-#[test]
-fn prefetched_files_are_kept_relative_and_shown_as_a_count() {
-    let derives = Cell::new(0);
-    let mut chat = meta("/repo");
-    start(true, &mut chat, &derives);
-    let cwd = std::path::PathBuf::from(&chat.cwd);
-    let folder = Path::new("/real/repo");
-    let files = [
-        folder.join("src/a.rs"),
-        folder.join("notes.md"),
-        Path::new("/real/elsewhere.md").to_path_buf(),
-    ];
-    assert!(keep_prefetched(true, &mut chat.manifest, &cwd, folder, &files));
-    let m = chat.manifest.as_ref().unwrap();
-    assert_eq!(m.prefetched, vec!["notes.md".to_owned(), "src/a.rs".to_owned()]);
-    // The same files again: nothing new, so no save.
-    assert!(!keep_prefetched(true, &mut chat.manifest, &cwd, folder, &files[..2]));
-    // Off, or a manifest held for another folder: nothing kept.
-    let more = [folder.join("c.rs")];
-    assert!(!keep_prefetched(false, &mut chat.manifest, &cwd, folder, &more));
-    assert!(!keep_prefetched(true, &mut chat.manifest, Path::new("/other"), folder, &more));
-    let shown = prefetched_shown_with(true, chat.manifest.as_ref()).unwrap();
-    assert_eq!(shown, serde_json::json!({"recorded": 2}));
-    assert!(!shown.to_string().contains("notes.md"), "no path shown: {shown}");
-    assert_eq!(prefetched_shown_with(false, chat.manifest.as_ref()), None, "off: nothing shown");
-    // Bounded.
-    let many: Vec<_> = (0..MAX_PREFETCHED + 5).map(|i| folder.join(format!("f{i}.rs"))).collect();
-    keep_prefetched(true, &mut chat.manifest, &cwd, folder, &many);
-    assert_eq!(chat.manifest.as_ref().unwrap().prefetched.len(), MAX_PREFETCHED);
 }

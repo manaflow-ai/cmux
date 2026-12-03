@@ -201,7 +201,7 @@ export const COLD_CREATE_SIZE = Object.freeze({ cpu: 4, memory_mb: 8192, disk_mb
 const SIZE_READ_SLACK = 0.06;
 // The Cloud guest image's agent-auth choice folder (agent-auth.sh writes one file per agent there): a path on the
 // guest VM, read and written by the journey's guest commands, not a cmux NEXT state root on this machine.
-export const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
+const GUEST_AGENT_AUTH_DIR = "/home/cmux/.config/cmux/agent-auth";
 
 /**
  * Null when a guest's `cpu=N mem_mib=N disk_mib=N` reading (the "first exec" command) is the size asked: the CPU count

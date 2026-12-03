@@ -98,11 +98,6 @@ pub(super) async fn info(hub: &Arc<Hub>, conn: &Conn, params: &Value) -> Result<
         if let Some(ports) = crate::session_manifest::ports_shown(m.manifest.as_ref()) {
             obj.insert("manifestPorts".into(), ports);
         }
-        // How many files its working set holds (`session_manifest::prefetched_shown`): a count,
-        // never a path, only with the manifest on.
-        if let Some(set) = crate::session_manifest::prefetched_shown(m.manifest.as_ref()) {
-            obj.insert("manifestPrefetch".into(), set);
-        }
         // This daemon's derive counts (`session_manifest::derives_shown`): counts only, and only
         // with the manifest on, so a move's check can tell the target re-derived nothing.
         if let Some(derives) = crate::session_manifest::derives_shown() {

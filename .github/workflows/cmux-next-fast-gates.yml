@@ -974,18 +974,12 @@ jobs:
   # The build fleet's Debug compile of the app at the pull request's head (fleet_compile_result.py --phase app-debug,
   # the swift-canary step's record; naming the pull request submits it, so this read starts it at the push, not when
   # the pipeline's linux job gets there). A `fail` is red here at once, with the fleet's first error and log; no
-  # verdict (none, down) is a warning on a push. A fork's head is not compiled by the fleet.
-  # On a dispatch (the landing verdict) it reads the same fleet compile for the pull request's head, and post folds it
-  # into cmux-next/fast-gates: an app that does not compile is red there, and no verdict fails, never green. Before,
-  # nothing a merger reads carried the app compile: cmux#69330 (2026-11-30 05:50Z) merged CmuxNext Swift that did not
-  # compile (CloudSetup's @MainActor closure, the GoogleLogin import) because this job read "none (the tip check's
-  # record of this head went away for 185 s)" and passed with a warning, and feat-cmux-next requires no check; #69396
-  # fixed the base 5 h later. The brief: "Make cmux-next/compile a required check for any PR touching CmuxNext Swift,
-  # so a non-compiling PR can't merge."
+  # verdict (none, down) is a warning and leaves the canary and its Mac fallback to judge. A fork's head is not
+  # compiled by the fleet.
   compile-swift:
     name: compile (Swift app, build fleet)
-    needs: [compile-route, resolve]
-    if: ${{ !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    needs: compile-route
+    if: ${{ !cancelled() && needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     permissions:
@@ -1016,16 +1010,14 @@ jobs:
       - name: The build fleet's Debug compile of the app at the head
         timeout-minutes: 22
         env:
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.resolve.outputs.head_sha }}
-          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           set -uo pipefail
-          # --wait 1260: the job's 25 min less checkout. --no-record: the controller answers 404 until a webhook names
-          # this head as the pull request's; a push reads 180 s, a dispatch (whose push run already submitted the head)
-          # 600, as compile-swift-tests: 185 s read cmux#69330's head as "none" and passed it.
-          no_record=180; [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && no_record=600
+          # --wait 1260: the job's 25 min less checkout; --no-record 180, as swift-test-compile reads it (the controller
+          # answers 404 until a webhook names this head as the pull request's).
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
-            --phase app-debug --wait 1260 --no-record "$no_record")" || word=none
+            --phase app-debug --wait 1260 --no-record 180)" || word=none
           case "$word" in
             pass) echo "the build fleet compiled and linked the app at $HEAD_SHA (Debug)" ;;
             fail)
@@ -1033,14 +1025,7 @@ jobs:
               echo "- the app does not compile at \`$HEAD_SHA\` (build fleet, Debug)" >> "$GITHUB_STEP_SUMMARY"
               exit 1 ;;
             superseded) echo "a newer head of this pull request replaced $HEAD_SHA; its own run reads its compile" ;;
-            *)
-              # No verdict is not a pass where it lands: the dispatch (the landing verdict) fails, and post's
-              # cmux-next/fast-gates with it, so the merge waits for a verdict; a push's run warns.
-              if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-                echo "::error title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the landing verdict needs one. Dispatch again, or \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
-                exit 1
-              fi
-              echo "::warning title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the landing dispatch reads it again and fails without one" ;;
+            *) echo "::warning title=Swift compile::no fleet verdict ($word) at $HEAD_SHA; the pipeline's Swift canary and its Mac fallback judge it" ;;
           esac
 
   # The build fleet's test-target compile (`swift build --build-tests` on the Linux pool, fleet_compile_result.py
@@ -1748,7 +1733,7 @@ jobs:
   post:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     name: post cmux-next/fast-gates
-    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests, compile-swift]
+    needs: [resolve, fast-gates, panic-ratchet, compile-rust, compile-ios-rust, cargo-locks, compile-swift-tests]
     # A valid receipt posted the status itself; an audited one is judged here again by the gates.
     if: ${{ (always() && !cancelled() && needs.resolve.result == 'success' && needs.resolve.outputs.post == 'true' && (needs.resolve.outputs.receipt_valid != 'true' || needs.resolve.outputs.receipt_audit == 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     # A light job that holds a write token (statuses), so the ephemeral-only linux_4 pool on every attempt, never
@@ -1809,9 +1794,6 @@ jobs:
           # The build fleet's test-target compile of the head (compile-swift-tests): skipped when no Swift test target
           # is reached; on a dispatch, a red compile and no verdict both fail it.
           SWIFT_TESTS: ${{ needs.compile-swift-tests.result }}
-          # The build fleet's Debug compile of the app at the head (compile-swift): skipped when the change touches no
-          # macOS package Swift; on a dispatch, a red compile and no verdict both fail it (cmux#69330).
-          SWIFT_APP: ${{ needs.compile-swift.result }}
           # The route (resolve) skipped the gates: the pull request touches none of their inputs.
           ROUTED_OUT: ${{ needs.resolve.outputs.fast_gates == 'false' }}
           RECEIPT_AUDIT: ${{ needs.resolve.outputs.receipt_audit }}
@@ -1839,10 +1821,7 @@ jobs:
           if [[ "${SWIFT_TESTS:-}" == failure ]]; then
             echo "::error title=Swift test compile::the build fleet's compile of a Swift test target at the pull request's head failed or gave no verdict (compile-swift-tests's log says which)"
           fi
-          if [[ "${SWIFT_APP:-}" == failure ]]; then
-            echo "::error title=Swift compile::the build fleet's Debug compile of the app at the pull request's head failed or gave no verdict (compile-swift's log says which)"
-          fi
-          if [[ "$GATES" == success && ( "$RATCHET" == success || "$RATCHET" == skipped ) && ( "${COMPILE:-skipped}" == success || "${COMPILE:-skipped}" == skipped ) && ( "${LOCKS:-skipped}" == success || "${LOCKS:-skipped}" == skipped ) && ( "${SWIFT_TESTS:-skipped}" == success || "${SWIFT_TESTS:-skipped}" == skipped ) && ( "${SWIFT_APP:-skipped}" == success || "${SWIFT_APP:-skipped}" == skipped ) ]]; then state=success; fi
+          if [[ "$GATES" == success && ( "$RATCHET" == success || "$RATCHET" == skipped ) && ( "${COMPILE:-skipped}" == success || "${COMPILE:-skipped}" == skipped ) && ( "${LOCKS:-skipped}" == success || "${LOCKS:-skipped}" == skipped ) && ( "${SWIFT_TESTS:-skipped}" == success || "${SWIFT_TESTS:-skipped}" == skipped ) ]]; then state=success; fi
           # The iPhone Rust compile of the merge (compile-ios-rust): red is red; skipped is a change it does not reach.
           if [[ "${IOS_RUST:-skipped}" == failure ]]; then state=failure; fi
           description="base $BASE"
@@ -1871,15 +1850,9 @@ jobs:
                 && "${IOS_RUST:-skipped}" != failure && ! "${SWIFT_TESTS:-skipped}" =~ ^(success|skipped|failure)$ ]]; then
             stopped=true
           fi
-          # The same for the app compile.
-          if [[ "$GATES" == success && "$RATCHET" != failure && "${COMPILE:-skipped}" != failure && "${LOCKS:-skipped}" != failure \
-                && "${IOS_RUST:-skipped}" != failure && "${SWIFT_TESTS:-skipped}" != failure \
-                && ! "${SWIFT_APP:-skipped}" =~ ^(success|skipped|failure)$ ]]; then
-            stopped=true
-          fi
           if [[ "$stopped" == true ]]; then
             state=pending
-            description="base $BASE; stopped (gates ${GATES:-none}, ratchet ${RATCHET:-none}, compile ${COMPILE:-none}, locks ${LOCKS:-none}, swift tests ${SWIFT_TESTS:-none}, app ${SWIFT_APP:-none}), no verdict"
+            description="base $BASE; stopped (gates ${GATES:-none}, ratchet ${RATCHET:-none}, compile ${COMPILE:-none}, locks ${LOCKS:-none}, swift tests ${SWIFT_TESTS:-none}), no verdict"
             description=${description:0:140}  # GitHub refuses a status description over 140 characters
           fi
           # A receipt audit (scripts/ci/ci_receipt.py): the gates disagree with a receipt that already posted success.
