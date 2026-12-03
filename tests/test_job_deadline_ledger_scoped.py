@@ -86,9 +86,12 @@ class LedgerScopedTest(unittest.TestCase):
             spec = importlib.util.spec_from_file_location("publish_release_assets_ledger",
                                                           CI / "publish-release-assets.py")
             module = importlib.util.module_from_spec(spec)
+            # Its dataclasses look their module up in sys.modules while it loads.
+            sys.modules[spec.name] = module
             spec.loader.exec_module(module)
             return module._LEDGER
         finally:
+            sys.modules.pop("publish_release_assets_ledger", None)
             os.environ.clear()
             os.environ.update(saved)
 
