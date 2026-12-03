@@ -131,6 +131,8 @@ public final class BrowserChromeView: NSView {
     public var meetsTabStrip = false {
         didSet { if meetsTabStrip != oldValue { addressBar.needsLayout = true; needsLayout = true } }
     }
+    /// A row hosted over another view (the New Tab page's, `init`'s `navigation: false`): its card clip, its navigation.
+    var hosted: HostedRow
     /// The person hid this tab's address bar row (Toggle Omnibar).
     public internal(set) var isOmnibarHidden = false
     let density = DensityBinding()
@@ -184,8 +186,9 @@ public final class BrowserChromeView: NSView {
     /// - Parameter design: the settings the chrome follows live (`browser.showLoadingBar`); the
     ///   app's own by default, a fresh `DesignSettings()` in tests.
     public init(tab: any BrowserTab, suggestionEngine: OmniboxSuggestionEngine = OmniboxSuggestionEngine(),
-                design: DesignSettings = .shared) {
+                design: DesignSettings = .shared, navigation: Bool = true) {
         self.tab = tab
+        hosted = HostedRow(showsNavigation: navigation)
         self.design = design
         addressBar = AddressBarView(suggestionEngine: suggestionEngine)
         // Chromium toolbar glyphs: plain arrows, not chevrons.
@@ -254,8 +257,7 @@ public final class BrowserChromeView: NSView {
         extensionSlot.orientation = .horizontal
         extensionSlot.setAccessibilityLabel(Strings.extensions)
 
-        let navigation = NSStackView(views: [backButton, forwardButton, reloadButton])
-        navigation.translatesAutoresizingMaskIntoConstraints = false
+        let navigation = hosted.group(of: [backButton, forwardButton, reloadButton])
         // NSStackView hugs through its own API, not content hugging. The
         // address bar has no intrinsic width and takes the remaining space.
         navigation.setHuggingPriority(.required, for: .horizontal)
@@ -308,13 +310,11 @@ public final class BrowserChromeView: NSView {
             toolbarButtons.spacing = OmnibarStyle.buttonSpacing(scale: scale())
             navigation.spacing = OmnibarStyle.buttonSpacing(scale: scale())
         }
+        installNavigation(navigation, scale: scale)
         NSLayoutConstraint.activate([
             toolbar.leadingAnchor.constraint(equalTo: leadingAnchor),
             toolbar.trailingAnchor.constraint(equalTo: trailingAnchor),
             toolbarHeight,
-            density.bind(navigation.leadingAnchor.constraint(equalTo: toolbar.leadingAnchor)) { OmnibarStyle.toolbarInset },
-            navigation.centerYAnchor.constraint(equalTo: addressBar.centerYAnchor),
-            density.bind(addressBar.leadingAnchor.constraint(equalTo: navigation.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(extensionSlot.leadingAnchor.constraint(equalTo: addressBar.trailingAnchor)) { OmnibarStyle.barMargin(scale: scale()) },
             density.bind(toolbarButtons.leadingAnchor.constraint(equalTo: extensionSlot.trailingAnchor)) { OmnibarStyle.buttonSpacing(scale: scale()) },
             // Just under required, the one link of the row that gives: a pane's content area starts at zero size, where

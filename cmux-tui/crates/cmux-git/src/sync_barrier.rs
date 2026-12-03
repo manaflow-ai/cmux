@@ -207,12 +207,22 @@ fn try_take(file: File, kind: Kind) -> io::Result<Result<FileLock, File>> {
 /// and share a location even when daemon processes have different TMPDIRs.
 /// Never unlink these inodes, for the same reason as the repository markers.
 ///
-/// One empty file per folder ever probed (every ancestor of every tool path), so /tmp keeps
-/// a few hundred of them on a busy machine. They stay: a reader must take the lease even
-/// before any marker exists, and no process can tell a file nobody will open again from one
-/// a reader is about to lock, so a sweep could split a lease. A reboot clears /tmp.
+/// One empty file per folder ever probed (every ancestor folder of every tool path, and a path
+/// that is not there yet; never a file, [`leases_itself`]), so /tmp keeps some on a busy machine. They stay: no process can tell a file
+/// nobody will open again from one a reader is about to lock, so a sweep could split a lease. A
+/// reboot clears /tmp.
 fn creation_lock(folder: &Path) -> io::Result<File> {
     open(&creation_lock_path(folder), true)
+}
+
+/// Whether a reader leases `path` itself: not when it is an existing regular file (or other
+/// non-folder). A producer begins only on a folder (a clone, a hold's checkout, a mount), and a
+/// probe still leases every folder above the file, the checkout's own included, so a sync that
+/// could begin there still waits for the reader. Every pre-tool probe names the files a tool
+/// reads or writes; leasing each one left one lease file per file ever touched in /tmp
+/// (about 40% of them on one busy machine).
+fn leases_itself(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).map_or(true, |meta| meta.is_dir())
 }
 
 /// Where [`creation_lock`] keeps `folder`'s lease.
@@ -463,8 +473,10 @@ fn probe_with(
     let mut held = Vec::new();
     let mut head_only = false;
     for folder in path.ancestors().filter(|folder| folder.parent().is_some()) {
-        let budget = deadline.saturating_duration_since(Instant::now());
-        held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+        if folder != path.as_path() || leases_itself(folder) {
+            let budget = deadline.saturating_duration_since(Instant::now());
+            held.push(wait_take(creation_lock(folder)?, Kind::Shared, budget)?);
+        }
         let file = match open(&marker(folder)?, false) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
