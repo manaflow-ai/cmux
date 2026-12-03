@@ -366,6 +366,8 @@ public final class LiveCoordinator {
             self?.scheduleFeedSave(archive)
             for session in self?.sessions.values ?? [:].values { session.terminalFeed.itemsChanged(items) }
         }
+        // Saves skip while the newest wait on disk (MEM-CAP): the top as it was just before the reader went deep.
+        feedStore.onLeavingTop = { rows in archive.saveInBackground(rows) }
         let feedActions = MultiMacFeedActions(coordinator: self)
         self.feedActions = feedActions
         feedStore.actions = feedActions
