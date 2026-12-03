@@ -101,17 +101,23 @@ fn a_confirmed_local_install_grants_what_its_card_listed() {
     assert!(!local.grants_on_install("terminal:backend"), "elevated: its own sheet");
 }
 
-/// A local app installed with no card digest (an older client, `cmux apps set`) keeps the tier
-/// defaults, read scopes and sandboxed: its manifest is the maker's file, and no card showed it.
-/// A store app with no digest still gets its card's scopes (its manifest is the catalog's).
+/// Any app installed with no card digest (an older client, `cmux apps set`, a script) keeps the
+/// tier defaults, read scopes and sandboxed: no card showed its scopes, so the person confirmed
+/// none of them. A store app is no exception (base red: a store app with no digest got every
+/// scope it asks for, `net:` included, unsandboxed).
 #[test]
-fn a_local_app_installed_without_a_card_keeps_the_tier_defaults() {
+fn an_app_installed_without_a_card_keeps_the_tier_defaults() {
     let record = install_with(&facts(Tier::Unverified, Source::Local), true, None).unwrap();
     assert_eq!(names(&record.grants), ["workspace:read"]);
     assert!(record.sandboxed);
     assert_eq!(record.source, Source::Local);
     let store = install_with(&facts(Tier::Unverified, Source::Bundled), false, None).unwrap();
-    assert_eq!(names(&store.grants), ["net:api.open-meteo.com", "workspace:read"]);
+    assert_eq!(names(&store.grants), ["workspace:read"], "no card: read scopes only");
+    assert!(store.sandboxed);
+    let card = facts(Tier::Unverified, Source::Bundled);
+    let shown = install_with(&card, false, Some(card.scopes_digest())).unwrap();
+    assert_eq!(names(&shown.grants), ["net:api.open-meteo.com", "workspace:read"]);
+    assert!(!shown.sandboxed, "the card granted the network");
 }
 
 /// The card's digest names the tier and both scope lists: a scope added (or a tier changed)
