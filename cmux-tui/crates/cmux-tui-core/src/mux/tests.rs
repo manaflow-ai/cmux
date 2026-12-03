@@ -76,6 +76,7 @@ mod lone_dock;
 mod matrix;
 mod new_terminal_folder_delta;
 mod notifications;
+mod output_read_window;
 mod pane_close;
 mod project_observe_at_rest;
 mod project_watch_burst;
