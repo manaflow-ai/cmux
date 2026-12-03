@@ -30,6 +30,8 @@ import {
   COMPOSER_MD_FIELD,
   PLUS_PICKER,
 } from "../src/agent-session/acpmux/composerSelectors";
+import { FIELD_GROWTH_SPRINGS, fieldGrowthMotion } from "../src/agent-session/acpmux/composer/fieldGrowth.experiment";
+import { springStepResponse } from "../src/files-panel-motion";
 import { galleryFrame, warmGalleryFrame } from "./support/galleryFrame";
 import { installPaintedFrames } from "./support/paintedFrames";
 import { requireBrowserLane } from "./support/requireBrowserLane";
@@ -69,6 +71,8 @@ type Row = {
 
 await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
   setDefaultTimeout(240_000);
+  /** The spring the field's height runs on in the shipped arm (fieldGrowth.ts), none for `ease` and `instant`. */
+  const GROWTH_SPRING = FIELD_GROWTH_SPRINGS[fieldGrowthMotion.defaultArm];
   const LONG =
     "Please refactor the fetch helper so that every GET retries with exponential backoff and jitter, " +
     "keep POST requests idempotent behind a policy flag, and add tests for the 429 and 503 paths";
@@ -372,6 +376,10 @@ await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
   function motion(samples: Sample[]) {
     let maxStep = 0;
     let steps = 0;
+    // The worst frame past what the field's spring covers of the distance left in that frame's time.
+    let overSpring = 0;
+    let overAt: string | undefined;
+    const end = samples.at(-1)!.boxHeight;
     let textJump = 0;
     let jumpAt: string | undefined;
     for (let index = 1; index < samples.length; index++) {
@@ -380,6 +388,24 @@ await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
       const step = Math.abs(after.boxHeight - before.boxHeight);
       if (step > 0.25) steps++;
       maxStep = Math.max(maxStep, step);
+      if (step > 0.25 && GROWTH_SPRING) {
+        // From rest the spring covers springStepResponse(dt) of the way in a frame dt long (62% at 60 Hz for the
+        // shipped snap arm); moving, at most 1 - e^(-omega dt) of what is left (88%). A frame that covers all of
+        // what was left, on its own, is a jump. The animation's clock is the frame's begin time, which runs up
+        // to a frame ahead of the callbacks' performance.now() (Chromium: 61% in an 8.8 ms gap), so a frame is
+        // read as its gap plus one 60 Hz frame, capped at two, with half a pixel of slack.
+        const dt = Math.min(after.at - before.at + 1000 / 60, 2000 / 60) / 1000;
+        const previous = samples[index - 2];
+        const fromRest = !previous || Math.abs(before.boxHeight - previous.boxHeight) <= 0.25;
+        const omega = (2 * Math.PI) / GROWTH_SPRING.response;
+        const share = fromRest ? springStepResponse(GROWTH_SPRING, dt) : 1 - Math.exp(-omega * dt);
+        const left = Math.abs(end - before.boxHeight);
+        const over = step - (share * left + 0.5);
+        if (over > overSpring) {
+          overSpring = over;
+          overAt = `frame ${index}: ${fmt(before.boxHeight)}->${fmt(after.boxHeight)} in ${fmt(dt * 1000)} ms, ${fmt(step)} of ${fmt(left)} px left (${fromRest ? "from rest" : "moving"}, spring allows ${Math.round(share * 100)}%)`;
+        }
+      }
       // A line the top edge covers in either frame is not drawn there: a growth draws every line in
       // its final place and uncovers the top one as the edge rises (fieldGrowth.ts), so only a line
       // shown in both frames can jump.
@@ -394,7 +420,7 @@ await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
       }
     }
     const total = Math.abs(samples.at(-1)!.boxHeight - samples[0]!.boxHeight);
-    return { maxStep, steps, total, textJump: Math.max(0, textJump), jumpAt };
+    return { maxStep, steps, total, textJump: Math.max(0, textJump), jumpAt, overSpring, overAt };
   }
 
   for (const [engine] of engines) {
@@ -537,14 +563,26 @@ await requireBrowserLane("composer-geometry-stable.test.ts", async () => {
             moved.textJump <= 1,
             `${label}: text moved ${fmt(moved.textJump)} px past the box's own edge (${moved.jumpAt ?? ""})`,
           );
-          // A height change is a motion over frames, never one step: no frame takes half of it.
-          const smooth = Math.max(4, 0.5 * moved.total);
+          // A height change is a motion over frames, never one step: no frame covers more of the distance left
+          // than the field's own spring does in that frame's time (fieldGrowth.ts; the shipped `snap` arm, Leo
+          // 2026-11-23 "feeling nigh instant", covers 62% in its first 60 Hz frame by design). An arm with no
+          // spring (ease, instant): no frame takes half of it.
+          const smooth = Math.max(
+            4,
+            (GROWTH_SPRING ? springStepResponse(GROWTH_SPRING, 1 / 60) : 0.5) * moved.total + 1,
+          );
           if (moved.total > 4) {
             fail(moved.steps >= 3, `${label}: the box's ${fmt(moved.total)} px change spans ${moved.steps} frames`);
-            fail(
-              moved.maxStep <= smooth,
-              `${label}: the box moved ${fmt(moved.maxStep)} px of its ${fmt(moved.total)} px change in one frame (heights ${heights.join(" ")})`,
-            );
+            if (GROWTH_SPRING)
+              fail(
+                moved.overSpring <= 0,
+                `${label}: the box outran its spring by ${fmt(moved.overSpring)} px in one frame (${moved.overAt}; heights ${heights.join(" ")})`,
+              );
+            else
+              fail(
+                moved.maxStep <= smooth,
+                `${label}: the box moved ${fmt(moved.maxStep)} px of its ${fmt(moved.total)} px change in one frame (heights ${heights.join(" ")})`,
+              );
           }
           // Chromium's own layout-shift record: no part of the composer jumps in one frame.
           if (observed)

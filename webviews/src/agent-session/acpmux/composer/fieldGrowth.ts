@@ -3,10 +3,10 @@ import type { EditorView } from "@milkdown/kit/prose/view";
 import { FIELD_GROWTH_EVENT, TILE_SHAPE_EVENT, markGrowthPending, type FieldGrowthDetail } from "./fieldGrowthEvent";
 import { experimentArm } from "../../../experiments/experiment";
 import { SETTLING_SCROLLER_ATTRIBUTE } from "../../../scrollers";
-import { MOTION_SPRINGS, springCurve, type SpringParameters } from "../../../files-panel-motion";
+import { springCurve } from "../../../files-panel-motion";
 import { MOTION_EASE_OUT, MOTION_MS } from "../../../motion/scale.generated";
 import { motionMode } from "../../../ui/motion/motionMode";
-import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment";
+import { FIELD_GROWTH_SPRINGS, fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment";
 
 // The prompt field's height moves to its text's on one motion, not in a step per line (Leo,
 // 2026-11-07: "it's like the composer kind of doesn't grow smoothly. It grows in bursts."). The
@@ -56,13 +56,6 @@ import { fieldGrowthMotion, type FieldGrowthArm } from "./fieldGrowth.experiment
 // clear's shrink (FieldGrowthDetail.outside), and the field collapses on the rows' clock instead.
 // Nothing runs at rest: the animation, the text's observer and the motion gate's watch exist only
 // while the field moves, and all go when it lands or the editor goes.
-
-/** The spring arms' springs; `ease` and `instant` have none. */
-const SPRINGS: Partial<Record<FieldGrowthArm, SpringParameters>> = {
-  snap: { response: 0.05, dampingFraction: 1 },
-  spring: MOTION_SPRINGS.move,
-  soft: { response: 0.24, dampingFraction: 1 },
-};
 
 type Motion = {
   /** The running animation; replaced, at the same time on the same curve, when an edit keeps its end. */
@@ -149,7 +142,7 @@ export function growthHoldsText(scroller: HTMLElement): boolean {
 /** Keyframes and timing of a move from `from` to `to` px on `arm`, over at most `remaining` ms. */
 function growthFrames(arm: FieldGrowthArm, from: number, to: number, remaining?: number) {
   const frame = (height: number): Keyframe => ({ height: `${height}px` });
-  const spring = SPRINGS[arm];
+  const spring = FIELD_GROWTH_SPRINGS[arm];
   if (spring) {
     // The spring sampled as height keyframes (linearly interpolated), so every engine runs it the
     // same, with no `linear()` easing (WebKit before Safari 17.2 has none).
@@ -398,12 +391,39 @@ export function fieldGrowth(external: () => boolean): Plugin {
       };
       attach();
       // A tile's new shape, told in its render's commit: the move starts before this frame's layout.
-      // The tiles' observer above is the fallback for a change no render tells (a picture decoding).
+      // The tiles' observer above is the fallback for a change no render or load tells.
       const shaped = () => {
         observeTiles();
         follow();
       };
       view.dom.addEventListener(TILE_SHAPE_EVENT, shaped);
+      // A tile's picture arriving takes its size in the load's own task, before the frame's layout: the
+      // move starts there. Left to the tiles' observer, it started after layout and the frame drew the
+      // end height (WebKit: 70.8 -> 100 px in one frame on a pasted screenshot, composer-geometry-stable).
+      const pictured = (event: Event) => {
+        const target = event.target as Element | null;
+        if (target?.tagName === "IMG" && target.closest("[data-inline-attachment]")) shaped();
+      };
+      view.dom.addEventListener("load", pictured, true);
+      // Anything else a tile changes on its own render (a pasted picture's size read from its header, its
+      // thumbnail arriving) re-renders only the chip, so no TILE_SHAPE_EVENT fires and the tiles' observer
+      // saw it after layout: the frame drew the end height (70.8 -> 100 px, composer-geometry-stable).
+      // A mutation inside a tile is told in a microtask, before that frame's layout: the move starts there.
+      const retiled =
+        typeof MutationObserver === "function"
+          ? new MutationObserver((records) => {
+              for (const record of records) {
+                const at = record.target instanceof Element ? record.target : record.target.parentElement;
+                if (at?.closest("[data-inline-attachment]")) return shaped();
+              }
+            })
+          : undefined;
+      retiled?.observe(view.dom, {
+        subtree: true,
+        childList: true,
+        attributes: true,
+        attributeFilter: ["style", "class", "src"],
+      });
       return {
         update(next, previous) {
           if (!scroller) attach();
@@ -444,6 +464,8 @@ export function fieldGrowth(external: () => boolean): Plugin {
         },
         destroy() {
           view.dom.removeEventListener(TILE_SHAPE_EVENT, shaped);
+          view.dom.removeEventListener("load", pictured, true);
+          retiled?.disconnect();
           tileObserver?.disconnect();
           endEditWait();
           restObserver?.disconnect();
