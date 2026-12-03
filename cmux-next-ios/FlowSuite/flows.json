@@ -385,7 +385,8 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift"
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
       ]
     },
     {
