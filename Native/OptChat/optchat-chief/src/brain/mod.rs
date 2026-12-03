@@ -104,6 +104,9 @@ pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
 pub enum Input {
+    /// The brain's timer is due (`sleep_clock::Timer`, or the wait's timeout
+    /// where there is none): everything due fires.
+    Tick,
     Daemon(Box<DaemonEvent>),
     Agents(Box<AgentEvent>),
     /// A turn worker settled the view and asks for its turn (None: nothing to
@@ -1080,6 +1083,11 @@ pub struct Brain {
     /// stamps events): a subagent session that closed before it closed
     /// with the last host (`resume_closed`).
     born_ms: u64,
+    /// How long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`); tests set their own (`set_sleep_clock`).
+    sleep_clock: Arc<dyn Fn() -> u64 + Send + Sync>,
+    /// The sleeps this host has seen, so a late wake can say the Mac slept.
+    sleeps: crate::sleep_clock::Sleeps,
     /// Each running subagent's folded events (sub_watch.rs), by id: kept
     /// between ticks so each tick reads only the new events.
     watches: HashMap<String, crate::sub_watch::Watch>,
@@ -1388,6 +1396,8 @@ impl Brain {
             machine_over: None,
             clock: Arc::new(now_ms),
             born_ms: now_ms(),
+            sleep_clock: Arc::new(crate::sleep_clock::slept_ms),
+            sleeps: Default::default(),
             watches: HashMap::new(),
             sub_close_on_finish: false,
             resume_policy: Some(crate::auto_resume::ResumePolicy::default()),
@@ -1673,9 +1683,24 @@ impl Brain {
         self.clock = clock;
     }
 
-    /// Red-test stub: the fix reads this clock.
+    /// The clock of how long the machine has slept since boot, in ms
+    /// (`sleep_clock::slept_ms`): a late wake reads it to say why.
     pub fn set_sleep_clock(&mut self, clock: Arc<dyn Fn() -> u64 + Send + Sync>) {
-        let _ = clock;
+        self.sleep_clock = clock;
+        self.sleeps = Default::default();
+        self.observe_sleep(now_ms());
+    }
+
+    /// Reads the sleep clock at wall time `now_ms`: a sleep since the last
+    /// read is kept as the span that ends now.
+    pub(super) fn observe_sleep(&mut self, now_ms: u64) {
+        let slept = (self.sleep_clock)();
+        self.sleeps.observe(slept, now_ms);
+    }
+
+    /// Why something due at `due_ms` comes only at `now_ms`.
+    pub(super) fn late_reason(&self, due_ms: u64, now_ms: u64) -> String {
+        crate::sleep_clock::late_reason(due_ms, now_ms, self.born_ms, self.sleeps.spans())
     }
 
     /// Caps the subagents at work at once (None: no cap, the default).
@@ -1749,6 +1774,23 @@ impl Brain {
     pub fn run(mut self, rx: Receiver<Input>) -> String {
         self.rearm_auto_resumes();
         self.rearm_watches();
+        // The timers wait on the clock that counts sleep (sleep_clock.rs): a
+        // wait on an Instant stands still while the Mac sleeps, so a wake due
+        // during a sleep came late by the whole sleep. Where the platform has
+        // no such clock, the wait falls back to `recv_timeout`.
+        let tick = self.tx.clone();
+        let timer = match crate::sleep_clock::Timer::start(move || tick.send(Input::Tick).is_ok()) {
+            Ok(timer) => Some(timer),
+            Err(e) => {
+                (self.log)(&format!(
+                    "no timer that counts sleep ({e}): a wake due while the Mac sleeps comes late"
+                ));
+                None
+            }
+        };
+        // The deadline the timer holds; None: disarmed.
+        let mut armed: Option<Instant> = None;
+        self.observe_sleep(now_ms());
         loop {
             if let Some(fatal) = &self.fatal {
                 return fatal.clone();
@@ -1757,7 +1799,7 @@ impl Brain {
             // out of `next_timer`, which waits only for the outbox and resume.
             // So does the watch on permission requests nobody answers
             // (approvals.rs).
-            let timer = [
+            let deadline = [
                 self.next_timer(),
                 self.next_wake(),
                 self.next_automation_due(),
@@ -1770,34 +1812,64 @@ impl Brain {
             .into_iter()
             .flatten()
             .min();
-            let input = match timer {
-                Some(at) => match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
-                    Ok(input) => input,
-                    Err(RecvTimeoutError::Timeout) => {
-                        self.on_timer();
-                        self.fire_wakes_at(now_ms());
-                        self.fire_automations_at(now_ms());
-                        self.fire_reply_checks_at(now_ms());
-                        self.fire_outcome_checks_at(now_ms());
-                        self.fire_check_in();
-                        self.fire_cloud_checks_if_due();
-                        let now = (self.clock)();
-                        self.deny_overdue_permissions_at(now);
-                        continue;
+            let input = match (&timer, deadline) {
+                (Some(timer), _) => {
+                    if deadline != armed {
+                        let set = match deadline {
+                            Some(at) => timer.arm(at.saturating_duration_since(Instant::now())),
+                            None => timer.disarm(),
+                        };
+                        if let Err(e) = set {
+                            return format!("arming the brain's timer: {e}");
+                        }
+                        armed = deadline;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return "input channel closed".into(),
-                },
-                None => match rx.recv() {
+                    match rx.recv() {
+                        Ok(Input::Tick) => {
+                            armed = None;
+                            Input::Tick
+                        }
+                        Ok(input) => input,
+                        Err(_) => return "input channel closed".into(),
+                    }
+                }
+                (None, Some(at)) => {
+                    match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+                        Ok(input) => input,
+                        Err(RecvTimeoutError::Timeout) => Input::Tick,
+                        Err(RecvTimeoutError::Disconnected) => {
+                            return "input channel closed".into();
+                        }
+                    }
+                }
+                (None, None) => match rx.recv() {
                     Ok(input) => input,
                     Err(_) => return "input channel closed".into(),
                 },
             };
+            self.observe_sleep(now_ms());
             self.step(input);
         }
     }
 
+    /// A timer is due (`Input::Tick`): fires everything due now. Each part
+    /// checks its own deadline, so an early tick (the Mac woke before an
+    /// awake-time deadline) fires only what is due.
+    fn on_tick(&mut self) {
+        self.on_timer();
+        self.fire_wakes_at(now_ms());
+        self.fire_automations_at(now_ms());
+        self.fire_reply_checks_at(now_ms());
+        self.fire_outcome_checks_at(now_ms());
+        self.fire_check_in();
+        self.fire_cloud_checks_if_due();
+        let now = (self.clock)();
+        self.deny_overdue_permissions_at(now);
+    }
+
     pub fn step(&mut self, input: Input) {
         match input {
+            Input::Tick => self.on_tick(),
             Input::Daemon(event) => self.on_daemon(*event),
             Input::Agents(event) => self.on_agents(*event),
             Input::Settled { reply, deferred } => {
