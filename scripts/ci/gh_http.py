@@ -67,7 +67,12 @@ except ImportError:
                     found.append(float(str(value or "").strip()))
                 except ValueError:
                     pass
-            ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
+            # job_deadline.ledger_dir(): this job's own ledger, never an earlier job's on a reused runner.
+            run = env.get("GITHUB_RUN_ID") or ""
+            job = env.get("RUNNER_TRACKING_ID") or (
+                f"{run}-{env.get('GITHUB_RUN_ATTEMPT') or 1}-{env.get('GITHUB_JOB') or ''}" if run else "")
+            ledger = (Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait"
+                      / (f"job-{job}" if job else "") / "deadline")
             try:
                 found.append(float(ledger.read_text().strip()))
             except (OSError, ValueError):

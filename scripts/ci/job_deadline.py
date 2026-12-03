@@ -10,7 +10,7 @@ The epoch second the job ends is the earliest of:
 - JOB_END_EPOCH, written to $GITHUB_ENV once per job, from the job's timeout-minutes, by
   `gh_budget_wait.sh --install --job-minutes N` or `job_deadline.sh --set N`;
 - GH_HTTP_DEADLINE_AT, gh_http.py's epoch from a job's GH_HTTP_DEADLINE_S;
-- the deadline file `--install --job-minutes` leaves in $RUNNER_TEMP/gh-budget-wait.
+- the deadline file `--install --job-minutes` leaves in this job's ledger_dir() (gh_budget_wait.sh's).
 None of them set is no known deadline: the wait keeps its own bound.
 
 fits(WANT, ...) is the check: True when a WANT-second wait ends LEAVE_S before the deadline (or no deadline
@@ -41,11 +41,27 @@ def _epoch(value) -> float | None:
         return None
 
 
+def ledger_dir(env=None) -> Path:
+    """gh_budget_wait.sh's ledger directory (its deadline, its seconds waited), this job's alone.
+
+    a self-hosted runner can keep $RUNNER_TEMP across jobs: on 2026-12-03 an earlier job's 08:31Z deadline left in
+    $RUNNER_TEMP/gh-budget-wait cut RFD 0135 gates (move) at 09:30Z, five hours before its own 14:29Z (run
+    47076421035, "not started, the job ends at 08:31Z"). So the directory is keyed by the runner's per-job
+    RUNNER_TRACKING_ID, else run, attempt and job; outside a runner neither is set and it is the bare directory.
+    Every shell and Python copy builds the same path (tests/test_job_deadline_ledger_scoped.py)."""
+    env = os.environ if env is None else env
+    base = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait"
+    run = env.get("GITHUB_RUN_ID") or ""
+    job = env.get("RUNNER_TRACKING_ID") or (
+        f"{run}-{env.get('GITHUB_RUN_ATTEMPT') or 1}-{env.get('GITHUB_JOB') or ''}" if run else "")
+    return base / f"job-{job}" if job else base
+
+
 def end_epoch(env=None) -> float | None:
     """The epoch second this job ends (module doc), or None when unknown."""
     env = os.environ if env is None else env
     found = [_epoch(env.get(ENV)), _epoch(env.get("GH_HTTP_DEADLINE_AT"))]
-    ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
+    ledger = ledger_dir(env) / "deadline"
     try:
         found.append(_epoch(ledger.read_text()))
     except OSError:
