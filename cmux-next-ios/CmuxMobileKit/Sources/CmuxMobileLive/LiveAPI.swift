@@ -353,12 +353,29 @@ public struct LiveAPI: Sendable {
     private func relayCacheSend(
         pathAndQuery: String, json: String?, missing: Bool
     ) async throws -> (data: Data, cachedAtMs: UInt64?)? {
+        #if canImport(CmuxMobileLinkFFI)
+        // A nearer cache host, when one is set and measured faster (``RelayCacheServer``).
+        let origin = await RelayCacheServer.shared.origin(service: baseURL)
+        if origin != baseURL {
+            do {
+                return try await relayCacheSend(origin: origin, pathAndQuery: pathAndQuery, json: json, missing: missing)
+            } catch {
+                await RelayCacheServer.shared.ownFailed(service: baseURL)
+            }
+        }
+        #endif
+        return try await relayCacheSend(origin: baseURL, pathAndQuery: pathAndQuery, json: json, missing: missing)
+    }
+
+    private func relayCacheSend(
+        origin: URL, pathAndQuery: String, json: String?, missing: Bool
+    ) async throws -> (data: Data, cachedAtMs: UInt64?)? {
         let parts = pathAndQuery.split(separator: "?", maxSplits: 1)
-        var components = URLComponents(url: baseURL.appending(path: String(parts.first ?? "")), resolvingAgainstBaseURL: false)
+        var components = URLComponents(url: origin.appending(path: String(parts.first ?? "")), resolvingAgainstBaseURL: false)
         if parts.count == 2 { components?.percentEncodedQuery = String(parts[1]) }
         guard let url = components?.url else { throw Failure(status: 0, code: "bad_request", message: "relay cache path") }
         var request = URLRequest(url: url)
-        request.timeoutInterval = 15
+        request.timeoutInterval = origin == baseURL ? 15 : 5
         if let json {
             request.httpMethod = "POST"
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
