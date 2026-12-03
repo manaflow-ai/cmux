@@ -414,14 +414,21 @@ import UIKit
         collectionView.contentOffset.y = end()
         host.list.readerMoved()
         host.settle()
-        collectionView.onLayout = { [unowned host] in
-            guard collectionView.contentOffset.y > end() + 0.5 else { return }
-            collectionView.contentOffset.y = end()
+        var clamps = 0
+        collectionView.onLayout = { [unowned host, unowned collectionView] in
+            let end = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+            guard collectionView.contentOffset.y > end + 0.5 else { return }
+            clamps += 1
+            collectionView.contentOffset.y = end
             host.list.readerMoved()
         }
+        defer { collectionView.onLayout = nil }
         host.rows[58].height = 20
         host.rows[59].height = 20
         host.show()
+        // The update's own restore left the host's clamp alone (no later pass needed to clamp again).
+        #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "after the update the offset is \(collectionView.contentOffset.y - end()) pt past the end")
+        #expect(clamps >= 1, "the host never clamped: the update left the offset inside the content")
         host.settle()
         #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "the offset is \(collectionView.contentOffset.y - end()) pt past the end")
     }
@@ -437,15 +444,21 @@ import UIKit
         collectionView.contentOffset.y = end()
         host.list.readerMoved()
         host.settle()
-        collectionView.onLayout = { [unowned host] in
-            guard collectionView.contentOffset.y > end() + 0.5 else { return }
-            collectionView.contentOffset.y = end()
+        var clamps = 0
+        collectionView.onLayout = { [unowned host, unowned collectionView] in
+            let end = max(0, collectionView.contentSize.height - collectionView.bounds.height)
+            guard collectionView.contentOffset.y > end + 0.5 else { return }
+            clamps += 1
+            collectionView.contentOffset.y = end
             host.list.readerMoved()
         }
+        defer { collectionView.onLayout = nil }
         let applies = host.list.snapshotApplies
         host.rows[58].height = 20
         host.rows.removeLast()
         host.show()
+        #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "after the update the offset is \(collectionView.contentOffset.y - end()) pt past the end")
+        #expect(clamps >= 1, "the host never clamped: the update left the offset inside the content")
         host.settle()
         #expect(host.list.snapshotApplies == applies + 1, "the update applied no snapshot: the test missed its path")
         #expect(abs(collectionView.contentOffset.y - end()) <= 0.5, "the offset is \(collectionView.contentOffset.y - end()) pt past the end")
