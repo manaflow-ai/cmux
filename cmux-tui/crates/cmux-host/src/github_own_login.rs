@@ -81,10 +81,16 @@ pub fn probe(gh: &OsString, token: &str, repo: &str) -> Reach {
     run_gh_i(gh, token, &format!("repos/{repo}")).map_or(Reach::None, |raw| reach_of_response(&raw))
 }
 
+/// Why [`run_gh_i`] has no answer: gh could not be run here at all, or it gave nothing in time.
+enum GhFailed {
+    Missing,
+    NoAnswer,
+}
+
 /// `gh api -i PATH` with the carried token: the raw answer (headers, blank line, body) once gh
 /// finished inside [`PROBE_WAIT`]. gh exits non-zero on a 4xx and still prints it, so the exit
 /// status is not read.
-fn run_gh_i(gh: &OsString, token: &str, path: &str) -> Option<String> {
+fn run_gh_i(gh: &OsString, token: &str, path: &str) -> Result<String, GhFailed> {
     let mut child = cmux_process::Command::new(gh)
         .args(["api", "-i", path])
         .env("GH_TOKEN", token)
@@ -98,15 +104,16 @@ fn run_gh_i(gh: &OsString, token: &str, path: &str) -> Option<String> {
         .stdout(cmux_process::Stdio::piped())
         .stderr(cmux_process::Stdio::null())
         .spawn()
-        .ok()?;
+        .map_err(|_| GhFailed::Missing)?;
     // The Child is owned here: a drop past the wait ends gh with it, and an unfinished gh is
     // never read (the read would wait for it).
     if !matches!(child.wait_timeout(PROBE_WAIT), Ok(Some(_))) {
-        return None;
+        return Err(GhFailed::NoAnswer);
     }
     let mut out = String::new();
-    child.stdout.take()?.take(PROBE_READ).read_to_string(&mut out).ok()?;
-    Some(out)
+    let stdout = child.stdout.take().ok_or(GhFailed::NoAnswer)?;
+    stdout.take(PROBE_READ).read_to_string(&mut out).map_err(|_| GhFailed::NoAnswer)?;
+    Ok(out)
 }
 
 /// A `gh api -i` answer split into status, headers and body.
@@ -303,7 +310,7 @@ pub fn login_command(args: &[String]) -> u8 {
 }
 
 /// `cmux github login check`: asks GitHub whether the carried login still works, and says the next
-/// step when it does not (0 works, 3 rejected, 4 no answer, 1 no login or unreadable).
+/// step when it does not (0 works, 3 rejected, 4 no answer, 1 no login, unreadable or no gh).
 fn check(home: &Path) -> u8 {
     let token = match token(home) {
         Ok(Some(token)) => token,
@@ -320,12 +327,25 @@ fn check(home: &Path) -> u8 {
     };
     // No answer is asked again inside CHECK_PATIENCE, so the check answers instead of telling the
     // person to run it again (Leo, 2026-11-22: "vacuous decisions like that should be just done").
-    let health = Patience::new("GitHub to answer", CHECK_PATIENCE)
-        .run(|| match run_gh_i(&probe_gh(), &token, "user").map(|raw| health_of(&raw)) {
-            None | Some(Health::Unknown) => Err(Attempt::Retry(Health::Unknown)),
-            Some(known) => Ok(known),
-        })
-        .unwrap_or_else(|unknown| unknown);
+    // A gh that cannot run here is never asked again: no later try could pass.
+    let started = std::time::Instant::now();
+    let health = Patience::new("GitHub to answer", CHECK_PATIENCE).run(|| {
+        match run_gh_i(&probe_gh(), &token, "user").map(|raw| health_of(&raw)) {
+            Ok(Health::Unknown) | Err(GhFailed::NoAnswer) => {
+                Err(Attempt::Retry(GhFailed::NoAnswer))
+            }
+            Err(GhFailed::Missing) => Err(Attempt::Fail(GhFailed::Missing)),
+            Ok(known) => Ok(known),
+        }
+    });
+    let health = match health {
+        Ok(health) => health,
+        Err(GhFailed::Missing) => {
+            println!("cannot run gh on this machine to check the carried login");
+            return 1;
+        }
+        Err(GhFailed::NoAnswer) => Health::Unknown,
+    };
     match health {
         Health::Active { login, scopes } => {
             let who = if login.is_empty() {
@@ -351,7 +371,7 @@ fn check(home: &Path) -> u8 {
         Health::Unknown => {
             println!(
                 "GitHub did not answer the check of the carried login in {} s (offline, or GitHub is busy)",
-                CHECK_PATIENCE.as_secs()
+                started.elapsed().as_secs()
             );
             4
         }

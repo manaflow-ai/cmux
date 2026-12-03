@@ -215,7 +215,8 @@ fn run<H: Http>(rx: &Receiver<Msg<H>>, stop: &Arc<Stop>, now: fn() -> u64, log: 
                         Ask::Github(ask) => answer(client.as_deref_mut(), ask, now(), log),
                         Ask::Preview(ask) => match (client.as_deref_mut(), ask) {
                             (_, Err(why)) => github::refusal("request.invalid", &why),
-                            // Not bound yet: a later ask can pass, as for a GitHub ask (#56203).
+                            // Not bound yet: a later ask can pass. The preview CLI asks again
+                            // (`preview::ask_agent`) before it shows this.
                             (None, _) => github::transient_refusal(
                                 "vm.unbound",
                                 "This machine is not bound to cmux Cloud yet.",

@@ -61,7 +61,7 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
     cloud_preview_port: "--port には 1 から 65535 までの整数を指定してください",
     cloud_preview_target: "--target は machine:ID の形式で指定してください",
     cloud_preview_machine_option: "Mac でプレビューを取得するには --target machine:ID を指定してください。Cloud マシン内では省略してください。",
-    cloud_preview_agent_unavailable: "Mac では --target machine:ID を指定してください。Cloud マシン内では、このマシンの Cloud エージェントがまだ動いていません。",
+    cloud_preview_agent_unavailable: "Mac では --target machine:ID を指定してください。Cloud マシン内では、このマシンに問い合わせ先の Cloud エージェントがありません。このマシンを更新してください。",
     cloud_preview_unfinished: "プレビューの操作が完了しませんでした。マシンの接続を確認してください。",
     cloud_preview_missing_result: "アプリからプレビューの結果が返されませんでした。",
     cloud_preview_failed: "プレビューのリクエストに失敗しました。",

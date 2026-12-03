@@ -181,11 +181,11 @@ impl CmuxModels {
             Self::SignedOut => "cmux models need you signed in to cmux",
             Self::Off => "cmux models are not available on this cmux deployment",
             Self::Empty => "no cmux models are available here yet: the model router lists none",
-            // retry-prompt-ok: answers the person's own add of a cmux models endpoint (its model
-            // list check), which only they redo; busy is the router's rate limit, waited out.
+            // retry-prompt-ok: the router's rate limit (429), a window the person waits out; an ask
+            // sooner is refused again.
             Self::Busy => "cmux models are busy: try again in a minute",
-            // retry-prompt-ok: the same add of an endpoint, as above
-            Self::Down => "cmux models are not answering right now: try again in a few minutes",
+            // Asked again before it says so (`fetch_model_list`).
+            Self::Down => "cmux models are not answering right now",
         }
     }
 
@@ -919,34 +919,48 @@ pub(crate) async fn fetch_model_list(
         .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|e| format!("cannot make the request: {e}"))?;
-    let mut request = client.get(url);
-    if kind == Kind::Anthropic {
-        request = request.header("anthropic-version", "2023-06-01");
-    }
-    if let Some(key) = key.filter(|k| !k.is_empty()) {
-        request = request.bearer_auth(key);
+    let request = || {
+        let mut request = client.get(url);
         if kind == Kind::Anthropic {
-            request = request.header("x-api-key", key);
+            request = request.header("anthropic-version", "2023-06-01");
         }
-    }
-    let response = request.send().await.map_err(|e| {
-        if e.is_timeout() {
-            format!("the endpoint did not answer in {} s", timeout.as_secs())
-        } else if certificate_error(&e) {
-            "the endpoint's TLS certificate could not be verified".to_owned()
-        } else {
-            "the endpoint was not reached: check the base URL".to_owned()
+        if let Some(key) = key.filter(|k| !k.is_empty()) {
+            request = request.bearer_auth(key);
+            if kind == Kind::Anthropic {
+                request = request.header("x-api-key", key);
+            }
         }
-    })?;
-    let status = response.status().as_u16();
-    let provider = reqwest::Url::parse(url).ok();
-    let host = provider.as_ref().and_then(reqwest::Url::host_str);
+        request
+    };
     // cmux's model router (its list sits at `<base>/models`): its states read as its own.
     let cmux = url
         .split('?')
         .next()
         .and_then(|path| path.strip_suffix("/models"))
         .is_some_and(is_cmux_models_url);
+    // The router answering 502 or 503 is asked again after 1 s, then 3 s (a free read of its
+    // list) before it reads as down.
+    let mut waits = [1, 3].into_iter().map(std::time::Duration::from_secs);
+    let response = loop {
+        let response = request().send().await.map_err(|e| {
+            if e.is_timeout() {
+                format!("the endpoint did not answer in {} s", timeout.as_secs())
+            } else if certificate_error(&e) {
+                "the endpoint's TLS certificate could not be verified".to_owned()
+            } else {
+                "the endpoint was not reached: check the base URL".to_owned()
+            }
+        })?;
+        match waits.next() {
+            Some(wait) if cmux && matches!(response.status().as_u16(), 502 | 503) => {
+                tokio::time::sleep(wait).await;
+            }
+            _ => break response,
+        }
+    };
+    let status = response.status().as_u16();
+    let provider = reqwest::Url::parse(url).ok();
+    let host = provider.as_ref().and_then(reqwest::Url::host_str);
     if !(200..=299).contains(&status) {
         match status {
             404 if cmux => return Err(format!("{} (HTTP 404)", CmuxModels::Off.message())),
