@@ -168,7 +168,8 @@ extension PaneCommitMotionTests {
         let (harness, screen) = try Self.padded(.dividers, Zoom.screens(), Zoom.screens(zoomedOn: "p4"), focused: "p4")
         defer { harness.window.closeAfterTest() }
         let host = try #require(Self.hosts(of: screen)["p4"], "the pane that zooms does not show")
-        try #require(Self.move(of: try #require(host.layer)).moves, "SETUP: the pane that zooms has no move")
+        let hostLayer = try #require(host.layer)
+        try #require(Self.move(of: hostLayer).moves, "SETUP: the pane that zooms has no move")
         #expect(Commit.near(host.clipView.frame, host.bounds), "SETUP: an edge-to-edge pane's clip is not its rect: \(host.clipView.frame)")
         #expect(!Self.move(of: try #require(host.clipView.layer)).moves, "an edge-to-edge pane's clip got a move of its own")
     }
