@@ -194,14 +194,30 @@ def _run_bounded(command, timeout, watch: str | None = None, max_bytes: int | No
             return 124, _end(proc)
 
 
+def scratch_root() -> tuple[str, int]:
+    """The folder a trace is written in and its volume's free bytes: of the temporary folder and the fleet's shared
+    cache (CI_SHARED_CACHE_DIR), the one with the most room. A fleet step's TMPDIR is /tmp/cbw-<hash>, a 3.8 GiB disk
+    image, so a trace there was always refused (cmux20-bench 2026-12-02: 3 GiB free in it, 26 GiB on the data
+    volume)."""
+    roots = [tempfile.gettempdir()] + [p for p in [os.environ.get("CI_SHARED_CACHE_DIR")] if p and os.path.isdir(p)]
+    sized = []
+    for root in roots:
+        try:
+            sized.append((free_bytes(root), root))
+        except OSError:
+            pass
+    free, root = max(sized) if sized else (0, roots[0])
+    return root, free
+
+
 def record(pid: int, seconds: int = 10, max_bytes: int = MAX_BYTES, min_free: int = MIN_FREE) -> dict:
     """{"seconds", "threads": {tid: {...}}} for `pid`, or {"error": ...}. Nothing is left on disk. At most
     MAX_SECONDS; refused below `min_free` free bytes; ended past `max_bytes`."""
     seconds = max(1, min(int(seconds), MAX_SECONDS))
-    free = free_bytes(tempfile.gettempdir())
+    root, free = scratch_root()
     if free < min_free:
         return {"error": f"only {free >> 30} GiB free (a trace needs {min_free >> 30} GiB free): not recorded"}
-    scratch = tempfile.mkdtemp(prefix=f"thread-wakes-{pid}-")
+    scratch = tempfile.mkdtemp(prefix=f"thread-wakes-{pid}-", dir=root)
     try:
         trace = os.path.join(scratch, "rest.trace")
         rc, log = _run_bounded(["xcrun", "xctrace", "record", "--template", "System Trace", "--attach", str(pid),

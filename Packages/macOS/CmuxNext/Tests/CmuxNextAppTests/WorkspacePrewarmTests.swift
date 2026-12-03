@@ -2,7 +2,9 @@ import AppKit
 @testable import CmuxNextApp
 @testable import CmuxNextDaemon
 import CmuxNextCompat
+import CmuxNextDesignTokens
 import CmuxNextHibernation
+import Foundation
 import Testing
 
 /// Workspace warm-up (plans/cmux-next/workspace-prewarm-DESIGN.md), on a real window of a large session: a rest on a
@@ -68,6 +70,31 @@ struct WorkspacePrewarmTests {
 
             controller.prewarm.budgetOverride = WorkspacePrewarmBudget(pressure: .critical, lowPower: false, physicalBytes: 64 << 30)
             #expect(controller.prewarm.budget == .none, "critical pressure still warms")
+        }
+    }
+
+    /// The warm-up's budget follows the app's level (`MemoryPressureEvents`, a source the test drives), read when a rest
+    /// asks for it: the kernel's warning never reached the app as an event, yet the budget is the warning one and a rest
+    /// mounts nothing; the level back at normal (again no event) gives the full budget, and the next rest mounts its view.
+    @Test func theBudgetAsksTheAppsLevel() async throws {
+        _ = NSApplication.shared
+        let source = ManualMemoryPressureSource()
+        source.level = .warning
+        let services = AppServices(environment: AppEnvironment.current([:]), memoryPressureSource: source)
+        try await LargeSessionWindowFixture.withController(.large, services: services) { store, controller in
+            let budget = { (level: MemoryPressureLevel) in
+                WorkspacePrewarmBudget(pressure: level, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+            }
+            #expect(controller.prewarm.budget == budget(.warning), "the budget did not read the warning: \(controller.prewarm.budget)")
+            let target = try Self.id(3, in: store)
+            controller.prewarm.intent(target, cause: "row")
+            await LargeSessionWindowFixture.drainMain()
+            #expect(controller.prewarm.views.isEmpty, "under a warning a rest premounted a view")
+
+            source.level = .normal
+            #expect(controller.prewarm.budget == budget(.normal), "the budget did not read normal again: \(controller.prewarm.budget)")
+            controller.prewarm.intent(target, cause: "row")
+            try await Self.until("the rested row's view is premounted at normal") { controller.prewarm.views[target] != nil }
         }
     }
 

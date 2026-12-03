@@ -140,7 +140,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/TaskComposerScreen.swif
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+GroupsScreens.swift	3
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource+Palette.swift	1
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceTabsSource.swift	4
-cmux-next-ios/backend/src/index.ts	3
+cmux-next-ios/backend/src/index.ts	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/cloud_acp.rs	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/mailbox_apply.rs	1
 cmux-next-ios/rust/crates/cmux-mobile-host/src/pairing.rs	1
