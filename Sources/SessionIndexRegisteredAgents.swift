@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import CmuxAgentSessionStore
 
 struct GrokSessionRoot: Sendable, Hashable {
@@ -558,6 +559,7 @@ extension SessionIndexStore {
         }
         let fallbackModified = ((try? fm.attributesOfItem(atPath: historyURL.path))?[.modificationDate] as? Date)
             ?? Date.distantPast
+        let summaryTitles = antigravitySummaryTitles(root: root)
 
         let pageLimit = needle.isEmpty && cwdFilter == nil && offset == 0 && limit == perAgentLimit
             ? 1
@@ -570,11 +572,15 @@ extension SessionIndexStore {
             let cwd = firstString(in: object, keys: registeredJSONLCWDKeys())
             if let cwdFilter, cwd != cwdFilter { return false }
 
-            let title = antigravityHistoryTitle(in: object) ?? ""
+            let prompt = antigravityHistoryTitle(in: object) ?? ""
+            // A history line carries the prompt typed at that point, so the
+            // newest one is the last prompt. Antigravity's own title for the
+            // conversation names it better whenever it has one.
+            let title = summaryTitles[sessionId] ?? prompt
             guard antigravityHistoryMatchesNeedle(
                 needle: needle,
                 sessionId: sessionId,
-                title: title,
+                titles: [title, prompt],
                 cwd: cwd
             ) else {
                 return false
@@ -802,14 +808,67 @@ extension SessionIndexStore {
     nonisolated private static func antigravityHistoryMatchesNeedle(
         needle: String,
         sessionId: String,
-        title: String,
+        titles: [String],
         cwd: String?
     ) -> Bool {
         guard !needle.isEmpty else { return true }
-        return [sessionId, title, cwd ?? ""].contains { value in
+        return ([sessionId, cwd ?? ""] + titles).contains { value in
             value.range(of: needle, options: [.caseInsensitive, .literal]) != nil
         }
     }
+
+    /// The title Antigravity keeps for each conversation in
+    /// `conversation_summaries.db`, next to `history.jsonl`, keyed by
+    /// conversation id. Blank titles are left out. Empty when the database is
+    /// missing or unreadable, so every conversation keeps its prompt label.
+    nonisolated static func antigravitySummaryTitles(root: String) -> [String: String] {
+        let path = (root as NSString).appendingPathComponent("conversation_summaries.db")
+        guard FileManager.default.fileExists(atPath: path) else { return [:] }
+        // The database is in WAL mode. While Antigravity runs, its -wal and
+        // -shm files exist and a plain read-only open sees every commit. When
+        // it is not running they are gone, a read-only connection cannot
+        // create them, and every read fails; nothing is writing then, so the
+        // file is read as immutable instead.
+        if let titles = readAntigravitySummaryTitles(filename: path, flags: SQLITE_OPEN_READONLY) {
+            return titles
+        }
+        guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return [:] }
+        return readAntigravitySummaryTitles(
+            filename: "file:\(encoded)?immutable=1",
+            flags: SQLITE_OPEN_READONLY | SQLITE_OPEN_URI
+        ) ?? [:]
+    }
+
+    /// Nil when the database cannot be opened or queried.
+    nonisolated private static func readAntigravitySummaryTitles(filename: String, flags: Int32) -> [String: String]? {
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(filename, &db, flags, nil) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            return nil
+        }
+        defer { sqlite3_close(db) }
+        sqlite3_busy_timeout(db, antigravitySummaryBusyTimeoutMs)
+        var stmt: OpaquePointer?
+        let sql = "SELECT conversation_id, title FROM conversation_summaries"
+        guard sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt else { return nil }
+        defer { sqlite3_finalize(stmt) }
+        var titles: [String: String] = [:]
+        var rc = sqlite3_step(stmt)
+        while rc == SQLITE_ROW {
+            if let idText = sqlite3_column_text(stmt, 0),
+               let titleText = sqlite3_column_text(stmt, 1) {
+                let title = String(cString: titleText).trimmingCharacters(in: .whitespacesAndNewlines)
+                if !title.isEmpty {
+                    titles[String(cString: idText)] = title
+                }
+            }
+            rc = sqlite3_step(stmt)
+        }
+        return rc == SQLITE_DONE ? titles : nil
+    }
+
+    /// How long a summary-title read waits for Antigravity to finish a write.
+    nonisolated static let antigravitySummaryBusyTimeoutMs: Int32 = 200
 
     nonisolated private static func antigravityHistoryModifiedDate(
         in object: [String: Any],
