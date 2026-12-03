@@ -110,22 +110,25 @@ import UIKit
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
+        // The rows on screen now (the newest) are the rows on screen after the return: the replay
+        // brings the same turns and opens on its end, so only the held redraws (not fresh cells for
+        // new rows) can draw those cells for the new session (review r2 of #73143).
+        let onScreen = Set(list.visibleRowIDs)
+        try #require(!onScreen.isEmpty)
         let held = list.collectionView.numberOfItems(inSection: 0)
         // A screen is pushed over the chat: its view leaves the window.
         let cover = UIViewController()
         transcript.window.rootViewController = cover
         await transcript.settle()
         try #require(list.collectionView.window == nil)
-        // Turns stream in, then the session is replaced (a replay with the same turn ids), then a
-        // token lands: three reloads while away.
+        // Turns stream in, then the session is replaced (a replay of the turns shown before, the
+        // same ids): two reloads while away.
         transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
         await transcript.settle()
         let replay = AgentChatStore(source: SmoothChatTests.Silent())
         replay.nextFrame = nil
-        replay.apply(.batch((0..<63).flatMap { SmoothChatTests.turn($0) }))
+        replay.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
         list.show(store: replay)
-        await transcript.settle()
-        replay.apply(.batch(SmoothChatTests.turn(63, finished: false)))
         await transcript.settle()
         #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0),
                 "off screen the layout counts \(list.layout.items.count) rows, the collection view \(list.collectionView.numberOfItems(inSection: 0))")
@@ -135,9 +138,11 @@ import UIKit
         transcript.controller.view.layoutIfNeeded()
         await transcript.settle()
         #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0))
-        #expect(list.collectionView.numberOfItems(inSection: 0) > held, "the turns that came while away show")
+        #expect(list.collectionView.numberOfItems(inSection: 0) == held, "the replay shows the turns shown before")
+        // Every row the reader saw before, still on screen, is drawn for the new session.
+        let kept = list.visibleRowIDs.filter(onScreen.contains)
+        #expect(!kept.isEmpty, "the reader's rows stay on screen (shown \(list.visibleRowIDs.prefix(4)))")
         let unconfigured = list.visibleRowIDs.filter { list.lookup.shownPool[$0] == nil }
-        #expect(!list.visibleRowIDs.isEmpty)
         #expect(unconfigured.isEmpty, "rows \(unconfigured) still show the old session's cells")
     }
 
@@ -173,7 +178,7 @@ import UIKit
         #expect(transcript.source.earlierHistoryRequests > asked, "after an empty page the next scroll step asks again")
     }
 
-    @Test func newTurnsBelowAReaderScrolledUpMoveNothingAndCountAsUnseen() async throws {
+    @Test func newTurnsBelowAReaderScrolledUpMoveNothingAndJumpShowsThem() async throws {
         let transcript = try await transcript()
         defer { transcript.window.isHidden = true }
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 2, animated: false)
@@ -188,11 +193,38 @@ import UIKit
         let after = try #require(transcript.controller.transcriptList.cell(for: before.id))
         let moved = (after.frame.minY - transcript.scroll.contentOffset.y) - before.y
         #expect(abs(moved) <= 0.5, "the row being read moved \(moved) pt")
+        // (The Jump control shows no count: what the reader sees is the jump bringing them on screen.)
         let list = transcript.controller.transcriptList
-        #expect(list.newest.unseen > 0, "turns that landed below the reader count (following \(transcript.surface.following), away \(list.newest.isAway), newest shown \(list.shownIDs.suffix(2)), turns \(transcript.store.turns.count), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
+        #expect(!list.visibleRowIDs.contains("a-t62"), "the new turns land below the reader, off screen")
         transcript.controller.scrollTranscript(toTop: false, animated: false)
         await transcript.settle()
-        #expect(transcript.controller.transcriptList.newest.unseen == 0, "back on the newest turn nothing is unseen")
+        #expect(transcript.surface.following)
+        #expect(list.visibleRowIDs.contains("a-t62"), "Jump to latest shows the newest turn: \(list.visibleRowIDs.suffix(3))")
+    }
+
+    /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
+    /// streams below them. The layout's own correction and PagedList's anchor both run then.
+    @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
+        await transcript.settle()
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        var worst: CGFloat = 0
+        for page in 0 ..< 3 {
+            for n in 0 ..< 20 {
+                transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
+            }
+            let first = 30 - (page + 1) * 10
+            transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
+            await transcript.settle()
+            let after = try #require(transcript.controller.transcriptList.cell(for: before.id), "the row being read left the list")
+            worst = max(worst, abs((after.frame.minY - transcript.scroll.contentOffset.y) - before.y))
+        }
+        #expect(transcript.store.turns.first?.id == "t0")
+        #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt")
     }
 }
 #endif
