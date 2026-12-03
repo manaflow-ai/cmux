@@ -317,31 +317,11 @@ public nonisolated struct CloudMoveCLI: Sendable {
                                   vmKind: vmKind, toPid: toPID, login: login != nil), stdin: stdin).answer
     }
 
-    /// What `cmux link agent preflight` said: whether the move goes on, and a refusal's own code and words (Rust's
-    /// `moves::target_ask::Verdict`). Asked before the machine is updated, the folder copied or the chat frozen, so a
-    /// machine that would refuse the chat says so in about a second (Leo, 2026-12-03: "it is taking 40+ seconds with
-    /// nothing happening").
-    public struct MovePreflight: Sendable, Equatable, Decodable {
-        public var kind: String
-        public var code: String?
-        public var reason: String?
-        public var refused: Bool { kind == "refused" }
-    }
-
-    /// `cmux link agent preflight`: whether the machine daemon at `to` would take the chat of tab `surface` of the
-    /// daemon at `from`. A run that fails to answer reads as unasked: the move goes on and its own receive answers.
-    public func agentMovePreflight(from: String, surface: UInt64, to: String, vmKind: String?) async -> MovePreflight {
-        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
-        let unasked = MovePreflight(kind: "unasked")
-        guard let read = try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight") else { return unasked }
-        return read.verdict ?? unasked
-    }
-
-    /// ``agentMovePreflight(from:surface:to:vmKind:)``'s refusal in the machine's own words (which the place reducer reads
-    /// into the chip's Not moved, cmux#73318), or nil when the move goes on.
+    /// `cmux link agent preflight`, before any update, copy or freeze: the machine's refusal in its own words (Rust's
+    /// `moves::target_ask`; the chip reads it as Not moved, cmux#73318), nil when the move goes on (Leo's 40+ s, 2026-12-03).
     public func refusalBeforeMove(from: String, surface: UInt64, to: String, vmKind: String?) async -> String? {
-        let asked = await agentMovePreflight(from: from, surface: surface, to: to, vmKind: vmKind)
-        return asked.refused ? (asked.reason ?? asked.code ?? "") : nil
+        struct Call: Encodable { var verb = "agent-move-preflight"; var from: String, surface: UInt64, to: String, vmKind: String? }
+        return try? await run(Call(from: from, surface: surface, to: to, vmKind: vmKind), reading: "agent-move-preflight").refusal
     }
 
     /// `cmux link machine update`: updates the machine's cmux-tui to this app's own pinned build when it is outdated;
@@ -691,19 +671,18 @@ public nonisolated struct CloudMoveCLI: Sendable {
         var plan: StartChatPlan?
         var copy: Copy?
         var trust: Trust?
-        /// `agent-move-preflight`: whether the move goes on.
-        var verdict: MovePreflight?
+        var refusal: String?
         /// The reservation's answer object, as JSON.
         var object: Data?
 
-        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, verdict, object }
+        enum CodingKeys: String, CodingKey { case answer, plan, copy, trust, refusal, object }
         init(from decoder: any Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             answer = try container.decode(Answer.self, forKey: .answer)
             plan = try container.decodeIfPresent(StartChatPlan.self, forKey: .plan)
             copy = try container.decodeIfPresent(Copy.self, forKey: .copy)
             trust = try container.decodeIfPresent(Trust.self, forKey: .trust)
-            verdict = try container.decodeIfPresent(MovePreflight.self, forKey: .verdict)
+            refusal = try container.decodeIfPresent(String.self, forKey: .refusal)
             object = try container.decodeIfPresent(JSONValue.self, forKey: .object).flatMap { try? JSONEncoder().encode($0) }
         }
 

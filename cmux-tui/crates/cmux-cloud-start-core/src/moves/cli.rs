@@ -1106,6 +1106,9 @@ pub fn read(reading: Reading, output: &Output) -> Value {
         Reading::AgentMovePreflight => {
             let verdict = super::target_ask::verdict(&answer, object.as_ref());
             reply.insert("answer".into(), to_value(&answer));
+            if let Some(refusal) = verdict.refusal() {
+                reply.insert("refusal".into(), Value::String(refusal.to_owned()));
+            }
             reply.insert("verdict".into(), to_value(&verdict));
         }
         Reading::Reservation => {

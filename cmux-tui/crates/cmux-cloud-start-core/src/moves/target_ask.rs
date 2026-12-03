@@ -37,6 +37,15 @@ impl Verdict {
     pub fn goes_on(&self) -> bool {
         !matches!(self, Verdict::Refused { .. })
     }
+
+    /// The words the move stops with (the reading's `refusal`, which the app throws as is); None
+    /// when it goes on.
+    pub fn refusal(&self) -> Option<&str> {
+        match self {
+            Verdict::Refused { reason, .. } => Some(reason),
+            _ => None,
+        }
+    }
 }
 
 /// Codes that are no answer about the chat: a daemon that was not reached, was busy, or does

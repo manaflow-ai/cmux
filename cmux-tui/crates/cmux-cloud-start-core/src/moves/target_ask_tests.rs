@@ -22,6 +22,13 @@ fn a_machine_refusal_stops_the_move_with_its_own_words() {
         Verdict::Refused { code: "agent_transfer.refused".into(), reason: refusal.into() }
     );
     assert!(!verdict.goes_on());
+    let reply = read(
+        Reading::AgentMovePreflight,
+        &output(json!({"ok": false, "error_code": "agent_transfer.refused", "error": refusal}), 1),
+    );
+    assert_eq!(reply["refusal"], json!(refusal), "the app throws these words as is");
+    let goes = read(Reading::AgentMovePreflight, &output(json!({"ok": true, "takes": true}), 0));
+    assert!(goes.get("refusal").is_none());
 }
 
 #[test]
