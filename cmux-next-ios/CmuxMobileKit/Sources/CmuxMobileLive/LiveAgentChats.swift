@@ -44,6 +44,31 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return Self.chatPage(reply)
     }
 
+    /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
+    /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
+    public func agentChatsRevision(on macID: String) -> Int {
+        guard canManage(on: macID), let acpmux else { return 0 }
+        return acpmux.listRevision
+    }
+
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        guard canManage(on: macID), let acpmux else { return AgentChatChanges(revision: revision, ids: []) }
+        return AgentChatChanges(revision: acpmux.listRevision, ids: acpmux.changedSessions(since: revision))
+    }
+
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? {
+        guard canManage(on: macID), let session = acpmux?.sessions[id] else { return nil }
+        return Self.live(session)
+    }
+
+    /// The hub's row of a chat as the list's live state, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func live(_ session: AcpmuxSession) -> AgentChatLive {
+        AgentChatLive(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                      status: session.status, updatedAt: session.updatedAt,
+                      lastPrompt: session.lastPrompt.map { String($0.prefix(500)) },
+                      archived: session.archived, local: session.peer == nil)
+    }
+
     /// A `_acpmux/sessions` reply as the list's page.
     nonisolated static func chatPage(_ reply: JSONValue) -> AgentChatPage {
         let chats = (reply["sessions"]?.arrayValue ?? []).compactMap(listing)
