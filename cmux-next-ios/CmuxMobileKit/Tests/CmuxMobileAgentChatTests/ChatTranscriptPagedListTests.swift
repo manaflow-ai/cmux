@@ -275,10 +275,9 @@ import UIKit
         #expect(moved <= 0.5, "rows above the reader taking their real height (\(grew) pt, PagedList applies \(list.applies - applies)) moved the row being read \(moved) pt")
     }
 
-    /// A slow host's order, on demand: each older page lands with its native layouts still out,
-    /// a turn streams below the reader, the layouts land while it goes on streaming. Nothing of
-    /// it may move the row being read (the stream-and-prepend test moved it 161 to 165 pt on a few
-    /// M4 Pro hosts, by chance).
+    /// Each older page lands with its native layouts held back, a turn streams below the reader,
+    /// and the layouts land while it goes on streaming: the rows above the reader grow after
+    /// PagedList's landing apply, and the row being read stays where it is.
     @Test func olderPagesLaidOutLateWhileATurnStreamsBelowMoveNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
@@ -309,10 +308,14 @@ import UIKit
             transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
             await transcript.settle()
             worst = max(worst, moved("page \(page) landed, layouts held"))
+            let readerTop = try #require(list.layout.top(of: before.id), "page \(page): the row being read left the list")
+            try #require(list.layout.items.contains { !$0.exact && (list.layout.top(of: $0.id) ?? .infinity) < readerTop },
+                         "page \(page): no row above the reader waits for its layout")
             stream("\(page)a")
             await transcript.settle()
             worst = max(worst, moved("page \(page) streamed"))
             heldAny = max(heldAny, layouts.heldCount)
+            let size = transcript.scroll.contentSize.height
             layouts.releaseHeld()
             stream("\(page)b")
             worst = max(worst, moved("page \(page) released, streamed again"))
@@ -320,6 +323,9 @@ import UIKit
             try #require(layouts.pending == 0, "page \(page): the held layouts never landed")
             await transcript.settle()
             worst = max(worst, moved("page \(page) layouts landed"))
+            // The stream adds height below too: the rows above must have grown more than it did.
+            let grew = abs(transcript.scroll.contentSize.height - size)
+            try #require(grew > 1, "page \(page): the held rows kept their estimated heights")
         }
         Attachment.record(log.joined(separator: "\n"), named: "late-layouts-stream-trace.txt")
         try #require(heldAny > 0, "no layout was held: the test changes nothing")
@@ -368,6 +374,8 @@ import UIKit
         worst = max(worst, moved("read back"))
         Attachment.record(log.joined(separator: "\n"), named: "memory-warning-trace.txt")
         try #require(spilled > 0, "the memory warning sent no turn to disk: the test changes nothing\n\(log.joined(separator: "\n"))")
+        try #require(transcript.store.turnsOnDisk == 0 && !transcript.store.isLoadingEarlier,
+                     "the turns on disk never came back\n\(log.joined(separator: "\n"))")
         #expect(worst <= 0.5, "a memory warning while a turn streamed moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
     }
 
