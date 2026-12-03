@@ -382,6 +382,23 @@ impl Hub {
                 super::start_defaults::model_applied(session, model_id);
                 return Ok(json!({"applied": "whenQuiet"}));
             }
+            // An agent still starting is not between turns: its start holds `spawn_lock`, not the
+            // turn lock. A fork's priming prompt ("This session was just forked") runs there, a
+            // minute or more under a rate limit's retries, and ending the process under it failed
+            // the fork ("claude did not start: agent process closed", a Fable fork of an Opus
+            // chat, 2026-12-03). The start finishes; the agent restarts on the new model once
+            // quiet, and the next prompt waits for that restart (`respawn_required`).
+            if session.turn().is_none() && session.spawn_lock.try_lock().is_err() {
+                self.respawn_when_quiet_required(session);
+                self.append(
+                    session,
+                    "mux",
+                    "model",
+                    json!({"modelId": model_id, "atSpawn": true, "applied": "whenQuiet"}),
+                );
+                super::start_defaults::model_applied(session, model_id);
+                return Ok(json!({"applied": "whenQuiet"}));
+            }
             // A switch never stops a running turn or cuts an open permission prompt (Leo
             // 2026-10-22: "switching model/harness/whatever shouldnt immediately stop
             // things"): the agent restarts on the new model when the turn ends, as a route

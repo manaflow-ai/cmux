@@ -3036,7 +3036,7 @@ export function paneSnapshotEffect({
             () => promptLanded.current(),
           );
         },
-        setModel: (modelId) => client.setModel(modelId),
+        setModel: (modelId, sessionId) => client.setModel(modelId, sessionId),
         setMode: (modeId, ticket) => setMode(modeId, ticket),
         setConfig: (configId, value, ticket) => client.setConfig(configId, value, ticket),
         discard: (sessionId) => client.discard(sessionId),
