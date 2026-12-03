@@ -135,6 +135,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         didSet {
             // A new list (or none): its height cache is its own, so everything is asked of it again.
             preparing = []
+            sizingRun = nil
             prepared.removeAll()
             unsizable.removeAll()
             prepareRun &+= 1
@@ -156,6 +157,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The rows read ahead the list has sized (``prepare``), and the ones it is sizing.
     @ObservationIgnored private var prepared: Set<Item.ID> = []
     @ObservationIgnored private var preparing: Set<Item.ID> = []
+    /// The sizing running (its ``prepareRun``), nil when none.
+    @ObservationIgnored private var sizingRun: Int?
     @ObservationIgnored private var prepareRun = 0
     /// A move the reader is due waits for the list to size the rows it brings (``moveWaits(_:in:)``).
     @ObservationIgnored private var moveWaiting = false
@@ -538,10 +541,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // has the old value: asked again).
         prepared.remove(item.id)
         unsizable.remove(item.id)
-        if preparing.contains(item.id) {
-            preparing = []
-            prepareRun &+= 1
-        }
+        if preparing.contains(item.id) { preparing.remove(item.id) }
     }
 
     private func replaceAll(_ fresh: [Item]) {
@@ -557,6 +557,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         backtrack = 0
         prepared.removeAll()
         preparing.removeAll()
+        sizingRun = nil
         prepareRun &+= 1
         moveWaiting = false
         staleReads.removeAll()
@@ -609,7 +610,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         let started = ContinuousClock.now
         // A move: the window shifted under a reader in it (not rows arriving at the head, not a jump).
         var moved = false
-        let ready = !stageIDs.isEmpty && stageIDs.isSubset(of: prepared)
+        let ready = !stageIDs.isEmpty && stageIDs.subtracting(prepared).count <= Self.edgeMargin(size) / 3
         moveWaiting = false
         rebuilding = true
         defer {
@@ -753,7 +754,9 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         let screen = onScreen(at, count: ids.count)
         let toEnd = older ? ids.count - 1 - screen.upperBound : screen.lowerBound
         guard toEnd > Self.edgeMargin(size) else { return false }
-        return !stageIDs.isSubset(of: prepared)
+        // A few rows unsized (a live list's rows ahead that changed while the rest were sized) are
+        // measured in the move's update; more wait.
+        return stageIDs.subtracting(prepared).count > Self.edgeMargin(size) / 3
     }
 
     /// Rows from the window's end at which a move that waits for its rows' sizes goes ahead without
@@ -763,17 +766,29 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// Asks the list to size the rows read ahead (``prepare``) once they have all landed; a move
     /// waiting for them applies when it answers.
     private func prepareAhead() {
-        guard let prepare, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), preparing != stageIDs, stageIDs != unsizable,
+        // One sizing at a time. A live list changes the rows ahead often (a row that moves to the top
+        // shifts them by one): the sizing running carries on, and what it sized still counts; the
+        // rows it didn't have are asked for when it answers (the list skips rows it has sized).
+        guard let prepare, sizingRun == nil, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), stageIDs != unsizable,
               stageIDs.allSatisfy({ staged[$0] != nil }) else { return }
         let ids = stageIDs
         preparing = ids
         prepareRun &+= 1
         let run = prepareRun
+        sizingRun = run
         // Nearest the window first: the rows the reader reaches first.
         prepare(aheadIDs.compactMap { staged[$0] }) { [weak self] sized in
             guard let self, run == self.prepareRun else { return }
+            self.sizingRun = nil
+            // Rows edited while it ran left ``preparing``: their sizes are of the old values.
+            let done = self.preparing.intersection(self.stageIDs)
             self.preparing = []
-            if sized { self.prepared.formUnion(ids) } else { self.unsizable = ids }
+            if sized { self.prepared.formUnion(done) } else { self.unsizable = self.stageIDs }
+            if sized, !self.stageIDs.isSubset(of: self.prepared) {
+                // The rows ahead changed while it ran: the rest of them (a re-ask of what it sized
+                // costs nothing).
+                self.prepareAhead()
+            }
             guard self.moveWaiting else { return }
             if self.rebuilding {
                 DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.rebuild() } }
@@ -818,11 +833,6 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         }
         if !written.isEmpty { spill?.write(written) }
         prepared.formIntersection(stageIDs)
-        if !preparing.isEmpty, preparing != stageIDs {
-            // The rows being sized are no longer the ones ahead.
-            preparing = []
-            prepareRun &+= 1
-        }
         let unread = ahead.filter { staged[$0] == nil && values[$0] == nil && !inFlight.contains($0) }
         if !unread.isEmpty { readBack(unread) }
         prepareAhead()
