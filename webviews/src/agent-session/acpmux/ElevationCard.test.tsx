@@ -82,15 +82,14 @@ test("the card shows the exact command, host and reason, and a password field", 
   expect(container.querySelector("input")!.type).toBe("password");
 });
 
-test("the header names the ask, the agent and the host, and the limit in its largest unit", async () => {
+test("the card is an ask surface titled with the agent and host, with the limit in its largest unit", async () => {
   const container = await render(() => undefined);
-  const head = container.querySelector(".acpmux-elevation-card-head")!;
-  expect(head.textContent).toContain("Run as root");
-  expect(head.textContent).toContain("Claude");
-  expect(head.textContent).toContain("leos-mbp");
-  expect(head.textContent).toContain("Stops after 20 sec");
-  expect(container.querySelector("form")!.getAttribute("aria-label")).toBe(
-    "Claude asks to run this as root on leos-mbp",
+  const card = container.querySelector("form")!;
+  expect(card.dataset.surfaceRole).toBe("ask");
+  expect(card.getAttribute("aria-label")).toBe("Claude asks to run this as root on leos-mbp");
+  expect(card.querySelector(".ui-surface-title")!.textContent).toBe("Claude asks to run this as root on leos-mbp");
+  expect(card.querySelector(".acpmux-elevation-card-note")!.textContent).toBe(
+    "Stops after 20 sec · The agent never sees your password.",
   );
 });
 
@@ -106,13 +105,6 @@ test("Approve is the one primary action and stays off until a password is typed"
     field.dispatchEvent(new dom!.window.Event("input", { bubbles: true }));
   });
   expect(button("Approve").disabled).toBe(false);
-});
-
-test("the command block has a Copy command button", async () => {
-  const container = await render(() => undefined);
-  expect(container.querySelector(".acpmux-elevation-card-command button")!.getAttribute("aria-label")).toBe(
-    "Copy command",
-  );
 });
 
 test("approve sends the password once, empties the field, and never draws it", async () => {
