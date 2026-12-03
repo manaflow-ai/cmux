@@ -13,8 +13,8 @@ final class TopBarGalleryUITests: XCTestCase {
             app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmux-mobile-topbar-variant", variant]
             app.launch()
-            let choose = app.scrollViews["setup.teams.choose"]
-            if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+            // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
+            app.passFirstRunSetup()
             let row = app.buttons["workspace.row.ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(variant): row")
             row.tap()
