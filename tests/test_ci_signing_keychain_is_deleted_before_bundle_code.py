@@ -1107,7 +1107,7 @@ def check_scripts(failures: list[str]) -> None:
         failures.append("scripts/ci/signing-keychain.sh: the default idle lock must be 600 seconds or less")
 
     dmg = read_lines("scripts/ci/notarize-nightly-dmg.sh", failures)
-    last_sign = index_of(dmg, '"$CODESIGN_TOOL" --force', last=True)
+    last_sign = index_of(dmg, '"$CODESIGN_RETRY_TOOL" --force', last=True)
     delete = index_of(dmg, '"$SIGNING_KEYCHAIN_TOOL" delete')
     first_smoke = index_of(dmg, 'launch_smokes "$APP_PATH"')
     if not (0 <= last_sign < delete < first_smoke):
