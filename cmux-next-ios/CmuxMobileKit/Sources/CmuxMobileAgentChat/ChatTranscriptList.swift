@@ -578,6 +578,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// What the next apply does for rows whose content changed (``redraw(_:)``).
     private var pendingRedraw = PagedListRedraw<String>()
     private var pendingInPlace: [String] = []
+    /// PagedList holds updates while the list is off screen (a screen pushed over it) and applies the
+    /// latest as it comes back: the redraws of every reload meanwhile wait together for that apply.
+    private var redrawHeld = false
     /// The layout pass's hook for the host (the chat's dock, the subagent host).
     var didLayout: (() -> Void)?
     /// The rows by id and their environment, for the cells.
@@ -1233,7 +1236,19 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         switched = []
         // Each changed row gets a new stamp: PagedList sees it as changed and asks `redraw` what to do.
         for id in changed { stamps[id, default: 0] &+= 1 }
-        if ids == shownIDs, !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
+        // Off screen PagedList holds this update (`PagedListController.update`): nothing is applied or
+        // laid out until it comes back, and then only the latest update applies.
+        let heldOffScreen = loaded && collectionView.window == nil
+        if heldOffScreen || redrawHeld {
+            // Every reload's redraws meanwhile are kept: the update that applies carries all of their
+            // changed rows, and a row one reload had to reload (a new cell type, a replaced session)
+            // still gets a new cell. In-place draws wait for the apply too (their cells are not laid out).
+            let reloads = Set(pendingRedraw.reload).union(reloadIDs)
+            let reconfigures = Set(pendingRedraw.reconfigure).union(reconfigure).union(pendingInPlace).subtracting(reloads)
+            pendingRedraw = PagedListRedraw(reconfigure: Array(reconfigures), reload: Array(reloads))
+            pendingInPlace = []
+            redrawHeld = heldOffScreen
+        } else if ids == shownIDs, !changed.isEmpty, reloadIDs.isEmpty, reconfigure.allSatisfy(redrawsInPlace) {
             // The same rows, only content changed (a streamed token): the cell on screen for each
             // is drawn again in place once the layout has the new items (`willApply`), and a row with
             // none is drawn when it comes into view (`willDisplay` draws again a cell made ahead for
@@ -1256,7 +1271,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // or changed height above them (its anchor, taken before the layout takes `items`).
         layout.staged = items
         paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge)
-        if layout.staged != nil {
+        // A held update keeps its items staged for the apply on return (`willApply`): the layout
+        // must keep counting the rows the collection view still holds.
+        if layout.staged != nil, !heldOffScreen {
             // Nothing PagedList shows changed (a native layout landed with the row's real height):
             // the layout takes the items, and the next pass keeps the reader where they were.
             layout.installStaged()
@@ -1336,6 +1353,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
 
     func willApply() {
         layout.installStaged()
+        redrawHeld = false
         let inPlace = pendingInPlace
         pendingInPlace = []
         for id in inPlace {
