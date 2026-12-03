@@ -50,6 +50,9 @@ pub(crate) use agent_launch::{
     job_is_non_interactive, harness_program, kept_agent_args, kept_wrapper, resumable_harness,
 };
 
+mod hookless_agents;
+pub(crate) use hookless_agents::HooklessAgent;
+
 /// The environment keys a relaunch record keeps, by exact name.
 ///
 /// - `TERM`, `TERMINFO`, `COLORTERM`, `TERM_PROGRAM`:
