@@ -119,6 +119,12 @@ DEEPEN_FALLBACK_FILTER = "--filter=blob:none"
 # but not in a promisor pack; objects borrowed from an alternate store (the VM's git mirror) count, and pack-objects
 # aborts on them. Both filters take that path, so blob:none failed the same way 3 s later. Without the alternate for
 # that one fetch nothing borrowed is linked; the alternate goes back right after (the gates read through it).
+# Why pack-objects aborts (bisected 2026-12-03): git 2.56's d43b9acb05 ("setup: unify setup of shallow file") turns the
+# --shallow-file a deepen passes index-pack into GIT_SHALLOW_FILE, so the local-links pack-objects child inherits the
+# fetch's shallow lock, walks past this checkout's cut into parents that are only in the pack still being indexed, and
+# aborts. A checkout with no alternate store (a plain actions/checkout) failed both filters (2026-12-03, job
+# 144300068943). index-pack skips a link to an object in a promisor pack, so the retry there packs the loose objects
+# and marks every local pack a promisor pack (promise_local_objects).
 LOCAL_REPACK_ABORT = "repack local links"
 
 
@@ -297,10 +303,24 @@ def fetch_without_alternates(repo: Path, remote: str, filt: str, how: str, wants
         aside.replace(alternates)
 
 
+def promise_local_objects(repo: Path) -> bool:
+    """Pack the loose objects and mark every local pack a promisor pack, so `index-pack --promisor` links to none of
+    them (LOCAL_REPACK_ABORT). The objects stay; git only takes an object they name and lack as the remote's to
+    fetch, which a filtered checkout already does. False when the repack fails."""
+    if git(repo, "repack", "-q", "-d", check=False).returncode != 0:
+        return False
+    packs = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-path", "objects/pack").stdout.strip())
+    for pack in packs.glob("pack-*.pack"):
+        marker = pack.with_suffix(".promisor")
+        if not marker.exists():
+            marker.write_text("")
+    return True
+
+
 def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     """One deepen fetch, commits only. When pack-objects aborts on it: this runner's local-links repack
-    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store; any other abort the same fetch with
-    blob:none."""
+    (LOCAL_REPACK_ABORT) gets the same fetch without the alternate store, or, with none, after promise_local_objects;
+    any other abort the same fetch with blob:none."""
     result = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
     if result.returncode == 0:
         return
@@ -309,7 +329,13 @@ def deepen_fetch(repo: Path, remote: str, how: str, wants: list[str]) -> None:
     if LOCAL_REPACK_ABORT in result.stderr:
         log(f"fast-gates: {DEEPEN_FILTER} {how} aborted in this runner's local-links repack; again without the alternate store")
         retried = fetch_without_alternates(repo, remote, DEEPEN_FILTER, how, wants)
-        if retried is not None:
+        if retried is None and promise_local_objects(repo):
+            log("fast-gates: no alternate store; again with the local objects in promisor packs")
+            retried = fetch_once(repo, remote, DEEPEN_FILTER, how, wants)
+            if retried.returncode == 0:
+                return
+            result = retried
+        elif retried is not None:
             if retried.returncode == 0:
                 return
             raise SystemExit(f"fast-gates: git fetch {DEEPEN_FILTER} {how} without the alternate store failed: "
