@@ -105,11 +105,18 @@ new top. The spring is critically damped (no overshoot), its response is the the
 `targetTimestamp`. The target is read every frame, so another arrival, a row that grows or the
 keyboard mid-slide retarget it with no seam, and the spring starts each frame from where the list
 is, so the list keeping its rows in place as another row lands is not undone. A finger resting on the
-list (touching, not dragging) holds the slide where it is, and it carries on when the finger lifts;
-rows that arrive under a resting finger stay out of view (the rows under it don't move) and slide in
-when it lifts. A drag stops the slide, and rows held for the finger then count on the indicator; rows
-that arrive while a drag or a fling is at the newest end land out of view, the list still counts as
-at its newest end within their height, and when the scroll ends there it slides on to them. The
+list (touching, not dragging) holds the slide where it is, and it carries on when the finger lifts.
+On an `.up` list, rows that arrive under a resting finger stay out of view (the rows under it don't
+move) and slide in when it lifts; a drag stops the slide, and rows held for the finger then count on
+the indicator; rows that arrive while a drag or a fling is at the newest end land out of view, the
+list still counts as at its newest end within their height, and when the scroll ends there it slides
+on to them.
+
+A `.down` list is at its newest end only at its resting top (within 0.5 pt: the bars, a search
+drawer and a refresh slot are in its top inset), the old Workspaces list's rule: nothing off screen
+moves what the reader sees. Rows that arrive above a reader a few points under the top, or under a
+resting finger or a coast at the top, land out of view and count on the indicator, and the list does
+not slide to them when the finger lifts or the coast ends (`PagedListDownFollowTests`). The
 indicator's jump stops a fling first. The spring ends when the offset reaches its target, also when UIKit rounds
 the offset to the pixel. Reduce Motion, or
 `.pagedAnimatesNewest(false)`, jumps instead. A reader away from the newest end is not moved: the rows

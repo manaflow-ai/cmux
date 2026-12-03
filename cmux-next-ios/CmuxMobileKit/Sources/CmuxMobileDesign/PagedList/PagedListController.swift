@@ -413,6 +413,9 @@ final class PagedListCollectionView: UICollectionView {
     /// a drag). Off, it is UIKit's own.
     var tracksInTests = false
     override var isTracking: Bool { tracksInTests || super.isTracking }
+    /// A fling still coasting in a unit test: the list reads as decelerating.
+    var deceleratesInTests = false
+    override var isDecelerating: Bool { deceleratesInTests || super.isDecelerating }
     #endif
 }
 
@@ -628,6 +631,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     private(set) var followsNewest = true
+    /// Whether the viewport is at the newest end, where the list follows it. A `.down` list is there
+    /// only at its resting top (the old Workspaces list's rule): a reader resting a few points below
+    /// it reads rows, and rows that arrive above them land out of view and count on the indicator;
+    /// nothing off screen moves what the reader sees. An `.up` list (a chat) keeps a few points of
+    /// slack, and the rows held out of view under a scroll (``heldHeight``).
+    private var atNewestEnd: Bool {
+        let distance = direction == .down ? distanceToNewest : distanceToNewest - heldHeight
+        return distance <= Self.followRange(direction) && newerEdge == .end
+    }
+    /// How far from its newest end a list still follows it: a `.down` list's top within a point's
+    /// rounding (a search drawer, a refresh slot and the bars are in its top inset).
+    static func followRange(_ direction: PagedListDirection) -> CGFloat { direction == .down ? 0.5 : 4 }
     private var loaded = false
     private var lastBoundsWidth: CGFloat = 0
     /// The viewport's bottom edge in window coordinates after the last layout pass.
@@ -692,9 +707,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var heldArrivals = 0
     /// The last offset set whose own part the measure counted as the scroll.
     private var countedRequest = 0
-    /// How far rows that arrived at the newest end while the person scrolled there (held out of view)
-    /// moved that end: the list still counts as at its newest end within this, and slides on to
-    /// them when the scroll ends.
+    /// How far rows that arrived at the newest end of an `.up` list while the person scrolled there
+    /// (held out of view) moved that end: the list still counts as at its newest end within this, and
+    /// slides on to them when the scroll ends. A `.down` list holds none (``atNewestEnd``).
     private var heldHeight: CGFloat = 0
     /// While the reader scrolls: the row under the reader's top edge and its top on screen as drawn
     /// when a layout pass starts.
@@ -1198,7 +1213,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         keepReader()
         if !loaded, direction == .up { scrollToNewest() }
         updating = false
-        if arrivals > 0, followsNewest, !follows {
+        if arrivals > 0, direction == .up, followsNewest, !follows {
             heldHeight += max(0, distanceToNewest - distanceBefore)
         }
         loaded = true
@@ -1213,15 +1228,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 } else {
                     scrollToNewest()
                 }
-            } else if followsNewest, collectionView.isTracking, !collectionView.isDragging {
-                // A finger rests on the list at its newest end: the rows stay under it (the anchor
+            } else if direction == .up, followsNewest, collectionView.isTracking, !collectionView.isDragging {
+                // A finger rests on an `.up` list at its newest end: the rows stay under it (the anchor
                 // held them) and the new ones slide in when it lifts (the spring waits for it). A
-                // drag that starts instead counts them on the indicator.
+                // drag that starts instead counts them on the indicator. A `.down` list counts them
+                // at once (below): they landed above the reader, who stays where they are.
                 heldArrivals += arrivals
                 probe?.held?(arrivals)
                 spring.run(from: collectionView.contentOffset.y, jump: !animates)
             } else {
                 newest.arrived += arrivals
+                // A `.down` list kept the reader's rows (the anchor) with the new ones above them: the
+                // reader is off its top now, and a scroll ending there does not slide to them.
+                if direction == .down { followsNewest = false }
             }
         }
         if rowsChanged { reportShift(used, trail: landingTrail) }
@@ -1902,7 +1921,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             let wasFollowing = followsNewest
             // At the end of the rows shown is the newest row only when the list holds it: a windowed
             // list's newer-edge spinner is not followed (its rows come from disk, not live).
-            followsNewest = distanceToNewest - heldHeight <= 4 && newerEdge == .end
+            followsNewest = atNewestEnd
             if !followsNewest { heldHeight = 0 }
             if followsNewest, !wasFollowing { newest.arrived = 0 }
             if onReading != nil, let id = readingRowID() { report(id) }
@@ -2294,7 +2313,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard let ended = seek else { return }
         seek = nil
         seekSpring.stop()
-        followsNewest = distanceToNewest <= 4 && newerEdge == .end
+        followsNewest = distanceToNewest <= Self.followRange(direction) && newerEdge == .end
         if followsNewest { newest.arrived = 0 }
         updateAway()
         takePlace()
