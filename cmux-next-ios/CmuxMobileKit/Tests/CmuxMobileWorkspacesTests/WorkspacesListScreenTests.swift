@@ -88,8 +88,9 @@ import UIKit
             steps += 1
         }
         let held = ListRowsLookup.byIdentifier["workspaces.list"]?.ids().count ?? 0
+        let state = ListRowsLookup.byIdentifier["workspaces.list"]?.state() ?? ""
         #expect(lastHeld() == 1999,
-                "stopped at row \(lastHeld()) after \(steps) steps: offset \(Int(list.contentOffset.y)), content \(Int(list.contentSize.height)), rows held \(held)")
+                "stopped at row \(lastHeld()) after \(steps) steps: offset \(Int(list.contentOffset.y)), content \(Int(list.contentSize.height)), rows held \(held); \(state)")
         #expect(held <= 200 + 2 * WorkspacesListSource.pageSize)
     }
 

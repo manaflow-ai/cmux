@@ -116,6 +116,8 @@ public enum ListRowsLookup {
         public let ids: () -> [String]
         /// A held row's frame as laid out, from the list's top edge (``PagedListControl/frame(of:)``).
         public let frame: (String) -> CGRect?
+        /// The model's and the source's paging state, for a test's failure message.
+        public var state: () -> String = { "" }
     }
 
     public private(set) static var byIdentifier: [String: Rows] = [:]

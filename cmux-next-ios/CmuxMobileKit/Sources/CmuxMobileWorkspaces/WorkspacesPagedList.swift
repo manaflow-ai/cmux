@@ -304,6 +304,10 @@ final class WorkspacesListSource: PagedListSource {
         pagesRead = 0
     }
 
+    #if DEBUG
+    var pagingState: String { "generation=\(generation) pages=\(pagesRead) reading=\(reading) removalPending=\(removalPending)" }
+    #endif
+
     /// The section row `id` is in, in the list the source has now.
     func section(of id: String) -> String? {
         guard let at = places[id], all.indices.contains(at) else { return nil }
@@ -421,6 +425,12 @@ final class WorkspacesListFeed {
     }
 
     #if DEBUG
+    /// The model's and the source's paging state (a hosted test's failure message).
+    var pagingState: String {
+        "phase=\(model.phase) edge=\(model.edge) items=\(model.items.count) models=\(models) "
+            + "source: held=\(source.heldCount) complete=\(source.complete) \(source.pagingState)"
+    }
+
     private var applyNoted = false
     /// Tells the list rig once per list update (the model applies its changes once per run-loop
     /// turn; this runs right after, in the same turn's queue): applies per second, WS-9.

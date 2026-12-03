@@ -745,7 +745,8 @@ public struct WorkspacesList: View {
         #if DEBUG
         // The list rig's reader watch reads the rows through this (ListRowsLookup).
         ListRowsLookup.register("workspaces.list", ListRowsLookup.Rows(ids: { feed.model.items.map(\.id) },
-                                                                        frame: { listControl.frame(of: $0) }))
+                                                                        frame: { listControl.frame(of: $0) },
+                                                                        state: { feed.pagingState }))
         #endif
         return PagedList(feed.model, sections: { feed.sections($0) }) { entry in
             WorkspacesEntryView(item: feed.item(entry), host: host)
