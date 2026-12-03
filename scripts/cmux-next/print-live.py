@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line before a kill never skips the kill)
 from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -243,11 +244,15 @@ teardown = TagTeardown(APP)
 teardown.install()
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-app = subprocess.Popen([BINARY], env={
+CHROMIUM = "chromium" in opts.engines.split(",")
+LAUNCH_ENV = {
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_NO_ACTIVATE": "1",
     "CMUX_NEXT_TEST_WINDOW_SCREEN": "last", "CMUX_NEXT_CONFIG_FILE": CONFIG,
-    "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800"},
+    "CMUX_NEXT_TEST_WINDOW_FRAME": "40,40,1200,800"}
+# Chromium's print preview is found by its page window (chromium_preview), a child window that exists only with
+# in-tree pages off, and they are on by default.
+app = subprocess.Popen([BINARY], env=in_tree_mode.apply("off", LAUNCH_ENV) if CHROMIUM else LAUNCH_ENV,
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 safe_print(f"app pid {app.pid}, out {opts.out}", flush=True)
 try:
@@ -258,6 +263,11 @@ try:
     if not quiet_wait(lambda: focused_pane(window), 15):
         rpc("action.run", {"action": "newTab", "origin": "script", "focus": True})
     wait_for(lambda: focused_pane(window), "a focused pane", 60)
+    if CHROMIUM:
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        check(in_tree_problem is None, in_tree_problem or "in-tree pages are off")
+        if in_tree_problem:
+            raise SystemExit(1)  # the finally quits the app; failures past this would only echo this one
     for engine in opts.engines.split(","):
         run_engine(engine)
 finally:

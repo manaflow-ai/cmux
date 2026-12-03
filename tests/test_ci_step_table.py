@@ -46,6 +46,14 @@ import ci_steps  # noqa: E402
 import crate_results  # noqa: E402
 from test_ci_post_merge_checks import BASE, branch_matches, load_workflows, triggers  # noqa: E402
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 
 class WebTestsLandGateTest(unittest.TestCase):
     """The four web test shards are tier 2 (cmuxterm-hq RFD 0200 rollback rule): a landing head whose change reaches
@@ -528,9 +536,14 @@ class NightlyGateTest(unittest.TestCase):
         steps = ci_steps.load().steps
         # scripts/cmux-next/* also feeds the pre-push hook's fixtures (web-lint-hook-tests, whose nightly twin is the
         # webview checks), so a script there names both causes.
+        # #70993's paths linked three crates OWN_CRATES did not name into cmux-rd, and release.py is the gate
+        # rust-notices runs for it (cmux-rd's license gate).
         for name, paths in ((["rust-notices"], ["cmux-tui/Cargo.lock"]),
                             (["web-lint-hook-tests", "rust-notices"],
-                             ["scripts/cmux-next/generate-third-party-notices.sh"])):
+                             ["scripts/cmux-next/generate-third-party-notices.sh"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-hub-host/Cargo.toml",
+                                                "cmux-tui/crates/cmux-rd-host/Cargo.lock"]),
+                            (["rust-notices"], ["cmux-tui/crates/cmux-rd-host/scripts/release.py"])):
             with self.subTest(paths[0]):
                 self.assertTrue(all(steps[n].nightly for n in name))
                 # The land_gate steps a path also routes run beside the nightly's (next-state-roots scans
@@ -538,6 +551,11 @@ class NightlyGateTest(unittest.TestCase):
                 # the steps with a nightly twin are the nightly's causes.
                 self.assertEqual([n for n in ci_steps.nightly_gate_steps(ci_steps.load(), paths)
                                   if steps[n].nightly], name)
+        # The step those paths route runs cmux-rd's license gate for both Linux targets.
+        run = steps["rust-notices"].run
+        self.assertIn("crates/cmux-rd-host/scripts/release.py license-gate", run)
+        for target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+            self.assertIn(target, run)
 
     def test_a_storage_key_change_runs_the_persisted_formats_registry_on_the_pr_and_the_landing_head(self) -> None:
         # cmux#57474 (cmux.acpmux.modelPickerOrder), #62806 (two newTab keys) and #54956 added a webviews storage key
@@ -565,11 +583,18 @@ class NightlyGateTest(unittest.TestCase):
         # (web-lint) stays off.
         # The idle daemon tests (cmux-next-idle-wakeups) read Cargo.lock but are tier B since 2026-11-28: post-merge.
         # The iPhone link's key-to-echo budget (ios-link-echo-budget, #68345) is land_gate and reads the cmux-tui crates.
+        # shell-guards-reading-changes (#70777) is land_gate too: a ci-guards.yml shell guard reads Cargo.lock
+        # (ci/shell-guard-reads.txt, its `inputs_from`).
         self.assertEqual(only, ["python-tests-reading-changes", "web-typecheck", "web-tests-1", "web-tests-2", "web-tests-3", "web-tests-4", "rust-notices",
-                                "ios-link-echo-budget", "phone-speed-icount"])
+                                "ios-link-echo-budget", "shell-guards-reading-changes", "phone-speed-icount"])
+        # A .sh file also routes three land_gate steps from ci/steps.d: bash32-scripts (#71998, inputs **/*.sh),
+        # shell-guards-reading-changes (#70777: a ci-guards.yml shell guard reads this script) and, for one under
+        # scripts/, shell-no-here-strings (inputs scripts/**/*.sh).
         start, why, (jobs, only) = self.landing(["scripts/cmux-next/generate-third-party-notices.sh"])
-        self.assertIn("nightly gate: runs only next-state-roots, web-lint-hook-tests, rust-notices", why["pr-pipeline.yml"])
-        self.assertEqual((jobs, only), (["linux"], ["next-state-roots", "web-lint-hook-tests", "rust-notices"]))
+        gates = ["next-state-roots", "web-lint-hook-tests", "rust-notices", "bash32-scripts", "shell-guards-reading-changes",
+                 "shell-no-here-strings"]
+        self.assertIn(f"nightly gate: runs only {', '.join(gates)}", why["pr-pipeline.yml"])
+        self.assertEqual((jobs, only), (["linux"], gates))
 
     def test_a_webviews_only_landing_head_runs_the_webviews_checks(self) -> None:
         # cmux#57668's files (2026-11-28 00:10Z): a webviews-only landing head on the affected tier. Before, it routed
@@ -673,13 +698,14 @@ class NightlyGateTest(unittest.TestCase):
                 # next-crash-safety (land_gate steps on every cmux-tui/crates/*/src .rs). The idle daemon tests read
                 # Cargo.lock but are tier B: post-merge. The .rs also reaches the privacy and egress registries
                 # (egress-scan-guards) and the spawn-owner ratchet (next-spawn-owner-ratchet, #64665), both land_gate.
-                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file.
+                # python-tests-reading-changes (inputs_from ci/test-reads.txt) joins when a Python test reads the file,
+                # shell-guards-reading-changes (inputs_from ci/shell-guard-reads.txt, #70777) when a shell guard does.
                 expected = {"cmux-tui/crates/cmux-terminal-projection/src/lib.rs":
                                 ["egress-scan-guards", "python-tests-reading-changes", "persisted-formats",
                                  "next-state-roots", "next-spawn-owner-ratchet", "next-crash-safety",
                                  "ios-link-echo-budget", "phone-speed-icount"],
                             "cmux-tui/Cargo.lock": ["python-tests-reading-changes", "rust-notices", "ios-link-echo-budget",
-                                                    "phone-speed-icount"]
+                                                    "shell-guards-reading-changes", "phone-speed-icount"]
                             }.get(path, ["phone-speed-icount"])
                 self.assertEqual(only, expected)
 
@@ -927,7 +953,7 @@ class RunnerTest(unittest.TestCase):
         job = "advisory"
         blocks = false
         class = "idle"
-        run = "echo three-ran"
+        run = "echo three-ran named=${CI_STEP_NAMED:-}."
     '''
 
     def test_only_runs_the_named_subset(self) -> None:
@@ -966,12 +992,14 @@ class RunnerTest(unittest.TestCase):
             path = Path(tmp, "steps.toml")
             path.write_text('[jobs]\nadvisory = "a"\n' + textwrap.dedent(self.ONLY))
             env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+            # A routed run names no step, even when a step run by name (CI_STEP_NAMED) starts it.
+            env["CI_STEP_NAMED"] = "three"
             run = subprocess.run(
                 [sys.executable, str(ROOT / "scripts/ci/ci_steps.py"), "--table", str(path), "run", "--job", "advisory",
                  "--only", "three gone"], env=env, capture_output=True, text=True, timeout=60,
             )
             self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-            self.assertIn("three-ran", run.stdout)
+            self.assertIn("three-ran named=.", run.stdout)
             self.assertNotIn("one-ran", run.stdout)
             self.assertIn("no step gone", run.stdout)
 
@@ -988,7 +1016,7 @@ class NamedStepTest(unittest.TestCase):
         [step.lint]
         job = "linux"
         inputs = ["never/matched/**"]
-        run = "echo lint-ran"
+        run = "echo lint-ran named=${CI_STEP_NAMED:-}."
         [step.other]
         job = "linux"
         run = "echo other-ran"
@@ -1011,11 +1039,12 @@ class NamedStepTest(unittest.TestCase):
     def step(self, name: str, system: str = "Linux") -> tuple[int, str]:
         t = table(self.TABLE, jobs='linux = "l"\nadvisory = "a"\nmac = "m"')
         out = io.StringIO()
-        env = {k: v for k, v in os.environ.items() if k != "GITHUB_STEP_SUMMARY"}
+        env = {k: v for k, v in os.environ.items() if k not in ("GITHUB_STEP_SUMMARY", "CI_STEP_NAMED")}
         old = os.environ
         os.environ = env
         try:
             code = ci_steps.run_named_step(t, name, out, system=system)
+            self.assertNotIn("CI_STEP_NAMED", os.environ, "the step's name stays with the step")
         finally:
             os.environ = old
         return code, out.getvalue()
@@ -1023,7 +1052,8 @@ class NamedStepTest(unittest.TestCase):
     def test_it_runs_only_that_step_whatever_its_inputs(self) -> None:
         code, out = self.step("lint")
         self.assertEqual(code, 0, out)
-        self.assertIn("lint-ran", out)
+        # The step sees its own name (CI_STEP_NAMED: a step that runs only by name, lifecycle-accounts-walk, reads it).
+        self.assertIn("lint-ran named=lint.", out)
         self.assertNotIn("other-ran", out)
 
     def test_a_non_blocking_step_that_fails_fails_the_run(self) -> None:
@@ -2831,7 +2861,26 @@ class MacJobTest(unittest.TestCase):
 
     def test_each_step_asks_the_router_first(self) -> None:
         steps = [s for s in ci_steps.load().steps.values() if s.job == "mac"]
-        self.assertEqual(sorted(s.name for s in steps), ["mac-fast-tier"])
+        # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
+        # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
+        named_only = {"lifecycle-accounts-walk"}
+        # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
+        # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
+        own_files = {"head-compile-verdicts-macos"}
+        self.assertEqual(sorted(s.name for s in steps),
+                         ["head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
+        for step in [s for s in steps if s.name in named_only]:
+            with self.subTest(step=step.name):
+                first = step.run.strip().splitlines()[0]
+                self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
+                self.assertTrue(first.endswith("exit 0; }"), first)
+        for step in [s for s in steps if s.name in own_files]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):
@@ -3133,8 +3182,9 @@ class EnsureBun(unittest.TestCase):
         (self.dist / "SHASUMS256.txt").write_text(f"{'f' * 64}  other.zip\n{digest}  {name}.zip\n")
 
     def run_script(self) -> subprocess.CompletedProcess[str]:
-        env = {"PATH": f"{self.path_bin}:/usr/bin:/bin", "HOME": str(self.tmp), "RUNNER_TOOL_CACHE": str(self.cache),
-               "ENSURE_BUN_DIST": (self.tmp / "dist").as_uri()}
+        env = git_fixture_env.fixture_env({"PATH": f"{self.path_bin}:/usr/bin:/bin", "HOME": str(self.tmp),
+                                           "RUNNER_TOOL_CACHE": str(self.cache),
+                                           "ENSURE_BUN_DIST": (self.tmp / "dist").as_uri()})
         return subprocess.run(["bash", str(BUN_SCRIPT), BUN_VERSION, str(self.bin)], env=env, text=True,
                               capture_output=True, timeout=60)
 

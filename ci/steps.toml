@@ -1657,7 +1657,7 @@ exit "$status"
 job = "linux"
 timeout = 300
 title = "No new crash-class hit in the modules a change touches (cmux NEXT)"
-about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch or AppKit unimplemented-init trap in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
+about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch, AppKit unimplemented-init trap or nonnull override of an AppKit method macOS calls with nil in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
 land_gate = true
 # The tuple do/catch rule reads every tracked Swift file; crash_ratchet.py the package closure's Sources, the app's
 # Tests (env writes) and every cmux-tui crate's src.
@@ -1666,6 +1666,8 @@ inputs = [
   "cmux-tui/crates/*/src/**/*.rs",
   "scripts/cmux-next/check-crash-safety.sh",
   "scripts/cmux-next/check-appkit-init-traps.py",
+  "scripts/cmux-next/check-appkit-nil-arguments.py",
+  "scripts/cmux-next/tests/test_check_appkit_nil_arguments.py",
   "scripts/cmux-next/crash_ratchet.py",
   "scripts/cmux-next/crash-safety-baseline.json",
   "scripts/cmux-next/crash-allowlist.json",
@@ -1676,6 +1678,7 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 tip="$(git rev-parse HEAD)"
 git cat-file -e "$base^{commit}"
+python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
 scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
 '''
 
@@ -4386,6 +4389,7 @@ inputs = [
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",
   "tests/test_check_concurrency_caller_isolated.py",
+  "tests/test_check_concurrency_app_opens.py",
   "scripts/cmux-next/caller_isolation.py",
   "scripts/cmux-next/caller-isolated-blocking-pending.json",
   "scripts/ci/crash-class-gate.sh",
@@ -4408,6 +4412,7 @@ scripts/ci/crash-class-gate.sh "${scope[@]}" || status=1
 python3 -I tests/test_check_concurrency_generic_deinit.py || status=1
 python3 -I tests/test_check_concurrency_pipe_reads.py || status=1
 python3 -I tests/test_check_concurrency_caller_isolated.py || status=1
+python3 -I tests/test_check_concurrency_app_opens.py || status=1
 python3 -I tests/test_check_bridge_on_main.py || status=1
 python3 -I scripts/cmux-next/check-objc-selectors.py || status=1
 python3 -I scripts/cmux-next/check-cef-objc-contract.py || status=1
@@ -4550,15 +4555,24 @@ bash scripts/ci/app-store-shelf-check.sh
 # crate whose license it does not accept: cmux#59540 added jpeg-encoder (IJG) and the nightly stopped there hours
 # after the merge. cmux-next-guards.yml's rust-notices-tree runs the same command only with full-ci, so a landing
 # head on the affected tier never ran it; this step does (pr_router.py nightly_gate_steps). The inputs are that
-# job's filter.
+# job's filter, plus cmux-rd's release license gate.
+# cmux-rd's license gate (cmux-tui/crates/cmux-rd-host/scripts/release.py license-gate, `cargo metadata` only, no
+# compile) runs here too, for both Linux targets: it stops a cmux-rd whose linked crates include a GPL-only or
+# unlicensed crate that OWN_CRATES does not name. Before, a pull request ran it only when cmux-rd-host's own files
+# changed (its release_features tests); a change elsewhere met it only after the merge (those tests in the post-merge
+# batch, the advisory rd-host macOS check, the channel build, where a stop only leaves cmux-rd out of the published
+# tree, and cmux-rd-release.yml): #70993 linked cmux-build-space, cmux-agent-pane-policy and cmux-unix-socket into
+# cmux-rd through cmux-hub-host's Cargo.toml, and the cmux-tui trees published after it carried no cmux-rd (fixed by
+# #73009).
 [step.rust-notices]
 job = "linux"
 tier = "push"
-# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace.
+# cmux-next-guards.yml's rust-notices-tree bound (25 min) less its checkout; cargo metadata over every workspace,
+# and cmux-rd-host's own lock for its license gate (seconds once its crates are fetched).
 alone = true
 timeout = 1200
 title = "Rust third-party notices (as the nightly generates them)"
-about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted"
+about = "the third-party notices generate from this tree's Rust crates and Swift packages, every license accepted, and cmux-rd's release license gate passes for both Linux targets"
 needs = ["rust"]
 nightly = [
   "nightly.yml:nightly-next-one:Generate third-party notices (cmux-next)",
@@ -4573,12 +4587,20 @@ inputs = [
   "scripts/cmux-next/generate-third-party-notices.sh",
   "scripts/cmux-next/notices/**",
   "Packages/macOS/CmuxNext/Package.resolved",
+  "cmux-tui/crates/cmux-rd-host/scripts/release.py",
 ]
 run = '''
 export RUNNER_TEMP="${RUNNER_TEMP:-$(mktemp -d)}"
+status=0
 CMUX_NOTICES_ALLOW_CARGO=1 CMUX_NOTICES_CACHE="$RUNNER_TEMP/cmux-notices" \
   ./scripts/cmux-next/generate-third-party-notices.sh --tui-source tree \
-  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees
+  --cargo-trees "$RUNNER_TEMP/cmux-notices-cargo-trees" --write-cargo-trees || status=1
+# From cmux-tui/, so cargo takes its rust-toolchain.toml, as the generator's cmux-tui trees do.
+for target in x86_64-unknown-linux-gnu aarch64-unknown-linux-gnu; do
+  echo "cmux-rd license gate ($target):"
+  (cd cmux-tui && python3 -I crates/cmux-rd-host/scripts/release.py license-gate --target "$target") || status=1
+done
+exit "$status"
 '''
 
 # cmux-vm-clients.yml's rust job; its sdk job is the step cmux-vm-sdk, and `inputs` is the filter the two jobs
@@ -4883,7 +4905,6 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
   "Packages/Shared/CmuxSpinner/**",
   "Packages/Shared/CmuxTheme/**",
@@ -4915,44 +4936,20 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
-  "cmux-tui/crates/cmux-proxy/**",
-  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
-  "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",
@@ -5033,7 +5030,6 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
   "Packages/Shared/CmuxSpinner/**",
   "Packages/Shared/CmuxTheme/**",
@@ -5069,44 +5065,20 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
-  "cmux-tui/crates/cmux-process/**",
-  "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
-  "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",

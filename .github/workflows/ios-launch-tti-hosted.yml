@@ -87,6 +87,7 @@ jobs:
           path: .floor
           sparse-checkout: |
             scripts/ci/ios-launch-floor.sh
+            .gitmodules
             scripts/ci/ios-launch-premain.sh
           sparse-checkout-cone-mode: false
 
