@@ -134,7 +134,7 @@ extension PaneCommitMotionTests {
         let traced = try Self.expectInsetEdges(of: coming, "the pane that comes")
         if separation == .borders { #expect(traced > 0, "SETUP: no layer of the new pane's ring traces its content area") }
         let clip = try #require(coming.clipView.layer)
-        try #require(Self.move(of: clip).start.width < 0 || Self.move(of: clip).start.height < 0,
+        try #require(Self.move(of: clip).start.size.width < 0 || Self.move(of: clip).start.size.height < 0,
                      "SETUP: the new pane's clip starts with room: \(Self.move(of: clip).start)")
         try Self.expectHiddenUntilItHasRoom(clip, "the new pane's clip")
         for (index, layer) in Self.outline(of: coming).enumerated() { try Self.expectHiddenUntilItHasRoom(layer, "the new pane's outline layer \(index)") }
@@ -157,7 +157,7 @@ extension PaneCommitMotionTests {
     /// starts with room has no such step.
     static func expectHiddenUntilItHasRoom(_ layer: CALayer, _ name: String) throws {
         let move = Self.move(of: layer), gates = Self.gates(on: layer)
-        guard move.start.width < 0 || move.start.height < 0 else {
+        guard move.start.size.width < 0 || move.start.size.height < 0 else {
             #expect(gates.isEmpty, "\(name) starts with room, \(move.start.size), and still hides")
             return
         }
@@ -174,8 +174,8 @@ extension PaneCommitMotionTests {
         // The layer's size `t` seconds into its move: a critically damped spring from rest has (1 + wt) e^(-wt) of its way left.
         func size(at t: Double) -> CGSize {
             let left = CGFloat((1 + omega * t) * exp(-omega * t))
-            return CGSize(width: move.end.width + (move.start.width - move.end.width) * left,
-                          height: move.end.height + (move.start.height - move.end.height) * left)
+            return CGSize(width: move.end.size.width + (move.start.size.width - move.end.size.width) * left,
+                          height: move.end.size.height + (move.start.size.height - move.end.size.height) * left)
         }
         try #require(times.count == 3)
         let shows = times[1] * gate.duration
