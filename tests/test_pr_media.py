@@ -428,9 +428,10 @@ class LongClipGifTests(unittest.TestCase):
                 return subprocess.run(argv, **kwargs)
 
             upload = MODULE.Upload(local=clip, name="long.gif", kind="gif", label="long", source_name="long.mp4")
-            made = MODULE.convert(upload, into, 10, 160, runner=runner)
+            # One size step (no inline limit), so exactly one palette pass and one frames pass run.
+            made = MODULE.convert(upload, into, 10, 160, runner=runner, limit=1 << 40)
             encodes = [argv for argv in ran if argv[0] == "ffmpeg"]
-            self.assertEqual(len(encodes), 2)
+            self.assertEqual(len(encodes), 2, encodes)
             self.assertTrue(all("split" not in argv[argv.index("-filter_complex") + 1] for argv in encodes))
             self.assertIn("palettegen", encodes[0][encodes[0].index("-filter_complex") + 1])
             self.assertIn("paletteuse", encodes[1][encodes[1].index("-filter_complex") + 1])
