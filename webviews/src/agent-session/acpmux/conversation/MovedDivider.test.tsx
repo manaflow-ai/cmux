@@ -75,9 +75,10 @@ describe("MovedDivider", () => {
     );
     expect(html).toContain('class="cv-moved"');
     expect(html).toContain('data-kind="toCloud"');
-    expect(html).toContain('title="Mac went to sleep"');
+    expect(html).not.toContain("title=");
     expect(html).toContain("Handed off to cloud");
-    expect(html).toContain("M4.6 12.5h7");
+    expect(html).toContain('data-icon="cloud"');
+    expect(html).not.toContain('<path d="M4.6');
   });
 
   test("renders a return divider with devices icon", () => {
@@ -92,7 +93,7 @@ describe("MovedDivider", () => {
     );
     expect(html).toContain('data-kind="returned"');
     expect(html).toContain("Returned to cosmic-gray");
-    expect(html).toContain('rect x="11.75" y="7"');
+    expect(html).toContain('data-icon="machine.remote"');
   });
 
   test("renders a peer machine handoff divider with devices icon", () => {
@@ -107,6 +108,6 @@ describe("MovedDivider", () => {
     );
     expect(html).toContain('data-kind="toMachine"');
     expect(html).toContain("Handed off to ovh-1");
-    expect(html).toContain('rect x="11.75" y="7"');
+    expect(html).toContain('data-icon="machine.remote"');
   });
 });
