@@ -550,7 +550,9 @@ async fn duress_b_offline_during_the_move() {
 #[tokio::test]
 async fn duress_b_source_dies_while_its_cloud_machine_starts() {
     let n = "b-dies-creating";
-    let mut rig = rig("bc", 4.0, "ok").await;
+    // The create outlasts `place_set`'s own wait for an early refusal (8 s): one of 4 s was made
+    // before that call answered, so the kill below came after it and nothing was cut.
+    let mut rig = rig("bc", 14.0, "ok").await;
     let mut src = Rpc::connect(&rig.source.socket).await;
     let id = new_chat(&rig, &mut src).await;
     two_turns(&mut src, &id).await;
@@ -572,7 +574,7 @@ async fn duress_b_source_dies_while_its_cloud_machine_starts() {
     let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     die_and_restart(&mut rig.source, &vars).await;
     let mut src = Rpc::connect(&rig.source.socket).await;
-    let moved = wait_closed(&mut src, &id, Duration::from_secs(45)).await;
+    let moved = wait_closed(&mut src, &id, Duration::from_secs(60)).await;
     let info = src.call("_acpmux/info", json!({"sessionId": id})).await;
     let keys = create_keys(rig.scratch.path());
     let calls = verbs(rig.scratch.path());
