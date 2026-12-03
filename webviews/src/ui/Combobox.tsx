@@ -19,13 +19,7 @@ import {
   memo,
 } from "react";
 import { Autocomplete } from "@base-ui/react/autocomplete";
-import {
-  measureElement,
-  useVirtualizer,
-  type Virtualizer,
-  defaultRangeExtractor,
-  type Range,
-} from "@tanstack/react-virtual";
+import { useVirtualizer, type Virtualizer, defaultRangeExtractor, type Range } from "@tanstack/react-virtual";
 import { usePopupHost, usePortalContainer } from "./UiProvider";
 import { useEscapingPopup } from "./popupHost";
 import { cx } from "./cx";

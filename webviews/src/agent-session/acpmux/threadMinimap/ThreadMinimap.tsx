@@ -1431,6 +1431,7 @@ function ThreadMinimapView({
     rowPitch,
     rested,
     restTimer,
+    scroller,
   ]);
 
   // A key moved focus to an undrawn row; it is drawn now, so it takes focus (and the browser scrolls the list to it, moving the drawn rows along).

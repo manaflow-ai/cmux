@@ -19,9 +19,9 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import path from "node:path";
 import { chromium, webkit, type Browser, type BrowserType, type Page } from "playwright";
+import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 import { requireBrowserLane } from "./support/requireBrowserLane";
 import { warmViteServer } from "./support/warmDevServer";
-import { JUMP_LATEST } from "../src/agent-session/acpmux/transcriptSelectors";
 
 type Sample = {
   seconds: number;
@@ -192,8 +192,16 @@ await requireBrowserLane("agent-pane-bottom-plain-state.test.ts", async () => {
       let frameChurn = 0;
       const observer = new MutationObserver((records) => {
         for (const record of records) {
-          for (const node of record.addedNodes) if (isRow(node)) ((state.rowsAdded += 1), (frameChurn += 1));
-          for (const node of record.removedNodes) if (isRow(node)) ((state.rowsRemoved += 1), (frameChurn += 1));
+          for (const node of record.addedNodes)
+            if (isRow(node)) {
+              state.rowsAdded += 1;
+              frameChurn += 1;
+            }
+          for (const node of record.removedNodes)
+            if (isRow(node)) {
+              state.rowsRemoved += 1;
+              frameChurn += 1;
+            }
         }
       });
       if (thread) observer.observe(thread, { childList: true });

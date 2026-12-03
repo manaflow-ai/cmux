@@ -15,7 +15,6 @@
 // `repoRoot` and `sessionSource`) and from `cmux.markdown.config` (or a config without `path`).
 // `cmux.picker.list` and `cmux.picker.locations` are the data sources of the in-page fallback
 // picker (PathPicker.tsx); the dev server serves them, the app does not need to.
-import type { DiffSource } from "../diff/generated/protocol";
 
 export const DIFF_RECENTS_OP = "cmux.diff.recents";
 export const DIFF_CHOOSE_FOLDER_OP = "cmux.diff.chooseFolder";

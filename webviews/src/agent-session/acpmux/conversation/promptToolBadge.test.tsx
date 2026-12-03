@@ -30,5 +30,6 @@ test("a prompt drawn as Markdown draws its tool words as badges too, never insid
   expect(html).toContain('data-tool="browser-use"');
   expect(html.match(/data-tool="computer-use"/g)).toHaveLength(1);
   expect(html).toContain("<code");
-  expect(html).toContain("@computer-use</code>");
+  // Inline code keeps the word as typed (softBreaksModel may wrap it in a no-break span), not a badge.
+  expect(html).toMatch(/<code[^>]*>(?:<span[^>]*>)?@computer-use(?:<\/span>)?<\/code>/);
 });

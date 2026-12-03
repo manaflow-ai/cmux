@@ -139,6 +139,7 @@ function MeterRow({ meter }: { meter: BillingMeter }) {
       {meter.fraction !== null && (
         <div
           className="h-1.5 overflow-hidden rounded-sm bg-input"
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the bar is a styled track with a fill child; a native <meter> cannot hold it or take these styles.
           role="meter"
           aria-label={title}
           aria-valuemin={0}

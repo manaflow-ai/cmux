@@ -139,7 +139,7 @@ import { goalHatPlace } from "./goalHat.experiment";
 import { jumpLatestPlace } from "./jumpPlace.experiment";
 import { hatSide } from "./jumpPlace";
 import { hatPillPlace } from "./hatPillPlace.experiment";
-import { githubFolder, githubFolderRepo, isCloneFolder } from "./githubRepos";
+import { githubFolder, isCloneFolder } from "./githubRepos";
 import { setFolderUseTimes } from "./addedRepos";
 import { useSendAfterCheckout } from "./sendAfterCheckout";
 import { composerPlace } from "./composerPlace.experiment";
@@ -4853,6 +4853,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     cloudFolderDefaultLatest.current = cloudFolderDefault;
     composerModeNow.current = sandboxModeRows.mode;
   });
+  const autoRowShown = autoRow !== undefined;
   const composerModeRows = useMemo(
     () => ({
       mode: sandboxModeRows.mode,
@@ -4869,7 +4870,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       sandboxModeRows.environment,
       sandboxModeRows.cloudOptions,
       sandboxOffered,
-      autoRow !== undefined,
+      autoRowShown,
       autoPicked,
     ],
   );
@@ -7814,7 +7815,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       setRestoredRunning(keptRunning ? next : undefined);
       setOptsIntoChat(true);
     });
-  }, []);
+  }, [rowsRef]);
   // What this frame drew: a chat from a kept tail is on screen in the frame the open landed on, so
   // the host shows the page instead of fading it in (tailCache.ts, AgentPaneView+Loading.swift).
   // The kept tail is drawn before the frame showing what the pane is, so it is known by this report.
@@ -8731,6 +8732,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     inheritedFolderRef,
     pendingPaneDraw,
     chrome,
+    rowsRef,
   ]);
   const registryChips = (window.cmuxAcpmuxRegistry as unknown as Record<string, unknown> | undefined)?.composerChips as
     | React.ComponentType<{ snapshot: AcpmuxSnapshot }>

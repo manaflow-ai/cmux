@@ -149,10 +149,10 @@
   max-height: none;
 }
 
-/* Edge and corner resize handles around the card perimeter; buttons sit above them (z-index: 2). */
+/* Edge and corner resize handles around the card perimeter; buttons sit one layer above them. */
 .acpmux-cu-preview__resize {
   position: absolute;
-  z-index: 1;
+  z-index: var(--layer-raised);
   touch-action: none;
   --cu-resize-edge: var(--ds-space-2, 8px);
   --cu-resize-corner: var(--ds-space-3, 12px);
@@ -338,7 +338,7 @@
   position: absolute;
   top: var(--ds-space-2, 8px);
   left: var(--ds-space-2, 8px);
-  z-index: 2;
+  z-index: calc(var(--layer-raised) + 1);
   display: grid;
   place-items: center;
   width: 20px;
@@ -368,7 +368,7 @@
   position: absolute;
   top: var(--ds-space-2, 8px);
   right: var(--ds-space-2, 8px);
-  z-index: 2;
+  z-index: calc(var(--layer-raised) + 1);
   display: grid;
   place-items: center;
   width: 20px;

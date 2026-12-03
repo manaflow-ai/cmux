@@ -473,9 +473,9 @@ export function HarnessesScreen({
                   {/* Busy takes the action button's place at its size, so starting an install moves
                       nothing (Leo: "wimpy and layout shifted spinner"). */}
                   {spinning && (
-                    <span className="acpmux-harness-busy" data-harness-busy role="status" aria-label={status}>
+                    <output className="acpmux-harness-busy" data-harness-busy aria-label={status}>
                       <WaitSpinner size={16} className="acpmux-harness-spinner" />
-                    </span>
+                    </output>
                   )}
                   {label && (
                     <button

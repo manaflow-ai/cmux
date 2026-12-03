@@ -30,7 +30,6 @@ import {
   useTranscriptViewContext,
 } from "./transcriptDisclosureModel";
 import { useAnchoredCollapse } from "./useAnchoredCollapse";
-import { scrollListTo } from "./motionOwner";
 import { WriteLabel } from "./WriteLabel";
 import { writeCall } from "./writeLabelModel";
 import { ToolLabel } from "./ToolVerb";

@@ -4,7 +4,7 @@
 // so an audit answer renders unchanged. Field names follow the platform's export as drafted; when
 // they move, they move here. acpmux sums nothing new for this view: every number below comes from
 // the platform, and the page only formats and orders it.
-import type { TeamAuditGroup, TeamAuditTotals } from "./teamAuditModel";
+import type { TeamAuditGroup } from "./teamAuditModel";
 
 /// STUB: the acpmux method that will proxy `GET /v1/usage/export` (cmux-tui/crates/acpmux/src/
 /// server/chats/team_audit.rs proxies the audit today). Not in acpmux yet: until it is, History >

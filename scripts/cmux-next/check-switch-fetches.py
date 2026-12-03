@@ -55,6 +55,12 @@ ALLOWED_LISTENERS = {
     "as above",
     (f"{ACPMUX}/conversation/GitHubConnectCard.tsx", "blur"): "the Connect GitHub card's leave, "
     "as above",
+    (f"{ACPMUX}/conversation/turnEndFold.ts", "visibilitychange"): "settles a turn-end fold in flight "
+    "as the page hides, so no copy is left mid-fold over the final reply; it reads nothing",
+    (f"{ACPMUX}/selectedChatPick.ts", "focus"): "records the chat on screen as the window's last pick "
+    "(local stores, so Cmd+N starts as this chat, #71718/#72055); a write, it reads nothing",
+    (f"{ACPMUX}/selectedChatPick.ts", "visibilitychange"): "the same last-pick record as the page shows; "
+    "a write, it reads nothing",
     (f"{ACPMUX}/direct.ts", "visibilitychange"): "tells acpmux the chat is shown or hidden "
     "(`_acpmux/view`) so a turn ending while hidden stays unread; a state write, not a read",
     (f"{ACPMUX}/App.tsx", "visibilitychange"): "harness health re-reads only after a Log In ran "

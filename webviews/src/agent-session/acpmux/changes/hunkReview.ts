@@ -1,6 +1,5 @@
 // Hunk review in the changes view: the reader accepts or rejects each hunk of a turn, and the
 // rejected ones go to the agent as one revert prompt.
-import { hunkKey, hunkPatch, type TurnFile } from "../diff";
 
 /// What the reader decided about a hunk: keep it, undo it, or undo already asked of the agent.
 export type HunkDecision = "accepted" | "rejected" | "requested";

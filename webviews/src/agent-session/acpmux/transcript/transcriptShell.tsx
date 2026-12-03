@@ -30,7 +30,8 @@ import {
 import { type ScrollAnchor } from "./scrollAnchors";
 import { THREAD_TOP } from "./RowFrame";
 import { WaitSpinner } from "../conversation/WaitSpinner";
-import { OLDER_SPINNER_BOX, OlderLoadingMark, showsOlderLoadingMark } from "./OlderLoadingMark";
+import { OlderLoadingMark } from "./OlderLoadingMark";
+import { OLDER_SPINNER_BOX, showsOlderLoadingMark } from "./olderLoadingMarkModel";
 
 type MinimapProps = React.ComponentProps<typeof ThreadMinimap>;
 

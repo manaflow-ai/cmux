@@ -165,6 +165,7 @@ export function MachinePlace({
               // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a segmented control's button radios, as PlaceControl's
               role="radio"
               aria-checked={pin === mode}
+              tabIndex={0}
               data-on={pin === mode ? "true" : undefined}
               data-value={`place-${mode}`}
               disabled={!machinePlaceOpen(mode, control.blocked)}

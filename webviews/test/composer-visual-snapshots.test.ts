@@ -42,22 +42,23 @@ type Facts = {
   card: { width: number; height: number };
 };
 
-/** Pane widths the sidebar drag passes through, narrowest the pane allows to a wide window. */
-const WIDTHS = [1400, 1000, 760, 560, 420, 320] as const;
-const START = 760;
-
 type State = { name: string; view?: "strip" | "inline"; draft?: string; images?: number; cap?: boolean };
-const STATES: State[] = [
-  { name: "empty" },
-  { name: "one-line draft", draft: "Which of these layouts reads better?" },
-  { name: "capped draft", cap: true },
-  { name: "strip, 2 images", view: "strip", draft: "Compare these", images: 2 },
-  { name: "strip, 5 images", view: "strip", draft: "Compare these", images: 5 },
-  { name: "strip, 5 images, capped draft", view: "strip", cap: true, images: 5 },
-  { name: "inline, 2 images", view: "inline", draft: "Compare these", images: 2 },
-];
 
 await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
+  /** Pane widths the sidebar drag passes through, narrowest the pane allows to a wide window. */
+  const WIDTHS = [1400, 1000, 760, 560, 420, 320] as const;
+  const START = 760;
+
+  const STATES: State[] = [
+    { name: "empty" },
+    { name: "one-line draft", draft: "Which of these layouts reads better?" },
+    { name: "capped draft", cap: true },
+    { name: "strip, 2 images", view: "strip", draft: "Compare these", images: 2 },
+    { name: "strip, 5 images", view: "strip", draft: "Compare these", images: 5 },
+    { name: "strip, 5 images, capped draft", view: "strip", cap: true, images: 5 },
+    { name: "inline, 2 images", view: "inline", draft: "Compare these", images: 2 },
+  ];
+
   setDefaultTimeout(240_000);
   try {
     await (await chromium.launch({ headless: true, timeout: 30_000 })).close();
@@ -222,7 +223,7 @@ await requireBrowserLane("composer-visual-snapshots.test.ts", async () => {
     // A dot: at most 14 px, about square, fully rounded, painted, with no text and no picture in it.
     const round = (s: CSSStyleDeclaration, w: number, h: number) => {
       const radius = parseFloat(s.borderTopLeftRadius);
-      return (/%$/.test(s.borderTopLeftRadius) && radius >= 50) || radius >= Math.min(w, h) / 2 - 0.5;
+      return (s.borderTopLeftRadius.endsWith("%") && radius >= 50) || radius >= Math.min(w, h) / 2 - 0.5;
     };
     const dots: string[] = [];
     for (const el of composer.querySelectorAll("*")) {

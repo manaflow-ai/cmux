@@ -171,6 +171,8 @@ button.acpmux-cols-profile:hover,
 .acpmux-cols-card-who > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acpmux-cols-card-who .acpmux-cols-detail { font-size: var(--text-caption); }
 .acpmux-cols-card-list { padding: var(--ds-space-1); }
+/* The harness list is a <fieldset> (a labelled group): no frame or margin of its own. */
+fieldset.acpmux-cols-card-list { margin: 0; border: 0; min-width: 0; }
 .acpmux-cols-card-list .acpmux-cols-row { gap: var(--ds-space-2); }
 .acpmux-cols-card-cta { padding: 0 var(--ds-space-3) var(--ds-space-3); }
 .acpmux-cols-signin {

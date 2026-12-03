@@ -7,6 +7,8 @@
 // label and a preset menu, not a slider).
 import { useId, type ReactNode } from "react";
 import { Popover, type UiAnchor } from "../../ui/Popover";
+import { Button } from "../../ui/Button";
+import { Tooltip } from "../../ui/Tooltip";
 import type { Strings } from "../shared/i18n";
 import {
   MARKDOWN_READING,
@@ -132,21 +134,23 @@ export function ReadingSettings({
         />
         <div className="md-reading-footer">
           {onPrint ? (
-            <button
-              type="button"
-              className="md-button md-print-button"
-              title={t(L.printTitle)}
-              onClick={() => {
-                onOpenChange(false);
-                onPrint();
-              }}
-            >
-              {t(L.print)}
-            </button>
+            <Tooltip label={t(L.printTitle)}>
+              <Button
+                bare
+                type="button"
+                className="md-button md-print-button"
+                onClick={() => {
+                  onOpenChange(false);
+                  onPrint();
+                }}
+              >
+                {t(L.print)}
+              </Button>
+            </Tooltip>
           ) : null}
-          <button type="button" className="md-button" onClick={() => actions.reset()}>
+          <Button bare type="button" className="md-button" onClick={() => actions.reset()}>
             {t(L.readingReset)}
-          </button>
+          </Button>
         </div>
       </div>
     </Popover>

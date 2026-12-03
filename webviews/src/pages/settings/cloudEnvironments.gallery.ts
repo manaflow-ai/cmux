@@ -19,7 +19,7 @@ export default settingsPageEntry({
       environments: { available: false, loading: true, environments: [], error: null },
       environmentsLate: {
         reads: 2,
-        then: {
+        next: {
           available: true,
           loading: false,
           error: null,

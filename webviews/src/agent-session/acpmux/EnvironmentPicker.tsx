@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocationShortcut } from "./composerControls";
 import { MacBookGlyph } from "./MacBookGlyph";
 import { DeviceGlyphShapes } from "../../ui/DeviceGlyph";
@@ -300,7 +300,8 @@ export function EnvironmentPicker({
     if (!closeOnTrustAsk || !open) return;
     setPopoverOpen(false);
     setQuery("");
-    setList("main");
+    setTrail([]);
+    setListOnly("main");
   }, [closeOnTrustAsk, open, setPopoverOpen]);
   // Sandboxed or Cloud picked: no machine row is checked; a machine pick returns to Persistent.
   const sandboxed = runMode?.mode === "sandboxed";
@@ -367,16 +368,18 @@ export function EnvironmentPicker({
   // The person's own Cloud machines (live or kept, last seen) are theirs, not agent machines: environmentSections files
   // them as "fleet" for its section order, but Other devices lists them inline (`cloudDevices`, the user 2026-11-24;
   // Leo 2026-11-26: "Only the 47 agent machines cascade").
-  const isAgentMachine = (environment: Environment) =>
-    sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment);
+  const isAgentMachine = useCallback(
+    (environment: Environment) =>
+      sections.get(environment.id) === "fleet" && environment.kind !== "cloud" && !isCloudMachineRow(environment),
+    [sections],
+  );
   const ownDevices = useMemo(
     () => devices.filter((environment) => !isAgentMachine(environment)),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- isAgentMachine reads only sections
-    [devices, sections],
+    [devices, isAgentMachine],
   );
   const agentMachines = useMemo(
     () => devices.filter((environment) => isAgentMachine(environment)),
-    [devices, sections],
+    [devices, isAgentMachine],
   );
   const agentsReady = agentMachines.filter((environment) => environmentPickable(environment)).length;
   const agentWords = useMemo(() => agentsQuery.trim().toLowerCase().split(/\s+/).filter(Boolean), [agentsQuery]);

@@ -16,8 +16,8 @@
 // holds a reply. jsdom measures no height; the band ends where the transcript placed the next row.
 import { afterAll, expect, test } from "bun:test";
 import { JSDOM, VirtualConsole } from "jsdom";
-import { teardownDom } from "./support/domTeardown";
 import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
+import { teardownDom } from "./support/domTeardown";
 
 const dom = new JSDOM("<!doctype html><div id=root></div>", {
   url: "http://localhost/",

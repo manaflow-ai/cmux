@@ -749,7 +749,6 @@ function TurnFailure({
   apiKeySignIn,
   retryRowId,
   prompt,
-  retry,
   goOn,
   goOnLabel,
   retrying = false,

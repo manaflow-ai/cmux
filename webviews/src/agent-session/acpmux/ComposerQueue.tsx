@@ -57,6 +57,7 @@ import type { ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
+import { Tooltip } from "../../ui/Tooltip";
 
 import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
@@ -1044,18 +1045,19 @@ export const ComposerQueue = React.memo(function ComposerQueue({
     return (
       <span className="acpmux-queued-actions" ref={revealControls}>
         {canSendNow(entry) && (
-          <button
-            type="button"
-            className="acpmux-queued-action acpmux-queued-steer"
-            data-action="steer"
-            data-interrupt={willStopTurn || undefined}
-            aria-label={sendNowLabel}
-            title={sendNowTitle}
-            onClick={() => sendNow?.(entry)}
-          >
-            <Icon name="composer.steer" size={14} />
-            <span>{sendNowLabel}</span>
-          </button>
+          <Tooltip label={sendNowTitle} disabled={!sendNowTitle}>
+            <button
+              type="button"
+              className="acpmux-queued-action acpmux-queued-steer"
+              data-action="steer"
+              data-interrupt={willStopTurn || undefined}
+              aria-label={sendNowLabel}
+              onClick={() => sendNow?.(entry)}
+            >
+              <Icon name="composer.steer" size={14} />
+              <span>{sendNowLabel}</span>
+            </button>
+          </Tooltip>
         )}
         {cancelEdit && (
           <button

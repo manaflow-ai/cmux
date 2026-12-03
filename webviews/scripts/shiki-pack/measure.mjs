@@ -454,7 +454,7 @@ const summary = {
 };
 for (const engine of ["chromium", "webkit"])
   for (const variant of ["baseline", "gzip"])
-    for (const language of [...new Set(receipt.timings.map((row) => row.language))])
+    for (const language of new Set(receipt.timings.map((row) => row.language)))
       for (const temperature of ["cold", "warm"]) {
         const rows = receipt.timings.filter(
           (row) =>

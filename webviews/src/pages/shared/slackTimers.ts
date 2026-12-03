@@ -119,7 +119,7 @@ export class SlackTimers {
     // A timer can fire a hair early; a job due within 1 ms runs now rather than wake the page again.
     const now = this.clock.now() + 1;
     // Over a copy: a job that asks again from its run waits for the next wake, even an `atRest` one.
-    for (const [id, job] of [...this.jobs]) {
+    for (const [id, job] of Array.from(this.jobs)) {
       const due = job.at <= now;
       if (!(due || (resting && job.atRest)) || !this.jobs.has(id)) continue;
       this.jobs.delete(id);

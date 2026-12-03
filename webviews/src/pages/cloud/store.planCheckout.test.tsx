@@ -29,7 +29,9 @@ test("See plans with a plan runs the plan checkout through the host", async () =
   const checkout = provider.calls.find(
     (call) => call.op === ACTION_RUN && (call.params as { action?: string }).action === CloudOps.billingCheckout,
   );
-  expect((checkout?.params as { args?: Record<string, unknown> }).args).toMatchObject({ plan: "next_pro" });
+  expect((checkout?.params as { args?: Record<string, unknown> } | undefined)?.args).toMatchObject({
+    plan: "next_pro",
+  });
   unsubscribe();
 });
 

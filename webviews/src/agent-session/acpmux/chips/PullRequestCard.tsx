@@ -369,9 +369,7 @@ function Branches({ read, t }: { read: LinkedPullRequest | undefined; t: Transla
       <span className="acpmux-pr-card__branchCopy" aria-hidden="true">
         {copied ? <Check size={12} /> : <Copy size={12} />}
       </span>
-      <span className="acpmux-pr-card__sr" role="status">
-        {copied ? t("code.copied") : ""}
-      </span>
+      <output className="acpmux-pr-card__sr">{copied ? t("code.copied") : ""}</output>
     </Button>
   );
 }

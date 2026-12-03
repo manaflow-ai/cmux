@@ -388,7 +388,6 @@ import {
   deliveryHop,
   mergeQueue,
   sentPromptShape,
-  sentRowContent,
   settleOptimisticPrompt,
   promptImages,
 } from "./direct/queue";

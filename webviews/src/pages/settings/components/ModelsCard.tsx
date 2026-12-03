@@ -25,7 +25,6 @@ import { MembersSection, OrganizationSection, sharedModelKeyName } from "./Model
 import { SettingsErrorRow } from "./SettingsErrorRow";
 import {
   isCloudSubscription,
-  isLocalOnlyPlan,
   moveId,
   providerFamily,
   tokenTimeRemaining,
