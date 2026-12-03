@@ -15,7 +15,11 @@ for name in \
   grep -qE "${name} \.\.\. ok" "$out" || { echo "FAIL: ${name} did not run and pass"; exit 1; }
 done
 if grep -qE 'test result: ok\. 0 passed' "$out"; then echo "FAIL: a run counted 0 tests"; exit 1; fi
-# Clippy as the repo's own gate builds it: without the test-group cfg, under which some hub
-# helpers are unused and fail -D warnings on the base already.
-cargo clippy -p acpmux --lib --tests -- -D warnings
+# Clippy as the repo's required gate runs it: every package the change touches, failing on a
+# compile error or a lint on a line the change adds or edits (lints the base already has stay
+# warnings: hub/hooks.rs is dead code on the base).
+cd ..
+base="${CLIPPY_BASE:-$(git merge-base HEAD origin/feat-cmux-next 2>/dev/null || echo 8bbd541a6fd3510876a36113d32f1b4135ad210e)}"
+git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth=20 origin "$base"
+python3 .github/scripts/cmux-tui-clippy-changed.py --repo . --base "$base" --lints-on-changed-lines
 echo "acpmux-auto-stuck-home-checks: all passed"
