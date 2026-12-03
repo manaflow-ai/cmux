@@ -26,6 +26,10 @@ import Testing
 /// link_agent_move.rs, cloud_move_journey.rs).
 @MainActor @Suite(.serialized, .timeLimit(.minutes(2)), .enabled(if: SameTreeDaemonBinary.url != nil, "needs the same-tree cmux-tui"))
 struct CloudMoveTests {
+    /// The harness machine (``machine(_:)``) every move names: since cmux#68875 a move that names none creates a
+    /// new Cloud machine, which this harness has no API for.
+    nonisolated static let machineID = "vm-move"
+
     /// The live chat moves: its folder is synced under the machine's work root, the chat is moved
     /// from this Mac's tab to that folder, and the machine shows it in a Cloud workspace whose
     /// only tab is the chat: no terminal is made beside it. The chat's tab there is bound to the moved session
@@ -270,7 +274,7 @@ struct CloudMoveTests {
         try await Self.withMove("lateRefusal") { move in
             let error = await CloudCLIActionRun(services: move.services, deadline: .seconds(2))([
                 "action": "cloud move", "cli": true, "origin": "cli", "wait": true,
-                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path)],
+                "target": .string("tab:" + move.tabID), "args": ["path": .string(move.project.path), "machine": .string(Self.machineID)],
             ])
             let refusal = try #require(error)
             #expect(refusal.message.contains("transfer refused by test destination"), "\(refusal)")
@@ -657,14 +661,14 @@ struct CloudMoveTests {
             let services = services, tabID = tabID, path = project.path
             Task { @MainActor in
                 _ = await Self.send(services, ["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path)])])
+                                               "target": .string("tab:" + tabID), "args": .object(["path": .string(path), "machine": .string(CloudMoveTests.machineID)])])
             }
         }
 
         /// `cmux cloud move` on the chat tab; its error when it stopped.
         func run() async -> ControlError? {
             await send(["action": .string("cloud move"), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "target": .string("tab:" + tabID), "args": .object(["path": .string(project.path)])])
+                        "target": .string("tab:" + tabID), "args": .object(["path": .string(project.path), "machine": .string(CloudMoveTests.machineID)])])
         }
 
         /// `cmux <action>` on the chat tab, as the CLI sends it; its error when it stopped.
@@ -681,8 +685,10 @@ struct CloudMoveTests {
         func runAsAgent(_ action: String = "cloud move") async -> ControlError? {
             // The chat's folder, as this Mac's acpmux reports it for the chat's session.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
-            return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")])])
+            var params: [String: CmuxNextSettings.JSONValue] = ["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
+                                                                 "caller": .object(["agent_session": .string("chat-live")])]
+            if action == "cloud move" { params["args"] = .object(["machine": .string(CloudMoveTests.machineID)]) }
+            return await send(params)
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are

@@ -250,6 +250,47 @@ pub struct Flow {
     /// asked at was past cancelling.
     pub cancel_asked: bool,
     pub outcome: Option<Outcome>,
+    /// The Cloud machine the move goes to, once picked or made ([`Event::Machine`]); none for a
+    /// flow kept before this field or a move with no machine of its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub machine: Option<MoveMachine>,
+}
+
+/// The Cloud machine a move goes to, and whether the move made it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MoveMachine {
+    pub id: String,
+    /// Made for this move (no machine was named): nothing else holds it.
+    pub fresh: bool,
+}
+
+/// What the app does with the move's machine once a Cancel ended the move ([`after_cancel`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AfterCancel {
+    /// Pause this machine: the move made it and no chat runs on it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pause: Option<String>,
+    /// Keep this machine as the chat's Retry: the next Move to Cloud resumes it rather than
+    /// making another.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_on: Option<String>,
+}
+
+/// The machine of a cancelled move: one the move made is paused and kept for the chat's next
+/// move (never left running with no chat, never forgotten while it exists); one the person named
+/// is theirs and stays as it was. None for a move that did not end by a Cancel.
+pub fn after_cancel(flow: &Flow) -> Option<AfterCancel> {
+    if !matches!(flow.outcome, Some(Outcome::Cancelled { .. })) {
+        return None;
+    }
+    Some(match &flow.machine {
+        Some(m) if m.fresh => {
+            AfterCancel { pause: Some(m.id.clone()), retry_on: Some(m.id.clone()) }
+        }
+        _ => AfterCancel::default(),
+    })
 }
 
 /// What the app tells [`reduce`].
@@ -269,6 +310,8 @@ pub enum Event {
     },
     /// The machine got its name (a new VM is named once made).
     Target { to: String },
+    /// The move's Cloud machine: its id, and whether the move made it.
+    Machine { id: String, fresh: bool },
     /// `step` started (the steps before it are done).
     Step { step: Step, at_ms: u64 },
     /// The chat is live at the new place.
@@ -316,6 +359,7 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
                 phases: Vec::new(),
                 cancel_asked: false,
                 outcome: None,
+                machine: None,
             }),
             Next::Go,
         ),
@@ -334,6 +378,10 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
         }
         (Some(mut flow), Event::Target { to }) => {
             flow.to = to;
+            (Some(flow), Next::Go)
+        }
+        (Some(mut flow), Event::Machine { id, fresh }) => {
+            flow.machine = Some(MoveMachine { id, fresh });
             (Some(flow), Next::Go)
         }
         (Some(mut flow), Event::Step { step, at_ms }) => {
@@ -488,6 +536,9 @@ pub struct View {
     pub can_retry: bool,
     /// Each finished step's time, for the report and the probe.
     pub steps: Vec<StepTime>,
+    /// A cancelled move's machine: what the app does with it ([`after_cancel`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub after_cancel: Option<AfterCancel>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -553,6 +604,7 @@ pub fn view(flow: &Flow, now_ms: u64) -> View {
                     .map(|(_, split)| split.clone()),
             })
             .collect(),
+        after_cancel: after_cancel(flow),
     }
 }
 

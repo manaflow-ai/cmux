@@ -11,7 +11,8 @@
 //! * points: `create` (the fresh machine starting; to Cloud only), `sync` (the folder's bulk copy
 //!   on the target, the chat still running here), `carry` (the chat frozen, its changes carried),
 //!   `landed` (the move ended: the agent starts there and the first reply is asked at once),
-//!   `srcdie` (the holder's daemon killed mid-copy and started again), `netdrop` (the link drops
+//!   `srcdie` (the holder's daemon killed mid-copy and started again: it takes the move up and
+//!   it lands), `netdrop` (the link drops
 //!   mid-copy);
 //! * after: `resume` (the same ask again at once, while the cancel unwinds), `retry` (the same
 //!   ask once the failure is read), `other` (Undo, the way back);
@@ -84,8 +85,10 @@ impl Cell {
     /// The move ends on the target whatever is asked at this point: only once it landed. Before
     /// the cut-over (the copy, the carry: the chat frozen, the bundle not all read) a Cancel
     /// gives the chat back here.
+    /// A holder's daemon killed mid-copy (the app or the machine quit) takes the move up again
+    /// as it starts, so it lands too.
     fn lands(&self) -> bool {
-        self.point == Point::Landed
+        matches!(self.point, Point::Landed | Point::SrcDie)
     }
 }
 
@@ -479,7 +482,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
         }
         Point::NetDrop | Point::Landed => {}
     }
-    if c.point == Point::Landed {
+    if c.lands() {
         if wait_closed(&mut src, &id, Duration::from_secs(90)).await.is_none() {
             say("the chat never left the holder".into());
         }
@@ -529,7 +532,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
             }
             if c.dir == Dir::Cloud {
                 let (new, paused) = (rig.count("vm new"), rig.count("cloud pause-machine"));
-                if new != paused && c.point != Point::SrcDie {
+                if new != paused {
                     say(format!("{new} machines made, {paused} paused"));
                 }
             }
@@ -625,7 +628,7 @@ async fn cell(c: Cell, n: usize) -> Result<(), String> {
             }
             if c.dir == Dir::Cloud {
                 let (new, paused) = (rig.count("vm new"), rig.count("cloud pause-machine"));
-                if new.saturating_sub(paused) != 1 && c.point != Point::SrcDie {
+                if new.saturating_sub(paused) != 1 {
                     say(format!("{new} machines made, {paused} paused: one should hold the chat"));
                 }
             }
@@ -841,8 +844,44 @@ mod driver_cut {
         match live[..] {
             [one] => Ok(Some(one)),
             [] => Ok(None),
-            _ => Err(format!("the chat is live on both sides: {seen:?}")),
+            _ => Err(format!(
+                "the chat is live on both sides: {seen:?}; rows {}{}",
+                rows(sides, id).await,
+                move_logs(sides)
+            )),
         }
+    }
+
+    /// The chat's row on each side, for a failure to show where it stands.
+    async fn rows(sides: &[Side; 2], id: &str) -> Value {
+        let mut rows = Vec::new();
+        for side in sides {
+            let mut rpc = Rpc::connect(&side.daemon.socket).await;
+            let info = rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
+            let r = &info["rows"][0];
+            rows.push(json!({"id": r["sessionId"], "status": r["status"], "moving": r["moving"],
+                "movedTo": r["movedTo"], "lane": r["lane"]["state"], "events": r["eventCount"],
+                "residency": r["residency"]["resident"], "hidden": r["hidden"], "keys": r.as_object().map(|o| o.keys().filter(|k| k.contains("mov") || k.contains("rans") || k.contains("park") || k.contains("clos")).cloned().collect::<Vec<_>>())}));
+        }
+        Value::Array(rows)
+    }
+
+    /// Each daemon's log lines about moves, for a failure to show what each side did.
+    fn move_logs(sides: &[Side; 2]) -> String {
+        let mut out = String::new();
+        for (n, side) in sides.iter().enumerate() {
+            let log = std::fs::read_to_string(side.daemon.home.with_extension("stderr"))
+                .unwrap_or_default();
+            // Every line, not a filtered few: the moves' info lines name no fixed word.
+            let lines: Vec<&str> = log.lines().collect();
+            out.push_str(&format!(
+                "\n--- side {n} log ({} lines, {} bytes):\n{}",
+                lines.len(),
+                log.len(),
+                lines[lines.len().saturating_sub(80)..].join("\n")
+            ));
+        }
+        out
     }
 
     /// Waits for one live chat and nothing frozen; the time it took.
@@ -853,19 +892,10 @@ mod driver_cut {
                 return Ok((side, started.elapsed()));
             }
             if started.elapsed() > SETTLE {
-                let mut rows = Vec::new();
-                for side in sides {
-                    let mut rpc = Rpc::connect(&side.daemon.socket).await;
-                    let info =
-                        rpc.call("_acpmux/info", json!({"sessionIds": [id], "row": true})).await;
-                    let r = &info["rows"][0];
-                    rows.push(json!({"id": r["sessionId"], "status": r["status"], "moving": r["moving"],
-                        "movedTo": r["movedTo"], "lane": r["lane"]["state"], "events": r["eventCount"],
-                        "residency": r["residency"]["resident"], "hidden": r["hidden"], "keys": r.as_object().map(|o| o.keys().filter(|k| k.contains("mov") || k.contains("rans") || k.contains("park") || k.contains("clos")).cloned().collect::<Vec<_>>())}));
-                }
                 return Err(format!(
-                    "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}",
-                    Value::Array(rows)
+                    "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}{}",
+                    rows(sides, id).await,
+                    move_logs(sides)
                 ));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -873,7 +903,10 @@ mod driver_cut {
     }
 
     fn spawn_move(from: &Side, to: &Side, id: &str) -> tokio::process::Child {
-        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::Deny);
+        // Launches allowed, as for the daemon: a CLI whose daemon died starts the next one on its
+        // home, racing the test's own restart, and a daemon it starts with launches denied
+        // refuses every later prompt ("agent launch is disabled").
+        let mut command = daemon_env::tokio_command(&from.daemon.home, daemon_env::Agents::StandIn);
         command
             .args(["--json", "session", "move", id, "--machine", "target", "--cwd"])
             .arg(&to.folder)
@@ -887,6 +920,8 @@ mod driver_cut {
             )
             .env("ACPMUX_HOME", &from.daemon.home)
             .env("ACPMUX_SOCKET", &from.daemon.socket)
+            .env("ACPMUX_AGENT_HOSTS", "0")
+            .env("ACPMUX_LOGIN_ENV", "0")
             .process_group(0)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -899,20 +934,26 @@ mod driver_cut {
     async fn restart(daemon: &mut Daemon) {
         let _ = daemon.child.kill();
         let _ = daemon.child.wait();
+        let log = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(daemon.home.with_extension("stderr"))
+            .expect("daemon log");
         let mut command = daemon_env::command(&daemon.home, daemon_env::Agents::StandIn, &[]);
         command
             .env(
                 "PATH",
                 format!("{}:{}", daemon.home.join("bin").display(), daemon_env::bare_path(&[])),
             )
-            .args(["daemon", "run", "--log", "warn"])
+            .args(["daemon", "run", "--log", "info"])
             .env("ACPMUX_HOME", &daemon.home)
             .env("ACPMUX_SOCKET", &daemon.socket)
             .env("ACPMUX_AGENT_HOSTS", "0")
             .env("ACPMUX_LOGIN_ENV", "0")
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            // After the first run's lines, so a failure shows both lives of the daemon.
+            .stdout(log.try_clone().expect("daemon log"))
+            .stderr(log);
         daemon.child = command.spawn().expect("restart the daemon");
         let deadline = Instant::now() + Duration::from_secs(30);
         loop {
@@ -1050,7 +1091,15 @@ mod driver_cut {
         // Resume: the move again, from where the chat is, to the other side.
         let (from, to) = (live, 1 - live);
         let resumed = Instant::now();
-        finish(spawn_move(&sides[from], &sides[to], &id), Duration::from_secs(90)).await?;
+        if let Err(why) =
+            finish(spawn_move(&sides[from], &sides[to], &id), Duration::from_secs(90)).await
+        {
+            return Err(format!(
+                "{outcome}, then the resume failed: {why}; rows {}{}",
+                rows(sides, &id).await,
+                move_logs(sides)
+            ));
+        }
         let resume = resumed.elapsed();
         let (now, _) = settle(sides, &id).await?;
         if now != to {
