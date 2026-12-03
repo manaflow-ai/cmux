@@ -326,16 +326,16 @@ import UIKit
         #expect(worst <= 0.5, "older pages laid out late moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
     }
 
-    /// A memory warning while older pages land above a reader and a turn streams below (a loaded
-    /// host's simulator sends them, and the stream-and-prepend test moved the reader 161 to 165 pt
-    /// only on slow runs): the turns above the reader go to disk, and the row being read stays.
-    @Test func aMemoryWarningWhilePagesLandAndATurnStreamsMovesNothingTheReaderReads() async throws {
-        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+    /// A memory warning while a turn streams below a reader scrolled up (a loaded host's simulator
+    /// sends them): the turns above the reader go to disk, the list reads them back as the reader
+    /// now sits at the top of what is shown, and the row being read stays through all of it.
+    @Test func aMemoryWarningWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 0 ..< 90)
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
         transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
         await transcript.settle()
-        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 2, animated: false)
         await transcript.settle()
         let before = try #require(transcript.reading())
         var log: [String] = []
@@ -346,23 +346,29 @@ import UIKit
                 + "disk=\(transcript.store.turnsOnDisk) loadingEarlier=\(transcript.store.isLoadingEarlier)")
             return y.map { abs($0 - before.y) } ?? .infinity
         }
-        var worst: CGFloat = 0
-        var spilled = 0
-        for page in 0 ..< 3 {
-            for n in 0 ..< 20 {
-                transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
-            }
-            let first = 30 - (page + 1) * 10
-            transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
-            worst = max(worst, moved("page \(page) landed in the store"))
-            let disk = transcript.store.turnsOnDisk
-            list.relieveMemoryPressure()
-            spilled += transcript.store.turnsOnDisk - disk
-            worst = max(worst, moved("page \(page) memory warning"))
-            await transcript.settle()
-            worst = max(worst, moved("page \(page) settled"))
+        var worst = moved("start")
+        for n in 0 ..< 10 {
+            transcript.store.apply(.update(.agentMessageChunk(text: " token \(n)\n\n- item \(n)", messageId: "m90")))
         }
-        Attachment.record("\(worst <= 0.5 ? "pass" : "FAIL") worst=\(worst) spilled=\(spilled)\n" + log.joined(separator: "\n"), named: "memory-warning-trace.txt")
+        list.relieveMemoryPressure()
+        let spilled = transcript.store.turnsOnDisk
+        worst = max(worst, moved("memory warning"))
+        for n in 10 ..< 20 {
+            transcript.store.apply(.update(.agentMessageChunk(text: " token \(n)\n\n- item \(n)", messageId: "m90")))
+        }
+        await transcript.settle()
+        worst = max(worst, moved("streamed"))
+        // The store's own signal: the turns on disk came back (the reader reads at the top of the shown turns).
+        for _ in 0 ..< 300 where transcript.store.turnsOnDisk > 0 || transcript.store.isLoadingEarlier {
+            try? await Task.sleep(for: .milliseconds(10))
+            transcript.controller.view.layoutIfNeeded()
+            worst = max(worst, moved("reading back"))
+        }
+        await transcript.settle()
+        worst = max(worst, moved("read back"))
+        Attachment.record(log.joined(separator: "\n"), named: "memory-warning-trace.txt")
+        try #require(spilled > 0, "the memory warning sent no turn to disk: the test changes nothing\n\(log.joined(separator: "\n"))")
+        #expect(worst <= 0.5, "a memory warning while a turn streamed moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
     }
 
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
