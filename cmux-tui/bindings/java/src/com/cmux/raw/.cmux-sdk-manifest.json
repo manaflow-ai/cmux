@@ -822,8 +822,8 @@
     },
     {
       "path": "Commands.java",
-      "sha256": "bdf68bbcfc21f8a6d8500708cf72336b761fd4e50884c7e8bb93cb411a43b10a",
-      "size": 88605
+      "sha256": "54bf306e378fb69e8cdb823b2fa0de8c22554de541db5388f3aa6b8ca3febe92",
+      "size": 88853
     },
     {
       "path": "ComputerUseApprovalsRequest.java",
@@ -1552,8 +1552,8 @@
     },
     {
       "path": "GeneratedCmuxClient.java",
-      "sha256": "f64a96f3fed11c4f8bb80812338aa20e8599b33b250691d5eec863d408132432",
-      "size": 75664
+      "sha256": "9ea08f4397a846ba18ded0e899f705fc509e976b11e7e7bb796e178928e9d20b",
+      "size": 75940
     },
     {
       "path": "GetBlobRequest.java",
@@ -2366,6 +2366,21 @@
       "size": 5246
     },
     {
+      "path": "ProgramResumeRecord.java",
+      "sha256": "a0c53030ba5b4c88edfbd4a9966a258c1995b7608393d30d408ec0010a9e238f",
+      "size": 7074
+    },
+    {
+      "path": "ProgramResumeRecordsRequest.java",
+      "sha256": "d678fcaa43eafd8c18638366caf38b2d12a8245b7744330ff05d198239e7c080",
+      "size": 2144
+    },
+    {
+      "path": "ProgramResumeRecordsResult.java",
+      "sha256": "551f4fc012f7875d1a57059db8c500f494613caf00b1923dd545b7bfd9926719",
+      "size": 2168
+    },
+    {
       "path": "ProgramStatusChangedEvent.java",
       "sha256": "ec1da65619b7ac404903a2d01a4956044778b77f285658144799a8f090acfd4b",
       "size": 3280
@@ -2377,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "407108f83b5dfa7a23b7e73420d93b23ca997f4a0add4dd1129cd6ac950a9898",
+      "sha256": "13e6de88f5bcb27aa5335af78eeeb6227337324a452e4c54d2179d401ca414cb",
       "size": 8753
     },
     {
@@ -3982,7 +3997,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "8c7fd8b1e3d545d7784d34026e6a00257ea0793387b30b85b3cfa1bd109ecb93",
+  "ir_sha256": "32595b2996a7a223e50b55a0345364547860fa625fb408c04315e17907ac6834",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

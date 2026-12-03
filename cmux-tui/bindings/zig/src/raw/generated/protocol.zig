@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "8c7fd8b1e3d545d7784d34026e6a00257ea0793387b30b85b3cfa1bd109ecb93";
+pub const ir_sha256 = "32595b2996a7a223e50b55a0345364547860fa625fb408c04315e17907ac6834";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -1871,6 +1871,21 @@ pub const ProcessInfoResult = struct {
     /// Executable path or name of the PTY foreground process-group leader, read at request time. Null when the lookup fails; absent from daemons that predate the field. Clients treat absence as null.
     foreground_executable: wire.Field([]const u8) = .absent,
     pid: wire.Nullable(u32),
+};
+
+pub const ProgramResumeRecord = struct {
+    accepted_at_ms: u64,
+    argv: []const []const u8,
+    cwd: wire.Nullable([]const u8),
+    cwd_from_key: bool,
+    exited_at_ms: wire.Nullable(u64),
+    owner_pid: u32,
+    state: []const u8,
+    terminal_id: []const u8,
+};
+
+pub const ProgramResumeRecordsResult = struct {
+    records: []const ProgramResumeRecord,
 };
 
 pub const ProgramStatusState = enum {
@@ -9013,6 +9028,23 @@ pub fn processInfo(client: anytype, request: ProcessInfoRequest) !wire.Decoded(P
     );
 }
 
+pub const ProgramResumeRecordsRequest = struct {
+    terminal_id: wire.Field([]const u8) = .absent,
+};
+
+pub fn programResumeRecords(client: anytype, request: ProgramResumeRecordsRequest) !wire.Decoded(ProgramResumeRecordsResult) {
+    return client.callTyped(
+        ProgramResumeRecordsResult,
+        .{
+            .name = "program-resume-records",
+            .authority = "control",
+            .since = 12,
+            .capability = null,
+        },
+        request,
+    );
+}
+
 pub const PutBlobRequest = struct {
     data: []const u8,
     media_type: []const u8,
@@ -13544,7 +13576,7 @@ pub const CommandDescriptor = struct {
     stream: ?[]const u8,
 };
 
-pub const command_count: usize = 318;
+pub const command_count: usize = 319;
 pub const commands = [_]CommandDescriptor{
     .{ .name = "ack-tab-notifications", .authority = "control", .since = 12, .capability = "notification-ack-v1", .stream = null },
     .{ .name = "add-screens-to-screen-group", .authority = "control", .since = 12, .capability = "screen-groups-v1", .stream = null },
@@ -13746,6 +13778,7 @@ pub const commands = [_]CommandDescriptor{
     .{ .name = "ping", .authority = "control", .since = 6, .capability = null, .stream = null },
     .{ .name = "process-census", .authority = "local-admin", .since = 12, .capability = "process-census-v1", .stream = null },
     .{ .name = "process-info", .authority = "control", .since = 6, .capability = null, .stream = null },
+    .{ .name = "program-resume-records", .authority = "control", .since = 12, .capability = null, .stream = null },
     .{ .name = "put-blob", .authority = "control", .since = 12, .capability = "icon-assets-v1", .stream = null },
     .{ .name = "put-frontend-projection", .authority = "control", .since = 7, .capability = null, .stream = null },
     .{ .name = "put-session", .authority = "control", .since = 12, .capability = "profiles-v1", .stream = null },

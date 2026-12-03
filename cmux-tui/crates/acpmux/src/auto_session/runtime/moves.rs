@@ -92,6 +92,8 @@ pub(super) fn move_error(error: &AutoCloudError, to: MoveTo) -> RpcError {
                 }
                 _ => String::new(),
             };
+            // retry-prompt-ok: a move copies the chat to or from a Cloud machine; the refusal is
+            // retryable, so the app's move card offers Retry and the person chooses.
             ("auto.unreachable", format!("the Cloud did not answer{detail}; try again"))
         }
     };

@@ -36,6 +36,9 @@ on:
       - cmux-next-ios/scripts/pagedlist_stress_gate.py
       - scripts/bench/benches/ios_pagedlist.py
       - .github/workflows/cmux-next-ios-pagedlist-stress.yml
+      # Scripts and actions its steps run (as on push).
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/select-ci-xcode.sh
   push:
     branches: [feat-cmux-next]
     paths:
@@ -47,6 +50,9 @@ on:
       - cmux-next-ios/scripts/pagedlist_stress_gate.py
       - scripts/bench/benches/ios_pagedlist.py
       - .github/workflows/cmux-next-ios-pagedlist-stress.yml
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/select-ci-xcode.sh
   workflow_dispatch:
     inputs:
       ref:
@@ -96,6 +102,7 @@ jobs:
         with:
           sparse-checkout: |
             scripts/ci/ios_runner_pool.py
+            .gitmodules
             scripts/ci/e2e_runner_pool.py
             scripts/ci/pr_runner_pool.py
             scripts/ci/github_spend.py
@@ -230,4 +237,4 @@ jobs:
             artifacts/ios-sim/ui-*.log
             artifacts/ios-sim/ui-attachments/**
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3  # retention-class: report

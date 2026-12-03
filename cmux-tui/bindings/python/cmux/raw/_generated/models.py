@@ -1404,6 +1404,25 @@ class ProcessInfoResult:
 
 
 @dataclass(frozen=True)
+class ProgramResumeRecord:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecord'
+    terminal_id: str
+    accepted_at_ms: int
+    argv: List[str]
+    cwd: Union[str, None]
+    cwd_from_key: bool
+    exited_at_ms: Union[int, None]
+    owner_pid: int
+    state: str
+
+
+@dataclass(frozen=True)
+class ProgramResumeRecordsResult:
+    __cmux_schema_path__: ClassVar[str] = 'types/ProgramResumeRecordsResult'
+    records: List[ProgramResumeRecord]
+
+
+@dataclass(frozen=True)
 class ProviderWorkspaceMutationResult:
     __cmux_schema_path__: ClassVar[str] = 'types/ProviderWorkspaceMutationResult'
     workspace: Id
@@ -4887,6 +4906,12 @@ class ProcessInfoRequest:
 
 
 @dataclass(frozen=True)
+class ProgramResumeRecordsRequest:
+    __cmux_schema_path__: ClassVar[str] = 'commands/program-resume-records/request'
+    terminal_id: Union[str, None, MissingType] = field(default=MISSING)
+
+
+@dataclass(frozen=True)
 class PutBlobRequest:
     __cmux_schema_path__: ClassVar[str] = 'commands/put-blob/request'
     data: str
@@ -7208,6 +7233,8 @@ __all__ = [
     'PhoneLinkOfferResult',
     'PingResult',
     'ProcessInfoResult',
+    'ProgramResumeRecord',
+    'ProgramResumeRecordsResult',
     'ProviderWorkspaceMutationResult',
     'ReadScreenResult',
     'ReadScrollbackResult',
@@ -7583,6 +7610,7 @@ __all__ = [
     'PingRequest',
     'ProcessCensusRequest',
     'ProcessInfoRequest',
+    'ProgramResumeRecordsRequest',
     'PutBlobRequest',
     'PutFrontendProjectionRequest',
     'PutSessionRequest',
