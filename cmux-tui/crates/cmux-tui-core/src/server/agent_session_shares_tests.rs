@@ -514,9 +514,8 @@ fn an_expiry_any_path_notices_ends_the_guests_connection_and_stream() {
     // answer, as the connection's queues meet), never the record after the expiry. A time window
     // after the close also returned an attach record its answer had buffered.
     seen.extend(ann.lines_until_end(WAIT).expect("the list closes Ann's connection"));
-    let after_expiry = |line: &Value| {
-        line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9)
-    };
+    let after_expiry =
+        |line: &Value| line["event"] == "agent-session-record" && line["record"]["seq"] == json!(9);
     assert!(!seen.iter().any(after_expiry), "the record after the expiry reached Ann: {seen:?}");
 }
 
