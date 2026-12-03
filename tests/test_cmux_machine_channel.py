@@ -40,6 +40,10 @@ import unittest
 from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 SPEC = importlib.util.spec_from_file_location("cmux_machine_channel", ROOT / "scripts/ci/cmux-machine-channel.py")
 channel = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(channel)
@@ -605,9 +609,10 @@ class LinuxReleasePoint(unittest.TestCase):
 
     def point(self, payload, *extra, run_id="1", release_key=None):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id})
         if release_key is not None:
             env["LINUX_RELEASE_SIGNING_KEY"] = release_key
         return subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
@@ -786,10 +791,11 @@ class LinuxReleasePoint(unittest.TestCase):
                 f"{appcast_commit}</cmux:sourceCommit></item>") if appcast_commit else "<item/>"
         (self.r2 / "nightly-appcast.xml").write_text(f"<rss><channel>{item}<item>"
                                                      f"<cmux:sourceCommit>{'0' * 40}</cmux:sourceCommit></item></channel></rss>")
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FOLLOW_APPCAST": "https://files.cmux.com/nightly-appcast.xml"}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
+            "FOLLOW_APPCAST": "https://files.cmux.com/nightly-appcast.xml"})
         return subprocess.run(["bash", "scripts/ci/cmux-linux-nightly-follow.sh", str(self.tmp / f"follow-{run_id}"),
                                *([channel] if channel else [])],
                               cwd=self.repo, env=env, text=True, capture_output=True)
@@ -798,10 +804,11 @@ class LinuxReleasePoint(unittest.TestCase):
         """scripts/ci/linux-release-sign.sh for RELEASE_COMMIT against the fake R2 (no gh: a run that finds
         the commit's file published never downloads its build)."""
         shutil.copy(ROOT / "scripts/ci/linux-release-sign.sh", self.repo / "scripts/ci/")
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id, "GITHUB_SHA": RELEASE_COMMIT,
-               "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "unused"}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id, "GITHUB_SHA": RELEASE_COMMIT,
+            "GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "unused"})
         return subprocess.run(["bash", "scripts/ci/linux-release-sign.sh", str(self.tmp / f"sign-{run_id}"),
                                "feat-cmux-next", *mode], cwd=self.repo, env=env, text=True, capture_output=True)
 
@@ -1565,9 +1572,10 @@ class LinuxReleaseAliases(unittest.TestCase):
 
     def walk(self, trees):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": "9", "FAKE_TREE_KEYS": json.dumps(trees)}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": "9", "FAKE_TREE_KEYS": json.dumps(trees)})
         result = subprocess.run(["bash", "scripts/ci/cmux-linux-release-aliases.sh", str(scratch), "--window", "4"],
                                 cwd=self.repo, env=env, text=True, capture_output=True)
         self.assert_ok(result)
@@ -1803,10 +1811,11 @@ class CloudMachinePoint(unittest.TestCase):
 
     def point(self, payload, *extra, run_id="1", env_extra=None, ok=True):
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
-               "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
-               "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
-               "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})}
+        env = git_fixture_env.fixture_env({
+            "PATH": f"{self.bin}:{os.environ['PATH']}", "HOME": str(self.tmp), "FAKE_R2": str(self.r2),
+            "FAKE_UPLOAD_LOG": str(self.tmp / "uploads.log"), "SIGNING_KEY": self.pem,
+            "R2_ENDPOINT": "https://r2.invalid", "GITHUB_RUN_ID": run_id,
+            "FAKE_TREE_KEYS": json.dumps(self.trees), **(env_extra or {})})
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  *extra], cwd=self.repo, env=env, text=True, capture_output=True)
         if ok:
@@ -1949,7 +1958,7 @@ class CloudMachinePoint(unittest.TestCase):
     def test_same_tree_is_only_for_the_cloud_machine_channel(self):
         payload = LinuxReleasePoint.payload(self)
         scratch = pathlib.Path(tempfile.mkdtemp(dir=self.tmp))
-        env = {"PATH": f"{self.bin}:{os.environ['PATH']}", "SIGNING_KEY": self.pem}
+        env = git_fixture_env.fixture_env({"PATH": f"{self.bin}:{os.environ['PATH']}", "SIGNING_KEY": self.pem})
         result = subprocess.run(["bash", "scripts/ci/cmux-machine-channel-point.sh", str(payload), str(scratch),
                                  "--same-tree"], cwd=self.repo, env=env, text=True, capture_output=True)
         self.assertNotEqual(result.returncode, 0)

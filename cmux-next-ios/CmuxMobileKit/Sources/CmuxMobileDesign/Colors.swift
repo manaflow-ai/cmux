@@ -80,15 +80,9 @@ private func token(_ dark: String, _ light: String, darkAlpha: Double = 1, light
 /// The semantic palette from SPEC section 2.1. Chrome is neutral (true black /
 /// white), whatever a Mac's theme is: only the accent and the terminal follow the Mac. The accent is the user's choice (Settings > Appearance > Accent
 /// color, `CmuxMobileAccentTheme`); its Default is the foreground color.
-///
-/// The screen grounds (``bg``, ``bgGrouped``) stay stock whatever the Mac's theme: black in dark,
-/// white (grouped: system grey) in light, so every tab, page, sheet and chat sits on one ground
-/// (2026-11-25, "for now just make every background black"; the options were PR #53342).
 public struct CmuxMobileColors: Sendable {
-    public var bg: CmuxMobileColorToken { Self.stockBg }
-    static let stockBg = token("#000000", "#FFFFFF")
-    public var bgGrouped: CmuxMobileColorToken { Self.stockBgGrouped }
-    static let stockBgGrouped = token("#000000", "#F2F2F7")
+    public var bg = token("#000000", "#FFFFFF")
+    public var bgGrouped = token("#000000", "#F2F2F7")
     public var surface = token("#1C1C1E", "#FFFFFF")
     public var surfaceRaised = token("#2C2C2E", "#F2F2F7")
     public var sheet = token("#1C1C1E", "#FFFFFF")

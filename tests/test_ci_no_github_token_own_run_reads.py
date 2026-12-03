@@ -81,6 +81,18 @@ BASELINE: set[str] = {
     "scripts/ci/post_merge_batch.py",
     "scripts/ci/pr_router.py",
     "scripts/ci/stable_next_slack.py",
+    # Added 2026-12-02: these landed while this step stopped at tests/test_ci_no_github_token_polling.py's red, so
+    # this check never ran on them.
+    # The ios-fast status post names the red fast gate (#69558): one jobs read, only when fast-gates failed and the
+    # pipeline was skipped, after fast-gates ended (a needs), failing open to "unnamed". Its name is the failed job of
+    # a reusable workflow, which no output carries yet; a candidate for an output of cmux-next-fast-gates.yml.
+    "pr-router.yml: Post the verdict",
+    # The same post, kept identical to pr-router.yml's (tests/test_ci_ios_fast_dispatch.py); FAST_GATES is '' here,
+    # so the read never runs.
+    "ios-fast-verdict-dispatch.yml: Post the verdict",
+    # Not its own run: archive_never_ran (#63638) reads the INTERNAL builder's earlier runs' jobs; GITHUB_RUN_ID only
+    # labels admit's log record. The text match takes the two together.
+    "scripts/ci/ios_internal_builder.py",
 }
 
 
