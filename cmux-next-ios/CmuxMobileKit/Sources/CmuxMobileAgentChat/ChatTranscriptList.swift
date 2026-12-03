@@ -683,6 +683,11 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             cell.contentView.transform = .identity
             cell.contentView.alpha = 1
         }
+        // The glide's clip under the composer (`clipUnderStack`, the only mask on a row's content
+        // view) never outlives it on a cell reused for another row, during the glide or after.
+        if cell.contentView.layer.mask != nil, !(shownID.map(settlingRowIDs.contains) ?? false) {
+            cell.contentView.layer.mask = nil
+        }
         guard !fadeIn.isEmpty, let id = shownID, fadeIn.remove(id) != nil,
               !UIAccessibility.isReduceMotionEnabled else { return }
         cell.contentView.alpha = 0

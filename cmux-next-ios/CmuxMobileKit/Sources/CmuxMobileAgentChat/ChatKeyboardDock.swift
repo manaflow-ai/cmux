@@ -688,6 +688,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
 
     /// The sent rows' own part of the motion at `progress` (0 to 1).
     private func drawSentRows(_ settle: ChatSendSettle, progress p: Double) {
+        clipUnderStack(settle)
         #if DEBUG
         defer { noteRowsUnderStack(settle) }
         #endif
@@ -713,6 +714,31 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 break
             }
         }
+    }
+
+    /// The rows a send puts under its bubble (its working line) ride up from under the composer:
+    /// none of them is drawn below the bottom stack's top edge, so nothing shows through the
+    /// composer's glass or beside its rounded ends. Only the bubble comes out of the field.
+    private func clipUnderStack(_ settle: ChatSendSettle) {
+        let stackTop = dockGuide.layoutFrame.maxY - stackHeight
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for id in settle.rowIDs where !id.hasPrefix("u-") {
+            guard let content = list.cell(for: id)?.contentView else { continue }
+            let edge = content.convert(CGPoint(x: 0, y: stackTop), from: view).y
+            let mask = content.layer.mask ?? {
+                let layer = CALayer()
+                layer.backgroundColor = UIColor.black.cgColor
+                content.layer.mask = layer
+                return layer
+            }()
+            // Everything above the edge (with room for anything drawn past the row's own bounds).
+            let reach: CGFloat = 400
+            let bounds = content.bounds
+            mask.frame = CGRect(x: bounds.minX - reach, y: bounds.minY - reach, width: bounds.width + 2 * reach,
+                                height: max(0, edge - (bounds.minY - reach)))
+        }
+        CATransaction.commit()
     }
 
     #if DEBUG
@@ -749,6 +775,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
                 guard let view = list.cell(for: id)?.contentView else { continue }
                 view.transform = .identity
                 view.alpha = 1
+                view.layer.mask = nil
             }
         }
         sendSettle = nil
@@ -1055,6 +1082,11 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         if isEmpty {
             jumpVisibility = JumpToBottomVisibility()
             shown = false
+        } else if sendSettle != nil {
+            // A send's glide trails the newest row by what it has left (`sendSettled`): the reader
+            // is on the newest row, so that trail never brings the button up over the sent bubble.
+            shown = jumpVisibility.update(offsetY: bottomOffset.y, minOffsetY: -scrollView.contentInset.top,
+                                          maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
         } else {
             shown = jumpVisibility.update(offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top,
                                           maxOffsetY: bottomOffset.y, keyboardDragging: keyboardDragging)
