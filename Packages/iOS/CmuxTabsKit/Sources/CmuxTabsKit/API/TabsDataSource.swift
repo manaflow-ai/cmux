@@ -122,6 +122,9 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
     func isContentReady(_ id: TabsKitTab.ID) -> Bool
+    /// `id` just became the active tab: return true once to open its address field (a new browser
+    /// tab opened ready to type, as Safari's is). Default false.
+    func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool
     /// A finger is on something that opens `id`: its card touched or lifted
     /// into its menu, or a toolbar swipe heading to it. Start what its live
     /// content needs (a terminal's attach) so it is ready when the tab shows.
@@ -197,6 +200,7 @@ extension TabsDataSource {
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
+    public func takeAddressEditingRequest(for id: TabsKitTab.ID) -> Bool { false }
     public func warmAhead(_ id: TabsKitTab.ID) {}
     public func letGoWarmAhead() {}
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }

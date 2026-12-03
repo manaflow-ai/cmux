@@ -14,6 +14,15 @@ enum StripEntry: Hashable, Identifiable {
     }
 
     var isNewTab: Bool { if case .newTab = self { true } else { false } }
+
+    /// The chip's view identity (`TabsKitTab.viewID`): a tab that took over another's views keeps
+    /// its chip, and its measured width.
+    var viewID: String {
+        switch self {
+        case .tab(let tab): tab.viewID
+        case .newTab: PagedTabStrip.newTabID
+        }
+    }
 }
 
 /// Conductor's horizontal tabs (`TabsKitToolbarStyle.pagedTabs`): the active tab's pane's tabs as
@@ -69,7 +78,7 @@ struct PagedTabStrip: View {
 
     private var paging: StripPaging {
         let m = theme.metrics
-        return StripPaging(widths: entries.map { widths[$0.id] ?? estimate($0) }, gap: m.stripChipGap,
+        return StripPaging(widths: entries.map { widths[$0.viewID] ?? estimate($0) }, gap: m.stripChipGap,
                            anchor: screenWidth / 2 - frame.minX, viewport: frame.width)
     }
 
@@ -77,10 +86,10 @@ struct PagedTabStrip: View {
         let p = paging
         let at = p.position(offset: x)
         HStack(spacing: theme.metrics.stripChipGap) {
-            ForEach(Array(entries.enumerated()), id: \.element.id) { index, entry in
+            ForEach(Array(entries.enumerated()), id: \.element.viewID) { index, entry in
                 chip(entry, index: index, emphasis: max(0, 1 - abs(CGFloat(index) - at)))
                     .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in
-                        if widths[entry.id] != w { widths[entry.id] = w }
+                        if widths[entry.viewID] != w { widths[entry.viewID] = w }
                     }
             }
         }
