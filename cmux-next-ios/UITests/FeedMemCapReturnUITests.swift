@@ -2,9 +2,10 @@ import XCTest
 
 /// MEM-CAP evidence (PR #73376): a Feed of 3,000 events (more than the window holds, the rest on
 /// disk), read deep, then back to the top by a status-bar tap and by the "N new" pill. After each
-/// landing the chips' place is sampled for 3 s: how far the top slid once it had landed.
-/// A measurement, run against the merge base and the head on the same host: it fails only when a
-/// way back never reaches the top. Prints `MEMCAP-SLIDE` lines (the console output in the artifact).
+/// landing the chips' place and the first event row are sampled for 3 s: how far the top slid once
+/// it had landed, and whether another row took the first place.
+/// A measurement, run against the merge base and the head on the same host: it fails only when no
+/// way back reaches the top. Prints `MEMCAP-` lines (the console output in the artifact).
 final class FeedMemCapReturnUITests: XCTestCase {
     @MainActor
     func testReturnsToTheTopFromDeepHoldThere() {
@@ -17,13 +18,14 @@ final class FeedMemCapReturnUITests: XCTestCase {
         app.launch()
 
         let all = feedChipsAfterSetup(app)
-        let topFrame = all.frame
+        let topFrame = settledFrame(all)
+        print("MEMCAP-TOP chipsY=\(f(topFrame.minY)) first=\(firstRow(app, below: topFrame.maxY).map { "\($0.id)@\(f($0.y))" } ?? "none")")
         var reached = 0
         for round in 0..<2 {
             deep(app, all, round: round)
             attach(app, "round\(round)-deep-before-statusbar")
-            tapStatusBar(app)
-            reached += measure(app, all, top: topFrame, label: "round=\(round) via=statusbar") ? 1 : 0
+            let path = tapStatusBar(app, all)
+            reached += measure(app, all, top: topFrame, label: "round=\(round) via=statusbar-\(path)") ? 1 : 0
             attach(app, "round\(round)-after-statusbar")
 
             deep(app, all, round: round)
@@ -40,52 +42,139 @@ final class FeedMemCapReturnUITests: XCTestCase {
         XCTAssertGreaterThan(reached, 0, "no way back reached the top")
     }
 
-    /// Far past the window: about 1,200 events at the stress rig's heights.
-    @MainActor private func deep(_ app: XCUIApplication, _ all: XCUIElement, round: Int) {
-        let t0 = Date()
-        for _ in 0..<110 { app.swipeUp(velocity: .fast) }
-        print("MEMCAP-DEEP round=\(round) swipes=110 seconds=\(Int(Date().timeIntervalSince(t0))) chipsHittable=\(all.isHittable)")
+    /// The chips' frame once two reads 300 ms apart agree (the setup page gone, the first layout done).
+    @MainActor private func settledFrame(_ all: XCUIElement) -> CGRect {
+        var last = all.frame
+        for _ in 0..<40 {
+            usleep(300_000)
+            let now = all.frame
+            if abs(now.minY - last.minY) <= 0.5 { return now }
+            last = now
+        }
+        return last
     }
 
-    /// The status bar (SpringBoard's), as a person taps it: UIKit scrolls the list to the top.
-    @MainActor private func tapStatusBar(_ app: XCUIApplication) {
-        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let bar = springboard.statusBars.firstMatch
-        if bar.exists, bar.isHittable {
-            bar.tap()
-        } else {
-            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0)).withOffset(CGVector(dx: 0, dy: 12)).tap()
+    /// Far past the window (the head reads it back from disk past `memoryCap`, 1,000 events): swipes
+    /// until a visible event is #1,100 or older, at most 200 swipes. Prints the depth reached.
+    @MainActor private func deep(_ app: XCUIApplication, _ all: XCUIElement, round: Int) {
+        let t0 = Date()
+        var swipes = 0, depth = 0
+        while swipes < 200 {
+            for _ in 0..<20 { app.swipeUp(velocity: .fast) }
+            swipes += 20
+            depth = deepestIndex(app)
+            if swipes >= 100, depth >= 1100 { break }
+        }
+        print("MEMCAP-DEEP round=\(round) swipes=\(swipes) deepest=#\(depth)\(depth < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
+    }
+
+    /// The largest stress index (`#N`) among the cells on screen.
+    @MainActor private func deepestIndex(_ app: XCUIApplication) -> Int {
+        var best = 0
+        for cell in app.cells.allElementsBoundByIndex.prefix(12) {
+            for index in Self.indices(in: cell.label + " " + (cell.value as? String ?? "")) { best = max(best, index) }
+            if best == 0 {
+                for text in cell.staticTexts.allElementsBoundByIndex.prefix(4) {
+                    for index in Self.indices(in: text.label) { best = max(best, index) }
+                }
+            }
+        }
+        return best
+    }
+
+    private static func indices(in text: String) -> [Int] {
+        guard let regex = try? NSRegularExpression(pattern: "#(\\d+)") else { return [] }
+        let range = NSRange(text.startIndex..., in: text)
+        return regex.matches(in: text, range: range).compactMap { match in
+            Range(match.range(at: 1), in: text).flatMap { Int(text[$0]) }
         }
     }
 
-    /// Waits up to 60 s for the chips at their launch place, then samples them for 3 s.
-    /// Prints the landing time and the largest distance from the launch place after landing.
+    /// The status bar as a person taps it (the clock, left of the island): UIKit scrolls the list
+    /// to the top. If the list has not begun to move in 2 s, the SpringBoard status bar element.
+    /// Returns which tap moved it.
+    @MainActor private func tapStatusBar(_ app: XCUIApplication, _ all: XCUIElement) -> String {
+        let probe = app.cells.firstMatch
+        let before = probe.exists ? probe.frame.minY : 0
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.15, dy: 0)).withOffset(CGVector(dx: 0, dy: 14)).tap()
+        if moved(app, from: before) { return "clock" }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let bar = springboard.statusBars.firstMatch
+        if bar.exists {
+            bar.tap()
+            if moved(app, from: before) { return "springboard" }
+        }
+        return "none"
+    }
+
+    @MainActor private func moved(_ app: XCUIApplication, from before: CGFloat) -> Bool {
+        let t0 = Date()
+        while Date().timeIntervalSince(t0) < 2 {
+            let cell = app.cells.firstMatch
+            if !cell.exists || abs(cell.frame.minY - before) > 2 { return true }
+            usleep(100_000)
+        }
+        return false
+    }
+
+    /// The first event row under the chips: its stress index (or label head) and its top.
+    @MainActor private func firstRow(_ app: XCUIApplication, below chipsBottom: CGFloat) -> (id: String, y: CGFloat)? {
+        let rows = app.cells.allElementsBoundByIndex.prefix(8)
+            .map { ($0, $0.frame) }
+            .filter { $0.1.maxY > chipsBottom + 1 && $0.1.height > 1 }
+            .sorted { $0.1.minY < $1.1.minY }
+        guard let (cell, frame) = rows.first else { return nil }
+        let text = cell.label.isEmpty ? (cell.staticTexts.firstMatch.exists ? cell.staticTexts.firstMatch.label : "") : cell.label
+        let id = Self.indices(in: text).first.map { "#\($0)" } ?? String(text.prefix(24))
+        return (id, frame.minY)
+    }
+
+    /// Waits up to 60 s for the chips at their launch place, then samples the chips and the first
+    /// row for 3 s, time-stamped. Prints the landing time, the largest distance from the launch
+    /// place after landing, and whether the first row changed.
     @MainActor private func measure(_ app: XCUIApplication, _ all: XCUIElement, top: CGRect, label: String) -> Bool {
         let t0 = Date()
         var landedAt: TimeInterval?
+        var path: [String] = []
         while Date().timeIntervalSince(t0) < 60 {
-            if all.exists, abs(all.frame.minY - top.minY) < 1 {
+            let frame = all.exists ? all.frame : nil
+            if let frame, path.count < 40 { path.append("\(String(format: "%.1f", Date().timeIntervalSince(t0))):\(f(frame.minY - top.minY))") }
+            if let frame, abs(frame.minY - top.minY) < 1 {
                 landedAt = Date().timeIntervalSince(t0)
                 break
             }
             usleep(100_000)
         }
         guard let landedAt else {
-            let y = all.exists ? "\(Int(all.frame.minY))" : "gone"
-            print("MEMCAP-SLIDE \(label) landed=no chipsY=\(y) topY=\(Int(top.minY))")
+            let y = all.exists ? f(all.frame.minY - top.minY) : "gone"
+            print("MEMCAP-SLIDE \(label) landed=no offTop=\(y) path=[\(path.suffix(12).joined(separator: ","))]")
             return false
         }
-        var samples: [Double] = []
+        let landedRow = firstRow(app, below: top.maxY)
+        var samples: [String] = []
+        var worst: CGFloat = 0
+        var rows: Set<String> = []
         let s0 = Date()
         while Date().timeIntervalSince(s0) < 3 {
-            samples.append(all.exists ? Double(all.frame.minY - top.minY) : .infinity)
+            let at = String(format: "%.2f", Date().timeIntervalSince(s0))
+            if all.exists {
+                let dy = all.frame.minY - top.minY
+                worst = max(worst, abs(dy))
+                let row = firstRow(app, below: top.maxY)
+                if let row { rows.insert(row.id) }
+                samples.append("\(at):\(f(dy))/\(row.map { "\($0.id)@\(f($0.y))" } ?? "-")")
+            } else {
+                worst = .infinity
+                samples.append("\(at):gone")
+            }
             usleep(100_000)
         }
-        let worst = samples.map(abs).max() ?? 0
-        let shown = samples.map { $0.isFinite ? String(format: "%.0f", $0) : "gone" }.joined(separator: ",")
-        print("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? String(format: "%.1f", worst) : "gone")pt samples=[\(shown)]")
+        let first = landedRow.map { "\($0.id)@\(f($0.y))" } ?? "none"
+        print("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? f(worst) : "gone")pt firstRow=\(first) firstRowChanged=\(rows.count > 1) n=\(samples.count) samples=[\(samples.joined(separator: " "))]")
         return true
     }
+
+    private func f(_ value: CGFloat) -> String { String(format: "%.1f", value) }
 
     @MainActor private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
