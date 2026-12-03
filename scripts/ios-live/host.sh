@@ -656,7 +656,7 @@ supervise_one() {
 # reclaim [--dry]: disk back from slots nobody is using. Per slots/N, only when its lease (lease/owner.json until) has
 # lapsed: src/ and test-src/ rust targets and test-dd/ untouched for IOS_LIVE_RECLAIM_IDLE_H hours (default 24; 2 when
 # the disk has under IOS_LIVE_RECLAIM_PRESSURE_GB free, default 60) go, each only while this pass holds that tree's
-# own host.sh lock without waiting (lease/drive.lock for src/, lease/test.lock for the test tree); and finished test
+# lock for that tree, taken without waiting (lease/drive.lock for src/, lease/test.lock for the test tree); and finished test
 # runs (tests/ID with an rc file) beyond the newest IOS_LIVE_RECLAIM_KEEP (default 3) go. A tree is renamed aside
 # under the lock and deleted after, so a driver waits for a rename, never for an rmtree. Checkouts, sims, live/, dd/,
 # state, leases, people/ and pairs/ are never touched. supervise_all runs it at most every 30 min on every host
