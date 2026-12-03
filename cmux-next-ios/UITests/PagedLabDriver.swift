@@ -22,7 +22,10 @@ struct PagedLabDriver {
         return PagedLabDriver(app: app, test: test)
     }
 
-    var list: XCUIElement { app.collectionViews["lab.list"] }
+    /// The list's identifier: the lab's, or a screen's (`home.list` for Home's stress suite).
+    var listID = "lab.list"
+
+    var list: XCUIElement { app.collectionViews[listID] }
 
     func row(_ id: Int) -> XCUIElement { app.descendants(matching: .any)["lab.row.\(id)"] }
 
