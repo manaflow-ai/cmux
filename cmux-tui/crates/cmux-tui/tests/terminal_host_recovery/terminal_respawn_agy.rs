@@ -124,3 +124,165 @@ fn a_respawned_terminal_resumes_its_agy_session_on_its_own_model() {
     // The same tab, not a new one.
     assert_eq!(tab_named(&harness, name)["terminal_id"], terminal_id.as_str());
 }
+
+/// The agent record the relaunch store keeps for internal terminal
+/// `terminal_id` (`terminal_relaunch.agent_json`), read from the registry.
+fn relaunch_agent(harness: &RecoveryHarness, terminal_id: &str) -> Option<String> {
+    let registry = walk_files(&harness.state)
+        .into_iter()
+        .find(|path| path.file_name().is_some_and(|name| name == "workspace-registry.sqlite3"))
+        .expect("workspace registry");
+    let connection = rusqlite::Connection::open_with_flags(
+        &registry,
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    connection
+        .query_row(
+            "SELECT agent_json FROM terminal_relaunch WHERE terminal_id = ?1",
+            [terminal_id],
+            |row| row.get::<_, Option<String>>(0),
+        )
+        .unwrap_or(None)
+}
+
+/// Waits until the relaunch record's agent of `terminal_id` satisfies `done`.
+fn wait_for_relaunch_agent(
+    harness: &RecoveryHarness,
+    terminal_id: &str,
+    what: &str,
+    done: impl Fn(Option<&str>) -> bool,
+) {
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(20));
+    loop {
+        let agent = relaunch_agent(harness, terminal_id);
+        if done(agent.as_deref()) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "{what}: the relaunch record holds {agent:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// An `agy` with no hooks: it reports nothing to cmux. It holds its
+/// conversation's presence lock open the way agy 1.5 does
+/// (`~/.gemini/antigravity-cli/presence/<id>.lock`), writes its pid to
+/// `pid_file`, and prints a line a second, as agy's screen redraws while it
+/// works. It exits 0 when `quit_file` appears. `agy --conversation <id> ...`
+/// prints what it got.
+fn hookless_agy(bin_dir: &Path, pid_file: &Path, quit_file: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let agy = format!(
+        "#!/bin/sh\n\
+         case \" $* \" in *' --conversation '*) echo \"resumed:$*\"; exec sleep 600;; esac\n\
+         dir=\"$HOME/.gemini/antigravity-cli/presence\"\n\
+         mkdir -p \"$dir\"\n\
+         exec 9>\"$dir/{AGY_SESSION}.lock\"\n\
+         echo $$ > '{pid}'\n\
+         echo agy-running\n\
+         while [ ! -e '{quit}' ]; do echo agy-working; sleep 1; done\n\
+         exit 0\n",
+        pid = pid_file.display(),
+        quit = quit_file.display(),
+    );
+    let agy_path = bin_dir.join("agy");
+    fs::write(&agy_path, agy).expect("write agy");
+    fs::set_permissions(&agy_path, fs::Permissions::from_mode(0o755)).expect("chmod");
+}
+
+/// A harness whose `agy` is [`hookless_agy`] and whose HOME holds the
+/// conversation's model labels: (harness, pid file, quit file).
+fn hookless_agy_harness(name: &str) -> (RecoveryHarness, PathBuf, PathBuf) {
+    let mut harness = respawn_harness_unstarted(name);
+    let home = harness.dir.join("agy-home");
+    write_conversation(&home, "Gemini 4 Carbon (Low)", "Gemini 4 Neon (High)");
+    let bin_dir = harness.dir.join("agent-bin");
+    fs::create_dir_all(&bin_dir).expect("agent bin dir");
+    let (pid_file, quit_file) = (harness.dir.join("agy.pid"), harness.dir.join("agy.quit"));
+    hookless_agy(&bin_dir, &pid_file, &quit_file);
+    let path = std::env::var("PATH").unwrap_or_default();
+    harness.extra_env.extend([
+        ("PATH".to_string(), format!("{}:{path}", bin_dir.display())),
+        ("HOME".to_string(), home.display().to_string()),
+    ]);
+    harness.restart();
+    (harness, pid_file, quit_file)
+}
+
+/// agy with no hooks installed (step 4 of a1409's crash-resume work): the
+/// daemon learns its conversation from the presence lock the agy process
+/// holds open, so a reboot-like kill of the shell and its host resumes it in
+/// the same tab, on the conversation's own model and with its flags.
+#[cfg(unix)]
+#[test]
+fn a_respawned_terminal_resumes_an_agy_session_that_reported_no_hooks() {
+    let _exclusive = exclusive_process_test();
+    let (harness, _pid_file, _quit_file) = hookless_agy_harness("respawn-agy-hookless");
+    let name = "agy-hookless";
+    let (terminal_id, incarnation, surface) = start_default_shell(&harness, name);
+    send_line(&harness.socket, surface, "agy --dangerously-skip-permissions");
+    wait_for_screen(&harness.socket, surface, "agy-running");
+    wait_for_relaunch_agent(&harness, &terminal_id, "agy's conversation", |agent| {
+        agent.is_some_and(|agent| agent.contains(AGY_SESSION) && agent.contains("antigravity"))
+    });
+
+    kill_current_shell_and_host(&harness, &terminal_id);
+    wait_for_respawn(&harness, &terminal_id, &incarnation);
+    let after = tab_named(&harness, name)["surface"].as_u64().expect("surface");
+    let compact = |text: &str| text.split_whitespace().collect::<String>();
+    let expected = format!(
+        "resumed:--conversation{AGY_SESSION}--modelGemini4Neon(High)--dangerously-skip-permissions"
+    );
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(15));
+    while !compact(&screen(&harness, after)).contains(&expected) {
+        assert!(
+            Instant::now() < deadline,
+            "the hookless agy did not resume: {}",
+            screen(&harness, after)
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(tab_named(&harness, name)["terminal_id"], terminal_id.as_str());
+}
+
+/// A hookless agy killed by a signal (a shutdown's SIGTERM) keeps its
+/// conversation in the relaunch record, so the restart after the reboot
+/// still resumes it. One that ends on its own (the user quit it) is
+/// forgotten: the tab comes back as a shell.
+#[cfg(unix)]
+#[test]
+fn a_hookless_agy_session_is_kept_after_a_signal_and_forgotten_after_it_quits() {
+    let _exclusive = exclusive_process_test();
+    let (harness, pid_file, quit_file) = hookless_agy_harness("respawn-agy-hookless-end");
+    let name = "agy-hookless-end";
+    let (terminal_id, _incarnation, surface) = start_default_shell(&harness, name);
+    let has_session =
+        |agent: Option<&str>| agent.is_some_and(|agent| agent.contains(AGY_SESSION));
+
+    send_line(&harness.socket, surface, "agy --dangerously-skip-permissions");
+    wait_for_screen(&harness.socket, surface, "agy-running");
+    wait_for_relaunch_agent(&harness, &terminal_id, "agy's conversation", has_session);
+    let pid: u32 = fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
+    super::pty_custody::signal_pid(pid, libc::SIGTERM);
+    send_line(&harness.socket, surface, "");
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        assert!(
+            has_session(relaunch_agent(&harness, &terminal_id).as_deref()),
+            "a signal ended agy and its conversation was forgotten"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    fs::remove_file(&pid_file).unwrap();
+    send_line(&harness.socket, surface, "agy --dangerously-skip-permissions");
+    let deadline = Instant::now() + test_timeout(Duration::from_secs(10));
+    while !pid_file.exists() {
+        assert!(Instant::now() < deadline, "agy did not start again");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    fs::write(&quit_file, "").unwrap();
+    wait_for_relaunch_agent(&harness, &terminal_id, "agy quit on its own", |agent| {
+        agent.is_none()
+    });
+}
