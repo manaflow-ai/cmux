@@ -2306,12 +2306,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // own, or the whole window shows on one screen, a single chat folded): nothing slides. A slide
         // there would drop the rows on screen, and at the list's true top `restoreWindow` would send it
         // straight back to the newest. Expanding the fold or scrolling on gives the rows room.
-        if nearEnd, store.olderOnDisk > 0, let bound = rowTime(max(0, first - Self.edgeMargin), in: view),
+        // Each bound lies past the other edge's trigger: after a slide the reader is at least that far
+        // from the edge it trimmed, so that edge's request never fires to undo it.
+        let reach = Self.loadOlderLead + Self.edgeMargin
+        if nearEnd, store.olderOnDisk > 0, first - reach >= 0, let bound = rowTime(first - reach, in: view),
            store.loadOlder(keepingFrom: bound) {
             return
         }
-        if top < Self.loadOlderLead, store.newerOnDisk > 0,
-           let bound = rowTime(min(rows - 1, last + Self.edgeMargin), in: view) {
+        if top < Self.loadOlderLead, store.newerOnDisk > 0, last + reach < rows,
+           let bound = rowTime(last + reach, in: view) {
             store.loadNewer(keepingThrough: bound)
         }
     }

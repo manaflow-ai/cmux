@@ -510,7 +510,8 @@ public final class FeedStore {
                     arrivals[index] = item
                 } else if let index = strays.firstIndex(where: { $0.id == item.id }) {
                     strays[index] = item
-                } else {
+                } else if writingLive {
+                    // A live change (a full reply read, a resolution); a history re-report is the same copy.
                     noteAwayUpdate(item)
                 }
                 continue
@@ -692,6 +693,7 @@ public final class FeedStore {
         spill?.reset()
         self.spill = spill
         discardNewer()
+        windowLimit = Self.memoryLimit
         // Beside the spill, not in it: a spill's reset deletes its whole folder.
         newerSpill = spill.map { spill in
             RowSpill(directory: spill.directory.deletingLastPathComponent()

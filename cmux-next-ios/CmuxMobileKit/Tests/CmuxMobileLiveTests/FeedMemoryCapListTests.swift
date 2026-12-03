@@ -67,12 +67,22 @@ import UIKit
 
     /// The window's newest rows are unfolded and the rest fold into one chat's stack: a hundred events
     /// are a hundred rows at the top but one row below. A reader at the list's end reads the next
-    /// page; the slide drops only events above the reader's bound, never the rows they are on (FEED-15).
+    /// page; the slide drops only events above the reader's bound, never the rows they are on (FEED-15),
+    /// and the window settles (no page back and forth between the edges).
     @Test func aSlideNeverDropsTheReadersRows() async throws {
+        try await slideAtTheEnd { $0 >= 2900 ? FeedReadBackPillTests.item($0) : FeedSpillTests.item($0) }
+    }
+
+    /// The same with unfolded history on disk below a folded run: each page read adds rows at the end
+    /// as many as the slide takes from the top (review 8: they undid each other without end).
+    @Test func aSlideOverAFoldedRunSettles() async throws {
+        try await slideAtTheEnd { ($0 >= 2940 || $0 < 2000) ? FeedReadBackPillTests.item($0) : FeedSpillTests.item($0) }
+    }
+
+    private func slideAtTheEnd(_ item: @escaping (Int) -> FeedItem) async throws {
         let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
         store.useSpill(FeedSpillTests.spill())
         defer { store.useSpill(nil) }
-        func item(_ index: Int) -> FeedItem { index >= 2900 ? FeedReadBackPillTests.item(index) : FeedSpillTests.item(index) }
         for start in stride(from: 0, to: 3000, by: 500) { store.mergeHistory((start..<(start + 500)).map(item)) }
         for _ in 0..<5 { await store.loadOlderPage() }
         #expect(store.items.count == FeedStore.memoryCap)
@@ -98,29 +108,30 @@ import UIKit
         update()
         await quiet()
         let table = try #require(list.collectionView)
-        // To the list's end: the rows near it ask for the next page (the list's own request, which
-        // lands after this turn: the reader's row is read before it).
+        // To the list's end: the rows near it ask for the next page (the list's own request).
         let disk = store.olderOnDisk
         let last = try #require(store.visibleItems.last?.id)
         list.scrollTo(id: last, animated: false)
-        window.layoutIfNeeded()
-        let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
         await quiet()
+        let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
         // The list asks again as it shows what the store holds; a few rounds of that.
         var states: [String] = []
+        var tops: [String] = []
         for _ in 0..<4 {
             update()
             await quiet()
             list.scrollViewDidEndDecelerating(table)
             await quiet()
             states.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
+            tops.append(FeedReadBackPillTests.topRow(table) ?? "none")
         }
         #expect(store.olderOnDisk < disk, "the list never read the next page")
-        // The reader is still: the window settles (no page back and forth between the two edges).
-        #expect(states.suffix(2).count == 2 && states.suffix(2).first == states.last, "the window kept moving: \(states)")
         #expect(store.items.count <= FeedStore.memoryCap)
-        #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
-        #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved: \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not \(before)")
+        // The reader is still: the window settles.
+        #expect(states.suffix(2).first == states.last, "the window kept moving: \(states)")
+        // The rows the reader scrolled to are still there, and their row never moved.
+        #expect(store.item(id: last) != nil, "the slide dropped \(last), the row the reader scrolled to")
+        #expect(tops.allSatisfy { $0 == before }, "the reader's row moved: \(tops), not \(before)")
     }
 }
 #endif

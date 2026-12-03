@@ -102,7 +102,6 @@ import Testing
         }
         #expect(store.items.count == Self.cap)
         #expect(store.newerOnDisk == Self.events - Self.cap)
-        let deepBytes = store.residentBytes()
 
         // 30 live events while the reader is deep: they wait above the window, counted as new.
         let deepTop = store.items.first?.id
@@ -119,6 +118,8 @@ import Testing
         store.mergeHistory(((Self.events - 256)..<Self.events).map { FeedSpillTests.item($0, bytes: Self.bodyBytes) })
         #expect(store.items.first?.id == deepTop)
         #expect(store.items.count == Self.cap)
+        // The baseline: the deep window and the 30 arrivals waiting in memory.
+        let deepBytes = store.residentBytes()
 
         var over = 0, broken = 0, maxBytes = 0
         steps = 0
