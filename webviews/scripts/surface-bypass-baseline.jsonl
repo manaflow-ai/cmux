@@ -35,7 +35,6 @@
 {"file":"agent-session/acpmux/chips/VideoPlayback.tsx","kind":"title-attribute","count":4}
 {"file":"agent-session/acpmux/ClaudeConnectRow.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/CloudChatHint.tsx","kind":"raw-button","count":2}
-{"file":"agent-session/acpmux/CloudRunDesigns.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/CloudStartAsk.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/CloudStartView.tsx","kind":"raw-button","count":21}
 {"file":"agent-session/acpmux/Composer.tsx","kind":"raw-button","count":3}
@@ -107,8 +106,8 @@
 {"file":"agent-session/acpmux/conversation/InboxNoticeCard.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/IncomingMessageCard.tsx","kind":"title-attribute","count":2}
-{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlineImage.tsx","kind":"title-attribute","count":1}
+{"file":"agent-session/acpmux/conversation/inlineMarkdown.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePreview.tsx","kind":"title-attribute","count":2}
 {"file":"agent-session/acpmux/conversation/InlinePromptContent.tsx","kind":"raw-button","count":1}
@@ -192,7 +191,6 @@
 {"file":"agent-session/acpmux/EnvironmentPicker.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/ExtraFolderList.tsx","kind":"title-attribute","count":1}
-{"file":"agent-session/acpmux/FastToggle.tsx","kind":"raw-button","count":2}
 {"file":"agent-session/acpmux/FileAttachment.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/FloatingChat.tsx","kind":"raw-button","count":6}
 {"file":"agent-session/acpmux/FloatingChat.tsx","kind":"title-attribute","count":7}
@@ -261,7 +259,6 @@
 {"file":"agent-session/acpmux/newtab/NewTabScreen.tsx","kind":"title-attribute","count":1}
 {"file":"agent-session/acpmux/newtab/NewTabWidgets.tsx","kind":"raw-button","count":3}
 {"file":"agent-session/acpmux/newtab/NowPlayingPlayer.tsx","kind":"raw-button","count":4}
-{"file":"agent-session/acpmux/newtab/OpenTabsList.tsx","kind":"raw-button","count":1}
 {"file":"agent-session/acpmux/newtab/screen.css","kind":"own-shell","count":8}
 {"file":"agent-session/acpmux/newtab/StageCards.tsx","kind":"raw-button","count":5}
 {"file":"agent-session/acpmux/newtab/StageCards.tsx","kind":"title-attribute","count":1}
@@ -628,8 +625,7 @@
 {"file":"pages/markdown/MarkdownPage.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/MarkdownPage.tsx","kind":"title-attribute","count":1}
 {"file":"pages/markdown/OutlineRail.tsx","kind":"raw-button","count":2}
-{"file":"pages/markdown/ReadingSettings.tsx","kind":"raw-button","count":1}
-{"file":"pages/markdown/styles.css","kind":"own-shell","count":3}
+{"file":"pages/markdown/styles.css","kind":"own-shell","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"raw-button","count":2}
 {"file":"pages/markdown/WidthField.tsx","kind":"title-attribute","count":1}
 {"file":"pages/onboarding/AgentsStep.tsx","kind":"title-attribute","count":2}
@@ -693,20 +689,7 @@
 {"file":"pages/tasks/TasksPage.tsx","kind":"title-attribute","count":1}
 {"file":"pages/terminal-history/RawRecord.tsx","kind":"raw-button","count":2}
 {"file":"pages/terminal-history/TerminalHistoryPage.tsx","kind":"raw-button","count":6}
-{"file":"prototypes/subagents/ConversationSubagents.tsx","kind":"raw-button","count":9}
-{"file":"prototypes/subagents/limits.tsx","kind":"raw-button","count":7}
-{"file":"prototypes/subagents/parts.tsx","kind":"raw-button","count":1}
-{"file":"prototypes/subagents/parts.tsx","kind":"title-attribute","count":1}
-{"file":"prototypes/subagents/subagents.css","kind":"own-shell","count":5}
-{"file":"prototypes/subagents/ThinkingSteps.tsx","kind":"raw-button","count":7}
-{"file":"prototypes/subagents/ThinkingSteps.tsx","kind":"title-attribute","count":2}
-{"file":"prototypes/subagents/TypingIndicator.tsx","kind":"raw-button","count":1}
-{"file":"prototypes/subagents/views.tsx","kind":"raw-button","count":7}
-{"file":"prototypes/table-chart/Inline.tsx","kind":"raw-button","count":2}
-{"file":"prototypes/table-chart/shared.tsx","kind":"raw-button","count":4}
-{"file":"prototypes/table-chart/table-chart.css","kind":"own-shell","count":1}
 {"file":"review-brief/ReviewBrief.tsx","kind":"raw-button","count":2}
-{"file":"sidebar/AllChatsDesigns.tsx","kind":"title-attribute","count":1}
 {"file":"sidebar/ProjectCapsDesigns.css","kind":"own-shell","count":2}
 {"file":"sidebar/ProjectCapsDesigns.tsx","kind":"raw-button","count":4}
 {"file":"sidebar/SidebarEdgeFadeDesigns.css","kind":"own-shell","count":1}

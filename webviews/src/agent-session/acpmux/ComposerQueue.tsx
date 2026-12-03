@@ -57,6 +57,7 @@ import type { ComposerAttachment } from "./attachments";
 import { usePaneLanguage, type Translate } from "./i18n";
 import { ContextMenu, type ContextMenuItem } from "../../ui/ContextMenu";
 import { KeyHint } from "../../ui/KeyHint";
+import { Tooltip } from "../../ui/Tooltip";
 
 import { lacksImageBytes, ownQueue, queuedAttachments } from "./conversation/queuedMessages";
 import { setQueueing, useQueueing } from "./queueing";
@@ -1209,12 +1210,12 @@ export const ComposerQueue = React.memo(function ComposerQueue({
         )}
         {note && (
           <li className="acpmux-queue-paused">
-            <span
-              // tooltip-allow: a long error is cut to the row; its whole text is the tooltip
-              title={pauseReason}
-            >
-              {pauseReason ? t("composer.queuePausedWhy", { error: pauseReason }) : t("composer.queuePaused")}
-            </span>
+            {/* A long error is cut to the row; its whole text is the tooltip. */}
+            <Tooltip label={pauseReason} disabled={!pauseReason}>
+              <span>
+                {pauseReason ? t("composer.queuePausedWhy", { error: pauseReason }) : t("composer.queuePaused")}
+              </span>
+            </Tooltip>
             {onChange && (
               <button
                 type="button"
