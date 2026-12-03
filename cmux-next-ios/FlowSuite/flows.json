@@ -479,20 +479,6 @@
         "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/WorkspacesArrivalsUnderFingerTests.swift",
         "cmux-next-ios/UITests/WorkspacesStressUITests.swift"
       ]
-    },
-    {
-      "id": "workspace-groups-follow-document",
-      "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
-      "source": ["pr:73210"],
-      "kit": ["CmuxMobileModelTests/SidebarArrangementTests"],
-      "ui": [],
-      "paths": [
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceArrangement.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
-        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
-        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs",
-        "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_arrangement.rs"
-      ]
     }
   ]
 }
