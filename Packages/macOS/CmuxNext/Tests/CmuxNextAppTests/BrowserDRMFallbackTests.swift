@@ -14,10 +14,10 @@ struct BrowserDRMFallbackTests {
     private let refusal = BrowserProtectedMedia(keySystem: "com.widevine.alpha")
 
     private func move(_ media: BrowserProtectedMedia, mode: BrowserDRMFallback = .learned, chromium: Bool = true, pinned: Bool = false,
-                      reopened: Bool = false, agent: Bool = false, incognito: Bool = false, rule: BrowserDefaultEngine? = nil,
+                      reopened: Bool = false, agent: Bool = false, inPlace: Bool = true, incognito: Bool = false, rule: BrowserDefaultEngine? = nil,
                       url: URL? = URL(string: "https://listen.tidal.com/album/1")) -> BrowserDRMFailureMove {
         BrowserDRMFailureMove(media: media, mode: mode, engineIsChromium: chromium, enginePinned: pinned, alreadyReopened: reopened,
-                              agentDriven: agent, offTheRecord: incognito, siteEngine: rule, url: url)
+                              agentDriven: agent, movesInPlace: inPlace, offTheRecord: incognito, siteEngine: rule, url: url)
     }
 
     @Test func aLicenceFailureOnAnUnlistedSiteMovesAndIsLearned() {
@@ -49,11 +49,12 @@ struct BrowserDRMFallbackTests {
         }
     }
 
-    @Test func aTabMovesOnceAndAnAgentsTabStaysButTheSiteIsLearned() {
+    @Test func aTabMovesOnceAndAnAgentsTabMovesOnlyInPlace() {
         #expect(!move(licence, reopened: true).swaps)
         #expect(move(licence, reopened: true).learnedHost == "listen.tidal.com")
-        #expect(!move(licence, agent: true).swaps)
-        #expect(move(licence, agent: true).learnedHost == "listen.tidal.com")
+        #expect(move(licence, agent: true).swaps)  // same tab id: the agent keeps its tab
+        #expect(!move(licence, agent: true, inPlace: false).swaps)  // a new tab would take the page from the agent
+        #expect(move(licence, agent: true, inPlace: false).learnedHost == "listen.tidal.com")
     }
 
     @Test func anIncognitoTabMovesButNothingIsWrittenDown() {

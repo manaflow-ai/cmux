@@ -87,6 +87,7 @@ public final class BrowserDRMFallbackMover {
         let url = page.state.url
         let move = BrowserDRMFailureMove(media: media, mode: mode, engineIsChromium: page.engineKind == .cef, enginePinned: host.drmEnginePinned(key),
                                          alreadyReopened: host.drmMoved(key), agentDriven: page.isAgentDriven,
+                                         movesInPlace: mode.swapsInPlace && host.drmMovesInPlace(key),
                                          offTheRecord: host.drmOffTheRecord(key, profile: page.profileID), siteEngine: host.drmRules.engine(for: url), url: url)
         logger.notice("protected media failed (\(media.reason, privacy: .public)): moves \(move.swaps), learns \(move.learnedHost != nil)")
         let moving = move.swaps ? url.flatMap {

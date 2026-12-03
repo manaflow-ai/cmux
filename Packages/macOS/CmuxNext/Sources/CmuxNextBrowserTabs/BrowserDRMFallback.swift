@@ -51,7 +51,7 @@ public nonisolated enum BrowserDRMFallback: String, Sendable, CaseIterable {
 ///
 /// ```swift
 /// let move = BrowserDRMFailureMove(media: media, mode: .learned, engineIsChromium: true, enginePinned: false,
-///                                  alreadyReopened: false, agentDriven: false, offTheRecord: false,
+///                                  alreadyReopened: false, agentDriven: false, movesInPlace: true, offTheRecord: false,
 ///                                  siteEngine: nil, url: url)
 /// if move.swaps { ... }; if let host = move.learnedHost { ... }
 /// ```
@@ -67,18 +67,21 @@ public nonisolated struct BrowserDRMFailureMove: Sendable, Equatable {
     ///   - engineIsChromium: The tab shows its page in Chromium.
     ///   - enginePinned: Someone asked for the tab's engine: their choice wins, nothing moves or is learned.
     ///   - alreadyReopened: The tab moved to WebKit once already: it never moves back and forth.
-    ///   - agentDriven: An agent drives the tab: it stays, but the site is still learned.
+    ///   - agentDriven: An agent drives the tab. An in-place move keeps the tab's id, so the agent keeps its
+    ///     tab; a move that opens a new tab would take the page from under it, so then it stays (the site is
+    ///     still learned).
+    ///   - movesInPlace: The move keeps the tab (``BrowserDRMFallback/swapsInPlace`` and a daemon that can).
     ///   - offTheRecord: An incognito tab: it moves, but nothing is written down.
     ///   - siteEngine: The `browser.siteEngines` rule for the page; a Chromium rule is the person's choice.
     ///   - url: The tab's page (its host is learned; only `http` and `https`).
     public init(media: BrowserProtectedMedia, mode: BrowserDRMFallback, engineIsChromium: Bool, enginePinned: Bool,
-                alreadyReopened: Bool, agentDriven: Bool, offTheRecord: Bool, siteEngine: BrowserDefaultEngine?, url: URL?) {
+                alreadyReopened: Bool, agentDriven: Bool, movesInPlace: Bool, offTheRecord: Bool, siteEngine: BrowserDefaultEngine?, url: URL?) {
         let eligible = engineIsChromium && media.needsAnotherEngine && !enginePinned && siteEngine != .chromium
         guard eligible, mode.learns || !media.isLicenceFailure else {
             (swaps, learnedHost) = (false, nil)
             return
         }
-        swaps = !alreadyReopened && !agentDriven
+        swaps = !alreadyReopened && (!agentDriven || movesInPlace)
         let web = ["http", "https"].contains(url?.scheme?.lowercased() ?? "")
         learnedHost = mode.learns && !offTheRecord && web ? url?.host()?.lowercased() : nil
     }
