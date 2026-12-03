@@ -578,16 +578,17 @@ fn reduce_set(mirror: &Mirror, set: &SetOp, facts: Option<&Facts>) -> Result<Out
         // Installing needs origin user: the person confirmed the consent
         // card (a local app's too: `cmux ext dev` and `ext add` ask with it),
         // so the app gets what the card listed, and only while the app still
-        // asks for what the card showed (`scopes_digest`). A local app stays
-        // local, so its folder's reloads keep reaching it. A local app
-        // installed with no card digest (an older client, a script;
+        // asks for what the card showed (`scopes_digest`). Every card sends
+        // its digest (the detail card, the App Store list card, the native
+        // sheet; a git install its pinned commit's). An install with no card
+        // digest (an older client, a script, `cmux apps set`;
         // `local_reload::seed_customize` installs with no card too) keeps the
-        // tier defaults: its manifest is the maker's file, unreviewed.
+        // tier defaults: no card showed the person its scopes.
         if set.scopes_digest.as_ref().is_some_and(|shown| *shown != facts.scopes_digest()) {
             return Err(Reject::ScopesChanged);
         }
         let local = facts.source == Source::Local;
-        let (grants, sandboxed) = if local && set.scopes_digest.is_none() {
+        let (grants, sandboxed) = if set.scopes_digest.is_none() {
             facts.install_defaults()
         } else {
             facts.confirmed_install(set.grant_optional)
