@@ -7124,7 +7124,7 @@ jobs:
         if: github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || inputs.nightly_next_loop_retry != '') && !env.LEFT_SLOT
         continue-on-error: true
         env: {GH_TOKEN: "${{ github.token }}", GH_BUDGET_WAIT_MAX_SECONDS: "0"}
-        run: bash .publish-tooling/scripts/ci/timeout.sh 60 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
+        run: bash .publish-tooling/scripts/ci/timeout.sh 15 gh workflow run nightly-next-tick.yml --repo "$GITHUB_REPOSITORY" --ref main
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-nightly-next-one-1.md
       - name: Notarize app ticket through final DMG
         if: ${{ !env.LEFT_SLOT }}

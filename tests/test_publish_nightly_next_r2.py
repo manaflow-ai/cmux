@@ -914,5 +914,52 @@ class ReadbackTests(unittest.TestCase):
             r2.upload_one(self.path)
 
 
+class SourceOrderLocalGitTests(unittest.TestCase):
+    def test_identical_source_skips_git_and_gh(self) -> None:
+        with mock.patch.object(r2.subprocess, "run") as run:
+            self.assertTrue(r2.source_order("a" * 40, "a" * 40))
+            run.assert_not_called()
+
+    def test_local_ancestor_avoids_github_compare(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_run(args, *rest, **kwargs):
+            calls.append(list(args))
+            if args[:2] == ["git", "cat-file"]:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[:3] == ["git", "merge-base", "--is-ancestor"]:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            raise AssertionError(f"unexpected call: {args}")
+
+        with mock.patch.object(r2.subprocess, "run", fake_run):
+            self.assertTrue(r2.source_order("1" * 40, "2" * 40))
+        self.assertFalse(any(c[0] == "gh" for c in calls))
+
+    def test_local_non_ancestor_in_full_repo_avoids_github_compare(self) -> None:
+        def fake_run(args, *rest, **kwargs):
+            if args[:2] == ["git", "cat-file"]:
+                return subprocess.CompletedProcess(args, 0, "", "")
+            if args[:3] == ["git", "merge-base", "--is-ancestor"]:
+                return subprocess.CompletedProcess(args, 1, "", "")
+            if args[:3] == ["git", "rev-parse", "--is-shallow-repository"]:
+                return subprocess.CompletedProcess(args, 0, "false\n", "")
+            raise AssertionError(f"unexpected call: {args}")
+
+        with mock.patch.object(r2.subprocess, "run", fake_run):
+            self.assertFalse(r2.source_order("2" * 40, "1" * 40))
+
+    def test_missing_local_commit_falls_back_to_github_compare(self) -> None:
+        def fake_run(args, *rest, **kwargs):
+            if args[:2] == ["git", "cat-file"]:
+                return subprocess.CompletedProcess(args, 1, "", "")
+            if args[:2] == ["gh", "api"]:
+                return subprocess.CompletedProcess(args, 0, "ahead\n", "")
+            raise AssertionError(f"unexpected call: {args}")
+
+        with mock.patch.dict(os.environ, {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "GH_TOKEN": "tok"}), \
+                mock.patch.object(r2.subprocess, "run", fake_run):
+            self.assertTrue(r2.source_order("1" * 40, "2" * 40))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
