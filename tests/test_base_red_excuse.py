@@ -1329,6 +1329,7 @@ class SettledEvidence(unittest.TestCase):
 
     BASE_LIST = f"repos/{REPO}/actions/workflows/7/runs?branch=feat-cmux-next&per_page={excuse.BASE_RUNS_PAGE}"
     HEAD_JOBS = f"repos/{REPO}/actions/runs/10/jobs?filter=all&per_page=30&page=1"
+    HEAD_RUNS = f"repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"
 
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
@@ -1366,8 +1367,9 @@ class SettledEvidence(unittest.TestCase):
         self.assertNotIn(f"repos/{REPO}/actions/runs/20", first)  # the base list read just now names it whole
         self.assertNotIn("logs", "\n".join(first))  # glaeda-gh keeps both logs
         # Judged again: the head run, its jobs, the base run's jobs and both logs come from what the host holds. Only
-        # the base's window of runs, an answer about now, is read live.
-        self.assertEqual(self.judge(), [self.BASE_LIST])
+        # the answers about now are read live: the head's run list (a newer run of a failed job's workflow may have
+        # passed it since, cmux#71776: superseding_fresh_run) and the base's window of runs.
+        self.assertEqual(self.judge(), [self.HEAD_RUNS, self.BASE_LIST])
 
     def test_a_run_re_run_since_is_read_live_again(self):
         self.judge()

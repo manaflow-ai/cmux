@@ -13,7 +13,7 @@ import UIKit
 @MainActor @Suite(.serialized) struct FeedReadBackPillTests {
     static func item(_ index: Int, ask: Bool = false) -> FeedItem {
         var item = FeedSpillTests.item(index, ask: ask)
-        // Each event from its own chat.
+        // Each event from its own chat: one chat's run folds into a stack (`FeedStacks`).
         item.tabID = "t\(index)"
         return item
     }
@@ -87,8 +87,9 @@ import UIKit
         let next = shown + page
         #expect(FeedListPlan.heldNewAbove(next, anchor: "e40", known: known.contains) == 0,
                 "a page read back below the reader counts as new")
-        // Live events on top are new above the reader.
+        // Live events on top are new above the reader; a fold line is never new.
         #expect(FeedListPlan.heldNewAbove(["live1", "live2"] + next, anchor: "e40", known: known.contains) == 2)
+        #expect(FeedListPlan.heldNewAbove([FeedStacks.foldID(head: "e0"), "live1"] + next, anchor: "e40", known: known.contains) == 1)
         // No row to be above (the reader's row left): the apply at rest counts.
         #expect(FeedListPlan.heldNewAbove(["live1"] + next, anchor: nil, known: known.contains) == 0)
         #expect(FeedListPlan.heldNewAbove(["live1"] + next, anchor: "gone", known: known.contains) == 0)
