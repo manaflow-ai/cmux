@@ -258,6 +258,11 @@ import UIKit
 @Suite(.serialized) struct PagedListSeekHoldTests {
     struct Row: Identifiable, Equatable, Sendable, Codable { let id: Int }
 
+    struct RowView: View {
+        let row: Row
+        var body: some View { Text("Row \(row.id)").frame(height: 44) }
+    }
+
     func drain(_ model: PagedListModel<Row>) async {
         for _ in 0 ..< 4 {
             await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
@@ -276,7 +281,7 @@ import UIKit
         defer { window.isHidden = true }
         let root = UIViewController()
         window.rootViewController = root
-        let controller = PagedListController<Row, Text>(direction: .down, row: { Text("Row \($0.id)").frame(height: 44) },
+        let controller = PagedListController<Row, RowView>(direction: .down, row: { RowView(row: $0) },
                                                         edgeView: { _, _ in AnyView(EmptyView()) })
         controller.animatesNewest = false
         // A loaded host may take a while to read the window back: no wall-clock bound in the test.
@@ -284,7 +289,7 @@ import UIKit
         let control = PagedListControl<Int>()
         controller.attach(control)
         var reports: [Int] = []
-        controller.onReading = { id in
+        controller.onReading = { (id: Int) in
             reports.append(id)
             model.reading(id)
         }
