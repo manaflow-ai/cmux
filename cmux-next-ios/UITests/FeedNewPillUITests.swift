@@ -13,7 +13,7 @@ final class FeedNewPillUITests: XCTestCase {
         // 3 changes a second: at 8 the list's off-main row layout never catches up on a simulator
         // and it shows no new event (no pill) at all.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "3"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"] + feedSwitchOn
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
 
         let all = feedChipsAfterSetup(app)

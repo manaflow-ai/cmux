@@ -23,7 +23,7 @@ final class FeedParkedSpareUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
         if mutant { app.launchEnvironment["CMUX_MOBILE_FEED_SPARE_MUTANT"] = "visible" }
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"] + feedSwitchOn
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
         // No query until the first screenshot. Every XCUITest query walks the accessibility tree,

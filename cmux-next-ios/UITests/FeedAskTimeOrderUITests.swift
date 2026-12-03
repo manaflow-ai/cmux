@@ -15,7 +15,7 @@ final class FeedAskTimeOrderUITests: XCTestCase {
     func testOpenAsksSitAtTheirTimeAndAnAnswerMovesNoRow() {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"] + feedSwitchOn
+        app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         _ = feedChipsAfterSetup(app)
 

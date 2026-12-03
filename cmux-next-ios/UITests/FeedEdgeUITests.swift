@@ -38,7 +38,7 @@ final class FeedEdgeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_SETTLE"] = "0"
         app.launchEnvironment["CMUX_MOBILE_LIST_SIGNALS"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_REMOVE_ID"] = Self.removed
-        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"] + feedSwitchOn
+        app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 5) { app.buttons["Manaflow"].tap() }
