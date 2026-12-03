@@ -59,17 +59,21 @@ final class AgentChatsSearchGalleryUITests: XCTestCase {
             shot(lab, "none", when: any(lab.app, "agentChats.list.empty"))
             type(lab, "profile startup")
             shot(lab, "many", when: any(lab.app, "agentChats.row.seed-09999"))
-            type(lab, "")
-            let scope = lab.app.buttons["agentChats.gallery.scope"]
-            if scope.waitForExistence(timeout: 5) {
-                scope.tap()
-                let archived = lab.app.buttons["Archived"]
-                if archived.waitForExistence(timeout: 3) { archived.tap() }
-            }
-            shot(lab, "archived", when: any(lab.app, "agentChats.row.seed-09000"))
         } else {
             missing.append("search")
         }
+        lab.app.terminate()
+
+        // The Archived scope (its menu hides under the focused search field): opened on it with the
+        // DEBUG launch hook, the Mac's archived chats 9000, 2 and 1.
+        let app = XCUIApplication()
+        app.launchArguments += ["-cmux-mobile-paged-lab", "agentchats:search", "-cmux-mobile-gallery-appearance", look,
+                                "-cmux-mobile-paged-lab-clean"]
+        app.launchEnvironment["CMUX_MOBILE_AGENT_CHATS_QUERY"] = ""
+        app.launchEnvironment["CMUX_MOBILE_AGENT_CHATS_SCOPE"] = "archived"
+        app.launch()
+        lab = PagedLabDriver(app: app, test: self)
+        shot(lab, "archived", when: any(lab.app, "agentChats.row.seed-09000"), timeout: 15)
         lab.app.terminate()
 
         // An old Mac: the list filters the pages it reads (no search sent).
