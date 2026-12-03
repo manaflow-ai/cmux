@@ -233,6 +233,22 @@ class Stale(unittest.TestCase):
                                      "files": [{"filename": "Packages/macOS/CmuxNext/Sources/Other/Other.swift"}]}})
         self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
 
+    def test_a_tip_that_moves_past_the_compare_cap_is_read_from_the_clone(self):
+        # #73676 (2026-12-03): the tip moved by 300+ files in the 27 min its compile took; the compare API lists
+        # 300, so it could not say whether this pull request's files were among them. The clone's diff can.
+        class Local(FakeMerger):
+            def files_between(self, base, old, new):
+                return [f"docs/{i}.md" for i in range(400)] + ["cmux-tui/crates/acpmux/src/hub/mod.rs"]
+        many = [{"filename": f"docs/{i}.md"} for i in range(300)]
+
+        def gh():
+            return FakeGitHub(tips=(TIP, LATER_TIP),
+                              compares={f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": many}})
+        verdict = check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}), merger=Local())
+        self.assertEqual(verdict["verdict"], "pass")
+        self.assertEqual(verdict["compiled"], {"--app --release": "pass", "--package CmuxNext": "pass"})
+        self.assertEqual(check(gh(), FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "stale")  # no clone: the cap
+
     def test_a_tip_that_rewrites_history_during_the_compile_is_stale(self):
         gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={f"{TIP}...{LATER_TIP}": {"status": "diverged", "files": []}})
         self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "stale")
@@ -288,6 +304,14 @@ class RealMerger(unittest.TestCase):
             self.assertEqual(merger.make(7, "feat-cmux-next", tip, head), made)  # same tip and head, same commit
             merger.drop(7, made)
             self.assertNotIn(ref, self.git("ls-remote", str(origin), cwd=work))
+
+    def test_files_between_lists_every_path_and_refuses_a_rewritten_tip(self):
+        with tempfile.TemporaryDirectory() as d:
+            origin, work, tip, head = self.fixture(pathlib.Path(d), tip_b=None)
+            merger = mcg.Merger(str(work))
+            base = self.git("rev-parse", f"{tip}~1", cwd=work)
+            self.assertEqual(merger.files_between("feat-cmux-next", base, tip), ["a.swift"])
+            self.assertIsNone(merger.files_between("feat-cmux-next", head, tip))  # tip does not descend from head
 
     def test_a_conflict_raises_and_pushes_nothing(self):
         with tempfile.TemporaryDirectory() as d:

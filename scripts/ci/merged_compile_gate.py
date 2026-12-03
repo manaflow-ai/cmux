@@ -72,15 +72,23 @@ def compile_inputs(paths: Iterable[str]) -> dict[str, bool]:
     return {"swift": any(SWIFT.match(p) for p in paths), "rust": any(RUST.match(p) for p in paths)}
 
 
-def touches_compile(api: Api, repo: str, old: str, new: str, only: Iterable[str] | None = None) -> str:
+Local = Callable[[str, str], "list[str] | None"]
+
+
+def touches_compile(api: Api, repo: str, old: str, new: str, only: Iterable[str] | None = None,
+                    local: Local | None = None) -> str:
     """Why OLD...NEW may change what compiles ("" when it does not): a compile input changed (one of ONLY, when
-    given), the compare lists the file cap, or NEW does not descend from OLD."""
-    diff = api(f"repos/{repo}/compare/{old}...{new}") or {}
-    if diff.get("status") not in ("ahead", "identical"):
-        return f"{new[:12]} does not descend from {old[:12]} ({diff.get('status')})"
-    files = [str(f.get("filename") or "") for f in diff.get("files") or []]
-    if len(files) >= COMPARE_FILE_CAP:
-        return f"{old[:12]}...{new[:12]} changes {len(files)}+ files"
+    given), or NEW does not descend from OLD. The paths come from the clone (LOCAL: `git diff --name-only`, every
+    path) when it answers, else from GitHub's compare, which lists at most 300 files: a full list counts as a change
+    (#73676's tip moved by 300+ files in the 27 min its compile took, 2026-12-03)."""
+    files = local(old, new) if local is not None else None
+    if files is None:
+        diff = api(f"repos/{repo}/compare/{old}...{new}") or {}
+        if diff.get("status") not in ("ahead", "identical"):
+            return f"{new[:12]} does not descend from {old[:12]} ({diff.get('status')})"
+        files = [str(f.get("filename") or "") for f in diff.get("files") or []]
+        if len(files) >= COMPARE_FILE_CAP:
+            return f"{old[:12]}...{new[:12]} changes {len(files)}+ files"
     hit = [f for f in files if SWIFT.match(f) or RUST.match(f)]
     if only is not None:
         hit = [f for f in hit if f in set(only)]
@@ -155,6 +163,21 @@ class Merger:
             raise RuntimeError(f"git push of the merge commit: {pushed.stderr.strip()[:300]}")
         return commit
 
+    def files_between(self, base: str, old: str, new: str) -> list[str] | None:
+        """Every path NEW changes since OLD, when NEW descends from OLD; None when the clone cannot tell."""
+        if not self.repo_dir:
+            return None
+        try:
+            if self.git("cat-file", "-e", f"{new}^{{commit}}").returncode:
+                self.git("fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "-q", self.remote,
+                         f"refs/heads/{base}")
+            if self.git("merge-base", "--is-ancestor", old, new).returncode:
+                return None
+            diff = self.git("diff", "--name-only", "--no-renames", old, new)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return diff.stdout.splitlines() if diff.returncode == 0 else None
+
     def drop(self, number: int, commit: str) -> None:
         self.git("push", "-q", self.remote, f":{MERGE_REF.format(n=number, sha=commit)}", timeout=120)
 
@@ -166,9 +189,11 @@ def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], 
           compile_check: Compile, merger: Any = None) -> dict[str, Any]:
     """The verdict for merging HEAD of pull request NUMBER into BASE now."""
     changed = [p for p in changed if p]
+    between = getattr(merger, "files_between", None)
+    local: Local | None = (lambda old, new: between(base, old, new)) if between else None
     routes = compile_inputs(changed)
     out: dict[str, Any] = {"pr": number, "head": head, "base": base, "merge": "", "tip": "", "errors": [],
-                           "made": False}
+                           "made": False, "compiled": {}}
     if not (routes["swift"] or routes["rust"]):
         return {**out, "verdict": "skip", "why": "no compile input changed"}
     try:
@@ -186,7 +211,7 @@ def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], 
             if len(parents) != 2 or parents[1] != head:
                 old = f"GitHub's merge commit {merge[:12]} does not merge head {head[:12]}"
             elif parents[0] != tip:
-                why = touches_compile(api, repo, parents[0], tip)
+                why = touches_compile(api, repo, parents[0], tip, local=local)
                 if why:
                     old = f"GitHub's merge commit {merge[:12]} was made on {parents[0][:12]}, and {why}"
     except (RuntimeError, ValueError, TypeError, KeyError, AttributeError, OSError,
@@ -207,18 +232,20 @@ def check(repo: str, number: int, head: str, base: str, changed: Iterable[str], 
         out["made"] = True
     out["merge"] = merge
     try:
-        return finish(repo, base, head, changed, routes, merge, tip, out, api=api, compile_check=compile_check)
+        return finish(repo, base, head, changed, routes, merge, tip, out, api=api, compile_check=compile_check,
+                      local=local)
     finally:
         if out["made"]:
             merger.drop(number, merge)
 
 
 def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[str, bool], merge: str, tip: str,
-           out: dict[str, Any], *, api: Api, compile_check: Compile) -> dict[str, Any]:
+           out: dict[str, Any], *, api: Api, compile_check: Compile, local: Local | None = None) -> dict[str, Any]:
     calls = fleet_calls(merge, routes)
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
         results = list(pool.map(compile_check, calls))
     verdicts = [parse_fleet(code, text) for code, text in results]
+    out["compiled"] = {" ".join(c[3:c.index("--priority")]): what for c, (what, _) in zip(calls, verdicts)}
     failed = [errors for what, errors in verdicts if what == "fail"]
     if failed:
         return {**out, "verdict": "fail", "errors": [e for errors in failed for e in errors],
@@ -234,7 +261,7 @@ def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[
     try:
         now = tip_of(api, repo, base)
         if now != tip:
-            why = touches_compile(api, repo, tip, now, only=changed)
+            why = touches_compile(api, repo, tip, now, only=changed, local=local)
             if why:
                 return {**out, "verdict": "stale", "tip": now,
                         "why": f"{base} moved to {now} during the compile, and {why}"}
@@ -285,7 +312,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--untrusted-fork", action="store_true",
                     help="the head is an unreviewed fork's: refuse (exit 4) rather than compile its code on the fleet")
     a = ap.parse_args(argv)
-    empty = {"pr": a.pr, "head": a.head, "base": a.base, "merge": "", "tip": "", "errors": [], "made": False}
+    empty = {"pr": a.pr, "head": a.head, "base": a.base, "merge": "", "tip": "", "errors": [], "made": False,
+             "compiled": {}}
     changed, unread = [], ""
     if a.changed_files:
         text = sys.stdin.read() if a.changed_files == "-" else Path(a.changed_files).read_text()
