@@ -451,6 +451,23 @@ impl Hub {
             && session.steering.load(Ordering::SeqCst)
             && after_turn.is_none()
             && !opts.no_queue;
+        // Another agent's steer that queues only because no turn takes it now: none shows yet, or
+        // the person's own or a trigger's turn runs. It steers into the next turn that takes an
+        // agent's steer once that turn shows (`queue.rs` `QueuedPrompt::agent_steer`), not after
+        // it, where later messages it never saw overtook it (a1362, 2026-12-03). Any other hold
+        // (the cap, a review box, a person's prompt waiting, Codex unanswered) keeps it queued as
+        // before.
+        let agent_steer = steer
+            && from_agent
+            && !trigger
+            && session.steering.load(Ordering::SeqCst)
+            && after_turn.is_none()
+            && !opts.no_queue
+            && (running.is_none() || persons_held || trigger_held)
+            && !capped
+            && !review_held
+            && !prompt_held
+            && !codex_held;
         // Queued behind the running turn (and the queue) it waits for its turn (`queue.rs`).
         let slot = super::queue::Slot {
             text: &text,
@@ -476,6 +493,7 @@ impl Hub {
             admitted: opts.admitted,
             after_turn: after_turn.is_some(),
             steer_on_start,
+            agent_steer,
             answer_due: admission.queue_due(),
         };
         // A prompt the queue already holds (restored after a restart or a move, `queue.rs`
@@ -735,7 +753,7 @@ impl Hub {
         // Nor does any parent take one once a shutdown began: no agent may start from then on
         // (`shutdown.rs`), and the shutdown sets that before it ends the lane turns it cuts.
         let refused = if super::queue::refuses_closing_run(session, run.provenance.as_ref()) {
-            Some(super::queue::closing_error())
+            Some(super::queue::closed_error(session))
         } else if super::queue::is_lane_report(run.provenance.as_ref()) && self.shutting_down() {
             Some(super::shutdown::shutting_down_error())
         } else {

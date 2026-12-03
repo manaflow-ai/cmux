@@ -1,17 +1,14 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { act, createElement, memo, useState } from "react";
-import {
-  INPUT_GRACE_MS,
-  installRenderHook,
-  RenderTally,
-  SHIFT_PX,
-  ShiftSampler,
-  startRenderCounts,
-} from "./renderCounts";
+import { importWithDom } from "../../../test/support/importWithDom";
+
+// Loaded with a document in place, since this file installs its DOM per test (import-order-lint).
+const { INPUT_GRACE_MS, installRenderHook, RenderTally, SHIFT_PX, ShiftSampler, startRenderCounts } =
+  await importWithDom(() => import("./renderCounts"));
 
 // The hook must be in place before react-dom loads, so react-dom is imported after it here, as main.tsx does.
 installRenderHook();
-const { createRoot } = await import("react-dom/client");
+const { createRoot } = await importWithDom(() => import("react-dom/client"));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 afterAll(() => {

@@ -82,6 +82,8 @@ on:
       - .github/actions/cache-save/action.yml
       - .github/actions/setup-cmux-tui-rust/action.yml
       - .github/actions/zig-global-cache/action.yml
+      - scripts/ci/pool-token-pick.sh
+      - scripts/cmux-next/cloud-chat-token-readback.ts
       - scripts/ci/cargo_target_strip.py
       - scripts/ci/toolchain-r2.sh
       - scripts/cmux-next/autocloud-readiness.ts

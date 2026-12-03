@@ -2,6 +2,7 @@ usage: cmux chat [--on TARGET] [--environment ENV] [--harness HARNESS] [--model 
                  [--effort EFFORT] [--mode MODE] [--brief FILE] [--done-merged TEXT]
                  [--done-in-nightly TEXT] [--done-readback TEXT]
                  [--account ACCOUNT] [--make-room] [--no-focus] [--topic TOPIC]
+                 [--size SIZE | --snapshot ID] [--team TEAM]
                  [--fallback TARGET[,TARGET...]] [--place-timeout DURATION]
                  [--cwd DIR | --from-folder DIR | --no-folder] [--repo URL] [--name NAME]
                  [--attach FILE]... [-w] [--timeout DURATION] [--dry-run] [--json]
@@ -105,6 +106,10 @@ names another target:
                      done-when (## Done when (schema brief/v1)) unless it has one
   --account ACCOUNT  A Cloud chat starts only in this account (user:ID or team:ID)
   --make-room        A Cloud chat at your machine limit pauses an idle VM first
+  --size SIZE        A Cloud chat's new machine at this size: sm, md, lg, xl or 2xl
+                     (up to your plan's largest)
+  --snapshot ID      A Cloud chat on a new machine restored from this snapshot
+  --team TEAM        A Cloud chat starts only while the app is on this team
   --no-focus         A Cloud chat's tab opens without taking focus
   --topic TOPIC      The chat claims the address topic:TOPIC as it starts, here, on a
                      peer or in Cloud: send to topic:TOPIC to reach it

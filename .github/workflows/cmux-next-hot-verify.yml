@@ -965,7 +965,8 @@ jobs:
           url="$(sed -n 's/^url=//p' "$RUNNER_TEMP/result.out")"
           reason="$(sed -n 's/^reason=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"
           echo "hot verify: the fleet's look: $reason" | tee -a "$GITHUB_STEP_SUMMARY"
-          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"; } >> "$GITHUB_OUTPUT"
+          { echo "url=$url"; [[ -n "$url" ]] && echo "tar=true" || echo "tar=false"; echo "reason=$reason"
+            echo "lost=$(sed -n 's/^lost=//p' "$RUNNER_TEMP/result.out" | head -n 1 | tr -d '\r')"; } >> "$GITHUB_OUTPUT"
       # The fleet step's out.tar, from the fleet artifact store's signed link (the controller's look_result): data
       # from a fleet worker, unpacked and checked below before anything is published.
       - name: Download the look's out.tar
@@ -1032,8 +1033,15 @@ jobs:
           LAYERS: ${{ inputs.layers }}
           EVENT_AT: ${{ inputs.event_at }}
           KIND: ${{ inputs.kind }}
+          LOST: ${{ steps.result.outputs.lost }}
         run: |
           set -uo pipefail
+          # A look lost at the controller's 3 h queue bound gets no second look: its pool was full for 3 h and a second
+          # look queues behind the same backlog (2026-11-25 10Z: 211 looks queued, 40 of 64 runs red, job 139144453097).
+          if [[ "${LOST:-}" == queue ]]; then
+            echo "hot verify: no fleet Mac took the look within the queue bound; no second look for ${HEAD_SHA:0:12} (the next head's look, or the merge commit's, still runs)" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           # gh is gh_budget_wait.sh (a rate limit waits for its reset). An HTTP 500 from the dispatch API ended this
           # step red twice in 13 sampled reds on 2026-11-25 (runs 45709542537, 45710724221), green on a rerun: a
           # failure that is not a rate limit is tried again, at most 3 tries, 20 s doubling.

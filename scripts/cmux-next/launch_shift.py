@@ -275,6 +275,13 @@ def shift_of(a, b, win):
     return distance * impact
 
 
+def _outside(rect, win):
+    """Whether `rect` (window content coordinates) lies wholly outside the window `win` (screen [x, y, w, h]): a
+    view held off the window (a page parked at -100000 until it draws) moving in appears, it does not shift."""
+    return (rect[0] + rect[2] <= 0 or rect[1] + rect[3] <= 0 or rect[0] >= float(win[2])
+            or rect[1] >= float(win[3]))
+
+
 def _rect(value):
     return [float(v) for v in value] if isinstance(value, list) and len(value) == 4 else None
 
@@ -349,7 +356,7 @@ def perceived(frames):
                 score += shift_of(before, win, before)
             for entry in moved_rects[i] or []:
                 a, b = _rect((entry or {}).get("from")), _rect((entry or {}).get("to"))
-                if a is not None and b is not None:
+                if a is not None and b is not None and not _outside(a, win):
                     score += shift_of(a, b, win)
         out["shift_score"] = round(score, 4)
     else:

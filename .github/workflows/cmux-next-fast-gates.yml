@@ -384,6 +384,7 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: &verifier-sparse |
             /scripts/ci/ci_receipt.py
+            /scripts/ci/ci_scratch.py
             /scripts/ci/github_refusal.py
             /scripts/ci/deadline_http.py
             /scripts/ci/cmux_next_fast_gates.py
@@ -545,6 +546,10 @@ jobs:
           for file in ci_receipt.py deadline_http.py cmux_next_fast_gates.py; do
             git show "$BASE:scripts/ci/$file" > "$verifier/$file"
           done
+          # ci_scratch.py (#71187): ci_receipt.py and cmux_next_fast_gates.py import it; a base from before it does not.
+          if git cat-file -e "$BASE:scripts/ci/ci_scratch.py" 2>/dev/null; then
+            git show "$BASE:scripts/ci/ci_scratch.py" > "$verifier/ci_scratch.py"
+          fi
           # gh_http.py (the verifier's retried GitHub read) is copied when the base has it; a base from before it
           # has a verifier that does not import it.
           if git cat-file -e "$BASE:scripts/ci/gh_http.py" 2>/dev/null; then
@@ -659,7 +664,11 @@ jobs:
             /tests/test_outbound_hosts.py
             /tests/guard_delta.py
             /tests/test_classic_cloud_routes.py
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /tests/guard_delta.py
+            # The static capabilities gate runs this test (#70786); without it the gate failed on every merge, the base's
+            # too (fast-gates run 46603838286, tests/test_fast_gates_sparse_covers_check_inputs.py).
+            /tests/test_cmux_next_static_capability_runtime_only.py
             /docs/mdm/
             /docs/ci/cmux-next-workflow-notes.md
             /docs/ci/nightly-workflow-notes.md
@@ -673,6 +682,16 @@ jobs:
             /agent-chat/public/app.css
             /backend/bun.lock
             /backend/apps/api/
+            # The verify-local and static capabilities gates (#70786) run these files, or the checks they select read
+            # them; without them every CmuxNext Swift pull request went red on FileNotFoundError while BASE (no Swift
+            # change, so neither check selected) stayed green: cmux#71052, run 46610782492. The detector is
+            # tests/test_fast_gates_sparse_covers_check_inputs.py (verify-local inputs, gate scripts).
+            /cmux.xcworkspace/contents.xcworkspacedata
+            /tests/test_cmux_next_static_capability_runtime_only.py
+            /tests/test_normalize_pbxproj.py
+            /tests/test_ci_pbxproj_test_wiring.sh
+            /agent-chat/adapters/claude-environment-policy.generated.ts
+            /backend/db/migrations/
             *.xcstrings
 
       - name: "Pool mirror: checkout"
@@ -925,7 +944,7 @@ jobs:
           if base="$(git rev-parse -q --verify 'HEAD^2^{commit}' >/dev/null && git rev-parse HEAD^1)"; then
             changed="$(git diff --no-renames --name-only "$base" HEAD)"
             # The app the build fleet's Debug compile builds is CmuxNext and the macOS packages it links.
-            grep -qE '^Packages/macOS/.+(\.swift|/Package\.resolved)$' <<<"$changed" && swift=true
+            grep -qE '^Packages/macOS/.+(\.(swift|m|mm|c|cc|cpp|h|hpp|modulemap)|/Package\.resolved)$' <<<"$changed" && swift=true
             # What cmux-tui-clippy-changed.py reads as a member change, the lock, the pin or the cargo config.
             grep -qE '^cmux-tui/.+\.rs$|^cmux-tui/(.+/)?Cargo\.(toml|lock)$|^cmux-tui/(rust-toolchain\.toml|clippy\.toml|\.cargo/config\.toml)$|^\.cargo/config\.toml$' <<<"$changed" && rust=true
             # Any Cargo manifest, lock, toolchain pin or cargo config in any of the tracked workspaces: what
@@ -1002,7 +1021,8 @@ jobs:
   compile-swift:
     name: compile (Swift app, build fleet)
     needs: [compile-route, resolve]
-    if: ${{ !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    # A pull request does not ask the fleet to compile the Mac app. A dispatch still reads the verdict.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (needs.compile-route.outputs.swift == 'true' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 25
     permissions:
@@ -1035,16 +1055,24 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || needs.resolve.outputs.head_sha }}
           PR: ${{ github.event.pull_request.number || inputs.pr }}
+          LAND_TIER: ${{ format('{0}', vars.CI_FAST_SWIFT_LAND_TIER) }}
         run: |
           set -uo pipefail
           # --wait 1260: the job's 25 min less checkout. --no-record: the controller answers 404 until a webhook names
           # this head as the pull request's; a push reads 180 s, a dispatch (whose push run already submitted the head)
           # 600, as compile-swift-tests: 185 s read cmux#69330's head as "none" and passed it.
           no_record=180; [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] && no_record=600
+          # Land tier: a push's read sends tier=1, so the controller answers awaiting_land at once for a head with no
+          # ready-to-land or full-ci label (as cmux-next.yml's app compile does since #60244) instead of submitting
+          # the Debug compile and holding this runner through it. The dispatch (the landing verdict) sends no tier
+          # and waits for the compile. vars.CI_FAST_SWIFT_LAND_TIER=0 reads every push's compile again.
+          tier=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$LAND_TIER" != 0 ]]; then tier=--tier; fi
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
-            --phase app-debug --wait 1260 --no-record "$no_record")" || word=none
+            --phase app-debug --wait 1260 --no-record "$no_record" $tier)" || word=none
           case "$word" in
             pass) echo "the build fleet compiled and linked the app at $HEAD_SHA (Debug)" ;;
+            awaiting_land) echo "::notice title=Swift compile::no ready-to-land or full-ci label at $HEAD_SHA: the app compiles at the landing dispatch, which this check's verdict waits on" ;;
             fail)
               echo "::error title=Swift compile::the app does not compile at $HEAD_SHA (the build fleet's Debug compile; its first error and log are above). Fix it before anything else runs: \`cmux-ci compile-check --ref $HEAD_SHA --app\`"
               echo "- the app does not compile at \`$HEAD_SHA\` (build fleet, Debug)" >> "$GITHUB_STEP_SUMMARY"
@@ -1083,7 +1111,8 @@ jobs:
   compile-swift-tests:
     name: compile (Swift test targets, build fleet)
     needs: [compile-route, resolve]
-    if: ${{ !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
+    # A pull request does not ask the fleet to compile Swift test targets. A dispatch still reads the verdict.
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && format('{0}', vars.CI_FAST_SWIFT_TEST_COMPILE) != '0' && (needs.compile-route.outputs.swift_test_packages != '' && github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch' && needs.resolve.result == 'success' && needs.resolve.outputs.swift == 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     permissions:
@@ -1145,6 +1174,7 @@ jobs:
           PR: ${{ github.event.pull_request.number || inputs.pr }}
           PACKAGES: ${{ github.event_name == 'workflow_dispatch' && steps.plan.outputs.packages || needs.compile-route.outputs.swift_test_packages }}
           FORK: ${{ steps.plan.outputs.fork || 'false' }}
+          LAND_TIER: ${{ format('{0}', vars.CI_FAST_SWIFT_LAND_TIER) }}
         run: |
           set -uo pipefail
           if [[ "$FORK" == true ]]; then exit 0; fi
@@ -1155,12 +1185,19 @@ jobs:
           # reads the check the push's run submitted, done by then). --no-record 600: the controller trusts a head once
           # a run delivery names it; 180 s read the breaker cmux#68175 (ca2d7687) as "no record" and passed it, while
           # its compile, asked directly, failed in 1066 s (fleet job da8ecd78).
+          # A push's read hands off (as fleet-test-compile.yml since #66740): once the controller says it posts the
+          # verdict itself as the cmux-next/test-compile status, this job ends instead of holding a runner through the
+          # compile (up to 25 min). The dispatch (the landing verdict) never hands off; it waits for the verdict the
+          # push submitted. vars.CI_FAST_SWIFT_LAND_TIER=0 waits on every push again.
+          handoff=""
+          if [[ "$GITHUB_EVENT_NAME" == pull_request && "$LAND_TIER" != 0 ]]; then handoff=--handoff; fi
           word="$(python3 -I scripts/ci/fleet_compile_result.py --sha "$HEAD_SHA" --repo "$GITHUB_REPOSITORY" --pr "$PR" \
-            --phase test-compile --packages "$PACKAGES" --wait 1500 --no-record 600 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
+            --phase test-compile --packages "$PACKAGES" --wait 1500 --no-record 600 $handoff 2>"$RUNNER_TEMP/fleet-result.err")" || word=none
           cat "$RUNNER_TEMP/fleet-result.err" >&2
           why="$(sed -n 's/^fleet compile result for [0-9a-f]*: [a-z_]* (\(.*\))$/\1/p' "$RUNNER_TEMP/fleet-result.err" | tail -n 1)"
           case "$word" in
             pass) echo "the build fleet compiled every test target of $PACKAGES at $HEAD_SHA" ;;
+            handed_off) echo "::notice title=Swift test compile::the controller posts the test-target compile of $PACKAGES at $HEAD_SHA as the cmux-next/test-compile status; the landing dispatch reads its verdict" ;;
             fail)
               echo "::error title=Swift test compile::a test target of $PACKAGES does not compile at $HEAD_SHA: ${why:-the fleet log is above}. Reproduce: \`cmux-ci compile-check --ref $HEAD_SHA --package ${PACKAGES%%,*}\`"
               echo "- a test target of \`$PACKAGES\` does not compile at \`$HEAD_SHA\` (build fleet)" >> "$GITHUB_STEP_SUMMARY"
@@ -1512,7 +1549,7 @@ jobs:
       # the workspace's 562 dependencies first: 16 min at -j3 before the 2 selected crates, done at 25m06s, killed 6 s
       # past the 25-min bound with no compile error. Fewer than 200 fingerprints in the target the compile uses reads
       # as cold and adds 20 min.
-      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it every 30 min on feat-cmux-next, for the
+      # The base's recorded clippy verdict (cmux-tui-clippy-seed.yml writes it on each feat-cmux-next push, one run at a time, for the
       # members the base fails to compile): a member the base already fails and this change does not touch is left out,
       # as the fleet clippy step does (scripts/ci/feat-parity-check.sh, trusted_base_reds()); every member the change
       # touches is still compiled. Without it a base red failed every PR's compile after its whole run: the
@@ -1569,6 +1606,7 @@ jobs:
         env:
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
           CMUX_CLIPPY_BASE_VERDICT: ${{ steps.base-verdict.outputs.file }}
+          COMPILE_SIZE_GIB: ${{ steps.compile-size.outputs.gib || 6 }}
         run: |
           set -uo pipefail
           if [[ -n "$CLIPPY_SEED_DIR" ]]; then export CARGO_TARGET_DIR="$CLIPPY_SEED_DIR" CARGO_INCREMENTAL=0; fi
@@ -1583,7 +1621,7 @@ jobs:
           # The -j1 pass is the next step, with its own bound: inline, it shared this step's, and the kill lands late
           # (16-56 min into the first pass), so 15 of 34 timed-out compiles in 6 h (08-14Z 2026-11-30, jobs 141856847619,
           # 141864169478) were killed by the step bound mid -j1 pass, with no compile error, 3-5 units from done.
-          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-${{ steps.compile-size.outputs.gib || 6 }}}" --max 4)"
+          CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_TUI_COMPILE_GIB_PER_RUSTC:-$COMPILE_SIZE_GIB}" --max 4)"
           export CARGO_BUILD_JOBS
           echo "- cmux-tui compile jobs: $CARGO_BUILD_JOBS" >> "$GITHUB_STEP_SUMMARY"
           base="$(git rev-parse HEAD^1)"

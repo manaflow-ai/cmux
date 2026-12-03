@@ -158,7 +158,7 @@ fn an_empty_spooled_read_keeps_the_json_contract_and_output_errors_propagate() {
         status: 200,
         code: None,
         body: json!({ "path": "/empty", "size": 0 }),
-        file: Some(Spool::Bytes(tempfile::tempfile().unwrap())),
+        file: Some(Spool::Bytes(private_spool().unwrap())),
     };
     assert_eq!(
         wire_body(Route::Direct, &mut answer),
@@ -782,16 +782,14 @@ fn a_large_read_spools_to_disk_and_streams_the_existing_wire_format() {
     };
     let (route, mut answer) = go(&request, T0);
     assert_eq!((route, answer.status), (Route::Direct, 200));
-    let Some(Spool::Bytes(stored)) = answer.file.as_ref() else {
-        panic!("read bytes stay on disk until stdout consumes them");
+    let Some(Spool::Bytes(stored)) = answer.file.as_mut() else {
+        panic!("read bytes stay spooled until stdout consumes them");
     };
-    assert_eq!(stored.metadata().unwrap().len(), size as u64);
-    assert_eq!(
-        stored.metadata().unwrap().nlink(),
-        0,
-        "no named temporary file survives cancellation or process exit"
-    );
-    assert_eq!(stored.metadata().unwrap().mode() & 0o777, 0o600);
+    assert!(stored.is_rolled(), "a read past the in-memory bound moves to a temporary file");
+    let meta = stored.disk_file().unwrap().metadata().unwrap();
+    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    assert_eq!(stored.seek(SeekFrom::End(0)).unwrap(), size as u64);
     assert!(answer.body.get("dataBase64").is_none(), "metadata carries no file-sized string");
     assert_eq!(count(&seen, Seen::is_exec_await), 4, "four bounded ranged reads");
 
@@ -1156,14 +1154,14 @@ fn a_listing_exactly_at_max_bytes_is_whole_and_one_byte_under_is_refused() {
         path: Some(root.display().to_string()),
         ..request(&origin, &dir.path().join("cache"), Op::Dir)
     };
-    let size = |answer: &Answer| match answer.file.as_ref() {
-        Some(Spool::Json(file)) => file.metadata().unwrap().len(),
+    let size = |answer: &mut Answer| match answer.file.as_mut() {
+        Some(Spool::Json(file)) => file.seek(std::io::SeekFrom::End(0)).unwrap(),
         other => panic!("no listing: {other:?}"),
     };
-    let (_, whole) = go(&base, T0);
-    let exact = size(&whole);
-    let (_, at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
-    assert_eq!((at.status, size(&at)), (200, exact), "exactly the limit is whole");
+    let (_, mut whole) = go(&base, T0);
+    let exact = size(&mut whole);
+    let (_, mut at) = go(&Request { max_bytes: Some(exact), ..base.clone() }, T0);
+    assert_eq!((at.status, size(&mut at)), (200, exact), "exactly the limit is whole");
     let (_, under) = go(&Request { max_bytes: Some(exact - 1), ..base.clone() }, T0);
     assert_eq!(under.code.as_deref(), Some("too_large"));
     let (_, tiny) = go(&Request { max_bytes: Some(13), ..base }, T0);
@@ -1445,4 +1443,35 @@ fn a_machine_that_wakes_inside_the_callers_wait_answers() {
     };
     let (_, answer) = runtime.block_on(perform_with(&client(), &req, || T0, policy, &|_| {}));
     assert_eq!(answer.status, 200, "{answer:?}");
+}
+
+#[test]
+fn a_small_spool_stays_in_memory_and_a_large_one_is_an_unnamed_private_file() {
+    use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+    use std::os::unix::fs::MetadataExt as _;
+    let mut small = private_spool().unwrap();
+    small.write_all(&[7; 64 * 1024]).unwrap();
+    assert!(!small.is_rolled(), "a 64 KiB read makes no temporary file");
+    small.set_len(10).unwrap();
+    small.rewind().unwrap();
+    let mut back = Vec::new();
+    small.read_to_end(&mut back).unwrap();
+    assert_eq!(back, vec![7; 10]);
+
+    let mut large = private_spool().unwrap();
+    large.write_all(b"head").unwrap();
+    large.write_all(&vec![7; SPOOL_IN_MEMORY]).unwrap();
+    assert!(large.is_rolled());
+    let meta = large.disk_file().unwrap().metadata().unwrap();
+    assert_eq!(meta.len(), SPOOL_IN_MEMORY as u64 + 4);
+    assert_eq!(meta.nlink(), 0, "no named temporary file survives cancellation or process exit");
+    assert_eq!(meta.mode() & 0o777, 0o600);
+    large.seek(SeekFrom::Start(0)).unwrap();
+    let mut head = [0; 4];
+    large.read_exact(&mut head).unwrap();
+    assert_eq!(&head, b"head", "what was in memory moved with it");
+
+    let mut disk = SpoolFile::new(0).unwrap();
+    assert!(disk.is_rolled(), "a bound of 0 always spools to disk");
+    disk.write_all(b"x").unwrap();
 }

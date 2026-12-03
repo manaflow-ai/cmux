@@ -1696,6 +1696,16 @@ impl Hub {
         }
     }
 
+    /// A new host started for `session`: its `host_started` record, after the old host's shells
+    /// still running end `lost`. A read of the log folds `host_started` as the old harness's end
+    /// (`Folded::Harness`); the live table did not, so a shell whose host died with no `exited`
+    /// record (a daemon restart, a host gone unseen) ran on in the tray for days until the daemon
+    /// read the log again (Leo, 2026-11-30: "timings all got messed up", 86h and 114h shells).
+    pub(super) fn append_host_started(&self, session: &Session, started: Value) {
+        self.processes_lost(session, HARNESS_EXIT);
+        self.append(session, "mux", "host_started", started);
+    }
+
     /// A process still runs in the background: the chat is not idle
     /// (`idle.rs`).
     pub(super) fn any_process_running(&self, session: &Session) -> bool {

@@ -1170,8 +1170,9 @@ RERUN_ONLY_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "repair")}
 NEVER_ON_PULL_REQUEST = {("cmux-next-pr-autofix.yml", "push"), ("cmux-next-guards.yml", "tooling-tests-verdict")}
 # Runs on every head: deletes the pull request's preview when it closes; ios-placeholder-bounds (seconds of Python)
 # records a pass on every pull request so land-judge's required list can name it; spec-checks (about 35 s of Python)
-# catches a spec inventory red before the merge (#56203 merged one on the affected tier); egress-new-sites (under a
-# second of git) catches a new ungated outbound site before the merge (#54956 merged two with no fast-gates run).
+# catches a spec inventory red before the merge (#56203 merged one on the affected tier); workflow-start-lint's
+# egress-new-sites step (under a second of git) catches a new ungated outbound site before the merge (#54956 merged
+# two with no fast-gates run).
 # Run only on what a gated job they need produced on this head, so that job's gate is theirs: a cheap head whose
 # fast-gates or resolve never ran never starts them. fast-gates-fail-fast (#54837) runs once fast-gates failed;
 # lane-receipt-audit (#55512) runs once resolve asked for an audit.
@@ -1187,8 +1188,8 @@ KEEP_ON_EVERY_HEAD = {("backend.yml", "preview-cleanup"), ("cmux-next-guards.yml
                       ("cmux-next-guards.yml", "app-store-shelf-pr"), ("cmux-next-guards.yml", "spec-checks"),
                       # workflow-start-lint (#56527): a workflow-only diff ends after its checkout; it gates the heads it
                       # lints, so a land-tier gate on it would skip exactly the pull requests it guards.
-                      ("cmux-next-guards.yml", "workflow-start-lint"),
-                      ("cmux-next-guards.yml", "egress-new-sites")}
+                      # Its egress-new-sites step (a job of its own until 2026-11-30) inherits this.
+                      ("cmux-next-guards.yml", "workflow-start-lint")}
 # The full-ci base merge carry job (head_tier.full_carry): runs only on the full-ci or ready-to-land label event the
 # land tier itself runs on, before that tier's jobs, so it carries the label condition instead of the land condition. It runs only
 # where those jobs would (full-ci or CI_LAND_FULL_PER_PR; ios-e2e's PR tailnet gate too), or its runner decides nothing.
@@ -1352,8 +1353,9 @@ class GatedWorkflowTests(unittest.TestCase):
         for base in ("feat-cmux-next", "main"):
             for action, label in (("synchronize", ""), ("labeled", "full-ci"), ("labeled", "other")):
                 for switch in ("1", "0"):
-                    env = {"PATH": os.environ["PATH"], "PR_BASE_REF": base, "EVENT_ACTION": action,
-                           "EVENT_LABEL": label, "CI_FULL_CI_ONE_SHOT": switch}
+                    env = git_fixture_env.fixture_env({"PATH": os.environ["PATH"], "PR_BASE_REF": base,
+                                                       "EVENT_ACTION": action, "EVENT_LABEL": label,
+                                                       "CI_FULL_CI_ONE_SHOT": switch})
                     out = subprocess.run(["bash", "-euo", "pipefail", "-c",
                                           'labels="other,full-ci,ready-to-land"\n' + block + 'echo "$labels"'],
                                          env=env, capture_output=True, text=True, check=True).stdout.strip()

@@ -207,6 +207,7 @@
     "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFIFFILinux/**",
     "cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLinkFFILinuxTests/**",
     ".github/workflows/ios-link-ffi-linux.yml",
+    "scripts/ci/ios_link_ffi_inputs_key.py",
     "cmux-tui/crates/cmux-agent-pane-policy/**",
     "cmux-tui/crates/cmux-auto-session/**",
     "cmux-tui/crates/cmux-braid-carrier/**",
@@ -684,6 +685,8 @@
    "affects_why": "The walk launches the head's built app and reads the first-run setup card (CmuxNextOnboarding, the app's Onboarding service, the Home setup card and the Classic import prompt it hosts); the harness is the measure script, its Accessibility reader and side-instance.sh. A change elsewhere that breaks first run is still the nightly onboarding walk's to catch."
   },
   "first-run-decisions-check.yml": {
+   "draft": true,
+   "draft_why": "Every PR head that touches onboarding, draft or ready (goal first-run-one-screen: \"On every PR head that touches onboarding, run the first-run flow on a clean macOS VM\"). Without draft a feat-cmux-next head is on a cheap tier (draft, ready head before land, or landing on the affected tier) and the check only ran on the hourly full tier, so no PR got its count (cmux#70435: skipped in every router run). Cost: one ephemeral macOS VM for about 10 min, only when its paths are touched.",
    "types": [
     "opened",
     "synchronize",
@@ -766,6 +769,23 @@
    ],
    "affects_why": "The relay's at-scale bench (relay::forward_bench::at_scale_budgets) builds cmux-relay alone; nothing else changes its per-frame cost.",
    "skip_docs_only": true
+  },
+  "cloud-ops-served-by-platform.yml": {
+   "types": [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review"
+   ],
+   "affects": [
+    "backend/catalog/cloud-operations.json",
+    "first-party-apps/cloud/cmux-app.v2.json",
+    "cmux-tui/crates/**/*.rs",
+    "scripts/ci/cloud_ops_served_by_platform.py",
+    "tests/test_cloud_ops_served_by_platform.py",
+    ".github/workflows/cloud-ops-served-by-platform.yml"
+   ],
+   "affects_why": "cloud_ops_served_by_platform.py reads the client's Cloud ops from the catalog, the cmux/cloud app manifest and hand-written op constants in cmux-tui Rust, and compares them with cmux-platform main; a change touching none of those inputs names no new op."
   }
  }
 }

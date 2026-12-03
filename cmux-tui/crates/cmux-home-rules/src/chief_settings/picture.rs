@@ -265,35 +265,40 @@ struct RenderRequest {
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct BytesRequest {
-    head: Vec<u8>,
-    length: Option<u64>,
+/// `registryMediaType`'s request: a file's first bytes and its size (none: the bytes' count).
+pub struct BytesRequest {
+    pub head: Vec<u8>,
+    pub length: Option<u64>,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default, rename_all = "camelCase")]
-struct MediaRequest {
-    media_type: String,
+/// `pictureExtension` and `pictureFileName`'s request: a picture's media type.
+pub struct MediaRequest {
+    pub media_type: String,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct AvatarRequest {
-    avatar: String,
+/// `namesPicture`'s request: profile.json's `avatar`.
+pub struct AvatarRequest {
+    pub avatar: String,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct PathRequest {
-    path: String,
-    stamp: i64,
+/// `pathKey` and `squaredCacheName`'s request: a picture's path and its modification time (seconds).
+pub struct PathRequest {
+    pub path: String,
+    pub stamp: i64,
 }
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
-struct SizeRequest {
-    width: i64,
-    height: i64,
+/// `squareCrop`'s request: a picture's size in pixels.
+pub struct SizeRequest {
+    pub width: i64,
+    pub height: i64,
 }
 
 #[derive(Serialize)]

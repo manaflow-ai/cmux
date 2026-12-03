@@ -1,8 +1,13 @@
 // Session Info's Environment, drawn by the App (EnvironmentSection.tsx): where the chat runs,
 // its project, repository, branch, Remote Control, and active access grants.
 // It heads the panel bare: rows only, always open.
-import { MACHINE_PLACE_KEYS, machinePlaceModes } from "../../hybrid/machinePlace";
+import { MACHINE_PLACE_KEYS, machinePlaceGate, machinePlaceModes, machinePlaceOpen } from "../../hybrid/machinePlace";
+import { gateAction } from "../../hybrid/blockedAction";
 import type { SessionInfoCloudControl } from "../../hybrid/SessionInfoCloud";
+import type { MachineCardModel } from "../../machineCardModel";
+import { formatNumber, machineSpecsText, machineStatusWord } from "../../machineCardText";
+import { moveActions, runsAtName, stepKey } from "../../place/placeModel";
+import type { MachineMenuEntry } from "../../machine/sessionMachineMoves";
 import type { Translate } from "../../i18n";
 import type { AcpmuxSnapshot } from "../../model";
 import { homePath } from "../../sessionList";
@@ -49,7 +54,127 @@ export type EnvironmentInput = {
   /// Share (this Mac) or View screen (a Cloud machine): the row is drawn only with one.
   screenShareKind?: ScreenSharingKind;
   screenShareNote?: string;
+  /// The machine row's menu: the composer machine chip's menu as a flat list (sessionMachineMoves.ts `machineMenuEntries`).
+  machineMenu?: readonly MachineMenuEntry[];
+  /// The machine's name on screen (useMachineName: never a raw id); the raw id goes to the row's tooltip.
+  machineTitle?: string;
+  /// A Cloud chat's machine card (useMachineCard's `model` and `wake`), the composer chip's own data.
+  machineCard?: { model: MachineCardModel; wake?: () => void };
 };
+
+/// The machine area under the machine row, as the web's (SessionInfoCloud.tsx `MachinePlaceStatus` and the machine
+/// card): the gate's line, the chat's move (`place.move`, the composer's state) and the Cloud machine's card.
+function machineAreaRows(
+  cloud: SessionInfoCloudControl | undefined,
+  card: EnvironmentInput["machineCard"],
+  actions: NativeInfoActions,
+  t: Translate,
+): NativeInfoRow[] {
+  const rows: NativeInfoRow[] = [];
+  const gate = machinePlaceGate(cloud?.blocked);
+  if (gate)
+    rows.push({
+      id: "place-gate",
+      symbol: "lock",
+      title: t(gate.note),
+      indent: 1,
+      buttons: [
+        {
+          label: t(gate.action),
+          action: actions.add(`environment.placeGate:${gate.why}`, () => gateAction(gate.why, cloud?.say)),
+        },
+      ],
+    });
+  const move = cloud?.move;
+  if (move && move.state !== "cancelled") {
+    const can = moveActions(move);
+    const buttons = [
+      ...(can.cancel
+        ? [{ label: t("place.move.cancel"), action: actions.add("environment.moveCancel", () => cloud?.cancel?.()) }]
+        : []),
+      ...(can.retry
+        ? [{ label: t("place.move.retry"), action: actions.add("environment.moveRetry", () => cloud?.retry?.()) }]
+        : []),
+    ];
+    rows.push({
+      id: "place-move",
+      symbol: move.direction === "toCloud" ? "icloud.and.arrow.up" : "icloud.and.arrow.down",
+      title:
+        move.state === "failed"
+          ? t("place.move.failed")
+          : move.state === "live"
+            ? t("place.move.live", { to: move.to })
+            : t("place.move.title", { to: move.to }),
+      indent: 1,
+      ...(move.state === "moving"
+        ? { working: true, progress: t("place.move.stepOf", { i: move.stepIndex + 1, n: move.stepCount }) }
+        : {}),
+      subtitle:
+        move.state === "failed"
+          ? [move.reason, t("place.move.stillRunning", { place: runsAtName(move) })].filter(Boolean).join(" · ")
+          : move.state === "moving"
+            ? t(stepKey(move.step, move.direction))
+            : undefined,
+      tone: move.state === "failed" ? "failed" : move.state === "live" ? "done" : "running",
+      ...(buttons.length ? { buttons } : {}),
+    });
+  }
+  if (card) {
+    const { model } = card;
+    const specs = machineSpecsText(model.specs, t);
+    rows.push({
+      id: "machine-card",
+      symbol: "cpu",
+      title: specs ?? model.name,
+      indent: 1,
+      ...(model.status ? { trailing: machineStatusWord(model.status, t) } : {}),
+      ...(model.status === "awake"
+        ? { tone: "done" as const }
+        : model.status === "failed"
+          ? { tone: "failed" as const }
+          : {}),
+    });
+    const usage = model.usage;
+    if (usage.kind === "readings") {
+      if (usage.load)
+        rows.push({
+          id: "machine-card-load",
+          title: t("machineCard.load"),
+          indent: 2,
+          trailing: t("machineCard.loadValue", {
+            load: formatNumber(usage.load.load),
+            cores: formatNumber(usage.load.cores),
+          }),
+          ...(usage.load.fraction !== undefined ? { meter: usage.load.fraction } : {}),
+        });
+      if (usage.memory)
+        rows.push({
+          id: "machine-card-memory",
+          title: t("machineCard.memory"),
+          indent: 2,
+          trailing:
+            usage.memory.totalGB !== undefined
+              ? t("machineCard.memoryFreeOf", {
+                  free: formatNumber(usage.memory.freeGB),
+                  total: formatNumber(usage.memory.totalGB),
+                })
+              : t("machineCard.memoryFree", { free: formatNumber(usage.memory.freeGB) }),
+          ...(usage.memory.fraction !== undefined ? { meter: usage.memory.fraction } : {}),
+        });
+    } else if (usage.kind === "unread") {
+      rows.push({ id: "machine-card-unread", title: t("machineCard.usageUnread"), indent: 2, tone: "muted" });
+    }
+    if (card.wake)
+      rows.push({
+        id: "machine-card-wake",
+        symbol: "play.fill",
+        title: t("machineCard.wake"),
+        indent: 1,
+        action: actions.add("environment.machineWake", card.wake),
+      });
+  }
+  return rows;
+}
 
 export function environmentSection(
   input: EnvironmentInput,
@@ -86,23 +211,39 @@ export function environmentSection(
           menu: placeModes.map((pin) => ({
             label: t(MACHINE_PLACE_KEYS[pin]),
             action: actions.add(`environment.machinePlace:${pin}`, () => cloud.setPin(pin)),
+            ...(machinePlaceOpen(pin, cloud.blocked) ? {} : { disabled: true }),
           })),
           menuLabel: t("place.label"),
         }
       : undefined;
+  // The composer chip's menu on the row, when the page built it; else the place choices alone.
+  const machineMenu = input.machineMenu?.length
+    ? {
+        menu: input.machineMenu.map((entry) => ({
+          label: entry.label,
+          action: actions.add(`environment.machine:${entry.id}`, entry.run),
+          ...(entry.disabled ? { disabled: true } : {}),
+        })),
+        menuLabel: t("place.label"),
+      }
+    : undefined;
+  const title = input.machineTitle ?? machine.name;
   rows.push({
     id: "machine",
     symbol: MACHINE_SYMBOLS[machine.kind],
-    title: machine.name ?? "—",
+    title: title ?? "—",
+    ...(title && machine.name && title !== machine.name ? { help: machine.name } : {}),
     trailing: t(
       machine.kind === "local" ? "composer.envLocal" : machine.kind === "ssh" ? "composer.envSSH" : "composer.cloud",
     ),
     ...machinePlace,
+    ...machineMenu,
     ...(machine.kind !== "local" && machine.name ? { symbolColor: machineHue(machine.name) } : {}),
     // What a Cloud machine is and how long its files last, as the web panel's note says it
     // (EnvironmentSection.tsx, data-note="cloud-lifetime").
     ...(machine.kind === "cloud" ? { subtitle: t("cloudRepository.lifetime") } : {}),
   });
+  rows.push(...machineAreaRows(cloud, machine.kind === "cloud" ? input.machineCard : undefined, actions, t));
   const cloudSession = machine.kind === "cloud" && summary?.sessionId;
   if (input.onShareScreen && input.screenShareKind) {
     rows.push({
@@ -209,7 +350,9 @@ export function environmentSection(
       })),
       menuLabel: t("hybrid.pin"),
     });
-  } else if (!cloud && remoteControl) {
+  } else if (remoteControl) {
+    // Without Keep Running or Runs On (none, or the machine row offers the choices), Remote Control keeps its row
+    // until AutoCloud's share slider replaces it.
     const label = t("sessionInfo.environment.remoteControl");
     // The web's switch: a checkbox button that flips it.
     const toggle = actions.add("environment.remoteControl", () => remoteControl.set(!remoteControl.on));

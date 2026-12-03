@@ -1,4 +1,4 @@
-"""A queued fast-tier seed holds its Blacksmith label against pull request placements.
+"""A queued fast-tier seed holds its macOS label against pull request placements.
 
 cmux-next-fast-tier-seed.yml's job seeds the cache every PR's fast tier restores. On 2026-11-28 seed run
 46139555693 queued 65 minutes on blacksmith-6vcpu-macos-26 behind PR jobs while those PRs built cold.

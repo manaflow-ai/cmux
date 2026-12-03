@@ -19,10 +19,6 @@ let timer: ReturnType<typeof setTimeout> | undefined;
 /// render that does not end.
 const HOLD_MS = 400;
 
-export function settleHeld(): boolean {
-  return pending.size > 0;
-}
-
 /// `owner` (a pane's pending draw) began a transition draw.
 export function holdSettle(owner: object): void {
   pending.add(owner);

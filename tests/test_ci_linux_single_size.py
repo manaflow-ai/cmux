@@ -292,7 +292,8 @@ class WorkflowTests(unittest.TestCase):
         runs_on = cells[0]
         self.assertFalse(single_size(runs_on))
         self.assertNotRegex(runs_on, r"vars\.LINUX_RUNNER(?!\w)")
-        self.assertTrue(runs_on.rstrip().endswith("|| 'cmux-linux' }}"), runs_on)
+        # #70563 moved this Python-only job to the owned lane-host pool; either persistent pool is fine.
+        self.assertRegex(runs_on.rstrip(), r"\|\| '(cmux-linux|cmux-lane-host-linux)' }}$", runs_on)
 
     def test_no_workflow_adds_a_single_size_linux_job(self) -> None:
         found = counts()

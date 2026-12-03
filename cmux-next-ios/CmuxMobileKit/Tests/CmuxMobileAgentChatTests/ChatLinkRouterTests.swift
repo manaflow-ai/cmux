@@ -73,8 +73,8 @@ struct ChatLinkRouterTests {
         #expect(cmuxOpened.count == 1)
     }
 
-    /// End-to-end regression test: a native cell configured via `ChatRowContext` (as both
-    /// `AgentChatTranscript` and `SubagentTranscriptHost` do) must actually hand an `https://`
+    /// End-to-end regression test: a native cell configured via `ChatRowContext` (as
+    /// `AgentChatTranscript` does) must actually hand an `https://`
     /// link to `UIApplication.shared.open` (`ChatLinkRouter.externalOpener`), route `cmux://`
     /// through `CmuxLinkOpener.shared`, and route file links through `context.openFile`.
     /// Before #69228's fix, `context.openURL(httpsURL)` returned `.systemAction` on a standalone

@@ -8,16 +8,31 @@ import Foundation
 extension AgentPaneCloudStart {
     /// This start with the size its folder `local` needs (``CloudMoveCLI/StartChatPreflight``) under the page's plan
     /// (``planMax``, ``CloudChatSize/planned(bytes:planMax:)``) and the bytes its copy sends; throws the preflight's
-    /// refusal, and `cloud_folder_too_big` for a folder too big for a Cloud machine.
-    public func sized(_ preflight: CloudMoveCLI.StartChatPreflight, local: String) throws -> Self {
+    /// refusal, and `cloud_folder_too_big` for a folder too big for a Cloud machine. A projected folder's footprint
+    /// (``footprintSize(_:)``) raises the size too, unless the person picked one (``requestedSize``, or
+    /// `footprintAllowed` false: a `cloud.defaultMachineSize` other than Auto).
+    public func sized(_ preflight: CloudMoveCLI.StartChatPreflight, local: String, footprintAllowed: Bool = true) throws -> Self {
         var sized = self
         var preflight = preflight
-        if case .passed(let bytes?, _) = preflight {
+        var footprint: CloudChatSize?
+        if case .passed(let bytes?, _, let wanted) = preflight {
             preflight = .passed(bytes: bytes, size: CloudChatSize.planned(bytes: bytes, planMax: planMax))
+            footprint = footprintAllowed ? footprintSize(wanted) : nil
         }
-        sized.size = try preflight.size(folder: CloudMoveCLI.shownFolder(local))
-        if case .passed(let bytes, _) = preflight { sized.folderBytes = bytes }
+        let size = atLeastRequested(try preflight.size(folder: CloudMoveCLI.shownFolder(local)))
+        sized.size = footprint.map { max(size ?? .sm, $0) } ?? size
+        sized.footprint = footprint
+        if case .passed(let bytes, _, _) = preflight { sized.folderBytes = bytes }
         return sized
+    }
+
+    /// The size a projected folder's footprint `wanted` asks of this start: none when the person picked a size
+    /// (``requestedSize``), else `wanted` held within the plan's largest (``planMax``), or within `md` when the plan is
+    /// not known (the free plan's largest), so a footprint never makes a start the plan refuses.
+    func footprintSize(_ wanted: CloudChatSize?) -> CloudChatSize? {
+        guard requestedSize == nil, let wanted, wanted > .sm else { return nil }
+        let allowed = min(wanted, planMax ?? .md)
+        return allowed > .sm ? allowed : nil
     }
 
     /// This start with the size its GitHub repository needs, from the size the repos list gave it (`size_kb`,
@@ -37,7 +52,7 @@ extension AgentPaneCloudStart {
             throw CloudMoveCLI.StartChatPreflightRefusal(message: "\(repository) is too big for a Cloud machine", folder: repository,
                                                          bytes: sized.folderBytes.map(Double.init))
         }
-        sized.size = size
+        sized.size = atLeastRequested(size)
         return sized
     }
 

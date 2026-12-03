@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 
+use super::bulk::tests::bulk_options;
 use super::errno::ENOSPC;
 use super::*;
 use crate::lower::ExtendError;
@@ -1728,11 +1729,6 @@ fn warm_with_the_mac_away_stops_at_the_first_absence_and_pins_nothing() {
     assert!(overlay.pins().is_empty());
 }
 
-/// Bulk options for a test: no pause, and the disk budget whatever the temp disk has free.
-fn bulk_options(inflight: usize) -> bulk::BulkOptions {
-    bulk::BulkOptions { pause: Duration::ZERO, inflight, disk_reserve: 0, ..Default::default() }
-}
-
 #[test]
 fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_nothing() {
     let (state, manifest, fake) = setup(false);
@@ -1785,9 +1781,24 @@ fn bulk_copy_stops_at_the_disk_floor_and_evicts_nothing() {
     // A floor no disk has: no room at all.
     let overlay = open(state.path(), &manifest, &fake).with_content_floor(u64::MAX);
     let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
-    assert!(report.full && !report.complete, "{report:?}");
+    assert!(report.full && !report.complete && !report.capped, "{report:?}");
     assert_eq!(fake.calls.load(Ordering::Relaxed), 0, "nothing past the budget is asked");
     assert_eq!((overlay.cache_evicted(), overlay.cache_bytes()), (0, 0));
+}
+
+/// The copy's ceiling holds it whatever room the disk has: it stops there, says so, and asks
+/// nothing past it.
+#[test]
+fn bulk_copy_stops_at_its_share_of_the_disk_and_says_so() {
+    let (state, manifest, fake) = setup(false);
+    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
+    let options = bulk::BulkOptions { disk_ceiling: 0, ..bulk_options(4) };
+    let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
+    assert!(report.full && report.capped && !report.complete, "{report:?}");
+    assert_eq!(fake.calls.load(Ordering::Relaxed), 0, "nothing past the cap is asked");
+    // The disk's own room is no cap: the same copy without the ceiling completes.
+    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
+    assert!(report.complete && !report.capped, "{report:?}");
 }
 
 #[test]

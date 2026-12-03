@@ -14,7 +14,7 @@ import os
 /// Nothing starts until a tab of a remote machine needs it.
 @MainActor
 public final class RemoteLocalhostService {
-    private let machines: any RemoteLocalhostMachines
+    let machines: any RemoteLocalhostMachines
     private let proxy = RemoteLocalhostProxy()
     private var clients: [ObjectIdentifier: LoopbackForwardClient] = [:]
     private let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "remote-localhost")
@@ -142,7 +142,7 @@ public final class RemoteLocalhostService {
         return await derivedConfiguration(configuration, daemon: daemon, name: name)
     }
 
-    private func derivedConfiguration(_ base: BrowserTabConfiguration, daemon: DaemonService, name: String) async -> BrowserTabConfiguration? {
+    func derivedConfiguration(_ base: BrowserTabConfiguration, daemon: DaemonService, name: String) async -> BrowserTabConfiguration? {
         guard let registryID = daemon.isLocal ? debugSocket : daemon.store.registryID else { return nil }
         let key = Self.machineKey(registryID: registryID)
         let opener = DaemonLoopbackOpener(client: daemon.isLocal ? debugClient(registryID) : client(for: daemon))
@@ -181,7 +181,7 @@ public final class RemoteLocalhostService {
 
     // MARK: Chat machine tabs
 
-    private struct SignInBinding {
+    struct SignInBinding {
         enum Callback {
             case active(port: UInt16, owner: String?, current: @MainActor () -> Bool)
             case restored
@@ -211,7 +211,7 @@ public final class RemoteLocalhostService {
     /// bound after a relaunch: with its machine gone or remote localhost off, its loopback page
     /// stays blank, never this Mac's localhost. A live tab is never unbound: past
     /// ``boundLimit`` only the bindings of closed tabs are dropped.
-    private var boundTabs: [String: SignInBinding] = [:]
+    private(set) var boundTabs: [String: SignInBinding] = [:]
     private var boundOrder: [String] = []
     private let defaults: UserDefaults
     public static let boundDefaultsKey = "cmux.next.browser.chatMachineTabs"
@@ -276,7 +276,7 @@ public final class RemoteLocalhostService {
     public func boundMachine(ofTab id: String) -> String? { boundTabs[id]?.machine }
 
     /// Tab `key` takes daemon `machine`'s localhost, kept across relaunches.
-    private func bind(_ key: String, binding: SignInBinding) {
+    func bind(_ key: String, binding: SignInBinding) {
         if boundTabs.updateValue(binding, forKey: key) == nil { boundOrder.append(key) }
         if boundOrder.count > Self.boundLimit {
             // Only closed tabs' bindings go (a tab not on any machine now); a live tab keeps its own.
