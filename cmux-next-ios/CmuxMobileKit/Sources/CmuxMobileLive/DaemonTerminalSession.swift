@@ -577,16 +577,14 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
             return
         }
         log.notice("surface \(self.surface, privacy: .public): page adopted the attach ahead (\(kept.events.count, privacy: .public) events, \(kept.outputBytes, privacy: .public) bytes)")
-        guard claimsSize else {
-            for event in kept.events { handler(event) }
-            handler(.connection(connectionState))
-            return
-        }
-        // A page that claims its size (Fit to Phone): the attach ahead claimed none, so its replay
-        // is at the Mac's grid. Through the reclaim hold now that the claim is on: a grid the
-        // phone did not ask for is held while the claim (queued above) brings the phone's grid
-        // and its replay, so the page never paints the Mac's width and then reflows. A grid that
-        // already is the phone's passes straight through.
+        // The attach ahead kept its screen events as they came (``show(_:)`` holds nothing and
+        // records nothing while it waits), so the page takes them now as if they arrived now:
+        // through the reclaim hold, with the page's claim on. A Fit to Phone page (it claims):
+        // the attach ahead claimed none, so its replay is at the Mac's grid; that grid is held
+        // while the claim (queued above) brings the phone's grid and its replay, so the page
+        // never lays out at the Mac's width and then reflows. A grid that already is the phone's,
+        // or a projected page, passes straight through, and the shown grid and alternate screen
+        // are the page's own from here.
         for event in kept.events {
             switch event {
             case .output, .paintMark, .hostGrid, .alternateScreen: show(event)
@@ -2269,6 +2267,12 @@ public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// grid again at once, and the hold shows what it has only when the Mac
     /// keeps its grid past ``reclaimWait``.
     private func show(_ event: TerminalSessionEvent) {
+        // Attached ahead of its page: kept as it came, past no hold and recorded as shown nowhere
+        // (no page saw it). The page that adopts it takes these through here (``adoptAhead``).
+        if ahead != nil {
+            handler?(event)
+            return
+        }
         let phoneGrid = lastSize.map { TerminalReclaimHold.Grid(columns: $0.columns, rows: $0.rows) }
         // Projected, the primary screen shows the Mac's own grid re-wrapped:
         // nothing to hold back. A hidden full-screen app still waits for the

@@ -102,6 +102,8 @@ import Testing
         session.resize(columns: 50, rows: 20)
         session.start { events.append($0) }
         #expect(!events.contains(.hostGrid(columns: 80, rows: 24)), "the page drew the Mac's grid the attach ahead brought: \(events)")
+        // Nor lays out at it: the grid the page reads is not the Mac's while the claim is answered.
+        #expect(session.remoteColumns != 80, "the page lays out at the Mac's width")
         try await waitUntil { !daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.isEmpty }
         let claim = try #require(daemon.recorded.last { $0["cmd"] as? String == "resize-surface" }, "the adopting page never claimed its size")
         #expect(claim["cols"] as? Int == 50)
@@ -114,6 +116,34 @@ import Testing
         let grids = events.compactMap { if case .hostGrid(let c, let r) = $0 { "\(c)x\(r)" } else { nil } }
         #expect(grids == ["50x20"], "the page's grids: \(grids)")
         #expect(events.last == .output(narrow))
+    }
+
+    /// A full-screen app (vim, htop) on the alternate screen, adopted by a claiming page: the page
+    /// is told the alternate screen once the phone's grid arrives, so it draws the app as a TUI.
+    @Test func aClaimingPageAdoptingAFullScreenAppIsToldItIsOnTheAlternateScreen() async throws {
+        let daemon = FakeTerminalDaemon()
+        let link = MockMacLink { service, line in daemon.respond(service, line) }
+        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+            DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
+        }
+        defer { session.stop() }
+        session.reclaimWait = .seconds(30)
+        #expect(session.startAhead {})
+        // The fake Mac's app enters the alternate screen right after the attach (`afterAttach`).
+        try await waitUntil { session.isAttached && session.isAlternateScreen }
+        #expect(session.isAlternateScreen)
+
+        var events: [TerminalSessionEvent] = []
+        session.resize(columns: 50, rows: 20)
+        session.start { events.append($0) }
+        #expect(!events.contains(.hostGrid(columns: 80, rows: 24)))
+        try await waitUntil { !daemon.recorded.filter { $0["cmd"] as? String == "resize-surface" }.isEmpty }
+        session.handle(FakeTerminalDaemon.line(["event": "resized", "surface": 7, "cols": 50, "rows": 20,
+                                                "replay": Data("\u{1B}[?1049hTUI".utf8).base64EncodedString()]))
+        #expect(events.contains(.alternateScreen(true)), "the page was never told the app is on the alternate screen: \(events)")
+        let grids = events.compactMap { if case .hostGrid(let c, let r) = $0 { "\(c)x\(r)" } else { nil } }
+        #expect(grids == ["50x20"], "the page's grids: \(grids)")
+        #expect(session.remoteColumns == 50)
     }
 
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {
