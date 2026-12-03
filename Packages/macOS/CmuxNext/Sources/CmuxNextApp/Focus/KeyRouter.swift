@@ -146,11 +146,9 @@ final class KeyRouter: BrowserKeyRouting, ParkedTypingRouter {
             }
         }
         // The code editor's Cmd-[ / Cmd-] are outdent and indent (Monaco), not page Back / Forward.
+        // Anywhere else but a web page they do nothing, also on a page with its own history: Go Back
+        // and Go Forward are Opt-Cmd-, / Opt-Cmd-. only (Lawrence 2026-12-02).
         guard !context.bits.contains(.codeEditorFocused), consumesBrowserOnlyChord(event, focus: focus) else { return .deliver }
-        // On a page with its own history, Cmd-[ / Cmd-] are Go Back / Go Forward (history.md 4.2b).
-        if facts.showsPageHistory, let id = BrowserChordTable.pageHistoryAction(for: event, registry: registry) {
-            return .run(Candidate(id: id, tier: registry.keyTier(for: id), source: .registry(argument: nil)))
-        }
         return .consume
     }
 

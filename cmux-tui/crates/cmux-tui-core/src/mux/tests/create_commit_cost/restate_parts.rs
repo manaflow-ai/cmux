@@ -219,8 +219,7 @@ fn a_new_workspace_before_the_parts_end_states_at_most_2_workspace_values() {
     for name in ["one", "two", "three", "four"] {
         mux.new_workspace(Some(name.into()), Some((80, 24))).unwrap();
     }
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
 
     let reopened = holding_the_parts(|| open_persistent_test_mux(session, &root));
     reopened.stop_journal_maintenance();
@@ -248,8 +247,7 @@ fn a_new_workspace_before_the_parts_end_states_at_most_2_workspace_values() {
     reopened.restate_session_in_parts().unwrap();
     assert_eq!(full_projections(&reopened), full, "a part ran a full projection");
     assert_journal_states_the_rows(&reopened);
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 

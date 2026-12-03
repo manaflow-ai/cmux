@@ -1077,6 +1077,8 @@ inputs = [
   "samples/apps/**",
   "first-party-apps/**",
   "examples/extensions/**",
+  # The SDK the example extensions bundle: build.ts packs them with it.
+  "cmux-tui/crates/cmux-extension-sdk/typescript/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/**",
   "scripts/cmux-next/check-app-platform.sh",
   "scripts/cmux-next/sync-app-runtime.sh",
@@ -1657,7 +1659,7 @@ exit "$status"
 job = "linux"
 timeout = 300
 title = "No new crash-class hit in the modules a change touches (cmux NEXT)"
-about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch or AppKit unimplemented-init trap in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
+about = "check-crash-safety.sh --changed-range: no new try!, external-data force unwrap, unguarded socket, tuple do/catch, AppKit unimplemented-init trap or nonnull override of an AppKit method macOS calls with nil in the changed Swift files, and no changed Swift module or Rust crate gains a crash_ratchet.py hit (the cmux-next.yml checks step of the same name, scoped), red only when this change adds it"
 land_gate = true
 # The tuple do/catch rule reads every tracked Swift file; crash_ratchet.py the package closure's Sources, the app's
 # Tests (env writes) and every cmux-tui crate's src.
@@ -1666,6 +1668,8 @@ inputs = [
   "cmux-tui/crates/*/src/**/*.rs",
   "scripts/cmux-next/check-crash-safety.sh",
   "scripts/cmux-next/check-appkit-init-traps.py",
+  "scripts/cmux-next/check-appkit-nil-arguments.py",
+  "scripts/cmux-next/tests/test_check_appkit_nil_arguments.py",
   "scripts/cmux-next/crash_ratchet.py",
   "scripts/cmux-next/crash-safety-baseline.json",
   "scripts/cmux-next/crash-allowlist.json",
@@ -1676,6 +1680,7 @@ run = '''
 base="$(git rev-parse HEAD^1)"
 tip="$(git rev-parse HEAD)"
 git cat-file -e "$base^{commit}"
+python3 -I scripts/cmux-next/tests/test_check_appkit_nil_arguments.py
 scripts/ci/new_red_only.sh "Crash safety (changed modules)" -- bash scripts/cmux-next/check-crash-safety.sh --changed-range "$base..$tip"
 '''
 
@@ -2195,6 +2200,7 @@ if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_ste
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
+if want tt-ios-ffi-xcode-default; then python3 -I tests/test_ios_ffi_xcode_default.py || status=1; fi
 if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
@@ -4902,7 +4908,6 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
   "Packages/Shared/CmuxSpinner/**",
   "Packages/Shared/CmuxTheme/**",
@@ -4934,39 +4939,18 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-proxy/**",
-  "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
-  "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
   "cmux-tui/crates/cmux-vnc/**",
@@ -5049,7 +5033,6 @@ inputs = [
   "Packages/Shared/CmuxEgress/**",
   "Packages/Shared/CmuxGhosttyKit/**",
   "Packages/Shared/CmuxHomeCore/**",
-  "Packages/Shared/CmuxLiveCode/**",
   "Packages/Shared/CmuxScreenKit/**",
   "Packages/Shared/CmuxSpinner/**",
   "Packages/Shared/CmuxTheme/**",
@@ -5085,39 +5068,18 @@ inputs = [
   # change starts the iOS checks (cmux#55399).
   "cmux-tui/Cargo.toml",
   "cmux-tui/crates/cmux-agent-pane-policy/**",
-  "cmux-tui/crates/cmux-auto-session/**",
-  "cmux-tui/crates/cmux-braid-carrier/**",
   "cmux-tui/crates/cmux-braid-class/**",
   "cmux-tui/crates/cmux-braid-path/**",
   "cmux-tui/crates/cmux-build-space/**",
-  "cmux-tui/crates/cmux-bundle/**",
-  "cmux-tui/crates/cmux-cloud-disk/**",
-  "cmux-tui/crates/cmux-cloud-handlers/**",
-  "cmux-tui/crates/cmux-cloud-start-core/**",
-  "cmux-tui/crates/cmux-cloud-wire/**",
-  "cmux-tui/crates/cmux-composer-send/**",
   "cmux-tui/crates/cmux-egress/**",
   "cmux-tui/crates/cmux-felt/**",
-  "cmux-tui/crates/cmux-follow-cam/**",
-  "cmux-tui/crates/cmux-local-url/**",
-  "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-process/**",
-  "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
   "cmux-tui/crates/cmux-rd-ffi/**",
-  "cmux-tui/crates/cmux-rd-link/**",
   "cmux-tui/crates/cmux-rd-proto/**",
-  "cmux-tui/crates/cmux-rd-screen/**",
-  "cmux-tui/crates/cmux-relay-snapshot/**",
   "cmux-tui/crates/cmux-remote-browser/**",
-  "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tailnet/**",
-  "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
-  "cmux-tui/crates/cmux-terminal-projection/**",
-  "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
   "cmux-tui/crates/cmux-vnc/**",
