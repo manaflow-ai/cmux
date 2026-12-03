@@ -11,10 +11,10 @@ import Testing
 /// channel code.
 @MainActor @Suite struct DaemonTerminalAttachAheadTests {
     @Test func thePageAdoptsTheAttachAheadWithItsReplayAndNoSecondAttach() async throws {
-        let mac = StreamingMac()
+        let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
         mac.daemon.replay = "row 1\r\n$ "
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: mac.openChannel())
         }
         defer { session.stop() }
@@ -60,9 +60,9 @@ import Testing
     /// claimed none, and the page's claimer (which assumes a session starts claiming) is obeyed.
     /// (What the page draws meanwhile: ``aClaimingPageNeverDrawsTheMacsGridTheAttachAheadBrought()``.)
     @Test func theAdoptingPageClaimsItsSizeAndNothingWasClaimedBefore() async throws {
-        let mac = StreamingMac()
+        let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: mac.openChannel())
         }
         defer { session.stop() }
@@ -87,7 +87,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -123,7 +123,7 @@ import Testing
     @Test func aClaimingPageAdoptingAFullScreenAppIsToldItIsOnTheAlternateScreen() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -152,7 +152,7 @@ import Testing
         let daemon = FakeTerminalDaemon()
         daemon.afterAttach = nil
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         defer { session.stop() }
@@ -170,9 +170,9 @@ import Testing
     }
 
     @Test func anAttachAheadLetGoClosesItsChannel() async throws {
-        let mac = StreamingMac()
+        let mac = AheadFakeMac()
         mac.daemon.afterAttach = nil
-        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         #expect(session.startAhead {})
         try await waitUntil { mac.attachedChannels == 1 }
         session.stop()
@@ -182,8 +182,8 @@ import Testing
     }
 
     @Test func aStartedSessionCannotStartAhead() {
-        let mac = StreamingMac()
-        let session = DaemonTerminalSession.patient(surface: 7) { DaemonClient(channel: mac.openChannel()) }
+        let mac = AheadFakeMac()
+        let session = DaemonTerminalSession.aheadTestSession(surface: 7) { DaemonClient(channel: mac.openChannel()) }
         defer { session.stop() }
         session.start { _ in }
         #expect(!session.startAhead {})
@@ -194,5 +194,100 @@ import Testing
         for _ in 0..<attempts where !condition() {
             try await Task.sleep(for: .milliseconds(10))
         }
+    }
+}
+
+extension DaemonTerminalSession {
+    /// A session for these tests: the liveness check's waits are an hour, so a starved test host
+    /// never closes a channel mid-test (only a liveness test wants the product's waits).
+    static func aheadTestSession(
+        surface: Int,
+        clientInfo: [String: String] = [:],
+        open: @escaping @Sendable () async throws -> DaemonClient
+    ) -> DaemonTerminalSession {
+        let session = DaemonTerminalSession(surface: surface, clientInfo: clientInfo, open: open)
+        session.livenessSendWait = .seconds(3600)
+        session.livenessQuietWait = .seconds(3600)
+        session.livenessPingTimeout = .seconds(3600)
+        return session
+    }
+}
+
+/// A Mac behind the phone's `daemon` channels for these tests: a ``FakeTerminalDaemon`` answers
+/// requests, ``output(_:)`` writes to every channel that attached, and the channels still open
+/// with an attach are counted.
+final class AheadFakeMac: @unchecked Sendable {
+    let daemon = FakeTerminalDaemon()
+    private let lock = NSLock()
+    private var channels: [AheadFakeMacChannel] = []
+    private var nextID: UInt32 = 1
+
+    var attachedChannels: Int { lock.withLock { channels.filter(\.isAttached).count } }
+
+    func commands(_ cmd: String) -> [[String: Any]] {
+        daemon.recorded.filter { $0["cmd"] as? String == cmd }
+    }
+
+    func openChannel() -> AheadFakeMacChannel {
+        lock.withLock {
+            let channel = AheadFakeMacChannel(id: nextID, mac: self)
+            nextID += 2
+            channels.append(channel)
+            return channel
+        }
+    }
+
+    func output(_ text: String) {
+        let line = FakeTerminalDaemon.line(["event": "output", "surface": 7, "data": Data(text.utf8).base64EncodedString()])
+        for channel in lock.withLock({ channels.filter(\.isAttached) }) { channel.deliver(line) }
+    }
+
+    fileprivate func remove(_ channel: AheadFakeMacChannel) {
+        lock.withLock { channels.removeAll { $0 === channel } }
+    }
+}
+
+final class AheadFakeMacChannel: LinkChannel, @unchecked Sendable {
+    let id: UInt32
+    private weak var mac: AheadFakeMac?
+    private let lock = NSLock()
+    private let stream: AsyncStream<Data>
+    private let continuation: AsyncStream<Data>.Continuation
+    private var iterator: AsyncStream<Data>.AsyncIterator
+    private var attached = false
+    private var closed = false
+
+    fileprivate init(id: UInt32, mac: AheadFakeMac) {
+        self.id = id
+        self.mac = mac
+        (stream, continuation) = AsyncStream.makeStream()
+        iterator = stream.makeAsyncIterator()
+    }
+
+    var isAttached: Bool { lock.withLock { attached && !closed } }
+
+    func send(_ data: Data) async throws {
+        guard let mac, !lock.withLock({ closed }) else { throw LinkError(code: "closed", message: "channel closed") }
+        let replies = mac.daemon.respond("daemon", data)
+        let attach = String(decoding: data, as: UTF8.self).contains("\"attach-surface\"")
+        if attach, replies.contains(where: { String(decoding: $0, as: UTF8.self).contains("\"ok\":true") }) {
+            lock.withLock { attached = true }
+        }
+        for reply in replies { continuation.yield(reply) }
+    }
+
+    fileprivate func deliver(_ line: Data) {
+        guard !lock.withLock({ closed }) else { return }
+        continuation.yield(line)
+    }
+
+    func receive() async throws -> Data? {
+        await iterator.next()
+    }
+
+    func close(code: String, reason: String) async {
+        lock.withLock { closed = true }
+        continuation.finish()
+        mac?.remove(self)
     }
 }
