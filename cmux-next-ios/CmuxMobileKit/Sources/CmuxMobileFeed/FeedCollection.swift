@@ -1394,6 +1394,9 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     func rowWebHeight(_ id: String, _ height: CGFloat) {
         guard let item = items[id] else { return }
         let current = states[id]?.webHeight.map { CGFloat($0) } ?? shownKeys[id].flatMap { layouts.cached($0) }?.body.fullHeight
+        #if DEBUG
+        heightReports = Array((heightReports + ["\(id):\(Int(height.rounded()))<-\(current.map { String(Int($0.rounded())) } ?? "nil")"]).suffix(10))
+        #endif
         guard current.map({ abs($0 - height) > 0.5 }) ?? true else {
             heldHeights[id] = nil
             return
@@ -1480,6 +1483,13 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     private(set) var heldBatches = 0
     /// Heights held now (tests).
     var heldHeightCount: Int { heldHeights.count }
+    /// The held heights, `id:height` (tests: cmux#72002).
+    var heldHeightIDs: [String] { heldHeights.map { "\($0.key):\(Int($0.value.height.rounded()))" }.sorted() }
+    /// Times the Feed was marked moving, and the offset and content height of the last few (tests: cmux#72002).
+    private(set) var movingMarks = 0
+    private(set) var movingOffsets: [String] = []
+    /// The last drawn heights rows reported: `id:height<-the height the row had` (tests: cmux#72002).
+    private(set) var heightReports: [String] = []
     #endif
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
@@ -1519,6 +1529,12 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
             trace("reached top")
             scheduleLandingCheck()
         }
+        #if DEBUG
+        if !placingHeldRows {
+            movingMarks += 1
+            movingOffsets = Array((movingOffsets + ["\(Int(scrollView.contentOffset.y))/\(Int(scrollView.contentSize.height))"]).suffix(6))
+        }
+        #endif
         if !placingHeldRows { markMoving() }
     }
 
