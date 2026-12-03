@@ -305,6 +305,22 @@ import UIKit
         host.list.holdsPlace = false
     }
 
+    /// Re-review of #73142: an older page that lands while the host holds the place (a fold opening
+    /// as the read-ahead page arrives) still leaves the row being read where it was.
+    @Test func anOlderPageThatLandsWhileTheHostHoldsThePlaceMovesNothingTheyRead() throws {
+        let host = Host()
+        defer { host.close() }
+        host.read(20)
+        host.list.holdsPlace = true
+        let before = try #require(host.top(of: 1022))
+        host.rows = (0 ..< 30).map { Row(id: 500 + $0) } + host.rows
+        host.show()
+        host.settle()
+        let after = try #require(host.top(of: 1022))
+        #expect(abs(after - before) <= 0.5, "a page that landed during a hold moved the row being read \(after - before) pt")
+        host.list.holdsPlace = false
+    }
+
     @Test func aHostThatMovesTheRowsIsNotUndoneByTheNextPass() throws {
         let host = Host()
         defer { host.close() }

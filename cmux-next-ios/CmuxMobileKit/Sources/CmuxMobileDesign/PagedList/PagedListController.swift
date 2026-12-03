@@ -1039,8 +1039,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let edgeResized = (edgeChanged && showsEdge && newShowsEdge) || (newerEdgeChanged && showsNewerEdge && newShowsNewerEdge)
         // A host that follows the newest row keeps it on its bottom edge itself: only a reader away
         // from it is kept here.
-        // A host that holds the place moves the rows itself (a fold closing): nothing is kept then.
-        let keeps = hostFollows ? (!followsNewest && !hostHoldsPlace) : (!follows || slidesDown || holdsForSlide)
+        // A host that holds the place moves the rows itself (a fold closing): a change of content is
+        // left to it, but rows that came or went above the reader (an older page) are still kept.
+        let keeps = hostFollows ? (!followsNewest && (!hostHoldsPlace || rowsChanged)) : (!follows || slidesDown || holdsForSlide)
         let anchor = (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && keeps
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
