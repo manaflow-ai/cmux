@@ -584,9 +584,26 @@ impl Fixture {
         self.supervisor.set(CLIENT, op)
     }
 
+    /// An install with no consent card (`cmux apps set`, a script): the tier defaults.
     fn install(&self, app: &str) {
         self.set(&format!("install-{app}"), app, Origin::User, |o| o.installed = Some(true))
             .unwrap();
+    }
+
+    /// The person's Install on the app's consent card: the install carries the card's
+    /// `scopes_digest` (`apps.catalog.get`), so it grants what the card listed.
+    fn install_from_card(&self, app: &str) {
+        let card = self
+            .supervisor
+            .store_call(CLIENT, "apps.catalog.get", json!({ "app": app }), Origin::Cli)
+            .unwrap();
+        let digest = card["scopes_digest"].as_str().map(str::to_owned);
+        assert!(digest.is_some(), "the card names its scopes: {card}");
+        self.set(&format!("install-{app}"), app, Origin::User, |o| {
+            o.installed = Some(true);
+            o.scopes_digest = digest;
+        })
+        .unwrap();
     }
 
     /// Blocks until an event matches (or fails after 10 s).
