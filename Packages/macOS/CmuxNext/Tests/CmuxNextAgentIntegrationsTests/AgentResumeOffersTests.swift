@@ -97,7 +97,7 @@ import Testing
     }
 
     @Test func theInstallRunsTheCLIsAgentHookInstall() async {
-        final class Argv: @unchecked Sendable { var words: [String] = [] }
+        nonisolated final class Argv: @unchecked Sendable { var words: [String] = [] }
         let argv = Argv()
         let ok = await AgentResumeOffers.install("antigravity", cli: URL(fileURLWithPath: "/bin/cmux")) { _, arguments in
             argv.words = arguments
