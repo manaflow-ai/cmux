@@ -377,12 +377,14 @@ impl Supervisor {
         let mut value =
             store::to_value(store::listing(&staged.package, inner.mirror.apps.get(id)))?;
         let mut scopes = Vec::new();
+        let facts = staged.package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
             for (scope, reason) in
                 staged.package.manifest.get(field).and_then(Value::as_object).into_iter().flatten()
             {
                 scopes.push(json!({
                     "scope": scope, "reason": store::text(reason), "risk": store::risk(scope), "optional": optional,
+                    "granted_on_install": facts.grants_on_install(scope),
                 }));
             }
         }

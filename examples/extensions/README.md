@@ -24,3 +24,10 @@ and the sample stays installed. `cmux ext remove ID` uninstalls it.
 
 `cmux ext dev` packs `src/main.ts` with `bun`, so `bun` must be on your PATH. `bun
 examples/extensions/build.ts --check` packs every sample and validates its manifest.
+
+Without a checkout, add a sample from its folder on the `extension-examples` branch, for example
+`cmux ext add https://github.com/manaflow-ai/cmux/tree/extension-examples/examples/extensions/weather`.
+An added extension is never built, and a sample's built `dist/main.js` is not committed here, so
+its folder on this branch cannot install. A workflow (`publish-extension-examples.yml`) builds the
+samples after each change and publishes them with their built scripts to that branch
+(`publish.ts`); the app platform gate checks that every sample's script is in that tree.
