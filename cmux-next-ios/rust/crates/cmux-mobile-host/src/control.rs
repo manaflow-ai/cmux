@@ -33,6 +33,9 @@
 //!   chrome derives from, the picture its windows show, its terminal theme and the rest of its
 //!   look (window style, glass, fonts, chat colors), the whole state each time it changes
 //!   (`appearance.rs`).
+//! - `{"type":"chat_move","request":<n>,"started":true|false,"reason":"<why not>"}`: the answer to
+//!   `need_chat_move` `request` (a phone's `chat-move` channel, `services.rs`): whether the app
+//!   started moving that chat to Cloud or back to this Mac, and when not, why (said to the phone).
 //!
 //! End of stdin means the app is gone: the process exits.
 //!
@@ -206,6 +209,73 @@ fn resolve_cloud_links(request: u64, paid: bool, desktops: bool, links: Vec<Clou
     }
 }
 
+/// The app's answer to one `need_chat_move`: started, or refused with its reason.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatMoveAnswer {
+    pub started: bool,
+    pub reason: Option<String>,
+}
+
+#[derive(Default)]
+struct ChatMoveBroker {
+    next: std::sync::atomic::AtomicU64,
+    pending: Mutex<HashMap<u64, oneshot::Sender<ChatMoveAnswer>>>,
+}
+static CHAT_MOVES: OnceLock<Arc<ChatMoveBroker>> = OnceLock::new();
+const MAX_CHAT_MOVE_REQUESTS: usize = 16;
+
+struct PendingChatMove {
+    broker: Arc<ChatMoveBroker>,
+    request: u64,
+}
+impl Drop for PendingChatMove {
+    fn drop(&mut self) {
+        self.broker.pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&self.request);
+    }
+}
+fn chat_move_broker() -> Arc<ChatMoveBroker> {
+    CHAT_MOVES.get_or_init(|| Arc::new(ChatMoveBroker::default())).clone()
+}
+
+/// Ask the app to move acpmux chat `session` to Cloud (`to` = `cloud`) or back to this Mac
+/// (`local`) for phone `phone_device_id` (`chat-move`, `services.rs`). The app runs its own
+/// Move to Cloud / Bring Back Local action as the person and answers once; no answer in 10 s
+/// is an error. The caller checked the session's exposure first.
+pub async fn request_chat_move(
+    session: &str,
+    to: &str,
+    phone_device_id: &str,
+) -> Result<ChatMoveAnswer, &'static str> {
+    let broker = chat_move_broker();
+    let request = broker.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed).wrapping_add(1);
+    let (sender, receiver) = oneshot::channel();
+    {
+        let mut pending = broker.pending.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.len() >= MAX_CHAT_MOVE_REQUESTS {
+            return Err("too many chat moves wait for the Mac app");
+        }
+        pending.insert(request, sender);
+    }
+    let _pending = PendingChatMove { broker: Arc::clone(&broker), request };
+    emit(&Event::NeedChatMove {
+        request,
+        session: session.to_owned(),
+        to: to.to_owned(),
+        phone_device_id: phone_device_id.to_owned(),
+    });
+    match timeout(Duration::from_secs(10), receiver).await {
+        Ok(Ok(answer)) => Ok(answer),
+        Ok(Err(_)) | Err(_) => Err("the Mac app did not answer"),
+    }
+}
+fn resolve_chat_move(request: u64, started: bool, reason: Option<String>) {
+    if let Some(sender) =
+        chat_move_broker().pending.lock().unwrap_or_else(|e| e.into_inner()).remove(&request)
+    {
+        let _ = sender.send(ChatMoveAnswer { started, reason });
+    }
+}
+
 /// The acpmux credential the app gave phone `phone_device_id` (`phone_credentials`), if any.
 pub fn phone_credential(phone_device_id: &str) -> Option<String> {
     let credentials = PHONE_CREDENTIALS.lock().unwrap_or_else(|e| e.into_inner());
@@ -321,6 +391,14 @@ pub enum Inbound {
         desktops: bool,
         links: Vec<CloudLink>,
     },
+    /// The app's answer to `need_chat_move` `request`: it started the move, or refused it
+    /// with `reason` (shown to the phone).
+    ChatMove {
+        request: u64,
+        started: bool,
+        #[serde(default)]
+        reason: Option<String>,
+    },
 }
 
 impl Inbound {
@@ -430,6 +508,15 @@ pub enum Event {
     },
     NeedCloudLinks {
         request: u64,
+    },
+    /// Phone `phone_device_id` asks to move acpmux chat `session` `to` Cloud (`cloud`) or back
+    /// to this Mac (`local`) (`chat-move`): run the app's own action as the person and answer
+    /// with `chat_move` for `request`.
+    NeedChatMove {
+        request: u64,
+        session: String,
+        to: String,
+        phone_device_id: String,
     },
     SessionExposureState {
         available: bool,
@@ -571,6 +658,9 @@ pub fn spawn_stdin_reader() -> Supplied {
                 }
                 Some(Inbound::CloudLinks { request, paid, desktops, links }) => {
                     resolve_cloud_links(request, paid, desktops, links);
+                }
+                Some(Inbound::ChatMove { request, started, reason }) => {
+                    resolve_chat_move(request, started, reason);
                 }
                 Some(Inbound::DropPhone { phone_device_id }) => {
                     let _ =
@@ -814,6 +904,41 @@ mod tests {
     }
 
     #[test]
+    fn chat_move_answers_parse_with_and_without_a_reason() {
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chat_move","request":4,"started":true}"#),
+            Some(Inbound::ChatMove { request: 4, started: true, reason: None })
+        );
+        assert_eq!(
+            Inbound::parse(r#"{"type":"chat_move","request":5,"started":false,"reason":"Already moving"}"#),
+            Some(Inbound::ChatMove { request: 5, started: false, reason: Some("Already moving".into()) })
+        );
+        assert_eq!(Inbound::parse(r#"{"type":"chat_move","request":6}"#), None, "started is required");
+    }
+
+    #[tokio::test]
+    async fn a_chat_move_request_takes_the_apps_answer_and_forgets_it() {
+        let asking = tokio::spawn(request_chat_move("s-1", "cloud", "phone"));
+        let request = loop {
+            let broker = chat_move_broker();
+            let pending = broker.pending.lock().unwrap_or_else(|e| e.into_inner()).keys().copied().max();
+            if let Some(request) = pending {
+                break request;
+            }
+            tokio::task::yield_now().await;
+        };
+        resolve_chat_move(request, false, Some("already on Cloud".into()));
+        assert_eq!(
+            asking.await.unwrap(),
+            Ok(ChatMoveAnswer { started: false, reason: Some("already on Cloud".into()) })
+        );
+        let broker = chat_move_broker();
+        assert!(!broker.pending.lock().unwrap_or_else(|e| e.into_inner()).contains_key(&request));
+        // A late or unknown answer is dropped.
+        resolve_chat_move(request, true, None);
+    }
+
+    #[test]
     fn phone_credentials_replace_the_set_and_never_print() {
         let Some(Inbound::PhoneCredentials { credentials }) =
             Inbound::parse(r#"{"type":"phone_credentials","credentials":{"AB-1":"tok"}}"#)
@@ -885,6 +1010,16 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Event::Waiting { reason: "x".into(), retry_in_seconds: 2 }).unwrap(),
             r#"{"type":"waiting","reason":"x","retry_in_seconds":2}"#
+        );
+        assert_eq!(
+            serde_json::to_string(&Event::NeedChatMove {
+                request: 3,
+                session: "s-1".into(),
+                to: "local".into(),
+                phone_device_id: "p".into(),
+            })
+            .unwrap(),
+            r#"{"type":"need_chat_move","request":3,"session":"s-1","to":"local","phone_device_id":"p"}"#
         );
     }
 }

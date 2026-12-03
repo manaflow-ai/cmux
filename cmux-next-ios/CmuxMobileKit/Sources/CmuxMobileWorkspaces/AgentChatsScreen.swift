@@ -110,6 +110,7 @@ public final class AgentChatsModel {
             guard generation == listGeneration else { return }
             chats = page.chats
             nextCursor = page.nextCursor
+            moves.settle(chats, at: now())
             phase = .loaded
             reconnecting = false
             stale = false
@@ -165,6 +166,7 @@ public final class AgentChatsModel {
             let known = Set(chats.map(\.id))
             chats += page.chats.filter { !known.contains($0.id) }
             nextCursor = page.nextCursor
+            moves.settle(chats, at: now())
             remember()
         } catch is ConnectionInterrupted {
             // The connection is coming back: Show Older Chats can be tapped again, no alert.
@@ -205,6 +207,67 @@ public final class AgentChatsModel {
         } catch {
             failure = Self.message(error)
             theme.haptics.error()
+        }
+    }
+
+    // MARK: Move to Cloud / Bring Back Local
+
+    /// The moves asked for here that no list shows landed yet: each row says so.
+    public private(set) var moves = AgentChatMoves()
+    @ObservationIgnored private var moveWatch: Task<Void, Never>?
+    /// How often the list is read again while a started move has not shown up in it.
+    @ObservationIgnored var moveRecheck: Duration = .seconds(5)
+
+    /// The move a chat's row shows running (nil: none).
+    public func moving(_ id: String) -> AgentChatMove? { moves[id] }
+
+    /// Whether the Mac moves chats for the phone (its hostd says `chat-move-v1`): the rows'
+    /// Move to Cloud and Bring Back Local show only then.
+    public var canMove: Bool { backend?.canMoveAgentChats(on: macID) ?? false }
+
+    /// Move to Cloud for a chat on this Mac, Bring Back Local for one in the Cloud. The row says
+    /// so at once (set before anything is sent); a refusal clears it and is shown; a started
+    /// move stays shown until a list read shows it landed (a higher `moveEpoch`, or a changed
+    /// place), at most ``AgentChatMove/ceiling``. Returns the request's task (nil: nothing sent).
+    @discardableResult
+    public func move(_ chat: AgentChatListing) -> Task<Void, Never>? {
+        guard let backend, canMove else { return nil }
+        let move = AgentChatMove.offered(for: chat)
+        guard moves.begin(chat, move, at: now()) else { return nil }
+        theme.haptics.selection()
+        let macID = self.macID
+        return Task { [weak self] in
+            do {
+                try await backend.moveAgentChat(chat, toCloud: move.toCloud, on: macID)
+            } catch {
+                guard let self else { return }
+                self.moves.clear(chat.id)
+                self.failure = Self.message(error)
+                theme.haptics.error()
+                return
+            }
+            guard let self else { return }
+            await self.load()
+            self.watchMoves()
+        }
+    }
+
+    /// Reads the list again while a started move has not shown up in it (bounded by the ceiling),
+    /// then lets the ceiling clear what never did.
+    private func watchMoves() {
+        guard moveWatch == nil, !moves.isEmpty else { return }
+        let pause = self.pause
+        let every = moveRecheck
+        let rounds = max(1, Int((AgentChatMove.ceiling / every).rounded(.up)))
+        moveWatch = Task { [weak self] in
+            defer { self?.moveWatch = nil }
+            for _ in 0..<rounds {
+                do { try await pause(every) } catch { return }
+                guard let self, !self.moves.isEmpty else { return }
+                await self.loadFirstPage(pulled: false)
+                self.moves.settle(self.chats, at: self.now())
+            }
+            self?.moves.settle([], at: self?.now() ?? .now)
         }
     }
 
@@ -366,7 +429,7 @@ struct AgentChatsScreen: View {
         Button {
             Task { await model.run(chat) { await openHere(chat) } }
         } label: {
-            AgentChatRow(chat: chat, busy: model.busyID == chat.id)
+            AgentChatRow(chat: chat, busy: model.busyID == chat.id, moving: model.moving(chat.id))
         }
         .disabled(model.busyID != nil)
         .contextMenu {
@@ -376,6 +439,11 @@ struct AgentChatsScreen: View {
             Button("Open in New Workspace", systemImage: "rectangle.stack.badge.plus") {
                 Task { await model.run(chat) { await source.openAgentChatInNewWorkspace(chat) } }
             }
+            // The Mac's agentChat right-click Move to Cloud / Bring Back Local.
+            if model.canMove {
+                Divider()
+                moveButton(chat)
+            }
             Divider()
             archiveButton(chat)
         }
@@ -383,6 +451,13 @@ struct AgentChatsScreen: View {
             archiveButton(chat).tint(chat.archived ? .blue : .indigo)
         }
         .accessibilityIdentifier("agentChats.row.\(chat.id)")
+    }
+
+    private func moveButton(_ chat: AgentChatListing) -> some View {
+        let move = AgentChatMove.offered(for: chat)
+        return Button(move.title, systemImage: move.systemImage) { model.move(chat) }
+            .disabled(model.moving(chat.id) != nil)
+            .accessibilityIdentifier("agentChats.move.\(chat.id)")
     }
 
     private func archiveButton(_ chat: AgentChatListing) -> some View {
@@ -399,10 +474,27 @@ struct AgentChatsScreen: View {
     }
 }
 
+/// The small place marker of a chat that runs in the Cloud now.
+struct AgentChatCloudMarker: View {
+    var body: some View {
+        Label("Cloud", systemImage: "icloud")
+            .labelStyle(.titleAndIcon)
+            .font(.caption2.weight(.medium))
+            .foregroundStyle(theme.colors.label2.color)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(theme.colors.label.color.opacity(0.06), in: .capsule)
+            .fixedSize()
+            .accessibilityIdentifier("agentChats.cloud")
+    }
+}
+
 /// One chat: its agent's mark, title, folder and age, and whether it works or waits now.
 struct AgentChatRow: View {
     let chat: AgentChatListing
     let busy: Bool
+    /// A move asked for here that has not landed: the row's line says so, with a spinner.
+    var moving: AgentChatMove?
 
     private static let ages: RelativeDateTimeFormatter = {
         let formatter = RelativeDateTimeFormatter()
@@ -416,10 +508,14 @@ struct AgentChatRow: View {
                 .frame(width: 32, height: 32)
                 .background(theme.colors.label.color.opacity(0.06), in: .circle)
             VStack(alignment: .leading, spacing: 2) {
-                Text(chat.displayTitle)
-                    .font(.body)
-                    .foregroundStyle(theme.colors.label.color)
-                    .lineLimit(1)
+                HStack(spacing: 6) {
+                    Text(chat.displayTitle)
+                        .font(.body)
+                        .foregroundStyle(theme.colors.label.color)
+                        .lineLimit(1)
+                    // Where it runs: a chat moved to the Cloud says so beside its title.
+                    if chat.isOnCloud { AgentChatCloudMarker() }
+                }
                 // Where the chat stands and its next action (the Mac's acpmux rolling summary).
                 if let line = chat.summaryLine {
                     Text(line)
@@ -427,8 +523,17 @@ struct AgentChatRow: View {
                         .foregroundStyle(theme.colors.label.color.opacity(0.8))
                         .lineLimit(2)
                 }
+                if let moving {
+                    HStack(spacing: 6) {
+                        CmuxSpinner().controlSize(.mini)
+                        Text(moving.progressTitle)
+                            .font(.footnote)
+                            .foregroundStyle(theme.colors.label2.color)
+                            .lineLimit(1)
+                    }
+                    .accessibilityIdentifier("agentChats.moving")
                 // No blank line under the title when there is nothing to say (no status, no folder).
-                if chat.isActive || !subtitle.isEmpty {
+                } else if chat.isActive || !subtitle.isEmpty {
                     HStack(spacing: 6) {
                         if chat.isActive {
                             Circle().fill(chat.status == "waiting" ? Color.orange : Color.green).frame(width: 6, height: 6)
@@ -453,7 +558,7 @@ struct AgentChatRow: View {
         }
         .contentShape(.rect)
         .accessibilityElement(children: .combine)
-        .accessibilityHint(chat.archived ? "Archived" : "")
+        .accessibilityHint(chat.archived ? "Archived" : chat.isOnCloud ? "In the Cloud" : "")
     }
 
     private var subtitle: String {

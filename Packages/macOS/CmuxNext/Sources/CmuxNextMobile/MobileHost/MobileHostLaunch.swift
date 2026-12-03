@@ -193,6 +193,12 @@ public struct MobileHostLaunch: Sendable, Equatable {
         anyLine(["type": "browser_failed", "request": request, "reason": reason])
     }
 
+    /// The answer to `need_chat_move` `request`: started (`refusal` nil), or not, with why (shown on the phone).
+    public static func chatMoveLine(request: UInt64, refusal: String?) -> Data {
+        guard let refusal else { return anyLine(["type": "chat_move", "request": request, "started": true]) }
+        return anyLine(["type": "chat_move", "request": request, "started": false, "reason": refusal])
+    }
+
     /// The browser host of `tab` exited.
     public static func browserGoneLine(tab: String) -> Data {
         line(["type": "browser_gone", "tab": tab])

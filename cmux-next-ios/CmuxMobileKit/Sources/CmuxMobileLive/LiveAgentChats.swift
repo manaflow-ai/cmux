@@ -1,5 +1,6 @@
 import CmuxMobileAgentChat
 import CmuxMobileModel
+import CmuxMobileTransport
 import Foundation
 
 /// The Mac's agent chats from a phone, with lines the phone already sends (no host or
@@ -71,7 +72,109 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
             updatedAt: value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
             archived: archived, lastPrompt: value["lastPrompt"]?.stringValue.map { String($0.prefix(500)) },
             summary: rolling?["text"]?.stringValue.map { String($0.prefix(200)) },
-            nextAction: rolling?["next"]?.stringValue.map { String($0.prefix(120)) })
+            nextAction: rolling?["next"]?.stringValue.map { String($0.prefix(120)) },
+            movedTo: movedToHost(value), moveEpoch: moveEpoch(value))
+    }
+
+    /// acpmux `movedTo.host`: the machine a moved chat runs on now (nil: this Mac).
+    nonisolated static func movedToHost(_ value: JSONValue) -> String? {
+        value["movedTo"]?["host"]?.stringValue.flatMap { $0.isEmpty ? nil : String($0.prefix(120)) }
+    }
+
+    /// acpmux `moveEpoch` (0 for a chat never moved, or an older acpmux).
+    nonisolated static func moveEpoch(_ value: JSONValue) -> UInt64 {
+        guard let epoch = value["moveEpoch"]?.numberValue, epoch.isFinite, epoch > 0 else { return 0 }
+        return UInt64(min(epoch, 9_007_199_254_740_991))
+    }
+
+    // MARK: Move to Cloud / Bring Back Local
+
+    /// The hostd capability that says the Mac serves `chat-move`.
+    nonisolated static let chatMoveCapability = "chat-move-v1"
+
+    /// Whether the Mac's hostd moves chats for a phone: it said `chat-move-v1` (an older Mac, or
+    /// one that has not answered `version` yet, offers no Move item).
+    nonisolated static func movesChats(_ capabilities: Set<String>?) -> Bool {
+        capabilities?.contains(chatMoveCapability) == true
+    }
+
+    public func canMoveAgentChats(on macID: String) -> Bool {
+        canListAgentChats(on: macID) && Self.movesChats(capabilities(macID))
+    }
+
+    /// hostd `chat-move {session, to}`: one `{"state":"started"}` frame then eof once the Mac
+    /// started the move; a refusal closes the channel with its code and the Mac's reason.
+    public func moveAgentChat(_ chat: AgentChatListing, toCloud: Bool, on macID: String) async throws {
+        guard canManage(on: macID), let macLink = acpmux?.macLink else { throw WorkspaceCreationError("Not connected") }
+        let channel: any LinkChannel
+        do {
+            channel = try await macLink.openChannel(service: "chat-move", args: Self.chatMoveArgs(chat, toCloud: toCloud))
+        } catch let error as LinkError {
+            throw Self.chatMoveRefusal(error)
+        }
+        try await Self.readChatMoveStart(channel)
+    }
+
+    nonisolated static func chatMoveArgs(_ chat: AgentChatListing, toCloud: Bool) -> [String: String] {
+        ["session": chat.id, "to": toCloud ? "cloud" : "local"]
+    }
+
+    /// The Mac's refusal in the person's words: an older Mac's hostd has no `chat-move`.
+    nonisolated static func chatMoveRefusal(_ error: LinkError) -> any Error {
+        if error.code == "unknown_service" { return WorkspaceCreationError(AgentChatMove.olderMac, isForPerson: true) }
+        if ["refused", "forbidden", "unavailable"].contains(error.code) {
+            let reason = error.message.trimmingCharacters(in: .whitespacesAndNewlines)
+            // hostd's own reasons start lower case ("this Mac's cmux app does not run this host").
+            if let first = reason.first { return WorkspaceCreationError(first.uppercased() + reason.dropFirst(), isForPerson: true) }
+        }
+        return error
+    }
+
+    /// Reads the start answer (bounded: 30 s): returns once the Mac says `started`, throws its
+    /// refusal, or a plain failure when it closed without either.
+    nonisolated static func readChatMoveStart(_ channel: any LinkChannel, timeout: Duration = .seconds(30)) async throws {
+        try await withTaskCancellationHandler {
+            try await withThrowingTaskGroup(of: Void.self) { group in
+                group.addTask {
+                    var bytes = Data()
+                    while let chunk = try await channel.receive() {
+                        bytes.append(chunk)
+                        if Self.chatMoveStarted(bytes) {
+                            await channel.close(code: "eof", reason: "move started")
+                            return
+                        }
+                        guard bytes.count <= 64 * 1024 else { break }
+                    }
+                    if let closed = channel.closedBy, closed.code != "eof" { throw Self.chatMoveRefusal(closed) }
+                    if Self.chatMoveStarted(bytes) { return }
+                    throw WorkspaceCreationError("The Mac didn't start the move. Try again.", isForPerson: true)
+                }
+                group.addTask {
+                    try await Task.sleep(for: timeout)
+                    await channel.close(code: "timeout", reason: "move start timed out")
+                    throw LinkError(code: "timeout", message: "chat-move start timed out")
+                }
+                defer { group.cancelAll() }
+                try await group.next()
+            }
+        } onCancel: {
+            Task { await channel.close(code: "cancelled", reason: "move cancelled") }
+        }
+    }
+
+    /// The bytes hold the `{"state":"started"}` frame.
+    nonisolated static func chatMoveStarted(_ bytes: Data) -> Bool {
+        guard let object = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any] else { return false }
+        return object["state"] as? String == "started"
+    }
+
+    /// The chat an agent tab shows, as acpmux last summarized it (nil: not started, or not listed).
+    public func agentChatListing(for tab: WorkspaceTab, in workspace: Workspace) -> AgentChatListing? {
+        guard canManage(on: workspace.macID), let session = sync.tree?.agentTabs[tab.id]?.session,
+              let summary = acpmux?.sessions[session], summary.peer == nil else { return nil }
+        return AgentChatListing(id: summary.id, title: summary.title, harness: summary.harness, cwd: summary.cwd,
+                                status: summary.status, updatedAt: summary.updatedAt, archived: false,
+                                lastPrompt: summary.lastPrompt, movedTo: summary.movedTo, moveEpoch: summary.moveEpoch)
     }
 
     public func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab {

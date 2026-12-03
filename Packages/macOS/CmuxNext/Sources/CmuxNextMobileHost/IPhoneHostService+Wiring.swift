@@ -30,6 +30,7 @@ extension IPhoneHostService {
     ///   - acpmuxEnvironment: The app's acpmux, for the phones' approval keys (nil: none).
     ///   - chief: This app's Chief owner (session, and socket once connected), which hostd serves to phones.
     ///   - surfaceHosts: The app's streamed surfaces: phone tabs' simulators and the owner's Cloud desktops (nil: this Mac streams none).
+    ///   - chatMove: A paired phone's Move to Cloud / Bring Back Local of one chat, run as the person's own action (nil: phones can't).
     public func wire(auth: CloudAuth, daemon: DaemonService,
                      acpmuxHost: @escaping @MainActor @Sendable () -> (any AgentPaneHostProviding)?,
                      acpmuxEnvironment: AcpmuxEnvironment? = nil,
@@ -38,6 +39,7 @@ extension IPhoneHostService {
                      chief: (@MainActor () async -> ChiefPlacement?)? = nil,
                      surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
                      cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                     chatMove: MobileHostChatMove? = nil,
                      settings: @escaping @MainActor @Sendable () -> SettingsController?,
                      bundleID: String?, computerName: @escaping @Sendable () async -> String,
                      processEnvironment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -133,6 +135,7 @@ extension IPhoneHostService {
             browserHosts: browserHosts,
             surfaceHosts: surfaceHosts,
             cloudLinks: cloudLinks ?? { MobileHostCloudLinks() },
+            chatMove: chatMove,
             pairingSeed: IPhonePairingSeed.fromEnvironment(processEnvironment),
             devAutoApprove: IPhoneDevAutoApprove.fromLaunch(environment: processEnvironment),
             autoApprovePhones: { settings()?.snapshot.mobile.autoApprovePhones ?? false },
