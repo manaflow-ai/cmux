@@ -2420,15 +2420,20 @@ def give_up_host(state, t):
 def no_host_for_tip(state, t):
     """End the Mac parts still to do of the tip measurement in flight as 'no_host' when no measure host took one for
     HOST_WAIT_HOURS while any host could (cur['host_asked_since']: the first request since the last Mac part result):
-    the measurement is unpinned, or it gave a host up before (give_up_host) and the host it is pinned to again went
-    silent. A pinned tip that never gave its host up goes to give_up_host first (any idle host may take it). The
+    the measurement is unpinned. A pinned tip goes to give_up_host first (any idle host may take it), whatever host it
+    gave up before: a tip is pinned again only by a Mac part that ran there (the host is alive), so a stale give-up
+    must not skip the unpinned wait. The
     measurement then finishes with the parts that ran: their rows are stored as usual, a no_host part's rows keep
     their last value and age (the measurement is incomplete, so the stale clock keeps running), and the next tick
     starts a newer tip, whose parts run wherever they can. Returns why, or None.
 
     2026-11-16 00:59Z: tip 83b6f50f waited on cmux20-bench (reserved, given up twice) for memory-agents and throughput
     until the 48 h ABANDON_WALL_HOURS cap, and no newer tip started meanwhile: chat_100k_flat_ratio_max never got a
-    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it."""
+    row although cmux#44161 fixed its Linux part on a newer commit, and every other row went stale with it.
+
+    2026-12-03 05:58Z (hq#47805): tip b2d586f1 carried a give-up of cmux20-bench from 12-02 06:30Z; a part ran there at
+    01:18Z, which pinned it again, and when agent steps then held the bench for 4.2 h this ended its 5 Mac parts as
+    no_host at once. cmux18-bench (bench, measure) sat idle all along and was never asked."""
     cur = state.get("current")
     if not cur or cur.get("kind") != "tip" or not needs_mac(cur):
         return None
@@ -2437,7 +2442,7 @@ def no_host_for_tip(state, t):
     if not (asked and hours_between(asked, t) > wait):
         return None
     host = cur.get("host")
-    if host and not cur.get("gave_up"):
+    if host:
         return None
     tried = sorted({g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict) and g.get("host")} | {host} - {None})
     why = (f"no measure host took a Mac part for {round(wait, 1):g} h" + (f" (gave up {', '.join(tried)})" if tried else "")
