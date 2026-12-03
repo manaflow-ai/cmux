@@ -42,12 +42,14 @@ require_job_contains \
   "release must sign+notarize on the picker's owned Mac or Blacksmith macOS 26 label (scripts/ci/signing_runner.py, held whole and guarded by tests/test_ci_signing_owned_mac.py), else the literal own-branch Mac label cmux-mac (#68244 retired the Blacksmith literal; tests/test_ci_runs_on_live_set.py), never a raw repository variable"
 
 release_section="$(job_section "$CI_FILE" "release-build")"
+# The macOS 26 fallback is the declared pool (fromJSON(vars.RUNNER_POOLS).macos_26); #68244 retired the
+# blacksmith-6vcpu-macos-26 literal this list used to pin.
 for needle in \
   "github.event.pull_request.head.repo.full_name != github.repository" \
   "!contains(fromJSON(inputs.owned_head_repos), github.event.pull_request.head.repo.full_name)" \
   "contains(inputs.pr_owned_jobs, ' release-build ')" \
   "vars.MACOS_RUNNER_26" \
-  "blacksmith-6vcpu-macos-26"; do
+  "fromJSON(vars.RUNNER_POOLS).macos_26"; do
   if [[ "$release_section" != *"$needle"* ]]; then
     echo "FAIL: CI release-build must use the trusted fork gate, owned side lane, and macOS 26 fallback" >&2
     exit 1
