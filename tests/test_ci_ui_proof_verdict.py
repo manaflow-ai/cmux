@@ -266,6 +266,79 @@ class RecordTest(unittest.TestCase):
         self.assertEqual(u.suite_of({"layers": ["web"]}), "web-flows")
 
 
+class LoadFailureTest(unittest.TestCase):
+    """A look whose after shot is the app's error screen is a fail that says why (cmux#72893: a Vite overlay,
+    `Failed to resolve import`, was recorded as `pass, 2 changed`)."""
+    OVERLAY = ["[plugin:vite:import-analysis] Failed to resolve import "
+               '"../../../../web/services/upstreamError" from "src/agent-session/acpmux/failureCopy.ts"',
+               "Click outside, press Esc key, or fix the code to dismiss."]
+
+    def look(self, out: Path, texts) -> None:
+        for sub in ("before", "after"):
+            (out / sub).mkdir()
+            for mode in ("light", "dark"):
+                (out / sub / f"{mode}.png").write_bytes(png(8, 8, lambda x, y: (255, 0, 0) if sub == "after" else (9, 9, 9)))
+        (out / "receipt.json").write_text(json.dumps({"plan": {"layers": ["web"]}, "errors": [], "phases": {"total": 5}}))
+        if texts is not None:
+            (out / "text.json").write_text(json.dumps(texts))
+
+    def test_an_overlay_read_off_the_after_shot_fails_the_record_and_names_it(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": self.OVERLAY, "privacy": []},
+                            "after/dark.png": {"text": self.OVERLAY, "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual((rec["verdict"], rec["runs"][0]["result"]), ("fail", "fail"))
+            self.assertIn("after/light.png shows a load failure (vite import error)", rec["runs"][0]["note"])
+            self.assertIn("Failed to resolve import", rec["runs"][0]["note"])
+            self.assertEqual(proof_record.problems(rec), [])
+            text = u.summary(rec)
+            self.assertIn("fail: after/light.png shows a load failure", text.splitlines()[0])
+            self.assertNotIn("changed", text.splitlines()[0])
+            self.assertNotIn("diffed against NIGHTLY", text)
+
+    def test_a_step_shot_dom_text_and_console_are_read_too(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Home"], "privacy": []},
+                            "after/dark.png": {"text": ["Home"], "privacy": []}})
+            (out / "steps").mkdir()
+            (out / "steps" / "settings.png").write_bytes(png(8, 8))
+            (out / "steps" / "settings.dom.json").write_text(json.dumps({"text": "x\nFailed to fetch dynamically imported module"}))
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("steps/settings.png shows a load failure (module load failure)", rec["runs"][0]["note"])
+            (out / "steps" / "settings.dom.json").unlink()
+            (out / "steps" / "settings.png").unlink()
+            (out / "page").mkdir()
+            (out / "page" / "console.jsonl").write_text(json.dumps({"args": ["Failed to resolve import ./x"]}) + "\n")
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "fail")
+            self.assertIn("the page console logged a load failure", rec["runs"][0]["note"])
+
+    def test_clean_text_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, {"after/light.png": {"text": ["Settings", "Error reporting", "Something went wrong is fine"],
+                                                "privacy": []},
+                            "after/dark.png": {"text": ["Settings"], "privacy": []}})
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertNotIn("note", rec["runs"][0])
+            self.assertTrue(u.summary(rec).splitlines()[0].endswith(": pass"))
+
+    def test_an_unread_shot_is_unverified_not_a_fail(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            self.look(out, None)
+            rec = u.build_record(out, repo="o/r", pr=7, head=HEAD)
+            self.assertEqual(rec["verdict"], "pass")
+            self.assertIn("unverified", rec["runs"][0]["note"])
+            self.assertIn("unverified", u.summary(rec))
+            (out / "text.json").write_text(json.dumps({"after/light.png": {"text": None, "why": "no reader"}}))
+            self.assertEqual(u.build_record(out, repo="o/r", pr=7, head=HEAD)["verdict"], "pass")
+
+
 class SwiftDrawsTest(unittest.TestCase):
     """cmux#61522 marked two statics `nonisolated` in CmuxNextActions/ActionArgument.swift and needed a hand-added
     `Visual: none`. Leo: "shouldn't a build check fail beforehand fast like fast-fail is useful ci all stuff" and "i
