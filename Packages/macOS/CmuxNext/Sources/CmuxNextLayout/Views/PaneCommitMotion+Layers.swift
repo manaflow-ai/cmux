@@ -13,7 +13,26 @@ extension PaneCommitMotion {
         let anchor = layer.anchorPoint
         let point = CGPoint(x: origin.x + anchor.x * size.width, y: origin.y + anchor.y * size.height)
         if point != .zero { add("position", from: NSValue(point: point), to: NSValue(point: .zero), on: layer, token) }
-        if size != .zero { add("bounds.size", from: NSValue(size: size), to: NSValue(size: .zero), on: layer, token) }
+        guard size != .zero else { return }
+        add("bounds.size", from: NSValue(size: size), to: NSValue(size: .zero), on: layer, token)
+        hideUntilItHasRoom(layer, token, size: size)
+    }
+
+    /// A layer that a move starts with less than no room shows nothing until the move gives it room. A split's new
+    /// pane starts with none, and its clip and the layers of its outline are its rect less its padding: for the first
+    /// frames of its opening they are narrower than nothing. They keep that rect in every frame, so their edge is the
+    /// pane's edge less the padding from the start; a frame with a size below zero is no frame, so the layer is hidden
+    /// to the spring's time at which its size is zero, and shows from then on (`MotionGate.hiddenUntil(_:left:)`).
+    func hideUntilItHasRoom(_ layer: CALayer, _ token: MotionSpring, size: CGSize) {
+        let rest = layer.bounds.size
+        guard rest.width + size.width < 0 || rest.height + size.height < 0 else { return }
+        // The part of the move that is left when one side's size is zero: that size is its rest plus the change times
+        // the part left. A side that keeps room asks for no wait (1: from the start).
+        func left(_ rest: CGFloat, _ change: CGFloat) -> Double { rest + change < 0 ? max(0, Double(rest / -change)) : 1 }
+        // Its own key: an unzoom fades the others' rings with `pane.commit.N.opacity` (`closeOver`).
+        let key = "pane.commit.\(serial).room"
+        layer.add(Motion.panes.hiddenUntil(token, left: min(left(rest.width, size.width), left(rest.height, size.height))), forKey: key)
+        moved.append((layer: layer, key: key))
     }
 
     /// Adds one animation of this motion to `layer`; ``finish()`` takes it away.
@@ -29,28 +48,44 @@ extension PaneCommitMotion {
     /// pane's edge is there, strips of the pane's own ground fill the room beside and below the content, inside the
     /// pane's moving clip, so no pixel of the window's backdrop and none of another pane shows there. A pane that
     /// comes has none (it has no room at its start), and a content that keeps its own old picture needs none.
+    ///
+    /// A pane whose clip moves (an unzoom's pane under its last frame, a pane whose clip still moves from an act before)
+    /// has the strips in its clip, under its content and its last frame (`zPosition` -1): the clip's inset and corners cut
+    /// them. On the host's layer they drew over the clip, so over an unzoom's last frame now that it is in the clip, and
+    /// square to the host's edge, a padding outside the outline.
     func showGround(beside change: Change) {
         let id = ObjectIdentifier(change.host)
-        guard !change.comes, holds[id] == nil, let layer = change.host.layer, let color = change.host.content.paneGroundColor else { return }
+        guard !change.comes, holds[id] == nil, let host = change.host.layer, let color = change.host.content.paneGroundColor else { return }
+        let clip = change.host.clipView.layer
+        let inClip = clip.map { clip in moved.contains { $0.layer === clip } } ?? false
+        let layer = inClip ? clip ?? host : host
         // A second act while the strips show keeps the largest room that the pane showed in this motion.
         let had = grounds[id]?.extent ?? .zero
         let extent = CGSize(width: max(had.width, change.old.width), height: max(had.height, change.old.height))
-        let new = change.new.size
+        // In the host: from the pane's new edges. In the clip (its coordinates less its bounds origin): from the clip's
+        // new edges, where the content ends, by as much.
+        let new = change.new.size, room = CGSize(width: extent.width - new.width, height: extent.height - new.height)
+        let edge = inClip ? change.host.clipView.bounds.size : new
         var rects: [CGRect] = []
-        if extent.width > new.width {
-            rects.append(CGRect(x: new.width, y: 0, width: extent.width - new.width, height: max(extent.height, new.height)))
+        if room.width > 0 {
+            rects.append(CGRect(x: edge.width, y: 0, width: room.width, height: edge.height + max(0, room.height)))
         }
-        if extent.height > new.height {
-            rects.append(CGRect(x: 0, y: new.height, width: new.width, height: extent.height - new.height))
+        if room.height > 0 {
+            rects.append(CGRect(x: 0, y: edge.height, width: edge.width, height: room.height))
         }
-        for strip in Self.strips(of: layer) { strip.removeFromSuperlayer() }
+        for strip in Self.strips(of: host) + (clip.map(Self.strips(of:)) ?? []) { strip.removeFromSuperlayer() }
         grounds[id] = rects.isEmpty ? nil : (layer: layer, extent: extent)
         for rect in rects {
             let strip = CALayer()
             strip.name = Self.groundName
             strip.backgroundColor = color
             strip.frame = rect
-            layer.addSublayer(strip)
+            if inClip {
+                strip.zPosition = -1
+                layer.insertSublayer(strip, at: 0)
+            } else {
+                layer.addSublayer(strip)
+            }
         }
     }
 
@@ -82,8 +117,15 @@ extension PaneCommitMotion {
 
     /// A pane's ring (its border, focus ring and dim, in the layout's overlay plane) gets the pane's move, and each
     /// of its layers the change of size.
+    ///
+    /// The ring takes its pane's new size first: the root gives the overlay its frame after this pass
+    /// (`LayoutRootView+Overlay`), so a new pane's ring and its layers still had their old sizes here (none, for a pane
+    /// that comes), and a layer that a move starts narrower than nothing (``hideUntilItHasRoom(_:_:size:)``) read its rest
+    /// from them: the outline of a split's new pane stayed hidden for its whole opening. The root sets the same size.
     func moveRing(of change: Change, _ token: MotionSpring) {
-        guard let ring = change.host.chrome.layer else { return }
+        let chrome = change.host.chrome
+        guard let ring = chrome.layer else { return }
+        if chrome.frame.size != change.host.bounds.size { chrome.setFrameSize(change.host.bounds.size) }
         move(ring, token, origin: change.origin, size: change.size)
         guard change.size != .zero else { return }
         for layer in ring.sublayers ?? [] { move(layer, token, origin: .zero, size: change.size) }
