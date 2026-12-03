@@ -79,7 +79,7 @@ extension BrowserChromeView {
     }
 
     /// Room the window's toast stack takes at the bottom: one toast and its gaps.
-    static var toastClearance: CGFloat { FindPillMetrics.height + BrowserMetrics.overlayInset * 2 }
+    static var toastClearance: CGFloat { BrowserMetrics.findBarHeight + BrowserMetrics.overlayInset * 2 }
 
     /// Closes the offer, if one is shown.
     public func hideCookieImportOffer() {
