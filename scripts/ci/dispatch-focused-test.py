@@ -1336,12 +1336,14 @@ def main() -> int:
         "job_timeout": str(args.job_timeout),
         "dispatch_id": dispatch_id,
     }
-    if selected_group_key[0] and workflow_declares_input(
-        args.workflow_ref or DEFAULT_WORKFLOW_REF, "group_key"
-    ):
-        # Only a workflow file that declares the input accepts it (HTTP 422
-        # "Unexpected inputs provided" otherwise, 2026-12-03); the default
-        # branch's copy lacks it until the change that adds it merges.
+    if selected_group_key[0]:
+        if not workflow_declares_input(args.workflow_ref or DEFAULT_WORKFLOW_REF, "group_key"):
+            # Sending an input the file does not declare is an HTTP 422 (2026-12-03),
+            # and leaving it out puts the whole list in a group over GitHub's limit.
+            parser.error(
+                "the concurrency group is over GitHub's limit and the dispatched test-e2e.yml has no group_key "
+                "input; split the batch into smaller dispatches or pass --workflow-ref with a branch that has it"
+            )
         fields["group_key"] = selected_group_key[0]
     if args.runner is not None:
         fields["runner"] = args.runner
