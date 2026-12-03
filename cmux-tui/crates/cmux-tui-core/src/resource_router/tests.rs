@@ -381,7 +381,7 @@ fn run_validation_preserves_exact_argv_and_rejects_empty_executable() {
 /// that way, and `a_page_cannot_reach_the_file_system` went red on feat-cmux-next.
 #[test]
 fn every_operation_declares_the_origin_gates_refusal() {
-    let operations = super::catalog_validation::operation_catalog()["operations"]
+    let operations = catalog_validation::operation_catalog()["operations"]
         .as_object()
         .expect("the catalog's operations");
     let missing: Vec<&String> = operations
