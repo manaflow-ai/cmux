@@ -100,6 +100,8 @@ jobs:
             tests/test_check_concurrency_pipe_reads.py
             tests/test_check_concurrency_caller_isolated.py
             tests/test_check_bridge_on_main.py
+            tests/git_fixture_env.py
+            tests/fleet_test_host.py
             .gitmodules
           sparse-checkout-cone-mode: false
 
