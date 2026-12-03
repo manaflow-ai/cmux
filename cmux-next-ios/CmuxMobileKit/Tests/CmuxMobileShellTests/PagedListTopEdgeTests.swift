@@ -12,7 +12,7 @@ import UIKit
 /// it rides its top edge (a drawer, a banner, the refresh slot); and its header changing height there
 /// slides like rows arriving, never pushing the rows below in one frame.
 @MainActor
-@Suite(.serialized) struct PagedListTopEdgeTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListTopEdgeTests {
     struct Row: Identifiable, Equatable {
         let id: Int
     }
@@ -115,21 +115,31 @@ import UIKit
         #expect(abs(host.fromTop) < 0.5, "the list starts at its newest end (\(host.fromTop) pt from it)")
         #expect(host.controller.followsNewest)
         host.measure()
+        // Each step's header as laid out, whether its cell showed, and the list's distance from its top.
+        var history: [String] = []
+        func note(_ what: String) {
+            let shown = host.list.cellForItem(at: IndexPath(item: 0, section: 0)) != nil
+            history.append("\(what): want \(Int(host.chrome.headerHeight)) laid \(host.headerHeight().map { "\(Int($0))" } ?? "nil") cell \(shown) top \(Int(host.fromTop))")
+        }
         for step in 0 ..< 8 {
             host.chrome.headerHeight += step.isMultiple(of: 2) ? 60 : -60
             host.controller.redrawChrome()
             host.settle(atTop: true)
+            note("step \(step)")
             if step.isMultiple(of: 3) {
                 host.arrive(1000 + step)
                 host.settle(atTop: true)
+                note("arrive \(step)")
             }
         }
         host.settle(atTop: true)
+        note("end")
         #expect(host.samples > 8, "the measure judged \(host.samples) intervals")
         #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt: \(host.worstDetail)")
         #expect(abs(host.fromTop) < 0.5, "the list ended \(host.fromTop) pt from its new top")
         let header = try #require(host.headerHeight())
-        #expect(abs(header - host.chrome.headerHeight) < 0.5, "the header is \(header) pt, not its \(host.chrome.headerHeight)")
+        #expect(abs(header - host.chrome.headerHeight) < 0.5,
+                "the header is \(header) pt, not its \(host.chrome.headerHeight): \(history.joined(separator: "; "))")
         #expect(host.controller.followsNewest, "the list still follows its newest rows")
     }
 
@@ -157,6 +167,28 @@ import UIKit
         host.settle()
         #expect(abs(host.fromTop) < 0.5, "the newest rows are \(host.fromTop) pt from the top edge after the tuck")
         #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt in the tuck: \(host.worstDetail)")
+        #expect(host.controller.followsNewest)
+    }
+
+    /// Home's case as it happened (fleet step f2090f9e, `trail=n+60.0 insetTop=0.0`): the list keeps
+    /// the screen's safe area, so the navigation bar's search drawer collapsing moves the list's frame
+    /// up (and makes it taller) while the search's tuck scrolls it by the drawer's height in the same
+    /// turn. The newest rows ride the frame's top edge: they end right under it, and no frame moves them
+    /// beyond the edge's own move. On base the rows went up twice the drawer's height.
+    @Test func theNewestRowsRideAFrameThatMoves() {
+        let host = Host(header: false)
+        defer { host.window.isHidden = true }
+        let holder = host.list
+        holder.frame = CGRect(x: 0, y: 116 + 60, width: 402, height: 874 - 116 - 60)
+        host.settle()
+        #expect(abs(host.fromTop) < 0.5)
+        host.measure()
+        // The tuck and the drawer's collapse, in one turn.
+        host.list.contentOffset.y += 60
+        holder.frame = CGRect(x: 0, y: 116, width: 402, height: 874 - 116)
+        host.settle()
+        #expect(abs(host.fromTop) < 0.5, "the newest rows are \(host.fromTop) pt from the top edge after the drawer collapsed")
+        #expect(abs(host.worst) <= 0.5, "a row being read moved \(host.worst) pt as the drawer collapsed: \(host.worstDetail)")
         #expect(host.controller.followsNewest)
     }
 
@@ -247,13 +279,12 @@ import UIKit
         #expect(controller.followsNewest, "the list still follows its newest rows")
     }
 
-    /// The list goes under the navigation bar, as SwiftUI's `List` and the Feed's and Workspaces' lists
-    /// do: its frame starts at the window's top and UIKit insets its rows by the bars, so a search
-    /// drawer that collapses changes its inset, not its frame. Both hostings: the plain list, and the
-    /// host a newest-rows indicator brings. A banner the screen puts over the list (`safeAreaInset`,
-    /// as `cmuxMobileBanner`) still insets the rows: it covers none.
+    /// The list keeps the screen's top safe area, its bars and a banner the screen puts over it
+    /// (`safeAreaInset`, as `cmuxMobileBanner`): the first row shows right under them, none covered.
+    /// Both hostings: the plain list, and the host a newest-rows indicator brings. (A first version of
+    /// the I9-3 fix put the list under the bars, and a banner then covered the first row.)
     @Test(arguments: zip([false, true, false, true], [false, false, true, true]))
-    func theListGoesUnderTheNavigationBar(indicator: Bool, banner: Bool) async throws {
+    func aBannerAndTheBarsCoverNoRow(indicator: Bool, banner: Bool) async throws {
         let rows = (0 ..< 40).map { Row(id: $0) }
         let list = PagedList(direction: .down, items: rows, phase: .loaded, edge: .end, loadMore: {}, retry: {}) { row in
             RowView(row: row)
@@ -283,13 +314,9 @@ import UIKit
             if let found, found.numberOfSections > 0 { break }
         }
         let collection = try #require(found, "the PagedList draws its collection view")
-        let frame = collection.convert(collection.bounds, to: nil)
         let navigationBar = try #require(Self.navigationBar(in: window), "the screen has a navigation bar")
         let bar = navigationBar.convert(navigationBar.bounds, to: nil).maxY
         #expect(bar > 40, "the navigation bar ends at \(bar) pt")
-        #expect(frame.minY <= 0.5, "the list starts \(frame.minY) pt down the window, not under the bar")
-        #expect(abs(collection.adjustedContentInset.top - (bar + bannerHeight)) <= 0.5,
-                "the rows are inset \(collection.adjustedContentInset.top) pt, not by the bars' \(bar) and the banner's \(bannerHeight)")
         // The first row shows right under the bar (and the banner).
         let first = try #require(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
         let firstTop = collection.convert(first.frame.origin, to: nil).y

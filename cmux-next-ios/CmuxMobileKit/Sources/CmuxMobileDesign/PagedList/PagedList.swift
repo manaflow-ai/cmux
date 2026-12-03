@@ -135,13 +135,13 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                                                   indicator: indicator)
             if accessory != nil {
                 // The host reaches the screen's bottom edge, under the keyboard: UIKit puts the
-                // accessory on the keyboard and insets the rows by it. The top goes under the bars,
-                // as the plain list does.
-                host.ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: [.top, .bottom])
+                // accessory on the keyboard and insets the rows by it. The top keeps the screen's
+                // safe area (its bars, a banner), as the plain list does.
+                host.ignoresSafeArea(.keyboard).ignoresSafeArea(.container, edges: .bottom)
             } else {
                 // Only an indicator: laid out as the plain list (a bar the screen puts under the
                 // list with `safeAreaInset` insets the rows).
-                host.ignoresSafeArea(.container, edges: .top)
+                host
             }
         } else {
             plain
@@ -215,13 +215,7 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                     emptyState
                 }
             } else {
-                // Under the top bars, as the Feed's and Workspaces' lists and SwiftUI's `List`: UIKit
-                // insets the rows by the bars (the list's top content inset), so a navigation bar's
-                // search drawer that collapses or opens with the list changes that inset, not the
-                // list's frame. Inside the safe area, the drawer moved the whole list as it collapsed
-                // and the search's tuck scrolled it as far again: Home's rows jumped 120 pt at its top
-                // (lib request I9-3; verify/paged-list.md, "The top edge").
-                PagedListRepresentable(config: config).ignoresSafeArea(.container, edges: .top)
+                PagedListRepresentable(config: config)
             }
         }
     }

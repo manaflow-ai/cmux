@@ -8,7 +8,7 @@ import UIKit
 /// end"; lib request I9-3): a row that re-sorts to the top again while the reader is away counts once.
 /// Home's busy Mac showed "256 new" for 25 conversations (fleet step f2090f9e).
 @MainActor
-@Suite(.serialized) struct PagedListNewestCountTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListNewestCountTests {
     struct Row: Identifiable, Equatable {
         let id: Int
         var posts = 0
