@@ -17,7 +17,7 @@ final class FeedShowMoreAnchorUITests: XCTestCase {
         app.launch()
         _ = feedChipsAfterSetup(app)
 
-        // The Finished filter: plain events only (no pinned asks), most with long bodies.
+        // The Finished filter: plain events only (no ask cards), most with long bodies.
         app.buttons["Finished"].firstMatch.tap()
         let list = app.tables["feed.list"]
         let bar = app.navigationBars["Feed"]
