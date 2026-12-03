@@ -2877,13 +2877,23 @@ class MacJobTest(unittest.TestCase):
         # The accounts walk (#70592) checks the published NIGHTLY, not the change: it runs only by name (`ci/run step`
         # sets CI_STEP_NAMED), so a routed mac job (a pipeline change, an unknown diff) skips it on its first line.
         named_only = {"lifecycle-accounts-walk"}
-        self.assertEqual(sorted(s.name for s in steps), ["lifecycle-accounts-walk", "mac-fast-tier"])
+        # head-compile.sh's verdict tests on macOS awk (the compile-check-fleet job reads verdicts on a Mac): routed by
+        # their own named files alone, no glob and no Swift tier, so the router has nothing to narrow.
+        own_files = {"head-compile-verdicts-macos"}
+        self.assertEqual(sorted(s.name for s in steps),
+                         ["head-compile-verdicts-macos", "lifecycle-accounts-walk", "mac-fast-tier"])
         for step in [s for s in steps if s.name in named_only]:
             with self.subTest(step=step.name):
                 first = step.run.strip().splitlines()[0]
                 self.assertTrue(first.startswith(f'[ "${{CI_STEP_NAMED:-}}" = {step.name} ] || '), first)
                 self.assertTrue(first.endswith("exit 0; }"), first)
-        steps = [s for s in steps if s.name not in named_only]
+        for step in [s for s in steps if s.name in own_files]:
+            with self.subTest(step=step.name):
+                self.assertTrue(step.inputs and step.blocks)
+                for path in step.inputs:
+                    self.assertTrue((ROOT / path).is_file(), path)
+                self.assertNotIn("mac_tiers.py", step.run)
+        steps = [s for s in steps if s.name not in named_only | own_files]
         canary = ci_steps.load().steps["swift-canary"]
         for step in steps + [canary]:
             with self.subTest(step=step.name):

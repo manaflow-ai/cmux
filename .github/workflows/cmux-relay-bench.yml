@@ -14,6 +14,8 @@ on:
     paths:
       - "cmux-tui/crates/cmux-relay/**"
       - ".github/workflows/cmux-relay-bench.yml"
+      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
+      - ".github/actions/setup-cmux-tui-rust/action.yml"
   workflow_dispatch:
 
 permissions:

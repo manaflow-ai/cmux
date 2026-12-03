@@ -4387,6 +4387,7 @@ inputs = [
   "tests/test_check_concurrency_generic_deinit.py",
   "tests/test_check_concurrency_pipe_reads.py",
   "tests/test_check_concurrency_caller_isolated.py",
+  "tests/test_check_concurrency_app_opens.py",
   "scripts/cmux-next/caller_isolation.py",
   "scripts/cmux-next/caller-isolated-blocking-pending.json",
   "scripts/ci/crash-class-gate.sh",
@@ -4409,6 +4410,7 @@ scripts/ci/crash-class-gate.sh "${scope[@]}" || status=1
 python3 -I tests/test_check_concurrency_generic_deinit.py || status=1
 python3 -I tests/test_check_concurrency_pipe_reads.py || status=1
 python3 -I tests/test_check_concurrency_caller_isolated.py || status=1
+python3 -I tests/test_check_concurrency_app_opens.py || status=1
 python3 -I tests/test_check_bridge_on_main.py || status=1
 python3 -I scripts/cmux-next/check-objc-selectors.py || status=1
 python3 -I scripts/cmux-next/check-cef-objc-contract.py || status=1
@@ -4949,7 +4951,6 @@ inputs = [
   "cmux-tui/crates/cmux-follow-cam/**",
   "cmux-tui/crates/cmux-local-url/**",
   "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-rd-core/**",
@@ -4962,7 +4963,6 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
   "cmux-tui/crates/cmux-tailnet/**",
   "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
@@ -4970,7 +4970,6 @@ inputs = [
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",
@@ -5103,7 +5102,6 @@ inputs = [
   "cmux-tui/crates/cmux-follow-cam/**",
   "cmux-tui/crates/cmux-local-url/**",
   "cmux-tui/crates/cmux-mobile-core/**",
-  "cmux-tui/crates/cmux-mobile-last-place/**",
   "cmux-tui/crates/cmux-process/**",
   "cmux-tui/crates/cmux-proxy/**",
   "cmux-tui/crates/cmux-rd-core/**",
@@ -5116,7 +5114,6 @@ inputs = [
   "cmux-tui/crates/cmux-remote-protocol/**",
   "cmux-tui/crates/cmux-scope/**",
   "cmux-tui/crates/cmux-share-approval/**",
-  "cmux-tui/crates/cmux-tab-snapshots/**",
   "cmux-tui/crates/cmux-tailnet/**",
   "cmux-tui/crates/cmux-tailnet-join/**",
   "cmux-tui/crates/cmux-terminal-prediction/**",
@@ -5124,7 +5121,6 @@ inputs = [
   "cmux-tui/crates/cmux-terminal-sizing/**",
   "cmux-tui/crates/cmux-transport/**",
   "cmux-tui/crates/cmux-unix-socket/**",
-  "cmux-tui/crates/cmux-vault-e2e/**",
   "cmux-tui/crates/cmux-vnc/**",
   "cmux-tui/crates/cmux-wg/**",
   "cmux-tui/crates/cmux-window-rules/**",
