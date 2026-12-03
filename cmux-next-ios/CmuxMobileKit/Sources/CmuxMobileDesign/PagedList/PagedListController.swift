@@ -461,10 +461,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Rows keep their measured height while their value is the same; off for rows whose height
     /// depends on state outside the item.
     var cachesHeights = true
-    /// Rows drawn by the screen's own UIKit content (``PagedList/pagedUIKitRows(_:height:)``) at the height
-    /// it gives, with no hosting view and no SwiftUI sizing pass; nil: SwiftUI rows (`row`).
-    var uikitContent: ((Item) -> any UIContentConfiguration)?
-    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// The newest-rows indicator's state.
     let newest = PagedListNewestState()
 
@@ -692,18 +688,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     private func configure(_ cell: UICollectionViewCell & PagedListSizingView, _ id: Item.ID) {
         guard let item = items[id] else { return }
-        if let uikitContent, appearance == .plain {
-            // The screen's UIKit row: its content view is reused in place, its height is the screen's.
-            cell.configurationUpdateHandler = nil
-            cell.contentConfiguration = uikitContent(item)
-            cell.backgroundConfiguration = .clear()
-            var sizing = PagedListSizing()
-            sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
-            let height = uikitHeight
-            sizing.knownHeight = { width in height?(item, width) }
-            cell.sizing = sizing
-            return
-        }
         let row = row
         if appearance == .insetGrouped {
             // The system's row: its margins and minimum height, as a SwiftUI `Form` row has them, on
