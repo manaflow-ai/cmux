@@ -3,19 +3,22 @@
 //! CoreLocation (src/mac/location.rs), so macOS asks for and charges the helper's own Location
 //! Services grant, which a grant made later reaches with no restart (CoreLocation reports the new
 //! status to the running worker). Chromium's system location source is process wide, so the
-//! worker keeps one session per page (browser) the person allowed: CoreLocation runs only while
-//! one is open, and a page's watch starts only then.
+//! worker keeps one session per site (origin) the person allowed: CoreLocation runs only while
+//! one is open, and a page's watch starts only then. Per site, not per tab: Chromium's Allow is a
+//! one-time grant for the origin, which serves every tab that shows it until the last one closes
+//! or navigates away, and the app closes the site's session then (the CEF shim's
+//! location_sessions.h).
 //!
-//! SECURITY: a session opens only with the app's single-use consent for that page and origin
+//! SECURITY: a session opens only with the app's single-use consent for that tab and origin
 //! (kind `location`, source `location`; [`Consent`]), minted when the person allowed it in cmux's
 //! prompt bar (or cmux's site setting answered for them). macOS's prompt is shown only from an open
-//! session. The app closes a page's session when the page closes; the last close stops
-//! CoreLocation.
+//! session. The last close stops CoreLocation.
 //!
 //! Lines, app to worker:
 //!   {"location_open":{"id":N,"grant":"<32 hex>","browser":B,"origin":"https://..",
 //!     "not_after_ms":T,"token":"<64 hex>"}} -> {"location":{"status":S,"services":bool}}
-//!   {"location_close":{"browser":B}}
+//!     (an open site answers its status again)
+//!   {"location_close":{"origin":"https://.."}}
 //!   {"location_watch":{"high_accuracy":bool}}  Chromium watches; fixes follow
 //!   {"location_unwatch":{}}
 //!   {"request_permission":{"kind":"location"}}  macOS's prompt (only while it never asked)
@@ -23,8 +26,8 @@
 //! (0 not determined, 1 denied, 2 allowed; services: Location Services on), {"position":{
 //! "latitude":..,"longitude":..,"accuracy":..,"altitude":..|null,"altitude_accuracy":..,
 //! "heading":..,"speed":..,"timestamp_ms":..}}, {"location_error":{"code":1|2,"message":".."}}
-//! (1 permission denied, 2 position unavailable), and {"location_refused":{"id":N (when the line
-//! had one),"reason":".."}} for a line it would not act on.
+//! (1 permission denied, 2 position unavailable), and {"location_refused":{"id":N,"browser":B
+//! (each when the line had one),"reason":".."}} for a line it would not act on.
 
 use crate::browser_capture::{Ask, Consent};
 #[cfg(feature = "bench")]
@@ -146,10 +149,11 @@ pub fn event_line(event: &Event) -> Value {
     }
 }
 
-/// The pages' location sessions and CoreLocation while one is open.
+/// The sites' location sessions and CoreLocation while one is open.
 pub struct PageLocation {
     emit: Emit,
-    open: HashSet<i64>,
+    /// Origins with an open session.
+    open: HashSet<String>,
     backend: Option<Backend>,
 }
 
@@ -162,9 +166,9 @@ impl PageLocation {
     pub fn handle(&mut self, verb: &str, body: &Value, consent: &mut Consent, now_ms: u64) -> bool {
         match verb {
             "location_open" => self.open(body, consent, now_ms),
-            "location_close" => match body.get("browser").and_then(Value::as_i64) {
-                Some(browser) => self.close(browser),
-                None => self.refuse(None, "location_close needs a browser"),
+            "location_close" => match body.get("origin").and_then(Value::as_str) {
+                Some(origin) => self.close(origin),
+                None => self.refuse(None, None, "location_close needs an origin"),
             },
             "location_watch" => {
                 let high = body.get("high_accuracy").and_then(Value::as_bool).unwrap_or(false);
@@ -185,7 +189,7 @@ impl PageLocation {
             "request_permission" if body.get("kind").and_then(Value::as_str) == Some(KIND) => {
                 match self.backend.as_ref().filter(|_| !self.open.is_empty()) {
                     Some(backend) => backend.request(),
-                    None => self.refuse(None, "no page holds a location grant"),
+                    None => self.refuse(None, None, "no page holds a location grant"),
                 }
             }
             _ => return false,
@@ -197,7 +201,10 @@ impl PageLocation {
         let id = body.get("id").and_then(Value::as_u64);
         let open = match Open::deserialize(body) {
             Ok(open) => open,
-            Err(e) => return self.refuse(id, &format!("location_open: {e}")),
+            Err(e) => {
+                let browser = body.get("browser").and_then(Value::as_i64);
+                return self.refuse(id, browser, &format!("location_open: {e}"));
+            }
         };
         let ask = Ask {
             kind: KIND,
@@ -214,7 +221,7 @@ impl PageLocation {
                 crate::browser_capture::MODE,
                 open.id
             );
-            return self.refuse(Some(open.id), reason);
+            return self.refuse(Some(open.id), Some(open.browser), reason);
         }
         match &self.backend {
             // A running CoreLocation answers with its status.
@@ -223,16 +230,17 @@ impl PageLocation {
                 // A new one reports its status as its first event.
                 Ok(backend) => self.backend = Some(backend),
                 Err(e) => {
-                    return self.refuse(Some(open.id), &format!("location is unavailable: {e}"))
+                    let reason = format!("location is unavailable: {e}");
+                    return self.refuse(Some(open.id), Some(open.browser), &reason);
                 }
             },
         }
-        self.open.insert(open.browser);
+        self.open.insert(open.origin);
     }
 
-    /// Ends `browser`'s session; the last one stops CoreLocation.
-    pub fn close(&mut self, browser: i64) {
-        self.open.remove(&browser);
+    /// Ends `origin`'s session; the last one stops CoreLocation.
+    pub fn close(&mut self, origin: &str) {
+        self.open.remove(origin);
         if self.open.is_empty() {
             // Dropping CoreLocation's thread stops updating first.
             self.backend = None;
@@ -245,10 +253,16 @@ impl PageLocation {
         self.backend = None;
     }
 
-    fn refuse(&self, id: Option<u64>, reason: &str) {
+    /// A line not acted on; the app tells the page of `browser` (the tab whose open it was).
+    fn refuse(&self, id: Option<u64>, browser: Option<i64>, reason: &str) {
         let mut body = json!({ "reason": reason });
-        if let (Some(id), Some(map)) = (id, body.as_object_mut()) {
-            map.insert("id".into(), json!(id));
+        if let Some(map) = body.as_object_mut() {
+            if let Some(id) = id {
+                map.insert("id".into(), json!(id));
+            }
+            if let Some(browser) = browser {
+                map.insert("browser".into(), json!(browser));
+            }
         }
         (self.emit)(&json!({ "location_refused": body }));
     }

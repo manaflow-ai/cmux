@@ -5,20 +5,27 @@
 // Chromium's permission state and CoreLocationProvider run unchanged on the helper's worker, which runs
 // CoreLocation under the helper's own grant (cmux-tui/crates/cmux-rd-host/src/browser_location.rs).
 //
-// A tab gets positions only after the person allowed its page (or cmux's site store answered for them):
-// cmux_shim_permission_continue opens that tab's session in the worker with a single-use consent before
-// Chromium hears the Allow, and the tab's close ends it. Chromium's watch is process wide; the worker
-// refuses it (permission denied) while no session is open, and stops CoreLocation with the last one.
+// A page gets positions only after the person allowed its site (or cmux's site store answered for them):
+// cmux_shim_permission_continue opens that site's session in the worker with a single-use consent before
+// Chromium hears the Allow. Chromium applies the Allow once, as a grant for the origin that serves every
+// tab showing it until the last one closes or navigates away; the site's session lasts exactly as long
+// (location_sessions.h). A grant whose site lost its session (the worker refused the open, was not
+// running, or ended) is taken back, so the page's next use asks cmux again. Chromium's watch is process
+// wide; the worker refuses it (permission denied) while no session is open, and stops CoreLocation with
+// the last one.
 //
 // Threads: every call here runs on the UI thread (the fork's handler, the worker's lines posted by
-// shim_capture.mm, the permission answer, the tab's close), so this state has no lock. The fork's
-// location calls take any thread.
+// shim_capture.mm, the permission answer, the tab's commits and close), so this state has no lock. The
+// fork's location calls take any thread.
 
 #include <cmath>
-#include <set>
 #include <string>
 
+#include "include/base/cef_callback.h"
+#include "include/cef_task.h"
 #include "include/cef_values.h"
+#include "include/wrapper/cef_closure_task.h"
+#include "location_sessions.h"
 #include "shim_internal.h"
 
 namespace cmux_shim {
@@ -41,8 +48,8 @@ struct PageLocation {
   bool started = false;
   // ForgetLocation ran: nothing reaches the fork or the worker any more.
   bool forgotten = false;
-  // Tabs with an open session in the worker.
-  std::set<int> sessions;
+  // Each tab's site and the sites with a session in the worker.
+  cmux_capture::LocationSessions sessions;
   // Chromium watches, and how.
   bool watching = false;
   bool high_accuracy = false;
@@ -65,6 +72,33 @@ bool Live() {
   return state().requested && !state().forgotten && !CaptureShuttingDown();
 }
 
+bool OpenSession(uint64_t id, int64_t browser, const std::string& origin) {
+  return OpenLocationInCaptureWorker(id, browser, origin);
+}
+
+bool CloseSession(const std::string& origin) {
+  return CloseLocationInCaptureWorker(origin);
+}
+
+// Takes back Chromium's one-time location grant of `origin` in the profile of each tab that shows it:
+// with no session in the worker the page would get only denials, and Chromium would not ask cmux again
+// while the grant lasts. Only an Allow is taken back (a site with a session again keeps its grant); a
+// Block stays.
+void RevokeGrant(const std::string& origin) {
+  PageLocation& s = state();
+  if (!Live() || origin.empty() || s.sessions.has(origin)) return;
+  const CefString url(origin + "/");
+  for (int64_t id : s.sessions.TabsOn(origin)) {
+    CefRefPtr<CefBrowser> browser = BrowserById(static_cast<int>(id));
+    CefRefPtr<CefRequestContext> context = browser ? browser->GetHost()->GetRequestContext() : nullptr;
+    if (!context ||
+        context->GetContentSetting(url, url, CEF_CONTENT_SETTING_TYPE_GEOLOCATION) != CEF_CONTENT_SETTING_VALUE_ALLOW) {
+      continue;
+    }
+    context->SetContentSetting(url, url, CEF_CONTENT_SETTING_TYPE_GEOLOCATION, CEF_CONTENT_SETTING_VALUE_DEFAULT);
+  }
+}
+
 void ReportError(int code, const char* message) {
   if (Live()) fork_api().geolocation_error(code, message);
 }
@@ -73,7 +107,7 @@ void RequestPermission(void*) {
   PageLocation& s = state();
   if (!Live()) return;
   // macOS's prompt comes from the worker only for a page the person allowed: asked once a session opens.
-  if (s.sessions.empty() || !SendToCaptureWorker("{\"request_permission\":{\"kind\":\"location\"}}")) {
+  if (!s.sessions.any() || !SendToCaptureWorker("{\"request_permission\":{\"kind\":\"location\"}}")) {
     s.permission_wanted = true;
   }
 }
@@ -127,8 +161,7 @@ void InstallExternalLocation() {
 
 bool AllowPageLocation(int browser_id, const std::string& origin) {
   PageLocation& s = state();
-  if (!Live() || !OpenLocationInCaptureWorker(browser_id, origin)) return false;
-  s.sessions.insert(browser_id);
+  if (!Live() || !s.sessions.Allow(browser_id, origin, &OpenSession)) return false;
   if (s.permission_wanted && SendToCaptureWorker("{\"request_permission\":{\"kind\":\"location\"}}")) {
     s.permission_wanted = false;
   }
@@ -151,30 +184,43 @@ void LocationLine(CefRefPtr<CefDictionaryValue> line) {
   } else if (CefRefPtr<CefDictionaryValue> error = line->GetDictionary("location_error")) {
     api.geolocation_error(static_cast<int>(Number(error, "code", kPositionUnavailable)),
                           error->GetString("message").ToString().c_str());
+  } else if (CefRefPtr<CefDictionaryValue> refused = line->GetDictionary("location_refused")) {
+    // A refused open (it has the request's id; others are the page's own denial): its site may have no
+    // session now.
+    if (refused->GetType("id") == VTYPE_INT || refused->GetType("id") == VTYPE_DOUBLE) {
+      RevokeGrant(state().sessions.Refused(static_cast<uint64_t>(Number(refused, "id", 0))));
+    }
   }
+}
+
+void RevokeUnservedLocation(const std::string& origin) {
+  // After Chromium applied the Allow this answer gave (a later task on this thread).
+  CefPostTask(TID_UI, base::BindOnce(&RevokeGrant, cmux_capture::LocationSessions::OriginOf(origin)));
+}
+
+void PageLocationNavigated(int browser_id, const std::string& url) {
+  if (Live()) state().sessions.Navigated(browser_id, url, &CloseSession);
 }
 
 void LocationWorkerGone() {
   PageLocation& s = state();
-  // Its sessions ended with it: a page asks again (and the person's Allow opens a session in a new worker).
-  s.sessions.clear();
+  // Its sessions ended with it: their sites' grants are taken back, so a page asks again (and the person's
+  // Allow opens a session in a new worker).
+  for (const std::string& origin : s.sessions.Gone()) RevokeGrant(origin);
   if (!Live()) return;
   if (s.watching) ReportError(kPositionUnavailable, "the location helper ended");
   fork_api().geolocation_permission(kNotDetermined);
 }
 
 void ForgetPageLocation(int browser_id) {
-  PageLocation& s = state();
-  if (s.sessions.erase(browser_id) && Live()) {
-    SendToCaptureWorker("{\"location_close\":{\"browser\":" + std::to_string(browser_id) + "}}");
-  }
+  if (Live()) state().sessions.Closed(browser_id, &CloseSession);
 }
 
 void ForgetLocation() {
   // The fork keeps its handler through CefShutdown; from here it does nothing, and the worker ends with
   // ForgetCaptures (its channel closes).
   state().forgotten = true;
-  state().sessions.clear();
+  state().sessions = cmux_capture::LocationSessions();
 }
 
 }  // namespace cmux_shim

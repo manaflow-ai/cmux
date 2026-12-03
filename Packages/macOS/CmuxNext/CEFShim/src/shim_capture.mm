@@ -51,8 +51,6 @@ struct ExternalCapture {
   std::map<std::string, cmux_capture::Consent> consents;
   // Devices streaming from the worker; a device's id is its worker stream id.
   std::set<uint64_t> devices;
-  // The id of the last location_open (shim_location.mm), for the worker's refusal.
-  uint64_t location_requests = 0;
 };
 
 std::mutex& lock() {
@@ -237,12 +235,18 @@ bool SendToCaptureWorker(const std::string& line) {
   return !ShuttingDown() && s.client && s.client->pid() && s.client->Send(line);
 }
 
-bool OpenLocationInCaptureWorker(int browser_id, const std::string& origin) {
+bool OpenLocationInCaptureWorker(uint64_t id, int64_t browser_id, const std::string& origin) {
   std::lock_guard<std::mutex> hold(lock());
   ExternalCapture& s = state();
   if (ShuttingDown() || !s.client || !s.client->pid()) return false;
   // The consent never leaves this lock: minted for this tab and origin, sent once.
-  return s.client->OpenLocation(++s.location_requests, s.client->Mint("location", "location", browser_id, origin));
+  return s.client->OpenLocation(id, s.client->Mint("location", "location", browser_id, origin));
+}
+
+bool CloseLocationInCaptureWorker(const std::string& origin) {
+  std::lock_guard<std::mutex> hold(lock());
+  ExternalCapture& s = state();
+  return !ShuttingDown() && s.client && s.client->pid() && s.client->CloseLocation(origin);
 }
 
 void InstallExternalCapture() {

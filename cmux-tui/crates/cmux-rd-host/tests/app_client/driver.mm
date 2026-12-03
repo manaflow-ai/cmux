@@ -198,7 +198,9 @@ int main(int argc, char** argv) {
   // one-time grant for the page's site that lasts while any tab shows it, and so does the site's
   // session in the worker.
   cmux_capture::LocationSessions sessions;
-  const cmux_capture::LocationSessions::Send send = [&](const std::string& line) { return client->Send(line); };
+  const cmux_capture::LocationSessions::Close close = [&](const std::string& origin) {
+    return client->CloseLocation(origin);
+  };
   const cmux_capture::LocationSessions::Open open = [&](uint64_t id, int64_t browser, const std::string& origin) {
     return client->OpenLocation(id, client->Mint("location", "location", browser, origin));
   };
@@ -209,22 +211,22 @@ int main(int argc, char** argv) {
     consent.token[0] = consent.token[0] == '0' ? '1' : '0';
     return client->OpenLocation(id, consent);
   };
-  sessions.Navigated(21, "https://maps.example/route?to=home", send);
-  sessions.Navigated(22, "https://maps.example/", send);
-  sessions.Navigated(23, "https://news.example/today", send);
+  sessions.Navigated(21, "https://maps.example/route?to=home", close);
+  sessions.Navigated(22, "https://maps.example/", close);
+  sessions.Navigated(23, "https://news.example/today", close);
   Check(sessions.Allow(21, "https://maps.example/", open), "the person's Allow opens the site's session");
   Check(WaitLine("\"location\"").find("\"status\":2") != std::string::npos, "the site's session answers its status");
   // The tab that asked closes. Tab 22 still shows the site, so Chromium still serves it without asking.
-  sessions.Closed(21, send);
+  sessions.Closed(21, close);
   client->WatchLocation(false);
   Check(!WaitLine("\"position\"").empty(), "a second tab of the site gets positions after the first closed");
   // about:blank keeps the origin of the page that opened it, and so does a page of the same site.
-  sessions.Navigated(22, "about:blank", send);
-  sessions.Navigated(22, "https://maps.example/search?q=coffee", send);
+  sessions.Navigated(22, "about:blank", close);
+  sessions.Navigated(22, "https://maps.example/search?q=coffee", close);
   client->WatchLocation(false);
   Check(!WaitLine("\"position\"").empty(), "the site's tab still shows it");
   // The site's last tab navigates to another site: the session ends with Chromium's grant.
-  sessions.Navigated(22, "https://news.example/", send);
+  sessions.Navigated(22, "https://news.example/", close);
   client->WatchLocation(false);
   Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
         "the site's last tab leaving ends its session");

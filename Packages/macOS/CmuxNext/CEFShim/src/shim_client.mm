@@ -640,6 +640,8 @@ class Client : public CefClient,
 
   void OnAddressChange(CefRefPtr<CefBrowser> browser, CefRefPtr<CefFrame> frame, const CefString& url) override {
     if (frame->IsMain()) {
+      // A site's location session lasts while a tab shows it, as Chromium's one-time grant does.
+      PageLocationNavigated(browser->GetIdentifier(), url.ToString());
       Emit(CMUX_SHIM_ADDRESS, browser->GetIdentifier(), 0, 0, 0, DisplayAddress(browser, url.ToString()));
     }
   }
