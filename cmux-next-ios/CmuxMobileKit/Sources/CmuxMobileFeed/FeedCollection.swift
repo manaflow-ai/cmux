@@ -220,6 +220,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var pendingShowsNewest = true
     /// A commit is applying its snapshot (``commit``).
     private var committing = false
+    /// An edge request was skipped (the list behind the store, or moved by itself): the next commit,
+    /// or the rest check, asks again.
+    private var edgeSkipped = false
     /// When the last commit began: until a moment after, UIKit may put the update's offset back.
     private var committedAt: CFTimeInterval = 0
     /// What the edge requests decided, newest last (DEBUG; tests print it when a page or return is missing).
@@ -581,7 +584,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         // Any re-measure off the top keeps the reader's row (a refresh error, the sync state, the
         // needs-you chip change the header's height).
-        let anchor = !syncAtTop() && !jumpingToTop ? visibleAnchor() : nil
+        let anchor = !syncAtTop() && !jumpingToTop && !atOffsetTop(collectionView) ? visibleAnchor() : nil
         #if DEBUG
         FeedShiftProbe.shared.did("header \(Int(headerHeight))->\(Int(height))\(anchor == nil ? " no anchor" : "")")
         #endif
@@ -819,7 +822,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             committing = wasCommitting
             // Once this update is over and the list rests, the edges are checked from where the reader
             // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
-            if store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
+            if edgeSkipped, store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
         }
         lastWalk = nil
         walkLaidOut = nil
@@ -859,6 +862,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The reader's row is kept (``readerRow(changing:)``): a changed row the top edge cuts grows or shrinks
         // above it (keeping that row's top moved every row on screen by its change, FEED-15: 210 pt, "apply +0 re1").
         var anchor = keepsPlace ? readerRow(changing: reconfiguring) : nil
+        // At the true top while deep (the window's top is not the Feed's), a place is kept only for rows
+        // coming in above the reader's row (a newer page read back, FEED-15). Rows measured there
+        // otherwise pushed the list off its top (fleet run at 56415354: 13 pt).
+        if let kept = anchor, atOffsetTop(collectionView) {
+            let inserted = Set(plan.inserted)
+            if !keys.prefix(while: { $0.0 != kept.id }).contains(where: { inserted.contains($0.0) }) { anchor = nil }
+        }
         // Shown rows that change above the reader's row (a change that starts above the visible top: a permission
         // resolved above the screen; or a cut row's whole change) move the list first by what they gain, as in
         // ``refreshRows``, so the table's update begins where it must end.
@@ -1408,7 +1418,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let reader = jumpingToTop ? nil : read.flatMap { present.contains($0) ? $0 : nil } ?? readerRow(changing: Set(present))?.id
         let first = jumpingToTop ? nil : present.lazy.compactMap { self.readerAnchor($0, to: keys[$0], reader: reader) }.first
         let keepsPlace = !jumpingToTop && (first != nil || !syncAtTop())
-        var anchor = first ?? (keepsPlace ? visibleAnchor(excluding: Set(present)) : nil)
+        // At the true top (deep: not the Feed's top) a re-measure keeps no place but a changed row's own.
+        var anchor = first ?? (keepsPlace && !atOffsetTop(collectionView) ? visibleAnchor(excluding: Set(present)) : nil)
         // Kept where the reader sees it: its cell's frame, which the table's row rect can be ahead of (a row above
         // measured since the last layout pass moves the rect, not yet the cells).
         if let kept = anchor, let shown = cell(kept.id) { anchor?.delta = shown.frame.minY - collectionView.contentOffset.y }
@@ -1841,6 +1852,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // they land at the top (not above a kept row) until the return is in.
             if store.newerOnDisk > 0 {
                 jumpReturn = true
+                keptAnchor = nil
                 store.restoreWindow()
             }
         } else {
@@ -1857,7 +1869,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             let top = -view.adjustedContentInset.top
             if abs(view.contentOffset.y - top) > 0.25 {
                 trace("land \(Int(view.contentOffset.y))->\(Int(top))")
-                view.contentOffset.y = top
+                // Stops a scroll animation still running (a plain set leaves it to move the list on).
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: top), animated: false)
             }
             view.layoutIfNeeded()
             if abs(view.contentOffset.y + view.adjustedContentInset.top) <= 0.25 { return true }
@@ -2365,6 +2378,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             #if DEBUG
             logEdge("skip behind c=\(committing) h=\(heldUntilRest) a=\(applyScheduled) b=\(batchInFlight)")
             #endif
+            edgeSkipped = true
             return
         }
         // A non-animated update puts its starting offset back a turn later (``restoreAfterUpdate``):
@@ -2375,14 +2389,16 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let now = CACurrentMediaTime()
         let userMoves = view.isTracking || view.isDecelerating
         guard userMoves || (now - committedAt >= Self.restQuiet && now - lastMotion >= Self.restQuiet) else {
+            edgeSkipped = true
             watchForRest()
             return
         }
+        edgeSkipped = false
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
         let reach = Self.loadOlderLead + Self.edgeMargin
         #if DEBUG
-        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
+        logEdge("edge rows=\(rows) \(first)...\(last) top=\(top) y=\(Int(view.contentOffset.y + view.adjustedContentInset.top)) row0=\(Int(view.rectForRow(at: IndexPath(row: 0, section: 1)).minY)) old=\(store.olderOnDisk) new=\(store.newerOnDisk)")
         #endif
         // No newer page to ask for: the window's rows end within reach below (a short or folded
         // window), or a filter shows them (its page may add no row to show and so never asks for the next).
@@ -2417,9 +2433,17 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
     @discardableResult
     private func returnToNewestAtTop(_ view: UITableView) -> Bool {
-        guard store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5,
-              !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
-              latest.last?.id == store.visibleItems.last?.id else { return false }
+        // At the window's top: its first event row shows whole (the chips above it may be scrolled away).
+        let visibleTop = view.contentOffset.y + view.adjustedContentInset.top
+        let firstRowTop = view.numberOfSections > 1 && view.numberOfRows(inSection: 1) > 0
+            ? view.rectForRow(at: IndexPath(row: 0, section: 1)).minY : 0
+        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + 0.5 else { return false }
+        guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else {
+            // Behind the store: the next commit asks again.
+            edgeSkipped = true
+            return true
+        }
         // A scroll's end callback comes in the frame of its last move: the rest check asks again once
         // the list is still (it calls `checkEdgePages`).
         guard !isMoving(view) else {
@@ -2427,12 +2451,27 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             return true
         }
         #if DEBUG
-        logEdge("return to newest new=\(store.newerOnDisk)")
+        logEdge("return to newest new=\(store.newerOnDisk) y=\(Int(visibleTop))")
         #endif
+        // The newest land at the Feed's top, the chips above them shown (nothing on screen moves but
+        // the chips coming back).
+        // A place kept for the deep window is not put back over the return (reviews 16, 17).
+        keptAnchor = nil
+        if visibleTop > 0.5 {
+            restoringOffset = true
+            view.contentOffset.y = -view.adjustedContentInset.top
+            restoringOffset = false
+        }
         jumpReturn = true
         store.restoreWindow()
         syncAtTop()
         return true
+    }
+
+    /// Whether the list's offset is at its true top (within half a point).
+    private func atOffsetTop(_ view: UITableView?) -> Bool {
+        guard let view else { return false }
+        return view.contentOffset.y + view.adjustedContentInset.top <= 0.5
     }
 
     /// Clears the marks of a window away from the Feed's top once the rows committed were taken with
