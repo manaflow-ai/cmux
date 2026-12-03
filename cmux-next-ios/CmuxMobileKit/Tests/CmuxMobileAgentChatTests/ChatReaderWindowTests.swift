@@ -291,7 +291,9 @@ import UIKit
         #expect(store.turnBefore(0)?.id == predecessor, "after the move the edit forks after \(predecessor)")
     }
 
-    @Test func aRunningTurnBehindTheWindowStaysInMemoryAndTheCapHoldsOnceItEnds() async throws {
+    // (A chat runs one turn at a time: the running turn is the newest, so the trim keeps it; what
+    // can break is the cap while a queue runs behind the window, and the stream finding its turn.)
+    @Test func aTurnRunningAfterAQueueBehindTheWindowStreamsAndTheCapHolds() async throws {
         let store = Self.longChat(600)
         await Self.scrollUp(store, to: 200)
         // A queue runs 300 turns behind the window (the trim moves them to disk as they end), then

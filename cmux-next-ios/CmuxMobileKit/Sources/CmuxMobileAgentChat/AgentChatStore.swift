@@ -1925,8 +1925,9 @@ public final class AgentChatStore {
         isLoadingNewer = false
         newerLoad = nil
         guard let gap = newerGapIndex else {
-            // A page with no window to land under would be lost: loads run only below a window.
-            assert(page.isEmpty, "a newer page landed with no reader's window")
+            // A page with no window to land under would be lost: loads run only below a window, and
+            // a jump waits for them (a window whose last turn left memory is not that case).
+            assert(page.isEmpty || newerGapAfter != nil, "a newer page landed after a jump cleared the window")
             return
         }
         turnsOnDiskNewer = page.isEmpty ? 0 : max(0, turnsOnDiskNewer - page.count)
