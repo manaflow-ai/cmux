@@ -25,6 +25,13 @@ use super::view_state;
 /// VM is untrusted).
 pub(super) const MAX_INFLIGHT: usize = 64;
 
+/// The `app.*` ops the supervisor answers itself, never the provider's `app` family: an app's
+/// storage, a pane's open flow and a view's kept state. A new `app.*` op is one of these, or a
+/// decision recorded here first (provider_tests).
+pub(super) fn supervisor_app_op(op: &str) -> bool {
+    op.starts_with("app.storage.") || pane_flow::owns(op) || op == view_state::OP
+}
+
 fn error(code: &str, message: impl Into<String>) -> Value {
     json!({ "code": code, "message": message.into(), "retryable": false })
 }
@@ -141,7 +148,7 @@ impl Supervisor {
         }
         // Ops the daemon does not own go to their provider (the Mac app), or
         // fail at once when none is connected (APP-R1).
-        let supervisor_op = op.starts_with("app.storage.")
+        let supervisor_op = supervisor_app_op(&op)
             || op == "net.fetch"
             || signal_sources::owns(&op)
             || self.github_read(&op, &params);
