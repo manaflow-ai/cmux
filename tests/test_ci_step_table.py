@@ -3668,6 +3668,14 @@ class CrateResults(unittest.TestCase):
         ws = crate_results.Workspace(crate_results.tree_files(root), crate_results.disk_reader(root))
         return {n: crate_results.crate_key(ws, f, n, fl, ts, crate_results.step_doc({})) for n, f, fl, ts in crate_results.crates(ws, self.ARGS)}
 
+    def test_daemon_step_selects_acpmux_shards_and_keys_the_selector(self):
+        step = ci_steps.load().steps[crate_results.STEP]
+        selector = "scripts/ci/acpmux-test-shards.py"
+        self.assertIn(selector, step.inputs)
+        self.assertIn(f"python3 ../{selector} cmux_next_", step.run)
+        self.assertIn("export ACPMUX_TEST_SHARD", step.run)
+        self.assertNotEqual(self.keys({selector: "# old selector"}), self.keys({selector: "# new selector"}))
+
     def test_a_crate_key_moves_with_its_files_its_path_deps_and_what_it_names_outside_it(self):
         base = self.keys()
         dep = self.keys({"cmux-tui/crates/c/src/lib.rs": "pub fn c() { 1; }\n"})

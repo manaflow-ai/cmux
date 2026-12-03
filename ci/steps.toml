@@ -4208,6 +4208,7 @@ inputs = [
   "cmux-tui/**",
   "schemas/settings/**",
   "scripts/ci/cmux-next-daemon-test-packages.sh",
+  "scripts/ci/acpmux-test-shards.py",
   "scripts/cmux-next/cargo-locks.py",
   "scripts/ci/cmux-tui-test-target.sh",
   "scripts/ci/r2-cache.sh",
@@ -4240,6 +4241,11 @@ export CARGO_NET_RETRY=10 CARGO_HTTP_TIMEOUT=120 CARGO_HTTP_MULTIPLEXING=false T
 # runner's memory budget after an unrestricted compile killed rustc with SIGKILL: at most two rustc, and one when the
 # memory does not hold 16 GiB for each (a 24 GiB pool slot SIGKILLed both at -j2: runs 46151362183, 46159118214).
 export GHOSTTY_ZIG_SOURCE=ghostty-next CARGO_INCREMENTAL=0
+# Match the artifact gate's acpmux test profile and compile only the lib test shards the filter can run.
+# An unreadable selector leaves the shard empty, which compiles every shard.
+export CARGO_PROFILE_DEV_PACKAGE_ACPMUX_DEBUG=0 CARGO_PROFILE_DEV_PACKAGE_ACPMUX_CODEGEN_UNITS=16
+ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ || true)"
+export ACPMUX_TEST_SHARD
 CARGO_BUILD_JOBS="$(env -u CARGO_BUILD_JOBS bash ../scripts/ci/cargo-mem-jobs.sh --gib-per-job "${CMUX_DAEMON_GIB_PER_RUSTC:-16}" --max 2)"
 export CARGO_BUILD_JOBS
 unset CMUX_ZIG ZIG

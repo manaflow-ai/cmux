@@ -61,7 +61,8 @@ REUSED_ALL = "REUSED_ALL"  # plan's answer when every crate hit: an empty answer
 SHARED = (
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo/config.toml",
     ".cargo/config.toml", "ghostty-next", "scripts/ci/zig-tarballs.sha256",
-    "scripts/ci/cmux-next-daemon-test-packages.sh", "scripts/cmux-next/cargo-locks.py", "scripts/ci/crate_results.py",
+    "scripts/ci/cmux-next-daemon-test-packages.sh", "scripts/ci/acpmux-test-shards.py",
+    "scripts/cmux-next/cargo-locks.py", "scripts/ci/crate_results.py",
 )
 DEP_SECTIONS = ("dependencies", "dev-dependencies", "build-dependencies")
 LITERAL = re.compile(rb'"([^"\\\n]{1,240})"')
