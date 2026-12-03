@@ -246,30 +246,53 @@ import UIKit
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        // Every step is logged (a page landing, the stream appending, each frame's reader position,
+        // and what PagedList says it did), pass or fail, so two hosts compare step by step.
+        var log: [String] = []
+        let probe = PagedListProbe()
+        probe.pageLanded = { shift, rows in log.append("  probe pageLanded shift=\(String(format: "%.2f", shift)) rows=\(rows)") }
+        probe.landingDetail = { shift, detail in log.append("  probe landingDetail shift=\(String(format: "%.2f", shift)) \(detail)") }
+        probe.shiftDetail = { shift, detail in log.append("  probe shiftDetail shift=\(String(format: "%.2f", shift)) \(detail)") }
+        list.paged.probe = probe
+        func state(_ step: String, _ reading: String? = nil) {
+            let y = reading.flatMap { list.layout.top(of: $0) }.map { $0 - transcript.scroll.contentOffset.y }
+            log.append("\(step): offset=\(String(format: "%.1f", transcript.scroll.contentOffset.y)) size=\(String(format: "%.1f", transcript.scroll.contentSize.height)) "
+                + "readerY=\(y.map { String(format: "%.2f", $0) } ?? "-") applies=\(list.applies) shown=\(list.shownIDs.count) "
+                + "layout=\(list.layout.items.count) cv=\(list.collectionView.numberOfItems(inSection: 0)) exact=\(list.layout.items.filter(\.exact).count) "
+                + "turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") loadingEarlier=\(transcript.store.isLoadingEarlier) "
+                + "following=\(transcript.surface.following) tracking=\(transcript.scroll.isTracking) decel=\(transcript.scroll.isDecelerating)")
+        }
         transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
         await transcript.settle()
         transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
         await transcript.settle()
         let before = try #require(transcript.reading())
+        log.append("reader \(before.id) at y=\(String(format: "%.2f", before.y))")
+        state("start", before.id)
         var worst: CGFloat = 0
         for page in 0 ..< 3 {
             for n in 0 ..< 20 {
                 transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
             }
+            state("page \(page) streamed", before.id)
             let first = 30 - (page + 1) * 10
             transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
-            await transcript.settle()
-            let list = transcript.controller.transcriptList
-            let top = try #require(list.layout.top(of: before.id),
-                                   "page \(page): the row being read left the list (turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-"), shown \(list.visibleRowIDs.prefix(3)), offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height))")
-            let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
-            if moved > 0.5 {
-                Attachment.record("page \(page): moved \(moved) pt; shown \(list.visibleRowIDs.prefix(3)); offset \(transcript.scroll.contentOffset.y) of \(transcript.scroll.contentSize.height); following \(transcript.surface.following); turns \(transcript.store.turns.first?.id ?? "-")...\(transcript.store.turns.last?.id ?? "-")", named: "stream-prepend-\(page).txt")
+            state("page \(page) landed in the store", before.id)
+            for frame in 0 ..< 8 {
+                try? await Task.sleep(for: .milliseconds(20))
+                transcript.controller.view.layoutIfNeeded()
+                CATransaction.flush()
+                state("page \(page) frame \(frame)", before.id)
             }
+            let top = try #require(list.layout.top(of: before.id),
+                                   "page \(page): the row being read left the list\n\(log.joined(separator: "\n"))")
+            let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
             worst = max(worst, moved)
         }
+        Attachment.record(log.joined(separator: "\n"), named: "stream-prepend-trace.txt")
         #expect(transcript.store.turns.first?.id == "t0")
-        #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt")
+        #expect(worst <= 0.5, "an older page while a turn streamed moved the row being read \(worst) pt (trace attached)")
     }
 }
 #endif
