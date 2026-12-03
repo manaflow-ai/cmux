@@ -813,10 +813,14 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     #if DEBUG
     @ObservationIgnored private var tracedOffset: CGFloat?
     @ObservationIgnored private var lastRestTrace: CFTimeInterval = 0
+    /// Symbolicating a call stack takes about 9 ms of main thread (dladdr for every frame); four a second was a
+    /// third of the Feed's main thread in a Time Profiler scroll and its frame hitches. Only on request.
+    private static let restStacks = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_REST_STACKS"] == "1"
 
     /// DEBUG: an offset move of more than 2 pt while the person does not move the list goes to the trace with
     /// who made it (the Feed's own frames and PagedList's, from the call stack): a list at rest moved only by
-    /// the list's own keeping, a jump to the newest, or the Feed.
+    /// the list's own keeping, a jump to the newest, or the Feed. The callers' frames only with
+    /// CMUX_MOBILE_FEED_REST_STACKS=1.
     private func traceRestMove(_ list: UIScrollView) {
         let y = list.contentOffset.y
         defer { tracedOffset = y }
@@ -827,6 +831,10 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         let now = CACurrentMediaTime()
         guard now - lastRestTrace > 0.25 else { return }
         lastRestTrace = now
+        guard Self.restStacks else {
+            trace("rest move \(Int(was))->\(Int(y))")
+            return
+        }
         // The frames that say who moved it: the list's, the Feed's (not this observer's), accessibility's,
         // and UIKit's own offset setters, each as its symbol (up to " + offset").
         let who = Thread.callStackSymbols.dropFirst(3).prefix(40).compactMap { frame -> String? in
