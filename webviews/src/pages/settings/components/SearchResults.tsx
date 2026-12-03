@@ -1,5 +1,5 @@
-import { memo, useMemo, useState, lazy, Suspense } from "react";
-import { categoryById, shownCategories, sidebarSections } from "../categories";
+import { memo, useMemo, lazy, Suspense } from "react";
+import { categoryById, shownCategories, sidebarSections, type CategoryGroup } from "../categories";
 import { shallowEqual, useSettingsSelector, useStore, useSettingsRouter } from "../context";
 import type { SettingsState } from "../store";
 import { Icon } from "../icons";
@@ -9,7 +9,8 @@ import { rowsByKey } from "../schema";
 import { t, text } from "../strings";
 import { CHIEF_PET_ROWS } from "../cardRows";
 import { AskCmuxRow } from "./AskCmuxRow";
-import { GroupList } from "./GroupList";
+import { GroupList, SearchCategory } from "./GroupList";
+import { SearchMarks } from "./Highlight";
 import { Button } from "../../../ui/Button";
 
 /** Each category's page title (the sidebar section that holds it), for a result's crumb. */
@@ -36,28 +37,43 @@ const JoinGroup = lazy(() => import("./DevicesCard").then(({ JoinGroup }) => ({ 
  * the last matching row: End, Vim's G and Emacs' M-> reach it before the rows above it draw. */
 const FIRST_FRAME_ROWS = 12;
 
+// The Chief category's groups without the rows its Pet card draws: one list per schema, so each
+// group keeps its object across keys and its memoized SearchGroup skips the keys that leave it as is.
+const petFree = new WeakMap<readonly CategoryGroup[], CategoryGroup[]>();
+function withoutPetRows(groups: readonly CategoryGroup[]): CategoryGroup[] {
+  let kept = petFree.get(groups);
+  if (!kept) {
+    kept = groups
+      .map((group) => ({ ...group, rows: group.rows.filter((row) => !CHIEF_PET_ROWS.has(row.key)) }))
+      .filter((group) => group.rows.length > 0);
+    petFree.set(groups, kept);
+  }
+  return kept;
+}
+
 /**
  * Matching rows from every category, editable in place, grouped by category under a crumb, its
  * page then the category ("AI › Agents"; a page's own category is just its name), so a result says
- * where it lives among the six pages (findings G6, the search-first layout's results). Every
- * row keeps its slot while the filter is on: a row that stops matching hides and one that starts
- * matching shows, at once, as a keystroke's results should (no motion on what the keyboard changes
- * many times a minute). Page-only places match beside the rows (search.ts `PagePlace`): Settings >
+ * where it lives among the six pages (findings G6, the search-first layout's results). Only
+ * matching categories, groups and rows draw, at once, as a keystroke's results should (no motion on
+ * what the keyboard changes many times a minute); a category or group far from the viewport is one
+ * box until a scroll brings it near (GroupList's SearchCategory and SearchGroup). Page-only places match beside the rows (search.ts `PagePlace`): Settings >
  * Devices' join consent switches show, live, under Devices.
  */
 // A memo component: the page draws again on any change to its state (the host's lists among them),
 // and the results take only the query.
 // perf-hot: 8ms settings-search-key (each key typed into the search: its whole page, busy p95)
-export const SearchResults = memo(function SearchResults({ query, paused = false }: { query: string; paused?: boolean }) {
+export const SearchResults = memo(function SearchResults({ query }: { query: string }) {
   // Only what the filter reads: the values (a search finds a row by its value), the owner's
   // revision, whether the host is a DEV build and Devices' join consent state. The host's lists, connectivity and every other
-  // part of the page's state change without filtering again or drawing the results. Paused (hidden
-  // after a search), the results keep the inputs they last showed: a value written on a category
-  // page filters nothing until a search shows them again.
-  const live = useSettingsSelector(searchInputs, shallowEqual);
-  const [kept, setKept] = useState(live);
-  if (!paused && kept !== live) setKept(live);
-  const { rows, revision, devBuild, join } = paused ? kept : live;
+  // part of the page's state change without filtering again or drawing the results.
+  const { rows, revision, devBuild, join } = useSettingsSelector(searchInputs, shallowEqual);
+  return <Results query={query} rows={rows} revision={revision} devBuild={devBuild} join={join} />;
+});
+
+type SearchInputs = ReturnType<typeof searchInputs>;
+
+const Results = memo(function Results({ query, rows, revision, devBuild, join }: { query: string } & SearchInputs) {
   const store = useStore();
   const categories = useMemo(() => shownCategories(devBuild), [devBuild]);
   const matches = useMemo(
@@ -87,9 +103,9 @@ export const SearchResults = memo(function SearchResults({ query, paused = false
   }, [devBuild, modelMatches.models, query]);
   const router = useSettingsRouter();
   const empty = shown.size === 0 && places.length === 0 && pages.length === 0 && !modelMatches.cloud;
-  // The first matching rows in the page's order draw their editors at once; the others when they come
-  // near the viewport (GroupList's SearchSlot), so a keystroke costs the rows a window shows, not
-  // every match.
+  // The first matching rows in the page's order draw their editors at once; the others, and their
+  // groups, when they come near the viewport (GroupList), so a keystroke costs the rows a window
+  // shows, not every match.
   const eager = useMemo(() => {
     const first = new Set<string>();
     let last: string | undefined;
@@ -110,99 +126,112 @@ export const SearchResults = memo(function SearchResults({ query, paused = false
     return name && name !== text(category.title) ? name : null;
   };
   return (
-    <div className="search-results" data-search-results="">
-      <div className="empty" data-open={empty ? "" : undefined} hidden={!empty}>
-        <p>{t("settingsPage.noResults")}</p>
-        {empty && query.trim() ? <AskCmuxRow words={query} onAsk={() => void store.askCmux(query)} /> : null}
-      </div>
-      {(pages.length > 0 || modelMatches.cloud) && (
-        <div className="search-pages" data-search-pages="">
-          {pages.map((page) => {
-            const section = sidebarSections.find((run) => run.categories.includes(page.id))?.title;
-            return (
+    // The query reaches the marked texts alone (Highlight): no row, slot or group draws again for its marks.
+    <SearchMarks value={query}>
+      <div className="search-results" data-search-results="" data-matches={shown.size}>
+        <div className="empty" data-open={empty ? "" : undefined} hidden={!empty}>
+          <p>{t("settingsPage.noResults")}</p>
+          {empty && query.trim() ? <AskCmuxRow words={query} onAsk={() => void store.askCmux(query)} /> : null}
+        </div>
+        {(pages.length > 0 || modelMatches.cloud) && (
+          <div className="search-pages" data-search-pages="">
+            {pages.map((page) => {
+              const section = sidebarSections.find((run) => run.categories.includes(page.id))?.title;
+              return (
+                <Button
+                  bare
+                  type="button"
+                  className="ask-cmux search-page"
+                  key={page.id}
+                  data-page-hit={page.id}
+                  onClick={() => router.history.push(sectionHref(page.id))}
+                >
+                  <Icon name="arrow.turn.down.right" />
+                  <span className="ask-cmux-text">
+                    <span className="ask-cmux-title">{text(page.title)}</span>
+                    {section ? <span className="ask-cmux-words">{text(section)}</span> : null}
+                  </span>
+                </Button>
+              );
+            })}
+            {modelMatches.cloud && (
               <Button
                 bare
                 type="button"
                 className="ask-cmux search-page"
-                key={page.id}
-                data-page-hit={page.id}
-                onClick={() => router.history.push(sectionHref(page.id))}
+                data-page-hit="cloudModels"
+                onClick={() => router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS))}
               >
                 <Icon name="arrow.turn.down.right" />
                 <span className="ask-cmux-text">
-                  <span className="ask-cmux-title">{text(page.title)}</span>
-                  {section ? <span className="ask-cmux-words">{text(section)}</span> : null}
+                  <span className="ask-cmux-title">{t("settingsWindow.cloud.models.title")}</span>
+                  <span className="ask-cmux-words">{text(categoryById("cloud").title)}</span>
                 </span>
               </Button>
-            );
-          })}
-          {modelMatches.cloud && (
-            <Button
-              bare
-              type="button"
-              className="ask-cmux search-page"
-              data-page-hit="cloudModels"
-              onClick={() => router.history.push(sectionHref("cloud", CLOUD_MODELS_FOCUS))}
+            )}
+          </div>
+        )}
+        {categories.map((category) => {
+          const joinShown = join !== null && places.some((place) => place.category === category.id);
+          // A category with no match draws nothing: hidden sections cost a one-letter search their
+          // groups and slots, and a keystroke that brings one back draws only its boxes (GroupList).
+          if (!joinShown && !category.groups.some((group) => group.rows.some((row) => shown.has(row.key)))) return null;
+          const pet = category.id === "chief";
+          const petRows = pet
+            ? new Set(
+                category.groups
+                  .flatMap((group) => group.rows)
+                  .filter((row) => shown.has(row.key) && CHIEF_PET_ROWS.has(row.key))
+                  .map((row) => row.key),
+              )
+            : null;
+          const groups = pet ? withoutPetRows(category.groups) : category.groups;
+          // A category holding one of the first rows, the last match, a join place or Pet rows draws
+          // at once; any other is one box until it comes near the viewport (SearchCategory).
+          const now =
+            joinShown ||
+            (petRows !== null && petRows.size > 0) ||
+            groups.some((group) => group.rows.some((row) => eager.has(row.key)));
+          return (
+            <SearchCategory
+              key={category.id}
+              id={category.id}
+              eager={now}
+              groups={groups}
+              shown={shown}
+              title={
+                <h2 className="result-section-title">
+                  {crumb(category) && (
+                    <>
+                      <span className="result-section-page">{crumb(category)}</span>
+                      <span className="result-section-crumb" aria-hidden="true">
+                        {" › "}
+                      </span>
+                    </>
+                  )}
+                  {text(category.title)}
+                </h2>
+              }
             >
-              <Icon name="arrow.turn.down.right" />
-              <span className="ask-cmux-text">
-                <span className="ask-cmux-title">{t("settingsWindow.cloud.models.title")}</span>
-                <span className="ask-cmux-words">{text(categoryById("cloud").title)}</span>
-              </span>
-            </Button>
-          )}
-        </div>
-      )}
-      {categories.map((category) => {
-        const joinShown = join !== null && places.some((place) => place.category === category.id);
-        const open = joinShown || category.groups.some((group) => group.rows.some((row) => shown.has(row.key)));
-        const pet = category.id === "chief";
-        const petRows = pet
-          ? new Set(
-              category.groups
-                .flatMap((group) => group.rows)
-                .filter((row) => shown.has(row.key) && CHIEF_PET_ROWS.has(row.key))
-                .map((row) => row.key),
-            )
-          : null;
-        const groups = pet
-          ? category.groups
-              .map((group) => ({ ...group, rows: group.rows.filter((row) => !CHIEF_PET_ROWS.has(row.key)) }))
-              .filter((group) => group.rows.length > 0)
-          : category.groups;
-        return (
-          <section
-            className="result-section"
-            key={category.id}
-            data-section={category.id}
-            data-open={open ? "" : undefined}
-            hidden={!open}
-          >
-            <h2 className="result-section-title">
-              {crumb(category) && (
+              {() => (
                 <>
-                  <span className="result-section-page">{crumb(category)}</span>
-                  <span className="result-section-crumb" aria-hidden="true">
-                    {" › "}
-                  </span>
+                  {petRows && petRows.size > 0 && (
+                    <Suspense fallback={null}>
+                      <ChiefPetCard visibleRows={petRows} />
+                    </Suspense>
+                  )}
+                  {joinShown && join && (
+                    <Suspense fallback={null}>
+                      <JoinGroup join={join} only={shownPlaces} />
+                    </Suspense>
+                  )}
+                  <GroupList groups={groups} shown={shown} eager={eager} />
                 </>
               )}
-              {text(category.title)}
-            </h2>
-            {petRows && petRows.size > 0 && (
-              <Suspense fallback={null}>
-                <ChiefPetCard query={query} visibleRows={petRows} />
-              </Suspense>
-            )}
-            {joinShown && join && (
-              <Suspense fallback={null}>
-                <JoinGroup join={join} only={shownPlaces} query={query} />
-              </Suspense>
-            )}
-            <GroupList groups={groups} query={query} shown={shown} eager={eager} />
-          </section>
-        );
-      })}
-    </div>
+            </SearchCategory>
+          );
+        })}
+      </div>
+    </SearchMarks>
   );
 });

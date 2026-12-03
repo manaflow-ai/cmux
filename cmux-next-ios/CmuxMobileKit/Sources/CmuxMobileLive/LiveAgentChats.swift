@@ -45,6 +45,31 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         return Self.chatPage(reply)
     }
 
+    /// The Chats list while it is open (CHATS-LIVE): the hub's `listRevision`, which moves on each
+    /// chat acpmux tells this phone about (`_acpmux/session_changed`, a follow, a page).
+    public func agentChatsRevision(on macID: String) -> Int {
+        guard canManage(on: macID), let acpmux else { return 0 }
+        return acpmux.listRevision
+    }
+
+    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
+        guard canManage(on: macID), let acpmux else { return AgentChatChanges(revision: revision, ids: []) }
+        return AgentChatChanges(revision: acpmux.listRevision, ids: acpmux.changedSessions(since: revision))
+    }
+
+    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? {
+        guard canManage(on: macID), let session = acpmux?.sessions[id] else { return nil }
+        return Self.live(session)
+    }
+
+    /// The hub's row of a chat as the list's live state, read as ``listing(_:)`` reads a page's row.
+    nonisolated static func live(_ session: AcpmuxSession) -> AgentChatLive {
+        AgentChatLive(id: session.id, title: (session.title ?? session.lastPrompt).map { String($0.prefix(200)) },
+                      status: session.status, updatedAt: session.updatedAt,
+                      lastPrompt: session.lastPrompt.map { String($0.prefix(500)) },
+                      archived: session.archived, local: session.peer == nil)
+    }
+
     /// A `_acpmux/sessions` reply as the list's page.
     nonisolated static func chatPage(_ reply: JSONValue) -> AgentChatPage {
         let chats = (reply["sessions"]?.arrayValue ?? []).compactMap(listing)
@@ -65,14 +90,11 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         for parent in ["spawnedBy", "startedBy"] where value[parent]?.stringValue?.isEmpty == false { return nil }
         let archived = tags?["archived"] != nil || value["archived"] == .bool(true)
         let title = value["title"]?.stringValue ?? value["lastPrompt"]?.stringValue
-        let rolling = value["rollingSummary"]
         return AgentChatListing(
             id: id, title: title.map { String($0.prefix(200)) }, harness: harness,
             cwd: value["cwd"]?.stringValue ?? "", status: value["status"]?.stringValue ?? "idle",
             updatedAt: value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
             archived: archived, lastPrompt: value["lastPrompt"]?.stringValue.map { String($0.prefix(500)) },
-            summary: rolling?["text"]?.stringValue.map { String($0.prefix(200)) },
-            nextAction: rolling?["next"]?.stringValue.map { String($0.prefix(120)) },
             movedTo: movedToHost(value), moveEpoch: moveEpoch(value))
     }
 
