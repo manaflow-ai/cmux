@@ -32,7 +32,7 @@ concurrency:
 jobs:
   packages:
     name: swift test ${{ matrix.group }} (Linux)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-16vcpu-ubuntu-2404' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-32vcpu-ubuntu-2404' }}
     timeout-minutes: 30
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     strategy:
@@ -51,6 +51,13 @@ jobs:
               Packages/Shared/CmuxTheme
               Packages/iOS/CmuxMobilePairedMac
               Packages/iOS/CmuxMobileShellModel
+          # CryptoKit packages: swift-crypto stands in on Linux.
+          - group: crypto
+            packages: >-
+              Packages/Shared/CmuxChiefVoiceCore
+              Packages/Shared/CmuxFeedPushCore
+              Packages/Shared/CmuxInstallAuthCore
+              Packages/Shared/CmuxTextConfirmCore
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -87,10 +94,26 @@ jobs:
           for package in $PACKAGES; do
             echo "::group::$package"
             result=pass
+            had_lockfile=no
+            [ -f "$package/Package.resolved" ] && had_lockfile=yes
             if ! swift build --package-path "$package" --build-tests; then
               result="build failed"
             elif [ -d "$package/Tests" ] && ! swift test --package-path "$package" --skip-build --parallel; then
               result="tests failed"
+            fi
+            # A lockfile that appeared here was resolved on Linux; no tracked
+            # Package.resolved pins those packages, so the manifest must pin
+            # every one of them with `exact:`.
+            if [ "$result" = pass ] && [ "$had_lockfile" = no ] && [ -f "$package/Package.resolved" ]; then
+              unpinned=$(awk -F'"' '
+                /"identity"/ { if (loc != "") print loc, (ver != "" ? ver : "-"); loc = ""; ver = "" }
+                /"location"/ { loc = $4 }
+                /"version" : "/ { ver = $4 }
+                END { if (loc != "") print loc, (ver != "" ? ver : "-") }
+              ' "$package/Package.resolved" | while read -r location version; do
+                grep -qF "url: \"$location\", exact: \"$version\"" "$package/Package.swift" || printf ' %s@%s' "$location" "$version"
+              done)
+              [ -z "$unpinned" ] || result="not pinned exactly:$unpinned"
             fi
             echo "::endgroup::"
             echo "| \`$package\` | $result |" >> "$GITHUB_STEP_SUMMARY"

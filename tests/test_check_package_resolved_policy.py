@@ -21,6 +21,17 @@ Cases:
   (g) Removing an Xcode product linkage passes without a lockfile diff because
       product linkage does not change the resolved package graph.
   (h) Changing an Xcode remote requirement still fails without a lockfile diff.
+  (i) A package whose only remote dependencies sit in `#if os(Linux)`, pinned
+      with `exact:`, needs no Package.resolved of its own, and adding it to a
+      lockfile-bearing package needs no lockfile diff: the manifest is evaluated
+      on the host, so Darwin resolution never sees those calls.
+  (j) A Linux-only remote dependency with a version range fails: no lockfile
+      can pin it, so the manifest must.
+  (k) Two manifests pinning the same Linux-only package to different versions
+      fail.
+  (l) The same dependency outside `#if os(Linux)` still needs its lockfiles.
+  (m) A tracked lockfile for a package with only Linux-only remote
+      dependencies fails: it can only be a Linux resolution.
 """
 
 import os
@@ -254,6 +265,91 @@ def bump_remote_requirement(repo):
     )
 
 
+LINUX_CRYPTO = (
+    '.package(url: "https://github.com/apple/swift-crypto.git", exact: "4.5.2")'
+)
+LINUX_ASN1 = '.package(url: "https://github.com/apple/swift-asn1.git", exact: "1.7.3")'
+
+
+def linux_only_manifest(name, dependencies):
+    joined = "".join(f"    {dependency},\n" for dependency in dependencies)
+    return (
+        "// swift-tools-version: 6.0\n"
+        "import PackageDescription\n\n"
+        "var packageDependencies: [Package.Dependency] = []\n"
+        "#if os(Linux)\n"
+        "packageDependencies += [\n"
+        f"{joined}"
+        "]\n"
+        "#endif\n\n"
+        "let package = Package(\n"
+        f'    name: "{name}",\n'
+        "    dependencies: packageDependencies\n"
+        ")\n"
+    )
+
+
+def add_linux_only_package(repo, dependencies=(LINUX_CRYPTO, LINUX_ASN1), name="CmuxCryptoCore"):
+    write_text(
+        os.path.join(repo, f"Packages/Shared/{name}/Package.swift"),
+        linux_only_manifest(name, dependencies),
+    )
+    write_text(
+        shell_ui_manifest(repo),
+        manifest(
+            "CmuxMobileShellUI",
+            [REMOTE_DEPENDENCY, f'.package(path: "../../Shared/{name}")'],
+        ),
+    )
+
+
+def add_ranged_linux_only_package(repo):
+    add_linux_only_package(
+        repo,
+        (
+            '.package(url: "https://github.com/apple/swift-crypto.git", '
+            '"3.0.0"..<"5.0.0")',
+        ),
+    )
+
+
+def add_disagreeing_linux_only_packages(repo):
+    add_linux_only_package(repo)
+    write_text(
+        os.path.join(repo, "Packages/Shared/CmuxOtherCryptoCore/Package.swift"),
+        linux_only_manifest(
+            "CmuxOtherCryptoCore",
+            ['.package(url: "https://github.com/apple/swift-crypto", exact: "4.5.1")'],
+        ),
+    )
+
+
+def add_darwin_visible_crypto_package(repo):
+    write_text(
+        os.path.join(repo, "Packages/Shared/CmuxCryptoCore/Package.swift"),
+        manifest("CmuxCryptoCore", [LINUX_CRYPTO]),
+    )
+    write_text(
+        os.path.join(repo, "Packages/Shared/CmuxCryptoCore/Package.resolved"),
+        RESOLVED_JSON,
+    )
+    write_text(
+        shell_ui_manifest(repo),
+        manifest(
+            "CmuxMobileShellUI",
+            [REMOTE_DEPENDENCY, '.package(path: "../../Shared/CmuxCryptoCore")'],
+        ),
+    )
+
+
+def add_linux_only_package_with_lockfile(repo):
+    add_linux_only_package(repo)
+    write_text(
+        os.path.join(repo, "Packages/Shared/CmuxCryptoCore/Package.resolved"),
+        RESOLVED_JSON,
+    )
+
+
 def remove_xcode_product_linkage(repo):
     project_path = os.path.join(repo, XCODE_PROJECT_PATH)
     with open(project_path, encoding="utf-8") as handle:
@@ -289,11 +385,17 @@ def touch_all_lockfiles(repo):
         write_text(os.path.join(repo, lockfile), bumped)
 
 
-def expect(label, result, expected_code):
-    if result.returncode == expected_code:
+def expect(label, result, expected_code, expected_output=None):
+    if result.returncode == expected_code and (
+        expected_output is None or expected_output in result.stdout
+    ):
         print(f"ok: {label}")
         return True
-    print(f"FAIL: {label}: expected exit {expected_code}, got {result.returncode}")
+    print(
+        f"FAIL: {label}: expected exit {expected_code}"
+        + (f" with {expected_output!r}" if expected_output else "")
+        + f", got {result.returncode}"
+    )
     print(result.stdout)
     return False
 
@@ -345,6 +447,36 @@ def main():
         "(h) changing an Xcode remote requirement still needs a lockfile diff",
         scenario(change_xcode_remote_requirement),
         1,
+    )
+
+    ok &= expect(
+        "(i) exact Linux-only pins need no lockfile and no dependent lockfile diff",
+        scenario(add_linux_only_package),
+        0,
+    )
+    ok &= expect(
+        "(j) a ranged Linux-only dependency fails",
+        scenario(add_ranged_linux_only_package),
+        1,
+        "must be pinned with `exact:",
+    )
+    ok &= expect(
+        "(k) disagreeing Linux-only pins fail",
+        scenario(add_disagreeing_linux_only_packages),
+        1,
+        "Linux-only pins of https://github.com/apple/swift-crypto disagree",
+    )
+    ok &= expect(
+        "(l) the same dependency outside #if os(Linux) still needs lockfile diffs",
+        scenario(add_darwin_visible_crypto_package),
+        1,
+        "without matching Package.resolved diff",
+    )
+    ok &= expect(
+        "(m) a tracked lockfile for Linux-only dependencies fails",
+        scenario(add_linux_only_package_with_lockfile),
+        1,
+        "has only Linux-only remote dependencies",
     )
 
     if not ok:

@@ -52,6 +52,11 @@ class PackageNode(NamedTuple):
     # Normalized text of every `.package(url:)` call, so a version-requirement
     # bump on an unchanged URL still counts as a remote-resolution change.
     url_calls: frozenset[str]
+    # `.package(url:)` calls inside `#if os(Linux)` blocks. The manifest is
+    # evaluated on the host, so Darwin never sees them: they are not in any
+    # Darwin Package.resolved (this package's or a dependent's). They must be
+    # pinned with `exact:` instead (see linux_only_pin_errors).
+    linux_url_calls: frozenset[str] = frozenset()
 
 
 EMPTY_PACKAGE_NODE = PackageNode(False, [], frozenset())
@@ -59,7 +64,57 @@ EMPTY_PACKAGE_NODE = PackageNode(False, [], frozenset())
 PACKAGE_DEPENDENCY_RE = re.compile(r"\.package\(([^)]*)\)", re.DOTALL)
 PACKAGE_PATH_ARGUMENT_RE = re.compile(r'\bpath\s*:\s*"([^"]+)"')
 PACKAGE_URL_ARGUMENT_RE = re.compile(r'\burl\s*:\s*"[^"]+"')
+PACKAGE_URL_VALUE_RE = re.compile(r'\burl\s*:\s*"([^"]+)"')
+PACKAGE_EXACT_VERSION_RE = re.compile(r'^\s*url\s*:\s*"[^"]+"\s*,\s*exact\s*:\s*"([^"]+)"\s*$')
 WORKSPACE_GROUP_LOCATION_RE = re.compile(r'\blocation\s*=\s*"group:([^"]+)"')
+CONDITIONAL_DIRECTIVE_RE = re.compile(r"^\s*#\s*(if|elseif|else|endif)\b(.*)$")
+LINUX_CONDITION = "os(Linux)"
+
+
+def split_manifest_by_host(text: str) -> tuple[str, str]:
+    """Split manifest text into (Darwin-visible text, Linux-only text).
+
+    A line is Linux-only when it sits in the `#if os(Linux)` branch (or the
+    `#else` branch of `#if !os(Linux)`) of some enclosing conditional. Every
+    other branch, including `#elseif` and any other condition, counts as
+    Darwin-visible, so an unrecognised condition can only make the policy
+    stricter, never hide a Darwin dependency. For the same reason, text whose
+    conditionals do not balance (a directive inside a block comment or a
+    string) is all Darwin-visible.
+    """
+    darwin_lines: list[str] = []
+    linux_lines: list[str] = []
+    # One entry per open `#if`: is the current branch Linux-only, and is the
+    # `#else` branch Linux-only.
+    frames: list[list[bool]] = []
+    for line in text.splitlines(keepends=True):
+        directive = CONDITIONAL_DIRECTIVE_RE.match(line)
+        if directive is not None:
+            keyword = directive.group(1)
+            condition = "".join(directive.group(2).split("//", 1)[0].split())
+            if keyword == "if":
+                frames.append([
+                    condition == LINUX_CONDITION,
+                    condition == f"!{LINUX_CONDITION}",
+                ])
+            elif keyword == "elseif" and frames:
+                frames[-1] = [False, False]
+            elif keyword == "else" and frames:
+                frames[-1] = [frames[-1][1], False]
+            elif keyword == "endif" and frames:
+                frames.pop()
+            continue
+        if any(linux_only for linux_only, _ in frames):
+            linux_lines.append(line)
+        else:
+            darwin_lines.append(line)
+    if frames:
+        return "".join(darwin_lines + linux_lines), ""
+    return "".join(darwin_lines), "".join(linux_lines)
+
+
+def darwin_manifest_text(text: str) -> str:
+    return split_manifest_by_host(text)[0]
 
 SKIPPED_DIRS = {
     ".build",
@@ -141,8 +196,14 @@ def package_graph(
         )
         if not text:
             continue
+        text, linux_text = split_manifest_by_host(text)
         path_dependencies: list[str] = []
         url_calls: set[str] = set()
+        linux_url_calls = {
+            dependency
+            for dependency in package_dependency_calls(linux_text)
+            if PACKAGE_URL_ARGUMENT_RE.search(dependency)
+        }
         for dependency in PACKAGE_DEPENDENCY_RE.findall(text):
             if PACKAGE_URL_ARGUMENT_RE.search(dependency):
                 url_calls.add(" ".join(dependency.split()))
@@ -153,7 +214,10 @@ def package_graph(
             if dependency_root in root_by_resolved_path:
                 path_dependencies.append(root_by_resolved_path[dependency_root])
         graph[root] = PackageNode(
-            bool(url_calls), path_dependencies, frozenset(url_calls)
+            bool(url_calls),
+            path_dependencies,
+            frozenset(url_calls),
+            frozenset(linux_url_calls),
         )
 
     return graph
@@ -161,6 +225,54 @@ def package_graph(
 
 def package_dependency_calls(text: str) -> list[str]:
     return [" ".join(dependency.split()) for dependency in PACKAGE_DEPENDENCY_RE.findall(text)]
+
+
+def normalized_package_url(url: str) -> str:
+    url = url.strip().rstrip("/").lower()
+    return url[: -len(".git")] if url.endswith(".git") else url
+
+
+def linux_only_pin_errors(
+    manifests: dict[str, Path],
+    graph: dict[str, PackageNode],
+) -> list[str]:
+    """Linux-only remote dependencies must be reproducible without a lockfile.
+
+    No Package.resolved can hold them: the package's own lockfile and its
+    dependents' lockfiles are resolved on Darwin, where these calls do not
+    exist. So each one is pinned in the manifest with `exact:` (the whole
+    remote closure, transitive packages included), and every manifest that
+    pins the same package pins the same version.
+    """
+    errors: list[str] = []
+    versions: dict[str, dict[str, list[str]]] = {}
+    for root, manifest in sorted(manifests.items()):
+        node = graph.get(root, EMPTY_PACKAGE_NODE)
+        for call in sorted(node.linux_url_calls):
+            url_match = PACKAGE_URL_VALUE_RE.search(call)
+            if url_match is None:
+                continue
+            url = url_match.group(1)
+            exact = PACKAGE_EXACT_VERSION_RE.match(call)
+            if exact is None:
+                errors.append(
+                    f"{manifest.as_posix()}: Linux-only dependency {url} must be "
+                    'pinned with `exact: "X.Y.Z"` (no Package.resolved records '
+                    "Linux-only pins)"
+                )
+                continue
+            versions.setdefault(normalized_package_url(url), {}).setdefault(
+                exact.group(1), []
+            ).append(manifest.as_posix())
+    for url, by_version in sorted(versions.items()):
+        if len(by_version) < 2:
+            continue
+        pins = "; ".join(
+            f"{version} in {', '.join(sorted(paths))}"
+            for version, paths in sorted(by_version.items())
+        )
+        errors.append(f"Linux-only pins of {url} disagree: {pins}")
+    return errors
 
 
 def closure_remote_dependency_calls(
@@ -376,11 +488,13 @@ def main() -> int:
         for root, manifest in all_manifests.items():
             if manifest.as_posix() not in changed_files:
                 continue
+            # Only Darwin-visible calls feed the Darwin lockfiles; an edit
+            # inside `#if os(Linux)` cannot change any of them.
             current_calls = package_dependency_calls(
-                manifest.read_text(encoding="utf-8")
+                darwin_manifest_text(manifest.read_text(encoding="utf-8"))
             )
             previous_calls = package_dependency_calls(
-                file_text_at(merge_base, manifest.as_posix())
+                darwin_manifest_text(file_text_at(merge_base, manifest.as_posix()))
             )
             if current_calls == previous_calls:
                 continue
@@ -540,6 +654,21 @@ def main() -> int:
             f"{changed_manifests} changed SwiftPM package dependencies without "
             f"matching Package.resolved diff: {expected_lockfile}"
         )
+
+    errors.extend(linux_only_pin_errors(cmux_manifests, graph))
+    # A package whose remote dependencies are all Linux-only has no Darwin
+    # pins, so a tracked lockfile there can only be a Linux resolution. It
+    # would also hide those pins from the Linux job's exact-pin check.
+    for root in sorted(set(cmux_manifests) - required_lockfile_roots):
+        lockfile = package_lockfile_path(root)
+        if lockfile in tracked_lockfiles and graph.get(
+            root, EMPTY_PACKAGE_NODE
+        ).linux_url_calls:
+            errors.append(
+                f"{lockfile} is tracked, but {all_manifests[root].as_posix()} has "
+                "only Linux-only remote dependencies; remove it (they are pinned "
+                "with `exact:` in the manifest)"
+            )
 
     for lockfile in tracked_lockfiles:
         if is_allowed_vendor_path(lockfile):
