@@ -16,12 +16,12 @@
 use std::path::{Path, PathBuf};
 
 /// The conversation file of agy session `id` under home folder `home`.
-pub(in crate::cli) fn conversation_db(home: &Path, id: &str) -> PathBuf {
+pub fn conversation_db(home: &Path, id: &str) -> PathBuf {
     home.join(".gemini/antigravity-cli/conversations").join(format!("{id}.db"))
 }
 
 /// The model label of agy session `id`'s newest turn, from `$HOME`.
-pub(in crate::cli) fn last_model_of(id: &str) -> Option<String> {
+pub fn last_model_of(id: &str) -> Option<String> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty())?;
     last_model(&conversation_db(Path::new(&home), id))
 }
@@ -36,7 +36,7 @@ const ROWS_TRIED: u32 = 8;
 /// The model label of the newest turn in conversation file `db` that has
 /// one. The file is opened read-only; agy may hold it open.
 #[cfg(unix)]
-pub(in crate::cli) fn last_model(db: &Path) -> Option<String> {
+pub fn last_model(db: &Path) -> Option<String> {
     use rusqlite::{Connection, OpenFlags};
     if !db.is_file() {
         return None;
@@ -52,14 +52,14 @@ pub(in crate::cli) fn last_model(db: &Path) -> Option<String> {
 
 /// No conversation files are read off Unix.
 #[cfg(not(unix))]
-pub(in crate::cli) fn last_model(_db: &Path) -> Option<String> {
+pub fn last_model(_db: &Path) -> Option<String> {
     None
 }
 
 /// The model label in one `gen_metadata` row: field 1.21, a non-empty line
 /// of at most [`LABEL_CAP`] bytes that does not read as a flag.
 #[cfg_attr(not(unix), allow(dead_code))]
-pub(in crate::cli) fn label(row: &[u8]) -> Option<String> {
+pub fn label(row: &[u8]) -> Option<String> {
     let message = last_bytes(row, LABEL_PATH[0])?;
     let label = std::str::from_utf8(last_bytes(message, LABEL_PATH[1])?).ok()?;
     let fits = !label.is_empty()
