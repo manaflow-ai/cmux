@@ -68,10 +68,7 @@ impl Hub {
         Some((peer, row.receipt.mux_session_id.clone()))
     }
 
-    fn remote_row(
-        &self,
-        key: &str,
-    ) -> Option<(Arc<crate::peer::Peer>, Arc<RemoteSession>)> {
+    fn remote_row(&self, key: &str) -> Option<(Arc<crate::peer::Peer>, Arc<RemoteSession>)> {
         let map = self.remote_sessions.read();
         let (row, name) = remote_match(&map, key)?;
         let row = Arc::clone(row);

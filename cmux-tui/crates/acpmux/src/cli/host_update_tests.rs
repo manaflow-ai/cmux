@@ -1060,9 +1060,9 @@ fn the_restart_window_holds_a_daemon_that_is_still_starting() {
         if_idle: false,
         keep_newer: false,
         allow_downgrade: false,
-        same_build_installed: false,
         caller: None,
         now: false,
+        same_build_installed: false,
     };
     let peer = FakePeer::new("window-starting");
     restarted_ago(&peer, 5 * 60);
