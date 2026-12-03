@@ -160,5 +160,16 @@ struct QuickSlideMathTests {
         #expect(s.hitches == 2)
         #expect(s.summary.contains("fps 120"))
         #expect(s.summary.hasPrefix("frames 100 p50 8.3"))
+        #expect(!s.summary.contains("main"))
+    }
+
+    @Test func frameStatsMainThreadAndBodies() {
+        var s = QuickSlideFrameStats()
+        for _ in 0..<10 { s.add(1.0 / 60, budget: 1.0 / 60) }
+        for _ in 0..<9 { s.addBusy(0.004) }
+        s.addBusy(0.030)
+        s.bodies = ["row": 12, "card": 2]
+        #expect(s.summary.contains("main p50 4.0 p95 30.0 max 30.0 over 1"))
+        #expect(s.summary.hasSuffix("bodies card 2 row 12"))
     }
 }

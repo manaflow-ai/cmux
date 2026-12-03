@@ -80,30 +80,72 @@ let quickSlideSpace = TabsScreenSpace.name
 /// Counts display frames while a quick slide runs, asking the display for up to 120 Hz
 /// (ProMotion; the simulator's display gives what it has). One `CADisplayLink`, alive only
 /// between `start` and `stop`.
+/// Also measures the main thread: a run-loop observer adds up the time the main run loop is awake
+/// (not waiting for events) between display frames, which is the main-thread work each frame
+/// pays; and views count their body evaluations (`count(_:)`) while it runs.
 @MainActor final class QuickSlideFrameProbe: NSObject {
     private var link: CADisplayLink?
+    private var observer: CFRunLoopObserver?
     private var last: CFTimeInterval = 0
+    private var awakeSince: CFTimeInterval = 0
+    private var busy: CFTimeInterval = 0
+    private var running = false
     private(set) var stats = QuickSlideFrameStats()
 
     func start() {
         stop()
         stats = QuickSlideFrameStats()
         last = 0
+        busy = 0
+        awakeSince = CACurrentMediaTime()
+        running = true
         let link = CADisplayLink(target: self, selector: #selector(tick(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 80, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
         self.link = link
+        let activities = CFRunLoopActivity.afterWaiting.rawValue | CFRunLoopActivity.beforeWaiting.rawValue
+        let observer = CFRunLoopObserverCreateWithHandler(nil, activities, true, 0) { [weak self] _, activity in
+            MainActor.assumeIsolated { self?.runLoop(activity) }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        self.observer = observer
     }
 
     /// Stops counting and returns the summary.
     @discardableResult func stop() -> String {
         link?.invalidate()
         link = nil
+        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        observer = nil
+        running = false
         return stats.summary
     }
 
+    /// A view body ran (`name`: `layer`, `row`, `card`), counted only while the probe runs.
+    func count(_ name: String) {
+        guard running else { return }
+        stats.bodies[name, default: 0] += 1
+    }
+
+    private func runLoop(_ activity: CFRunLoopActivity) {
+        let now = CACurrentMediaTime()
+        if activity == .afterWaiting {
+            awakeSince = now
+        } else if awakeSince > 0 {
+            busy += now - awakeSince
+            awakeSince = 0
+        }
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
-        if last > 0 { stats.add(link.timestamp - last, budget: link.targetTimestamp - link.timestamp) }
+        // The frame's main-thread time: what was busy since the last tick, up to now.
+        let now = CACurrentMediaTime()
+        if awakeSince > 0 { busy += now - awakeSince; awakeSince = now }
+        if last > 0 {
+            stats.add(link.timestamp - last, budget: link.targetTimestamp - link.timestamp)
+            stats.addBusy(busy)
+        }
+        busy = 0
         last = link.timestamp
     }
 }
@@ -185,7 +227,8 @@ struct QuickSlideLayer: View {
     private var newTab: Int? { entries.lastIndex { $0.id == PagedTabStrip.newTabID } }
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
+        let _ = state.frames.count("layer")
+        return ZStack(alignment: .topLeading) {
             switch context.mode {
             case .off: EmptyView()
             case .rail: rail
@@ -225,10 +268,10 @@ struct QuickSlideLayer: View {
                 .allowsHitTesting(false)
             DockRow(fisheye: fisheye, entries: entries, activeIndex: activeIndex, hover: state.hover, top: g.dockTop,
                     width: g.size.width, focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
-                    colors: theme.colors)
+                    colors: theme.colors, probe: state.frames)
                 .allowsHitTesting(false)
             DockPreviewCard(entry: previewEntry, count: entries.count, title: title(previewEntry), glyph: { glyph($0, size: 12) },
-                            preview: preview(previewEntry), reduceMotion: reduceMotion, colors: theme.colors)
+                            preview: preview(previewEntry), reduceMotion: reduceMotion, colors: theme.colors, probe: state.frames)
                 .modifier(DockPreviewPlacement(fisheye: fisheye, entry: previewEntry, top: g.dockTop, size: g.size,
                                                focus: state.dockFocus, open: state.dockOpen, land: state.landProgress,
                                                reduceMotion: reduceMotion))
@@ -568,6 +611,7 @@ private nonisolated struct DockRow: View, Animatable {
     var open: CGFloat
     var land: CGFloat
     var colors: TabsKitTheme.Colors
+    var probe: QuickSlideFrameProbe
 
     var animatableData: AnimatablePair<CGFloat, AnimatablePair<CGFloat, CGFloat>> {
         get { AnimatablePair(focus, AnimatablePair(open, land)) }
@@ -575,6 +619,7 @@ private nonisolated struct DockRow: View, Animatable {
     }
 
     @MainActor var body: some View {
+        let _ = probe.count("row")
         // Closed, the row sits flat in the strip; open, it drops 10 points and magnifies.
         let lift = (1 - open) * -16
         let shelfHeight = fisheye.baseTile + 16
@@ -644,9 +689,11 @@ private struct DockPreviewCard<Glyph: View>: View {
     var preview: AnyView?
     var reduceMotion: Bool
     var colors: TabsKitTheme.Colors
+    var probe: QuickSlideFrameProbe
 
     var body: some View {
-        ZStack(alignment: .bottom) {
+        let _ = probe.count("card")
+        return ZStack(alignment: .bottom) {
             ZStack {
                 // Opaque under the page colour: the theme's page colour can be clear (the terminal
                 // draws its own ground), and a see-through card let the page behind show through
