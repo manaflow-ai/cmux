@@ -625,7 +625,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var drawnChrome: [CellID: AnyHashable] = [:]
     /// A header or footer whose id changed (``redrawChrome()``): reconfigured by the next update,
     /// so the layout fits it again for the new id (a redraw of a visible cell alone asks for no fit
-    /// when the update changes nothing else).
+    /// when the update changes nothing else). Kept until an update applies (one held away lands
+    /// when the list comes back).
     private var rechromed: Set<CellID> = []
     /// The rows ``premeasure(_:done:)`` sizes, a few per frame, and what it calls when it is done.
     private var sizingQueue: [Item] = []
@@ -1445,7 +1446,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
-        changed += rechromed.sorted { $0 == .listHeader && $1 != .listHeader }
+        // Only a header or footer the list still has (one removed since is in no snapshot).
+        changed += rechromed.filter { $0 == .listHeader ? listHeader != nil : listFooter != nil }
+            .sorted { $0 == .listHeader && $1 != .listHeader }
         rechromed = []
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
