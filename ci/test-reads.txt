@@ -311,7 +311,6 @@ Packages/iOS/CmuxConversation/Sources/**
 Packages/iOS/CmuxConversation/Sources/CmuxConversationUI/ConversationViewController.swift
 Packages/iOS/CmuxMobileBilling/Sources/**
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/BillingModel.swift
-Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/BillingPurchaseAvailability.swift
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBilling/LiveStoreKitClient.swift
 Packages/iOS/CmuxMobileBilling/Sources/CmuxMobileBillingUI/MobilePlansView.swift
 Packages/iOS/CmuxMobileBilling/StoreKitTests/project.yml
@@ -487,7 +486,6 @@ cmux-next-ios/App/CmuxMobileApp-Production.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight-Links.entitlements
 cmux-next-ios/App/CmuxMobileApp-TestFlight.entitlements
 cmux-next-ios/App/CmuxMobileApp.swift
-cmux-next-ios/App/Localizable.xcstrings
 cmux-next-ios/App/PrivacyInfo.xcprivacy
 cmux-next-ios/AppStoreReview/**
 cmux-next-ios/AppStoreReview/known-blockers.json
@@ -513,6 +511,7 @@ cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileSettings/SettingsPages.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/BillingDemo.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/RecoveryGalleryRoot.swift
 cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileShell/ShellModel.swift
+cmux-next-ios/CmuxMobileKit/Tests/**
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/LiveTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/WorkspaceGroupTests.swift
 cmux-next-ios/FlowSuite/flows.json
@@ -540,13 +539,11 @@ cmux-next-ios/rust/crates/cmux-mobile-host/tests/host.rs
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/**
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs
-cmux-next-ios/rust/crates/cmux-mobile-link-ffi/tests/fixtures/connection_contract.json
 cmux-next-ios/rust/crates/cmux-mobile-link/**
 cmux-next-ios/rust/crates/cmux-mobile-link/Cargo.toml
 cmux-next-ios/rust/crates/cmux-mobile-link/src/dial/mod.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/src/lib.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/src/link.rs
-cmux-next-ios/rust/crates/cmux-mobile-link/tests/https_relay.rs
 cmux-next-ios/rust/crates/cmux-mobile-link/tests/roaming.rs
 cmux-next-ios/rust/scripts/build-xcframework.sh
 cmux-next-ios/rust/scripts/restore-ios-patch-lock.sh

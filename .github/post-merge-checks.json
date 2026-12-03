@@ -84,6 +84,10 @@
       "kind": "publish",
       "why": "publishes the App Store shelf check's Cargo build cache seed from the base"
     },
+    "agent-turn-cloud.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only bench (a probe of a staging Cloud machine); both jobs skip a push"
+    },
     "chief-evals.yml": {
       "kind": "check",
       "why": "Chief evals on the base only: Leo cut its advisory pull request run on 2026-11-24 (#54661, goal ci-runner-min-per-day-50k); a red shows on base"
@@ -266,7 +270,7 @@
     },
     "ios-link-ffi-cache-seed.yml": {
       "kind": "publish",
-      "why": "publishes the base's CmuxMobileLinkFFI.xcframework Actions cache entry that pull request runs read (Actions caches only flow from the base branch); no verdict on a change: the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
+      "why": "publishes the base's CmuxMobileLinkFFI.xcframework cache entry and calls ios-fast-verdict-seed.yml to publish hosted verdict DerivedData; the kit's bindings drift check runs on the pull request (cmux-next-ios-kit.yml kit-tests)"
     },
     "ios-internal-nightly-trigger.yml": {
       "kind": "publish",
@@ -335,10 +339,6 @@
     "ios-fast-verdict-dispatch.yml": {
       "kind": "publish",
       "why": "a recovery bot that re-answers a stale cmux/ios-fast pending; the push only registers it for dispatch"
-    },
-    "ios-fast-verdict-seed.yml": {
-      "kind": "publish",
-      "why": "publishes the warm DerivedData seed for the iOS fast verdict from the base"
     },
     "leo-session-archive-bucket.yml": {
       "kind": "publish",

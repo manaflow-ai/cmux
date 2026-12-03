@@ -211,7 +211,6 @@ export type PaneBodyDeps = NewTabShown &
     reviewing: boolean;
     inspectorOpen: boolean;
     summaryCard: ReturnType<typeof useSummaryCard>;
-    previewBeside: boolean;
     jumpPlaceArm: "center" | "end" | "start" | "corner";
     composerPlaceArm: ComposerPlace;
     trayHandle: TrayHandleSide;
@@ -348,7 +347,6 @@ export type PaneBodyDeps = NewTabShown &
     setReplaying: React.Dispatch<React.SetStateAction<string | undefined>>;
     folds: Folds;
     minimapVisible: boolean;
-    columnEndReserve: number;
     noDismissRegistry: {
       recap: React.NamedExoticComponent<RowProps>;
       memoryOffer: React.NamedExoticComponent<RowProps>;
@@ -558,7 +556,6 @@ export function drawPaneBody({
   reviewing,
   inspectorOpen,
   summaryCard,
-  previewBeside,
   jumpPlaceArm,
   composerPlaceArm,
   trayHandle,
@@ -669,7 +666,6 @@ export function drawPaneBody({
   setReplaying,
   folds,
   minimapVisible,
-  columnEndReserve,
   noDismissRegistry,
   toggleActivity,
   showsChatView,
@@ -910,7 +906,6 @@ export function drawPaneBody({
                 : undefined
           }
           data-summary={summaryCard.column ? "inline" : "popover"}
-          data-cu-preview={previewBeside ? "" : undefined}
           // The jump stack's place and side (jumpPlace.css): the whole stack moves together.
           data-jump-place={jumpPlaceArm}
           data-jump-side={jumpSide(jumpPlaceArm, trayHandle)}
@@ -1384,8 +1379,6 @@ export function drawPaneBody({
                   // A replay draws under its chat's view too (conversation/viewFolds.ts), as the live transcript.
                   expanded={folds}
                   showMinimap={minimapVisible}
-                  // It draws in the same .acpmux-main, so its column ends where the live one's does.
-                  endReserve={columnEndReserve}
                   minimapBeside={chatMinimapBeside}
                   registry={noDismissRegistry}
                   onToggleActivity={toggleActivity}
