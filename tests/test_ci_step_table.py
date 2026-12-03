@@ -72,6 +72,24 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class PhoneAcpmuxSnapshotLandGateTest(unittest.TestCase):
+    def test_the_ir_only_bless_and_snapshot_repair_route_the_gate(self) -> None:
+        table = ci_steps.load()
+        for path in (
+            "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
+            "cmux-next-ios/rust/crates/cmux-mobile-api/phone-api.json",
+            "cmux-next-ios/rust/crates/cmux-mobile-api/src/lower.rs",
+            "cmux-next-ios/rust/crates/cmux-mobile-api/tests/acpmux_snapshot.rs",
+        ):
+            with self.subTest(path=path):
+                self.assertIn("phone-acpmux-snapshot", ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+    def test_an_unrelated_rust_change_leaves_the_gate_unrouted(self) -> None:
+        table = ci_steps.load()
+        paths = ["cmux-tui/crates/acpmux/src/server/mod.rs"]
+        self.assertNotIn("phone-acpmux-snapshot", ci_steps.nightly_gate_steps(table, paths, ["linux"]))
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
