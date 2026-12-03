@@ -1,16 +1,34 @@
-import Foundation
+public import Foundation
 import Observation
 
 /// The text of the link a page's background tab came from (a Command-click), shown as that tab's title while its
 /// page loads and has not named itself. Chrome shows the bare address meanwhile (Lawrence 2026-12-02: "we need to fix
 /// and even improve on top of how chrome does it"). By the link's address (``key(_:)``); an entry lives a minute and
-/// at most `limit` are kept.
+/// at most `limit` are kept. In the browser target, not the App (code-quality.md SW14).
 @MainActor @Observable
-final class BrowserLinkTitles {
+public final class BrowserLinkTitles {
     static let lifetime: Duration = .seconds(60)
     static let limit = 32
     private var titles: [String: (text: String, at: ContinuousClock.Instant)] = [:]
     @ObservationIgnored var now: () -> ContinuousClock.Instant = { ContinuousClock.now }
+
+    public init() {}
+
+    /// A background tab `page` opens (`intent`, a Command-click's): its link's text, read from `page` now, while the
+    /// link is there. Only for a web address.
+    public func noteLink(of intent: BrowserTabIntent, from page: any BrowserTab) {
+        let url: URL?
+        switch intent {
+        case .openURL(let target, .backgroundTab): url = target
+        case .adoptTab(let child, .backgroundTab): url = child.state.url
+        default: url = nil
+        }
+        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
+        Task { @MainActor [weak self] in
+            let text = await page.linkText(for: url)
+            self?.note(text, for: url)
+        }
+    }
 
     /// Link `text` (collapsed, at most 120 characters) titles a tab of `url` while that tab loads.
     func note(_ text: String, for url: URL) {
@@ -25,7 +43,7 @@ final class BrowserLinkTitles {
 
     /// The link text for a loading tab of `url` whose strip title `title` is still a stand-in for one (its address,
     /// its host, or `untitled`), else nil. The caller reads the page's load state, so the title goes with the load.
-    func title(for url: String?, showing title: String, untitled: String) -> String? {
+    public func title(for url: String?, showing title: String, untitled: String) -> String? {
         guard let url, let entry = titles[Self.key(url)], now() - entry.at < Self.lifetime,
               title == untitled || BrowserAddressTitle.isAddress(title, of: url) else { return nil }
         return entry.text

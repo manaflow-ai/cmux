@@ -5,7 +5,6 @@ import CmuxNextBridge
 import CmuxNextBrowser
 import CmuxNextBrowserHistory
 import CmuxNextBrowserTabs
-import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesignTokens
 import CmuxNextMacScreen
@@ -90,11 +89,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// created, by the new tab's surface. `TabContentCache` takes them.
     private var adoptions: [SurfaceID: any BrowserTab] = [:]
     /// The wait of a background tab's page for its daemon tab's record (``mountPage(on:daemon:)``).
-    private var pageMounts: [SurfaceID: Task<Void, Never>] = [:]
-    /// How long a background tab's page waits for its record (a tab closed or refused before it appeared).
-    static let pageMountLimit: Duration = .seconds(30)
-    /// The bound of each wait (``pageMountLimit``), by surface.
-    private var pageMountDeadlines: [SurfaceID: DemandTimer] = [:]
+    private var pageMounts: [SurfaceID: ObservationDeadline] = [:]
     /// Adopted pages that closed before their daemon tab existed (an
     /// extension's chrome.tabs.remove right after chrome.tabs.create).
     /// Weak: a page closed by its user (already uninstalled) lands here too
@@ -195,7 +190,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
             if disposition == .linkPlacement { self.openOnRight(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, from: pane, opener: openerTab.surface) }
             else { self.open(url: url, adopting: child, engine: BrowserEngineTag.cef.rawValue, profile: profile, in: pane, opener: openerTab.surface, background: disposition == .backgroundTab) }
         }) { return }
-        noteLinkTitle(of: intent, from: page)
+        linkTitles.noteLink(of: intent, from: page)
         switch intent {
         case .openURL(let url, .newWindow): openInNewWorkspace(url, opener: page)
         case .adoptTab(let child, .newWindow): openInNewWorkspace(child.state.url, adopting: child, opener: page)
@@ -476,27 +471,19 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// loads at its engine's background priority and takes no focus.
     /// `daemon`: the machine whose pane holds the tab (a surface id is its daemon's own), the local one by default.
     func mountPage(on surface: SurfaceID, daemon: DaemonService? = nil) {
-        guard let services else { return }
-        let store = (daemon ?? services.daemon).store
+        guard let store = (daemon ?? services?.daemon)?.store else { return }
         if let tab = store.tab(surface: surface) { return mount(tab) }
-        pageMounts[surface]?.cancel()
-        // Weak: a wait keeps neither the store nor this object past their app (a closed window, a test's teardown).
-        let wait = Task { @MainActor [weak self, weak store] in
-            for await found in ObservationStream({ [weak store] in _ = store?.tabListRevision; return store?.tab(surface: surface) != nil }) where found {
-                self?.pageMounts[surface] = nil
-                self?.pageMountDeadlines.removeValue(forKey: surface)?.cancel()
-                if let tab = store?.tab(surface: surface) { self?.mount(tab) }
-                return
-            }
-        }
+        pageMounts.removeValue(forKey: surface)?.cancel()
+        let wait = ObservationDeadline(owner: "BrowserPageRequests.pageMount")
         pageMounts[surface] = wait
-        // A tab whose record never comes (closed or refused first) is not waited for past the bound.
-        let deadline = DemandTimer(owner: "BrowserPageRequests.pageMount")
-        pageMountDeadlines[surface] = deadline
-        deadline.schedule(after: Self.pageMountLimit) { @MainActor [weak self] in
-            guard let self, pageMounts[surface] == wait else { return }
-            pageMounts.removeValue(forKey: surface)?.cancel()
-            pageMountDeadlines[surface] = nil
+        // task-owner: `wait` (cancelled with its surface's adoption or a newer wait); event-driven (Observation).
+        // Weak: a wait keeps neither the store nor this object past their app (a closed window, a test's teardown).
+        // A tab whose record never comes (closed or refused first) is not waited for past 30 s.
+        Task { @MainActor [weak self, weak store] in
+            await wait.until({ [weak store] in _ = store?.tabListRevision; return store?.tab(surface: surface) != nil }, limit: .seconds(30))
+            // Only the surface's current wait (an adoption or a newer wait cancelled this one) ends and mounts.
+            guard let self, pageMounts[surface] === wait, pageMounts.removeValue(forKey: surface) != nil, let tab = store?.tab(surface: surface) else { return }
+            mount(tab)
         }
     }
 
@@ -504,19 +491,6 @@ final class BrowserPageRequests: BrowserTabDelegate {
         guard let services, tab.kind == .browser else { return }
         titleAttention.awaitsFirstTitle(tab.id)
         _ = services.cache.browser(for: tab)
-    }
-
-    /// A background tab's link text (`linkTitles`): read from its page now, while the link is there.
-    private func noteLinkTitle(of intent: BrowserTabIntent, from page: any BrowserTab) {
-        let url: URL?
-        switch intent {
-        case .openURL(let target, .backgroundTab): url = target
-        case .adoptTab(let child, .backgroundTab): url = child.state.url
-        default: url = nil
-        }
-        guard let url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return }
-        let titles = linkTitles
-        Task { @MainActor in titles.note(await page.linkText(for: url), for: url) }
     }
 
     /// Selects the live browser tab of `pane` that ``BrowserTabMatch`` picks for `url` (#17444); never for a background open.
@@ -537,7 +511,7 @@ final class BrowserPageRequests: BrowserTabDelegate {
     /// The page made for daemon tab `tab` before it appeared, else a
     /// restored WebKit page for a reopened tab with a saved history (cx-d0d.59).
     func takeAdoption(for tab: TabModel) -> (any BrowserTab)? {
-        if let page = adoptions.removeValue(forKey: tab.surface) { pageMounts.removeValue(forKey: tab.surface)?.cancel(); pageMountDeadlines.removeValue(forKey: tab.surface)?.cancel(); return page }
+        if let page = adoptions.removeValue(forKey: tab.surface) { pageMounts.removeValue(forKey: tab.surface)?.cancel(); return page }
         // A person's new tab (a stand-in) is never a reopen: no closed tab's history (#37384).
         guard tab.browserEngine != BrowserEngineTag.cef.rawValue, !ProvisionalTab.isProvisional(surface: tab.surface),
               let services, services.machines.daemon(forTab: tab).isLocal,
@@ -563,7 +537,6 @@ final class BrowserPageRequests: BrowserTabDelegate {
         if let surface = adoptions.first(where: { $0.value === page })?.key {
             adoptions[surface] = nil
             pageMounts.removeValue(forKey: surface)?.cancel()
-            pageMountDeadlines.removeValue(forKey: surface)?.cancel()
             closeDaemonTab(on: surface)
         } else {
             closedBeforeAdoption.removeAll { $0.page == nil || $0.page === page }
