@@ -479,10 +479,11 @@ final class BrowserPageRequests: BrowserTabDelegate {
         let store = (daemon ?? services.daemon).store
         if let tab = store.tab(surface: surface) { return mount(tab) }
         pageMounts[surface]?.cancel()
-        let wait = Task { @MainActor [weak self] in
-            for await found in ObservationStream({ _ = store.tabListRevision; return store.tab(surface: surface) != nil }) where found {
+        // Weak: a wait keeps neither the store nor this object past their app (a closed window, a test's teardown).
+        let wait = Task { @MainActor [weak self, weak store] in
+            for await found in ObservationStream({ [weak store] in _ = store?.tabListRevision; return store?.tab(surface: surface) != nil }) where found {
                 self?.pageMounts[surface] = nil
-                if let tab = store.tab(surface: surface) { self?.mount(tab) }
+                if let tab = store?.tab(surface: surface) { self?.mount(tab) }
                 return
             }
         }

@@ -135,8 +135,10 @@ struct PaneBrowserTabOpener {
                         try await browserTabs.open(choice, in: model, url: address, profile: profile, notice: notice,
                                                    activate: !background && !beside, after: after)
                     }
-                    let daemon = services.daemon(for: model)
-                    if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if background { pageRequests.mountPage(on: surface, daemon: daemon) }
+                    // A tab that stays here in the background loads now; one a placement moves (`beside`, `placementOwner`:
+                    // opened in the background only until it lands) shows where it lands, as any shown tab.
+                    let daemon = services.daemon(for: model), staysBehind = background && !beside && !placementOwner
+                    if let child { pageRequests.adopt(child, surface: surface, on: daemon) } else if staysBehind { pageRequests.mountPage(on: surface, daemon: daemon) }
                     if beside {
                         linkOpener.moveBeside(surface, from: controller, focus: !background, target: url == nil ? .addressBar : .content,
                                               outbound: outbound)
