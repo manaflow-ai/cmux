@@ -237,4 +237,4 @@ jobs:
             artifacts/ios-sim/ui-*.log
             artifacts/ios-sim/ui-attachments/**
           if-no-files-found: warn
-          retention-days: 7
+          retention-days: 3  # retention-class: report

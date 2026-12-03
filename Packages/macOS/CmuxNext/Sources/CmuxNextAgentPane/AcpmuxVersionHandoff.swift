@@ -142,6 +142,14 @@ nonisolated enum AcpmuxVersionHandoff {
             logger.error("acpmux \(pid) at \(environment.socketPath, privacy: .public) still runs build \(status.build ?? "?", privacy: .public) after this app handed that socket off to \(bundled ?? "?", privacy: .public) once")
             return false
         }
+        guard daemons.claimAutomaticStop(home: environment.home, pid: pid, why: "runs build \(status.build ?? "?")") else {
+            // Not handed off: the socket's one handoff stays for a lookup once the window has room.
+            handedOff.withLock { keys in
+                keys.remove(key)
+                daemons.mark(home: environment.home, restarting: false)
+            }
+            return false
+        }
         logger.info("acpmux \(pid) runs build \(status.build ?? "?", privacy: .public)\(isReplaced ? " from a replaced bundle" : "", privacy: .public)\(status.agentHosts ? "" : " without agent hosts; its chats resume from disk", privacy: .public); handing off to \(bundled ?? "?", privacy: .public)")
         let trigger = isReplaced ? "replaced executable" : policy ? "agent launch policy differs" : "another build"
         let reason = "version handoff: \(trigger) (build \(status.build ?? "?") -> \(bundled ?? "?"))"

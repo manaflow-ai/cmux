@@ -4498,6 +4498,25 @@ jobs:
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
 
+      # The same DMG in a VM of each supported macOS (14, 15, 26, 27): a fail holds the build; a host without
+      # the VM images checks nothing and holds nothing (scripts/ci/nightly-steps/macos-matrix-gate.sh).
+      - name: macOS matrix from the DMG (VMs of each supported macOS)
+        if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
+        # Inside the job's own timeout (150 or 30 minutes): past its bound the gate is a cannot-run.
+        timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 12 }}
+        env:
+          NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 420 }}
+        run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+      - name: Upload macOS matrix evidence
+        if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: macos-matrix-final-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-matrix
+          if-no-files-found: ignore
+          retention-days: 14
+
       - name: Bundle size budget
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
         continue-on-error: true
@@ -4754,6 +4773,22 @@ jobs:
       - name: Launch smoke from a fresh home
         timeout-minutes: 12
         run: bash scripts/ci/nightly-steps/launch-smoke-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+
+      # The same DMG in a VM of each supported macOS (macos-matrix-gate.sh); inside the job's 160 or 40 minutes.
+      - name: macOS matrix from the DMG (VMs of each supported macOS)
+        timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 15 }}
+        env:
+          NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 600 }}
+        run: bash scripts/ci/nightly-steps/macos-matrix-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+      - name: Upload macOS matrix evidence
+        if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: macos-matrix-recovered-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-matrix
+          if-no-files-found: ignore
+          retention-days: 14
 
       - name: Upload tested DMG digests
         id: upload-tested-dmg-digests
@@ -7176,6 +7211,22 @@ jobs:
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 12
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+      # The same DMG in a VM of each supported macOS: a fail holds the build (macos-matrix-gate.sh).
+      - name: macOS matrix from the DMG (VMs of each supported macOS)
+        if: ${{ !env.LEFT_SLOT }}
+        timeout-minutes: 45
+        env:
+          NIGHTLY_MATRIX_SECONDS: 2400
+        run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
+      - name: Upload macOS matrix evidence
+        if: (always() && !env.LEFT_SLOT) && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        continue-on-error: true
+        uses: *a-upload
+        with:
+          name: macos-matrix-one-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/macos-matrix
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Wait for the nearest deltas and the notes fetch
         if: ${{ !env.LEFT_SLOT }}
         env:
