@@ -164,10 +164,10 @@ impl Guard {
         if self.owner {
             v["owner"] = json!(true);
         }
-        if self.vm_boundary {
-            if let Some(map) = v.as_object_mut() {
-                map.insert("vmBoundary".into(), json!(true));
-            }
+        if self.vm_boundary
+            && let Some(map) = v.as_object_mut()
+        {
+            map.insert("vmBoundary".into(), json!(true));
         }
         v
     }
