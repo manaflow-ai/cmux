@@ -146,6 +146,40 @@ final class PagedTabLandingUITests: XCTestCase {
         XCTAssertTrue(shown, "the prompt is in the Mac's chat")
     }
 
+    /// `devswitch.tabs.newTabNow off`: a pick waits for the Mac's tab, as before (no local tab).
+    @MainActor
+    func testNewTabWaitsWithTheSwitchOff() throws {
+        let app = open(appearance: "dark", extra: ["-cmux-mobile-mock-create-delay", "3", "-devswitch.tabs.newTabNow", "off"])
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.5)
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        for (n, option) in ["agent", "terminal", "browser"].enumerated() {
+            guard rollToMenu(app, center: center, menu: menu) else { XCTFail("menu for \(option)"); continue }
+            let picks = probePicks(app).count
+            app.buttons["tabs.newTabMenu.\(option)"].tap()
+            pause(1.0)
+            shot(app, "dark-switchoff-\(n)-\(option)-waiting")
+            var pick: [String: Any]?
+            let start = Date()
+            while pick?["opened"] == nil, Date().timeIntervalSince(start) < 10 {
+                let all = probePicks(app)
+                if all.count > picks { pick = all.last }
+                if pick?["opened"] == nil { pause(0.2) }
+            }
+            let opened = pick?["opened"] as? String
+            let activeMs = pick?["activeMs"] as? Double
+            record("CMUX_NEWTAB_SWITCH_OFF option=\(option) opened=\(opened ?? "none") activeMs=\(activeMs.map { String(format: "%.0f", $0) } ?? "-")")
+            pause(0.8)
+            shot(app, "dark-switchoff-\(n)-\(option)-opened")
+            XCTAssertNotNil(opened, "\(option): the Mac's tab opened")
+            XCTAssertFalse(opened?.hasPrefix("pending-") ?? true, "\(option): no local tab with the switch off")
+            XCTAssertGreaterThanOrEqual(activeMs ?? 0, 2900, "\(option): the pick waited for the Mac")
+            dismissKeyboard(app)
+        }
+    }
+
     /// How long the mock Mac takes to make a tab in the New Tab tests: long enough to type into
     /// the new tab before it exists on the Mac.
     private static let createDelay: TimeInterval = 6

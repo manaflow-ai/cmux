@@ -40,7 +40,13 @@ extension WorkspaceTabsSource {
         let defaults = UserDefaults.standard
         let strip = defaults.object(forKey: CmuxMobilePreferences.Key.horizontalTabs) as? Bool
             ?? CmuxMobilePreferences.defaultHorizontalTabs
-        return strip && defaults.string(forKey: Self.newTabNowKey) != "off"
+        return Self.opensNewTabsNow(in: defaults, stripOn: strip)
+    }
+
+    /// The switch as the tabs read it: on unless `devswitch.tabs.newTabNow` is `off`, and only
+    /// with the paged strip (the catalog's entry is checked against this).
+    public static func opensNewTabsNow(in defaults: UserDefaults, stripOn: Bool) -> Bool {
+        stripOn && defaults.string(forKey: newTabNowKey) != "off"
     }
 
     /// The kind a pick opens at once: a new chat, terminal or browser tab. The others ask first (a
