@@ -153,3 +153,52 @@ test("the key that ends a search takes the results out, and the next search draw
   expect(results()).not.toBe(first);
   expect(page.container.querySelector("[data-category-page][data-shown]")).toBeNull();
 });
+
+test("a first letter draws the Chief Pet card only once the Chief category comes near, as any category", async () => {
+  // Its rows' keys (`home.chiefPetMascot`, ...) hold most letters, so nearly every first letter
+  // matched them, and the card drew at once wherever the category sat: its 18 mascot images, preview
+  // and rail on each such key (real app, 2026-12-03: their images' sources alone 0.7 ms a first
+  // letter). An observer that never reports: only the categories holding the search's first rows
+  // (or its last) draw.
+  const saved = globalThis.IntersectionObserver;
+  globalThis.IntersectionObserver = class {
+    readonly root = null;
+    readonly rootMargin = "";
+    readonly thresholds = [];
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+    takeRecords() {
+      return [];
+    }
+  } as unknown as typeof IntersectionObserver;
+  try {
+    page = await renderPage({ path: "/settings/general" });
+    await changeValue(field(), "e");
+    // The lazy parts (the Pet card's code among them) have loaded: none of them drew.
+    await settle();
+    const chief = page.container.querySelector("[data-search-results] [data-section='chief']");
+    expect(chief).not.toBeNull();
+    expect(chief!.querySelector("[data-category-sketch]")).not.toBeNull();
+    expect(page.container.querySelectorAll("[data-search-results] img").length).toBe(0);
+    // Its box counts the Pet card's matching rows too, not only its other groups' rows.
+    const { searchRows } = await import("./search");
+    const { CHIEF_PET_ROWS } = await import("./cardRows");
+    const { rowsByKey } = await import("./schema");
+    const chiefRows =
+      searchRows("e", (key) => rowsByKey.get(key)?.default).find((match) => match.category.id === "chief")?.rows ?? [];
+    const petRows = chiefRows.filter((row) => CHIEF_PET_ROWS.has(row.key)).length;
+    expect(petRows).toBeGreaterThan(0);
+    const box = chief!.querySelector<HTMLElement>("[data-category-sketch]")!;
+    expect(Number(box.style.getPropertyValue("--sketch-rows"))).toBeGreaterThan(chiefRows.length - petRows);
+    // Pet rows among the search's first matches draw the category at once, with its card (review:
+    // they hold the first or the last match, which End reaches).
+    await changeValue(field(), "mascot");
+    await settle();
+    const near = page.container.querySelector("[data-search-results] [data-section='chief']");
+    expect(near?.querySelector("[data-category-sketch]")).toBeNull();
+    expect(near?.querySelector(".chief-pet-grid")).not.toBeNull();
+  } finally {
+    globalThis.IntersectionObserver = saved;
+  }
+});
