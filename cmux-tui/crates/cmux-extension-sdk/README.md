@@ -263,3 +263,7 @@ imports them; the crate's `build.rs` turns them into constants. `tools/gen-cmux-
 each stream's `reads` op and scope against the catalog, and the daemon's test
 `every_stream_the_daemon_publishes_is_in_the_sdks_event_table` fails when cmux sends a stream the
 table does not list. Publishing either package bundles these files into it.
+
+The samples in `examples/extensions/` bundle this SDK. A push that changes `typescript/src/` or the
+runtime files it reads rebuilds them and publishes them to the `extension-examples` branch
+(`publish-extension-examples.yml`), where their GitHub links install from.

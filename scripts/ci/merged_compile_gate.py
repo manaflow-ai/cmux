@@ -17,9 +17,12 @@ tests/test_gh_merge_green.py). It:
    (#73676's was 22 commits behind the tip, 2026-12-03), so otherwise it makes the merge itself in a cmux checkout
    (`git merge-tree` of tip and head, fixed dates), pushes it to the custom ref refs/cmux-ci/merge-check/N/SHA (no
    workflow runs on it; deleted after the compile) and uses that. A head that does not merge cleanly is exit 1.
-3. Compiles that commit on the build fleet: `cmux-ci compile-check --ref MERGE --app --release` (the app and every
-   target it links, plus the cmux-tui crates it bundles), and for a Swift change `--package CmuxNext` beside it (the
-   test targets). Both run at once.
+3. Compiles that commit on the build fleet in one job: `cmux-ci compile-check --ref MERGE --app --recipe-version 2`
+   (the app and every target it links, Debug, plus the cmux-tui crates it bundles), with `--package CmuxNext` for a
+   Swift change (the test targets). One job, not two: on 2026-12-03 #73676's gate sent `--app --release` and
+   `--package CmuxNext` as two jobs, and the package job waited 1121 s for a second pool VM, then ran 1070 s cold
+   (36.5 min). The pool image keeps the Debug app build warm, not the Release one (`--app --release` ran 575-796 s),
+   and one job runs both legs on one VM. The post-merge `cmux-next/compile` still compiles Release.
 4. Reads the tip again. A change to one of this pull request's files that landed during the compile makes the
    verdict stale (exit 3); other changes do not (the compile takes minutes, and the branch takes several Swift
    merges an hour).
@@ -111,10 +114,12 @@ def parse_fleet(code: int, output: str) -> tuple[str, list[str]]:
 
 
 def fleet_calls(merge: str, routes: Mapping[str, bool]) -> list[list[str]]:
-    calls = [["compile-check", "--ref", merge, "--app", "--release", "--priority", "agent"]]
+    """One fleet job (step 3): the Debug app with the cmux-tui crates (recipe 2), and CmuxNext's test targets for a
+    Swift change."""
+    call = ["compile-check", "--ref", merge, "--app"]
     if routes["swift"]:
-        calls.append(["compile-check", "--ref", merge, "--package", "CmuxNext", "--priority", "agent"])
-    return calls
+        call += ["--package", "CmuxNext"]
+    return [call + ["--recipe-version", "2", "--priority", "agent"]]
 
 
 class Conflict(Exception):
@@ -245,7 +250,7 @@ def finish(repo: str, base: str, head: str, changed: list[str], routes: Mapping[
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
         results = list(pool.map(compile_check, calls))
     verdicts = [parse_fleet(code, text) for code, text in results]
-    out["compiled"] = {" ".join(c[3:c.index("--priority")]): what for c, (what, _) in zip(calls, verdicts)}
+    out["compiled"] = {" ".join(c[3:c.index("--recipe-version")]): what for c, (what, _) in zip(calls, verdicts)}
     failed = [errors for what, errors in verdicts if what == "fail"]
     if failed:
         return {**out, "verdict": "fail", "errors": [e for errors in failed for e in errors],
