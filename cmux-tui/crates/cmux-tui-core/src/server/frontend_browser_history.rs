@@ -21,6 +21,12 @@ pub const FRONTEND_BROWSER_HISTORY_CAPABILITY: &str = "frontend-browser-history-
 /// profile's store (cookies, storage, cache), which reloads it.
 pub const FRONTEND_BROWSER_TAB_PROFILE_CAPABILITY: &str = "frontend-browser-tab-profile-v1";
 
+/// `engine` on `update-frontend-browser-tab`: move the tab to the other
+/// engine (`webkit` or `cef`) in place, keeping its surface, tab id,
+/// position, URL and profile. The hosting app re-makes the page on the new
+/// engine (a Chromium tab whose protected media cannot play moves to WebKit).
+pub const FRONTEND_BROWSER_TAB_ENGINE_CAPABILITY: &str = "frontend-browser-tab-engine-v1";
+
 /// `new-frontend-browser-tab {pane, split}`: the tab is created in a new pane
 /// on one side of `pane`, in one `pane.split` commit whose one `pane-added`
 /// delta holds the pane with the tab, as `conversation-tab-split-v1` does for
@@ -252,6 +258,9 @@ pub(super) struct UpdateTabParams {
     profile_id: Option<Option<String>>,
     #[serde(default)]
     owner: Option<String>,
+    /// `frontend-browser-tab-engine-v1`: `webkit` or `cef`.
+    #[serde(default)]
+    engine: Option<String>,
 }
 
 /// `set-frontend-browser-history`: store a frontend-rendered browser's
@@ -270,7 +279,11 @@ pub(super) struct GetParams {
 }
 
 pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyhow::Result<Value> {
-    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner } = params;
+    let UpdateTabParams { surface, url, title, favicon_url, profile_id, owner, engine } = params;
+    let moved = match engine {
+        Some(engine) => mux.set_frontend_browser_engine(surface, &engine)?.1,
+        None => false,
+    };
     let (record, changed) = mux.update_frontend_browser_tab_with_owner_and_profile_as(
         actor,
         surface,
@@ -286,8 +299,9 @@ pub(super) fn update(mux: &Mux, actor: &Actor, params: UpdateTabParams) -> anyho
         "title": record.title,
         "favicon_url": record.favicon_url,
         "profile_id": record.profile_id,
+        "engine": record.engine,
         "owner": record.owner,
-        "changed": changed,
+        "changed": changed || moved,
     }))
 }
 

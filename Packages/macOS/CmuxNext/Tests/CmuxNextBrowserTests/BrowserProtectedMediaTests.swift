@@ -75,6 +75,15 @@ import WebKit
         #expect(attribute as? String == "none")
     }
 
+    @Test func aReportedLicenceFailureCarriesItsReason() {
+        #expect(BrowserProtectedMedia(reported: "com.widevine.alpha|license-http-403")
+            == BrowserProtectedMedia(keySystem: "com.widevine.alpha", reason: "license-http-403"))
+        #expect(BrowserProtectedMedia(reported: "com.widevine.alpha|license-http-403")?.isLicenceFailure == true)
+        #expect(BrowserProtectedMedia(reported: "com.widevine.alpha")?.isLicenceFailure == false)
+        #expect(BrowserProtectedMedia(reported: "com.widevine.alpha|<script>")?.reason == "license-unknown")
+        #expect(BrowserProtectedMedia(reported: "|update-rejected") == nil)
+    }
+
     /// T5: Spotify's licence server refuses our Chromium's key (no VMP): the page posts the session's
     /// challenge and gets a 4xx. The probe matches the request by its body (the challenge bytes) and
     /// reports the status; no site list is involved.
