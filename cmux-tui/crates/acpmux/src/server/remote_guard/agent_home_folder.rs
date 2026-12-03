@@ -17,6 +17,38 @@
 
 use std::path::{Path, PathBuf};
 
+/// `cwd` made and in its canonical form when it names a workspace's agent-home folder
+/// (`agent_home_folder`), None when it names any other folder (the Web rules decide it), or
+/// the refusal when it names one that cannot be made safely (a symlink, another user's).
+/// Only for a Web `session/new` (`new_web`); its `cwd` is read from `params`.
+pub(super) async fn start_folder(
+    new_web: bool,
+    params: &serde_json::Value,
+) -> Result<Option<String>, crate::rpc::RpcError> {
+    let Some(cwd) = params.get("cwd").and_then(serde_json::Value::as_str).filter(|_| new_web)
+    else {
+        return Ok(None);
+    };
+    let Some(base) = crate::trust::agent_home_root() else { return Ok(None) };
+    let path = std::path::PathBuf::from(cwd);
+    let Some(key) = named_key(&path, &base).map(str::to_owned) else {
+        return Ok(None);
+    };
+    let made = tokio::task::spawn_blocking(move || make(&base, &key))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|made| made);
+    match made {
+        Ok(folder) => Ok(Some(folder.to_string_lossy().into_owned())),
+        Err(why) => {
+            let mut refusal = super::folder_refused("cwd");
+            refusal.message =
+                format!("cwd is refused: the workspace's own folder could not be made: {why}");
+            Err(refusal)
+        }
+    }
+}
+
 /// A workspace key that names a folder: 1 to 128 of `[A-Za-z0-9_-]` (the app's `AgentHome.isSafeID`,
 /// cmux-tui-core `agent_start::safe_id`).
 pub(super) fn safe_key(key: &str) -> bool {
