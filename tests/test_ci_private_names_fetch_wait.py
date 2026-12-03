@@ -28,7 +28,6 @@ import unittest
 from pathlib import Path
 
 import yaml
-
 # tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
 import importlib.util as _git_fixture_importlib  # noqa: E402
 from os import path as _git_fixture_path  # noqa: E402
