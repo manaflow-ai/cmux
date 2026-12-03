@@ -247,6 +247,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var everShown: Set<String> = []
     /// Snapshots applied (tests and the rig read it).
     private(set) var applyCount = 0
+    /// Event rows handed to a snapshot's `reconfigureItems` (tests: FeedWebScrollFrameTests counts the rows resized per frame).
+    private(set) var rowsReconfigured = 0
     /// A snapshot or a layout batch is still on its way, or a change waits for rest (rows, a header
     /// re-measure, web body heights): the list does not show what it was given yet. Tests wait for it; no
     /// product code reads it. A change waits for rest while UIKit moves the offset, a finger is down, or
@@ -685,7 +687,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // Reconfigured rows are shown rows by construction (the plan lists only ids it had shown); a
         // relayout's list may name rows the snapshot just removed.
         let reconfigure = plan.orderChanged ? plan.reconfigure.filter { shownSet.contains($0) && previousSet.contains($0) } : plan.reconfigure
-        if !reconfigure.isEmpty { snapshot.reconfigureItems(reconfigure) }
+        if !reconfigure.isEmpty {
+            snapshot.reconfigureItems(reconfigure)
+            rowsReconfigured += reconfigure.count
+        }
         applyCount += 1
         UIView.performWithoutAnimation {
             dataSource.apply(snapshot, animatingDifferences: false)
@@ -1198,6 +1203,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         var snapshot = dataSource.snapshot()
         snapshot.reconfigureItems(present)
+        rowsReconfigured += present.count
         // One batch update reconfigures the rows and reads their new heights; animated, the table moves
         // the rows to them (Reduce Motion: at once).
         let animate = animated && shift == 0 && !UIAccessibility.isReduceMotionEnabled
@@ -1819,7 +1825,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for (id, body) in held {
             // A row whose body changed since it drew takes the next measurement instead.
             guard let item = items[id], item.markdown == body.markdown else { continue }
-            var rowState = state(for: id)
+            var rowState = states[id] ?? FeedRowState()
             rowState.webHeight = Double(body.height)
             var laidOut = item
             laidOut.isRead = false
@@ -1837,7 +1843,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         guard !keys.isEmpty else { return apply() }
         heldBatchBuilding = true
-        rowsLaidOut += keys.count
         let styles = styles, scale = scale
         queue.async { [weak self, heights] in
             let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
