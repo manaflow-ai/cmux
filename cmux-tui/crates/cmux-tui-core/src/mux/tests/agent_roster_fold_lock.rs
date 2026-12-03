@@ -90,8 +90,7 @@ fn a_roster_fold_reads_the_journal_tail_with_the_registry_and_roster_locks_free(
     assert!(roster_free, "the roster fold holds the roster lock while it reads the journal tail");
     assert_eq!(saved_roster_cursor(&mux), head, "the fold reaches the journal head");
     assert_eq!(roster_agent_state(&mux, &terminal_id).as_deref(), Some("idle"));
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -183,8 +182,7 @@ fn requests_do_not_wait_for_a_roster_catch_up_reading_the_journal_tail() {
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -249,8 +247,7 @@ fn a_hook_recorded_while_the_roster_runs_a_pass_that_makes_no_progress_is_folded
          state {state:?}"
     );
     assert_eq!(state.as_deref(), Some("working"), "the hook's prompt makes the agent working");
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -332,8 +329,7 @@ fn a_terminal_close_and_an_agent_hook_answer_before_the_roster_reads_the_journal
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -392,8 +388,7 @@ fn only_the_roster_owner_reads_the_journal_or_saves_the_roster_for_a_close_or_a_
         Some("working"),
         "the hook's prompt makes the agent working"
     );
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     std::fs::remove_dir_all(root).unwrap();
 }
 
@@ -438,11 +433,9 @@ fn hooks_do_not_rewrite_the_roster_snapshot_one_by_one() {
     assert_eq!(cursor, roster_cursor(&mux), "the saved snapshot is at the roster's cursor");
     assert!(cursor >= last, "the saved snapshot holds the last hook (at {last}): {cursor}");
     let state = roster_agent_state(&mux, &terminal_id);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux("roster-save-burst", &root);
     assert_eq!(roster_agent_state(&reopened, &terminal_id), state, "a restart keeps the roster");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(root);
 }

@@ -241,8 +241,7 @@ fn a_long_turn_stays_current_in_history(workspaces: usize) {
 
     // (iii) A clean stop writes the last times: after a restart both readers
     // have them.
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux(SESSION, &root);
     reopened.stop_journal_maintenance();
     let journal = read_journal(&reopened, before);
@@ -266,8 +265,7 @@ fn a_long_turn_stays_current_in_history(workspaces: usize) {
         "{arm}: {} activity rows with the one of the stop",
         journal.activity_rows,
     );
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -297,12 +295,10 @@ fn agent_activity_no_report_writes_no_row() {
     let before = mux.session_journal_head().unwrap();
     mux.set_agent_activity_clock_for_test(end_ms);
     assert_eq!(read_journal(&mux, before).activity_rows, 0);
-    mux.shutdown();
-    drop(mux);
+    stop_test_daemon(mux);
     let reopened = open_persistent_test_mux(SESSION, &root);
     reopened.stop_journal_maintenance();
     assert_eq!(read_journal(&reopened, before).activity_rows, 0, "the stop wrote no row");
-    reopened.shutdown();
-    drop(reopened);
+    stop_test_daemon(reopened);
     let _ = std::fs::remove_dir_all(&root);
 }
