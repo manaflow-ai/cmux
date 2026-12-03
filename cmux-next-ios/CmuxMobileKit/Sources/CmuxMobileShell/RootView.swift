@@ -134,6 +134,8 @@ public struct RootView: View {
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
+        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
+        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -768,6 +770,16 @@ struct ShellView: View {
                 if store.macLinkStatus[mac.id] != status { store.macLinkStatus[mac.id] = status }
                 if store.macLinkDiagnostics[mac.id] != detail { store.macLinkDiagnostics[mac.id] = detail }
             }
+            // The same for a link a network blocks (`network_blocked`, NetworkBlock): `blocked`, `tls`
+            // or `update` names the relay's answer (`-cmux-mobile-link-block-demo tls`).
+            if auth.isMock, let cause = UserDefaults.standard.string(forKey: "cmux-mobile-link-block-demo"),
+               let mac = store.activeTeam?.macs.first {
+                let relay = ["tls": "tls_rejected", "update": "peer_cannot"][cause] ?? "no_answer"
+                let block = NetworkBlock(udp: "silent", turn: "no_allocation", relay: relay)
+                let phase = LinkMachine.Phase.waiting(.wireGuard, attempt: 3, reason: block.reason, retryIn: .seconds(8))
+                store.macLinkStatus[mac.id] = phase.statusLine(macName: mac.name, block: block)
+                store.macLinkDiagnostics[mac.id] = phase.diagnosticLine(macName: mac.name, block: block)
+            }
             #endif
             if let tab = options.initialTab.flatMap(RootTab.init(rawValue:)) { shell.tab = tab }
             if let page = options.settingsPage.flatMap(SettingsRoute.init(name:)) {
@@ -925,8 +937,11 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
+        // Keyed on the store's revision and the active space's Macs, never on the workspaces
+        // themselves: comparing every workspace (twice, filtered once more for the active
+        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: shell.store.activeWorkspaces) { _, _ in
+            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -937,13 +952,27 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspaces) { _, _ in
+            .onChange(of: shell.store.workspacesRevision) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
+    }
+}
+
+/// What the active space's workspaces depend on, in a few integers and ids: the store's
+/// revision (any workspace changed), the active space and its Macs.
+private struct ActiveWorkspacesKey: Equatable {
+    var revision: Int
+    var teamID: String
+    var macIDs: [String]
+
+    @MainActor init(store: AppStore) {
+        revision = store.workspacesRevision
+        teamID = store.activeTeamID
+        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -1001,7 +1030,13 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
+    var link: CmuxMobileTransport.TransportKind {
+        switch self {
+        case .webrtc: .webRTC
+        case .wireguard: .wireGuard
+        case .tailscale: .tailnet
+        }
+    }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the

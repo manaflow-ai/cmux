@@ -169,6 +169,13 @@ pub(crate) struct Listing {
     hide_only: bool,
     shelf: Shelf,
     install: Option<InstallState>,
+    /// The scopes the card shows as one value ([`super::mirror::Facts::scopes_digest`]): an
+    /// install from the list card or the detail card carries it back, and refuses when the app
+    /// asks for other scopes by then. An install without it gets the tier defaults.
+    scopes_digest: String,
+    /// One click installs it ([`super::mirror::Facts::installs_in_one_click`]); otherwise the App
+    /// Store shows the native consent sheet first.
+    one_click: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -191,9 +198,6 @@ pub(crate) struct AppDetail {
     screenshots: Vec<String>,
     contributes: Vec<Contribution>,
     scopes: Vec<ScopeRow>,
-    /// The scopes above as one value ([`super::mirror::Facts::scopes_digest`]): the install
-    /// carries it back, and refuses when the app asks for other scopes by then.
-    scopes_digest: String,
     /// Absent for an app with no `deploy` block.
     #[serde(skip_serializing_if = "Option::is_none")]
     deploy: Option<DeployFacts>,
@@ -437,6 +441,7 @@ fn draws_new_tab(manifest: &Value) -> bool {
 
 pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
     let m = &package.manifest;
+    let facts = package.facts();
     let icon = match &m["icon"] {
         Value::String(path) => Some(IconRef::Asset(path.clone())),
         Value::Object(map) => {
@@ -463,6 +468,8 @@ pub(super) fn listing(package: &Package, record: Option<&Record>) -> Listing {
         hide_only: package.tier == Tier::FirstParty,
         shelf: Shelf::of(package),
         install: record.map(|r| state(r, Some(package))),
+        scopes_digest: facts.scopes_digest(),
+        one_click: facts.installs_in_one_click(),
     }
 }
 
@@ -678,7 +685,6 @@ impl Supervisor {
             screenshots: screenshots(&package.manifest),
             contributes: contributions(&package),
             scopes,
-            scopes_digest: facts.scopes_digest(),
             deploy: deploy_facts(&package.manifest),
             versions: release.versions,
             whats_new: release.whats_new,

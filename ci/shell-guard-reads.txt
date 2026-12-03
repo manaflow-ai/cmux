@@ -36,6 +36,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.
 Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Mutex.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/ComputerUseIcon.icns
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
+Packages/macOS/CmuxNext/app-ffi-pin.json
 Resources/Info.plist
 Resources/ScreenSharingHelper/InfoPlist.xcstrings
 Resources/bin/start-cmux-profiling
@@ -97,6 +98,7 @@ cmux.xcodeproj/project.pbxproj
 cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved
 cmux.xcodeproj/xcshareddata/xcschemes/cmux.xcscheme
 docs/ci-runners.md
+docs/ci/app-ffi-release.md
 docs/cmux-next/hot-reload.md
 docs/cmux-next/live-code.md
 first-party-apps/cloud/server/Cargo.lock
