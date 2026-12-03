@@ -298,15 +298,7 @@ impl Hub {
     /// move copies, before compression. `None` for a store with no folder of its own.
     pub(crate) fn history_bytes(&self, id: &str) -> Option<u64> {
         let events = self.store.session_path(id)?.join("events");
-        let entries = std::fs::read_dir(events).ok()?;
-        Some(
-            entries
-                .flatten()
-                .filter(|e| e.path().extension().is_some_and(|x| x == "ndjson"))
-                .filter_map(|e| e.metadata().ok())
-                .map(|m| m.len())
-                .sum(),
-        )
+        super::super::history_bytes::of(&events)
     }
 }
 

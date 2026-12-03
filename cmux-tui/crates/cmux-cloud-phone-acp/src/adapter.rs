@@ -186,12 +186,10 @@ impl Adapter {
         let Some(session) = params.get("sessionId").and_then(Value::as_str) else {
             return Ok(error(id, -32602, "sessionId is required"));
         };
+        // A chat the directory does not list (closed, or newer than the last list): the phone's
+        // next `_acpmux/watch` or `_acpmux/sessions` reads the directory again; nobody reconnects.
         let Some(tab) = self.tabs.get(session) else {
-            return Ok(error(
-                id,
-                -32000,
-                "Cloud chat is not in this machine's directory; reconnect to refresh",
-            ));
+            return Ok(error(id, -32000, "Cloud chat is not in this machine's directory"));
         };
         let surface = tab.surface;
         if method == "_acpmux/attach" || method == "_acpmux/info" {

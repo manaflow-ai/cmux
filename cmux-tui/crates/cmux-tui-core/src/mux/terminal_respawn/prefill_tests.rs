@@ -107,7 +107,12 @@ const PROMPT: &[u8] = b"restored\r\n\x1b]133;A\x07user@host:~$ \x1b]133;B\x07";
 
 #[test]
 fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
-    let prefill = Prefill { kind: Prefilled::Harness, text: "claude --resume a".into(), run: true };
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
     // The shell's own prompt, marked by shell integration, nothing typed on it.
     assert_eq!(prefill.input(&mut screen(PROMPT), true).as_deref(), Some("claude --resume a\r"));
     // Else nothing is written; the marker line shows the command.
@@ -126,7 +131,8 @@ fn a_resume_runs_only_at_an_empty_marked_prompt_of_the_shell_itself() {
 
 #[test]
 fn what_does_not_run_by_itself_is_typed_without_return() {
-    let resume = Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false };
+    let resume =
+        Prefill { kind: Prefilled::Resume, text: "npm run dev".into(), run: false, note: None };
     assert_eq!(
         resume.input(&mut screen(PROMPT), true).as_deref(),
         Some("npm run dev"),
@@ -164,4 +170,32 @@ fn argv_is_quoted_for_one_shell_line() {
     assert_eq!(shell_quoted(&argv).as_deref(), Some("git commit -m 'it'\\''s done' ''"));
     assert_eq!(shell_quoted(&["echo".into(), "a\nb".into()]), None);
     assert_eq!(shell_quoted(&[]), None);
+}
+
+/// A terminal rebuilt from a host replay knows it sits at a prompt only from
+/// the host's shell state (the replay has no marks), so what the person typed
+/// after it has no input marks: a resume run with Return first erases the line
+/// (^U), so it never runs joined to their text; a real mark ends that.
+#[test]
+fn a_resume_on_a_restored_prompt_erases_the_line_first() {
+    let prefill = Prefill {
+        kind: Prefilled::Harness,
+        text: "claude --resume a".into(),
+        run: true,
+        note: None,
+    };
+    let mut source = screen(PROMPT);
+    let mut rebuilt = ghostty_vt::Terminal::new(60, 5, 1_000, Default::default()).unwrap();
+    rebuilt.vt_write(&source.vt_replay().unwrap().into_self_contained_bytes());
+    rebuilt.restore_prompt_phase(true);
+    rebuilt.vt_write(b"rm -rf build");
+    assert_eq!(
+        prefill.input(&mut rebuilt, true).as_deref(),
+        Some("\u{15}claude --resume a\r"),
+        "the person's unmarked text is erased, never run before the resume"
+    );
+    let last = Prefill { run: false, ..prefill.clone() };
+    assert_eq!(last.input(&mut rebuilt, true).as_deref(), Some("claude --resume a"));
+    rebuilt.vt_write(b"\r\n\x1b]133;A\x07$ \x1b]133;B\x07");
+    assert_eq!(prefill.input(&mut rebuilt, true).as_deref(), Some("claude --resume a\r"));
 }

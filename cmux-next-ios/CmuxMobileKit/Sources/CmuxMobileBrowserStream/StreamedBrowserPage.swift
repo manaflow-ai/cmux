@@ -40,9 +40,7 @@ public struct StreamedBrowserPage: View {
                     status(reason)
                 }
             } else if model.phase == .connecting {
-                // placeholder-ok: bounded by placeholderBound below; the line the page showed before #50876.
                 status(String(localized: "Loading browser session…"))
-                    .placeholderBound("browser.stream.loading", .milliseconds(2000))
             } else if let notice = model.notice {
                 refusal(notice)
             }
@@ -148,8 +146,6 @@ public struct StreamedBrowserPage: View {
                 .font(.footnote)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            // retry-prompt-ok: Reopen takes the page back from another device, or evicts another page the
-            // Mac stopped this one for; the person chooses which one wins.
             Button("Reopen") { model.reopen() }
                 .buttonStyle(.glass)
                 .accessibilityIdentifier("browser.reopen")
@@ -269,7 +265,6 @@ public struct StreamedBrowserCard: View {
                     .font(.system(size: 72, weight: .light))
                     .foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .placeholderBound("tabgrid.stream.icon", .milliseconds(1000))
             }
         }
     }

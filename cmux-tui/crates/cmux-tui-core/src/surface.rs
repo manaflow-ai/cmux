@@ -30,6 +30,7 @@ pub(crate) use mirror_park::{MirrorGuard, ParkedLook, TerminalMirror};
 mod mouse_input;
 mod options;
 mod pending_bells;
+mod program_resume;
 mod pty_surface;
 mod render_tap;
 mod render_view;
@@ -803,6 +804,13 @@ impl Surface {
         let initial_color_delta = terminal_color_override_full_state(&snapshot.colors);
         if !initial_color_delta.is_empty() {
             term.vt_write(&initial_color_delta);
+        }
+        // The replay carries no OSC 133 marks: the prompt the host saw is
+        // marked here, so a prompt drawn before this daemon attached (a
+        // respawn's new shell, an adopted terminal) still counts as the
+        // shell's own (`terminal_respawn/prefill.rs`).
+        if let Some(at_prompt) = snapshot.shell_activity.and_then(|activity| activity.at_prompt()) {
+            term.restore_prompt_phase(at_prompt);
         }
         // After the replay: the host's records are what the programs last
         // reported. (The replay carries no OSC 133 marks today, so it cannot

@@ -173,105 +173,41 @@ public final class FeedStore {
     /// The Feed before live data: sample items only with mock content on (DEBUG).
     static func initialItems(mockContentEnabled: Bool) -> [FeedItem] {
         #if DEBUG
-        if mockContentEnabled {
-            let now = Date()
-            // `-cmux-mobile-feed-marks`: one short row per kind of sender first, for screenshots of the avatars.
-            let marks = CommandLine.arguments.contains("-cmux-mobile-feed-marks") ? FeedStore.markSamples(now: now) : []
-            return marks + FeedStore.mockItems(now: now)
-        }
+        if mockContentEnabled { return FeedStore.mockItems(now: Date()) }
         #endif
         return []
     }
 
     public private(set) var items: [FeedItem] {
         didSet {
-            // Inside `batch`: lookups stay right, the derived work waits for the batch's end.
-            if batchDepth > 0 {
-                itemIndexStale = true
+            guard items != oldValue else { return }
+            // Events read before (this launch or an earlier one) stay read when the Mac
+            // reports them again.
+            if items.contains(where: { !$0.isRead && readSet.contains($0.id) }) {
+                items = items.map { item in
+                    var item = item
+                    if readSet.contains(item.id) { item.isRead = true }
+                    return item
+                }
                 return
             }
-            itemsChanged(from: oldValue)
-        }
-    }
-
-    /// Runs `body`'s writes as one change: the comparison, read marks, derived lists and
-    /// `onItemsChange` run once at its end, not once per upsert, remove or resolve. A ledger
-    /// read on a busy Mac writes many items at once, and each write ran all of them.
-    public func batch(_ body: () -> Void) {
-        if batchDepth == 0 { batchStart = items }
-        batchDepth += 1
-        body()
-        batchDepth -= 1
-        guard batchDepth == 0, let start = batchStart else { return }
-        batchStart = nil
-        itemsChanged(from: start)
-    }
-
-    @ObservationIgnored private var batchDepth = 0
-    @ObservationIgnored private var batchStart: [FeedItem]?
-    /// Item changes that ran the derived work (tests: once per batch).
-    @ObservationIgnored public private(set) var derivedRuns = 0
-
-    /// What follows a change of `items` (once per write, or once per `batch`).
-    private func itemsChanged(from oldValue: [FeedItem]) {
-        guard items != oldValue else { return }
-        // Events read before (this launch or an earlier one) stay read when the Mac
-        // reports them again.
-        if items.contains(where: { !$0.isRead && readSet.contains($0.id) }) {
-            items = items.map { item in
-                var item = item
-                if readSet.contains(item.id) { item.isRead = true }
-                return item
+            // A done event that left the window stays done when the Mac reports it again.
+            if !evictedDoneSet.isEmpty, items.contains(where: { !$0.isDone && evictedDoneSet.contains($0.id) }) {
+                items = items.map { item in
+                    var item = item
+                    if evictedDoneSet.contains(item.id) { item.isDone = true }
+                    return item
+                }
+                return
             }
-            return
+            reindex()
+            recordReadMarks()
+            refreshDerived()
+            #if DEBUG
+            if FeedStressRig.shared.config.logsChurn { FeedStore.logChange(from: oldValue, to: items) }
+            #endif
+            onItemsChange?(items)
         }
-        // A done event that left the window stays done when the Mac reports it again.
-        if !evictedDoneSet.isEmpty, items.contains(where: { !$0.isDone && evictedDoneSet.contains($0.id) }) {
-            items = items.map { item in
-                var item = item
-                if evictedDoneSet.contains(item.id) { item.isDone = true }
-                return item
-            }
-            return
-        }
-        reindex()
-        recordReadMarks()
-        #if DEBUG
-        if FeedStressRig.shared.config.logsChurn { FeedStore.logChange(from: oldValue, to: items) }
-        #endif
-        scheduleDerived()
-    }
-
-    /// Runs the derived pass later (live mode: at the next display frame), so every Feed write of
-    /// a frame (a ledger read, a tree change, a Needs You set, a notification, an answer) shares
-    /// one pass: the screen shows one state a frame. Nil: at once (tests, previews, mock mode).
-    @ObservationIgnored public var derivedScheduler: (@MainActor (@escaping @MainActor () -> Void) -> Void)?
-    @ObservationIgnored private var derivedScheduled = false
-
-    private func scheduleDerived() {
-        guard let derivedScheduler else {
-            derivedPass()
-            return
-        }
-        guard !derivedScheduled else { return }
-        derivedScheduled = true
-        derivedScheduler { [weak self] in self?.flushDerived() }
-    }
-
-    /// Runs a scheduled derived pass now (the frame came, or a caller reads the lists at once).
-    public func flushDerived() {
-        guard derivedScheduled else { return }
-        derivedScheduled = false
-        derivedPass()
-    }
-
-    /// The filtered list, the counts and `onItemsChange`: once per frame's changes.
-    // perf-hot: 1/frame feed-derived-pass
-    private func derivedPass() {
-        derivedRuns += 1
-        refreshDerived()
-        if !items.isEmpty { markKnown() }
-        onItemsChange?(items)
     }
 
     /// How many events the Feed holds in memory: the newest, plus any open ask
@@ -472,7 +408,7 @@ public final class FeedStore {
         // In time order, newest first, as `items` is, for every filter: an open ask sits at its
         // own time like any event, and one that closes keeps its place in that order (Aziz,
         // 2026-11-29: no pinned Needs you group; the Needs you chip and the tab's badge find the
-        // open ones). Closed, it no longer keeps its own row: FeedStacks may fold it with its chat.
+        // open ones).
         let visible = items.filter {
             !$0.isDone && filter.matches($0) && !mutedWorkspaces.contains($0.workspaceID) && !isOnClosedTab($0)
         }
@@ -480,8 +416,6 @@ public final class FeedStore {
         let open = Set(items.lazy.filter { $0.needsYou && !$0.isDone && !self.isOnClosedTab($0) }.map(\.id))
         if open != needsYouIDs { needsYouIDs = open }
         if open.count != needsYouCount { needsYouCount = open.count }
-        let unread = items.contains { !$0.isRead }
-        if unread != hasUnread { hasUnread = unread }
     }
 
     /// Whether the Feed knows the ask with acpmux permission `permissionID` from `mac` closed:
@@ -516,20 +450,13 @@ public final class FeedStore {
     @ObservationIgnored private var readSet: Set<String> = []
     /// Where each item is in `items`, by id: lookups from the live ledger (one per entry,
     /// per tree update) were linear scans.
-    private var itemIndex: [String: Int] {
-        if itemIndexStale { reindex() }
-        return itemIndexStorage
-    }
-    @ObservationIgnored private var itemIndexStorage: [String: Int] = [:]
-    /// Items were written inside a `batch`: the index is rebuilt at its next read.
-    @ObservationIgnored private var itemIndexStale = false
+    @ObservationIgnored private var itemIndex: [String: Int] = [:]
 
     private func reindex() {
         var index: [String: Int] = [:]
         index.reserveCapacity(items.count)
         for (offset, item) in items.enumerated() where index[item.id] == nil { index[item.id] = offset }
-        itemIndexStorage = index
-        itemIndexStale = false
+        itemIndex = index
     }
 
     private func recordReadMarks() {
@@ -544,12 +471,6 @@ public final class FeedStore {
     }
     /// Called after every change (live mode saves the Feed with `FeedArchive`).
     @ObservationIgnored public var onItemsChange: (@MainActor ([FeedItem]) -> Void)?
-    /// Called once when the live source has answered, including an empty Feed. The archive
-    /// uses this to remember that an empty result is known, so a relaunch does not show a
-    /// spinner while waiting for a list that was already read.
-    @ObservationIgnored public var onKnownData: (@MainActor () -> Void)?
-    /// The live source or an account archive has answered at least once this run.
-    public private(set) var hasKnownData = false
     public var filter: FeedFilter = .all {
         didSet { if filter != oldValue { refreshDerived() } }
     }
@@ -600,31 +521,10 @@ public final class FeedStore {
             if read.contains(item.id) { item.isRead = true }
             return item
         }
-        hasKnownData = !items.isEmpty
         self.answersLocally = answersLocally
         reindex()
         refreshDerived()
         memoryPressure.register(self) { [weak self] in self?.relieveMemoryPressure() }
-    }
-
-    /// Marks even an empty live result as known. This is separate from `items` because an
-    /// empty reply does not change the array and therefore does not trigger `onItemsChange`.
-    public func markKnown() {
-        guard !hasKnownData else { return }
-        hasKnownData = true
-        // The lists go with the flag: a frame's derived pass still waiting would show the empty
-        // state ("No events") for that frame under a known Feed.
-        flushDerived()
-        onKnownData?()
-    }
-
-    /// Starts a new account/team Feed source before its snapshot or live reply
-    /// arrives. The rows are replaced separately so an uncached team can show
-    /// its first-load placeholder without inheriting the previous team's state.
-    public func resetKnownData() {
-        hasKnownData = false
-        evictedDoneIDs = []
-        refreshError = nil
     }
 
     /// Pull to refresh: re-reads the Mac's sessions and open asks through
@@ -654,11 +554,6 @@ public final class FeedStore {
     public func setRefreshErrorForDemo() {
         refreshError = Self.notConnectedMessage
     }
-
-    /// FeedShiftProbe: the header's error goes again.
-    public func clearRefreshErrorForDemo() {
-        refreshError = nil
-    }
     #endif
 
     public func clearRefreshError() { refreshError = nil }
@@ -672,9 +567,6 @@ public final class FeedStore {
     public private(set) var visibleItems: [FeedItem] = []
 
     public private(set) var needsYouCount = 0
-    /// Some event is unread (Mark All Notifications as Read is enabled): kept with the derived
-    /// lists, so the menu reads a flag that changes rarely instead of scanning every event.
-    public private(set) var hasUnread = false
     /// The ids of the asks still waiting on the person (`needsYou`, not done). It changes only
     /// when an ask opens or closes: the notification sync keys on it, so a re-render or a re-read
     /// of the same asks does nothing.
@@ -764,13 +656,8 @@ public final class FeedStore {
     /// deleted by the caller); nothing is saved for it any more.
     public func clearForSignOut() {
         onItemsChange = nil
-        onKnownData = nil
         actions = nil
-        // Signed out: the emptied Feed shows at once, and no frame's pass is left for it.
-        derivedScheduler = nil
-        derivedScheduled = false
         replaceAll([])
-        hasKnownData = false
         useSpill(nil)
         evictedDoneIDs = []
         useReadMarks(nil)

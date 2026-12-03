@@ -53,6 +53,7 @@ pub(super) const DEFAULT_SECONDS: u64 = 10;
 pub(super) const MAX_SECONDS: u64 = 120;
 pub(super) const DEFAULT_TOP: usize = 10;
 pub(super) const MAX_TOP: usize = 50;
+// timeout: one local call of the perf doctor's window; past it the command reports the error.
 const CALL_TIMEOUT: Duration = Duration::from_secs(10);
 /// The probes stay on at most this long past the window if the CLI dies before it turns them off.
 const TTL_MARGIN_S: u64 = 60;
@@ -405,8 +406,10 @@ pub(super) fn report(measured: &Measured) -> Value {
         "layout": layout,
         "processes": processes(measured),
     });
-    if let Some(record) = &measured.record {
-        report["passes"] = probe_value(Some(record), None);
+    if let Some(record) = &measured.record
+        && let Some(fields) = report.as_object_mut()
+    {
+        fields.insert("passes".to_owned(), probe_value(Some(record), None));
     }
     report
 }

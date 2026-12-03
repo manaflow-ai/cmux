@@ -18,6 +18,10 @@ from pathlib import Path
 import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketserver.TCPServer.server_bind(s), setattr(s, "server_name", str(s.server_address[0])), setattr(s, "server_port", s.server_address[1])) and None  # no reverse DNS on bind, a macOS Local Network ask: tests/test_python_http_server_no_lookup.py
 
 ROOT = Path(__file__).resolve().parents[1]
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+_git_fixture_spec = importlib.util.spec_from_file_location("git_fixture_env", ROOT / "tests" / "git_fixture_env.py")
+git_fixture_env = importlib.util.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 spec = importlib.util.spec_from_file_location("ui_preview_worker", ROOT / "scripts/cmux-next/ui-preview-worker.py")
 w = importlib.util.module_from_spec(spec)
 sys.modules["ui_preview_worker"] = w
@@ -107,18 +111,20 @@ class PlanTests(unittest.TestCase):
     def test_the_view_modules_shoot_their_own_hosts_scenes(self):
         # Goal auto-ui-preview-under-60s: the biggest needs-an-app-build misses since 13Z, each its own host.
         src = "Packages/macOS/CmuxNext/Sources/"
-        for path, scene in [
-            (src + "CmuxNextAgentPane/AgentPaneModel.swift", "agentpane-native"),
-            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", "agentpane-native"),
-            (src + "CmuxNextMacScreen/MacScreenHub.swift", "mac-screen-home"),
-            (src + "CmuxNextBrowser/CEF/CEFTab.swift", "browser-chrome"),
-            (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", "layout-columns"),
-            ("Prototypes/UiLayerHost/Sources/UiScreenHost/UiScreenHostMain.swift", "mac-screen-home"),
+        # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share and location states.
+        browser = ["browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"]
+        for path, scenes in [
+            (src + "CmuxNextAgentPane/AgentPaneModel.swift", ["agentpane-native"]),
+            (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", ["agentpane-native"]),
+            (src + "CmuxNextMacScreen/MacScreenHub.swift", ["mac-screen-home"]),
+            (src + "CmuxNextBrowser/CEF/CEFTab.swift", browser),
+            (src + "CmuxNextLayout/Geometry/LayoutGeometry.swift", ["layout-columns"]),
+            ("Prototypes/UiLayerHost/Sources/UiScreenHost/UiScreenHostMain.swift", ["mac-screen-home"]),
         ]:
             p = w.plan([path])
-            self.assertEqual((p["swift"], p["needs_build"]), ([scene], []), path)
+            self.assertEqual((p["swift"], p["needs_build"]), (scenes, []), path)
         both = w.plan([src + "CmuxNextLayout/A.swift", src + "CmuxNextBrowser/B.swift"])
-        self.assertEqual(both["swift"], ["browser-chrome", "layout-columns"])
+        self.assertEqual(both["swift"], browser + ["layout-columns"])
         self.assertEqual({w.HEAVY_SCENES[s] for s in both["swift"]}, {"cmux-ui-browser", "cmux-ui-layout"})
 
     def test_a_module_that_draws_a_bundled_page_shows_that_page(self):
@@ -890,7 +896,7 @@ class SpeedTests(unittest.TestCase):
             env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
                    "GIT_COMMITTER_EMAIL": "t@t"}
             mirror = Path(tmp) / "mirror.git"
-            subprocess.run(["git", "init", "-q", "--bare", str(mirror)], check=True)
+            git_fixture_env.init_repo(mirror, "--bare")
             blob = subprocess.run(["git", "-C", str(mirror), "hash-object", "-w", "--stdin"], input=b"x",
                                   capture_output=True, check=True).stdout.decode().strip()
             tree = subprocess.run(["git", "-C", str(mirror), "mktree"], input=f"100644 blob {blob}\ta\n".encode(),
@@ -899,7 +905,7 @@ class SpeedTests(unittest.TestCase):
                                  check=True, env=env).stdout.decode().strip()
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = mirror
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             self.assertFalse(worker.has_commit(sha))
             worker.ensure_clone()  # a clone already there: only the alternates line
             worker.ensure_clone()
@@ -909,7 +915,7 @@ class SpeedTests(unittest.TestCase):
             self.assertTrue(worker.has_commit(sha))
             no_mirror = w.Worker(Path(tmp) / "state2", None, None, None, host="t")
             no_mirror.mirror = None
-            subprocess.run(["git", "init", "-q", "--bare", str(no_mirror.clone)], check=True)
+            git_fixture_env.init_repo(no_mirror.clone, "--bare")
             no_mirror.ensure_clone()
             self.assertFalse((no_mirror.clone / "objects/info/alternates").exists())
             with self.assertRaises(w.LookError):  # GitHub's turn (here: no origin)
@@ -1040,10 +1046,10 @@ class StallTests(unittest.TestCase):
             subprocess.run(["git", "-C", str(src), "checkout", "-q", "-b", "side", landed], check=True)
             fork = commit(src, {"b": "x"})
             mirror = Path(tmp) / "mirror.git"
-            subprocess.run(["git", "clone", "-q", "--mirror", str(src), str(mirror)], check=True)
+            git_fixture_env.clone_repo(src, mirror, "--mirror")
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = mirror
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             worker.ensure_clone()
             asked = []
             real_git = w.git
@@ -1073,7 +1079,7 @@ class StallTests(unittest.TestCase):
             other = commit(src, {"c": "z"})  # on no branch the look names, never landed
             worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
             worker.mirror = None
-            subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+            git_fixture_env.init_repo(worker.clone, "--bare")
             subprocess.run(["git", "-C", str(worker.clone), "remote", "add", "origin", str(src)], check=True)
             fetches = []
             real_git = w.git
@@ -1471,7 +1477,7 @@ class FetchPathTests(unittest.TestCase):
         base = commit(src, {"a": "1"})
         worker = w.Worker(Path(tmp) / "state", None, None, None, host="t")
         worker.mirror = None
-        subprocess.run(["git", "init", "-q", "--bare", str(worker.clone)], check=True)
+        git_fixture_env.init_repo(worker.clone, "--bare")
         subprocess.run(["git", "-C", str(worker.clone), "remote", "add", "origin", str(src)], check=True)
         return src, worker, base
 
