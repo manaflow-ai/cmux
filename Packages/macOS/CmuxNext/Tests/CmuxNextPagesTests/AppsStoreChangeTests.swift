@@ -95,7 +95,7 @@ struct AppsStoreChangeTests {
     /// palette and MCP path (not the page) always does.
     @Test func thePagesInstallClickInstallsWithNoCard() async throws {
         let owner = Owner(), presenter = Presenter(answer: true)
-        let page = ConfirmingPageProvider(inner: owner, presenter: presenter, unconfirmed: AppsPageConfirmations().unconfirmed) { op, params in
+        let page = ConfirmingPageProvider(inner: owner, presenter: presenter, unconfirmed: { AppsPageConfirmations().unconfirmed($0, params: $1) }) { op, params in
             AppsPageConfirmations().confirmation(op: op, params: params, detail: ["name": "Standup", "scopes": [], "one_click": true], fromPage: true)
         }
         let click = PageCallContext(page: "cmux.apps", userGesture: true, gestureEvent: 1)

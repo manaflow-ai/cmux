@@ -99,7 +99,7 @@ struct PageFactory {
         let relay = PolicyGatedPageProvider(inner: DaemonPageRelay(services: services)) { [weak apps = services.apps] in
             apps?.transport.turnedOff
         }
-        return ConfirmingPageProvider(inner: relay, presenter: DialogPageConfirmationPresenter(), unconfirmed: AppsPageConfirmations().unconfirmed) { op, params in
+        return ConfirmingPageProvider(inner: relay, presenter: DialogPageConfirmationPresenter(), unconfirmed: { AppsPageConfirmations().unconfirmed($0, params: $1) }) { op, params in
             guard AppsPageConfirmations().needsDetail(op, params: params, fromPage: fromPage), let app = params["app"]?.stringValue else { return nil }
             let detail = try? await relay.call("cmux.apps.catalog.get", params: ["app": .string(app)],
                                                context: PageCallContext(page: PageDescriptor.apps.id))
