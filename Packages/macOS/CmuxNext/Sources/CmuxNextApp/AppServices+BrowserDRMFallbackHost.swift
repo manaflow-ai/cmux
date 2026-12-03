@@ -12,7 +12,6 @@ extension AppServices: BrowserDRMFallbackHost {
     func drmEnginePinned(_ key: String) -> Bool { cache.tabModel(key).map(cache.browserTabs.isEnginePinned) ?? true }
     func drmMoved(_ key: String) -> Bool { cache.tabModel(key).map(cache.browserTabs.reopenedForProtectedMedia) ?? true }
     func drmNoteMoved(_ key: String) { _ = cache.tabModel(key).map(cache.browserTabs.noteProtectedMediaReopen) }
-    func drmUnnoteMoved(_ key: String) { cache.browserTabs.forgetProtectedMediaReopen(key) }
     func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { cache.browserTabs.isIncognitoTab(key) || browserStores.offTheRecord.isOffTheRecord(profile) }
     func drmMovesInPlace(_ key: String) -> Bool { cache.tabModel(key).map(machines.daemon(forTab:))?.movesBrowserEnginesInPlace ?? false }
     func drmMoveRecord(_ key: String) async -> Bool { await cache.tabModel(key).map(machines.daemon(forTab:))?.moveBrowserTab(cache.tabModel(key), to: .webkit) ?? false }

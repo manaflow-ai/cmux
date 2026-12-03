@@ -26,7 +26,6 @@ struct BrowserDRMFallbackMoverTests {
         func drmEnginePinned(_ key: String) -> Bool { pinned }
         func drmMoved(_ key: String) -> Bool { moved }
         func drmNoteMoved(_ key: String) { steps.append("noted"); moved = true }
-        func drmUnnoteMoved(_ key: String) { steps.append("unnoted"); moved = false }
         func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { offTheRecord }
         func drmMovesInPlace(_ key: String) -> Bool { inPlace }
         func drmMoveRecord(_ key: String) async -> Bool { steps.append("record"); return recordMoves }
@@ -70,6 +69,16 @@ struct BrowserDRMFallbackMoverTests {
         #expect(host.steps.count == 5)
     }
 
+    /// A second failure while the first move is under way starts nothing.
+    @Test func aTabMovesOnceWhileItsMoveIsUnderWay() async {
+        let host = Host(), mover = host.make(.learned)
+        let page = Self.page("https://listen.tidal.com/")
+        let first = mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: "")
+        #expect(mover.move(page, to: URL(string: "https://listen.tidal.com/")!, background: false, notice: "") == nil)
+        await first?.value
+        #expect(host.steps.filter { $0 == "record" }.count == 1)
+    }
+
     @Test func aRefusedRecordMoveOpensAWebKitTabInstead() async {
         let host = Host(), mover = host.make(.learned)
         host.recordMoves = false
@@ -108,7 +117,7 @@ struct BrowserDRMFallbackMoverTests {
         let host = Host(), mover = host.make(.learned)
         host.remakeDuringCookies = true
         await mover.failed(Self.page("https://listen.tidal.com/"), licence)?.work.value
-        #expect(host.steps == ["noted", "unnoted"])
+        #expect(host.steps.isEmpty)
         #expect(!host.moved)  // its re-made page may still move
     }
 

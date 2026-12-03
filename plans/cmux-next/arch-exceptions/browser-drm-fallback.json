@@ -2,7 +2,7 @@
   "date": "2026-12-02",
   "row": "app_lines",
   "allow": 12,
-  "why": "Protected media moves to WebKit in place (BrowserDRMFallback): the decision, the move order and the site follower live in CmuxNextBrowserTabs (BrowserDRMFailureMove, BrowserDRMFallbackMover). The App keeps only AppServices' BrowserDRMFallbackHost conformance, one-line forwards into App-internal state (TabContentCache, machines, pageRequests, browserTabs), the mover's wiring in BrowserPageRequests and a 2-line BrowserTabService helper.",
+  "why": "Protected media moves to WebKit in place (BrowserDRMFallback): the decision, the move order and the site follower live in CmuxNextBrowserTabs (BrowserDRMFailureMove, BrowserDRMFallbackMover). The App keeps only AppServices' BrowserDRMFallbackHost conformance, one-line forwards into App-internal state (TabContentCache, machines, pageRequests, browserTabs), the mover's wiring in BrowserPageRequests and nothing in BrowserTabService.",
   "author": "claude session for azooz2003-bit (drmswap)",
   "owner": "azooz2003-bit (moves the forwards when TabContentCache and BrowserTabService leave CmuxNextApp, Browser row of the destination map)",
   "receipt": "Review (independent read-only subagent reviewer, not the author): SHIP at 501f443c61a3a9bd63fda4113dc0776de812e8a4",

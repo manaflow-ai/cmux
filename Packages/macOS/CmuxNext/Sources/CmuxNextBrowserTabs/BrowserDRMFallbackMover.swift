@@ -20,8 +20,6 @@ public protocol BrowserDRMFallbackHost: AnyObject {
     func drmMoved(_ key: String) -> Bool
     /// Marks the tab moved.
     func drmNoteMoved(_ key: String)
-    /// Clears the mark: the move did not happen.
-    func drmUnnoteMoved(_ key: String)
     /// An incognito tab, or an off-the-record profile: nothing is written down.
     func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool
     /// The tab's daemon can move its engine in place (local, `frontend-browser-tab-engine-v1`).
@@ -49,7 +47,7 @@ public protocol BrowserDRMFallbackHost: AnyObject {
 /// Moves a Chromium tab whose protected (DRM) media cannot play to WebKit (``BrowserDRMFailureMove``),
 /// and the tabs the site rules move (``BrowserSiteEngineFollower``). This owns the order:
 ///
-/// 1. the tab is marked moved, so it never moves twice;
+/// 1. the tab is marked moved (once its in-place move is sure to happen), so it never moves twice;
 /// 2. in place (``BrowserDRMFallback/swapsInPlace`` and a daemon that can change a tab's engine): the
 ///    cookies the page's host is sent are copied into the WebKit profile's store, the daemon moves the
 ///    tab record to WebKit, and only then the page is swapped (same tab id, place and focus) and shows
@@ -64,6 +62,8 @@ public final class BrowserDRMFallbackMover {
     /// The last learning write: each waits for the one before, so two tabs that fail at once both land
     /// in `browser.learnedWebKitSites` (each write reads the list and writes it back).
     private var learning: Task<Void, Never>?
+    /// Tabs whose in-place move is under way (marked moved only once it is sure to happen).
+    private var moving: Set<String> = []
 
     /// - Parameters:
     ///   - mode: The fallback mode.
@@ -118,18 +118,20 @@ public final class BrowserDRMFallbackMover {
     /// - Returns: The task of an in-place move, nil for a new tab or nothing.
     @discardableResult
     public func move(_ page: any BrowserTab, to url: URL, background: Bool, notice: String) -> Task<Void, Never>? {
-        guard let host = host(), let key = host.drmTabKey(of: page), !host.drmMoved(key) else { return nil }
+        guard let host = host(), let key = host.drmTabKey(of: page), !host.drmMoved(key), !moving.contains(key) else { return nil }
         guard mode.swapsInPlace, host.drmMovesInPlace(key) else {
             host.drmReopen(key, url: url, background: background, notice: notice)
             return nil
         }
-        host.drmNoteMoved(key)
+        moving.insert(key)
         // task-owner: one in-place move; cookies, then the record, then the page.
-        return Task { [weak host, weak page] in
+        return Task { [weak self, weak host, weak page] in
+            defer { self?.moving.remove(key) }
             guard let host, let page else { return }
             if let store = host.drmCookieStore(page.profileID) { await BrowserEngineSwapCookies.carry(from: page, to: url, into: store) }
             // Closed or re-made while the cookies were copied: the record stays as it is, and the tab may move later.
-            guard host.drmShows(page, in: key) else { return host.drmUnnoteMoved(key) }
+            guard host.drmShows(page, in: key) else { return }
+            host.drmNoteMoved(key)
             guard await host.drmMoveRecord(key) else {
                 logger.error("in-place engine move refused; opening a WebKit tab")
                 return host.drmReopen(key, url: url, background: background, notice: notice)

@@ -276,8 +276,6 @@ final class BrowserTabService {
 
     /// Records that `tab` reopened in WebKit for protected media.
     func noteProtectedMediaReopen(_ tab: TabModel) { protectedMediaReopens.insert(tab.id) }
-    /// Clears that record: the move did not happen (its page was re-made first).
-    func forgetProtectedMediaReopen(_ key: String) { protectedMediaReopens.remove(key) }
 
     /// Creates the daemon record for `choice` in `pane` and records a
     /// fallback against the new surface (its page shows the notice). A tab

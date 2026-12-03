@@ -40,7 +40,6 @@ pub(crate) use saved_tab_groups::{
     delete_saved_tab_group_in, put_saved_tab_group_in, read_saved_tab_groups,
 };
 
-mod frontend_browser_engine;
 mod frontend_browser_history;
 mod frontend_browser_profiles;
 pub(crate) use frontend_browser_profiles::clear_frontend_browser_profile;
