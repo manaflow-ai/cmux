@@ -28,6 +28,8 @@ import { isDefaultChoice, modelIdName } from "./defaultChoice";
 import { useT } from "./i18n";
 import { OnNewTab } from "./newTabComposer";
 import { isModelRouterKind } from "./routerKinds";
+import { agentKey } from "../shared/agentKey";
+import { agentDisplayName } from "./agents";
 import { authLoginText, authText, canSessionLogin } from "./sessionAuth";
 import { signInName, useChatAccounts, type ChatAccount } from "./chatAccounts";
 import { QuickModelMenu, StarIcon, UsedMark } from "./QuickModelMenu";
@@ -1207,8 +1209,18 @@ function Columns({
   // Only while the chat is known to be on its default: routes read with none bound (or none to read, a Cloud chat), and no account picked in this opening, whose agent has not reported yet.
   const onDefault = !account || (!!accounts.list && !accounts.list.active && !accounts.picked);
   const signIn = onChatTab && !activeAccount && onDefault ? signInName(menu.signIn) : undefined;
-  const signedOut = (!!owner?.note && !!owner.logIn) || (onChatTab && !!auth && canSessionLogin(auth.verdict));
   const authNote = auth ? authText(auth.verdict, t) : undefined;
+  // Scope the chat's auth verdict to the harness it actually names, so an expired login on default
+  // `claude` never paints onto `claude-sr2` or another tab.
+  const authAppliesToOwner =
+    onChatTab &&
+    !!auth &&
+    (!auth.verdict.harness ||
+      auth.verdict.harness === owner?.id ||
+      auth.verdict.harness === owner?.name ||
+      (!!owner && agentDisplayName(owner.id) === auth.verdict.harness && owner.id === agentKey(owner.id)));
+  const ownerAuthNote = authAppliesToOwner ? authNote : undefined;
+  const signedOut = (!!owner?.note && !!owner.logIn) || (authAppliesToOwner && !!auth && canSessionLogin(auth.verdict));
   // No harness (empty Starred tab) or one this Mac lacks: no account to open. Empty Starred draws a plain person ring, not a button; a missing harness draws nothing. The corner keeps the avatar's size so nothing moves.
   const avatarShown = !!owner && !owner.setUp;
   const routeFace: Face | undefined = hasOtherRoutes && owner ? { id: owner.id, name: owner.name } : undefined;
@@ -1339,7 +1351,8 @@ function Columns({
       : []),
   ];
   const accountsLoading = onChatTab && !!account && !accounts.list;
-  const canSignIn = signedOut && (!!owner?.logIn || (onChatTab && !!auth?.onLogin));
+  const canSignIn = signedOut && (!!owner?.logIn || (authAppliesToOwner && !!auth?.onLogin));
+  const hasAuthLogin = !!ownerAuthNote && canSessionLogin(auth!.verdict) && !!auth!.onLogin;
 
   // The account card is its own popover under the avatar, floating over the menu (cmux#66053): the menu keeps its size and all models and providers stay reachable. In the menu's flow (cmux#63232) it cut the lists off. Rendered inside the frame so its presses and keys reach the frame's handlers.
   const card = (
@@ -1365,7 +1378,39 @@ function Columns({
             {faceDetail && <span className="acpmux-cols-detail">{faceDetail}</span>}
           </span>
         </div>
-        {canSignIn && (
+        {ownerAuthNote && (
+          <div className="acpmux-cols-auth">
+            <span>{ownerAuthNote}</span>
+            {(hasAuthLogin || auth!.onRefresh) && (
+              <div className="acpmux-cols-auth-actions">
+                {hasAuthLogin && (
+                  <button
+                    type="button"
+                    className="acpmux-cols-update-action"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => {
+                      close();
+                      auth!.onLogin?.();
+                    }}
+                  >
+                    {authLoginText(auth!.verdict, t)}
+                  </button>
+                )}
+                {auth!.onRefresh && (
+                  <button
+                    type="button"
+                    className="acpmux-cols-update-action"
+                    onPointerDown={(event) => event.preventDefault()}
+                    onClick={() => auth!.onRefresh?.()}
+                  >
+                    {t("harnesses.checkAgain")}
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+        {canSignIn && !hasAuthLogin && (
           <div className="acpmux-cols-card-cta">
             <button
               type="button"
@@ -1411,7 +1456,7 @@ function Columns({
           accountsLoading ||
           accounts.switchFailed ||
           canAdd ||
-          (signedOut && onChatTab && auth?.onRefresh)) && (
+          (signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh)) && (
           <>
             <hr className="acpmux-cols-sep" />
             <div className="acpmux-cols-card-list">
@@ -1466,7 +1511,7 @@ function Columns({
                   </span>
                 </DrivenRow>
               )}
-              {signedOut && onChatTab && auth?.onRefresh && (
+              {signedOut && authAppliesToOwner && !ownerAuthNote && auth?.onRefresh && (
                 <DrivenRow tabbable kind="button" className="acpmux-cols-row" onPick={() => auth.onRefresh?.()}>
                   <span className="acpmux-cols-name">{t("harnesses.checkAgain")}</span>
                 </DrivenRow>
@@ -1768,42 +1813,6 @@ function Columns({
             </div>
             <div className="acpmux-cols-strips">
               <hr className="acpmux-cols-sep" />
-              {/* The chat's own readiness (an expired login, a route that needs sign-in, an unreachable
-              machine), whatever tab or search shows: the avatar is the account, not the readiness. */}
-              {auth && authNote && (
-                <>
-                  <div className="acpmux-cols-auth">
-                    <span>{authNote}</span>
-                    {/* The actions move as one group: beside the words when they fit, else on their own line. */}
-                    {((canSessionLogin(auth.verdict) && auth.onLogin) || auth.onRefresh) && (
-                      <div className="acpmux-cols-auth-actions">
-                        {canSessionLogin(auth.verdict) && auth.onLogin && (
-                          <button
-                            type="button"
-                            className="acpmux-cols-update-action"
-                            onClick={() => {
-                              close();
-                              auth.onLogin?.();
-                            }}
-                          >
-                            {authLoginText(auth.verdict, t)}
-                          </button>
-                        )}
-                        {auth.onRefresh && (
-                          <button
-                            type="button"
-                            className="acpmux-cols-update-action"
-                            onClick={() => auth.onRefresh?.()}
-                          >
-                            {t("harnesses.checkAgain")}
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  <hr className="acpmux-cols-sep" />
-                </>
-              )}
             </div>
             <div className="acpmux-cols-lists">
               <DrivenList
