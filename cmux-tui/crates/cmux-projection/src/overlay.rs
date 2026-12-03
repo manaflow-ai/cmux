@@ -1415,10 +1415,10 @@ impl Overlay {
             .map(|(name, (kind, inode, index))| {
                 let child = join(&path, &name);
                 let ino = match inode {
-                    Some(inode) => {
-                        let nlink = if kind == Type::Dir { 1 } else { u32::MAX };
-                        self.upper_ino(&mut inner, &child, (dev, inode), nlink)
-                    }
+                    // A listing does not know the link count, so a disk number another name
+                    // holds is never taken for a hard link here (it may be a deleted file's
+                    // the disk gave out again); `lookup` makes that link when it sees one.
+                    Some(inode) => self.upper_ino(&mut inner, &child, (dev, inode), 1),
                     None => self.name_ino(&mut inner, &child),
                 };
                 let attr = index
