@@ -14,18 +14,19 @@
 //! runs in a process group that is killed when this worker ends, however it
 //! ends ([`cmux_process::Command::spawn_owned`]).
 //!
-//! A pause sends SIGSTOP to the copy's process and every descendant (the
-//! app's helpers), not to the group: the group's watchdog keeps running, so
-//! a worker that dies while a copy is paused still takes the copy with it.
+//! A pause sends SIGSTOP to the copy's process group (the app and the
+//! helpers it starts) and at once SIGCONT to the group's watchdog alone, so
+//! a worker that dies while a copy is paused still takes the copy with it
+//! (SIGKILL ends a paused process too).
 //!
 //! Everything lives under one folder (the worker's state folder,
 //! `app-copies/`); a copy's folder is removed when it ends, and on start the
-//! folders an earlier worker left are removed (their processes were
-//! killed with that worker's group).
+//! folders of a worker that is gone are removed (its group took their
+//! processes with it). A copy's folder is named after its worker's pid.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ffi::CString;
-use std::os::unix::ffi::OsStrExt;
+use std::os::unix::ffi::OsStrExt as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -48,12 +49,6 @@ const ID_SUFFIX: &str = "agentcopy";
 
 unsafe extern "C" {
     fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32) -> libc::c_int;
-    fn proc_listchildpids(
-        ppid: libc::pid_t,
-        buffer: *mut libc::c_void,
-        size: libc::c_int,
-    ) -> libc::c_int;
-    fn proc_pidpath(pid: libc::c_int, buffer: *mut libc::c_void, size: u32) -> libc::c_int;
 }
 
 struct Running {
@@ -95,23 +90,21 @@ impl MacCopyHost {
         self.root.join("copies")
     }
 
-    /// Removes the copies an earlier worker left (its group took their
-    /// processes; a copy still running from one is ended first).
+    /// Removes the folders of copies whose worker is gone (that worker's
+    /// process group took their processes when it ended).
     fn reclaim(&self) {
         let Ok(entries) = std::fs::read_dir(self.copies_dir()) else { return };
         for entry in entries.flatten() {
             let dir = entry.path();
-            if let Some(pid) = std::fs::read_to_string(dir.join("pid"))
-                .ok()
-                .and_then(|s| s.trim().parse::<i32>().ok())
-                && pid_runs_from(pid, &dir)
-            {
-                let pids = tree(pid);
-                signal_all(&pids, libc::SIGCONT);
-                signal_all(&pids, libc::SIGKILL);
+            let worker = dir
+                .file_name()
+                .and_then(|n| n.to_str())
+                .and_then(|n| n.split('x').next())
+                .and_then(|p| p.parse::<i32>().ok());
+            if worker.is_some_and(|pid| pid != std::process::id() as i32 && !runs(pid)) {
+                unregister(&dir);
+                remove_copy_dir(&dir);
             }
-            unregister(&dir);
-            remove_copy_dir(&dir);
         }
         let _ = std::fs::remove_dir_all(self.root.join("templates.tmp"));
     }
@@ -150,7 +143,7 @@ impl MacCopyHost {
 impl CopyHost for MacCopyHost {
     fn start(&self, app_id: &str) -> DResult<CopyProc> {
         super::refuse_if_locked("starting an app copy")?;
-        let source = workspace::bundle_path(app_id).ok_or_else(|| {
+        let source = bundle_path(app_id).ok_or_else(|| {
             DesktopError::TargetNotFound(format!("no installed app has the bundle id {app_id}"))
         })?;
         let template = self.template(app_id, &source)?;
@@ -225,17 +218,18 @@ impl CopyHost for MacCopyHost {
     }
 
     fn pause(&self, copy: &CopyProc) -> bool {
-        if !self.owns(copy) {
-            return false;
-        }
-        signal_all(&tree(copy.app.pid as i32), libc::SIGSTOP)
+        self.with_running(copy, |run| {
+            let paused = run.child.signal_group(libc::SIGSTOP).is_ok();
+            // The group's watchdog (its leader) keeps running, so the copy
+            // still ends with this worker while it is paused.
+            // SAFETY: plain syscall; the leader is unreaped while `run` lives.
+            unsafe { libc::kill(run.child.group_id(), libc::SIGCONT) };
+            paused
+        })
     }
 
     fn resume(&self, copy: &CopyProc) -> bool {
-        if !self.owns(copy) {
-            return false;
-        }
-        signal_all(&tree(copy.app.pid as i32), libc::SIGCONT)
+        self.with_running(copy, |run| run.child.signal_group(libc::SIGCONT).is_ok())
     }
 
     fn alive(&self, copy: &CopyProc) -> bool {
@@ -252,11 +246,8 @@ impl CopyHost for MacCopyHost {
         else {
             return;
         };
-        let pids = tree(copy.app.pid as i32);
-        signal_all(&pids, libc::SIGCONT);
+        let _ = run.child.signal_group(libc::SIGCONT);
         run.child.shutdown(QUIT_GRACE);
-        // A helper that left the group.
-        signal_all(&pids, libc::SIGKILL);
         drop(run.child);
         unregister(&run.dir);
         remove_copy_dir(&run.dir);
@@ -264,69 +255,41 @@ impl CopyHost for MacCopyHost {
 }
 
 impl MacCopyHost {
-    /// Signals only reach a copy this host started and has not reaped (its
-    /// pid cannot name another process).
-    fn owns(&self, copy: &CopyProc) -> bool {
+    /// Runs `f` on a copy this host started and has not reaped (so its
+    /// group cannot name another process's); false otherwise.
+    fn with_running(&self, copy: &CopyProc, f: impl FnOnce(&mut Running) -> bool) -> bool {
         let mut running = self.running.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        running.get_mut(&copy.app.pid).is_some_and(|r| matches!(r.child.try_wait(), Ok(None)))
-    }
-}
-
-/// `pid` and every descendant, parents first.
-fn tree(pid: i32) -> Vec<i32> {
-    let mut out = vec![pid];
-    let mut seen: HashSet<i32> = HashSet::from([pid]);
-    let mut i = 0;
-    while i < out.len() && out.len() < 4096 {
-        for child in children(out[i]) {
-            if seen.insert(child) {
-                out.push(child);
-            }
+        match running.get_mut(&copy.app.pid) {
+            Some(run) if matches!(run.child.try_wait(), Ok(None)) => f(run),
+            _ => false,
         }
-        i += 1;
     }
-    out
 }
 
-fn children(pid: i32) -> Vec<i32> {
-    let mut buf = vec![0i32; 256];
-    // SAFETY: the buffer holds buf.len() pids; the call writes at most `size` bytes.
-    let n = unsafe {
-        proc_listchildpids(
-            pid,
-            buf.as_mut_ptr().cast(),
-            (buf.len() * std::mem::size_of::<i32>()) as libc::c_int,
-        )
-    };
-    if n <= 0 {
-        return Vec::new();
-    }
-    // It answers a count of pids (not bytes) on current systems; bounded by the buffer either way.
-    buf.truncate((n as usize).min(buf.len()));
-    buf.retain(|p| *p > 0);
-    buf
+/// Where the installed app with this bundle id is (LaunchServices' answer).
+fn bundle_path(bundle_id: &str) -> Option<PathBuf> {
+    use objc2::msg_send;
+    use objc2::rc::{Retained, autoreleasepool};
+    use objc2::runtime::AnyObject;
+    autoreleasepool(|_| {
+        let ws = workspace::shared_workspace().ok()?;
+        let id = super::sys::Cf::string(bundle_id)?;
+        let id_obj: *const AnyObject = id.ptr().cast();
+        // SAFETY: -URLForApplicationWithBundleIdentifier: takes an NSString and
+        // returns nil or an NSURL; -path returns its NSString path.
+        let url: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*ws, URLForApplicationWithBundleIdentifier: id_obj] };
+        let url = url?;
+        let path = workspace::ns_string(unsafe { msg_send![&*url, path] })?;
+        Some(PathBuf::from(path))
+    })
 }
 
-fn signal_all(pids: &[i32], signal: i32) -> bool {
-    let mut all = true;
-    for &pid in pids {
-        // SAFETY: plain syscall; the pids are this copy's tree.
-        all &= unsafe { libc::kill(pid, signal) } == 0;
-    }
-    all
-}
-
-/// Whether `pid`'s executable is inside `dir` (a leftover copy's own process,
-/// never a process that reused its pid).
-fn pid_runs_from(pid: i32, dir: &Path) -> bool {
-    let mut buf = vec![0u8; 4096];
-    // SAFETY: the buffer holds buf.len() bytes.
-    let n = unsafe { proc_pidpath(pid, buf.as_mut_ptr().cast(), buf.len() as u32) };
-    if n <= 0 {
-        return false;
-    }
-    buf.truncate(n as usize);
-    Path::new(std::ffi::OsStr::from_bytes(&buf)).starts_with(dir)
+/// Whether a process with this pid runs (a signal-0 probe).
+fn runs(pid: i32) -> bool {
+    // SAFETY: plain syscall; signal 0 sends nothing.
+    unsafe { libc::kill(pid, 0) == 0 }
+    || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
 fn create_dir(dir: &Path) -> DResult<()> {

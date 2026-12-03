@@ -211,8 +211,7 @@ pub struct EngineParts {
     /// Told of every call that passed the policy on a window (its session,
     /// label, window and app), for the host's activity ([`crate::activity`]).
     pub targets: Option<TargetObserver>,
-    /// Where agents' own app copies run ([`crate::app_copy`]); `None` asks
-    /// the desktop ([`Desktop::app_copy_host`]).
+    /// Agents' own app copies ([`crate::app_copy`]); `None`: the desktop's.
     pub app_copies: Option<Arc<dyn crate::app_copy::CopyHost>>,
 }
 
@@ -274,7 +273,6 @@ pub struct Engine {
     /// The display recordings ([`crate::record`], the `record` tool).
     recorder: Arc<crate::record::Recorder>,
     targets: Option<TargetObserver>,
-    /// Agents' own app copies, paused between their steps ([`crate::app_copy`]).
     copies: Option<Arc<crate::app_copy::AppCopies>>,
 }
 
@@ -334,12 +332,8 @@ impl Engine {
         parts.desktop.set_menu_guard(Arc::new(PolicyMenuGuard(config.clone())));
         let preview =
             Arc::new(crate::preview::PreviewHub::new(parts.preview, previews_on(&parts.config)));
-        let copies = parts
-            .app_copies
-            .or_else(|| parts.desktop.app_copy_host(parts.state_dir.as_deref()))
-            .map(|host| crate::app_copy::AppCopies::new(host, crate::app_copy::Bounds::default()));
         Self {
-            copies,
+            copies: apps::open_copies(parts.app_copies, &parts.desktop, parts.state_dir.as_deref()),
             sessions: Arc::new(Sessions::open(parts.state_dir.as_deref())),
             recorder: crate::record::Recorder::open(parts.state_dir.as_deref()),
             desktop: parts.desktop,
@@ -409,14 +403,7 @@ impl Engine {
         lock(&self.last_display).remove(session);
         lock(&self.agent_front).remove(session);
         self.forget_session_seen(session);
-        if let Some(copies) = &self.copies {
-            copies.end(session);
-        }
-    }
-
-    /// Agents' own app copies, when this desktop runs them.
-    pub fn app_copies(&self) -> Option<&Arc<crate::app_copy::AppCopies>> {
-        self.copies.as_ref()
+        self.end_copies(session);
     }
 
     pub fn call(&self, ctx: &CallContext, name: &str, args: &Value) -> ToolOutput {
@@ -436,9 +423,7 @@ impl Engine {
         if self.stops.is_stopped(&ctx.session) {
             return self.refuse_stopped(ctx, tool, name);
         }
-        // The session's own app copies run while its call does; the pause
-        // is armed again when the call ends, however it ends (app_copy.rs).
-        let _step = self.copies.as_ref().map(|c| c.step(&ctx.session));
+        let _step = self.copy_step(ctx); // its app copies run while the call does
         // A window named by its title or app instead of its id: the id, so
         // the agent needs no list_windows turn first (engine_window_name.rs).
         let named;
@@ -982,24 +967,10 @@ impl Engine {
                     [only] if by_identity => only.as_str(),
                     _ => id,
                 };
-                let own_copy = args.get("own_copy").and_then(Value::as_bool).unwrap_or(false);
-                let started = if own_copy {
-                    let Some(copies) = &self.copies else {
-                        return Err(ToolOutput::error(
-                            "unsupported",
-                            "this desktop cannot run an app copy of an agent's own; launch the app without own_copy",
-                        ));
-                    };
-                    let mut app =
-                        copies.lease(&ctx.session, launch).map_err(|e| ToolOutput::desktop(&e))?;
-                    // Policy and the person see the app it is a copy of.
-                    app.id = launch.to_string();
-                    app
-                } else {
-                    self.desktop.launch_app(launch).map_err(|e| ToolOutput::desktop(&e))?
-                };
+                let started = self.start_app(ctx, args, launch)?;
                 // The app that started is checked too; a blocked one is reported, not handed over.
-                let started_app = TargetApp { id: started.id.clone(), name: started.name.clone() };
+                let started_app =
+                    TargetApp { id: self.policy_id(&started.id), name: started.name.clone() };
                 if let Some(refusal) = policy::is_blocked(&config, &started_app) {
                     return Err(ToolOutput::refused(&refusal, Some(&started_app)));
                 }
@@ -1011,15 +982,11 @@ impl Engine {
                 let windows = self
                     .window_list(&config, |w| {
                         w.pid == pid
-                            || (!own_copy
-                                && w.app_id.eq_ignore_ascii_case(&app_id)
+                            || (w.app_id.eq_ignore_ascii_case(&app_id)
                                 && self.visible_to(ctx, w.pid))
                     })
                     .unwrap_or_default();
                 let mut out = serde_json::to_value(started).unwrap_or(Value::Null);
-                if own_copy {
-                    set_key(&mut out, "own_copy", json!(true));
-                }
                 set_key(&mut out, "windows", json!(windows));
                 Ok((ToolOutput::ok(out), Some(app)))
             }
@@ -1077,38 +1044,6 @@ impl Engine {
         self.desktop.window_ids_over(&w.frame).ok()
     }
 
-    /// Windows as list_windows answers them (`window_id`, `app_name`; a
-    /// blocked app's title emptied and marked denied), those `keep` takes.
-    fn window_list(
-        &self,
-        config: &PolicyConfig,
-        keep: impl Fn(&Window) -> bool,
-    ) -> Result<Vec<Value>, ToolOutput> {
-        let saved = self.sessions.saved();
-        let names = self.app_names();
-        Ok(self
-            .windows()?
-            .into_iter()
-            .filter(|w| keep(w))
-            .map(|w| {
-                let t = self.target_of(&w, &names);
-                let blocked = self.blocked(config, &saved, &t);
-                let mut v = serde_json::to_value(&w).unwrap_or(Value::Null);
-                set_key(&mut v, "window_id", json!(w.id));
-                if let Some(o) = v.as_object_mut() {
-                    o.remove("id");
-                }
-                set_key(&mut v, "app_name", json!(t.name));
-                if let Some(r) = blocked {
-                    set_key(&mut v, "title", json!(""));
-                    set_key(&mut v, "denied", json!(true));
-                    set_key(&mut v, "denied_reason", json!(r.code()));
-                }
-                v
-            })
-            .collect())
-    }
-
     fn windows(&self) -> Result<Vec<Window>, ToolOutput> {
         self.desktop.list_windows().map_err(|e| ToolOutput::desktop(&e))
     }
@@ -1120,67 +1055,6 @@ impl Engine {
                 format!("no window {id:?}; call list_windows for current ids"),
             )
         })
-    }
-
-    fn app_names(&self) -> HashMap<String, String> {
-        self.desktop
-            .list_apps()
-            .map(|apps| apps.into_iter().map(|a| (a.id.to_ascii_lowercase(), a.name)).collect())
-            .unwrap_or_default()
-    }
-
-    /// The app of one window, named by the desktop's lookup for it alone.
-    fn app_of(&self, window: &Window) -> TargetApp {
-        TargetApp {
-            id: self.policy_id(&window.app_id),
-            name: self.desktop.app_name(window).unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
-    fn target_of(&self, window: &Window, names: &HashMap<String, String>) -> TargetApp {
-        TargetApp {
-            id: self.policy_id(&window.app_id),
-            name: names
-                .get(&window.app_id.to_ascii_lowercase())
-                .cloned()
-                .unwrap_or_else(|| window.app_id.clone()),
-        }
-    }
-
-    /// The id policy and approvals match on: an agent's app copy is the
-    /// app it is a copy of (its deny list entry, its approvals).
-    fn policy_id(&self, app_id: &str) -> String {
-        self.copies
-            .as_ref()
-            .and_then(|c| c.original_of(app_id))
-            .unwrap_or_else(|| app_id.to_string())
-    }
-
-    /// Whether `pid` is not another session's app copy: an agent sees and
-    /// acts in its own copies and the shared desktop, never another agent's.
-    fn visible_to(&self, ctx: &CallContext, pid: u32) -> bool {
-        self.copies
-            .as_ref()
-            .and_then(|c| c.owner_of_pid(pid))
-            .is_none_or(|owner| owner == ctx.session)
-    }
-
-    /// Refuses a call on a window of another session's app copy, as if
-    /// there were no such window.
-    fn refuse_others_copy(&self, ctx: &CallContext, args: &Value) -> Option<ToolOutput> {
-        let copies = self.copies.as_ref()?;
-        if !copies.others_hold_copies(&ctx.session) {
-            return None;
-        }
-        let id = args_str(args, "window_id")?;
-        let window = self.desktop.window(id).ok().flatten()?;
-        if self.visible_to(ctx, window.pid) {
-            return None;
-        }
-        Some(ToolOutput::error(
-            "target_not_found",
-            format!("no window {id:?}; call list_windows for current ids"),
-        ))
     }
 
     /// The policy check, asking the person when the mode says so.
@@ -2256,6 +2130,9 @@ mod pointer_glue;
 
 #[path = "engine_person_view.rs"]
 mod person_view;
+
+#[path = "engine_apps.rs"]
+mod apps;
 
 #[cfg(test)]
 #[path = "engine_tests.rs"]
