@@ -1,6 +1,6 @@
 import XCTest
 
-/// MEM-CAP evidence (PR #73376): a Feed of 3,000 events (more than the window holds, the rest on
+/// MEM-CAP evidence (PR #73376): a Feed of 1,500 events (more than the window holds, the rest on
 /// disk), read deep, then back to the top by a status-bar tap and by the "N new" pill. After each
 /// landing the chips' place and the first event row are sampled for 3 s: how far the top slid once
 /// it had landed, and whether another row took the first place.
@@ -11,7 +11,9 @@ final class FeedMemCapReturnUITests: XCTestCase {
     func testReturnsToTheTopFromDeepHoldThere() {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
-        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "3000"
+        // 1,500 events: past the head's cap (1,000), and few enough that the base, which holds them all,
+        // still answers an accessibility query (3,000 timed out on the base before the first chip).
+        app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "1500"
         // Live events while the reader is deep: the pill counts them.
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS_LIVE"] = "2"
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
@@ -19,7 +21,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
 
         let all = feedChipsAfterSetup(app)
         let topFrame = settledFrame(all)
-        print("MEMCAP-TOP chipsY=\(f(topFrame.minY)) first=\(firstRow(app, below: topFrame.maxY).map { "\($0.id)@\(f($0.y))" } ?? "none")")
+        note("MEMCAP-TOP chipsY=\(f(topFrame.minY)) first=\(firstRow(app, below: topFrame.maxY).map { "\($0.id)@\(f($0.y))" } ?? "none")")
         var reached = 0
         for round in 0..<2 {
             deep(app, round: round)
@@ -36,9 +38,11 @@ final class FeedMemCapReturnUITests: XCTestCase {
                 reached += measure(app, all, top: topFrame, label: "round=\(round) via=pill") ? 1 : 0
                 attach(app, "round\(round)-after-pill")
             } else {
-                print("MEMCAP-SLIDE round=\(round) via=pill landed=no-pill")
+                note("MEMCAP-SLIDE round=\(round) via=pill landed=no-pill")
             }
         }
+        // The test's console output is not in the artifact: the `MEMCAP-` lines go in a text attachment too.
+        attachNotes()
         XCTAssertGreaterThan(reached, 0, "no way back reached the top")
     }
 
@@ -65,7 +69,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
             depth = deepestIndex(app)
             if swipes >= 100, depth >= 1100 { break }
         }
-        print("MEMCAP-DEEP round=\(round) swipes=\(swipes) deepest=#\(depth)\(depth < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
+        note("MEMCAP-DEEP round=\(round) swipes=\(swipes) deepest=#\(depth)\(depth < 1100 ? " shallow" : "") seconds=\(Int(Date().timeIntervalSince(t0)))")
     }
 
     /// The largest seeded index among the event rows on screen (`feed.row.stress-N`; live rows,
@@ -161,7 +165,7 @@ final class FeedMemCapReturnUITests: XCTestCase {
         }
         guard let landedAt else {
             let y = all.exists ? f(all.frame.minY - top.minY) : "gone"
-            print("MEMCAP-SLIDE \(label) landed=no offTop=\(y) path=[\(path.suffix(12).joined(separator: ","))]")
+            note("MEMCAP-SLIDE \(label) landed=no offTop=\(y) path=[\(path.suffix(12).joined(separator: ","))]")
             return false
         }
         let landedRow = firstRow(app, below: top.maxY)
@@ -194,8 +198,22 @@ final class FeedMemCapReturnUITests: XCTestCase {
             usleep(50_000)
         }
         let first = landedRow.map { "\($0.id)@\(f($0.y))" } ?? "none"
-        print("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? f(worst) : "gone")pt firstRow=\(first) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples.count) samples=[\(samples.joined(separator: " "))]")
+        note("MEMCAP-SLIDE \(label) landed=\(String(format: "%.1f", landedAt))s maxSlide=\(worst.isFinite ? f(worst) : "gone")pt firstRow=\(first) firstRowDisplaced=\(displaced) liveArrivals=\(arrivals) n=\(samples.count) samples=[\(samples.joined(separator: " "))]")
         return true
+    }
+
+    private var notes: [String] = []
+
+    private func note(_ line: String) {
+        print(line)
+        notes.append(line)
+    }
+
+    private func attachNotes() {
+        let text = XCTAttachment(string: notes.joined(separator: "\n"))
+        text.name = "MEMCAP"
+        text.lifetime = .keepAlways
+        add(text)
     }
 
     private func f(_ value: CGFloat) -> String { String(format: "%.1f", value) }
