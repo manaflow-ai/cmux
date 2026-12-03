@@ -4138,6 +4138,15 @@ public protocol LinkHandleProtocol: AnyObject, Sendable {
     func mediaState()  -> MediaState
     
     /**
+     * `open_channel` in braid class 3 (RFD 0229 "Next 6"): for file reads
+     * and uploads. Both sides send its frames only when no bulk frame
+     * waits (one chunk per 250 ms regardless), so a download never sits
+     * ahead of a terminal's live output. An older Mac ignores the request
+     * and replies at bulk priority, as `open_channel`.
+     */
+    func openBackgroundChannel(service: String, argsJson: String) async throws  -> ChannelHandle
+    
+    /**
      * Open a streamed Mac browser tab (`browser` service, args JSON
      * `{"tab", "url"}`): frames and host messages go to `observer`.
      */
@@ -4447,6 +4456,30 @@ open func mediaState() -> MediaState  {
             self.uniffiCloneHandle(),$0
     )
 })
+}
+    
+    /**
+     * `open_channel` in braid class 3 (RFD 0229 "Next 6"): for file reads
+     * and uploads. Both sides send its frames only when no bulk frame
+     * waits (one chunk per 250 ms regardless), so a download never sits
+     * ahead of a terminal's live output. An older Mac ignores the request
+     * and replies at bulk priority, as `open_channel`.
+     */
+open func openBackgroundChannel(service: String, argsJson: String)async throws  -> ChannelHandle  {
+    return
+        try  await uniffiRustCallAsync(
+            rustFutureFunc: {
+                uniffi_cmux_mobile_link_ffi_fn_method_linkhandle_open_background_channel(
+                    self.uniffiCloneHandle(),
+                    FfiConverterString.lower(service),FfiConverterString.lower(argsJson)
+                )
+            },
+            pollFunc: ffi_cmux_mobile_link_ffi_rust_future_poll_u64,
+            completeFunc: ffi_cmux_mobile_link_ffi_rust_future_complete_u64,
+            freeFunc: ffi_cmux_mobile_link_ffi_rust_future_free_u64,
+            liftFunc: FfiConverterTypeChannelHandle_lift,
+            errorHandler: FfiConverterTypeCmuxMobileError_lift
+        )
 }
     
     /**
@@ -26882,6 +26915,9 @@ private let initializationResult: InitializationResult = {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_media_state() != 4127) {
+        return InitializationResult.apiChecksumMismatch
+    }
+    if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_background_channel() != 53073) {
         return InitializationResult.apiChecksumMismatch
     }
     if (uniffi_cmux_mobile_link_ffi_checksum_method_linkhandle_open_browser() != 7869) {

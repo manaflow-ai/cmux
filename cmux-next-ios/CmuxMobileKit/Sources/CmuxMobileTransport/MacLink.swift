@@ -97,6 +97,10 @@ public protocol MacLink: AnyObject, Sendable {
     /// keystrokes and their replies, which then never wait behind bulk
     /// output. A link without one opens an ordinary channel.
     func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel
+    /// Opens a channel below bulk traffic (RFD 0229 class 3): file reads
+    /// and uploads, which then never sit ahead of a terminal's live output.
+    /// A link without classes opens an ordinary channel.
+    func openBackgroundChannel(service: String, args: [String: String]) async throws -> any LinkChannel
     func ping() async throws -> UInt32
     /// Whether the link is alive within `timeout`: the round trip on the pong,
     /// nil when other frames from the Mac came first (the pong trails a busy
@@ -182,6 +186,10 @@ extension MacLink {
     }
 
     public func openInputChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
+        try await openChannel(service: service, args: args)
+    }
+
+    public func openBackgroundChannel(service: String, args: [String: String]) async throws -> any LinkChannel {
         try await openChannel(service: service, args: args)
     }
 }
