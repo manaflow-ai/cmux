@@ -15,13 +15,11 @@ public struct ListStatusRow: View {
     }
 
     let state: State
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     public init(_ state: State) { self.state = state }
 
     private var text: LocalizedStringKey {
         switch state {
-        // placeholder-ok: drawn over the kept rows, never instead of them (a slow refresh says so).
         case .updating: "Updating…"
         case .reconnecting: "Reconnecting to your Mac…"
         case .stale: "Can't reach your Mac. Showing chats from earlier."
@@ -45,7 +43,7 @@ public struct ListStatusRow: View {
         .frame(maxWidth: .infinity)
         .listRowBackground(Color.clear)
         .accessibilityElement(children: .combine)
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: state)
+        .animation(.easeInOut(duration: 0.2), value: state)
     }
 }
 #endif

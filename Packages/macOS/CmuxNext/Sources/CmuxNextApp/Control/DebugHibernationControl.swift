@@ -19,6 +19,9 @@ import Foundation
             "reporter_levels_sampled": services.memoryPressureReporter.map { count($0.levelsSampled) } ?? .null, "new_tab_spares": count(services.newTabSpares.spares.count), "webkit_spare": .string(services.cache.webKit.spareTab.state),
             "page_host_hosts": count(services.pageHostPool.hostCount), "cmd_n_reserved": window.map { JSONValue.bool($0.reservedContent.ready != nil) } ?? .null,
             "prewarm_mounts": count(WorkspacePrewarmBudget(pressure: services.memoryPressure.level ?? .normal, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory).mounts), "workspace_hibernation": name(services.workspaceHibernation.pressure)]))
+    }, .mainActor("debug.workspace_prewarm") { [weak services] _ in // what each window's warm-up holds and why (workspace-prewarm-DESIGN.md)
+        .value(.object(["windows": .array(services?.windows.controllers.map { $0.prewarm.report(window: $0.state.id, shown: $0.state.workspaceID) } ?? []),
+                        "attached_ahead": .array(services?.cache.attachAhead.keys.map { .string($0) } ?? [])]))
     }] }
 }
 #endif

@@ -68,25 +68,23 @@ final class CloudChatsPagedListUITests: XCTestCase {
 
     // MARK: States
 
-    /// A machine that has not answered says so: "Connecting to Build Box through Studio Mac…" and its
-    /// time bound (the screen as it was before 2026-11-16, cmux#66923).
+    /// A machine that has not answered shows the wait (which machine, through which Mac), no list.
     @MainActor func testCloudChatsConnecting() {
         let app = launch("cloudchats:connecting")
         XCTAssertTrue(app.navigationBars["Build Box"].waitForExistence(timeout: 10), "the screen did not open")
-        XCTAssertTrue(app.descendants(matching: .any)["cloudChats.connecting"].waitForExistence(timeout: 5),
-                      "no connecting line while the machine has not answered")
+        XCTAssertTrue(app.descendants(matching: .any)["cloudChats.connecting"].waitForExistence(timeout: 5), "no wait state")
         XCTAssertFalse(list(app).exists, "a list drew before the machine answered")
         XCTAssertFalse(app.descendants(matching: .any)["cloudChats.connectFailed"].exists, "a failure before the machine answered")
         attach(app, "cloudchats-connecting")
     }
 
-    /// A failed connect says why and offers Retry, which connects again (cmux#66923).
+    /// A failed connect says why, with Retry, which connects again.
     @MainActor func testCloudChatsConnectFailureThenRetry() {
         let app = launch("cloudchats:connectfail")
         let failed = app.descendants(matching: .any)["cloudChats.connectFailed"]
         XCTAssertTrue(failed.waitForExistence(timeout: 10), "no connect failure state")
         let retry = app.buttons["Retry"]
-        XCTAssertTrue(retry.waitForExistence(timeout: 5), "the failure offers no Retry")
+        XCTAssertTrue(retry.exists, "the failure offers no Retry")
         attach(app, "cloudchats-connect-failed")
         retry.tap()
         XCTAssertTrue(row(app, 0).waitForExistence(timeout: 20), "Retry did not connect again")
