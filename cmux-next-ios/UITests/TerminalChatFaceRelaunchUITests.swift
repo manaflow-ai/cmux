@@ -32,8 +32,8 @@ final class TerminalChatFaceRelaunchUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.settings.terminalChatToggle", "YES"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        // Mock data's first run: the intro, then "Choose a space" and what setup still asks.
+        app.passFirstRunSetup()
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
         return app
     }

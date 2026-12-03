@@ -382,6 +382,18 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift"
       ]
+    },
+    {
+      "id": "onboarding-intro-strip",
+      "title": "The onboarding intro's screenshot strip keeps its top and height when Skip leaves on the last page, and each swipe, dot and Continue shows its page",
+      "source": ["pr:73221"],
+      "kit": ["CmuxMobileOnboardingTests/IntroTourTests"],
+      "ui": ["OnboardingFirstRunUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/FirstRun.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+        "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
+      ]
     }
   ]
 }
