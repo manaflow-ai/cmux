@@ -160,7 +160,7 @@ while :; do
   # scripts/ci/job_deadline.sh, inlined since --install runs a copy of this file): a back-off the runner
   # would cut off mid-sleep is not taken; the call fails now, naming when to rerun.
   end=""
-  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(cat "$ledger_dir/deadline" 2>/dev/null)"; do
+  for at in "${JOB_END_EPOCH:-}" "$(h="${GH_HTTP_DEADLINE_AT:-}"; echo "${h%%.*}")" "$(l="$(cat "$ledger_dir/deadline" 2>/dev/null || true)"; case "$l" in '' | *[!0-9]*) ;; *) [ "$l" -gt "$(date +%s)" ] && echo "$l" ;; esac)"; do
     case "$at" in '' | *[!0-9]*) continue ;; esac
     if [ -z "$end" ] || [ "$at" -lt "$end" ]; then end="$at"; fi
   done
