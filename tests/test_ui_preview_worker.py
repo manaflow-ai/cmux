@@ -107,8 +107,8 @@ class PlanTests(unittest.TestCase):
     def test_the_view_modules_shoot_their_own_hosts_scenes(self):
         # Goal auto-ui-preview-under-60s: the biggest needs-an-app-build misses since 13Z, each its own host.
         src = "Packages/macOS/CmuxNext/Sources/"
-        # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share states.
-        browser = ["browser-chrome", "screen-share-picker", "screen-share-grant"]
+        # CmuxNextBrowser's host draws the browser chrome and the Screen Sharing helper's screen-share and location states.
+        browser = ["browser-chrome", "screen-share-picker", "screen-share-grant", "page-location"]
         for path, scenes in [
             (src + "CmuxNextAgentPane/AgentPaneModel.swift", ["agentpane-native"]),
             (src + "CmuxNextAgentPane/AgentPaneActAsMeCard.swift", ["agentpane-native"]),

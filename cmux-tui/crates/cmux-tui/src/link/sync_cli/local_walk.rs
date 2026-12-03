@@ -528,7 +528,7 @@ pub(super) fn git_pick(
         let text = String::from_utf8_lossy(&bytes).into_owned();
         return Ok(GitPick::Bytes(clean_config(&text).into_bytes()));
     }
-    if data_at.is_some_and(|index| parts[index] == "logs") {
+    if data_at.and_then(|index| parts.get(index)) == Some(&"logs") {
         let Some(bytes) = read()? else { return Ok(GitPick::Leave) };
         let text = String::from_utf8_lossy(&bytes).into_owned();
         let cleaned: String = text.split_inclusive('\n').map(without_user_info).collect();
