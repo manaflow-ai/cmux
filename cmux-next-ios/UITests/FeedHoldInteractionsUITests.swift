@@ -22,7 +22,7 @@ final class FeedHoldInteractionsUITests: XCTestCase {
             app.launch()
             let choose = app.scrollViews["setup.teams.choose"]
             if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
-            let list = app.tables["feed.list"]
+            let list = app.collectionViews["feed.list"]
             XCTAssertTrue(list.waitForExistence(timeout: 30), "the Feed's table\n\(app.debugDescription)")
             let selection = app.textViews["chat.inPlaceSelection"]
 

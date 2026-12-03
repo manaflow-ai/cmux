@@ -37,6 +37,17 @@ import UIKit
         #expect(FeedShiftProbe.kind(of: "CmuxMobileApp.debug.dylib $s14CmuxMobileFeed0C14CollectionViewC13contentOffsetSo7CGPointVvs") == .setter)
         #expect(FeedShiftProbe.kind(of: "CmuxMobileApp.debug.dylib $s14CmuxMobileFeed0C14ListControllerC19scrollViewDidScrollyySo08UIScrollG0CF") == .list)
         #expect(FeedShiftProbe.kind(of: "UIKitCore -[UITableView _updateVisibleCellsNow:]") == .other)
+        // The Feed on PagedList: the model hears the offset by key-value observing it, and PagedList's own setter
+        // sits between UIKit's and its caller.
+        #expect(FeedShiftProbe.kind(of: "Foundation NSKeyValueNotifyObserver") == .notify)
+        #expect(FeedShiftProbe.kind(of: "CmuxMobileApp.debug.dylib $s16CmuxMobileDesign23PagedListCollectionViewC13contentOffsetSo7CGPointVvs") == .setter)
+    }
+
+    /// On PagedList: UIKit's step sets the offset through PagedList's setter, and the model hears it by key-value
+    /// observing: the step's move. PagedList putting the reader back (its controller) is not.
+    @Test func aStepHeardByKeyValueObservingIsTheScrolls() {
+        #expect(FeedShiftProbe.isDecelerationStep([.list, .other, .notify, .other, .setter, .other, .step]))
+        #expect(!FeedShiftProbe.isDecelerationStep([.list, .other, .notify, .other, .setter, .list, .other, .step]))
     }
 
     /// A 13 pt set mid-deceleration with no content change: the rows move 13 pt more than the step's 8 on

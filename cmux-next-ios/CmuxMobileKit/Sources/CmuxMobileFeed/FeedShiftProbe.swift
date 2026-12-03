@@ -106,7 +106,12 @@ final class FeedShiftProbe {
     /// The rig's one new row on top (FeedStressRig).
     var onArrive: (() -> Void)?
 
-    private weak var table: UITableView?
+    private weak var table: UIScrollView?
+    /// The list's event rows (fold lines left out), and each one's top in the list's content: from the list's
+    /// row geometry where it has one, never by reading cells mid-update.
+    private var rowTops: () -> [(String, CGFloat)] = { [] }
+    /// How many rows the list holds (arrivals are counted by its growth).
+    private var rowCount: () -> Int = { 0 }
     private var token: FrameClock.Token?
     private var measuring = false
     private var isCorrecting = false
@@ -164,9 +169,11 @@ final class FeedShiftProbe {
     private var lastFrameAt: CFTimeInterval = 0
 
     /// The Feed's table: the measure starts when the test's signal comes.
-    func attach(_ table: UITableView) {
+    func attach(_ table: UIScrollView, rowCount: @escaping () -> Int, rowTops: @escaping () -> [(String, CGFloat)]) {
         guard Self.enabled, self.table == nil else { return }
         self.table = table
+        self.rowCount = rowCount
+        self.rowTops = rowTops
         lastOffset = table.contentOffset.y
         // A Darwin notification, which a UI test can post across processes. The callback may come
         // on any thread; it hops to the main actor. The probe is a process-long singleton, so the
@@ -305,9 +312,7 @@ final class FeedShiftProbe {
         }
     }
 
-    private func rows(_ table: UITableView) -> Int {
-        table.numberOfSections > 1 ? table.numberOfRows(inSection: 1) : 0
-    }
+    private func rows(_ table: UIScrollView) -> Int { rowCount() }
 
     private func frame(at now: CFTimeInterval) {
         guard let table else { return }
@@ -343,11 +348,7 @@ final class FeedShiftProbe {
         // The event rows on screen, from the table's row geometry, never its cells: reading the cells
         // ends what a table update left pending, here, in the frame callback, instead of in the layout
         // pass, so the probe would move what it measures (the list keeps its reader in that pass).
-        let source = table.dataSource as? FeedTableDataSource
-        let cells = (table.indexPathsForVisibleRows ?? []).compactMap { path -> (String, CGFloat)? in
-            guard path.section == 1, let id = source?.itemIdentifier(for: path), !FeedStacks.isFold(id) else { return nil }
-            return ("feed.row.\(id)", table.rectForRow(at: path).minY)
-        }
+        let cells = rowTops().map { ("feed.row.\($0.0)", $0.1) }
         // The rows that can be read, by the list's rule (FeedListController.readerRow): those whose top is on
         // screen, between the bars; with none (one row fills the screen), the row the top edge cuts.
         let visibleBottom = table.contentOffset.y + table.bounds.height - table.adjustedContentInset.bottom
@@ -408,7 +409,7 @@ final class FeedShiftProbe {
 
     /// The list looks still this frame: a finger that has not moved half a point, a deceleration
     /// under `stillSpeed`, or no motion at all.
-    private func looksStill(_ table: UITableView) -> Bool {
+    private func looksStill(_ table: UIScrollView) -> Bool {
         if table.isTracking {
             let translation = table.panGestureRecognizer.translation(in: table).y
             defer { lastFrameTranslation = translation }
@@ -421,7 +422,7 @@ final class FeedShiftProbe {
 
     /// `touch`: once per touch, while the finger is down and has moved under 20 pt (resting before its
     /// pan begins, or creeping as it begins).
-    private func askForTouchArrival(_ table: UITableView, at now: CFTimeInterval) {
+    private func askForTouchArrival(_ table: UIScrollView, at now: CFTimeInterval) {
         guard Self.arriveOn.contains("touch"), table.isTracking, !touchArrived,
               abs(table.panGestureRecognizer.translation(in: table).y) < 20 else { return }
         if touchDown == nil { touchDown = now }
@@ -439,7 +440,7 @@ final class FeedShiftProbe {
 
     /// A decelerating frame's move against the deceleration (``FeedDecelerationJudge``), else 0. Logs
     /// each decelerating frame's velocity, and notes a stall.
-    private func checkDeceleration(_ table: UITableView, at now: CFTimeInterval) -> CGFloat {
+    private func checkDeceleration(_ table: UIScrollView, at now: CFTimeInterval) -> CGFloat {
         defer { correctedThisFrame = false }
         let decelerating = table.isDecelerating && !table.isTracking
         if !decelerating { tailArrived = false }
@@ -528,7 +529,9 @@ final class FeedShiftProbe {
 
     /// A frame's kind from its "module symbol" name.
     nonisolated static func kind(of name: String) -> FrameKind {
-        if name.contains("_notifyDidScroll") { return .notify }
+        // UIKit's scroll notification, or (the Feed on PagedList, whose scroll delegate is the list's own) the
+        // key-value notification of the offset the model observes: either way the frames after it are the set's.
+        if name.contains("_notifyDidScroll") || name.contains("NSKeyValueNotifyObserver") { return .notify }
         // UIKit's deceleration (and its edge bounce): the display link's step sets the offset.
         if ["_smoothScrollSyncWithUpdateTime:", "_smoothScrollWithUpdateTime:", "_smoothScrollDisplayLink:"].contains(where: name.contains) { return .step }
         // The list's DEBUG offset setter (FeedCollectionView.contentOffset), between UIKit's setter and its caller.
@@ -555,13 +558,13 @@ final class FeedShiftProbe {
     }
 
     /// The table's offset was set (`FeedCollectionView.contentOffset`).
-    func offsetSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+    func offsetSet(from old: CGFloat, to new: CGFloat, in table: UIScrollView) {
         guard measuring, !isCorrecting, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
         capture("offset", String(format: "offset %+.1f to %.1f", new - old, new))
     }
 
     /// The table's content height changed (`FeedCollectionView.contentSize`).
-    func sizeSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+    func sizeSet(from old: CGFloat, to new: CGFloat, in table: UIScrollView) {
         guard measuring, abs(new - old) > 0.5, !table.isTracking, !table.isDecelerating else { return }
         capture("size", String(format: "size %+.1f to %.1f", new - old, new), skipping: Self.listControllerSymbol)
     }
@@ -573,7 +576,7 @@ final class FeedShiftProbe {
 
     /// The table's bounds moved with no contentOffset set (`FeedCollectionView.bounds`): UIKit moving the
     /// offset itself. Kept outside the table's layout pass, where the estimate swaps are.
-    func boundsSet(from old: CGFloat, to new: CGFloat, in table: UITableView) {
+    func boundsSet(from old: CGFloat, to new: CGFloat, in table: UIScrollView) {
         guard measuring, !isCorrecting, !inTableLayout, abs(new - old) > 0.5 else { return }
         let state = table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"
         capture("bounds", String(format: "bounds-only %+.1f to %.1f %@", new - old, new, state))
