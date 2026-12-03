@@ -55,6 +55,13 @@ public struct PagedListMemory: Sendable, Equatable {
     /// on disk (``PagedListSpillBudget``, 1 GB for every list together) and come back, in a few
     /// milliseconds, as the reader nears them. At least 120.
     public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: max(120, rows)) }
+
+    /// Of a window of `window` rows in memory, the rows read ahead of the reader past the end of the
+    /// rows shown, unshown, and the most the rows shown move at once: a quarter (50 of 200). A move
+    /// takes them from memory, so the rows that leave and the rows that come land in one update, with
+    /// no disk read on the way (I9-4). The list shows the rest (150 of 200); at most `window` row
+    /// values are in memory.
+    public static func readAhead(window: Int) -> Int { max(8, window / 4) }
 }
 
 /// A paged source's state for a ``PagedList``: rows in the order they show, the first page's phase
@@ -105,9 +112,21 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The window's newest row (nil: the head).
     @ObservationIgnored private var windowStart: Item.ID?
     @ObservationIgnored private var windowIDs: [Item.ID] = []
-    /// The row being read (the list reports it), which the window keeps in its middle half.
+    /// The row being read (the list reports it), which the window keeps near its middle.
     @ObservationIgnored private var reader: Item.ID?
+    /// Rows of the window still on their way from disk (the window's edge on their side spins).
     @ObservationIgnored private var reads: Set<Item.ID> = []
+    /// Rows with a disk read running: the window's (``reads``) and the ones read ahead (``staged``).
+    @ObservationIgnored private var inFlight: Set<Item.ID> = []
+    /// The rows just past the window's end the reader is heading to, read back from disk (or kept
+    /// as they leave it) before the window gets there: a move takes them at once, so the rows that
+    /// leave and the rows that come land in one update, with no disk read between (I9-4). Not
+    /// shown; counted in ``valuesInMemory``.
+    @ObservationIgnored private var staged: [Item.ID: Item] = [:]
+    /// The ids ``staged`` should hold now.
+    @ObservationIgnored private var stageIDs: Set<Item.ID> = []
+    /// The reader last moved toward the older rows (true) or the newer ones: the side read ahead.
+    @ObservationIgnored private var headingOlder = true
     /// Disk reads belong to this generation: a list read again from its first page drops older answers.
     @ObservationIgnored private var readGeneration = 0
     /// Rows that changed while their disk read ran: that read's value is older than the change, so
@@ -214,8 +233,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.stats(done)
     }
 
-    /// Row values in memory now (the bench's memory bound).
-    public var valuesInMemory: Int { values.count }
+    /// Row values in memory now, the ones shown and the ones read ahead of the reader (the bench's
+    /// memory bound: at most the window, ``PagedListMemory/window(_:)``).
+    public var valuesInMemory: Int { values.count + staged.count }
+
+    /// The rows a window of `size` shows: the rest of it is read ahead (``PagedListMemory/readAhead(window:)``).
+    private static func shown(_ size: Int) -> Int { size - PagedListMemory.readAhead(window: size) }
 
     // MARK: Reading pages
 
@@ -314,24 +337,16 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         moveWindow(older: false, end: first)
     }
 
-    /// Moves a windowed model's window toward the rows on disk past `end`, its older or newer end,
-    /// around the row being read (`end` when the list hasn't reported one): that row ends a quarter
-    /// window from the side the window leaves. So the window never passes the reader, and asking
-    /// again, before or after the rows are back, moves nothing. One move at a time: none while a
-    /// disk read runs.
+    /// The list neared the window's older or newer end (`end`): the rows past it are read ahead on
+    /// that side. The window follows the row being read (``reading(_:)``), which it keeps in its
+    /// middle, so it never passes the reader; with no reader in the window (the list hasn't
+    /// reported one), `end` is taken as the reader and the window centers on it. Asking again,
+    /// before or after the rows are back, moves nothing. One move at a time: none while the window
+    /// waits on a disk read.
     private func moveWindow(older: Bool, end: Item.ID) {
-        guard let size = windowSize, reads.isEmpty else { return }
-        let target = reader.flatMap { windowIDs.contains($0) ? $0 : nil } ?? end
-        guard let at = windowIDs.firstIndex(of: target) else { return }
-        if older {
-            // Already a quarter window or less from the newer side: the window can't go further.
-            guard at > size / 4 else { return }
-        } else {
-            guard at < size * 3 / 4 else { return }
-        }
-        let start = order.walkBack(from: target, steps: older ? size / 4 : size * 3 / 4)
-        windowStart = start == order.head ? nil : start
-        reader = target
+        guard windowSize != nil, reads.isEmpty else { return }
+        headingOlder = older
+        if reader.map({ !windowIDs.contains($0) }) ?? true { reader = end }
         rebuild()
     }
 
@@ -341,14 +356,20 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     }
 
     /// The row being read (the list reports it as the reader scrolls): a windowed model keeps it in
-    /// the middle half of its window, reading rows back from disk ahead of the reader.
+    /// the middle of its window, moving the window a few rows at a time as the reader goes, and reads
+    /// the rows past the window's end the reader heads to back from disk ahead of them.
     public func reading(_ id: Item.ID?) {
         guard windowSize != nil, id != reader else { return }
+        let was = reader.flatMap { windowIDs.firstIndex(of: $0) }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
-        let nearNewer = at < size / 4 && windowIDs.first != order.head
-        let nearOlder = at > size * 3 / 4 && windowIDs.last != order.tail
-        if nearNewer || nearOlder { rebuild() }
+        let moves = strays(at, in: windowIDs, size: Self.shown(size))
+        if let was, at != was, (at > was) != headingOlder {
+            // The reader turned: the rows ahead are on the other side now.
+            headingOlder = at > was
+            if !moves { restage() }
+        }
+        if moves { rebuild() }
     }
 
     /// The reader asked for the newest rows (a "N new" pill, a jump): the window goes to the head.
@@ -357,6 +378,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard windowSize != nil else { return }
         reader = nil
         windowStart = nil
+        headingOlder = true
         rebuild()
     }
 
@@ -416,6 +438,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                 for id in ids where order.contains(id) {
                     order.remove(id)
                     values[id] = nil
+                    staged[id] = nil
                     dirty.remove(id)
                     removed.append(id)
                 }
@@ -434,7 +457,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     private func store(_ item: Item) {
         values[item.id] = item
         if spill != nil { dirty.insert(item.id) }
-        if reads.contains(item.id) { staleReads.insert(item.id) }
+        if inFlight.contains(item.id) { staleReads.insert(item.id) }
     }
 
     private func replaceAll(_ fresh: [Item]) {
@@ -442,6 +465,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         values.removeAll(keepingCapacity: true)
         dirty.removeAll()
         reads.removeAll()
+        inFlight.removeAll()
+        staged.removeAll()
+        stageIDs.removeAll()
+        headingOlder = true
         staleReads.removeAll()
         readGeneration += 1
         spill?.removeAll()
@@ -467,6 +494,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         for id in gone {
             order.remove(id)
             values[id] = nil
+            staged[id] = nil
             dirty.remove(id)
         }
         spill?.remove(gone)
@@ -476,10 +504,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         }
     }
 
-    /// Recomputes the window around the reader, sends what left it to disk, reads back what entered
-    /// it, and publishes the rows in memory and both edges. O(window) per call.
+    /// Recomputes the window around the reader, takes the rows read ahead that entered it, keeps the
+    /// rows that left it just past its end (or sends them to disk), reads back what is still missing,
+    /// and publishes the rows in memory and both edges. O(window) per call; nothing it publishes is
+    /// set again unchanged, so a call that changes nothing the list shows costs the screen no update.
     private func rebuild() {
-        total = order.count
+        if total != order.count { total = order.count }
         guard let size = windowSize else {
             newestFirst = order.all().compactMap { values[$0] }
             edge = sourceEdge
@@ -496,40 +526,37 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             windowWorkMaxMs = max(windowWorkMaxMs, ms)
         }
         if let start = windowStart, !order.contains(start) { windowStart = nil }
-        var ids = order.ids(from: windowStart ?? order.head, count: size)
+        let span = Self.shown(size)
+        var ids = order.ids(from: windowStart ?? order.head, count: span)
         if let reader, order.contains(reader) {
-            let at = ids.firstIndex(of: reader)
-            let atHead = ids.first == order.head
-            let atTail = ids.last == order.tail
-            let misplaced = at.map { ($0 < size / 4 && !atHead) || ($0 > size * 3 / 4 && !atTail) } ?? true
-            if misplaced {
-                let start = order.walkBack(from: reader, steps: size / 2)
+            if ids.firstIndex(of: reader).map({ strays($0, in: ids, size: span) }) ?? true {
+                let start = order.walkBack(from: reader, steps: span / 2)
                 windowStart = start == order.head ? nil : start
-                ids = order.ids(from: windowStart ?? order.head, count: size)
+                ids = order.ids(from: windowStart ?? order.head, count: span)
             }
         }
         windowIDs = ids
         let inWindow = Set(ids)
 
-        // Out of the window: to disk (only what the disk doesn't have), and out of memory.
-        var leaving: [Item] = []
-        for (id, value) in values where !inWindow.contains(id) {
-            if dirty.contains(id) { leaving.append(value) }
-        }
-        if !leaving.isEmpty { spill?.write(leaving) }
-        values = values.filter { inWindow.contains($0.key) }
-        dirty.formIntersection(inWindow)
-
-        // Into the window from disk.
-        let missing = ids.filter { values[$0] == nil && !reads.contains($0) }
-        if !missing.isEmpty {
-            reads.formUnion(missing)
-            let run = readGeneration
-            spill?.read(missing) { [weak self] found in
-                guard let self, run == self.readGeneration else { return }
-                self.landRead(missing, found)
+        // Into the window from the rows read ahead: already in memory, no disk read.
+        // (A row changed since it was staged has its newer value in the window already.)
+        if !staged.isEmpty {
+            for id in ids {
+                if let value = staged.removeValue(forKey: id), values[id] == nil { values[id] = value }
             }
         }
+        // Out of the window: kept just past its end when the reader heads there, else to disk (only
+        // what the disk doesn't have) and out of memory.
+        var left: [Item.ID: Item] = [:]
+        for (id, value) in values where !inWindow.contains(id) { left[id] = value }
+        if !left.isEmpty { values = values.filter { inWindow.contains($0.key) } }
+        restage(leaving: left)
+
+        // Into the window from disk: what the reads ahead didn't have yet.
+        let missing = ids.filter { values[$0] == nil }
+        reads = Set(missing)
+        let unasked = missing.filter { !inFlight.contains($0) }
+        if !unasked.isEmpty { readBack(unasked) }
 
         // The rows shown: the run of rows in memory around the reader (a row still on its way from
         // disk ends it, and that side's edge spins).
@@ -544,32 +571,99 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                 high = first
             }
         }
+        var shown: [Item] = []
         if high >= low {
             while low > 0, values[ids[low - 1]] != nil { low -= 1 }
             while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
-            newestFirst = ids[low...high].compactMap { values[$0] }
-        } else {
-            newestFirst = []
+            shown = ids[low...high].compactMap { values[$0] }
         }
+        if shown != newestFirst { newestFirst = shown }
         let headShown = high >= low && low == 0 && ids.first == order.head
         let tailShown = high >= low && high == ids.count - 1 && ids.last == order.tail
-        newerEdge = headShown || order.isEmpty ? .end : (reads.isEmpty ? .more : .loading)
-        edge = tailShown || order.isEmpty ? sourceEdge : (reads.isEmpty ? .more : .loading)
-        if headShown { unseenNewest = 0 }
+        let newer: PagedListEdge = headShown || order.isEmpty ? .end : (reads.isEmpty ? .more : .loading)
+        let older: PagedListEdge = tailShown || order.isEmpty ? sourceEdge : (reads.isEmpty ? .more : .loading)
+        if newerEdge != newer { newerEdge = newer }
+        if edge != older { edge = older }
+        if headShown, unseenNewest != 0 { unseenNewest = 0 }
     }
 
-    /// A disk read's answer: the rows still wanted take their values; a row changed while the read
-    /// ran is read again (its change is newer); a row the disk didn't have is dropped, so it is not
-    /// asked for forever.
+    /// Whether the reader, at `at` in the rows shown `ids` (`size` of them), is further from their
+    /// middle than the rows read ahead reach (``PagedListMemory/readAhead(window:)``, a third of the
+    /// rows shown) or as far, so they move to put it back in the middle: a step of at most the rows read ahead,
+    /// so a move never waits on the disk, and once per that many rows the reader goes, one update
+    /// each. They never move past either end of the list.
+    private func strays(_ at: Int, in ids: [Item.ID], size: Int) -> Bool {
+        let reach = PagedListMemory.readAhead(window: windowSize ?? size)
+        return (at <= size / 2 - reach && ids.first != order.head) || (at >= size / 2 + reach && ids.last != order.tail)
+    }
+
+    /// Holds the rows just past the window's end the reader heads to (``staged``): `leaving`, rows
+    /// that just left the window, stay when they are among them; the rest of them are read back from
+    /// disk now, off the main thread. Staged rows no longer ahead go to disk (when the disk doesn't
+    /// have them) and out of memory.
+    private func restage(leaving: [Item.ID: Item] = [:]) {
+        guard let size = windowSize else { return }
+        var ahead: [Item.ID] = []
+        let count = PagedListMemory.readAhead(window: size)
+        if headingOlder {
+            if let last = windowIDs.last, let next = order.after(last) { ahead = order.ids(from: next, count: count) }
+        } else if let first = windowIDs.first {
+            var cursor = order.before(first)
+            while let id = cursor, ahead.count < count {
+                ahead.append(id)
+                cursor = order.before(id)
+            }
+        }
+        stageIDs = Set(ahead)
+        var written: [Item] = []
+        if !staged.isEmpty {
+            for (id, value) in staged where !stageIDs.contains(id) && leaving[id] == nil {
+                if dirty.remove(id) != nil { written.append(value) }
+            }
+            staged = staged.filter { stageIDs.contains($0.key) }
+        }
+        for (id, value) in leaving {
+            if stageIDs.contains(id) {
+                staged[id] = value
+            } else if dirty.remove(id) != nil {
+                written.append(value)
+            }
+        }
+        if !written.isEmpty { spill?.write(written) }
+        let unread = ahead.filter { staged[$0] == nil && values[$0] == nil && !inFlight.contains($0) }
+        if !unread.isEmpty { readBack(unread) }
+    }
+
+    /// Reads `ids` back from disk, off the main thread; ``landRead(_:_:)`` takes the answer.
+    private func readBack(_ ids: [Item.ID]) {
+        guard let spill else { return }
+        inFlight.formUnion(ids)
+        let run = readGeneration
+        spill.read(ids) { [weak self] found in
+            guard let self, run == self.readGeneration else { return }
+            self.landRead(ids, found)
+        }
+    }
+
+    /// A disk read's answer: the rows the window still wants take their values, the rows still
+    /// ahead of it are staged (nothing shown changes, so nothing is published); a row changed while
+    /// the read ran is not taken (its change is newer); a row the disk didn't have is dropped, so it
+    /// is not asked for forever.
     private func landRead(_ asked: [Item.ID], _ found: [Item.ID: Item]) {
-        reads.subtract(asked)
+        inFlight.subtract(asked)
         let wanted = Set(windowIDs)
         var lost: [Item.ID] = []
+        var shows = !reads.isDisjoint(with: asked)
         for id in asked {
             if staleReads.remove(id) != nil { continue }
-            guard values[id] == nil, order.contains(id) else { continue }
+            guard values[id] == nil, staged[id] == nil, order.contains(id) else { continue }
             if let value = found[id] {
-                if wanted.contains(id) { values[id] = value }
+                if wanted.contains(id) {
+                    values[id] = value
+                    shows = true
+                } else if stageIDs.contains(id) {
+                    staged[id] = value
+                }
             } else {
                 lost.append(id)
             }
@@ -581,8 +675,9 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             }
             spill?.remove(lost)
             lostRows += lost.count
+            shows = true
         }
-        rebuild()
+        if shows { rebuild() }
     }
 
     private func isFailed(_ edge: PagedListEdge) -> Bool {

@@ -96,6 +96,11 @@ final class PagedListStressUITests: XCTestCase {
         }
         if let window {
             XCTAssertLessThanOrEqual(reading.inMemory, window + 150, "\(name): \(reading.inMemory) row values in memory with a window of \(window)")
+            if load == "window" {
+                // No live changes beside the window: the cap holds at every refresh, the rows read
+                // ahead included (I9-4).
+                XCTAssertLessThanOrEqual(reading.maxInMemory, window, "\(name): \(reading.maxInMemory) row values in memory at once with a window of \(window)")
+            }
         }
     }
 }
