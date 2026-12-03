@@ -2392,7 +2392,7 @@
     },
     {
       "path": "Protocol.java",
-      "sha256": "13e6de88f5bcb27aa5335af78eeeb6227337324a452e4c54d2179d401ca414cb",
+      "sha256": "ce6f8513791b5158e5d6c5571607178dce6e62abab7eedfbcd1af8fd68a35619",
       "size": 8753
     },
     {
@@ -3807,8 +3807,8 @@
     },
     {
       "path": "UpdateFrontendBrowserTabRequest.java",
-      "sha256": "3d025370f0f1753024c90089bc8adcd611eebfafb916097e5ac7f083ab0673dc",
-      "size": 5521
+      "sha256": "5bd18b830bac4c4cd8552c3de68ddb8fc14923d809e737e8c096c73fbbf89c59",
+      "size": 6310
     },
     {
       "path": "UpdatePersonalGroupRequest.java",
@@ -3997,7 +3997,7 @@
     }
   ],
   "format": 1,
-  "ir_sha256": "32595b2996a7a223e50b55a0345364547860fa625fb408c04315e17907ac6834",
+  "ir_sha256": "3ef01d60a7dad8f5687155d131b181a582251fcd75e70242e62f625fe1bcf894",
   "language": "java",
   "mux_protocol": 12,
   "schema_version": 2

@@ -6,7 +6,7 @@ use crate::{CommandMetadata, EventMetadata, ProfileMetadata, StreamMetadata};
 
 pub const SDK_SCHEMA_VERSION: u32 = 2;
 pub const MUX_PROTOCOL_VERSION: u32 = 12;
-pub const SDK_IR_SHA256: &str = "32595b2996a7a223e50b55a0345364547860fa625fb408c04315e17907ac6834";
+pub const SDK_IR_SHA256: &str = "3ef01d60a7dad8f5687155d131b181a582251fcd75e70242e62f625fe1bcf894";
 
 #[rustfmt::skip]
 pub const CONTROL_PROFILE: ProfileMetadata = ProfileMetadata {

@@ -7,7 +7,7 @@ const client_runtime = @import("../client.zig");
 
 pub const schema_version: u16 = 2;
 pub const mux_protocol: u16 = 12;
-pub const ir_sha256 = "32595b2996a7a223e50b55a0345364547860fa625fb408c04315e17907ac6834";
+pub const ir_sha256 = "3ef01d60a7dad8f5687155d131b181a582251fcd75e70242e62f625fe1bcf894";
 
 pub const ActivitySnapshot = struct {
     attached_clients: u32,
@@ -11380,6 +11380,8 @@ pub fn updateBrowserProfile(client: anytype, request: UpdateBrowserProfileReques
 }
 
 pub const UpdateFrontendBrowserTabRequest = struct {
+    /// frontend-browser-tab-engine-v1: move the tab to this engine in place, "webkit" or "cef"; the tab keeps its id, place, URL and profile.
+    engine: wire.Field([]const u8) = .absent,
     favicon_url: wire.Field([]const u8) = .absent,
     owner: wire.Field([]const u8) = .absent,
     /// Move the frontend browser tab to this browser profile; null clears its profile.
