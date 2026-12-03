@@ -20,6 +20,9 @@ use super::supervisor::{Config, OpRouter, Supervisor};
 
 /// Callback ids at and above this belong to a run's own call.
 const RUN_CALL: u64 = 1 << 20;
+/// The callback and sub of the stream a mount with `ctx.open_stream` opens (`streams.rs`).
+const STREAM_CB: u64 = 1 << 21;
+const STREAM_SUB: u64 = 900;
 
 #[test]
 #[ignore = "the scripted app host that supervisor tests spawn; does nothing without fd 3"]
@@ -49,6 +52,10 @@ fn scripted_app_host() {
     // of its export's name, so a test can save a new script and see the open
     // view draw it (a sidebar rows or pane save, as a person makes one).
     let mut scene_text: Option<String> = None;
+    // `ctx.open_stream {params, consume?, close_after?}`: the mount opens `terminal.attach` with
+    // `params`; each item is answered `consumed` (`consume`), or the stream is closed after
+    // `close_after` items.
+    let (mut stream_consume, mut stream_close_after, mut stream_items) = (false, None, 0u64);
     for line in BufReader::new(stream).lines() {
         let Ok(line) = line else { break };
         let message = serde_json::from_str::<ToHost>(&line).expect("protocol");
@@ -126,6 +133,17 @@ fn scripted_app_host() {
                 if !ctx["keep"].is_null() {
                     send(FromHost::State { values: ctx["keep"].clone() });
                 }
+                if let Some(stream) = ctx.get("open_stream") {
+                    stream_consume = stream["consume"] == true;
+                    stream_close_after = stream["close_after"].as_u64();
+                    send(FromHost::Open {
+                        cb: STREAM_CB,
+                        sub: STREAM_SUB,
+                        name: stream["op"].as_str().unwrap_or("terminal.attach").into(),
+                        params: stream["params"].clone(),
+                        options: json!({}),
+                    });
+                }
                 if export == "renderLive" {
                     send(FromHost::Subscribe {
                         sub: 1,
@@ -168,6 +186,12 @@ fn scripted_app_host() {
                         options,
                     });
                 }
+            }
+            ToHost::Resolve { cb, ok, body } if cb == STREAM_CB => {
+                send(FromHost::Log {
+                    level: "info".into(),
+                    message: format!("stream-open {ok} {body}"),
+                });
             }
             ToHost::Resolve { cb, ok, body } if cb >= RUN_CALL => {
                 // The answer to a run's own call finishes the run.
@@ -235,6 +259,14 @@ fn scripted_app_host() {
                     level: "info".into(),
                     message: format!("event-body {sub} {body}"),
                 });
+                if sub == STREAM_SUB && body.get("item").is_some() {
+                    stream_items += 1;
+                    if stream_close_after == Some(stream_items) {
+                        send(FromHost::Unsubscribe { sub });
+                    } else if stream_consume {
+                        send(FromHost::Consumed { sub });
+                    }
+                }
             }
             ToHost::Settings { values } => {
                 if let Some(barrier) = values["test_event_barrier"].as_str() {
@@ -293,6 +325,8 @@ struct FakeRouter {
     /// The cmux settings a setting-backed App Store entry reads and writes, by dotted key.
     settings: Mutex<std::collections::HashMap<String, Value>>,
     refuse_setting_write: Mutex<bool>,
+    /// Every stream an app opened (`open_stream`), oldest first.
+    streams: Mutex<Vec<super::streams::AppStreamSink>>,
 }
 
 impl OpRouter for Arc<FakeRouter> {
@@ -323,6 +357,35 @@ impl OpRouter for Arc<FakeRouter> {
 
     fn setting_get(&self, key: &str) -> Option<Value> {
         self.settings.lock().unwrap().get(key).cloned()
+    }
+
+    /// `params.items` items `{n}` as the app has room, then `{reason: completed}` when `params.end`;
+    /// `params.refuse` refuses the open.
+    fn open_stream(
+        &self,
+        _app: &str,
+        _op: &str,
+        params: Value,
+        sink: super::streams::AppStreamSink,
+    ) -> Result<Value, Value> {
+        if params["refuse"] == true {
+            return Err(
+                json!({ "code": "selector.not_found", "message": "no such terminal", "retryable": false }),
+            );
+        }
+        self.streams.lock().unwrap().push(sink.clone());
+        let (items, end) = (params["items"].as_u64().unwrap_or(0), params["end"] == true);
+        std::thread::spawn(move || {
+            for n in 0..items {
+                if !sink.wait_for_room() || !sink.item(json!({ "n": n })) {
+                    return;
+                }
+            }
+            if end {
+                sink.end(json!({ "reason": "completed" }));
+            }
+        });
+        Ok(json!({ "value": { "stream_id": "stream_test" } }))
     }
 
     fn setting_set(&self, key: &str, value: Value) -> Result<(), super::supervisor::ApiError> {
@@ -1545,6 +1608,8 @@ mod page_calls;
 #[path = "supervisor_activation_tests.rs"]
 mod activation;
 
+#[path = "supervisor_stream_tests.rs"]
+mod streams;
 #[path = "supervisor_load_tests.rs"]
 mod under_load;
 
