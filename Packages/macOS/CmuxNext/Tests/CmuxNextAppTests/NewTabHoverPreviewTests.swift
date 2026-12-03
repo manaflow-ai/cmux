@@ -36,13 +36,18 @@ import Testing
         // The hover card's thumbnails.
         let previews = TabPreviewSource(cache: services.cache, pages: services.pages)
 
-        // A page with content: its picture is the preview, a flat capture (not painted yet) is none.
+        // A page with content: a flat capture (not painted yet) with no picture before it is none, its picture is the preview.
         page.load(try #require(URL(string: "data:text/html,<h1>cmux</h1>")))
         try await Self.until { page.state.url?.scheme == "data" }
-        services.cache.pageThumbnails.insert(try Self.striped(), for: key)
-        #expect(await previews.previewImage(for: TabID(key), maxPixelSize: size) != nil, "a page's picture was not its preview")
         services.cache.pageThumbnails.insert(try Self.flat(), for: key)
         #expect(await previews.previewImage(for: TabID(key), maxPixelSize: size) == nil, "a flat black capture was the preview")
+        services.cache.pageThumbnails.insert(try Self.striped(), for: key)
+        #expect(await previews.previewImage(for: TabID(key), maxPixelSize: size) != nil, "a page's picture was not its preview")
+        // Leo 2026-11-22 ("if the previews dont show up, what's the point?"): a flat capture after a real picture shows
+        // the last real one, never nothing.
+        try await Self.until { previews.snapshots.has(key) }
+        services.cache.pageThumbnails.insert(try Self.flat(), for: key)
+        #expect(await previews.previewImage(for: TabID(key), maxPixelSize: size) != nil, "a flat capture replaced the page's last real picture")
 
         // The blank page (WebKit's New Tab page): no preview, not even the picture of the page before.
         services.cache.pageThumbnails.insert(try Self.striped(), for: key)
@@ -52,10 +57,10 @@ import Testing
 
         // A terminal (#22653): a dark screen with lines of output shows, a flat capture (a shell
         // showing only its prompt over a see-through background) is none, as a flat page is.
-        services.cache.previews.insert(try Self.terminalOutput(), for: "terminal")
-        #expect(await previews.previewImage(for: TabID("terminal"), maxPixelSize: size) != nil, "a terminal's output was not its preview")
         services.cache.previews.insert(try Self.flat(), for: "terminal")
         #expect(await previews.previewImage(for: TabID("terminal"), maxPixelSize: size) == nil, "a flat terminal capture was the preview")
+        services.cache.previews.insert(try Self.terminalOutput(), for: "terminal")
+        #expect(await previews.previewImage(for: TabID("terminal"), maxPixelSize: size) != nil, "a terminal's output was not its preview")
     }
 
     /// macOS 27 CI (#20342): a New Tab load that replaces a page still loading showed the page
@@ -87,7 +92,7 @@ import Testing
                 "the page before was the New Tab page's preview")
     }
 
-    private static func until(_ condition: () -> Bool) async throws {
+    static func until(_ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now.advanced(by: .seconds(10))
         while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         try #require(condition(), "the page never got there")

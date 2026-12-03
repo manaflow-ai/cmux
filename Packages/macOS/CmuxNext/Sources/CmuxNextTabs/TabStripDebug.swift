@@ -19,6 +19,9 @@ public struct TabStripDebug {
     /// The image the strip's hover card shows now (nil: placeholder).
     public static func cardThumbnail(in strip: TabStripView) -> CGImage? { strip.hoverCard.shownThumbnail }
 
+    /// Whether the strip's hover card shows the placeholder glyph in an empty picture frame now.
+    public static func cardShowsPlaceholder(in strip: TabStripView) -> Bool { strip.hoverCard.showsPlaceholder }
+
     /// `debug.motion` `trace_*` (a `MotionFrameTrace` sampler): each tab cell of a strip as
     /// `[id, x, width, opacity]` in the tab row, the strip's width, and `strip_edges`: the strip
     /// in its window as `[minX, maxX, top, pillsMaxX]` (points, top-left origin; `pillsMaxX` the

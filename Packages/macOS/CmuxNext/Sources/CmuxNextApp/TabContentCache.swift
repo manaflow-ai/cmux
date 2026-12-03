@@ -56,6 +56,8 @@ final class TabContentCache {
     /// its version moved. Kept apart from `previews`, whose full-size page images hibernation shows.
     let pageThumbnails = PreviewImageCache(capacityBytes: 16 << 20)
     var pageThumbnailVersions: [String: Int] = [:]
+    /// A page's real (not flat) leave or hibernation picture, as its last known picture (`TabPreviewSource.snapshots`).
+    var onPagePicture: ((String, CGImage) -> Void)?
     var pageCapturesInFlight: Set<String> = []
     /// How long a leave capture may take before its thumbnail is dropped
     /// (the capture runs on the main thread). Tests that do not test this

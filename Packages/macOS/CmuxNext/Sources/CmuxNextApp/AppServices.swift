@@ -240,7 +240,13 @@ final class AppServices {
         RestartToUpdatePaletteRows(staged: { [weak self] in self?.updater.restartableUpdate.map { ($0.title, $0.version) } }).install(into: palette, registry: registry)
         return palette
     }()  // first read in init (no IUO)
-    private(set) lazy var previews: TabPreviewSource = TabPreviewSource(cache: cache, pages: pages)  // first read in init (no IUO)
+    private(set) lazy var previews: TabPreviewSource = {  // first read in init (no IUO)
+        // Every tab's last known hover picture, beside the saved sidebars (this build's state); memory only in tests.
+        let folder = environment.sidebarSnapshotFile?.url.deletingLastPathComponent().appending(path: "tab-snapshots", directoryHint: .isDirectory)
+        let source = TabPreviewSource(cache: cache, pages: pages, snapshots: TabSnapshotStore(directory: folder))
+        source.agentView = { [weak self] key in self?.madeAgentTabs?.existingView(key) }
+        return source
+    }()
     /// CPU and memory for the hover cards and `resources` (sampled on demand).
     private(set) lazy var resources: AppResourceSource = AppResourceSource(services: self)  // first read in init (no IUO)
     let presentation = ContentPresentationScheduler()

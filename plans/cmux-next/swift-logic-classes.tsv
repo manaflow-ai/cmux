@@ -2486,7 +2486,7 @@ CmuxNextApp	protocol	MarkdownGitRunning	0	PLATFORM	0	0	Packages/macOS/CmuxNext/S
 CmuxNextApp	struct	MarkdownGitOutput	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownGitRunning.swift	process runner for read-only git (OS process API)
 CmuxNextApp	struct	ProcessMarkdownGitRunner	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownGitRunning.swift	from struct MarkdownGitOutput:5: process runner for read-only git (OS process API)
 CmuxNextApp	struct	MarkdownGitStatus	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownGitStatus.swift	git status parser for a file entry
-CmuxNextApp	struct	MarkdownHTMLRenderer	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownHTMLRenderer.swift	markdown to HTML renderer for live share
+CmuxNextPages	struct	MarkdownHTMLRenderer	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextPages/MarkdownHTMLRenderer.swift	markdown to HTML renderer for live share
 CmuxNextApp	enum	MarkdownLiveShareRoute	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownLiveShareRoute.swift	live share route parser
 CmuxNextApp	class	MarkdownLiveShareServer	0	MIXED	70	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownLiveShareServer.swift	local HTTP share server: shares table, tokens, change events
 CmuxNextApp	class	MarkdownMenuAction	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/Pages/Files/MarkdownShare/MarkdownMenuAction.swift	NSObject menu action target
@@ -2909,6 +2909,8 @@ CmuxNextApp	enum	TabMirror	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNex
 CmuxNextBridge	extension	PreviewImageCache	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/PreviewImageCache+Fitting.swift	Picture scaling and off-main decode for the preview cache (moved from the App's TabPreviewFitting)
 CmuxNextBridge	extension	PreviewImageCache	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/PreviewImageCache+Compression.swift	Compressed page pictures for the preview cache, encoded off the waiting path (moved from the App's HibernationSnapshots)
 CmuxNextApp	class	TabPreviewSource	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabPreviewSource.swift	AppKit/SwiftUI view, host or thin daemon call site
+CmuxNextBridge	class	TabSnapshotStore	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/TabSnapshotStore.swift	Each tab's last known hover picture on disk (JPEG files, LRU budget)
+CmuxNextBridge	class	TabPictureKeeper	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextBridge/TabPictureKeeper.swift	When a tab's last known hover picture is kept (leave, hover, page pictures)
 CmuxNextApp	extension	AppServices	0	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabSearch/AppServices+RevealTab.swift	Reveal tab wiring
 CmuxNextApp	extension	AppServices	1	PLATFORM	0	0	Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabSearch/AppServices+RevealTab.swift	Reveal tab wiring
 CmuxNextApp	class	AppTabSearchSource	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextApp/TabSearch/AppTabSearchSource.swift	Search Tabs source over the App mirror of all tabs

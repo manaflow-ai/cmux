@@ -27,8 +27,11 @@ enum TabHoverCardContent: Equatable {
 /// The card's size is the tab's: its title, its rows and, under Full previews, the picture frame,
 /// never what lands after the card shows (user 2026-11-20, "feels jank": a sweep across loading GitHub
 /// tabs flipped between a tall card with a picture and a short one without, and a memory row came and
-/// went on each tab). A tab with no picture yet shows its glyph in the frame (as Chrome's card does) and
-/// its picture replaces it in place; the memory row keeps a dash until a sample measures the tab.
+/// went on each tab). The frame shows only for a tab whose picture is known when its card opens
+/// (`TabPreviewProvider.hasPreview`: a picture kept from before, on disk across launches); a tab with
+/// none gets the compact card, never an empty frame with a glyph (Leo 2026-11-22: "if the previews dont
+/// show up, what's the point?"). Only a picture that fails to load folds the frame, and only a tab
+/// pictured for the first time grows it. The memory row keeps a dash until a sample measures the tab.
 @MainActor
 final class TabHoverCardController: HoverCardSource {
     weak var previewProvider: (any TabPreviewProvider)?
@@ -84,6 +87,9 @@ final class TabHoverCardController: HoverCardSource {
     /// The time now (tests move it).
     var now: () -> Date = Date.init
     private var bodyID: HoverTargetID?
+    /// Whether the shown tab's card has the picture frame: decided when the card opens on the tab, changed
+    /// only by its picture's fetch (a picture known but unreadable folds it, a first picture grows it).
+    private var framed = false
     /// The next card opens from hidden, not by a retarget (a glide swaps views only on a retarget).
     private var opensFresh = true
     /// A picture fetched within this long of the card showing its tab is drawn at once, never faded
@@ -95,6 +101,7 @@ final class TabHoverCardController: HoverCardSource {
         self.coordinator = coordinator
         #if DEBUG
         HoverCardGallery.register("tabs") { TabHoverCardGallery.cards() }
+        HoverCardGallery.register("tabs-no-picture") { TabHoverCardGallery.noPictureCards() }
         #endif
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
         source.setEventHandler { [weak self] in
@@ -117,6 +124,10 @@ final class TabHoverCardController: HoverCardSource {
 
     /// The image the card body shows now (`debug.hover_sweep`).
     var shownThumbnail: CGImage? { body?.thumbnailImage }
+    /// Whether the shown card has the picture frame (`debug.hover_sweep`, tests).
+    var showsPictureFrame: Bool { body?.showsThumbnail ?? false }
+    /// Whether the shown card's frame shows the placeholder glyph, no picture (`debug.hover_sweep`, tests).
+    var showsPlaceholder: Bool { body?.showsPlaceholder ?? false }
 
     static func targetID(_ id: TabID) -> HoverTargetID {
         HoverTargetID("tab:\(id.rawValue)")
@@ -195,17 +206,20 @@ final class TabHoverCardController: HoverCardSource {
         let full = TabTunables.hoverPreviews.value == .full
         if case .tab = content {
             body.setResources(resources.report ?? lastReport(for: tab))
-            // Full previews: every tab's card has the picture frame, whether its picture is known yet
-            // or not (the placeholder glyph until it is), so no card changes size for a picture.
-            body.setThumbnailVisible(full)
-            // This tab's own picture, or its placeholder: never the last tab's.
-            if newCard { body.setThumbnail(full ? thumbnails.image(for: tab) : nil, fades: false) }
+            // Full previews: the card has the picture frame only when the tab's picture is known now, so
+            // no card shows an empty frame and none changes size when its picture lands.
+            if newCard { framed = full && (thumbnails.image(for: tab) != nil || previewProvider?.hasPreview(for: tab) == true) }
+            body.setThumbnailVisible(full && framed)
+            // This tab's own picture: never the last tab's.
+            if newCard { body.setThumbnail(framed ? thumbnails.image(for: tab) : nil, fades: false) }
         }
         if newCard { opensFresh = false }
         bodyID = id
         // Once per card, not on every content refresh (resource samples).
         if newCard, full, case .tab = content { loadThumbnail(for: tab) }
-        if newCard, case .tab = content { startSampling(tab, card: id) }
+        // Also on a refresh while no sample runs: a hibernated tab that woke under its card is sampled from
+        // then (it showed "Memory –" until the card was opened again).
+        if case .tab = content, newCard || !resources.isOpen { startSampling(tab, card: id) }
         // The card hangs from its tab with no gap: it takes the tab's corners.
         return HoverCardBody(view: body, placement: Self.placement(for: DesignSettings.shared.tabBarPosition), themeAnchor: strip,
                              cornerRadius: strip.metrics.cornerRadius, entrance: entrance ?? TabTunables.hoverCardEntrance.value,
@@ -310,12 +324,23 @@ final class TabHoverCardController: HoverCardSource {
         thumbnailTask = Task { [weak self] in
             let image = await provider.previewImage(for: id, maxPixelSize: size)
             guard let self, !Task.isCancelled, self.bodyID == target else { return }
-            // No picture (a page still loading, one never captured): the placeholder stays, and the
-            // next hover asks again.
-            guard let image else { return }
+            guard let image else {
+                // No picture after all (a kept one unreadable): the card folds to its compact layout, never
+                // an empty frame; the next hover asks again.
+                if self.framed { self.framed = false; self.body?.setThumbnailVisible(false); self.coordinator.refit(target) }
+                return
+            }
             self.thumbnails.insert(image, for: id)
-            // It takes the placeholder's place in the same frame, so the card keeps its size; a picture
-            // at hand is drawn at once, a slow one fades in.
+            guard self.framed else {
+                // The tab's first picture (none was kept): the frame comes with it.
+                self.framed = true
+                self.body?.setThumbnailVisible(true)
+                self.body?.setThumbnail(image, fades: false)
+                self.coordinator.refit(target, animated: true)
+                return
+            }
+            // It fills the frame the card opened with, so the card keeps its size; a picture at hand is
+            // drawn at once, a slow one fades in.
             self.body?.setThumbnail(image, fades: ContinuousClock.now - asked > Self.instantPicture)
         }
     }

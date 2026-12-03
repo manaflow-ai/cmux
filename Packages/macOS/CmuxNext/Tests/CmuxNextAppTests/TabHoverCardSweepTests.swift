@@ -10,9 +10,10 @@ import CmuxNextWakeupsTestSupport
 /// still loading): frame by frame the card flipped between a tall card with the page's picture and a short
 /// one with none (a loading page has no picture yet), and on every tab a "Memory –" row showed for about
 /// 80 ms and went (the first sample of a page whose renderer is not matched measures nothing), so the card
-/// changed height on nearly every tab. Chrome's card keeps its size across a sweep: a tab with no picture
-/// shows a placeholder of the picture's size, and nothing the card learns after it shows a tab (its picture,
-/// its first sample) resizes it.
+/// changed height on nearly every tab. Nothing the card learns after it shows a tab (its picture, its first
+/// sample) resizes it. Leo 2026-11-22 ("if the previews dont show up, what's the point?"): a tab with no
+/// picture known gets the compact card, not a placeholder frame, so a tab's card size comes from whether its
+/// picture is known when the card opens (`TabPreviewProvider.hasPreview`), never from when it lands.
 ///
 /// The sweep: one card open, the pointer crosses tabs with and without a picture and with and without a
 /// measurable process. The card's frame is recorded on each move (before anything async lands) and again
@@ -102,6 +103,7 @@ import CmuxNextWakeupsTestSupport
         func previewImage(for tab: TabID, maxPixelSize: CGSize) async -> CGImage? {
             TabHoverCardSweepTests.loaded.contains(tab.rawValue) ? image : nil
         }
+        func hasPreview(for tab: TabID) -> Bool { TabHoverCardSweepTests.loaded.contains(tab.rawValue) }
     }
 
     /// Lets the tab's picture fetch and first sample land (each a main-actor task).
@@ -137,9 +139,13 @@ import CmuxNextWakeupsTestSupport
         }
 
         let log = frames.map { "\($0.tab) \($0.when): \(Int($0.size.width))x\(Int($0.size.height)) \($0.lines)" }.joined(separator: "\n")
+        // Tabs alike have cards alike: every loaded tab's the size of tab a's, every loading tab's one compact size.
+        let compact = try #require(frames.first { !Self.loaded.contains($0.tab) }).size
+        #expect(compact.height < size.height, "a loading tab's card is not the compact one\n\(log)")
         for frame in frames {
-            #expect(abs(frame.size.width - size.width) < 0.5 && abs(frame.size.height - size.height) < 0.5,
-                    "tab \(frame.tab) (\(frame.when)): the card is \(frame.size), not \(size) as on tab a\n\(log)")
+            let expected = Self.loaded.contains(frame.tab) ? size : compact
+            #expect(abs(frame.size.width - expected.width) < 0.5 && abs(frame.size.height - expected.height) < 0.5,
+                    "tab \(frame.tab) (\(frame.when)): the card is \(frame.size), not \(expected)\n\(log)")
             #expect(frame.lines.count == frames[0].lines.count,
                     "tab \(frame.tab) (\(frame.when)): \(frame.lines.count) lines, not \(frames[0].lines.count)\n\(log)")
         }
@@ -151,9 +157,9 @@ import CmuxNextWakeupsTestSupport
         }
     }
 
-    /// A card opening on a page with no picture yet has the picture's frame from its first frame (a
-    /// placeholder), so the picture landing fades in and resizes nothing.
-    @Test func aCardWithNoPictureYetHasThePicturesFrame() async throws {
+    /// A card opening on a page with no picture is the compact card from its first frame (no empty frame), and
+    /// keeps its size once its fetch and sample land; a page with a picture has the taller card.
+    @Test func aCardWithNoPictureIsCompactAndKeepsItsSize() async throws {
         Motion.reduceMotionOverride = true
         defer { Motion.reduceMotionOverride = nil }
         let s = Self.strip(previews: Previews())
@@ -171,6 +177,7 @@ import CmuxNextWakeupsTestSupport
         s.move(to: try s.center("a"))
         try await Self.settle()
         let withPicture = try s.cardSize()
-        #expect(withPicture == first, "a page with a picture has a card of another size: \(withPicture) vs \(first)")
+        #expect(withPicture.height > first.height, "a page with a picture has no taller card: \(withPicture) vs \(first)")
+        #expect(!s.strip.hoverCard.showsPlaceholder, "a page with a picture showed the placeholder")
     }
 }

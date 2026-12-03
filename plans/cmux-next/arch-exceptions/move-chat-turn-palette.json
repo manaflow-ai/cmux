@@ -6,5 +6,6 @@
   "author": "move-chat-any-machine (Codex)",
   "owner": "move-chat-any-machine / Cloud handlers extraction",
   "receipt": "Review (independent Codex move_turn subagent): SHIP at 9e66708d114b3aa4cccb850d9d34aae9963ca259",
-  "expiry": "2026-11-23"
+  "expiry": "2026-11-23",
+  "applied_sha": "903dfbc80283ac8a38e80096a364ce945c30af1c"
 }

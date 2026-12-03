@@ -85,7 +85,21 @@ extension TabContentCache {
         // no hidden page); decoded 640 px pictures in the 16 MB budget kept only about 14 pages' (fleet e2fb152d, 05f0ba3c).
         pageThumbnails.insertCompressingLater(fitted, for: key)  // nobody who waits for this picture waits for its encode
         pageThumbnailVersions[key] = blank ? nil : version
+        if !blank { onPagePicture?(key, fitted) }
         return image
+    }
+
+    /// Whether `key` is an incognito window's page: its pictures are never written to disk.
+    func isOffTheRecord(_ key: String) -> Bool {
+        guard browsers[key] != nil, let profile = browserProfile?(key) else { return false }
+        return cef.stores.offTheRecord.isOffTheRecord(profile)
+    }
+
+    /// Whether a picture of `key` is held in memory now: a page's leave picture, a terminal's or a
+    /// hibernated page's, or an evicted terminal's last frame (read when its hover card opens).
+    func hasKeptPreview(_ key: String) -> Bool {
+        pageThumbnails.image(for: key) != nil || previews.image(for: key) != nil
+            || hibernation?.snapshots.image(for: key) != nil || lastFrames.preview(key) != nil
     }
 
     /// The window holding `presenters` stopped being key (another window or

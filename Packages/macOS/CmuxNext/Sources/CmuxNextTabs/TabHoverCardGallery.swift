@@ -44,6 +44,50 @@ public struct TabHoverCardGallery {
         }
     }
 
+    /// The card of a tab with no picture known (Leo 2026-11-22: "if the previews dont show up, what's the
+    /// point?"): the compact card, title, place and memory, with no empty frame, for each kind of tab, beside the
+    /// card before (an empty frame with the tab's glyph) and a tab whose picture is kept. The hover card gallery's
+    /// `tabs-no-picture` set and `AATabHoverNoPictureGalleryTests`.
+    @MainActor public static func noPictureCards(now: Date = Date(), picture: CGImage? = nil) -> [(name: String, view: NSView)] {
+        var loading = TabItem(id: TabID("gallery-np-loading"), title: "gha-runners Reconcile skipped since 10-31: manaflow-ai/cmuxterm-hq",
+                              subtitle: "https://github.com/manaflow-ai/cmuxterm-hq/issues/4120", icon: .browser, isBusy: true)
+        loading.hover = TabHoverFacts(kind: .browser)
+        var asleep = TabItem(id: TabID("gallery-np-asleep"), title: "Pull requests · manaflow-ai/cmux", subtitle: "https://github.com/manaflow-ai/cmux/pulls",
+                             icon: favicon().map(TabIcon.image) ?? .browser)
+        asleep.isDormant = true
+        asleep.hover = TabHoverFacts(kind: .browser)
+        var prompt = TabItem(id: TabID("gallery-np-terminal"), title: "zsh", subtitle: "~/Projects/cmux", icon: .symbol("terminal"))
+        prompt.hover = TabHoverFacts(kind: .terminal, branch: "feat-cmux-next", lastOutput: now.addingTimeInterval(-40))
+        var chat = TabItem(id: TabID("gallery-np-chat"), title: "Fix the tab hover previews", subtitle: "~/Projects/cmux", icon: .icon(.agentChat))
+        chat.indicator = .working
+        chat.hover = TabHoverFacts(kind: .agentChat, activity: .working, since: now.addingTimeInterval(-95), model: "claude-opus-5-5")
+        var page = TabItem(id: TabID("gallery-np-markdown"), title: "browser-chrome.md", subtitle: "~/Projects/cmux/design", icon: .symbol("doc.text"))
+        page.hover = TabHoverFacts(kind: .other)
+        func card(_ item: TabItem, frame: Bool, image: CGImage? = nil, megabytes: UInt64? = nil) -> NSView {
+            let card = TabHoverCardView()
+            card.configure(.tab(item))
+            card.setThumbnailVisible(frame)
+            card.setThumbnail(image, fades: false)
+            if let megabytes {
+                let usage = ResourceUsage(cpu: 0.1, memoryBytes: megabytes << 20)
+                card.setResources(ResourceReport(tabs: [TabResourceReport(id: item.id.rawValue, title: item.title, kind: .webkit, usage: usage,
+                                                                         processCount: 1, sharedWithTabs: 0, available: true)],
+                                                 total: usage, processCount: 1))
+            }
+            return HoverCardGalleryHost(body: card, cornerRadius: Metrics.tabCornerRadius) { [weak card] in card?.applyColors() }
+        }
+        var cards: [(name: String, view: NSView)] = [
+            ("Before: empty frame (browser, loading)", card(loading, frame: true)),
+            ("V1 Browser, loading, no picture", card(loading, frame: false)),
+            ("V2 Browser, hibernated, no picture", card(asleep, frame: false)),
+            ("V3 Terminal at its prompt", card(prompt, frame: false, megabytes: 12)),
+            ("V4 Agent chat, no picture yet", card(chat, frame: false, megabytes: 46)),
+            ("V5 Markdown page, no picture yet", card(page, frame: false, megabytes: 30)),
+        ]
+        if let picture { cards.append(("After: browser that loaded before", card(loading, frame: true, image: picture))) }
+        return cards
+    }
+
     /// A small rounded-square favicon in the cmux blue, drawn here (no network in a gallery).
     private static func favicon() -> TabImage? {
         let side = 32

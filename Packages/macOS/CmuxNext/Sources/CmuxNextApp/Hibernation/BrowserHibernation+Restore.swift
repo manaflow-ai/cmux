@@ -134,6 +134,7 @@ extension BrowserHibernation {
     /// Keeps a hibernating page's picture until it wakes or closes.
     func keep(_ picture: HibernationSnapshots.Picture, for key: String) {
         snapshots.insert(picture, for: key)
+        cache?.onPagePicture?(key, picture.image)  // its last known picture too, kept across launches
     }
 
     /// A fresh picture (never one from an earlier sleep), compressed whole into `snapshots`.

@@ -6,5 +6,6 @@
   "author": "home-pane-diagnostics (claude opus)",
   "owner": "home-pane-diagnostics",
   "receipt": "Review (claude opus subagent, independent): SHIP at 2f70a711129e5d933d508a8579053dc3bd0b94cb",
-  "expiry": "2026-12-16"
+  "expiry": "2026-12-16",
+  "applied_sha": "903dfbc80283ac8a38e80096a364ce945c30af1c"
 }

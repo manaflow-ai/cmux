@@ -53,6 +53,7 @@ enum DebugHoverSweep {
         // shown tab's cached page thumbnail, measured after the sweep (off
         // the main thread, outside the frame window).
         var images: [(card: CGImage?, cached: CGImage?)] = []
+        var placeholders: [Bool] = []
         for index in indices.dropFirst() {
             let start = ContinuousClock.now
             let moved = move(to: index)
@@ -65,11 +66,14 @@ enum DebugHoverSweep {
             _ = await frames.settled(until: { true }, start: .now, window: 50, deadline: 500)
             let key = shown.hasPrefix("tab:") ? String(shown.dropFirst(4)) : shown
             images.append((TabStripDebug.cardThumbnail(in: strip), services.cache.pageThumbnails.image(for: key)))
+            placeholders.append(TabStripDebug.cardShowsPlaceholder(in: strip))
         }
         let stats = frames.stop()
         for (i, pair) in images.enumerated() {
             retargets[i]["card_thumbnail"] = await describe(pair.card)
             retargets[i]["page_thumbnail"] = await describe(pair.cached)
+            // Leo 2026-11-22: "if the previews dont show up, what's the point?" A card never rests on an empty frame.
+            retargets[i]["placeholder_shown"] = .bool(placeholders[i])
         }
         let times = retargets.compactMap { $0["ms"]?.doubleValue }
         let cards = images.compactMap(\.card)
@@ -81,6 +85,7 @@ enum DebugHoverSweep {
             "page_thumbnails": .object(["count": .number(Double(services.cache.pageThumbnails.count)),
                                         "bytes": .number(Double(services.cache.pageThumbnails.totalBytes))]),
             "card_thumbnails_shown": .number(Double(cards.count)),
+            "placeholders_shown": .number(Double(placeholders.filter { $0 }.count)),
         ])
     }
 
