@@ -30,6 +30,7 @@ let package = Package(
     dependencies: [
         .package(path: "../../Shared/CMUXMobileCore"),
         .package(path: "../CmuxMobileSupport"),
+        .package(path: "../../Shared/CmuxSpinner"),
     ],
     targets: [
         .target(
@@ -42,6 +43,7 @@ let package = Package(
             dependencies: [
                 "CmuxMobileBilling",
                 "CmuxMobileSupport",
+                .product(name: "CmuxSpinner", package: "CmuxSpinner"),
             ],
             swiftSettings: swiftSettings
         ),
