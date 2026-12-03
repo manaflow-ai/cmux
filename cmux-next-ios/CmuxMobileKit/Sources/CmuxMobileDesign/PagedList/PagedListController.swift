@@ -1688,6 +1688,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             ledger.reset()
             return
         }
+        // A run of outside pushes against the slide is still open: the interval stays open with it, so
+        // the run is measured whole, explained by the scroll if it completes (the reader's) or as a
+        // shift if it breaks. Bounded: a run lasts at most two push gaps.
+        if pushRunOpen { return }
         let width = collectionView.bounds.width
         querying += 1
         // After an update the measure follows the row the next update's restore keeps first, until a
@@ -1934,8 +1938,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
                 // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
                 // is not.
-                // The run is the reader's: its pushes in this interval too (ones in an interval already
-                // sampled were measured then).
+                // The run is the reader's: all its pushes (the measure keeps the interval open while a
+                // run is, `pushRunOpen`).
                 ledger.explainHeld()
                 stopSlideForOutsideMoves()
                 explainedMoves += 1
@@ -1994,6 +1998,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var awayPushes = 0
     private var lastAwayPush: CFTimeInterval = 0
     private let pushesThatStopTheSlide = 3
+    /// A run of pushes has begun and may still complete.
+    private var pushRunOpen: Bool {
+        spring.isRunning && awayPushes > 0 && awayPushes < pushesThatStopTheSlide
+            && CACurrentMediaTime() - lastAwayPush <= pushGap
+    }
     /// Several display frames at 60 Hz, so a driver that hitches a frame or two keeps its run (a test on
     /// a busy simulator may allow more).
     var pushGap: CFTimeInterval = 0.1

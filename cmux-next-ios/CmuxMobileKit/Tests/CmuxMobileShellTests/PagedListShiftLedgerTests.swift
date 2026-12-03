@@ -122,7 +122,8 @@ struct PagedListShiftLedgerTests {
         ledger.explainHeld()
         #expect(shift(ledger, moved: -30) == 0)
 
-        // Two pushes, sampled (each measured then), then the third in a new interval: only it.
+        // (The list keeps a sampled interval open while a run is; when the app's lists, with no
+        // measure, end the interval anyway, the pushes before it are no one's.)
         ledger.reset()
         ledger.hold(10)
         ledger.hold(10)
@@ -131,5 +132,16 @@ struct PagedListShiftLedgerTests {
         ledger.explainHeld()
         #expect(shift(ledger, moved: -10) == 0)
         #expect(ledger.explained == 10)
+    }
+
+    /// A run that broke: its held pushes stay unexplained, measured as the shift they were.
+    @Test func droppedPushesStayUnexplained() {
+        var ledger = PagedListShiftLedger()
+        ledger.hold(10)
+        ledger.hold(10)
+        ledger.dropHeld()
+        ledger.explainHeld()
+        #expect(ledger.explained == 0)
+        #expect(shift(ledger, moved: -20) == -20)
     }
 }

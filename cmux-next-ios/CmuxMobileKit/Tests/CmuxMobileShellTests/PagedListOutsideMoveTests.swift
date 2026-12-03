@@ -151,6 +151,11 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
         // A busy simulator may take longer than a display frame per turn.
         host.controller.pushGap = 1
+        // The run is the reader's scroll as a whole: the frame-shift measure reports none of it.
+        let probe = PagedListProbe()
+        var worst: CGFloat = 0
+        probe.frameShift = { shift in if abs(shift) > abs(worst) { worst = shift } }
+        host.controller.probe = probe
         for _ in 0 ..< 20 {
             host.list.contentOffset.y += 10
             RunLoop.main.run(until: Date().addingTimeInterval(0.016))
@@ -163,6 +168,9 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         if !varied {
             #expect(abs(host.list.contentOffset.y - pushed) <= 0.5,
                     "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
+        }
+        if !varied {
+            #expect(abs(worst) <= 0.5, "the measure reported a \(worst) pt shift for the reader's pushes")
         }
         #expect(pushed > host.topEdge + 100, "the slide held the list near the top: \(pushed - host.topEdge) pt down")
     }
