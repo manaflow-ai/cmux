@@ -1100,5 +1100,116 @@ class GhApiNoTokenAndSecondaryWaitTests(unittest.TestCase):
         self.assertIn("anonymous=public_get, sleep=time.sleep", text)
 
 
+FAKE_GH = """#!/usr/bin/env bash
+# gh api PATH, answered from the test's files; anything else is a refused read.
+case "$2" in
+  *branch=nightly-next*) cat "$FIXTURES/pushes.json" ;;
+  *branch=main*) cat "$FIXTURES/promotions.json" ;;
+  */jobs\\?*) echo '{"jobs": []}' ;;
+  *) echo "unexpected gh $*" >&2; exit 1 ;;
+esac
+"""
+
+
+class DivergedPromotionTests(unittest.TestCase):
+    """2026-12-02: the tick requested 5a182f9b and then 30f11258, commits on a line that does not hold nightly-next
+    (46b722f5, then 5085b3e0); main's promote job refused each ("not an ancestor of ... (compare status diverged);
+    nothing promoted"). The refused promotion still read as a build start ("a build started 30 s ago ... waits for it
+    to finish"), so the next tick promoted nothing either (ticks 46902259384, 46904769622, 46905865539, 46909574752).
+
+    The rule as the tick runs it: the script on the command line, in a checkout shaped like that history (nightly-next
+    N on the second parent's line of a merge whose first parent's line does not hold it), nightly-next read with git
+    ls-remote, the runs from gh. The last build started an hour ago and nothing is building."""
+
+    def git(self, *args: str, when: float | None = None) -> str:
+        env = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t",
+               "GIT_COMMITTER_EMAIL": "t@t"}
+        if when is not None:
+            env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = self.stamp(when)
+        return subprocess.run(["git", "-C", str(self.repo), "-c", "commit.gpgsign=false", *args],
+                              check=True, capture_output=True, text=True, env=env).stdout.strip()
+
+    def stamp(self, minutes_ago: float) -> str:
+        return (self.now - dt.timedelta(minutes=minutes_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    def commit(self, name: str, minutes_ago: float) -> str:
+        self.git("commit", "-q", "--allow-empty", "-m", name, when=minutes_ago)
+        return self.git("rev-parse", "HEAD")
+
+    def setUp(self):
+        # One clock for the fixtures and the rule (--now): a promotion 30 s old stays 30 s old however slow the run.
+        self.now = dt.datetime(2026, 12, 2, 15, 0, tzinfo=dt.timezone.utc)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        self.git("init", "-q", "-b", "feat-cmux-next")
+        base = self.commit("B", 120)
+        self.head = self.commit("N", 100)  # nightly-next
+        self.git("checkout", "-q", "-b", "side", base)
+        self.diverged = self.commit("S1", 90)  # published, but its line does not hold nightly-next
+        self.git("checkout", "-q", "feat-cmux-next")
+        self.ahead = self.commit("O1", 80)  # fast-forwards from nightly-next
+        self.git("checkout", "-q", "side")
+        self.git("merge", "-q", "--no-ff", "-m", "Merge origin/feat-cmux-next into feat-cmux-next", self.ahead, when=70)
+        self.tip = self.commit("T", 60)
+        server = self.tmp / "server"
+        (server / "example").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", "--bare", str(server / "example/repo")], check=True)
+        self.git("push", "-q", str(server / "example/repo"), f"{self.head}:refs/heads/nightly-next")
+        self.server = server
+        self.bin = self.tmp / "bin"
+        self.bin.mkdir()
+        (self.bin / "gh").write_text(FAKE_GH)
+        (self.bin / "gh").chmod(0o755)
+        (self.tmp / "pushes.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 1, "event": "push", "head_branch": "nightly-next", "head_sha": self.head, "status": "completed",
+            "conclusion": "success", "created_at": self.stamp(60), "display_title": "N",
+            "html_url": "https://github.com/example/repo/actions/runs/1"}]}))
+
+    def tick(self, target: str, seconds_ago: float, status: str, conclusion: str | None) -> tuple[bool, str]:
+        """The rule's answer the moment after a promotion of `target` was dispatched."""
+        (self.tmp / "promotions.json").write_text(json.dumps({"workflow_runs": [{
+            "id": 2, "event": "workflow_dispatch", "head_branch": "main", "head_sha": "f" * 40, "status": status,
+            "conclusion": conclusion, "created_at": self.stamp(seconds_ago / 60),
+            "display_title": f"Promote nightly-next to tick:{target}",
+            "html_url": "https://github.com/example/repo/actions/runs/2"}]}))
+        out = self.tmp / "out"
+        out.write_text("")
+        env = {"PATH": f"{self.bin}{os.pathsep}{os.environ['PATH']}", "HOME": str(self.tmp),
+               "GITHUB_OUTPUT": str(out), "GITHUB_SERVER_URL": str(self.server), "FIXTURES": str(self.tmp),
+               "GIT_TERMINAL_PROMPT": "0"}
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), "--repo", "example/repo", "--tip", self.tip, "--window-minutes", "5",
+             "--cadence-minutes", "10", "--slots", "1", "--now", self.now.isoformat()],
+            cwd=self.repo, env=env, capture_output=True, text=True, timeout=60)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        answer = dict(line.split("=", 1) for line in out.read_text().splitlines() if "=" in line)
+        return answer.get("go") == "true", answer.get("reason", "") + "\n" + result.stdout
+
+    def test_a_promotion_refused_as_diverged_does_not_hold_the_next_tick(self):
+        go, reason = self.tick(self.diverged, 30, "completed", "failure")
+        self.assertTrue(go, reason)
+        self.assertIn("nothing is building nightly-next", reason)
+
+    def test_a_diverged_promotion_still_counts_while_it_runs_or_when_it_moved_nightly_next(self):
+        # decideNewest can promote a request it evicted instead of the titled commit: until the run says it was
+        # refused, it is a start.
+        for status, conclusion in (("in_progress", None), ("completed", "success")):
+            with self.subTest(status=status, conclusion=conclusion):
+                go, reason = self.tick(self.diverged, 30, status, conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
+
+    def test_a_promotion_that_fast_forwards_still_counts_as_a_start(self):
+        # Finished green or not: only a refusal as diverged is no start, not every unsuccessful promotion.
+        for conclusion in ("success", "failure"):
+            with self.subTest(conclusion=conclusion):
+                go, reason = self.tick(self.ahead, 30, "completed", conclusion)
+                self.assertFalse(go, reason)
+                self.assertRegex(reason, r"a build started [0-9]+ s ago")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

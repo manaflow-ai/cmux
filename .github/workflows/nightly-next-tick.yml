@@ -365,8 +365,9 @@ jobs:
         run: |
           set -euo pipefail
           # The tip's cmux-tui tree is often still publishing, so walk back
-          # first-parent commits until one has a published, daemon-tested tree; the script
-          # then picks the newest green Release compile with that tree.
+          # the commits that fast-forward from nightly-next, newest first, until one has a
+          # published, daemon-tested tree (6., below); the script then picks the newest
+          # green Release compile with that tree.
           refusals="$RUNNER_TEMP/refusals.txt"
           : > "$refusals"
           # Each commit runs its own revision of request-nightly-next.sh, and
@@ -382,6 +383,9 @@ jobs:
           #    commit already asked about gets the same answer, so it is
           #    passed over. Only when nightly-next is in this history: without
           #    it the script bounds the search by the asking commit instead.
+          #    Only a first-parent commit: the script's candidates are the
+          #    branch's first-parent commits, so a commit on a merged line (6.)
+          #    was not among a newer commit's and is asked itself.
           GH_REAL="$(command -v gh)"
           GH_TICK_CACHE="$RUNNER_TEMP/gh-tick-cache"
           export GH_REAL GH_TICK_CACHE
@@ -428,19 +432,58 @@ jobs:
             #    held nightly-next and the walk stopped at 120, so the newest green commit (4ef8b54a0e28,
             #    just above nightly-next, every newer compile red) was never asked and each tick
             #    refused all 120 ("0 to ask, 120 passed over"). Deepen until nightly-next is here,
-            #    then walk every commit above it, up to TICK_WALK_MAX_COMMITS.
+            #    then walk every commit above it, up to TICK_WALK_MAX_COMMITS. A failed fetch is
+            #    tried again within the three.
             for _ in 1 2 3; do
               [[ -n "$promoted" ]] && ! git cat-file -e "$promoted^{commit}" 2>/dev/null || break
-              timeout -k 5 120 git fetch -q --no-tags --deepen=150 origin "$(git rev-parse HEAD)" 2>/dev/null || break
+              timeout -k 5 120 git fetch -q --no-tags --deepen=300 origin "$(git rev-parse HEAD)" 2>/dev/null || true
             done
-            git cat-file -e "${promoted:-0}^{commit}" 2>/dev/null && dedupe=1 || promoted=""
+            # 6b. nightly-next read but still not here (the fetches failed, or it is over about 1,000
+            #     commits down): no commit's fast-forward from it can be checked, so none is asked.
+            #     The first-parent walk below would ask lines without it, which main's promote job
+            #     refuses (item 6).
+            if [[ -n "$promoted" ]] && ! git cat-file -e "$promoted^{commit}" 2>/dev/null; then
+              echo "::warning title=nightly-next tick::nightly-next (${promoted:0:12}) is not in this checkout after deepening it (a fetch failed, or it is over about 1,000 commits below $(git rev-parse --short=12 HEAD)), so no commit here can be checked to fast-forward from it; nothing is requested"
+              exit 0
+            fi
+            [[ -z "$promoted" ]] || dedupe=1
           fi
-          walk_n=120
-          if [[ -n "$promoted" ]] && behind="$(git rev-list --first-parent --count "$promoted..HEAD" 2>/dev/null)"; then
-            (( behind + 1 <= walk_n )) || walk_n=$(( behind + 1 ))
+          # 6. Only commits that fast-forward from nightly-next: main's promote job refuses any other
+          #    ("<nightly-next> is not an ancestor of <sha> (compare status diverged)"). feat-cmux-next's
+          #    merges often put another line first (b79ee596 = merge(189a241e, fa6e01e7), "Merge
+          #    origin/feat-cmux-next into feat-cmux-next"). On 2026-12-02 the first-parent walk went down
+          #    such a line, which does not hold nightly-next, and asked its published 5a182f9b and then
+          #    30f11258: each promotion was refused as diverged and the NIGHTLY stood still 14:24-14:58Z
+          #    and again at 15:32Z (ticks 46908648465, 46913833471). So the walk is every commit above
+          #    nightly-next that contains it (rev-list --ancestry-path), whatever the parent order, newest
+          #    first, up to TICK_WALK_MAX_COMMITS; the precheck scan reads the same list. nightly-next
+          #    unread (git ls-remote failed, or no such branch): the first-parent walk as before (the
+          #    promote job refuses a diverged one). The list is a file, read whole: `git rev-list | head`
+          #    dies of SIGPIPE under pipefail.
+          walk="$RUNNER_TEMP/walk.txt"
+          if [[ -n "$promoted" ]]; then
+            git rev-list --date-order --ancestry-path "$promoted..HEAD" > "$walk.all"
+            behind="$(wc -l < "$walk.all" | tr -d ' ')"
+            if (( behind == 0 )); then
+              if git merge-base --is-ancestor HEAD "$promoted"; then
+                echo "nightly-next (${promoted:0:12}) already contains $(git rev-parse --short=12 HEAD); nothing to request"
+              else
+                echo "::warning title=nightly-next tick::nightly-next (${promoted:0:12}) is not in the history of $(git rev-parse --short=12 HEAD), so no commit there fast-forwards from it and main's promote job would refuse each one; nothing is requested"
+              fi
+              exit 0
+            fi
+            walk_n=$behind
+            (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
+            head -n "$walk_n" "$walk.all" > "$walk"
+            git rev-list --first-parent "$promoted..HEAD" > "$walk.fp"
+            others="$(grep -cvxF -f "$walk.all" "$walk.fp" || true)"
+            echo "walking $walk_n of the $behind commits above nightly-next (${promoted:0:12}) that fast-forward from it, newest first; ${others:-0} first-parent commits above it are on a line without it and are not asked"
+          else
+            walk_n=120
+            (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
+            git rev-list --first-parent -n "$walk_n" HEAD > "$walk"
+            echo "walking $walk_n first-parent commits (nightly-next unread)"
           fi
-          (( walk_n <= ${TICK_WALK_MAX_COMMITS:-400} )) || walk_n=${TICK_WALK_MAX_COMMITS:-400}
-          echo "walking $walk_n first-parent commits (nightly-next: ${promoted:0:12})"
           # 3b. The stall alarm, before the walk. The walk takes up to TICK_WALK_BUDGET_SECONDS and
           #     about 95% of ticks are replaced (concurrency group) before it ends, so the
           #     "no newer commit is promotable" warning below was almost never printed: on 2026-11-29
@@ -450,13 +493,15 @@ jobs:
           #     TICK_STALL_MINUTES: an ::error here, in the first minute of every tick. This is the
           #     detector, not a bound on the train; the cause is fixed in cmux-tui-artifacts
           #     (a capabilities change builds its tree now, cmux#66889).
-          #     The oldest commit is the last line of the plain log, read whole with tail: under pipefail,
-          #     `git log --reverse | head -1` failed with SIGPIPE whenever head exited before git's last
-          #     write, and the alarm was silently skipped (more often the more commits waited).
-          if [[ -n "$promoted" ]] && waiting="$(git log --first-parent --format=%ct "$promoted..HEAD" 2>/dev/null | tail -n 1)" && [[ -n "$waiting" ]]; then
+          #     The oldest commit is the earliest commit date among the commits that fast-forward from
+          #     nightly-next (6.), read whole by awk: under pipefail, `git log --reverse | head -1` failed
+          #     with SIGPIPE whenever head exited before git's last write, and the alarm was silently
+          #     skipped (more often the more commits waited). A line without nightly-next is not waiting
+          #     for it: on 2026-12-02 the first-parent log named one older than nightly-next itself.
+          if [[ -n "$promoted" ]] && waiting="$(git log --ancestry-path --format=%ct "$promoted..HEAD" 2>/dev/null | awk 'NR == 1 || $1 < m {m = $1} END {if (NR) print m}')" && [[ -n "$waiting" ]]; then
             waited_min=$(( ($(date +%s) - waiting) / 60 ))
             if (( waited_min >= ${TICK_STALL_MINUTES:-45} )); then
-              echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
+              echo "::error title=nightly-next stalled::the oldest commit above nightly-next (${promoted:0:12}) landed ${waited_min} min ago and nothing was promoted: ${behind:-$walk_n} commits wait (bound ${TICK_STALL_MINUTES:-45} min)"
             fi
           fi
           # 4. The precheck first, for the whole walk (scripts/ci/nightly_next_precheck_scan.py): each
@@ -474,19 +519,26 @@ jobs:
           : > "$plan"
           scan_started=$SECONDS
           if ! timeout -k 5 "${TICK_SCAN_SECONDS:-180}" python3 .tick-tooling/scripts/ci/nightly_next_precheck_scan.py \
-              --repo "$GITHUB_REPOSITORY" --commits "$walk_n" --promoted "$promoted" --published "$published" > "$plan.tmp"; then
+              --repo "$GITHUB_REPOSITORY" --shas-file "$walk" --promoted "$promoted" --published "$published" > "$plan.tmp"; then
             echo "::warning title=nightly-next tick::the precheck scan failed; every commit is asked"
             : > "$plan.tmp"
           fi
           mv "$plan.tmp" "$plan"
           echo "precheck scan: $(grep -c ' ask ' "$plan" || true) to ask, $(grep -c ' skip ' "$plan" || true) passed over, in $((SECONDS - scan_started))s"
-          asked_keys=" "
+          asked_keys=" " covered="" walk_cut=""
           walk_started=$SECONDS
-          for sha in $(git rev-list --first-parent -n "$walk_n" HEAD); do
+          for sha in $(<"$walk"); do
+            # A commit whose app the feed already has ("already on nightly-next", below) covers its ancestors,
+            # and only those: the walk is in date order across lines (6.), so a later commit on another line
+            # may still carry a newer app.
+            for c in $covered; do
+              ! git merge-base --is-ancestor "$sha" "$c" || continue 2
+            done
             # The first commit is always read: SECONDS counts whole seconds, so a walk that began at x.99 s
             # read a 1 s budget as spent before its first commit, and the walk asked nothing.
             if [[ -n "${walk_began:-}" ]] && (( SECONDS - walk_started >= ${TICK_WALK_BUDGET_SECONDS:-900} )); then
               echo "::notice title=nightly-next tick::walk budget of ${TICK_WALK_BUDGET_SECONDS:-900}s spent before ${sha:0:12}; the next tick walks again"
+              walk_cut=1
               break
             fi
             walk_began=1
@@ -509,7 +561,8 @@ jobs:
               echo "not promoting ${sha:0:12}: its request-nightly-next.sh predates the web bundle check (#60088), so its web bundles are unchecked" | tee -a "$refusals"
               continue
             fi
-            if [[ -n "$dedupe" ]] && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
+            if [[ -n "$dedupe" ]] && grep -qxF "$sha" "$walk.fp" \
+               && key="$(python3 scripts/ci/cmux_tui_tree_key.py --version v2 "$sha" 2>/dev/null)" \
                && [[ "$key" =~ ^[0-9a-f]{40}$ ]]; then
               [[ "$asked_keys" != *" $key "* ]] || continue
               asked_keys+="$key "
@@ -528,7 +581,10 @@ jobs:
             # it; pass over commits with no published or daemon-tested tree.
             ! grep -q '^requested nightly-next promotion' <<<"$out" || exit 0
             grep -E '^not promoting' <<<"$out" >> "$refusals" || true
-            ! grep -q 'already on nightly-next' <<<"$out" || break
+            if grep -q 'already on nightly-next' <<<"$out"; then
+              [[ -n "$promoted" ]] || break
+              covered+=" $sha"
+            fi
           done
           # Nothing requested. nightly-next-feed-watch.yml quotes this
           # annotation (title "nightly-next tick") when the feed falls behind,
@@ -536,7 +592,14 @@ jobs:
           if [[ -s "$refusals" ]]; then
             tally="$(sed -E 's/^not promoting( [0-9a-f]{12})?: //; s/[0-9a-f]{12,40}/<sha>/g' "$refusals" | sort | uniq -c | sort -rn | awk 'NR <= 3' \
               | awk '{n=$1; $1=""; printf "%s%dx%s", (NR>1 ? "; " : ""), n, $0}')"
-            echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally"
+            # Every commit refused for its tree or its marker, the whole walk read: said plainly. The tip, the
+            # walk's first commit, is the one whose request starts a tree build (its "backfill:" line above says
+            # whether it did).
+            plain=""
+            if [[ -n "$promoted" && -z "$walk_cut" ]] && ! grep -qvE 'published cmux-tui tree|tree-commit marker' "$refusals"; then
+              plain=". No commit that fast-forwards from nightly-next (${promoted:0:12}) has a published, marked cmux-tui tree yet; the tip's request starts its tree build (its backfill line above)"
+            fi
+            echo "::warning title=nightly-next tick::no newer feat-cmux-next commit is promotable ($(wc -l < "$refusals" | tr -d ' ') refused): $tally$plain"
           fi
 
       - name: Read the cmux-bot budget after the tick
