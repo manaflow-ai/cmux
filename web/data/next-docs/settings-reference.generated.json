@@ -9388,7 +9388,7 @@
           "title": "Edit This View",
           "help": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it.",
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "group": "Labs"
         },
         {

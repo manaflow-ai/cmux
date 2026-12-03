@@ -31,10 +31,10 @@ export function EditThisViewButton({ look = "chip", onEdit }: { look?: EditThisV
   );
 }
 
-/** The section's title, with Edit this view beside it while the Labs switch is on. */
+/** The section's title, with Edit this view beside it unless the person turned the switch off. */
 export function SectionTitle({ section, title }: { section: string; title: string }) {
   const store = useStore();
-  const on = useRowState(EDIT_THIS_VIEW_KEY).value === true;
+  const on = useRowState(EDIT_THIS_VIEW_KEY).value !== false; // on by default; off only when turned off
   if (!on) return <h1 className="section-title">{title}</h1>;
   return (
     <div className="section-head">

@@ -16,8 +16,14 @@ afterEach(() => {
 
 const button = (page: Rendered) => page.container.querySelector<HTMLElement>("[data-edit-this-view]");
 
-test("Edit this view stays hidden while labs.editThisView is off, the default", async () => {
+test("Edit this view shows by default", async () => {
   page = await renderPage({ path: "/settings/updates" });
+  await settle();
+  expect(button(page)).not.toBeNull();
+});
+
+test("Edit this view stays hidden once labs.editThisView is turned off", async () => {
+  page = await renderPage({ path: "/settings/updates", mock: { values: { "labs.editThisView": false } } });
   await settle();
   expect(page.container.querySelector(".section-title")).not.toBeNull();
   expect(button(page)).toBeNull();

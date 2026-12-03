@@ -450,7 +450,7 @@
         },
         {
           "key": "labs.editThisView",
-          "note": "Settings shows an Edit this view button beside each section's title (wow-20 idea 16). It opens the Customize chat with a request that names the section, its React source (webviews/src/pages/settings) and cmux live start, so the agent's edits show in the running page and end with Keep or Revert. Off by default.",
+          "note": "Settings shows an Edit this view button beside each section's title (wow-20 idea 16). It opens the Customize chat with a request that names the section, its React source (webviews/src/pages/settings) and cmux live start, so the agent's edits show in the running page and end with Keep or Revert. On by default (Leo: you should be able to just change your app).",
           "title": {
             "key": "settings.labs.editThisView",
             "text": "Edit This View"
@@ -460,7 +460,7 @@
             "text": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it."
           },
           "kind": "toggle",
-          "default": false,
+          "default": true,
           "keywords": [
             "labs",
             "edit",
