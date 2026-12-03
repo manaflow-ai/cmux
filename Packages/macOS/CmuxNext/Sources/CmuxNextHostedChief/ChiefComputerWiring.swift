@@ -19,7 +19,7 @@ public protocol ChiefComputerHost: AnyObject, Sendable {
     var cloudPlanID: String? { get }
     /// Why the plan could not be read, while no plan is known; nil otherwise.
     var cloudPlanError: String? { get }
-    /// Reads the plan again (the Computer tab's Try Again).
+    /// Reads the plan again (the Computer tab does, on its own, while it could not be read).
     func retryCloudPlan()
     /// Whether the Cloud machine list (and its plan) has been read.
     var cloudMachinesListed: Bool { get }

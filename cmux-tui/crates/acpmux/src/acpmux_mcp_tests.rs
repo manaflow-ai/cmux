@@ -1344,14 +1344,14 @@ fn github_status_is_listed_with_its_instruction() {
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == crate::github_status::TOOL));
 }
 
-/// Every chat's `acpmux` server lists `wrap_up` and tells the agent to end a turn with it; a Chief
+/// Every chat's `acpmux` server lists `wrap_up` and tells the agent when to end a turn with it; a Chief
 /// turn's allowlist leaves it out like any other tool.
 #[test]
 fn wrap_up_is_listed_with_its_instruction() {
     let all = tools_with_artifacts(false);
     assert!(crate::mcp_hint::names(&all).any(|n| n == "wrap_up"));
     let text = instructions(&all).unwrap();
-    assert!(text.contains("call wrap_up as your last step"), "{text}");
+    assert!(text.contains("wrap_up as your last step only when a decision waits"), "{text}");
     let chief = allowed(all, Some(crate::agent_tools::CHIEF_TURN_TOOLS));
     assert!(!crate::mcp_hint::names(&chief).any(|n| n == "wrap_up"));
 }
