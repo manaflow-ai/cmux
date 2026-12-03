@@ -78,7 +78,8 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
     ///   challenge (its bytes, or their base64, as the body of a `fetch` or `XMLHttpRequest`)
     ///   answered 4xx/5xx or failing;
     /// - a `waitingforkey` that no key or playback clears within ``waitingForKeyMilliseconds``, with
-    ///   no licence request in flight then (a slow licence server is waited for).
+    ///   no licence request in flight then (a slow licence server is waited for, up to three more
+    ///   bounds: a request that never answers is reported too).
     ///
     /// Once any key of the document is usable, nothing is reported (a site that plays has nothing to
     /// fix, whatever a later request answers).
@@ -209,6 +210,7 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
           this.addEventListener("error", () => lost(info), { once: true });
           this.addEventListener("abort", () => { inflight = Math.max(0, inflight - 1); }, { once: true });
           this.addEventListener("timeout", () => lost(info), { once: true });
+          try { return send.apply(this, arguments); } catch (error) { inflight = Math.max(0, inflight - 1); throw error; }
         }
         return send.apply(this, arguments);
       });
@@ -216,8 +218,9 @@ public nonisolated struct BrowserProtectedMedia: Sendable, Hashable {
         if (usable || waiting || !protectedName) return;
         const name = protectedName;
         const media = event.target;
+        let rearms = 0;
         const expire = () => {
-          if (inflight > 0) { waiting = setTimeout(expire, \(waitingForKeyMilliseconds)); return; }
+          if (inflight > 0 && rearms < 3) { rearms += 1; waiting = setTimeout(expire, \(waitingForKeyMilliseconds)); return; }
           waiting = 0;
           fail(name, "waiting-for-key");
         };

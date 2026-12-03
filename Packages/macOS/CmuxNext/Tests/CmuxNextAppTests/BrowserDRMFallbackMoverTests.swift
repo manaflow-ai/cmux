@@ -26,6 +26,7 @@ struct BrowserDRMFallbackMoverTests {
         func drmEnginePinned(_ key: String) -> Bool { pinned }
         func drmMoved(_ key: String) -> Bool { moved }
         func drmNoteMoved(_ key: String) { steps.append("noted"); moved = true }
+        func drmUnnoteMoved(_ key: String) { steps.append("unnoted"); moved = false }
         func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool { offTheRecord }
         func drmMovesInPlace(_ key: String) -> Bool { inPlace }
         func drmMoveRecord(_ key: String) async -> Bool { steps.append("record"); return recordMoves }
@@ -102,12 +103,13 @@ struct BrowserDRMFallbackMoverTests {
         #expect(host.learned == ["listen.tidal.com", "app.roku.com"])
     }
 
-    /// A page re-made while the cookies were copied keeps its record: nothing moves under it.
+    /// A page re-made while the cookies were copied keeps its record: nothing moves under it, and the tab is not marked moved.
     @Test func aPageRemadeBeforeTheRecordMovesLeavesTheRecord() async {
         let host = Host(), mover = host.make(.learned)
         host.remakeDuringCookies = true
         await mover.failed(Self.page("https://listen.tidal.com/"), licence)?.work.value
-        #expect(host.steps == ["noted"])
+        #expect(host.steps == ["noted", "unnoted"])
+        #expect(!host.moved)  // its re-made page may still move
     }
 
     /// A stand-in (a tab with no daemon record yet) is not moved: its daemon tab is, once it has one.

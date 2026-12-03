@@ -20,6 +20,8 @@ public protocol BrowserDRMFallbackHost: AnyObject {
     func drmMoved(_ key: String) -> Bool
     /// Marks the tab moved.
     func drmNoteMoved(_ key: String)
+    /// Clears the mark: the move did not happen.
+    func drmUnnoteMoved(_ key: String)
     /// An incognito tab, or an off-the-record profile: nothing is written down.
     func drmOffTheRecord(_ key: String, profile: BrowserProfileID) -> Bool
     /// The tab's daemon can move its engine in place (local, `frontend-browser-tab-engine-v1`).
@@ -126,8 +128,8 @@ public final class BrowserDRMFallbackMover {
         return Task { [weak host, weak page] in
             guard let host, let page else { return }
             if let store = host.drmCookieStore(page.profileID) { await BrowserEngineSwapCookies.carry(from: page, to: url, into: store) }
-            // Closed or re-made while the cookies were copied: the record stays as it is.
-            guard host.drmShows(page, in: key) else { return }
+            // Closed or re-made while the cookies were copied: the record stays as it is, and the tab may move later.
+            guard host.drmShows(page, in: key) else { return host.drmUnnoteMoved(key) }
             guard await host.drmMoveRecord(key) else {
                 logger.error("in-place engine move refused; opening a WebKit tab")
                 return host.drmReopen(key, url: url, background: background, notice: notice)
