@@ -947,8 +947,8 @@ public final class FeedStore {
     }
 
     /// Back at the top with newer events on disk: the Feed shows its newest events again. The
-    /// window and every newer page go onto the older spill in time order, keeping the newest
-    /// `memoryLimit` in memory; the Feed is written once more at the end, so the top never shows
+    /// window and every newer page go onto the older spill in time order, keeping in memory the
+    /// newer pages read back (up to `memoryLimit`; `loadOlder` refills the rest at the end); the Feed is written once more at the end, so the top never shows
     /// the pages passing through. The window keeps only its top rows meanwhile (the reader is at
     /// the top; the rest is far below), so `items` and the gathered pages stay within `memoryCap`.
     func returnToNewest() async {

@@ -904,7 +904,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             }
         }
         // The window is the Feed's top again once an apply with nothing above it is in.
-        settleNewest()
+        if settleNewest() { syncAtTop() }
         // A filter while newer events wait on disk asks for no newer page: once the list rests, the
         // edges are checked (a filter switch brings no touch, and may leave no row to show).
         if plan.orderChanged, store.newerOnDisk > 0, store.filter != .all { watchForRest() }
@@ -1879,7 +1879,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // A jump clears the count when it lands (finishJump), not when it first touches the top.
         if top, !jumpingToTop { reachedTop() }
         // Left the top before a return to the newest it asked for began: the reader stays where they are.
-        if !atOffsetTop, !jumpingToTop { store.cancelReturnToNewest() }
+        if !atOffsetTop, !jumpingToTop {
+            store.cancelReturnToNewest()
+            jumpReturn = false
+        }
         return top
     }
 
@@ -2364,9 +2367,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
     @discardableResult
     private func returnToNewestAtTop(_ view: UITableView) -> Bool {
-        guard store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5, !isMoving(view),
+        guard store.newerOnDisk > 0, view.contentOffset.y + view.adjustedContentInset.top <= 0.5,
               !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
               latest.last?.id == store.visibleItems.last?.id else { return false }
+        // A scroll's end callback comes in the frame of its last move: the rest check asks again once
+        // the list is still (it calls `checkEdgePages`).
+        guard !isMoving(view) else {
+            watchForRest()
+            return true
+        }
         jumpReturn = true
         store.restoreWindow()
         syncAtTop()

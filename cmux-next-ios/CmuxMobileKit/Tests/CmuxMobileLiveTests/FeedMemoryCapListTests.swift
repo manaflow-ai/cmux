@@ -105,8 +105,9 @@ import UIKit
         rig.update()
         await rig.quiet()
         let table = rig.table
+        // A fling ends at the top: its end callback comes in the frame of its last move (review 12:
+        // the list still counted as moving and never asked again).
         table.contentOffset.y = -table.adjustedContentInset.top
-        await rig.quiet()
         rig.list.scrollViewDidEndDecelerating(table)
         try await rig.newest(top: "e2990")
     }
