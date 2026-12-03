@@ -184,9 +184,12 @@ positive `minY`). The completion runs once with
 scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
 of a scroll a finger or the jump interrupted is refused this way, as is a jump that rows sizing on the
 way kept from reaching the row) or `.notHeld` (the list doesn't show
-that row, or was released mid-scroll). `scrollTo` never
-loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
-reader) and calls `scrollTo` again once the list shows it.
+that row about a second after it was asked, or was released mid-scroll). A row the list doesn't hold yet
+is waited for, about a second (`seekWaitLimit`): a screen with a windowed model calls `model.focus(on:)`
+and then `scrollTo`, and the scroll starts once the list's next update holds the row. While it waits,
+and while the scroll runs, the list reports no reading row, so the model doesn't move its window back to
+the old reader. `scrollTo` never loads a row itself: after `.notHeld` the screen brings the row in and
+asks again.
 `control.accessibilityFocus(id)` moves VoiceOver to a held row (a `.layoutChanged` post with its cell),
 as Reveal in List does from the scroll's completion on `.arrived`; false, and nothing posted, when the
 list doesn't hold the row or has no cell for it.

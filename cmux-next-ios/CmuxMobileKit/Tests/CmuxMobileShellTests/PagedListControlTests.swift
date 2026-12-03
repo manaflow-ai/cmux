@@ -141,9 +141,16 @@ import UIKit
         let host = Host()
         let offset = host.list.contentOffset.y
         var results: [PagedListScrollResult] = []
+        let asked = Date()
         host.control.scrollTo(9_999, at: .top, animated: true) { results.append($0) }
+        // It waits for the row, bounded, then reports it isn't held.
+        #expect(results.isEmpty)
+        #expect(host.controller.isWaitingToSeek)
+        host.run { !results.isEmpty }
         #expect(results == [.notHeld])
+        #expect(Date().timeIntervalSince(asked) >= host.controller.seekWaitLimit - 0.05)
         #expect(!host.controller.isSeeking)
+        #expect(!host.controller.isWaitingToSeek)
         #expect(host.list.contentOffset.y == offset)
         #expect(host.control.frame(of: 9_999) == nil)
         // A control on no list reports the same.

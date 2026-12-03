@@ -621,6 +621,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let ended = seek
         seek = nil
         ended?.completion?(.notHeld)
+        let waiting = waitingSeek
+        waitingSeek = nil
+        waiting?.completion?(.notHeld)
     }
     /// A scroll's end callbacks run (UIKit still reads as scrolling in them): the list is at rest.
     private var endingScroll = false
@@ -645,6 +648,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var completion: ((PagedListScrollResult) -> Void)?
     }
     private let seekSpring = PagedListScrollSpring()
+    /// A scroll asked for a row the list doesn't hold yet (its model is bringing it in): it starts
+    /// once an update shows the row, or ends ``PagedListScrollResult/notHeld`` after
+    /// ``seekWaitLimit``. While it waits, as while a scroll runs, the list reports no reading row, so a
+    /// windowed model doesn't move its window back to the old reader.
+    private var waitingSeek: WaitingSeek?
+    private struct WaitingSeek {
+        var id: Item.ID
+        var position: PagedListScrollPosition
+        var animated: Bool
+        var completion: ((PagedListScrollResult) -> Void)?
+        var serial: Int
+    }
+    private var waitingSerial = 0
+    /// How long a scroll waits for its row to be held.
+    var seekWaitLimit: TimeInterval = 1
     /// The reader is at the newest end: the top of a `.down` list, the bottom of an `.up` one.
     /// An `.up` list that follows stays at the bottom through every layout pass.
     private(set) var followsNewest = true
@@ -1248,6 +1266,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         queueReadAhead()
         // A scroll the screen asked for whose row left the list ends here.
         if let seek, dataSource.indexPath(for: seek.id) == nil { endSeek(.notHeld) }
+        // One that waited for its row starts once the row is here.
+        startWaitingSeek()
     }
 
     /// Whether `.end` shows a row (an end label).
@@ -1426,7 +1446,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func report(_ id: Item.ID) {
-        guard let onReading, id != lastReported else { return }
+        // A scroll the screen asked for (running, or waiting for its row) owns the reader until it ends.
+        guard let onReading, id != lastReported, seek == nil, waitingSeek == nil else { return }
         lastReported = id
         onReading(id)
     }
@@ -2241,6 +2262,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 completion: ((PagedListScrollResult) -> Void)?) {
         seekRequests += 1
         let request = seekRequests
+        endWaitingSeek(.interrupted)
         endSeek(.interrupted)
         // The ended scroll's completion asked for another one (running, or already ended): that one
         // wins, this one ends here.
@@ -2254,8 +2276,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             completion?(.interrupted)
             return
         }
-        guard loaded, collectionView.window != nil, dataSource.indexPath(for: .row(id)) != nil else {
+        guard collectionView.window != nil else {
             completion?(.notHeld)
+            return
+        }
+        guard loaded, dataSource.indexPath(for: .row(id)) != nil else {
+            // Not held yet (a windowed model reading it back from disk): wait for it, bounded.
+            waitingSerial += 1
+            let serial = waitingSerial
+            waitingSeek = WaitingSeek(id: id, position: position, animated: animated, completion: completion, serial: serial)
+            DispatchQueue.main.asyncAfter(deadline: .now() + seekWaitLimit) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, self.waitingSeek?.serial == serial else { return }
+                    self.endWaitingSeek(.notHeld)
+                }
+            }
             return
         }
         collectionView.layoutIfNeeded()
@@ -2341,11 +2376,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func interruptSeek() {
         interrupting = true
         defer { interrupting = false }
+        endWaitingSeek(.interrupted)
         endSeek(.interrupted)
+    }
+
+    /// Starts the scroll that waited for its row, once the list holds the row.
+    private func startWaitingSeek() {
+        guard let waiting = waitingSeek, loaded, collectionView.window != nil,
+              dataSource.indexPath(for: .row(waiting.id)) != nil else { return }
+        waitingSeek = nil
+        scroll(to: waiting.id, at: waiting.position, animated: waiting.animated, completion: waiting.completion)
+    }
+
+    /// Ends the scroll that waits for its row, once.
+    private func endWaitingSeek(_ result: PagedListScrollResult) {
+        guard let ended = waitingSeek else { return }
+        waitingSeek = nil
+        // The reader is the list's again: report where it is.
+        if seek == nil, let id = readingRowID() { report(id) }
+        ended.completion?(result)
     }
 
     /// A scroll the screen asked for runs (tests).
     var isSeeking: Bool { seek != nil }
+    /// A scroll waits for its row to be held (tests).
+    var isWaitingToSeek: Bool { waitingSeek != nil }
 
     // MARK: Context menu and editing
 
