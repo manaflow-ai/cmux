@@ -53,7 +53,7 @@ import UIKit
         }
     }
 
-    struct Rig {
+    @MainActor struct Rig {
         let window: UIWindow
         let controller: PagedListController<Row, RowView>
         let port: Port
