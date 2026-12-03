@@ -60,6 +60,9 @@ struct IntroStep: View {
                 }
             }
         }
+        // The bar stays when Skip leaves it: with no item, it collapsed on the last page and the
+        // strip jumped up and grew (Aziz 2026-12-02: "preserve the top inset").
+        .toolbarVisibility(.visible, for: .navigationBar)
         #if DEBUG
         // The recorded onboarding demo leaves the strip in one step, as Skip does.
         .onChange(of: DemoDirector.shared.serial) { if DemoDirector.shared.command == .setupContinue { next() } }

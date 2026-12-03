@@ -67,6 +67,16 @@
       ]
     },
     {
+      "id": "terminals-after-mac-reregisters",
+      "title": "A workspace opens from the Mac answering now, not an old registration of the same machine, so its terminal tabs name that Mac and attach",
+      "source": ["regression:26"],
+      "kit": ["CmuxMobileModelTests/ReregisteredMacWorkspaceTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift"
+      ]
+    },
+    {
       "id": "terminal-key-row-layout",
       "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
       "source": ["regression:2"],
@@ -457,6 +467,19 @@
       ]
     },
     {
+      "id": "whole-list-in-pages",
+      "title": "A Mac's whole workspace list reaches the phone as pages, so every workspace shows, not only the first window's pinned rows",
+      "source": ["regression:27"],
+      "kit": ["CmuxMobileLiveTests/WholeListPagesTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WholeListPages.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/ListFirstWindow.swift",
+        "cmux-tui/crates/cmux-tui-core/src/server/list_workspaces_page.rs"
+      ]
+    },
+    {
       "id": "feed-reader-stays",
       "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
       "source": ["regression:25"],
@@ -503,6 +526,18 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_groups.rs",
         "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/workspace_arrangement.rs"
+      ]
+    },
+    {
+      "id": "onboarding-intro-strip",
+      "title": "The onboarding intro's screenshot strip keeps its top and height when Skip leaves on the last page, and each swipe, dot and Continue shows its page",
+      "source": ["pr:73221"],
+      "kit": ["CmuxMobileOnboardingTests/IntroTourTests"],
+      "ui": ["OnboardingFirstRunUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/FirstRun.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileOnboarding/Setup.swift",
+        "cmux-next-ios/UITests/OnboardingFirstRunUITests.swift"
       ]
     }
   ]
