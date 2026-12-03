@@ -1,4 +1,4 @@
-import CmuxNextCloudPlace
+public import CmuxNextCloudPlace
 public import Foundation
 
 /// What a phone's chat move says when this Mac does not start it (`CloudPlacePhoneMoveReasons`).
