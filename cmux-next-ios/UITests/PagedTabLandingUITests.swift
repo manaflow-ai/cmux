@@ -81,8 +81,11 @@ final class PagedTabLandingUITests: XCTestCase {
             }
             let lastLocal = frames.last { !$0.bound }
             let after = frames.filter(\.bound)
-            let moved = lastLocal.map { local in after.map { difference($0.pixels, local.pixels) }.max() ?? 1 } ?? 1
-            let samples = frames.suffix(12).map { "\($0.ms)\($0.bound ? "b" : "l"):\(String(format: "%.3f", lastLocal.map { l in difference($0.pixels, l.pixels) } ?? 1))" }
+            let moved = lastLocal.map { local in after.map { frame in difference(frame.pixels, local.pixels) }.max() ?? 1 } ?? 1
+            let samples = frames.suffix(12).map { frame -> String in
+                let d = lastLocal.map { local in difference(frame.pixels, local.pixels) } ?? 1
+                return "\(frame.ms)\(frame.bound ? "b" : "l"):\(String(format: "%.3f", d))"
+            }
             record("CMUX_NEWTAB_NOW appearance=\(a) option=\(option) local=\(localID ?? "none") usableMs=\(usableMs ?? -1) real=\(realID ?? "none") boundMs=\(boundMs ?? -1) movedAtBind=\(String(format: "%.3f", moved)) focusedAfter=\(focused(app)) samples=\(samples.joined(separator: ","))")
             shot(app, "\(a)-newtab-\(n)-\(option)-bound")
             XCTAssertNotNil(usableMs, "\(option): its tab opened here, ready to type")
