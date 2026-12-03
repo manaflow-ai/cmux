@@ -116,6 +116,7 @@ enum EgressHosts {
         "open.bigmodel.cn",
         "openaccess-api.clevelandart.org",
         "openaccess-cdn.clevelandart.org",
+        "openclaw.ai",
         "opencode.ai",
         "openrouter.ai",
         "presence.cmux.dev",

@@ -56,10 +56,6 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// into view, so its card shows the screen you left, not its top rows.
     /// The zoom moves it with the scale (none full screen). Default 0.
     func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat
-    /// The card's accessibility value: what its content shows that its title
-    /// does not (a card is one element, "title, tab", so nothing drawn inside
-    /// `card(for:)` reaches VoiceOver or UI tests). Default nil.
-    func cardAccessibilityValue(for id: TabsKitTab.ID) -> String?
     /// A snapshot of the tab's page at full screen size for the default card.
     func thumbnail(for id: TabsKitTab.ID) -> UIImage?
     /// The tab grid is about to appear: refresh thumbnails now (once per
@@ -100,11 +96,6 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Back / forward (`TabsKitTabFeatures.history`).
     func goBack(_ id: TabsKitTab.ID)
     func goForward(_ id: TabsKitTab.ID)
-    /// Top-left Back under a history-style prototype that keeps it for leaving the tab
-    /// (`TabsKitHistoryStyle.backLeaves`). Default: `goBack`.
-    func leave(_ id: TabsKitTab.ID)
-    /// One step back in the page's own history (the prototypes' page controls). Default: `goBack`.
-    func goBackInPage(_ id: TabsKitTab.ID)
     /// True when `history(_:for:)` returns lists: long-pressing back or
     /// forward then shows them in a menu.
     var providesHistoryMenus: Bool { get }
@@ -166,7 +157,6 @@ extension TabsDataSource where EditingBackground == TabsKitAddressSuggestions {
 extension TabsDataSource {
     public func thumbnail(for id: TabsKitTab.ID) -> UIImage? { nil }
     public func cardContentOffset(for id: TabsKitTab.ID, visibleHeight: CGFloat) -> CGFloat { 0 }
-    public func cardAccessibilityValue(for id: TabsKitTab.ID) -> String? { nil }
     public func overviewWillAppear() {}
     public func overviewVisibilityChanged(_ visible: Bool) {}
     public func overviewScrollingChanged(_ scrolling: Bool) {}
@@ -176,8 +166,6 @@ extension TabsDataSource {
     public func resumeLiveContent(_ id: TabsKitTab.ID) {}
     public func goBack(_ id: TabsKitTab.ID) {}
     public func goForward(_ id: TabsKitTab.ID) {}
-    public func leave(_ id: TabsKitTab.ID) { goBack(id) }
-    public func goBackInPage(_ id: TabsKitTab.ID) { goBack(id) }
     public var providesHistoryMenus: Bool { false }
     public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] { [] }
     public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {}
@@ -202,12 +190,6 @@ extension EnvironmentValues {
     /// out at its own size (its long-press menu preview and its drag preview), so a card never
     /// takes its own size for the page's.
     @Entry public var tabsKitCardPageSize: CGSize? = nil
-    /// Columns of the tab overview grid: two on a phone, more on an unfolded foldable's wider
-    /// page (the host asks its shared layout rule, cmux-mobile-link-ffi `overview_columns`).
-    @Entry public var tabsKitOverviewColumns: Int = 2
-    /// The host moves the whole screen in a navigation transition (a swipe back): the accessory
-    /// keeps the keyboard height it last rode until this goes false, so it slides with the page.
-    @Entry public var tabsKitHoldsKeyboard: Bool = false
 }
 
 /// Where and how a tab's live page is shown.

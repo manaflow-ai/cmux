@@ -38,7 +38,8 @@ public final class PageHostPool {
     var claimed: [ObjectIdentifier: WeakHost] = [:]
     var building = false
     var activityMark: UInt64 = 0
-    /// The app's memory pressure events; a warning or critical level drops the spare.
+    /// The app's memory pressure events: a warning or critical level drops the spare, and no spare is built or kept
+    /// while they do not allow warming (``MemoryPressureEvents/allowsWarming()``).
     let memoryPressure: MemoryPressureEvents
     var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     var windowObservers: [any NSObjectProtocol] = []
@@ -61,7 +62,7 @@ public final class PageHostPool {
     }
 
     /// - Parameter memoryPressure: the app's one memory pressure service (a test passes events from a
-    ///   source it drives); a warning or critical level drops the parked spare.
+    ///   source it drives); a warning or critical level drops the parked spare, and none is made until normal.
     public init(memoryPressure: MemoryPressureEvents, policy: Policy = Policy(), options: PageEngineOptions = .standard,
                 clock: any Clock<Duration> = ContinuousClock(),
                 activity: @escaping () -> UInt64 = { ExpectedActivity.shared.total },
@@ -134,7 +135,9 @@ public final class PageHostPool {
             host.close()
             return
         }
-        if !host.touched, spare == nil, !projectionIsOpen(), let content = target?.contentView, canUseSpare {
+        // Memory pressure last: under it the question reads the level, once per release (a refusal for it alone arms no build).
+        let keeps = !host.touched && spare == nil && !projectionIsOpen() && target?.contentView != nil && canUseSpare
+        if keeps, let content = target?.contentView, memoryPressure.allowsWarming() {
             host.countsTouches = false
             park(host, in: content)
             spare = host
@@ -149,7 +152,7 @@ public final class PageHostPool {
             return
         }
         host.close()
-        scheduleBuild()
+        if keeps { watchMemoryPressure() } else { scheduleBuild() } // held by the level: its normal reading's delivery asks for the build
     }
 
     /// Marks one of the bundled page surfaces as likely to open soon.
