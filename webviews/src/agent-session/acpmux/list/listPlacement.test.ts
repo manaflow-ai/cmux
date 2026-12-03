@@ -1,0 +1,169 @@
+import { describe, expect, test } from "bun:test";
+import { geometryFromHeights } from "../conversationGeometry";
+import {
+  anchorAt,
+  contentHeight,
+  footOrigin,
+  indexOfId,
+  placeList,
+  roomAround,
+  topFor,
+  windowFor,
+} from "./listPlacement";
+import { estimateOf, makeRows } from "./listTestRig";
+
+// 100 rows of 50 px, no gaps: row `i` spans [50 i, 50 i + 50).
+const flat = geometryFromHeights(new Float64Array(100).fill(50));
+
+describe("windowFor", () => {
+  test("mounts the view and a viewport and a half each side", () => {
+    // View [2000, 2400): [1400, 3000) is rows 28 to 59.
+    expect(windowFor(flat, 2000, 400)).toEqual({ first: 28, last: 61 });
+  });
+
+  test("keeps the mounted window while it covers the view and half a viewport each side", () => {
+    const mounted = windowFor(flat, 2000, 400);
+    // Half a viewport is 200 px: a scroll of up to 400 px either way needs no new row.
+    expect(windowFor(flat, 1650, 400, mounted)).toBe(mounted);
+    expect(windowFor(flat, 2390, 400, mounted)).toBe(mounted);
+    expect(windowFor(flat, 1500, 400, mounted)).not.toBe(mounted);
+  });
+
+  test("a moving view mounts further ahead of itself, never behind", () => {
+    const still = windowFor(flat, 2000, 400);
+    const up = windowFor(flat, 2000, 400, undefined, -100);
+    expect(up.first).toBeLessThan(still.first);
+    expect(up.last).toBe(still.last);
+    const down = windowFor(flat, 2000, 400, undefined, 100);
+    expect(down.first).toBe(still.first);
+    expect(down.last).toBeGreaterThan(still.last);
+  });
+
+  test("mounts nothing for no rows or a view with no height", () => {
+    expect(windowFor(geometryFromHeights([]), 0, 400)).toEqual({ first: 0, last: 0 });
+    expect(windowFor(flat, 0, 0)).toEqual({ first: 0, last: 0 });
+  });
+
+  test("a mounted window past the rows' end is drawn again", () => {
+    expect(windowFor(geometryFromHeights(new Float64Array(10).fill(50)), 0, 400, { first: 0, last: 30 })).toEqual({
+      first: 0,
+      last: 10,
+    });
+  });
+});
+
+describe("the anchor", () => {
+  const rows = makeRows(100);
+
+  test("is the first row that ends under the view's top, with the offset into it", () => {
+    expect(anchorAt(flat, rows, 2020)).toEqual({ id: "row-40", offset: 20, index: 40 });
+    expect(anchorAt(flat, rows, 2000)).toEqual({ id: "row-40", offset: 0, index: 40 });
+  });
+
+  test("skips a row that draws nothing", () => {
+    const heights = new Float64Array(10).fill(50);
+    heights[4] = 0;
+    // Rows 0 to 3 end at 200; row 4 is empty there; row 5 starts at 200.
+    expect(anchorAt(geometryFromHeights(heights), rows.slice(0, 10), 200)?.id).toBe("row-5");
+  });
+
+  test("gives the view's top back, wherever its row moved", () => {
+    const anchor = anchorAt(flat, rows, 2020)!;
+    expect(topFor(flat, rows, anchor)).toBe(2020);
+    // Twenty older rows arrive above: the row is 20 places and 1000 px further down.
+    const older = [...makeRows(20, 1000), ...rows];
+    const taller = geometryFromHeights(new Float64Array(120).fill(50));
+    expect(topFor(taller, older, anchor)).toBe(3020);
+    expect(anchor.index).toBe(60);
+  });
+
+  test("is gone when its row left", () => {
+    expect(topFor(flat, rows.slice(0, 10), { id: "row-40", offset: 0, index: 40 })).toBeUndefined();
+    expect(indexOfId(rows, "nope", 3)).toBe(-1);
+  });
+});
+
+describe("room", () => {
+  const layout = { tailGap: 24, restBand: 8 };
+
+  test("under the last row is the composer gap, or over a floating stack its reach plus the rest gap", () => {
+    expect(roomAround(layout, { topInset: 0, threadTop: 16, dockSpace: 0, restExtra: 56 })).toEqual({
+      above: 16,
+      below: 24,
+    });
+    expect(roomAround(layout, { topInset: 40, threadTop: 16, dockSpace: 88, restExtra: 56 })).toEqual({
+      above: 56,
+      below: 8 + 88 + 56,
+    });
+  });
+
+  test("the content is the rows and their room", () => {
+    expect(contentHeight(1000, { above: 16, below: 24 })).toBe(1040);
+  });
+
+  test("a short chat that can load older history starts at the view's foot", () => {
+    const room = { above: 16, below: 24 };
+    expect(footOrigin(100, room, 400, true)).toBe(260);
+    expect(footOrigin(100, room, 400, false)).toBe(0);
+    expect(footOrigin(900, room, 400, true)).toBe(0);
+  });
+});
+
+describe("placeList", () => {
+  const tops = (placement: ReturnType<typeof placeList>) =>
+    Array.from({ length: placement.rows.length }, (_, index) => placement.layout.geometry.topAt(index));
+
+  test("places by the drawn height where known, the estimate elsewhere", () => {
+    const rows = makeRows(4);
+    const placed = placeList(rows, estimateOf(rows), 600, 0, (index) => (index === 1 ? 100 : undefined));
+    // 50, gap 8, 100, gap 8, 50, gap 8, 50.
+    expect(tops(placed)).toEqual([0, 58, 166, 224]);
+    expect(placed.layout.totalHeight).toBe(274);
+  });
+
+  test("a changed height places the same as a whole new placement", () => {
+    const rows = makeRows(200);
+    const estimate = estimateOf(rows);
+    const drawn = new Map<number, number>();
+    const heightAt = (index: number) => drawn.get(index);
+    let placed = placeList(rows, estimate, 600, 0, heightAt);
+    for (const [index, height] of [
+      [150, 90],
+      [3, 0],
+      [199, 120],
+      [0, 75],
+    ] as const) {
+      drawn.set(index, height);
+      placed = placeList(rows, estimate, 600, 0, heightAt, placed, [index]);
+      expect(tops(placed)).toEqual(tops(placeList(rows, estimate, 600, 0, heightAt)));
+    }
+  });
+
+  test("the same rows with nothing read are the same placement", () => {
+    const rows = makeRows(10);
+    const placed = placeList(rows, estimateOf(rows), 600, 0, () => undefined);
+    expect(placeList(rows, placed.estimate, 600, 0, () => undefined, placed)).toBe(placed);
+  });
+
+  test("appended and prepended rows place the same as a whole new placement", () => {
+    const rows = makeRows(50);
+    const heightAt = (rowsNow: readonly { id: string }[]) => (index: number) =>
+      rowsNow[index]!.id === "row-10" ? 200 : undefined;
+    const placed = placeList(rows, estimateOf(rows), 600, 0, heightAt(rows));
+    const longer = [...rows, ...makeRows(5, 50)];
+    expect(tops(placeList(longer, estimateOf(longer), 600, 0, heightAt(longer), placed))).toEqual(
+      tops(placeList(longer, estimateOf(longer), 600, 0, heightAt(longer))),
+    );
+    const older = [...makeRows(5, 500), ...rows];
+    expect(tops(placeList(older, estimateOf(older), 600, 0, heightAt(older), placed))).toEqual(
+      tops(placeList(older, estimateOf(older), 600, 0, heightAt(older))),
+    );
+  });
+
+  test("another width places every row again", () => {
+    const rows = makeRows(10);
+    const placed = placeList(rows, estimateOf(rows), 600, 0, () => 80);
+    const narrow = placeList(rows, estimateOf(rows, 70), 400, 0, () => undefined, placed);
+    expect(narrow.layout.geometry.heightAt(0)).toBe(70);
+  });
+});
