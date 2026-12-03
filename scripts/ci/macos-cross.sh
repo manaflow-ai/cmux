@@ -43,7 +43,7 @@ XC_ROOT="${XC_ROOT:-${RUNNER_TEMP:-$HOME}/macos-cross}"
 LLVM_VERSION="${LLVM_VERSION:-19}"
 LLVM_BIN="/usr/lib/llvm-$LLVM_VERSION/bin"
 SYSROOT="$XC_ROOT/sysroot"
-read -r -a TARGETS <<< "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}"
+read -r -a TARGETS < <(printf '%s\n' "${XC_TARGETS:-aarch64-apple-darwin x86_64-apple-darwin}")
 STUBS_DIR="$repo_root/scripts/ci/macos-stubs"
 # The rustc defaults the Mac build relies on (it sets no MACOSX_DEPLOYMENT_TARGET).
 declare -A MIN_OS=([aarch64-apple-darwin]=11.0 [x86_64-apple-darwin]=10.12)

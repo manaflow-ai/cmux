@@ -75,6 +75,8 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
     let browserSetInTreeHosting: (@convention(c) (Int32, UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer?)?
     let browserInTreeContentView: (@convention(c) (Int32) -> UnsafeMutableRawPointer?)?
     let browserInTreeWidgetDrawing: (@convention(c) (Int32) -> Int32)?
+    /// Fork API 40, an in-tree page's frame at its new size now (``CEFInTreeCalls/drawNow``): nil in an older shim.
+    let browserInTreeDrawNow: (@convention(c) (Int32) -> Int32)?
     let initialize: @convention(c) (
         UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
         UnsafePointer<CChar>?, Int32, UnsafePointer<CChar>?, UnsafePointer<CChar>?,
@@ -392,6 +394,7 @@ nonisolated struct CEFShimLibrary: @unchecked Sendable {
         browserSetInTreeHosting = r.optional(CEFInTreeCalls.Symbol.setInTreeHosting)
         browserInTreeContentView = r.optional(CEFInTreeCalls.Symbol.contentView)
         browserInTreeWidgetDrawing = r.optional(CEFInTreeCalls.Symbol.widgetDrawing)
+        browserInTreeDrawNow = r.optional(CEFInTreeCalls.Symbol.drawNow)
         initialize = try r("cmux_shim_initialize")
         doWork = try r("cmux_shim_do_work")
         createWindow = try r("cmux_shim_create_window")

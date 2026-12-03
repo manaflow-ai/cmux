@@ -37,7 +37,9 @@ fn a_host_call_goes_to_the_app_that_shows_the_chat_and_returns_its_answer() {
     let mut agent = Client::connect(&mux, "hostcall-agent");
     let asked = agent.send(json!({"cmd":"agent-session-host-call","agent_session":SESSION,
         "operation":"workspace.rename","params":{"workspace":"current","name":"Build"}}));
-    let event = app.named_event("agent-session-host-call", WAIT).expect("the call");
+    let Some(event) = app.named_event("agent-session-host-call", WAIT) else {
+        panic!("no call reached the app; the agent got {}", agent.answer(asked));
+    };
     assert_eq!(event["surface"], json!(surface));
     assert_eq!(event["call"]["operation"], json!("workspace.rename"));
     assert_eq!(event["call"]["params"], json!({"workspace":"current","name":"Build"}));
