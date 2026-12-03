@@ -38,7 +38,7 @@ starts nothing:
 | A strip tab shows in the focused pane and stays (Ctrl-Tab, Select Tab N, a click) | The tabs beside it attach ahead. | `selectGate`, the dwell. |
 | Command or Control held on purpose (the digit chips show) | The workspaces the Cmd-digits select attach their first shown terminal ahead, then the strip tabs the digits select. | The chips' own 0.3 s intentional hold; once per hold. |
 | The pointer rests on a tab row in the sidebar | That tab's terminal attaches ahead (beside the agent chat's read-ahead). | `sidebarTabGate`, the dwell. |
-| A terminal tab not on screen asks for attention (a finished turn, a question) | It attaches ahead: its banner, dot or row is the likely next click. | One per notification that posts; at most 4 held for attention (oldest goes), a tab with a surface is refused. |
+| A terminal tab not on screen asks for attention (a finished turn, a question) | It attaches ahead: its banner, dot or row is the likely next click. | One per notification that posts; at most 4 held for attention (oldest goes), a tab with a surface is refused; a tab whose attention attachment went unopened through its grace attaches for attention again only after 5 minutes (a busy agent's tab is not replayed every 30 s). |
 
 - **Attach ahead**: a hidden daemon attachment (socket and replay, no surface), taken by the surface when it comes
   (`TerminalAttachAhead`, 16 at most app-wide). Hidden: a failed attach waits for an event, never retries.

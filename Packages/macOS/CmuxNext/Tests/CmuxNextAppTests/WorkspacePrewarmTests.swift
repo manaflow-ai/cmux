@@ -82,8 +82,8 @@ struct WorkspacePrewarmTests {
         source.level = .warning
         let services = AppServices(environment: AppEnvironment.current([:]), memoryPressureSource: source)
         try await LargeSessionWindowFixture.withController(.large, services: services) { store, controller in
-            let budget = { (level: MemoryPressureLevel) in
-                WorkspacePrewarmBudget(pressure: level, lowPower: LowPowerMode.system.isEnabled, physicalBytes: ProcessInfo.processInfo.physicalMemory)
+            let budget = { (level: MemoryPressureLevel) in // with the host's own footprint and heat brakes, as the app reads it
+                WorkspacePrewarmBudget.live(pressure: level, lowPower: LowPowerMode.system.isEnabled)
             }
             #expect(controller.prewarm.budget == budget(.warning), "the budget did not read the warning: \(controller.prewarm.budget)")
             let target = try Self.id(3, in: store)
@@ -93,6 +93,7 @@ struct WorkspacePrewarmTests {
 
             source.level = .normal
             #expect(controller.prewarm.budget == budget(.normal), "the budget did not read normal again: \(controller.prewarm.budget)")
+            guard controller.prewarm.budget.mounts > 0 else { return } // a hot or full host brakes premounts (``WorkspacePrewarmBudget/limited``)
             controller.prewarm.intent(target, cause: "row")
             try await Self.until("the rested row's view is premounted at normal") { controller.prewarm.views[target] != nil }
         }

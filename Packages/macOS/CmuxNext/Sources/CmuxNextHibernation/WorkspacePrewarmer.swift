@@ -9,8 +9,8 @@ package import CmuxNextWakeups
 /// arrow-key step heading for one (``noteRow(_:)``), the pointer on a screen tab (``noteScreen(_:)``), a rest on a pane
 /// tab (``stripRest(on:order:attach:)``, whose own dwell already ran), and the signals that are not hovers
 /// (plans/cmux-next/workspace-prewarm-DESIGN.md, "More signals"): a shown workspace or tab that rests (a keyboard step
-/// through workspaces or tabs heads on: ``didShow(_:)``, ``noteSelected(_:order:attach:)``), a held Command or Control
-/// whose digit chips show (``digitHold(workspaces:tabs:attach:)``), a tab row in the sidebar (``noteSidebarTab(_:)``)
+/// through workspaces or tabs heads on: ``didShow(_:)``, ``noteSelected(_:order:)``), a held Command or Control
+/// whose digit chips show (``digitHold(targets:)``), a tab row in the sidebar (``noteSidebarTab(_:)``)
 /// and a tab that just asked for attention (``attention(_:)``).
 ///
 /// Levers, cheapest first, all inside ``WorkspacePrewarmBudget``:
@@ -84,6 +84,11 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Tabs attached ahead because they asked for attention, oldest first: at most 4 of the app's 16, so a burst of
     /// agent notifications never pushes out the attachments a rest or a waiting pane started.
     private var attentionAttached = WorkspacePrewarmLedger()
+    /// Tabs whose attention attachment went unopened through its grace, and when: a busy agent's tab that keeps
+    /// notifying is not replayed again every grace while nobody opens it (``attentionCooldown``).
+    private var attentionUnopened: [String: ContinuousClock.Instant] = [:]
+    /// How long an unopened attention attachment keeps its tab from attaching for attention again.
+    package static var attentionCooldown: Duration { .seconds(300) }
     /// Whether the rests lead to clicks; turns the costly lever (a premounted view) off while they do not.
     package private(set) var accuracy = WorkspacePrewarmAccuracy()
     /// Set by ``dropAll()`` (the window closed, memory pressure): a mount step queued before it builds nothing.
@@ -92,8 +97,14 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     package private(set) var counts: [String: Int] = [:]
     /// Tests and the bench: the budget when set, else the live one (``Hooks/budget``).
     package var budgetOverride: WorkspacePrewarmBudget?
-    /// The budget now.
-    package var budget: WorkspacePrewarmBudget { budgetOverride ?? hooks.budget() }
+    /// The budget now (a read may ask the app's pressure level again: ``Hooks/budget``).
+    package var budget: WorkspacePrewarmBudget {
+        let budget = budgetOverride ?? hooks.budget()
+        lastBudget = budget
+        return budget
+    }
+    /// The budget the last intent read, for diagnostics that must not read it again.
+    package private(set) var lastBudget: WorkspacePrewarmBudget?
     /// The workspaces shown from a premounted view, the last 8.
     package private(set) var shownPrewarmed: [String] = []
 
@@ -202,8 +213,9 @@ package final class WorkspacePrewarmer<View: AnyObject> {
 
     /// Terminal tab `key` asked for attention while not on screen (a finished turn, a question, a bell): a click on its
     /// banner, dot or row is likely next, so it attaches ahead. One attachment, no view.
-    package func attention(_ key: String) {
-        guard attachOne(key, cause: "attention") else { return }
+    package func attention(_ key: String, now: ContinuousClock.Instant = .now) {
+        attentionUnopened = attentionUnopened.filter { now - $0.value < Self.attentionCooldown } // at most 4 a grace: small
+        guard attentionUnopened[key] == nil, attachOne(key, cause: "attention") else { return }
         for gone in attentionAttached.add(key, at: .now, capacity: 4) { hooks.dropAttach(gone) }
     }
 
@@ -376,7 +388,11 @@ package final class WorkspacePrewarmer<View: AnyObject> {
     /// Tests: the grace ends now.
     package func graceEnded(at now: ContinuousClock.Instant = .now) {
         for id in mounted.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { drop(id) }
-        for key in attached.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { hooks.dropAttach(key); attentionAttached.remove(key) }
+        for key in attached.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone {
+            hooks.dropAttach(key)
+            if attentionAttached.contains(key) { attentionUnopened[key] = now } // a tab shown meanwhile has a surface: attention attaches it never
+            attentionAttached.remove(key)
+        }
         for _ in intended.expire(at: now, grace: WorkspacePrewarmBudget.grace).gone { accuracy.miss() }
         armGrace()
     }

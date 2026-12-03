@@ -114,6 +114,15 @@ struct WorkspacePrewarmSignalsTests {
             let shown = try #require(controller.services.cache.terminals.keys.first, "fixture: no terminal surface shows")
             controller.prewarm.attention(shown)
             #expect(controller.prewarm.counts["attention"] == 1, "a tab with a surface attached ahead")
+
+            // Nobody opened the asking tab through its grace: it goes, and its next notifications replay nothing for the cooldown.
+            let graceEnd = ContinuousClock.now + WorkspacePrewarmBudget.grace + .seconds(1)
+            controller.prewarm.graceEnded(at: graceEnd)
+            #expect(!controller.services.cache.attachAhead.keys.contains(asking), "the unopened attention attachment outlived its grace")
+            controller.prewarm.attention(asking, now: graceEnd)
+            #expect(controller.prewarm.counts["attention"] == 1, "an unopened tab attached again for attention within the cooldown")
+            controller.prewarm.attention(asking, now: graceEnd + WorkspacePrewarmer<NSView>.attentionCooldown)
+            #expect(controller.prewarm.counts["attention"] == 2, "the cooldown never ended: \(controller.prewarm.counts)")
         }
     }
 
