@@ -27,7 +27,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// The tab chosen on this screen. When it disappears (a new workspace
     /// whose placeholder tab became the Mac's real tab), the active tab
     /// falls back to the workspace's opening tab.
-    var selectedTabID: String?
+    var selectedTabID: String? {
+        // Every path that changes the active tab while the grid shows (a tap, the active
+        // tab closed there, a Mac publish dropping it): the new one holds its frame too.
+        didSet { if freezesStreams, selectedTabID != oldValue { freezeStreams(true) } }
+    }
     /// From the published tabs (`tabs`), not the workspace: a Mac publish
     /// that changes nothing the kit shows does not re-run the tabs screen.
     public var activeTabID: String? {
@@ -68,7 +72,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Macs whose acpmux makes no View Only chat for a phone (`remote.adopt_refused`): asked once.
     var terminalChatRefusingMacs: Set<String> = []
     @ObservationIgnored var openingTerminalChats: Set<String> = []
-    /// Settings → Terminal → Terminal and Chat Toggle (off by default); tests set it.
+    /// The Terminal and Chat toggle (`CmuxMobilePreferences.terminalChatToggle`, on by default); tests set it.
     @ObservationIgnored var terminalChatToggleOn: @MainActor () -> Bool = { CmuxMobilePreferences.terminalChatToggle() }
     /// Created with their tabs (never during a view update); each model is
     /// itself observable, so toolbar state follows the page.
@@ -478,7 +482,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 systemImage: tab.isPinned ? "pin.fill" : "sparkle",
                 address: .title(session, subtitle: "\(tab.title) · \(workspace.title)"),
                 // Back leaves the workspace: the tab has no history of its own.
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu]
             )
         case .terminal:
@@ -489,7 +493,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 id: tab.id, kind: .terminal, title: tab.title, subtitle: directory,
                 systemImage: tab.isPinned ? "pin.fill" : "apple.terminal",
                 address: .title(tab.title, subtitle: status ?? directory, monospaced: status == nil),
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
                 statusBarStyle: .lightContent
             )
@@ -508,7 +512,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 address: url == nil ? .placeholder("Search or enter website") : .url(display: host, editingText: url?.absoluteString ?? ""),
                 // Back walks the page history first, then leaves the workspace.
                 navigation: TabsKitNavigationState(canGoBack: true, canGoForward: model?.canGoForward ?? false,
-                                                   isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1),
+                                                   isLoading: model?.isLoading ?? false, progress: model?.progress ?? 1,
+                                                   canGoBackInPage: model?.canGoBack ?? false),
                 features: .web
             )
         case .simulator:
@@ -517,7 +522,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 id: tab.id, kind: .web, title: tab.title, subtitle: "Simulator",
                 systemImage: tab.isPinned ? "pin.fill" : "iphone",
                 address: .title(tab.title, subtitle: "Simulator on \(macName)"),
-                navigation: TabsKitNavigationState(canGoBack: true),
+                navigation: TabsKitNavigationState(canGoBack: true, canGoBackInPage: false),
                 features: [.history, .pageMenu],
                 statusBarStyle: .lightContent
             )
@@ -922,6 +927,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         }
         let id = tab.id
         if tab.kind == .browser, !streamed.isLive, browsers[id] == nil { browsers[id] = BrowserTabModel(url: tab.url) }
+        if tab.kind == .browser, streamed.isLive { placeNewBrowserTab(tab, announce: true) }
         refreshTabs()
         // A new chat opens ready to type (SPEC 6.2; ChatGPT, Claude and Grok
         // open a new chat with the keyboard up).
@@ -1072,6 +1078,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 store.appendTab(opened, to: workspaceID)
             }
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: opened.url) }
+            if streamed.isLive { placeNewBrowserTab(opened, announce: !request.opensInBackground) }
             if request.opensInBackground {
                 show("Opened in a new tab.")
             } else {
@@ -1236,10 +1243,77 @@ public final class WorkspaceTabsSource: TabsDataSource {
         holdActiveTranscript(true)
         let inactive = (workspace?.tabs ?? []).filter { $0.kind == .terminal && $0.id != activeTabID }
         if !inactive.isEmpty { terminal.overviewWillAppear(inactive: inactive) }
-        guard let id = activeTabID else { return }
-        if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).takeSnapshot() }
-        if let tab = workspaceTab(id), tab.kind == .simulator { simulator(tab)?.takeSnapshot() }
+        guard let id = activeTabID else { freezeStreams(true); return }
+        let active = workspaceTab(id)
+        // A streamed page holds still from the first shrinking frame; its snapshot
+        // below is the held frame.
+        freezeStreams(true)
+        if let tab = active, tab.kind == .browser { browser(tab).takeSnapshot() }
+        if let tab = active, tab.kind == .simulator, let model = simulator(tab) { model.takeSnapshot() }
         if let tab = workspaceTab(id), tab.kind == .terminal { terminal.overviewWillAppear(active: tab) }
+    }
+
+    /// The streamed pages held on one frame while the grid shows.
+    @ObservationIgnored private var frozenStreams: [StreamedBrowserModel] = []
+    /// The grid is showing (from the page's first shrinking frame until a page
+    /// settles): a tab activated meanwhile is held too.
+    @ObservationIgnored private var freezesStreams = false
+
+    /// Safari's still tab frame: from the moment the page starts shrinking into
+    /// its card, through the grid, until a page has grown back and settled, the
+    /// active streamed page (a browser tab or a simulator) holds the picture it
+    /// showed. A playing video or a scrolling page never moves inside the moving
+    /// card. The chat's equivalent is `holdActiveTranscript`.
+    private func freezeStreams(_ freeze: Bool) {
+        freezesStreams = freeze
+        guard freeze else {
+            for model in frozenStreams { model.freeze(false) }
+            frozenStreams = []
+            return
+        }
+        // A model the directory replaced (a new link) is let go: the active tab's current one holds.
+        frozenStreams.removeAll { model in
+            guard model.isClosed else { return false }
+            model.freeze(false)
+            return true
+        }
+        guard let id = activeTabID, let tab = workspaceTab(id), let model = streamModel(tab),
+              !frozenStreams.contains(where: { $0 === model }) else { return }
+        model.freeze(true)
+        frozenStreams.append(model)
+    }
+
+    /// The tab's page streamed from the Mac (a browser tab not opened on this
+    /// iPhone, or a simulator), nil for every other page.
+    private func streamModel(_ tab: WorkspaceTab) -> StreamedBrowserModel? {
+        switch tab.kind {
+        case .browser: nativeBrowser(tab) == nil ? streamedBrowser(tab) : nil
+        case .simulator: simulator(tab)
+        case .agent, .terminal: nil
+        }
+    }
+
+    /// A streamed browser page with nothing drawn of its own yet stays under
+    /// its card's frozen frame (the page as last seen) until the stream draws,
+    /// as Safari keeps a tab's last frame while it loads: opening it shows that
+    /// frame growing, not a black "Loading browser session…".
+    public func isContentReady(_ id: TabsKitTab.ID) -> Bool {
+        guard let tab = workspaceTab(id), tab.kind == .browser, let model = streamModel(tab) else { return true }
+        return !model.coversWithSnapshot
+    }
+
+    /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
+    /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
+    /// in its first frames. A tab that shows its chat face needs no terminal attach.
+    public func warmAhead(_ id: TabsKitTab.ID) {
+        guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace) else { return }
+        terminal.attachAhead(for: tab, in: workspace)
+    }
+
+    /// The overview scrolled under the finger that touched a card: that tab is not opening.
+    public func letGoWarmAhead() {
+        terminal.letGoAttachAhead()
     }
 
     public func overviewVisibilityChanged(_ visible: Bool) {
@@ -1247,6 +1321,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if !visible {
             gridIdle = false
             holdActiveTranscript(false)
+            freezeStreams(false)
             followCards(false)
             flushHeldTabRefreshes()
         }
@@ -1303,6 +1378,13 @@ public final class WorkspaceTabsSource: TabsDataSource {
 
     /// The app went to the background (false) or came back (true): `WorkspaceScreen`'s
     /// scene phase. The grid's view stays "visible" while the app is in the background.
+    /// The workspace screen went away: TabsView sends no `overviewVisibilityChanged(false)`
+    /// when it is removed with the grid up, and the streamed models outlive this source
+    /// (the shared directory), so the next screen of the tab must not find it frozen.
+    public func screenDisappeared() {
+        freezeStreams(false)
+    }
+
     public func sceneActiveChanged(_ active: Bool) {
         guard active != sceneActive else { return }
         sceneActive = active
@@ -1371,6 +1453,31 @@ public final class WorkspaceTabsSource: TabsDataSource {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).goForward() }
     }
 
+    // MARK: Page history (TabsKitHistoryStyle: the Thumb Dock ships)
+
+    /// Back under a style that keeps it for leaving: the workspace list, whatever the page's history.
+    public func leave(_ id: TabsKitTab.ID) { exit() }
+
+    public func goBackInPage(_ id: TabsKitTab.ID) {
+        if let tab = workspaceTab(id), tab.kind == .browser, browser(tab).canGoBack { browser(tab).goBack() }
+    }
+
+    /// The history lists feed the dock's long-press menus; the old Back (`today`) has none.
+    public var providesHistoryMenus: Bool { TabsKitHistoryStyle.current() != .today }
+
+    public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] {
+        guard let tab = workspaceTab(id), tab.kind == .browser, let model = browser(tab) as? BrowserTabModel else { return [] }
+        return model.historyEntries(direction).enumerated().map { offset, entry in
+            TabsKitHistoryItem(id: "\(direction == .back ? -(offset + 1) : offset + 1)", title: entry.title, subtitle: entry.subtitle)
+        }
+    }
+
+    public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {
+        guard let steps = Int(item.id), let tab = workspaceTab(id), tab.kind == .browser,
+              let model = browser(tab) as? BrowserTabModel else { return }
+        model.go(steps: steps)
+    }
+
     public func reloadOrStop(_ id: TabsKitTab.ID) {
         if let tab = workspaceTab(id), tab.kind == .browser { browser(tab).reloadOrStop() }
     }
@@ -1436,6 +1543,11 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 store.appendTab(opened, to: workspaceID)
             }
             if !streamed.isLive, browsers[opened.id] == nil { browsers[opened.id] = BrowserTabModel(url: url) }
+            if streamed.isLive {
+                var typed = opened
+                if typed.url == nil { typed.url = url }
+                placeNewBrowserTab(typed, announce: true)
+            }
             return opened.id
         } catch let error as WorkspaceCreationError where error.isForPerson {
             show(named(error.message))
@@ -1465,6 +1577,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                 store.appendTab(created, to: workspaceID)
             }
             if created.kind == .browser, !streamed.isLive, browsers[created.id] == nil { browsers[created.id] = BrowserTabModel(url: created.url) }
+            if created.kind == .browser, streamed.isLive { placeNewBrowserTab(created, announce: true) }
             refreshTabs()
             if created.kind == .agent { surface(created.id).composerFocused = true }
             activate(created.id)
@@ -1541,6 +1654,8 @@ public final class WorkspaceTabsSource: TabsDataSource {
             if store.workspace(id: workspaceID)?.tabs.contains(where: { $0.id == opened.id }) != true {
                 store.appendTab(opened, to: workspaceID)
             }
+            // The terminal sent it to the Mac on purpose (Open on Mac, a Mac-only address): no rule moves it.
+            native.keepWhereItIs(tab: opened.id, macID: workspace.macID)
             activate(opened.id)
             openedTab = opened.id
         } catch let error as WorkspaceCreationError where error.isForPerson {
@@ -2573,7 +2688,8 @@ struct WorkspaceTabCard: View {
                 if let model = source.nativeBrowser(tab) {
                     BrowserCard(model: model, insets: insets)
                 } else if let model = source.streamedBrowser(tab) {
-                    StreamedBrowserCard(model: model)
+                    // Laid out as its page is: the card covers an opening page (`isContentReady`).
+                    StreamedBrowserCard(model: model, insets: insets)
                 } else {
                     // The tab's model only if its page was shown: a card never makes a web view.
                     BrowserCard(model: source.existingBrowser(tab.id), insets: insets)
