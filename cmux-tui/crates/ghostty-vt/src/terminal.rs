@@ -26,6 +26,7 @@ pub(crate) mod byte_scan;
 mod fast_write;
 
 mod prompt_semantic;
+pub use prompt_semantic::PromptPhases;
 use prompt_semantic::*;
 
 mod vt_boundary;

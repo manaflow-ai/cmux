@@ -455,8 +455,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.go == 'true'
     # Publish runs sign with the release-next secrets; a dry run signs ad hoc with none.
+    # A publish takes the ephemeral macOS pool, never an owned Mac: it holds no whole-mini claim (keychain guard rule 7b).
     environment: ${{ github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'release-next' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && 'cmux-mac' || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'cmux-mac' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.ref == 'refs/heads/nightly-next' && github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && fromJSON(vars.RUNNER_POOLS).macos_26 || github.run_attempt == 1 && vars.CI_PR_POOL_OWNED == '1' && 'mac-gui' || 'cmux-mac' }}
     timeout-minutes: 180
     permissions:
       contents: read
