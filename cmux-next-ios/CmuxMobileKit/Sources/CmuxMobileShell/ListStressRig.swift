@@ -604,7 +604,12 @@ final class ListStressRig: NSObject {
         placed = y
         let timedOut = link.timestamp - (passStart ?? link.timestamp) > 90
         var atEnd = reachedEnd
-        if reachedEnd, direction > 0, !horizontal, settings.screen == "workspaces" {
+        if !reachedEnd {
+            // Room opened ahead (a windowed list drops rows above as it reads a page, so its content
+            // may not grow): the next wait at the end starts over.
+            edgeHeight = nil
+            edgeFrames = 0
+        } else if direction > 0, !horizontal, settings.screen == "workspaces" {
             // The Workspaces list on PagedList reads its next page as the reader nears its end: the
             // pass waits there a moment, goes on when the content grows, and ends when it does not.
             // The old list (every row held) waits the same frames, once, so base and head match.
