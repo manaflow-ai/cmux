@@ -327,6 +327,23 @@ import Testing
         #expect(mac.searchReads.count == 2)
     }
 
+    /// A search typed while the Mac could not search (its link coming back) is asked once the Mac's
+    /// list answers again: the edge does not load forever.
+    @Test func aSearchTypedWhileTheLinkCameBackIsAskedOnceItIsUp() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        mac.searches = false
+        model.query = "needle"
+        await model.searchOnMac()
+        #expect(model.found == nil && mac.searchReads.isEmpty)
+        mac.searches = true
+        #expect(model.edge == .loading)
+        await model.load()
+        #expect(mac.searchReads.count == 1)
+        #expect(model.visible.map(\.id) == ["c9990"])
+        #expect(model.edge == .end)
+    }
+
     /// Stop All Agents counts a working match the Mac found past the pages the list read.
     @Test func stopAllCountsAWorkingMatchPastThePagesRead() async {
         let mac = Self.mac()
@@ -346,6 +363,10 @@ import Testing
         let long = AgentChatSearch(query: String(repeating: "word ", count: 100), scope: .chats)
         #expect(long?.query.count == 254)
         #expect(AgentChatSearch(query: String(repeating: "x", count: 300), scope: .chats) == nil)
+        // Counted as acpmux counts (Unicode scalars): a flag emoji is two.
+        let flags = AgentChatSearch(query: String(repeating: "\u{1F1FA}\u{1F1F8} ", count: 100), scope: .chats)
+        #expect((flags?.query.unicodeScalars.count ?? 0) <= AgentChatSearch.mostCharacters)
+        #expect(flags?.query.unicodeScalars.count == 254)
     }
 }
 #endif

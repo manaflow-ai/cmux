@@ -27,7 +27,8 @@ public struct AgentChatSearch: Hashable, Sendable {
         var words = ""
         for word in query.split(whereSeparator: \.isWhitespace) {
             let next = words.isEmpty ? String(word) : words + " " + word
-            guard next.count <= Self.mostCharacters else { break }
+            // acpmux counts Unicode scalars (Rust `chars()`), not grapheme clusters.
+            guard next.unicodeScalars.count <= Self.mostCharacters else { break }
             words = next
         }
         guard !words.isEmpty || scope == .archived else { return nil }

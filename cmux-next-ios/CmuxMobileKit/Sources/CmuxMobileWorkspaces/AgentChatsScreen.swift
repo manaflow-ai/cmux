@@ -124,9 +124,6 @@ public final class AgentChatsModel {
         interruptedSince = nil
         retryAttempt = 0
         await loadFirstPage(pulled: pulled)
-        // The search shown is asked again only when it was answered (or failed): one on its way
-        // (the screen's own ask, typed while the first page loaded) is not asked twice.
-        if shownSearch != nil, searchingFor == nil, found != nil { await searchOnMac(refresh: true) }
     }
 
     private func loadFirstPage(pulled: Bool) async {
@@ -170,6 +167,10 @@ public final class AgentChatsModel {
             if liveSeen.map({ $0 > revision }) ?? true { liveSeen = revision }
             liveChanged()
             remember()
+            // The search shown, once the Mac answers again: asked again for a pull; asked when it has
+            // no answer yet (the Mac could not search when it was typed: the link was coming back) or
+            // its answer failed; never twice while one is on its way (the screen's own ask).
+            if shownSearch != nil, searchingFor == nil { await searchOnMac(refresh: pulled) }
         } catch is CancellationError {
         } catch let error as ConnectionInterrupted {
             guard generation == listGeneration else { return }
@@ -483,7 +484,9 @@ public final class AgentChatsModel {
 
     /// The next page of the Mac's matches, or the first again after it failed (the edge's Try Again).
     private func loadMoreFound(_ search: AgentChatSearch) async {
-        guard let backend, let now = found, now.search == search else { return }
+        // The first page asked again (a pull) holds the next pages until its own cursor lands: a page
+        // read from the old cursor would land after the new first page.
+        guard let backend, let now = found, now.search == search, searchingFor != search else { return }
         if now.failure != nil {
             await searchOnMac(refresh: true)
             return
@@ -520,8 +523,19 @@ public final class AgentChatsModel {
         return searchingFor == search || macSearches ? .loading : nil
     }
 
-    /// The Mac searches its chats itself (an older acpmux does not: the list filters its rows).
-    private var macSearches: Bool { backend?.searchesAgentChats(on: macID) == true }
+    /// The Mac searches its chats itself (an older acpmux does not: the list filters its rows; nor
+    /// does a link that is coming back, until it is up).
+    var macSearches: Bool { backend?.searchesAgentChats(on: macID) == true }
+
+    /// What the screen asks the Mac for again when it changes: the search shown, and whether the Mac
+    /// can search now (a search typed while the link came back is asked once it is up).
+    var searchAsk: AgentChatsSearchAsk { AgentChatsSearchAsk(search: shownSearch, macSearches: macSearches) }
+}
+
+/// The screen's search task's identity (``AgentChatsModel/searchAsk``).
+struct AgentChatsSearchAsk: Hashable {
+    var search: AgentChatSearch?
+    var macSearches: Bool
 }
 
 /// The Mac's matches for a search of its chats (``AgentChatsModel/found``), a page at a time.
@@ -593,7 +607,7 @@ struct AgentChatsScreen: View {
             .task { await model.load() }
             // The Mac searches every chat it has: each change of the words or the scope asks it once
             // (a change cancels the search before it, which the model drops if it lands anyway).
-            .task(id: model.shownSearch) { await model.searchOnMac() }
+            .task(id: model.searchAsk) { await model.searchOnMac() }
             .confirmationDialog(stopAllTitle, isPresented: $confirmingStopAll, titleVisibility: .visible) {
                 Button("Stop All Agents", role: .destructive) { Task { await model.stopAll() } }
                 Button("Cancel", role: .cancel) {}
