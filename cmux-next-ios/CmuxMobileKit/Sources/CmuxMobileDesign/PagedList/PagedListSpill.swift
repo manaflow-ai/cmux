@@ -2,6 +2,36 @@ import Foundation
 import os
 import Synchronization
 
+/// Runs `body` once on the main thread, at the next turn of the main run loop or of the main queue,
+/// whichever comes first. A spill's answer lands in a run loop turned from inside a main-queue job
+/// too: Core Foundation does not drain the main queue in a run loop nested in one (a test spinning
+/// `RunLoop.main` on the main actor), so a read answered by `DispatchQueue.main.async` alone never
+/// landed there (I13: the window test stood at the end of the rows in memory for 3 s, fleet 8a5ceca7).
+/// The app's run loop drains both; whichever runs first answers, the other does nothing.
+func pagedListOnMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+    let once = PagedListOnce()
+    let run: @Sendable () -> Void = {
+        guard once.claim() else { return }
+        MainActor.assumeIsolated { body() }
+    }
+    let main = CFRunLoopGetMain()
+    CFRunLoopPerformBlock(main, CFRunLoopMode.commonModes.rawValue, run)
+    CFRunLoopWakeUp(main)
+    DispatchQueue.main.async(execute: run)
+}
+
+/// True the first time only.
+private final class PagedListOnce: Sendable {
+    private let ran = Mutex(false)
+
+    func claim() -> Bool {
+        ran.withLock { ran in
+            defer { ran = true }
+            return !ran
+        }
+    }
+}
+
 /// Where a bounded ``PagedListModel`` keeps the rows it holds out of memory (verify/paged-list.md,
 /// "Memory"): one append-only file per list in the app's caches, read back by offset through an
 /// index in memory (id → offset, length; a few dozen bytes a row). The file belongs to its model and
@@ -84,7 +114,8 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
                     found[id] = item
                 }
             }
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(found) } }
+            let answer = found
+            pagedListOnMain { done(answer) }
         }
     }
 
@@ -92,7 +123,7 @@ final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked 
     func stats(_ done: @escaping @MainActor @Sendable (_ onDisk: Int, _ inOverflow: Int, _ fileBytes: Int) -> Void) {
         queue.async { [self] in
             let counts = (index.count, overflow.count, Int(end))
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(counts.0, counts.1, counts.2) } }
+            pagedListOnMain { done(counts.0, counts.1, counts.2) }
         }
     }
 
