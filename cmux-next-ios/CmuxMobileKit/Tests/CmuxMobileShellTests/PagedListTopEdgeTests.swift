@@ -181,6 +181,72 @@ import UIKit
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt when the top edge moved")
     }
 
+    /// Home's top as the stress run met it (fleet step 713b47ed, `r+71,c+71,c+60`): a navigation bar
+    /// with a search drawer that collapses as the list scrolls under it, the list its content scroll
+    /// view with the drawer open at the top, a ~480 pt header whose tiles grow and shrink by 60 pt,
+    /// and rows arriving that slide in. Holding the rows as a row lands is an offset move into the
+    /// content; the bar answers it inside the same set by collapsing the drawer and moving the offset
+    /// by its height. No frame may move a row being read without the list's own slide.
+    @Test func aSearchDrawerAnsweringTheSlideMovesNoRow() {
+        let controller = PagedListController<Row, RowView>(direction: .down, row: { RowView(row: $0) },
+                                                           edgeView: { _, _ in AnyView(EmptyView()) })
+        let chrome = Chrome()
+        controller.listHeader = { AnyView(Color.clear.frame(height: chrome.headerHeight)) }
+        let probe = PagedListProbe()
+        var worst: CGFloat = 0
+        var worstDetail = ""
+        var samples = 0
+        probe.frameShift = { shift in
+            samples += 1
+            if abs(shift) > abs(worst) { worst = shift }
+        }
+        probe.shiftDetail = { shift, detail in if abs(shift) >= abs(worst) { worstDetail = detail } }
+        controller.probe = probe
+        let screen = UIViewController()
+        screen.title = "Home"
+        screen.navigationItem.largeTitleDisplayMode = .never
+        let search = UISearchController(searchResultsController: nil)
+        screen.navigationItem.searchController = search
+        screen.navigationItem.hidesSearchBarWhenScrolling = true
+        let list = controller.collectionView
+        list.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
+        list.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        screen.view.addSubview(list)
+        screen.setContentScrollView(list, for: .top)
+        let navigation = UINavigationController(rootViewController: screen)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        var rows = (0 ..< 100).map { Row(id: $0) }
+        controller.update(items: rows, edge: .end)
+        func frames(_ count: Int) {
+            for _ in 0 ..< count {
+                window.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(1.0 / 60))
+            }
+        }
+        frames(20)
+        worst = 0
+        worstDetail = ""
+        samples = 0
+        // About 10 arrivals a second for 3 s, the header toggling every 0.5 s.
+        for step in 0 ..< 30 {
+            if step.isMultiple(of: 5) {
+                chrome.headerHeight += (step / 5).isMultiple(of: 2) ? 60 : -60
+                controller.redrawChrome()
+            }
+            rows.insert(Row(id: 1000 + step), at: 0)
+            controller.update(items: rows, edge: .end)
+            frames(6)
+        }
+        frames(40)
+        #expect(samples > 30, "the measure judged \(samples) intervals")
+        #expect(abs(worst) <= 0.5, "a row being read moved \(worst) pt: \(worstDetail)")
+        #expect(controller.followsNewest, "the list still follows its newest rows")
+    }
+
     /// The list goes under the navigation bar, as SwiftUI's `List` and the Feed's and Workspaces' lists
     /// do: its frame starts at the window's top and UIKit insets its rows by the bars, so a search
     /// drawer that collapses changes its inset, not its frame. Both hostings: the plain list, and the
