@@ -1,0 +1,91 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["dark", "none"]
+  ],
+  "shots": [
+    {
+      "name": "mac-codex-sign-in",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-sign-in",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      }
+    },
+    {
+      "name": "mac-codex-code",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-code",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    },
+    {
+      "name": "mac-codex-signed-in",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-signed-in",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    },
+    {
+      "name": "mac-codex-expired",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-expired",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    },
+    {
+      "name": "mac-codex-denied",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-denied",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    },
+    {
+      "name": "mac-codex-device-auth-off",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-device-auth-off",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    },
+    {
+      "name": "mac-codex-team-machine",
+      "entry": "agent-pane.transcript-type",
+      "variant": "codex-team-machine",
+      "width": 760,
+      "height": 420,
+      "deviceScaleFactor": 2,
+      "arms": {
+        "now": ""
+      },
+      "setup": "(async()=>{await new Promise(r=>setTimeout(r,300)); document.querySelector('.cv-turn-error__primary')?.click(); await new Promise(r=>setTimeout(r,1200));})()"
+    }
+  ]
+}
