@@ -38,7 +38,9 @@ import { SIDE_COMMAND } from "../composer/sendMenuModel";
 import { DictationNotice } from "../DictationNotice";
 import { DATE, THINKING, WORKING } from "../conversation/turns";
 import { switchForks } from "../conversation/messageMenu";
-import { cloudAgentPick, cloudStartPick, rememberedCloudAgentPick } from "../cloudAgentPick";
+import { cloudAgentPick, cloudStartPick } from "../cloudAgentPick";
+import type { CloudLastPick } from "../cloudLastPick";
+import type { NewChatModeBucket } from "../newChatMode";
 import { ImageViewerContext } from "../conversation/imageViewerContext";
 import { HarnessStatusCard } from "../HarnessStatusCard";
 import { cloudStartFolder, cloudPickExtras } from "../cloudRun";
@@ -119,7 +121,6 @@ import type { ComposerPlusExtension, CaptureMode } from "../composerPlusRegistry
 import type { UploadProgressReport, UploadResult } from "../cloudUploads";
 import type { MarkdownFieldHandle } from "../MarkdownField";
 import { commandPlace } from "../commandPlace";
-import { announcingSend } from "../selectedChatPick";
 import type { Held } from "./paneHeld";
 
 /// A failed worktree start and where (App.tsx `worktreeError`).
@@ -275,6 +276,8 @@ export type PaneComposerDeps = {
   setStatusCardOpen: React.Dispatch<React.SetStateAction<boolean>>;
   openImage: (src: string, alt: string, path?: string) => void;
   cloudStarting: boolean;
+  cloudLast: CloudLastPick | undefined;
+  modeFor: (bucket: NewChatModeBucket, harness: string | undefined) => string | undefined;
   /// Return during a Cloud start queues the message for the started chat; false: it waits.
   onCloudStartQueue?: (text: string) => boolean;
   composerDrawn: AcpmuxSnapshot;
@@ -583,6 +586,8 @@ export function drawPaneComposer({
   authBlock,
   cloudFolderOnce,
   cloudRetryFolder,
+  cloudLast,
+  modeFor,
   sendToCloud,
   shellRuns,
   sandbox,
@@ -1114,477 +1119,462 @@ export function drawPaneComposer({
             // `@computer-use` held before the send binds its gesture (CMUX-682) so it opens the setup page;
             // onSend checks again for a send that waited for files.
             holdsSend={(text, late) => holdsForComputerUseSetup(text, false, sendPlace(text), !late)}
-            // The chat the person sends in is the one Cmd+N starts as: its place, agent, model and folder
-            // (selectedChatPick.ts), once the send went or was taken; a refused or kept prompt notes nothing.
-            // A new chat's first send remembers its folder when it starts (below).
-            onSend={autoSendGate.once(
-              announcingSend(
-                () =>
-                  snapshot.sessionId && !projectDraft && surfaceRef.current !== "quick"
-                    ? snapshot.sessionId
-                    : undefined,
-                (text, chips, steer, gesture) => {
-                  // A Sandboxed new chat runs the message once on a throwaway VM through the host; the chat shows its
-                  // receipt, no acpmux chat starts. While the tab's run holds the chat nothing else sends Sandboxed; a
-                  // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
-                  // ComposerHandle.send(force), never bypassing auth.
-                  if (authBlock || cloningGitHub) return false;
-                  // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
-                  // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
-                  // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
-                  // `onBindSendAhead`.)
-                  const waitsInPane =
-                    !paneSends.noAcpmux &&
-                    Boolean(snapshot.sessionId) &&
-                    surfaceRef.current !== "quick" &&
-                    !projectDraft &&
-                    !snapshot.summary?.watching &&
-                    !(sandboxHoldsChat && !sandboxDraftMoved) &&
-                    !cloudPicked &&
-                    !sandboxPickedNotOffered &&
-                    !sandboxing &&
-                    !(cloudWakeChat && cloudRecovery.state !== "deleted" && !quick) &&
-                    !trustHolds &&
-                    !trustHeld.pending() &&
-                    !heldFork(snapshot.sessionId);
-                  /// Puts the prompt in the pane's queue (startingSends.ts): its row shows now, as sent when idle, and it
-                  /// goes once acpmux takes prompts and all earlier ones were taken, so none overtakes another (Leo,
-                  /// 2026-11-17: a message sent while another is queued must not go before it).
-                  const sendInTurn = () => {
-                    const before = paneSends.inFlight;
-                    // It goes to the chat it was sent in: a chat the pane left refuses it (`expectedSessionId`) and it
-                    // returns to the composer, never the chat shown now.
-                    const sentIn = snapshot.sessionId || undefined;
-                    startingSends.add(
-                      text,
-                      shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                      async (words, attachments, held, steered, id) => {
-                        await before;
-                        await untilAcpmuxTakesSends();
-                        return sendWhenTaken(steer === true, sentIn)(
-                          words,
-                          shellContextAttachments(attachments, (id) => shellRuns.get(id)),
-                          held,
-                          steered,
-                          id,
-                        );
-                      },
-                      gesture,
-                      gesture?.promptId,
-                      // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
-                      // queued row that steers later (Leo, 2026-11-30).
-                      { asSent: !snapshot.isWorking, steer: steer === true },
+            onSend={autoSendGate.once((text, chips, steer, gesture) => {
+              // A Sandboxed new chat runs the message once on a throwaway VM through the host; the chat shows its
+              // receipt, no acpmux chat starts. While the tab's run holds the chat nothing else sends Sandboxed; a
+              // composer kept for a refused draft sends Persistent once picked. Trust continuation uses
+              // ComposerHandle.send(force), never bypassing auth.
+              if (authBlock || cloningGitHub) return false;
+              // A send to this pane's own chat that nothing else takes first (Cloud start or wake, sandbox, folder
+              // trust, held fork, Start Agent, View Only): it leaves the composer at once and waits in the pane, in
+              // order, for acpmux or earlier sends. (A still-attaching file never holds it: composer/sendBehind.ts,
+              // `onBindSendAhead`.)
+              const waitsInPane =
+                !paneSends.noAcpmux &&
+                Boolean(snapshot.sessionId) &&
+                surfaceRef.current !== "quick" &&
+                !projectDraft &&
+                !snapshot.summary?.watching &&
+                !(sandboxHoldsChat && !sandboxDraftMoved) &&
+                !cloudPicked &&
+                !sandboxPickedNotOffered &&
+                !sandboxing &&
+                !(cloudWakeChat && cloudRecovery.state !== "deleted" && !quick) &&
+                !trustHolds &&
+                !trustHeld.pending() &&
+                !heldFork(snapshot.sessionId);
+              /// Puts the prompt in the pane's queue (startingSends.ts): its row shows now, as sent when idle, and it
+              /// goes once acpmux takes prompts and all earlier ones were taken, so none overtakes another (Leo,
+              /// 2026-11-17: a message sent while another is queued must not go before it).
+              const sendInTurn = () => {
+                const before = paneSends.inFlight;
+                // It goes to the chat it was sent in: a chat the pane left refuses it (`expectedSessionId`) and it
+                // returns to the composer, never the chat shown now.
+                const sentIn = snapshot.sessionId || undefined;
+                startingSends.add(
+                  text,
+                  shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                  async (words, attachments, held, steered, id) => {
+                    await before;
+                    await untilAcpmuxTakesSends();
+                    return sendWhenTaken(steer === true, sentIn)(
+                      words,
+                      shellContextAttachments(attachments, (id) => shellRuns.get(id)),
+                      held,
+                      steered,
+                      id,
                     );
-                    return true;
-                  };
-                  // `@computer-use` not ready, or chat off this Mac (`computerUsePlace`): the composer keeps the
-                  // message (CMUX-682) before it reaches the pane's queue.
-                  if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
-                  // Link down: a send with nothing ahead (no new-chat prompts, no untaken direct send) is kept on disk
-                  // and goes in order when the link returns (offlineSends.ts); others wait in the pane's queue (`sendInTurn`).
-                  if (waitsInPane && !window.cmuxAcpmuxActions?.["chat.send"]) {
-                    if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0) {
-                      offlineSends.add(
-                        snapshot.sessionId,
+                  },
+                  gesture,
+                  gesture?.promptId,
+                  // A steer behind a send acpmux has not taken yet is its sent row from the send, never a
+                  // queued row that steers later (Leo, 2026-11-30).
+                  { asSent: !snapshot.isWorking, steer: steer === true },
+                );
+                return true;
+              };
+              // `@computer-use` not ready, or chat off this Mac (`computerUsePlace`): the composer keeps the
+              // message (CMUX-682) before it reaches the pane's queue.
+              if (waitsInPane && holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
+              // Link down: a send with nothing ahead (no new-chat prompts, no untaken direct send) is kept on disk
+              // and goes in order when the link returns (offlineSends.ts); others wait in the pane's queue (`sendInTurn`).
+              if (waitsInPane && !window.cmuxAcpmuxActions?.["chat.send"]) {
+                if (snapshot.sessionId && !startingSends.busy && paneSends.direct === 0) {
+                  offlineSends.add(
+                    snapshot.sessionId,
+                    text,
+                    shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                    gesture?.promptId,
+                  );
+                  return true;
+                }
+                return sendInTurn();
+              }
+              if (sandboxHoldsChat && !sandboxDraftMoved) return false;
+              // Auto picked: the daemon says where first; the prompt stays until then, then sends there.
+              if (autoSendGate.holds()) return false;
+              // `@computer-use` not ready, or chat off this Mac (`computerUsePlace`): the composer keeps the message
+              // (CMUX-682). Asked first in `holdsSend`; again here for a send that waited.
+              if (holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
+              setComputerUseAsked(undefined);
+              // A GitHub repo on the chip with This Mac picked: Return checks it out here first (cmux#53226).
+              if (!sandboxing && checkOutGitHubOnSend()) return false;
+              if (cloudPicked) {
+                if (cloudSourceWaiting) return false;
+                const once = cloudFolderOnce.current;
+                cloudFolderOnce.current = undefined;
+                const folder = once ?? cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
+                // Each send records its complete folder, so Retry repeats this send's folder, never an older one's.
+                cloudRetryFolder.current = folder;
+                // The agent, model and level the chips drew for this Cloud start (cloudAgentPick.ts `cloudStartPick`):
+                // Cloud's own pick, never this Mac's chat or last pick, so the start runs what the chip says. Before,
+                // the agent came from this Mac's side, so a chip showing Cloud's Codex could start the Mac's Claude.
+                const localHarness = composerSnapshot.summary?.harness || healthHarness;
+                const cloudPick = cloudStartPick(
+                  {
+                    ...(localHarness ? { harness: localHarness } : {}),
+                    ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
+                    ...(() => {
+                      const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
+                      return family ? { family } : {};
+                    })(),
+                  },
+                  cloudLast ?? null,
+                );
+                const started = sendToCloud(
+                  text,
+                  shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                  {
+                    ...folder,
+                    ...autoSendGate.cloudStart(),
+                    // Its mode (the Mode chip, under the agent the chips show) rides with it.
+                    ...cloudSendAgent(
+                      composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)?.family ??
+                        cloudPick.harness,
+                      cloudPick.harness,
+                      cloudPick.model,
+                      // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
+                      (cloudAgentPick() ?? cloudLast) !== undefined,
+                      modeFor("cloud", cloudPick.harness) ?? null,
+                    ),
+                    // The picked level (or the model's default the chip names) and the chat's account
+                    // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
+                    ...cloudPickExtras({ route: composerSnapshot.summary?.route }, cloudPick),
+                  },
+                );
+                if (typeof started === "string") {
+                  directClient.current?.notice(started);
+                  return false;
+                }
+                // The folder picked (here or by an earlier Cloud start) is Cloud's next default, kept apart from This
+                // Mac's (newtab/startedProject.ts, cmux#53226); an unpicked tab-folder GitHub origin never is.
+                if (started === true && "cwd" in folder && folder.cwd === pickedProject.current)
+                  rememberCloudPick(folder.cwd, callNative);
+                return started;
+              }
+              if (sandboxPickedNotOffered) {
+                sandbox.refuse(text, sandboxNotNow);
+                return false;
+              }
+              if (sandboxing) {
+                const started = startSandbox(text, chips?.length ?? 0, composerSnapshot.summary?.harness);
+                if (typeof started !== "string") return started;
+                // Refused here: the chat view says why and the composer keeps the prompt.
+                sandbox.refuse(text, started);
+                return false;
+              }
+              // A Cloud chat whose machine is paused or unreachable: the send wakes it and waits in the pane under
+              // "Waking the machine…", then goes once the chat is back (cloudWake.ts). Enter's gesture resumes the
+              // machine; the prompt keeps the send's.
+              if (cloudWakeChat && cloudRecovery.state !== "deleted" && !quick && !snapshot.summary?.watching) {
+                setCloudWaking(true);
+                trustHeld.hold(
+                  text,
+                  shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                  { chat: cloudWakeChat, cwd: trustHeldCwd },
+                  true,
+                );
+                cloudRecovery.resume();
+                return true;
+              }
+              // No acpmux link (page loading, reconnect, daemon restart): Send still takes the prompt (Leo,
+              // 2026-11-17: "I CAN'T EVEN SEND A MESSAGE WHILE THE THING LOADS"; 2026-11-22: "JUST LET ME SEND").
+              // A send to the pane's own open chat shows at once as pending, is kept on disk and goes once, in order,
+              // when the link returns (offlineSends.ts), after earlier waiting ones. One sent while a new chat's
+              // prompts still go waits behind them (`waitsToConnect`, sendWhenReady.ts `untilAcpmuxTakesSends`).
+              // Any other (held fork, trust hold, new chat start) waits for the link (`untilLinked`), prompt drawn.
+              const connecting = !window.cmuxAcpmuxActions?.["chat.send"];
+              const ownOpenChat =
+                snapshot.sessionId &&
+                !paneSends.noAcpmux &&
+                surfaceRef.current !== "quick" &&
+                !projectDraft &&
+                !snapshot.summary?.watching &&
+                !heldFork(snapshot.sessionId) &&
+                !trustHolds &&
+                !trustHeld.pending()
+                  ? snapshot.sessionId
+                  : undefined;
+              const offlineChat = ownOpenChat && !startingSends.busy ? ownOpenChat : undefined;
+              if (offlineChat && (connecting || offlineSends.pending(offlineChat))) {
+                offlineSends.add(
+                  offlineChat,
+                  text,
+                  shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                  gesture?.promptId,
+                );
+                return true;
+              }
+              const waitsToConnect = connecting && Boolean(ownOpenChat);
+              // An installed harness mention is a read-only guest request. Ordinary @text, code, attachments or
+              // unknown profiles keep the normal path; the first known mention outside code gets one inline guest
+              // note at the transcript tail.
+              if (!connecting && guestsHere && !chips?.length && snapshot.sessionId && directClient.current) {
+                const guest = guestMention(text, composerSnapshot.catalog);
+                if (guest) {
+                  const changedFiles =
+                    cardEdit.changes?.files
+                      .map((file) => file.path)
+                      .filter(Boolean)
+                      .slice(0, 40) ?? [];
+                  const question = [
+                    guest.question || "Review this chat and its current working changes.",
+                    changedFiles.length > 0 ? `Current changed files: ${changedFiles.join(", ")}` : undefined,
+                  ]
+                    .filter(Boolean)
+                    .join("\n\n");
+                  const anchor = [...turnRowsShown]
+                    .reverse()
+                    .find((row) => ![WORKING, THINKING, DATE].includes(row.kind));
+                  const client = directClient.current;
+                  btwNotes.ask(
+                    snapshot.sessionId,
+                    question,
+                    anchor,
+                    (guestQuestion, guestSession, harness) =>
+                      client
+                        .btwInline(guestQuestion, harness ?? guest.harnessId, guestSession)
+                        .catch((error: unknown) => {
+                          // A trust refusal opens Trust, as /btw's does (btwCapability.ts); the note keeps its Retry.
+                          client.routeTrustRefusal(error);
+                          throw error;
+                        }),
+                    guest.harnessId,
+                  );
+                  return true;
+                }
+              }
+              // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
+              // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
+              // "it should just be able to seamlesly within the same pane do stuff and stop asking so
+              // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
+              // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
+              // message and the pick.
+              if (snapshot.sessionId && surfaceRef.current !== "quick") {
+                // A chat that can no longer fork (host lost support) drops the pick, so the message goes to the
+                // chat as is rather than failing each send.
+                if (!switchForks(snapshot)) clearHeldFork(snapshot.sessionId);
+                const forked = sendHeldFork(snapshot.sessionId, {
+                  // While the pane reconnects the fork waits for the link, never refused.
+                  fork: (params) =>
+                    untilLinked().then(() =>
+                      callNative<string>("chat.switchModel", {
+                        ...params,
                         text,
-                        shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                        gesture?.promptId,
-                      );
-                      return true;
-                    }
-                    return sendInTurn();
-                  }
-                  if (sandboxHoldsChat && !sandboxDraftMoved) return false;
-                  // Auto picked: the daemon says where first; the prompt stays until then, then sends there.
-                  if (autoSendGate.holds()) return false;
-                  // `@computer-use` not ready, or chat off this Mac (`computerUsePlace`): the composer keeps the message
-                  // (CMUX-682). Asked first in `holdsSend`; again here for a send that waited.
-                  if (holdsForComputerUseSetup(text, false, computerUsePlace, false)) return false;
-                  setComputerUseAsked(undefined);
-                  // A GitHub repo on the chip with This Mac picked: Return checks it out here first (cmux#53226).
-                  if (!sandboxing && checkOutGitHubOnSend()) return false;
-                  if (cloudPicked) {
-                    if (cloudSourceWaiting) return false;
-                    const once = cloudFolderOnce.current;
-                    cloudFolderOnce.current = undefined;
-                    const folder =
-                      once ?? cloudStartFolder(cloudSourcePick(projectDraft ?? composerSnapshot.summary?.cwd));
-                    // Each send records its complete folder, so Retry repeats this send's folder, never an older one's.
-                    cloudRetryFolder.current = folder;
-                    // The agent, model and level the chips drew for this Cloud start (cloudAgentPick.ts `cloudStartPick`):
-                    // Cloud's own pick, never this Mac's chat or last pick, so the start runs what the chip says. Before,
-                    // the agent came from this Mac's side, so a chip showing Cloud's Codex could start the Mac's Claude.
-                    const localHarness = composerSnapshot.summary?.harness || healthHarness;
-                    const cloudPick = cloudStartPick({
-                      ...(localHarness ? { harness: localHarness } : {}),
-                      ...(composerSnapshot.summary?.model ? { model: composerSnapshot.summary.model } : {}),
-                      ...(() => {
-                        const family = composerSnapshot.catalog.find((entry) => entry.id === localHarness)?.family;
-                        return family ? { family } : {};
-                      })(),
-                    });
-                    const started = sendToCloud(
-                      text,
-                      shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                      {
-                        ...folder,
-                        ...autoSendGate.cloudStart(),
-                        // Its mode (the Mode chip, under the agent the chips show) rides with it.
-                        ...cloudSendAgent(
-                          composerSnapshot.catalog.find((entry) => entry.id === cloudPick.harness)?.family ??
-                            cloudPick.harness,
-                          cloudPick.harness,
-                          cloudPick.model,
-                          // A Cloud pick was made (here or remembered): the start is the Cloud picker's.
-                          (cloudAgentPick() ?? rememberedCloudAgentPick()) !== undefined,
-                        ),
-                        // The picked level (or the model's default the chip names) and the chat's account
-                        // (cmux-tui/docs/model-connections.md); never this Mac's chat level.
-                        ...cloudPickExtras({ route: composerSnapshot.summary?.route }, cloudPick),
+                        attachments: shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
+                        ...(gesture ? { gesture } : {}),
+                      }),
+                    ),
+                  // The composer leaves with the chat: its prompt is not the source chat's draft now.
+                  sent: (source) => writePersistedDraft(source, ""),
+                });
+                if (forked !== undefined) return forked;
+              }
+              // Shell mode's chips carry their commands' current output.
+              const attachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
+              // The folder's trust holds prompts: this one waits in the pane and goes after Trust (trustHeld.ts),
+              // behind earlier held prompts so none overtakes another.
+              if (trustHolds || trustHeld.pending()) {
+                // A send held for its files keeps the ticket its Enter bound.
+                trustHeld.hold(text, attachments, undefined, false, gesture);
+                return true;
+              }
+              if (!snapshot.sessionId) claimShellRuns.current = true;
+              // A send in the project picked here starts their chat there; once that chat has started (or
+              // its send landed), the next New Tab defaults to it (Leo 2026-10-21, newtab/startedProject.ts).
+              // A refused or failed start leaves the default.
+              const sentIn = !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd;
+              const startedHere =
+                pickedProject.current && sentIn === pickedProject.current && !remoteChat ? sentIn : undefined;
+              // A newer folder pick made while this chat starts stays the next New Tab's default.
+              const sentAt = Date.now();
+              const rememberStart = () => {
+                if (!startedHere) return;
+                rememberStartedProject(startedHere, callNative, sentAt);
+                if (pickedProject.current === startedHere) pickedProject.current = undefined;
+              };
+              // A started chat never holds the prompt (plans/cmux-next/composer-delivery-DESIGN.md): it
+              // leaves the composer at once as its own row; a refusal stays there with Retry, Edit, Remove.
+              // One refused before any row showed comes back to the composer. A View Only chat is taken
+              // over first (below), so the composer keeps its prompt meanwhile.
+              if (
+                snapshot.sessionId &&
+                surfaceRef.current !== "quick" &&
+                !projectDraft &&
+                !snapshot.summary?.watching
+              ) {
+                // Earlier prompts still wait, one is on its way to acpmux, or the page is not connected:
+                // this one goes after them (`sendInTurn`).
+                if (startingSends.busy || paneSends.direct > 0 || waitsToConnect) return sendInTurn();
+                const holder = composerHandle.current;
+                const sentOn = directClient.current;
+                // Until acpmux takes it (or refuses it), a prompt sent after it waits behind it.
+                paneSends.direct += 1;
+                let landed!: () => void;
+                paneSends.inFlight = new Promise<void>((resolve) => (landed = resolve));
+                let taken = false;
+                const tookIt = () => {
+                  if (taken) return;
+                  taken = true;
+                  paneSends.direct -= 1;
+                  landed();
+                };
+                // A typed reply while the chat's own question waits declines the question first, so the agent
+                // reads the reply (question/hatModel.ts, relevance fade). Its record says "Answered in chat".
+                const direct = withdrawForTypedReply(individualPermission, sentOn, () =>
+                  callNative("chat.send", { text, attachments, steer, taken: tookIt, ...(gesture ? { gesture } : {}) }),
+                );
+                direct.then(tookIt, tookIt);
+                direct.then(
+                  () => {
+                    rememberStart();
+                    promptLanded.current();
+                  },
+                  (error: unknown) => {
+                    cancelOpenInWindow();
+                    if (keptInChat(error) || isTrustRefusal(error)) return;
+                    // A prompt a harness switch handed back (harnessSwitch.ts) is in the composer already.
+                    if ((error as { handedBack?: unknown } | null)?.handedBack === true) return;
+                    const giveBack = () => (composerHandle.current ?? holder)?.restore(text, attachments);
+                    if (!lostPrompt(error)) return giveBack();
+                    // Connection lost before the pane heard acpmux take it (reset, acpmux restart, pane stall
+                    // recovery): acpmux may have it, and the host's journal resends if not. It stays as its own
+                    // row on its way, which acpmux's record turns into the sent row, or which fails with Retry
+                    // (lostPrompt.ts keepLostPrompt). Only if no connection could hold it does it return to the
+                    // composer, saying why.
+                    void keepLostPrompt(error, connectedClients, sentOn, { input: text, attachments }).then(
+                      (outcome) => {
+                        // A failed row keeps the host's copy (unsentPrompts.ts) for a relaunch, as does a chat the pane
+                        // left (its store draws it, not this composer); a shown prompt is acpmux's, a given-back one the composer's.
+                        if (outcome === "failed" || outcome === "away") return;
+                        const lost = lostPrompt(error)!;
+                        sentOn?.forgetUnsentPrompt(lost.promptId);
+                        if (outcome === "shown") return promptLanded.current();
+                        // The host's journal may still send it: its record takes this copy out again.
+                        if (!giveBackUnlessRecorded(lost.promptId, { text, attachments }, giveBack)) return;
+                        const line = heldSendNotice(error, attachments);
+                        if (line) directClient.current?.notice(line);
                       },
                     );
-                    if (typeof started === "string") {
-                      directClient.current?.notice(started);
-                      return false;
-                    }
-                    // The folder picked (here or by an earlier Cloud start) is Cloud's next default, kept apart from This
-                    // Mac's (newtab/startedProject.ts, cmux#53226); an unpicked tab-folder GitHub origin never is.
-                    if (started === true && "cwd" in folder && folder.cwd === pickedProject.current)
-                      rememberCloudPick(folder.cwd, callNative);
-                    return started;
-                  }
-                  if (sandboxPickedNotOffered) {
-                    sandbox.refuse(text, sandboxNotNow);
-                    return false;
-                  }
-                  if (sandboxing) {
-                    const started = startSandbox(text, chips?.length ?? 0, composerSnapshot.summary?.harness);
-                    if (typeof started !== "string") return started;
-                    // Refused here: the chat view says why and the composer keeps the prompt.
-                    sandbox.refuse(text, started);
-                    return false;
-                  }
-                  // A Cloud chat whose machine is paused or unreachable: the send wakes it and waits in the pane under
-                  // "Waking the machine…", then goes once the chat is back (cloudWake.ts). Enter's gesture resumes the
-                  // machine; the prompt keeps the send's.
-                  if (cloudWakeChat && cloudRecovery.state !== "deleted" && !quick && !snapshot.summary?.watching) {
-                    setCloudWaking(true);
-                    trustHeld.hold(
-                      text,
-                      shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                      { chat: cloudWakeChat, cwd: trustHeldCwd },
-                      true,
-                    );
-                    cloudRecovery.resume();
-                    return true;
-                  }
-                  // No acpmux link (page loading, reconnect, daemon restart): Send still takes the prompt (Leo,
-                  // 2026-11-17: "I CAN'T EVEN SEND A MESSAGE WHILE THE THING LOADS"; 2026-11-22: "JUST LET ME SEND").
-                  // A send to the pane's own open chat shows at once as pending, is kept on disk and goes once, in order,
-                  // when the link returns (offlineSends.ts), after earlier waiting ones. One sent while a new chat's
-                  // prompts still go waits behind them (`waitsToConnect`, sendWhenReady.ts `untilAcpmuxTakesSends`).
-                  // Any other (held fork, trust hold, new chat start) waits for the link (`untilLinked`), prompt drawn.
-                  const connecting = !window.cmuxAcpmuxActions?.["chat.send"];
-                  const ownOpenChat =
-                    snapshot.sessionId &&
-                    !paneSends.noAcpmux &&
-                    surfaceRef.current !== "quick" &&
-                    !projectDraft &&
-                    !snapshot.summary?.watching &&
-                    !heldFork(snapshot.sessionId) &&
-                    !trustHolds &&
-                    !trustHeld.pending()
-                      ? snapshot.sessionId
-                      : undefined;
-                  const offlineChat = ownOpenChat && !startingSends.busy ? ownOpenChat : undefined;
-                  if (offlineChat && (connecting || offlineSends.pending(offlineChat))) {
-                    offlineSends.add(
-                      offlineChat,
-                      text,
-                      shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                      gesture?.promptId,
-                    );
-                    return true;
-                  }
-                  const waitsToConnect = connecting && Boolean(ownOpenChat);
-                  // An installed harness mention is a read-only guest request. Ordinary @text, code, attachments or
-                  // unknown profiles keep the normal path; the first known mention outside code gets one inline guest
-                  // note at the transcript tail.
-                  if (!connecting && guestsHere && !chips?.length && snapshot.sessionId && directClient.current) {
-                    const guest = guestMention(text, composerSnapshot.catalog);
-                    if (guest) {
-                      const changedFiles =
-                        cardEdit.changes?.files
-                          .map((file) => file.path)
-                          .filter(Boolean)
-                          .slice(0, 40) ?? [];
-                      const question = [
-                        guest.question || "Review this chat and its current working changes.",
-                        changedFiles.length > 0 ? `Current changed files: ${changedFiles.join(", ")}` : undefined,
-                      ]
-                        .filter(Boolean)
-                        .join("\n\n");
-                      const anchor = [...turnRowsShown]
-                        .reverse()
-                        .find((row) => ![WORKING, THINKING, DATE].includes(row.kind));
-                      const client = directClient.current;
-                      btwNotes.ask(
-                        snapshot.sessionId,
-                        question,
-                        anchor,
-                        (guestQuestion, guestSession, harness) =>
-                          client
-                            .btwInline(guestQuestion, harness ?? guest.harnessId, guestSession)
-                            .catch((error: unknown) => {
-                              // A trust refusal opens Trust, as /btw's does (btwCapability.ts); the note keeps its Retry.
-                              client.routeTrustRefusal(error);
-                              throw error;
-                            }),
-                        guest.harnessId,
-                      );
-                      return true;
-                    }
-                  }
-                  // A held pick of another harness's model (forkHold.ts; Leo 2026-11-06: "it should only
-                  // need to necessarily fork when you enter a message on that new model"; Leo 2026-11-11:
-                  // "it should just be able to seamlesly within the same pane do stuff and stop asking so
-                  // much bullshit"): this message forks the chat onto that harness and model in this pane and goes to
-                  // the fork with attachments (`chat.switchModel`). If the fork or send fails, the composer keeps the
-                  // message and the pick.
-                  if (snapshot.sessionId && surfaceRef.current !== "quick") {
-                    // A chat that can no longer fork (host lost support) drops the pick, so the message goes to the
-                    // chat as is rather than failing each send.
-                    if (!switchForks(snapshot)) clearHeldFork(snapshot.sessionId);
-                    const forked = sendHeldFork(snapshot.sessionId, {
-                      // While the pane reconnects the fork waits for the link, never refused.
-                      fork: (params) =>
-                        untilLinked().then(() =>
-                          callNative<string>("chat.switchModel", {
-                            ...params,
-                            text,
-                            attachments: shellContextAttachments(chips ?? [], (id) => shellRuns.get(id)),
-                            ...(gesture ? { gesture } : {}),
-                          }),
-                        ),
-                      // The composer leaves with the chat: its prompt is not the source chat's draft now.
-                      sent: (source) => writePersistedDraft(source, ""),
-                    });
-                    if (forked !== undefined) return forked;
-                  }
-                  // Shell mode's chips carry their commands' current output.
-                  const attachments = shellContextAttachments(chips ?? [], (id) => shellRuns.get(id));
-                  // The folder's trust holds prompts: this one waits in the pane and goes after Trust (trustHeld.ts),
-                  // behind earlier held prompts so none overtakes another.
-                  if (trustHolds || trustHeld.pending()) {
-                    // A send held for its files keeps the ticket its Enter bound.
-                    trustHeld.hold(text, attachments, undefined, false, gesture);
-                    return true;
-                  }
-                  if (!snapshot.sessionId) claimShellRuns.current = true;
-                  // A send in the project picked here starts their chat there; once that chat has started (or
-                  // its send landed), the next New Tab defaults to it (Leo 2026-10-21, newtab/startedProject.ts).
-                  // A refused or failed start leaves the default.
-                  const sentIn = !snapshot.sessionId ? projectDraft : snapshot.summary?.cwd;
-                  const startedHere =
-                    pickedProject.current && sentIn === pickedProject.current && !remoteChat ? sentIn : undefined;
-                  // A newer folder pick made while this chat starts stays the next New Tab's default.
-                  const sentAt = Date.now();
-                  const rememberStart = () => {
-                    if (!startedHere) return;
-                    rememberStartedProject(startedHere, callNative, sentAt);
-                    if (pickedProject.current === startedHere) pickedProject.current = undefined;
-                  };
-                  // A started chat never holds the prompt (plans/cmux-next/composer-delivery-DESIGN.md): it
-                  // leaves the composer at once as its own row; a refusal stays there with Retry, Edit, Remove.
-                  // One refused before any row showed comes back to the composer. A View Only chat is taken
-                  // over first (below), so the composer keeps its prompt meanwhile.
-                  if (
-                    snapshot.sessionId &&
-                    surfaceRef.current !== "quick" &&
-                    !projectDraft &&
-                    !snapshot.summary?.watching
-                  ) {
-                    // Earlier prompts still wait, one is on its way to acpmux, or the page is not connected:
-                    // this one goes after them (`sendInTurn`).
-                    if (startingSends.busy || paneSends.direct > 0 || waitsToConnect) return sendInTurn();
-                    const holder = composerHandle.current;
-                    const sentOn = directClient.current;
-                    // Until acpmux takes it (or refuses it), a prompt sent after it waits behind it.
-                    paneSends.direct += 1;
-                    let landed!: () => void;
-                    paneSends.inFlight = new Promise<void>((resolve) => (landed = resolve));
-                    let taken = false;
-                    const tookIt = () => {
-                      if (taken) return;
-                      taken = true;
-                      paneSends.direct -= 1;
-                      landed();
-                    };
-                    // A typed reply while the chat's own question waits declines the question first, so the agent
-                    // reads the reply (question/hatModel.ts, relevance fade). Its record says "Answered in chat".
-                    const direct = withdrawForTypedReply(individualPermission, sentOn, () =>
+                  },
+                );
+                return true;
+              }
+              // A new chat's prompt leaves the composer at once as a queued row; sends during the start wait
+              // behind it (startingSends.ts). A refusal (folder trust, remote guard, sandbox) puts each back
+              // in the composer. The Quick Composer and View Only chats keep the prompt until acpmux takes it.
+              const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
+              if (queues && startingSends.busy) {
+                startingSends.add(text, attachments, sendWhenTaken(steer === true), gesture);
+                return true;
+              }
+              let accept: (taken: true) => void = () => undefined;
+              const taken = new Promise<true>((resolve) => (accept = resolve));
+              // One row id throughout: drawn from the send (`withStartingPrompt`) and by the chat's client
+              // once it goes. It is the id its Enter's gesture is bound to, if any (`sendThrough`).
+              const promptId = gesture?.promptId ?? crypto.randomUUID();
+              const send = async () => {
+                // While the pane reconnects, the start and prompt wait for the link: the prompt is already
+                // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
+                await untilLinked();
+                // Replying to a View Only chat takes it over first (`takeOver`); while the app running it
+                // still does, the pane asks how and the composer keeps the message. A Claude or Codex desktop
+                // session acpmux delivers into takes the reply where it runs (`bridgedWatch`).
+                if (
+                  snapshot.summary?.watching &&
+                  !snapshot.summary.bridged &&
+                  !(await directClient.current?.takeOver())
+                ) {
+                  throw new Error("watch.notTakenOver");
+                }
+                const pick = heldPick(snapshot);
+                // The chat's start is part of this send: a trust refusal asks the folder's question, keeps
+                // this prompt (with its gesture) and sends it after Trust (cx-nn3e P0b; only re-running the
+                // start lost the prompt). A held pick's start waits for this prompt, so it goes with it
+                // (firstSend.ts).
+                const start = () =>
+                  callNative("chat.new", {
+                    cwd: projectDraft,
+                    peer: directClient.current?.newChatPeer(),
+                    ...pick,
+                  }).then(
+                    (started) => {
+                      if (started) rememberStart();
+                    },
+                    (error: unknown) => {
+                      // A queued row joins the new chat's hold (trustHeld.ts) and is sent after Trust; Start Agent
+                      // and View Only chats keep it in the composer, and Trust sends it from there.
+                      if (isTrustRefusal(error) && !queues) {
+                        if (trustAsk.refused(error, () => composerHandle.current?.send())) holdPrompt.current?.();
+                      } else if (isTrustRefusal(error) && trustAsk.refused(error, heldGoesAfterTrust)) {
+                        holdRefused.current(text, attachments, error, { chat: undefined, cwd: projectDraft });
+                      }
+                      throw error;
+                    },
+                  );
+                // A View Only chat taken over above answers its waiting question in the chat too.
+                const deliver = () =>
+                  withdrawForTypedReply(
+                    snapshot.sessionId ? individualPermission : undefined,
+                    directClient.current,
+                    () =>
                       callNative("chat.send", {
                         text,
                         attachments,
+                        accepted: () => accept(true),
+                        drawnAs: promptId,
                         steer,
-                        taken: tookIt,
                         ...(gesture ? { gesture } : {}),
                       }),
-                    );
-                    direct.then(tookIt, tookIt);
-                    direct.then(
-                      () => {
-                        rememberStart();
-                        promptLanded.current();
-                      },
-                      (error: unknown) => {
-                        cancelOpenInWindow();
-                        if (keptInChat(error) || isTrustRefusal(error)) return;
-                        // A prompt a harness switch handed back (harnessSwitch.ts) is in the composer already.
-                        if ((error as { handedBack?: unknown } | null)?.handedBack === true) return;
-                        const giveBack = () => (composerHandle.current ?? holder)?.restore(text, attachments);
-                        if (!lostPrompt(error)) return giveBack();
-                        // Connection lost before the pane heard acpmux take it (reset, acpmux restart, pane stall
-                        // recovery): acpmux may have it, and the host's journal resends if not. It stays as its own
-                        // row on its way, which acpmux's record turns into the sent row, or which fails with Retry
-                        // (lostPrompt.ts keepLostPrompt). Only if no connection could hold it does it return to the
-                        // composer, saying why.
-                        void keepLostPrompt(error, connectedClients, sentOn, { input: text, attachments }).then(
-                          (outcome) => {
-                            // A failed row keeps the host's copy (unsentPrompts.ts) for a relaunch, as does a chat the pane
-                            // left (its store draws it, not this composer); a shown prompt is acpmux's, a given-back one the composer's.
-                            if (outcome === "failed" || outcome === "away") return;
-                            const lost = lostPrompt(error)!;
-                            sentOn?.forgetUnsentPrompt(lost.promptId);
-                            if (outcome === "shown") return promptLanded.current();
-                            // The host's journal may still send it: its record takes this copy out again.
-                            if (!giveBackUnlessRecorded(lost.promptId, { text, attachments }, giveBack)) return;
-                            const line = heldSendNotice(error, attachments);
-                            if (line) directClient.current?.notice(line);
-                          },
-                        );
-                      },
-                    );
-                    return true;
+                  );
+                // A new chat has no bridged session to take over: start, then (or with) the prompt.
+                if (projectDraft && !snapshot.sessionId) return startThenSend(start, deliver, Boolean(pick.harness));
+                if (!snapshot.summary?.bridged) return deliver();
+                // The bridged session's app is gone: the chat is taken over and the message stays in the
+                // composer (its send gesture is spent, so the next Return sends it). Only while the chat it
+                // was sent to is still shown.
+                const sender = directClient.current;
+                const sentTo = snapshot.sessionId;
+                const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
+                return deliver().catch(async (error: unknown) => {
+                  if (bridgeGone(error) && stillShown() && (await sender?.takeOver())) {
+                    throw new Error("watch.notTakenOver");
                   }
-                  // A new chat's prompt leaves the composer at once as a queued row; sends during the start wait
-                  // behind it (startingSends.ts). A refusal (folder trust, remote guard, sandbox) puts each back
-                  // in the composer. The Quick Composer and View Only chats keep the prompt until acpmux takes it.
-                  const queues = surfaceRef.current !== "quick" && !snapshot.summary?.watching;
-                  if (queues && startingSends.busy) {
-                    startingSends.add(text, attachments, sendWhenTaken(steer === true), gesture);
-                    return true;
-                  }
-                  let accept: (taken: true) => void = () => undefined;
-                  const taken = new Promise<true>((resolve) => (accept = resolve));
-                  // One row id throughout: drawn from the send (`withStartingPrompt`) and by the chat's client
-                  // once it goes. It is the id its Enter's gesture is bound to, if any (`sendThrough`).
-                  const promptId = gesture?.promptId ?? crypto.randomUUID();
-                  const send = async () => {
-                    // While the pane reconnects, the start and prompt wait for the link: the prompt is already
-                    // drawn (startingSends.ts) and nothing is refused for the link (offlineSends.ts).
-                    await untilLinked();
-                    // Replying to a View Only chat takes it over first (`takeOver`); while the app running it
-                    // still does, the pane asks how and the composer keeps the message. A Claude or Codex desktop
-                    // session acpmux delivers into takes the reply where it runs (`bridgedWatch`).
-                    if (
-                      snapshot.summary?.watching &&
-                      !snapshot.summary.bridged &&
-                      !(await directClient.current?.takeOver())
-                    ) {
-                      throw new Error("watch.notTakenOver");
-                    }
-                    const pick = heldPick(snapshot);
-                    // The chat's start is part of this send: a trust refusal asks the folder's question, keeps
-                    // this prompt (with its gesture) and sends it after Trust (cx-nn3e P0b; only re-running the
-                    // start lost the prompt). A held pick's start waits for this prompt, so it goes with it
-                    // (firstSend.ts).
-                    const start = () =>
-                      callNative("chat.new", {
-                        cwd: projectDraft,
-                        peer: directClient.current?.newChatPeer(),
-                        ...pick,
-                      }).then(
-                        (started) => {
-                          if (started) rememberStart();
-                        },
-                        (error: unknown) => {
-                          // A queued row joins the new chat's hold (trustHeld.ts) and is sent after Trust; Start Agent
-                          // and View Only chats keep it in the composer, and Trust sends it from there.
-                          if (isTrustRefusal(error) && !queues) {
-                            if (trustAsk.refused(error, () => composerHandle.current?.send())) holdPrompt.current?.();
-                          } else if (isTrustRefusal(error) && trustAsk.refused(error, heldGoesAfterTrust)) {
-                            holdRefused.current(text, attachments, error, { chat: undefined, cwd: projectDraft });
-                          }
-                          throw error;
-                        },
-                      );
-                    // A View Only chat taken over above answers its waiting question in the chat too.
-                    const deliver = () =>
-                      withdrawForTypedReply(
-                        snapshot.sessionId ? individualPermission : undefined,
-                        directClient.current,
-                        () =>
-                          callNative("chat.send", {
-                            text,
-                            attachments,
-                            accepted: () => accept(true),
-                            drawnAs: promptId,
-                            steer,
-                            ...(gesture ? { gesture } : {}),
-                          }),
-                      );
-                    // A new chat has no bridged session to take over: start, then (or with) the prompt.
-                    if (projectDraft && !snapshot.sessionId)
-                      return startThenSend(start, deliver, Boolean(pick.harness));
-                    if (!snapshot.summary?.bridged) return deliver();
-                    // The bridged session's app is gone: the chat is taken over and the message stays in the
-                    // composer (its send gesture is spent, so the next Return sends it). Only while the chat it
-                    // was sent to is still shown.
-                    const sender = directClient.current;
-                    const sentTo = snapshot.sessionId;
-                    const stillShown = () => directClient.current === sender && sessionIdRef.current === sentTo;
-                    return deliver().catch(async (error: unknown) => {
-                      if (bridgeGone(error) && stillShown() && (await sender?.takeOver())) {
-                        throw new Error("watch.notTakenOver");
-                      }
-                      throw error;
-                    });
-                  };
-                  // The composer holding the prompt: a refusal arriving after the pane swapped it (when the
-                  // session starts) restores the prompt into the one shown now.
-                  const holder = composerHandle.current;
-                  const sentOn = directClient.current;
-                  // Start Agent's Return; ⌘Return (onOpenInWindow, below) opens a window instead.
-                  if (surfaceRef.current === "quick") startInBackground(text, taken);
-                  const turn = send();
-                  turn.then(() => promptLanded.current(), cancelOpenInWindow);
-                  // Taken, or refused before acpmux took it (later turn failure is the transcript's). A trust
-                  // refusal that joined the hold (`holdRefused`) counts as taken: it waits in the queue. One lost
-                  // to a dropped connection is held until the host's resend shows on the next connection; only
-                  // one that never shows says "Not sent" and comes back (lostPrompt.ts).
-                  const held = Promise.race([taken, turn.then(() => true as const)]).catch(async (error: unknown) => {
-                    if (heldRefusal(error)) return true as const;
-                    if (lostPrompt(error)) {
-                      if (await resentAfterLoss(error, connectedClients, sentOn)) return true as const;
-                      const line = heldSendNotice(error, attachments);
-                      if (line) directClient.current?.notice(line);
-                    }
-                    throw error;
-                  });
-                  if (queues) {
-                    startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
-                    return true;
-                  }
-                  held.catch(() => {
-                    if (composerHandle.current === holder) return;
-                    if (composerHandle.current) composerHandle.current.restore(text, attachments);
-                    else heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
-                  });
-                  return held;
-                },
-              ),
-            )}
+                  throw error;
+                });
+              };
+              // The composer holding the prompt: a refusal arriving after the pane swapped it (when the
+              // session starts) restores the prompt into the one shown now.
+              const holder = composerHandle.current;
+              const sentOn = directClient.current;
+              // Start Agent's Return; ⌘Return (onOpenInWindow, below) opens a window instead.
+              if (surfaceRef.current === "quick") startInBackground(text, taken);
+              const turn = send();
+              turn.then(() => promptLanded.current(), cancelOpenInWindow);
+              // Taken, or refused before acpmux took it (later turn failure is the transcript's). A trust
+              // refusal that joined the hold (`holdRefused`) counts as taken: it waits in the queue. One lost
+              // to a dropped connection is held until the host's resend shows on the next connection; only
+              // one that never shows says "Not sent" and comes back (lostPrompt.ts).
+              const held = Promise.race([taken, turn.then(() => true as const)]).catch(async (error: unknown) => {
+                if (heldRefusal(error)) return true as const;
+                if (lostPrompt(error)) {
+                  if (await resentAfterLoss(error, connectedClients, sentOn)) return true as const;
+                  const line = heldSendNotice(error, attachments);
+                  if (line) directClient.current?.notice(line);
+                }
+                throw error;
+              });
+              if (queues) {
+                startingSends.add(text, attachments, () => held, undefined, promptId, { sent: true });
+                return true;
+              }
+              held.catch(() => {
+                if (composerHandle.current === holder) return;
+                if (composerHandle.current) composerHandle.current.restore(text, attachments);
+                else heldBack.current = [...(heldBack.current ?? []), { text, attachments }];
+              });
+              return held;
+            })}
             // A prompt held while the agent starts returns to the composer; else Stop stops the turn.
             onResume={
               interruptedResumeOwner

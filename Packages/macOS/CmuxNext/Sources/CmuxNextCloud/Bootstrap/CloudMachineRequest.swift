@@ -90,6 +90,9 @@ public struct CloudMachineRequest: Equatable, Sendable {
     public var chatPlanMax: CloudChatSize?
     /// The bytes of the chat's folder, as its start counted them; nil: not counted.
     public var chatFolderBytes: Int64?
+    /// The size a projected folder's footprint wants (the start's ``CloudChatSize`` from its preflight's `footprint_size`),
+    /// already within the plan: the create asks at least its vCPUs, memory and disk whatever ``chatPlanMax`` says. Nil: none.
+    public var chatFootprint: CloudChatSize?
 
     /// The create's `size` axes for a chat's folder, never below the default machine's `cpu`, `memoryMb` and `diskMb`.
     /// The disk is at least ``chatSize``'s and ``chatDiskMb``. ``chatSize`` is picked for its disk, so its vCPUs and
@@ -97,6 +100,13 @@ public struct CloudMachineRequest: Equatable, Sendable {
     /// that needs a large disk never asks more vCPUs than the plan gives, which the server refuses. One case keeps the
     /// size's whole row: a folder the disk asked does not hold, whose create the server is to refuse with its upgrade.
     public func atLeast(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
+        let sized = atLeastForFolder(cpu: cpu, memoryMb: memoryMb, diskMb: diskMb)
+        guard let chatFootprint else { return sized }
+        return (max(sized.cpu, chatFootprint.cpu), max(sized.memoryMb, chatFootprint.memoryMb), max(sized.diskMb, chatFootprint.diskMb))
+    }
+
+    /// ``atLeast(cpu:memoryMb:diskMb:)`` for the folder's disk alone (``chatSize``), before its footprint.
+    private func atLeastForFolder(cpu: Int, memoryMb: Int, diskMb: Int) -> (cpu: Int, memoryMb: Int, diskMb: Int) {
         guard let chatSize else { return (cpu, memoryMb, diskMb) }
         let disk = max(diskMb, chatSize.diskMb, chatDiskMb ?? 0)
         let floor = chatFolderBytes.map { CloudChatSize.floorDiskBytes($0) ?? .max } ?? 0

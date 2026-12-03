@@ -163,7 +163,7 @@ final class AppControl {
         #if DEBUG || CMUX_BENCH_HOOKS
         // The newest action runs and the over-budget counters (zero-latency.md, the budget contract).
         service.router.register([budget.method(registry: registry)])
-        service.router.register(DebugHibernationControl.methods(services) + [services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + the CU floating preview for ui-proof looks
+        service.router.register(DebugHibernationControl.methods(services) + [.debugPerf { [weak services] in services?.cache.cef.trackerStats.reportFields ?? [:] }, services.computerUsePreviews.floatingPreviewDebugMethod(menu: services.menuBarExtra)])  // + debug.perf, and the CU floating preview for ui-proof looks
         service.router.register([services.chiefPetMini.debugMethod(), services.personInput.actAsMe.debugMethod()])  // debug.chief_pet, debug.act_as_me: captures
         service.router.register(DebugWindowsControl.methods(services) + [services.daemon.debugControlMethod { [weak services] in services?.windows.controllers.map { (id: $0.state.id, shows: $0.recoveryShows) } ?? [] }, services.daemon.debugRequestLatencyMethod()] + services.daemon.creationHold.methods + services.daemon.closeReadHold.methods)
         terminalDisplayProbe.terminals = { [weak services] in services?.cache.terminals.map { ($0.key, $0.value.session) } ?? [] }
@@ -407,6 +407,10 @@ final class AppControl {
             // The app's resign and become-active path without activating it (DebugAppActivation).
             .mainActor("debug.app_activation") { call in
                 .value(DebugAppActivation.send(call.params))
+            },
+            // The main window off the screen and back without activating, its page layers sampled (CEFPageRevealProbe).
+            .mainActor("debug.page_reveal") { [probe = CEFPageRevealProbe()] call in
+                .value(CmuxNextSettings.JSONValue(foundation: probe.run(action: call.params["action"]?.stringValue ?? "samples")) ?? .null)
             },
             .mainActor("debug.palette.capture") { [weak services] call in
                 guard let services else { return .value(.null) }
@@ -693,6 +697,11 @@ final class AppControl {
             .mainActor("debug.sidebar_group_drag") { [weak services] call in
                 guard let services else { return .value(.null) }
                 return .value(DebugSidebarGroupDrag.run(call.params, services: services))
+            },
+            // `debug.views_at {x, y}`: every view of the main window over a window point, with its layer's moves and masks.
+            .mainActor("debug.views_at") { [weak services] call in
+                guard let window = services?.windows.controllers.first?.window else { return .value(.object(["error": .string("no window")])) }
+                return .value(CmuxNextSettings.JSONValue(foundation: ViewsAtReport.report(in: window, x: call.params["x"]?.doubleValue ?? 0, y: call.params["y"]?.doubleValue ?? 0)) ?? .null)
             },
             // `debug.view_key {view, key, modifiers?, window?}`: a real key-down/up into a
             // named view made first responder; `debug.focus_ring`: the sidebar's ring (cx-tupd).
