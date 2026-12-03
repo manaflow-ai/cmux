@@ -159,9 +159,10 @@ class FeedNewPillCase: XCTestCase {
 }
 
 /// The launch arguments that turn on the Feed's DEV switch (`features.feed`, off by default: the Feed tab is
-/// hidden until it is on, as `cmux-dev://switch?name=features.feed&value=on` turns it on by hand). Every UI
-/// test that opens the Feed launches with them, right after `-cmux-mobile-tab feed`.
-let feedSwitchOn = ["-cmux-dev-switch", "features.feed=on"]
+/// hidden until it is on, as `cmux-dev://switch?name=features.feed&value=on` turns it on by hand), in the form
+/// `DevSwitches.prepareAtLaunch` reads (`-devswitch.<name> <value>`). Every UI test that opens the Feed
+/// launches with them, right after `-cmux-mobile-tab feed`.
+let feedSwitchOn = ["-devswitch.features.feed", "on"]
 
 /// Past the setup screens to the Feed: taps through first-run setup whenever a page shows
 /// (it can appear after a slow launch), until the Feed's chips are there.
