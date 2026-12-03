@@ -28,8 +28,8 @@ pub(super) fn declared(stream: &str) -> Option<(&'static str, &'static Value)> {
     declared_event(stream).map(|(reads, params, _)| (reads, params))
 }
 
-/// A stream with a body (`body` in the table, such as `terminal.input`) names its own `scope`, which
-/// the app must hold besides what its `reads` op needs; `None` for an invalidation stream.
+/// A stream with a body (`body` in the table, such as `terminal.input`) names its own `scope`, the
+/// one scope an app needs to hear it (`stream_readable`); `None` for an invalidation stream.
 pub(super) fn own_scope(stream: &str) -> Option<&'static str> {
     declared_event(stream).and_then(|(_, _, own)| own)
 }

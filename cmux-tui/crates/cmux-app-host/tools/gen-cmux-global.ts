@@ -401,7 +401,7 @@ export function generate(): Record<string, string> {
     "system_calendar.events": { scope: "system_calendar:read", class: "read" },
     "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" },
     // Short visual effects the Mac app plays (EffectAppOps in CmuxNextApps): sparks at a terminal's cursor and a
-    // nudge of the front window, rate-limited per app, none under Reduce Motion; nothing per frame is the extension's.
+    // nudge of the front window, rate-limited (sparks per app, the shake for every app together), none under Reduce Motion; nothing per frame is the extension's.
     "effect.sparks": { scope: "effect:write", class: "mutation" },
     "effect.shake": { scope: "effect:write", class: "mutation" }
   }
@@ -544,7 +544,7 @@ ${render(root, "  ")}
   effect: {
     /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
     sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
-    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second per app. */
+    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
     shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
   palette: CmuxPalette
