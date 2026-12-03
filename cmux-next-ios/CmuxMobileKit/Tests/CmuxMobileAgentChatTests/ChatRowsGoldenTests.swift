@@ -46,8 +46,8 @@ import UIKit
     }
 
     /// Each row the list shows: its id, its kind and a hash of what it holds (its text, a tool's name
-    /// and state, a fold's state, its gap) and of the text it draws that depends on time (a fold's
-    /// "Worked for …" line, a tool's duration), compared exactly. Left out of the first part only:
+    /// and state, its gap) and of the text it draws that depends on time (a tool's or a group's
+    /// duration), compared exactly. Left out of the first part only:
     /// the store stamps a tool call's start and end with the time it applied the record, and a
     /// thought gets a random id, both of which differ per run (the store has no clock seam).
     static func rows(_ list: ChatTranscriptList) -> String {
@@ -58,7 +58,7 @@ import UIKit
         }.joined(separator: ";")
     }
 
-    /// The time-dependent text a row draws: a fold's line, a tool's or a group's duration.
+    /// The time-dependent text a row draws: a tool's or a group's duration.
     static func drawnTimes(_ kind: ChatRow.Kind) -> String {
         let wording = ToolWording()
         func time(_ calls: [ACPToolCall]) -> String {
@@ -67,7 +67,6 @@ import UIKit
             return wording.duration(seconds)
         }
         switch kind {
-        case .worked(let fold): return fold.label + " [" + fold.rows.map { drawnTimes($0.kind) }.joined(separator: ",") + "]"
         case .tool(let call): return time([call])
         case .toolGroup(let calls, _): return time(calls)
         default: return ""
