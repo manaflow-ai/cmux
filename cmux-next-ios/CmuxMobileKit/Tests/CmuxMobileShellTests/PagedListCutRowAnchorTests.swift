@@ -62,7 +62,7 @@ import UIKit
         settle(list)
 
         // The person scrolls past row 10 (its rows measure on the way), then to 20 pt into it, and lets
-        // go: row 10 is cut 20 pt by the top edge (as a person scrolls: the test stands in for the finger).
+        // go: row 10 is cut 20 pt by the top edge (a code scroll at rest is put back by the list).
         list.tracksInTests = true
         for _ in 0 ..< 2 {
             let row10 = try #require(list.layoutAttributesForItem(at: IndexPath(item: 10, section: 0))?.frame.minY)

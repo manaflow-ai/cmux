@@ -373,10 +373,11 @@
       "id": "feed-reply-above-keyboard",
       "title": "Reply on a Feed row shows its reply field above the keyboard, moving the list only as far as it must",
       "source": ["regression:23"],
-      "kit": [],
-      "ui": ["FeedShowMoreAnchorUITests"],
+      "kit": ["CmuxMobileLiveTests/FeedReplyRevealTests", "CmuxMobileLiveTests/FeedReaderPlaceTests"],
+      "ui": ["FeedReplyKeyboardUITests", "FeedShowMoreAnchorUITests"],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedReplyReveal.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift"
@@ -501,6 +502,22 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
+      ]
+    },
+    {
+      "id": "feed-reader-stays",
+      "title": "The Feed's rows the person reads stay where they are while rows arrive or change above them, at rest, under a finger, in a fling and as it settles; only the true top shows new rows where they land",
+      "source": ["regression:25"],
+      "kit": ["CmuxMobileLiveTests/FeedReaderStaysTests", "CmuxMobileLiveTests/FeedShiftProbeStallTests", "CmuxMobileLiveTests/FeedShiftFingerTests", "CmuxMobileLiveTests/FeedShiftDecelerationStepTests", "CmuxMobileLiveTests/FeedHeldApplyTests"],
+      "ui": ["FeedArrivalShiftUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedDecelerationJudge.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedShiftProbe.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStress.swift",
+        "cmux-next-ios/UITests/FeedArrivalShiftUITests.swift"
       ]
     },
     {

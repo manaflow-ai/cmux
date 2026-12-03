@@ -64,6 +64,8 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     init(store: FeedStore) {
         self.store = store
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardWillChangeFrame(_:)),
+                                               name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         followMinuteClock()
     }
 
@@ -297,10 +299,11 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         }
         #if DEBUG
         if FeedStressRig.shared.config.autoscrollPasses != nil { FeedScreenRig.scroller.attach(scroll) }
+        if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
         FeedShiftProbe.shared.attach(scroll, rowCount: { [weak self] in self?.rows.count ?? 0 }, rowTops: { [weak self] in
             // Each row at its own rect in the list (PagedList's row geometry), not its cell mid-update.
             self?.shownRows().compactMap { shown in
-                shown.cell.layout.map { ("feed.row.\($0.key.item.id)", shown.rect.minY) }
+                shown.cell.layout.map { ($0.key.item.id, shown.rect.minY) }
             } ?? []
         })
         #endif
@@ -552,17 +555,18 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         holdingTop = false
     }
 
-    /// Reply opens (or closes) the row's composer. Opening, as the Feed's table did: the row scrolls to the
-    /// list's bottom edge once it has its new height (the next layout pass), and its field takes the keyboard.
-    /// The keyboard shortens the list itself (SwiftUI's keyboard safe area), so the row's bottom is above it.
     func rowToggleReply(_ id: String) {
         let opening = !(states[id]?.replying ?? false)
+        replyAsk.ask(opening ? id : nil)
         mutateState(id) { $0.replying = opening }
         guard opening else { return }
+        replyKeyboardDocked = nil
+        // The field shows above the keyboard once the row has its new height (the next layout pass).
         afterNextLayout { [weak self] in
             guard let self else { return }
-            self.scrollTo(id: id, at: .bottom, animated: true)
+            self.replyAsk.updateEnded(id)
             self.cell(id)?.focusComposer()
+            self.withKeyboardAnimation { self.revealReply(id, "opened") }
         }
     }
 
@@ -577,8 +581,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         let row = FeedRow(item: item, state: state(for: id))
         let new = layout(for: row, width: width)
         if abs(new.height - old.height) > 0.25 || new.composer?.height != old.composer?.height {
-            // A new line: the row grows.
+            // A new line: the row grows, and the field stays above the keyboard.
             schedulePublish()
+            afterNextLayout { [weak self] in self?.revealReply(id, "new line") }
         } else {
             // The draft changes no height: the row keeps its value in the list until the next change.
             cell(id)?.apply(new, item: item)
@@ -745,6 +750,92 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         }
     }
 
+    // MARK: Keyboard
+
+    @ObservationIgnored private var keyboardEnd: CGRect?
+    @ObservationIgnored private var keyboardDuration: TimeInterval = 0.25
+    @ObservationIgnored private var keyboardCurve = UIView.AnimationCurve.easeInOut.rawValue
+    /// The list's bottom inset with no keyboard: room for what floats over the list's bottom.
+    @ObservationIgnored private var bottomRoom: CGFloat = 0
+    @ObservationIgnored private var replyAsk = FeedReplyAsk()
+    @ObservationIgnored private var replyKeyboardDocked: Bool?
+
+    func setBottomRoom(_ room: CGFloat) {
+        guard abs(room - bottomRoom) > 0.25 else { return }
+        bottomRoom = room
+        applyBottomInset()
+    }
+
+    /// The keyboard rises, changes height or goes down: the list's bottom inset follows it, and a reply field
+    /// with the keyboard shows above it, both in the keyboard's own animation.
+    @objc private func keyboardWillChangeFrame(_ note: Notification) {
+        guard let info = note.userInfo, let end = (info[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        keyboardEnd = end
+        keyboardDuration = info[UIResponder.keyboardAnimationDurationUserInfoKey] as? TimeInterval ?? 0.25
+        keyboardCurve = info[UIResponder.keyboardAnimationCurveUserInfoKey] as? Int ?? UIView.AnimationCurve.easeInOut.rawValue
+        guard let list else { return }
+        guard list.window != nil else { return applyBottomInset() }
+        let up = keyboardTop(list) != nil
+        replyKeyboardDocked = up
+        let focused = shownRows().first(where: \.cell.replyFocused)?.cell.layout?.key.item.id
+        let updating = replyAsk.updating
+        let reply = replyAsk.keyboardFrame(docked: up, focused: focused) { states[$0]?.replying == true }
+        withKeyboardAnimation {
+            self.applyBottomInset()
+            if let reply, reply != updating { self.revealReply(reply, "keyboard") }
+        }
+    }
+
+    private func keyboardTop(_ list: UIScrollView) -> CGFloat? {
+        guard let end = keyboardEnd, let window = list.window else { return nil }
+        let frame = window.convert(end, from: window.screen.coordinateSpace)
+        guard frame.height > 0, frame.minY < window.bounds.maxY - 0.5, frame.maxY >= window.bounds.maxY - 1 else { return nil }
+        return list.convert(frame, from: window).minY
+    }
+
+    func applyBottomInset() {
+        guard let list else { return }
+        let top = keyboardTop(list)
+        let inset = FeedReplyReveal.bottomInset(keyboardUp: top != nil, covered: top.map { max(0, list.bounds.maxY - $0) } ?? 0,
+                                                systemInset: list.adjustedContentInset.bottom - list.contentInset.bottom, room: bottomRoom)
+        guard abs(list.contentInset.bottom - inset) > 0.25 else { return }
+        trace("bottom inset \(Int(list.contentInset.bottom))->\(Int(inset)) keyboard=\(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none")")
+        list.contentInset.bottom = inset
+        list.verticalScrollIndicatorInsets.bottom = inset
+    }
+
+    /// Moves the list as little as it can so row `id`'s reply field shows above the keyboard (an action the
+    /// person asked for, SH-11 c): not at all when it already does.
+    private func revealReply(_ id: String, _ why: StaticString) {
+        guard let list, let cell = cell(id), let item = items[id] else { return }
+        let row = FeedRow(item: item, state: state(for: id))
+        guard let composer = layout(for: row, width: width).composer else { return }
+        let top = keyboardTop(list)
+        let rowRect = cell.convert(cell.bounds, to: list)
+        let field = composer.offsetBy(dx: rowRect.minX, dy: rowRect.minY)
+        let inset = list.adjustedContentInset
+        guard let y = FeedReplyReveal.target(
+            field: field, offset: list.contentOffset.y, visibleTop: list.contentOffset.y + inset.top, keyboardTop: top,
+            docked: replyKeyboardDocked, focused: cell.replyFocused, listBottom: list.bounds.maxY,
+            systemInset: inset.bottom - list.contentInset.bottom, ownInset: list.contentInset.bottom,
+            minOffset: -inset.top, maxOffset: list.contentSize.height + inset.bottom - list.bounds.height
+        ) else { return }
+        trace("reply \(id) (\(why)) field \(Int(field.minY - list.contentOffset.y))-\(Int(field.maxY - list.contentOffset.y)) keyboard \(top.map { "\(Int($0 - list.contentOffset.y))" } ?? "none") offset \(Int(list.contentOffset.y))->\(Int(y))")
+        #if DEBUG
+        FeedShiftProbe.shared.correcting { list.contentOffset.y = y }
+        #else
+        list.contentOffset.y = y
+        #endif
+    }
+
+    private func withKeyboardAnimation(_ changes: @escaping () -> Void) {
+        guard keyboardDuration > 0, !reducesMotion() else { return changes() }
+        let curve = UIView.AnimationOptions(rawValue: UInt(max(0, keyboardCurve)) << 16)
+        UIView.animate(withDuration: keyboardDuration, delay: 0, options: [curve, .beginFromCurrentState, .allowUserInteraction]) {
+            changes()
+        }
+    }
+
     // MARK: Scrolling for the demo driver and the screenshot rig
 
     /// Scrolls row `id` to the top of the list (DEBUG rigs: a screenshot of one event), or to `position`.
@@ -758,13 +849,13 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     // MARK: Trace (DEBUG)
 
-    /// DEBUG: what moved the list (a toggled row kept, a rest move), newest last, as the list's
+    /// DEBUG: what moved the list (a reply field shown, the keyboard's inset), newest last, as the list's
     /// accessibility value (UI tests attach it). Release: nothing.
     private func trace(_ line: @autoclosure () -> String) {
         #if DEBUG
         jumpTrace.append(String(format: "%.2f ", CACurrentMediaTime()) + line())
         if jumpTrace.count > traceCap { jumpTrace.removeFirst(jumpTrace.count - traceCap) }
-        list?.accessibilityValue = jumpTrace.joined(separator: "\n")
+        list?.accessibilityValue = jumpTrace.joined(separator: "\n") + FeedShiftProbe.shared.stackText
         #endif
     }
 
@@ -808,7 +899,56 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     }
 
     @ObservationIgnored private var jumpTrace: [String] = []
-    private let traceCap = 40
+    @ObservationIgnored private var traceCap = 40
+    @ObservationIgnored private var shownLink: CADisplayLink?
+    @ObservationIgnored private var lastShown = ""
+
+    /// DEBUG: what the screen can show of an open reply goes to the trace as a `shown` line (its row's top,
+    /// its field and the keyboard's top, in the window) whenever it changed: each run-loop turn's commit, and
+    /// each display frame mid-animation. UI tests: CMUX_MOBILE_FEED_SHOWN_FRAMES=1.
+    func recordShownFrames() {
+        guard shownLink == nil else { return }
+        traceCap = 400
+        let link = CADisplayLink(target: FeedShownFrameTarget(self), selector: #selector(FeedShownFrameTarget.frame(_:)))
+        link.add(to: .main, forMode: .common)
+        shownLink = link
+        // Core Animation commits at the end of each turn (its observer's order is 2,000,000); this reads after it.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true, 2_000_001) { [weak self] observer, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+                self.recordShownFrame(committed: true)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+    }
+
+    func recordShownFrame(committed: Bool) {
+        guard let list, let window = list.window else { return }
+        for cell in shownRows().map(\.cell) {
+            guard let field = cell.shownComposer, let id = cell.layout?.key.item.id else { continue }
+            let row = Self.frame(cell, in: window, shown: !committed), box = Self.frame(field, in: window, shown: !committed)
+            let keyboard = keyboardEnd.map { window.convert($0, from: window.screen.coordinateSpace).minY }
+            let line = "shown \(id) row \(Int(row.minY.rounded())) field \(Int(box.minY.rounded()))-\(Int(box.maxY.rounded())) keyboard \(keyboard.map { "\(Int($0.rounded()))" } ?? "none")"
+            if line != lastShown {
+                lastShown = line
+                trace(line + (committed ? " (commit)" : " (frame)"))
+            }
+            return
+        }
+    }
+
+    /// Where `view` is in `window`: as committed (the model layers), or as shown now (each layer's presentation).
+    private static func frame(_ view: UIView, in window: UIWindow, shown: Bool) -> CGRect {
+        guard shown else { return view.convert(view.bounds, to: window) }
+        var layer: CALayer? = view.layer
+        var rect = (view.layer.presentation() ?? view.layer).bounds
+        while let current = layer, current !== window.layer {
+            let at = current.presentation() ?? current
+            rect = rect.offsetBy(dx: at.frame.minX - at.bounds.minX, dy: at.frame.minY - at.bounds.minY)
+            layer = current.superlayer
+        }
+        return rect
+    }
 
     func demo(_ command: DemoDirector.Command) {
         switch command {
@@ -852,16 +992,24 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     #endif
 }
 
+#if DEBUG
+/// The frame recorder's display-link target (a link keeps its target; the model stays weak).
+@MainActor private final class FeedShownFrameTarget: NSObject {
+    weak var model: FeedPagedModel?
+    init(_ model: FeedPagedModel) { self.model = model }
+    @objc func frame(_ link: CADisplayLink) { model?.recordShownFrame(committed: false) }
+}
+#endif
+
 /// The Feed's events on PagedList: the screen's list, and the one the tests host. UIKit rows (``FeedRowContent``)
 /// at their ``FeedRowLayout``'s height, laid out ahead off the main thread as UIKit prefetches them; the chips and
 /// states above them (`header`); the "N new" pill (`pill`); older events read as the reader nears the end.
-/// `bottomRoom`: room under the last row for what floats over the list's bottom (the New Task button). The
-/// keyboard shortens the list (SwiftUI's keyboard safe area), as it did the Feed's table.
+/// The list's bottom inset is the model's (``FeedPagedModel/setBottomRoom(_:)`` and the keyboard's), as the
+/// Feed's table had it.
 struct FeedEventsList<Header: View, Pill: View>: View {
     let model: FeedPagedModel
     var probe: PagedListProbe?
     var refresh: (@MainActor () async -> Void)?
-    var bottomRoom: CGFloat = 0
     @ViewBuilder var header: () -> Header
     @ViewBuilder var pill: (PagedListNewest) -> Pill
 
@@ -878,10 +1026,9 @@ struct FeedEventsList<Header: View, Pill: View>: View {
             // Back at the newest events, the store's window goes back to its size: events read back from disk
             // while the reader was deep in history go back to disk (as the Feed's table did at its top).
             .pagedOnAwayChange { [model] away in model.awayChanged(away) }
-            .pagedBottomInset(bottomRoom)
             .pagedIdentifier("feed.list")
         if let refresh { list = list.pagedRefresh(refresh) }
-        return list
+        return list.ignoresSafeArea(.keyboard)
     }
 }
 

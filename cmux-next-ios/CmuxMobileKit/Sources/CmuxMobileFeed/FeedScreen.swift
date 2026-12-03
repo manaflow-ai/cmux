@@ -69,6 +69,12 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             model.open = { open($0) }
             probe.scrolling = { [model] moving in model.setMoving(moving) }
             #if DEBUG
+            // FEED-15's probe (CMUX_MOBILE_FEED_SHIFT_PROBE=1) takes PagedList's own offset moves, so a step
+            // that undoes one is judged on the read row's move on screen, and its frame-shift measure.
+            if FeedShiftProbe.enabled {
+                probe.offsetCorrected = { FeedShiftProbe.shared.offsetCorrected($0) }
+                probe.frameShift = { FeedShiftProbe.shared.libraryShift($0) }
+            }
             FeedStressRig.shared.start(store: store)
             // Screenshot rig: CMUX_MOBILE_FEED_SHOT_EVENT=<event id> scrolls that event to the top.
             if let event = ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOT_EVENT"], !event.isEmpty {
@@ -92,6 +98,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
             }
         }
         .onChange(of: store.visibleItems, initial: true) { _, items in model.update(items) }
+        .onChange(of: floatingBottomRoom, initial: true) { _, room in model.setBottomRoom(room) }
         .onChange(of: swipe.demoSerial) {
             if let pending = swipe.demoPerform { model.performSwipe(id: pending.id, action: pending.action) }
         }
@@ -104,8 +111,7 @@ public struct FeedScreen<SidebarItem: ToolbarContent>: View {
     /// thread (verify/feed-perf-20261022.md), the chips and states above them, older events read back
     /// from disk as the reader nears the end.
     private var list: some View {
-        FeedEventsList(model: model, probe: probe, refresh: { [store] in await store.refresh() },
-                       bottomRoom: floatingBottomRoom) { [store, reconnect, appStore] in
+        FeedEventsList(model: model, probe: probe, refresh: { [store] in await store.refresh() }) { [store, reconnect, appStore] in
             FeedListHeader(store: store, reconnect: reconnect).environment(appStore)
         } pill: { [store, model] newest in
             FeedNewPill(newest: newest, store: store, model: model)

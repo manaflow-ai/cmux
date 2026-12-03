@@ -44,6 +44,7 @@ public final class PagedListControl<ID: Hashable & Sendable> {
     var scroll: ((ID, PagedListScrollPosition, Bool, Completion?) -> Void)?
     var bottom: (() -> CGFloat)?
     var frame: ((ID) -> CGRect?)?
+    var focus: ((ID) -> Bool)?
     /// The list it is attached to now (its closures are that list's).
     weak var owner: AnyObject?
 
@@ -68,5 +69,12 @@ public final class PagedListControl<ID: Hashable & Sendable> {
     /// bars: the visible area starts at the list's top content inset, so a row hidden under the bars
     /// can have a positive `minY`. Nil when the list doesn't hold the row.
     public func frame(of id: ID) -> CGRect? { frame?(id) }
+
+    /// Moves VoiceOver to row `id` (a `.layoutChanged` notification with the row's cell), as Reveal in
+    /// List does once its scroll ends: call it from ``scrollTo(_:at:animated:completion:)``'s
+    /// completion on ``PagedListScrollResult/arrived``. False, and nothing posted, when the list
+    /// doesn't hold the row or has no cell for it on screen.
+    @discardableResult
+    public func accessibilityFocus(_ id: ID) -> Bool { focus?(id) ?? false }
 }
 #endif

@@ -674,6 +674,14 @@ final class FeedRowCell: UITableViewCell, UITextViewDelegate, UITextFieldDelegat
         composerText.value?.becomeFirstResponder()
     }
 
+    #if DEBUG
+    /// DEBUG: the open reply field (its capsule), for the list's frame recorder; nil when no reply is open.
+    var shownComposer: UIView? { composerMade && !composer.isHidden ? composer : nil }
+    #endif
+
+    /// The reply field has the keyboard.
+    var replyFocused: Bool { composerText.value?.isFirstResponder == true }
+
     private func applyFooter(_ layout: FeedRowLayout) {
         let styles = NativeTextStyles(category: traitCollection.preferredContentSizeCategory)
         let font = styles.font(.footnote)

@@ -611,9 +611,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             while low > 0, values[ids[low - 1]] != nil { low -= 1 }
             while high + 1 < ids.count, values[ids[high + 1]] != nil { high += 1 }
             newestFirst = ids[low...high].compactMap { values[$0] }
-        } else if !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
-            // The window jumped to rows still on their way from disk (``focus(on:)``): the rows shown
-            // stay until they land, rather than an empty list for a moment. Their edges spin.
+        } else if focused != nil, !reads.isEmpty, !newestFirst.isEmpty, newestFirst.allSatisfy({ order.contains($0.id) }) {
+            // The window jumped to rows still on their way from disk (``focus(on:)``, while its hold
+            // lasts): the rows shown stay until they land, rather than an empty list for a moment.
+            // Their edges spin. Only a focus: the newest-rows jump and every other rebuild show the
+            // rows in memory as before (keeping old rows across the jump moved the reader by the
+            // whole distance once the head landed).
             newerEdge = .loading
             edge = .loading
             return
@@ -669,7 +672,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
 extension PagedListModel where Item: Codable {
     /// A model that keeps about `memory`'s window of rows in memory and the rest on disk.
     public convenience init(direction: PagedListDirection, memory: PagedListMemory, loader: @escaping Loader) {
-        let spill = memory.window == nil ? nil : PagedListSpill<Item>()
+        self.init(direction: direction, memory: memory, deliver: { DispatchQueue.main.async(execute: $0) }, loader: loader)
+    }
+
+    /// The same, with how the spill's answers get to the main thread (``PagedListDeliver``: tests).
+    convenience init(direction: PagedListDirection, memory: PagedListMemory, deliver: @escaping PagedListDeliver,
+                     loader: @escaping Loader) {
+        let spill = memory.window == nil ? nil : PagedListSpill<Item>(deliver: deliver)
         self.init(direction: direction, window: memory.window, spill: spill.map { spill in
             Spill(write: { spill.write($0) }, read: { spill.read($0, done: $1) }, remove: { spill.remove($0) },
                   removeAll: { spill.removeAll() }, stats: { spill.stats($0) })
@@ -679,7 +688,13 @@ extension PagedListModel where Item: Codable {
     /// Reads `source` with a bounded window (``PagedListMemory``); a first page the source has on hand
     /// (``PagedListSource/firstPageNow()``) starts it loaded.
     public convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory) where Source.Item == Item {
-        self.init(direction: direction, memory: memory) { [weak source] cursor in
+        self.init(direction: direction, source: source, memory: memory, deliver: { DispatchQueue.main.async(execute: $0) })
+    }
+
+    /// The same, with how the spill's answers get to the main thread (``PagedListDeliver``: tests).
+    convenience init<Source: PagedListSource>(direction: PagedListDirection, source: Source, memory: PagedListMemory,
+                                              deliver: @escaping PagedListDeliver) where Source.Item == Item {
+        self.init(direction: direction, memory: memory, deliver: deliver) { [weak source] cursor in
             guard let source else { throw CancellationError() }
             return try await source.page(after: cursor)
         }

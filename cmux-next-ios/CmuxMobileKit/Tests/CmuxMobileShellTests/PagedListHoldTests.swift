@@ -166,14 +166,15 @@ import UIKit
         _ = before
     }
 
-    /// Rows that arrive while the person scrolls apply at once (only reorders wait).
+    /// A row that arrives below the reader while the person scrolls applies at once (a reorder, and a
+    /// row arriving above the reader, wait: PagedListMembershipTests).
     @Test func anArrivalWhileScrollingAppliesAtOnce() throws {
         let host = Host { $0.holdsReorders = true }
         host.show(Host.rows(0 ..< 20), Host.rows(20 ..< 80))
         host.settle()
         try host.scroll(toRow: 40)
         host.list.tracksInTests = true
-        host.show(Host.rows(0 ..< 20) + [Row(id: 1_000)], Host.rows(20 ..< 80))
+        host.show(Host.rows(0 ..< 20), Host.rows(20 ..< 80) + [Row(id: 1_000)])
         host.settle()
         host.list.tracksInTests = false
         #expect(host.controller.heldReorders == 0)
@@ -335,19 +336,39 @@ import UIKit
     /// full-width one reused (review M2).
     @Test func editModeDoesNotReuseFullWidthHeights() throws {
         let host = Host(appearance: .plain) { $0.canEdit = { _ in true } }
+        host.controller.measuredIDs = []
         host.controller.update(items: (0 ..< 10).map { Row(id: $0, tall: true) }, edge: .end)
         host.settle()
         let full = host.controller.rowMeasures
+        let measuredFull = Set(host.controller.measuredIDs ?? [])
+        host.controller.measuredIDs = []
         host.controller.setEditing(true)
         host.settle()
         #expect(host.list.isEditing)
         #expect(host.controller.rowMeasures > full, "no row measured again in edit mode")
-        let inEdit = host.controller.rowMeasures
+        // Every row shown measured again narrowed: none reused its full-width height.
+        let measuredInEdit = Set(host.controller.measuredIDs ?? [])
+        let shown = Set(host.list.indexPathsForVisibleItems.compactMap { host.controller.rowID(at: $0) })
+        #expect(!shown.isEmpty)
+        #expect(shown.isSubset(of: measuredInEdit), "edit mode reused full-width heights: shown \(shown), measured \(measuredInEdit)")
+        // Leaving edit mode can measure a row at full width for the first time: the edit-mode pass
+        // also sizes the row just past the bottom edge (fleet log of 2026-12-03: its only full-width
+        // measure came as edit mode ended). Only such rows measure then. The rows are as tall in both
+        // modes here, so leaving edit mode moves nothing and prepares no new row.
+        host.controller.measuredIDs = []
         host.controller.setEditing(false)
         host.settle()
+        let measuredLeaving = host.controller.measuredIDs ?? []
+        #expect(Set(measuredLeaving).isDisjoint(with: measuredFull),
+                "rows measured at full width before measured again leaving edit mode: \(measuredLeaving)")
+        #expect(Set(measuredLeaving).isSubset(of: measuredInEdit),
+                "a row first seen leaving edit mode measured (\(measuredLeaving)); only rows first sized in edit mode may")
+        let beforeAgain = host.controller.rowMeasures
+        host.controller.measuredIDs = []
         host.controller.setEditing(true)
         host.settle()
-        #expect(host.controller.rowMeasures == inEdit, "edit-mode heights were not kept for the next time")
+        #expect(host.controller.rowMeasures == beforeAgain,
+                "edit-mode heights were not kept for the next time: \(host.controller.measuredIDs ?? []) measured again")
     }
 
     /// A reorder held under a finger, then the list leaves the screen and a newer update arrives:
