@@ -11,6 +11,7 @@
 export const SITE_URL = "https://cmux.com";
 export const ORGANIZATION_ID = `${SITE_URL}/#organization`;
 export const SOFTWARE_APPLICATION_ID = `${SITE_URL}/#app`;
+export const WEBSITE_ID = `${SITE_URL}/#website`;
 
 /** Profiles linked in the site's own UI (footer, Community page). */
 export const officialProfiles = {
@@ -151,11 +152,31 @@ export function softwareApplicationJsonLd() {
   };
 }
 
-/** The site-wide graph the root layout puts in every page's <head>. */
-export function siteIdentityJsonLd() {
+/** The WebSite, published by the Organization. DESCRIPTION is the page locale's home description. */
+export function webSiteJsonLd(site: { description: string; image: string }) {
+  return {
+    "@type": "WebSite",
+    "@id": WEBSITE_ID,
+    name: "cmux",
+    url: SITE_URL,
+    description: site.description,
+    image: site.image,
+    publisher: { "@id": ORGANIZATION_ID },
+  };
+}
+
+/**
+ * The site-wide graph the root layout puts in every page's <head>: one block,
+ * so every `@id` reference in it resolves without merging separate scripts.
+ */
+export function siteIdentityJsonLd(site: { description: string; image: string }) {
   return {
     "@context": "https://schema.org",
-    "@graph": [organizationJsonLd(), softwareApplicationJsonLd()],
+    "@graph": [
+      organizationJsonLd(),
+      webSiteJsonLd(site),
+      softwareApplicationJsonLd(),
+    ],
   };
 }
 

@@ -96,6 +96,28 @@ describe("site identity JSON-LD", () => {
     expect((application.offers as Node).price).toBe("0");
   });
 
+  test("the WebSite node is in the Organization's graph, so its publisher reference resolves", async () => {
+    const tree = await RootLayout({ children: <main>page</main> });
+    const html = renderToStaticMarkup(tree);
+    const graphs = [
+      ...html.matchAll(
+        /<script type="application\/ld\+json">([\s\S]*?)<\/script>/g,
+      ),
+    ]
+      .map((match) => JSON.parse(match[1]) as Node)
+      .filter((block) => Array.isArray(block["@graph"]));
+    expect(graphs).toHaveLength(1);
+    const nodes = graphs[0]["@graph"] as Node[];
+    const webSite = byType(nodes, "WebSite");
+    const organization = byType(nodes, "Organization");
+
+    expect(webSite["@id"]).toBe("https://cmux.com/#website");
+    expect(webSite.url).toBe("https://cmux.com");
+    expect(webSite.publisher).toEqual({ "@id": organization["@id"] });
+    expect(typeof webSite.description).toBe("string");
+    expect((webSite.description as string).length).toBeGreaterThan(0);
+  });
+
   test("a closing script tag in the data cannot end the script early", async () => {
     const { serializeJsonLd } = await import("../app/lib/site-identity");
     const serialized = serializeJsonLd({ name: "</script><script>x" });
