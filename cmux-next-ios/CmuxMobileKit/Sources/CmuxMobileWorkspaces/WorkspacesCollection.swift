@@ -83,6 +83,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// A finger began to scroll the list (a pressed row's warm ahead lets go).
+    var scrollBegan: (() -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -539,6 +541,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             pullToRefresh = nil
             collectionView.accessibilityRefresh = nil
         }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        actions?.scrollBegan?()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

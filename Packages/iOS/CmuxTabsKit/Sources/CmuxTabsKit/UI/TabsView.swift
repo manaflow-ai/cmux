@@ -861,6 +861,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if !chrome.swiping { chrome.swiping = true }
         let atFirst = (activeIndex ?? 0) == 0
         chrome.swipeOffset = dx > 0 && atFirst ? dx * 0.25 : dx
+        // The tab the swipe heads to starts its content now, once per direction.
+        if case .tab(let tab)? = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
+            chrome.swipeWarmed = tab.id
+            source.warmAhead(tab.id)
+        }
     }
 
     private func swipeEnded(_ dx: CGFloat, _ predicted: CGFloat) {
@@ -891,6 +896,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 chrome.swipeOffset = 0
                 chrome.swiping = false
             }
+            chrome.swipeWarmed = nil
         }
     }
 }
