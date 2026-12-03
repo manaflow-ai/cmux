@@ -97,6 +97,18 @@
 //!   other, now by the full manifest's entry indices, while a stream still open from before the
 //!   extend goes on speaking the head's. A dial with neither flag acts as before.
 //!
+//! `projection-head-only-v1` (the whole folder never comes): a head mount whose extend cannot
+//! come (the Mac's listing failed, the machine refused it, or the Mac gave up) ends at its head
+//! instead of holding the folder's sync barrier for good, where every tool waited 30 s and was
+//! refused "Repository sync is not ready":
+//! - `{"id", "cmd": "projection.head_only", "name", "reason"}` from the Mac marks the barrier
+//!   ready with only the head (`cmux_git::sync_barrier::Sync::complete_partial`, `reason` as its
+//!   note), and the agents working in the folder are told once what is missing
+//!   ([`head_only_notice`]): `{"id", "ok": true, "data": {"ended"}}` (`false`: no head was held);
+//! - a head mount with no Mac dial attached for [`HEAD_ALONE_GRACE`] (the Mac quit or went away
+//!   before its extend; an extend still on its way attaches first) ends the same way on its own;
+//! - an extend that comes after either still mounts the whole folder and takes the note away.
+//!
 //! Served where `fs-v1` is (a Cloud host), on Linux; anywhere else a dial is answered
 //! `projection.unavailable`.
 //!
@@ -130,6 +142,8 @@ use serde_json::{Value, json};
 pub const PROJECTION_CAPABILITY: &str = "projection-v1";
 /// The capability that carries `"head"` and `"extend"` on `projection.serve`.
 pub const PROJECTION_EXTEND_CAPABILITY: &str = "projection-extend-v1";
+/// The capability that carries [`HEAD_ONLY`] (module docs).
+pub const PROJECTION_HEAD_ONLY_CAPABILITY: &str = "projection-head-only-v1";
 /// The wire version a `projection.serve` line and its answer name for binary lines and packed
 /// answers (module docs).
 pub const WIRE: u32 = 2;
@@ -160,6 +174,20 @@ pub const WARM_MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub const UNSYNCED: &str = "projection.unsynced";
 /// How much of the folder this machine holds (module docs).
 pub const SYNC_STATUS: &str = "projection.sync_status";
+/// The whole folder will not come: a head mount ends at its head (module docs).
+pub const HEAD_ONLY: &str = "projection.head_only";
+/// How long a head mount waits with no Mac dial attached before it ends at its head (module docs).
+/// Past the Mac's listing of a large folder (about 45 s for 2.4 million entries) and its extend's
+/// first retries, so a Mac still on its way is never cut short.
+pub const HEAD_ALONE_GRACE: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+#[path = "projection_bulk.rs"]
+mod bulk;
+#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
+use bulk::bulk_copy_enabled;
+#[cfg(test)]
+use bulk::bulk_copy_line;
+#[cfg(target_os = "linux")]
+use bulk::spawn_bulk_copy;
 #[path = "projection_sync_status.rs"]
 mod sync_status;
 /// How long after the daemon starts the first reaper pass runs (acpmux starts beside it).
@@ -409,7 +437,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
     let cmd = object.get("cmd")?.as_str()?;
     [SERVE, LAYER, FILES, DROP, BROUGHT_BACK, RELEASE, DETACH, PIN, UNPIN, PINS, WARM, UNSYNCED]
         .into_iter()
-        .chain([SYNC_STATUS])
+        .chain([SYNC_STATUS, HEAD_ONLY])
         .find(|known| *known == cmd)
 }
 
@@ -418,7 +446,7 @@ pub fn frame_command(line: &str) -> Option<&'static str> {
 #[must_use]
 pub fn advertised() -> Vec<&'static str> {
     if cfg!(target_os = "linux") && crate::fs_ops::installed().is_some() {
-        vec![PROJECTION_CAPABILITY, PROJECTION_EXTEND_CAPABILITY]
+        vec![PROJECTION_CAPABILITY, PROJECTION_EXTEND_CAPABILITY, PROJECTION_HEAD_ONLY_CAPABILITY]
     } else {
         Vec::new()
     }
@@ -547,6 +575,14 @@ fn serve_dial<R: Read, W: Write + Send + 'static, F: Write + Send + 'static>(
     #[cfg(target_os = "linux")]
     projected.away.back();
     projected.link.serve_with(reader, framed(writer), projected.ext());
+    // A head left without its Mac ends at its head once no dial comes back (module docs).
+    #[cfg(target_os = "linux")]
+    if let Some(name) = serde_json::from_str::<Value>(first)
+        .ok()
+        .and_then(|line| line.get("name").and_then(Value::as_str).map(str::to_owned))
+    {
+        watch_head_alone(name, projected);
+    }
 }
 
 /// Where an away episode's notice goes: `(mount point, chat also told, prompt id, notice title,
@@ -660,6 +696,9 @@ struct WayBackLine {
     /// [`DETACH`]'s chat: the one that removed the folder.
     #[serde(default)]
     chat: Option<String>,
+    /// [`HEAD_ONLY`]'s reason: why the whole folder will not come.
+    #[serde(default)]
+    reason: Option<String>,
     /// [`LAYER`]: leave dependency, cache and build folders out of the listing
     /// (`cmux_projection::layer::Layer::collect_pruned`); they follow it as `pruned_bytes`.
     #[serde(default)]
@@ -798,6 +837,7 @@ fn way_back_answer(
         DETACH => Ok((detach(&line, &state)?, WayBackBody::None)),
         PIN | UNPIN | PINS | WARM => Ok((pin_answer(cmd, &line)?, WayBackBody::None)),
         SYNC_STATUS => Ok((sync_status::answer(&line)?, WayBackBody::None)),
+        HEAD_ONLY => Ok((head_only(&line)?, WayBackBody::None)),
         _ => {
             end(
                 &mut projections().lock().unwrap_or_else(PoisonError::into_inner),
@@ -1406,6 +1446,14 @@ fn attach(
     }) {
         attached_in(&state, &at);
         drop(table);
+        // The Mac is back: a bulk copy its absence stopped goes on from where it stopped, instead
+        // of leaving the folder half synced until the next mount.
+        #[cfg(target_os = "linux")]
+        if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref())
+            && projected.overlay.bulk_resume_after_away()
+        {
+            spawn_bulk_copy(projected.overlay.clone(), projected.link.clone(), line.name);
+        }
         let data = json!({"at": at, "attached": true, "read_only": projected.read_only});
         return Ok((projected.clone(), with_pins(data, &projected)));
     }
@@ -1528,6 +1576,19 @@ fn extend(
     Err(("projection.unavailable", "projected folders mount on Linux only".into()))
 }
 
+/// The head manifest's files, by path from the folder: the sync barrier's ledger lines
+/// (`cmux_git::sync_barrier::ledger_holds`) for a read of one of them, which the mount answers
+/// before the extend (Read README.md in a folder whose whole listing still comes: it waited the
+/// hook's 30 s and was refused). Files only: a folder's line would claim all of it, and a link's
+/// target may be outside the head.
+fn head_files(manifest: &cmux_projection::manifest::Manifest) -> Vec<String> {
+    use cmux_projection::manifest::Kind;
+    (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
+        .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
+        .map(|index| manifest.path_of(index))
+        .collect()
+}
+
 /// Marks the folder's sync barrier ready, when a `"head": true` dial left it held at the head.
 #[cfg(target_os = "linux")]
 fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
@@ -1536,8 +1597,158 @@ fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
         Some(barrier) => barrier
             .complete()
             .map_err(|error| ("projection.io", format!("marking the folder ready: {error}"))),
+        // A head that already ended at its head ([`end_at_head`]): the whole folder is in now, so
+        // its note goes.
+        None if cmux_git::sync_barrier::partial(&projected.at).is_some() => {
+            whole_again(&projected.at)
+        }
         None => Ok(()),
     }
+}
+
+/// Marks `at` whole with a sync of its own, which takes an ended head's note away
+/// (`Sync::complete`). A reader's probe holds the marker for a moment, so a busy marker is tried
+/// again for a short while.
+#[cfg(target_os = "linux")]
+fn whole_again(at: &Path) -> Result<(), Refusal> {
+    let until = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        match BarrierSync::begin(at) {
+            Ok(sync) => {
+                return sync.complete().map_err(|error| {
+                    ("projection.io", format!("marking the folder whole: {error}"))
+                });
+            }
+            Err(error)
+                if error.kind() == std::io::ErrorKind::WouldBlock
+                    && std::time::Instant::now() < until =>
+            {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            Err(error) => {
+                return Err(("projection.io", format!("marking the folder whole: {error}")));
+            }
+        }
+    }
+}
+
+/// [`HEAD_ONLY`] of projection `line.name`, mounted here (module docs).
+fn head_only(line: &WayBackLine) -> Result<Value, Refusal> {
+    let projected =
+        projections().lock().unwrap_or_else(PoisonError::into_inner).get(&line.name).cloned();
+    let Some(projected) = projected else {
+        return Err((
+            "projection.unknown",
+            format!("projection {} is not mounted here", line.name),
+        ));
+    };
+    let reason = line.reason.as_deref().map(str::trim).filter(|reason| !reason.is_empty());
+    let reason = reason.unwrap_or("the Mac could not send the whole folder's listing");
+    Ok(json!({"ended": end_at_head(&line.name, &projected, reason)?}))
+}
+
+/// Ends a head mount's barrier at its head: the folder reads ready with `reason` as its note
+/// (`cmux_git::sync_barrier::partial`), and the agents working there are told once. False when no
+/// head is held (never one, or the extend or an earlier end took it).
+#[cfg(target_os = "linux")]
+fn end_at_head(name: &str, projected: &Projected, reason: &str) -> Result<bool, Refusal> {
+    let held = projected.barrier.lock().unwrap_or_else(PoisonError::into_inner).take();
+    let Some(barrier) = held else { return Ok(false) };
+    barrier
+        .complete_partial(reason)
+        .map_err(|error| ("projection.io", format!("ending the folder at its head: {error}")))?;
+    eprintln!(
+        "cmux-tui: projection {name}: the whole folder will not come ({reason}); going on with its head"
+    );
+    let (title, body) = head_only_notice(&projected.at, reason);
+    let started = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_millis());
+    if let Some(teller) = away_teller().get() {
+        let prompt_id = format!("projection-head-only-{name}-{started}");
+        teller(&projected.at, None, &prompt_id, &title, &away_prompt(&title, &body));
+    }
+    Ok(true)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn end_at_head(_name: &str, _projected: &Projected, _reason: &str) -> Result<bool, Refusal> {
+    Err(("projection.unavailable", "projected folders mount on Linux only".into()))
+}
+
+/// The title and body of the notice that tells the agent a projected folder ended at its head.
+#[must_use]
+pub(crate) fn head_only_notice(at: &Path, reason: &str) -> (String, String) {
+    let title = "Only the top of a projected folder is on this machine".to_owned();
+    let body = format!(
+        "The Mac could not send the whole listing of {} ({reason}). This machine has the folder's \
+         own files and its harness folders (.claude, .codex, ...); the folders in it may show \
+         empty here, but their files are on the Mac, not missing. To work in one of them, ask the \
+         person to start a Cloud chat in that folder itself; to get one file, run \
+         `cmux link access request PATH` or ask the person. Do not search this machine for them.",
+        at.display()
+    );
+    (title, body)
+}
+
+/// The test hook for [`HEAD_ALONE_GRACE`]: one projection's name and its grace, so a test's
+/// short grace never ends another test's head.
+#[cfg(test)]
+static HEAD_ALONE_GRACE_FOR: Mutex<Option<(String, std::time::Duration)>> = Mutex::new(None);
+
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn head_alone_grace(name: &str) -> std::time::Duration {
+    #[cfg(test)]
+    if let Some((_, grace)) = HEAD_ALONE_GRACE_FOR
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .as_ref()
+        .filter(|(named, _)| named == name)
+    {
+        return *grace;
+    }
+    let _ = name;
+    HEAD_ALONE_GRACE
+}
+
+/// Watches a head mount whose dial just ended: once no Mac dial has been attached for
+/// [`HEAD_ALONE_GRACE`] while its barrier is still held at the head, it ends at its head
+/// ([`end_at_head`]). Stops when the barrier goes (the extend, a [`HEAD_ONLY`]) or the mount is no
+/// longer the one served under `name`.
+#[cfg(target_os = "linux")]
+fn watch_head_alone(name: String, projected: Arc<Projected>) {
+    let held = |projected: &Projected| {
+        projected.barrier.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+    };
+    if !held(&projected) {
+        return;
+    }
+    let _ = std::thread::Builder::new().name("projection-head-alone".into()).spawn(move || {
+        let grace = head_alone_grace(&name);
+        let step = (grace / 20)
+            .clamp(std::time::Duration::from_millis(10), std::time::Duration::from_secs(1));
+        let mut quiet_since = std::time::Instant::now();
+        loop {
+            std::thread::sleep(step);
+            let live = projections()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&name)
+                .is_some_and(|current| Arc::ptr_eq(current, &projected));
+            if !live || !held(&projected) {
+                return;
+            }
+            if projected.link.attached() {
+                quiet_since = std::time::Instant::now();
+            } else if quiet_since.elapsed() >= grace {
+                let reason = "the Mac went away before it sent the whole folder's listing";
+                if let Err((_, error)) = end_at_head(&name, &projected, reason) {
+                    eprintln!("cmux-tui: projection {name}: {error}");
+                }
+                return;
+            }
+        }
+    });
 }
 
 /// `at` as a mount point: absolute, below one of `roots`, and a folder that is empty (made when
@@ -1639,6 +1850,9 @@ fn mount(
     }
     std::fs::create_dir_all(state).map_err(|error| io("making the projection's state", &error))?;
     let meta = std::fs::metadata(state).map_err(|error| io("reading the state folder", &error))?;
+    // A head's files are in place as soon as it mounts (a read fetches them from the Mac), so its
+    // barrier says so ([`head_files`]) and a read-only tool on one goes ahead before the extend.
+    let head_files = if head { head_files(&manifest) } else { Vec::new() };
     let link = Arc::new(cmux_projection::link::Link::default());
     let fetch: Arc<dyn cmux_projection::Fetch> = link.clone();
     let away = {
@@ -1702,20 +1916,7 @@ fn mount(
     // the agent's reads are never behind it. Its report is logged, so a copy that stopped short
     // says why.
     if bulk_copy_enabled(std::env::var_os("CMUX_PROJECTION_BULK_COPY").as_deref()) {
-        let copying = overlay.clone();
-        let named = name.to_owned();
-        let _ = std::thread::Builder::new().name("projection-bulk-copy".into()).spawn(move || {
-            cmux_projection::overlay::bulk::lower_priority();
-            let started = std::time::Instant::now();
-            let report = copying.bulk_copy(
-                &cmux_projection::overlay::bulk::BulkOptions::default(),
-                &std::sync::atomic::AtomicBool::new(false),
-            );
-            eprintln!(
-                "cmux projection: bulk copy of {named}: {}",
-                bulk_copy_line(&report, started.elapsed())
-            );
-        });
+        spawn_bulk_copy(overlay.clone(), link.clone(), name.to_owned());
     }
     let projected = Arc::new(Projected {
         link,
@@ -1734,6 +1935,11 @@ fn mount(
         drop(old_barrier.take());
         // The mount is the head (a few entries): the harness may start, its tools wait for the extend.
         let held = BarrierSync::begin(at).map(|mut barrier| {
+            // Before the head: a reader believes the ledger only past it. A failed write only
+            // leaves readers waiting for the extend, as before.
+            if let Err(error) = barrier.filled(&head_files) {
+                eprintln!("cmux projection {name}: the head's files are not recorded: {error}");
+            }
             barrier.head_ready();
             barrier
         });
@@ -2040,40 +2246,6 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
         (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
     })
-}
-
-/// Whether a projected start copies the rest of its tree behind the mount: on unless
-/// `CMUX_PROJECTION_BULK_COPY` is `0`, `false` or `off`.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_enabled(value: Option<&std::ffi::OsStr>) -> bool {
-    !value.is_some_and(|value| {
-        let value = value.to_string_lossy();
-        ["0", "false", "off"].iter().any(|off| value.eq_ignore_ascii_case(off))
-    })
-}
-
-/// The log line of a finished bulk copy: what it moved, how long it took, and why it ended.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-fn bulk_copy_line(
-    report: &cmux_projection::overlay::bulk::BulkReport,
-    took: std::time::Duration,
-) -> String {
-    let ended = if report.complete {
-        "complete"
-    } else if report.away {
-        "stopped: the Mac went away"
-    } else if report.full {
-        "stopped: the rest does not fit the cache"
-    } else {
-        "stopped: no disk cache, or a fetch failed"
-    };
-    format!(
-        "{ended}; {} files, {} bytes in {} requests, {} ms",
-        report.files,
-        report.bytes,
-        report.requests,
-        took.as_millis()
-    )
 }
 
 #[cfg(test)]

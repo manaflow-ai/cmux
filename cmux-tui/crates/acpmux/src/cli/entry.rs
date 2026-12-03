@@ -255,7 +255,10 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
         // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
         builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
+        builder.on_thread_unpark(|| {
+            crate::daemon::runtime_stall::unparked();
+            crate::gauges::runtime_unparked();
+        });
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -283,11 +286,12 @@ pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
         argv.remove(at);
         return true;
     }
-    if group == "sessions" && (next.is_none() || next.is_some_and(|w| w.starts_with('-'))) {
-        if let Some(slot) = argv.get_mut(at) {
-            *slot = "ls".into();
-            return true;
-        }
+    if group == "sessions"
+        && (next.is_none() || next.is_some_and(|w| w.starts_with('-')))
+        && let Some(slot) = argv.get_mut(at)
+    {
+        *slot = "ls".into();
+        return true;
     }
     false
 }
@@ -799,6 +803,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             // crash-allow: the agent's shell reads the command's own exit code, as if it ran here
             std::process::exit(code)
         }
+        // No daemon: two reads of the person's plan and machines.
+        Some(Command::VmUsage) => match crate::placement::tier_gate::usage_main().await {
+            Ok(()) => Ok(()),
+            Err(e) => errors::exit_with(&e, cli.json),
+        },
         Some(Command::Exec(crate::cli::command::ExecCmd::Trace { last })) => {
             match crate::placement::exec_router::trace_main(last, cli.json) {
                 Ok(()) => Ok(()),

@@ -92,6 +92,7 @@ use zeroize::Zeroizing;
 
 mod cursor_keychain;
 mod device_flow;
+pub(crate) use device_flow::pending;
 use device_flow::{device_stop_error, output_text};
 pub mod github;
 mod hot;
@@ -104,9 +105,12 @@ mod tests;
 /// `_acpmux/agent_login/*`.
 pub const FEATURE: &str = "agent_login";
 /// How long `start` reads the CLI's output for its link.
+/// Past it `start` answers "did not show a sign-in link" and the person starts again.
+// timeout: the CLI prints its link at once; past it the person is told and starts again.
 pub const URL_WAIT: Duration = Duration::from_secs(20);
 /// How long `start` waits, after Claude printed its link, for the page Claude
 /// asked its `BROWSER` to open (it asks right after printing).
+// timeout: an extra only: past it `start` answers with the printed link alone, which signs in too.
 pub const AUTO_URL_WAIT: Duration = Duration::from_secs(2);
 /// The file, in a sign-in's private folder, the `BROWSER` shim saves to.
 const AUTO_URL_FILE: &str = "auto-url";

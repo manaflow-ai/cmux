@@ -299,7 +299,7 @@ extension AgentTabStore {
         }
         tabs.openToolScoped = { [weak services] chat, kind, cwd in
             guard let services else { return false }
-            // A Cloud chat's Browser is its machine's desktop and its Terminal runs there (CloudFrontedChats.openTool, cmux#55413).
+            // A Cloud chat's Browser takes its machine's localhost and its Terminal runs there (CloudFrontedChats.openTool, cmux#55413).
             if let routed = CloudFrontedChats.openTool(kind, chat: chat, cwd: cwd, services: services) { return routed }
             guard let (_, pane) = services.locateTab(chat.key, onMachine: chat.machine), let source = services.paneController(for: pane) else { return false }
             switch ChatColumnPlacement.resolve(from: source, services: services) { case .dockChat, .besideDock: return false; case .here, .tab: if kind == .terminal, services.linkOpener.terminalSplitsAtOnce(from: source) { return false } }

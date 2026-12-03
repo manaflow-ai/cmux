@@ -541,6 +541,9 @@ else:
 #   rebuilding           as building, but its primary macOS leg failed (a runner shutdown, mostly)
 #                        and build-darwin-fallback is rebuilding it, so the tree lands about
 #                        30 min later than a clean run's; await-tree-client.sh waits for it
+#   failed <job> (<rustc error>; ...) (the last attempt): <url>
+#                        an active run's build leg failed on a compile error of the source's, on any
+#                        attempt: no re-run changes it, so the waiter stops at once and names it
 #   failed <job>: <url>  every active run has a failed preflight, build or publish job on its last
 #                        retry attempt, so none publishes the tree; "<job> (the last attempt): <url>"
 #                        when that run is on attempt MAX_ATTEMPTS, so no retry follows either
@@ -580,15 +583,15 @@ for r in active or runs[:1]:
     body="$(github_get "$api/actions/runs/$id/jobs?filter=latest&per_page=100")" || { rm -rf "$jobs_dir"; echo unknown; return 0; }
     printf '%s\n' "$body" > "$jobs_dir/jobs/$id"
   done <<<"$ids"
-  python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
+  CMUX_TUI_CI_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../ci" 2>/dev/null && pwd)" python3 - "$jobs_dir" "$now" "$stall" "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_REPOSITORY:-manaflow-ai/cmux}" <<'PY' 2>/dev/null || echo unknown
 import datetime, json, os, re, sys
 jobs_dir, now, stall, web = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), sys.argv[4]
 runs = {str(r.get("id")): r for r in json.load(open(os.path.join(jobs_dir, "runs.json")))["workflow_runs"] if isinstance(r, dict)}
 # Jobs whose failure means the run publishes no tree: preflight, builds and publish. The
 # primary macOS leg is left out: build-darwin-fallback rebuilds it when it fails.
-REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
+REQUIRED = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$)|publish (to R2|tree-addressed))")
 DARWIN_PRIMARY = re.compile(r"^build / .*-apple-darwin")
-PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-darwin-fallback)?( / |$))")
+PREBUILD = re.compile(r"^(cmux-tui tree preflight$|build(-linux|-linux-retry|-darwin-fallback)?( / |$))")
 # cmux-tui-artifacts-retry re-runs a failed run's failed jobs until attempt MAX_ATTEMPTS
 # (scripts/ci/cmux_tui_artifacts_retry.py): an active attempt before the last is not final.
 # A completed failure retains its error; callers give retries two observations to start.
@@ -599,6 +602,25 @@ def age(stamp):
         return 0
     t = datetime.datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
     return now - int(t.timestamp())
+STOPPED = "stop the Linux legs: the commit does not compile"
+leg_class = None
+try:
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("cmux_tui_linux_retry_plan", os.path.join(os.environ.get("CMUX_TUI_CI_DIR", ""), "cmux_tui_linux_retry_plan.py"))
+    leg_class = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(leg_class)
+except Exception:
+    leg_class = None
+def job_log(job):
+    """The job's log through gh, or None (no gh, no token, a log GitHub does not serve)."""
+    import subprocess
+    repo = os.environ.get("GITHUB_REPOSITORY") or "manaflow-ai/cmux"
+    try:
+        done = subprocess.run(["gh", "api", f"repos/{repo}/actions/jobs/{job.get('id')}/logs"],
+                              capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    except Exception:
+        return None
+    return done.stdout if done.returncode == 0 else None
 failed, stalled = [], []
 for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     run = runs.get(run_id, {})
@@ -606,6 +628,30 @@ for run_id in sorted(os.listdir(os.path.join(jobs_dir, "jobs"))):
     url = run.get("html_url") or f"{web}/actions/runs/{run_id}"
     bad = [j for j in jobs if j.get("conclusion") in ("failure", "timed_out", "cancelled")
            and REQUIRED.match(j.get("name", "")) and not DARWIN_PRIMARY.match(j.get("name", ""))]
+    # COMPILE_ERROR_ENDS_THE_WAIT: a leg of an active run that failed in its compile step on a rustc
+    # error of the source's fails again on every re-run (cmux_tui_artifacts_retry.py never re-runs it),
+    # so it is final now, on any attempt, and the waiter stops at this check with the error named
+    # instead of counting the run's other legs as progress. One log read per such leg; a log that
+    # cannot be read is no evidence and the run reads as before. A leg that lost its runner or failed
+    # in setup is built again in the same run (build-linux-retry), so it stays "building".
+    compile_red = ""
+    if bad and run.get("status") != "completed" and leg_class is not None:
+        for j in bad:
+            if " / build " not in j.get("name", "") or not any(
+                    (s.get("name") or "").startswith(leg_class.VERDICT_STEPS) and s.get("conclusion") == "failure"
+                    for s in j.get("steps") or []):
+                continue
+            kind, why = leg_class.classify(j, job_log(j))
+            if kind == "compile-error":
+                compile_red = f"{j['name']} ({why}; no re-run changes a compile error) (the last attempt): {url}"
+                break
+    # The warm compile check beside the legs (cmux-tui-artifacts.yml compile-check-fleet) found a compile error and
+    # cancelled the Linux legs: final on any attempt, as above.
+    if not compile_red and any(j.get("name") == STOPPED and j.get("conclusion") == "failure" for j in jobs):
+        compile_red = f"{STOPPED} (its warm compile check names the error; no re-run changes a compile error) (the last attempt): {url}"
+    if compile_red:
+        failed.append(compile_red)
+        continue
     if bad and (run.get("status") == "completed" or int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS):
         # "the last attempt": no retry follows, so await-tree-client.sh ends at this check.
         last = " (the last attempt)" if int(run.get("run_attempt") or 1) >= MAX_ATTEMPTS else ""

@@ -87,31 +87,18 @@ export function AgentToolsCard() {
       <section className="group">
         <div className="accounts-sec-head">
           <h3 className="group-title">{t("settingsWindow.agentTools.title")}</h3>
-          {state?.loaded && (
+          {state?.loaded && !on && (
             <div className="accounts-buttons">
-              {!on && (
-                <Button
-                  type="button"
-                  variant="solid"
-                  size="sm"
-                  className="button accounts-primary-btn"
-                  data-agent-tools-action="turnOn"
-                  disabled={working}
-                  onClick={() => run({ action: "turnOn" })}
-                >
-                  {t("settingsWindow.agentTools.add")}
-                </Button>
-              )}
               <Button
                 type="button"
-                variant="ghost"
+                variant="solid"
                 size="sm"
-                className="accounts-sec-action"
-                data-agent-tools-action="refresh"
+                className="button accounts-primary-btn"
+                data-agent-tools-action="turnOn"
                 disabled={working}
-                onClick={() => run({ action: "refresh" })}
+                onClick={() => run({ action: "turnOn" })}
               >
-                Refresh
+                {t("settingsWindow.agentTools.add")}
               </Button>
             </div>
           )}
