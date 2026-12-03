@@ -2383,7 +2383,10 @@ mod tests {
 
     #[test]
     fn a_chat_move_refusal_says_the_apps_reason_in_at_most_300_characters() {
-        assert_eq!(chat_move_reason(Some("This chat is already moving".into())), "This chat is already moving");
+        assert_eq!(
+            chat_move_reason(Some("This chat is already moving".into())),
+            "This chat is already moving"
+        );
         assert_eq!(chat_move_reason(Some("é".repeat(400))).chars().count(), 300);
         assert_eq!(chat_move_reason(None), "the Mac app did not move this chat");
         assert_eq!(chat_move_reason(Some("  ".into())), "the Mac app did not move this chat");
