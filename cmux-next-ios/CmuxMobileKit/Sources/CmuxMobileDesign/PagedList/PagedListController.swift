@@ -794,6 +794,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             self.heldArrivals = 0
             self.heldHeight = 0
             self.newest.arrived = 0
+            self.resetPushes()
             self.probe?.slid?(frames)
         }
         newest.jump = { [weak self] in self?.jumpToNewest() }
@@ -1209,7 +1210,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if arrivals > 0 {
             if follows {
                 if animates {
-                    spring.run(from: collectionView.contentOffset.y)
+                    runSlide(from: collectionView.contentOffset.y)
                 } else {
                     scrollToNewest()
                 }
@@ -1219,7 +1220,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 // drag that starts instead counts them on the indicator.
                 heldArrivals += arrivals
                 probe?.held?(arrivals)
-                spring.run(from: collectionView.contentOffset.y, jump: !animates)
+                runSlide(from: collectionView.contentOffset.y, jump: !animates)
             } else {
                 newest.arrived += arrivals
             }
@@ -1511,7 +1512,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if UIAccessibility.isReduceMotionEnabled || !animatesNewest {
             scrollToNewest()
         } else {
-            spring.run(from: collectionView.contentOffset.y)
+            runSlide(from: collectionView.contentOffset.y)
         }
     }
 
@@ -1925,14 +1926,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             pushedAway = true
             // Frame after frame: a push more than a few frames after the last starts a new run.
             let now = CACurrentMediaTime()
-            awayPushes = now - lastAwayPush > pushGap ? 1 : awayPushes + 1
+            if now - lastAwayPush > pushGap { resetPushes() }
+            awayPushes += 1
+            awayPushDeltas += delta
             lastAwayPush = now
             if awayPushes >= pushesThatStopTheSlide {
                 // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
                 // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
                 // is not.
+                // The whole run is the reader's, the earlier pushes too (the measure saw them as "n").
+                ledger.explain(awayPushDeltas)
                 stopSlideForOutsideMoves()
-                ledger.explain(delta)
                 explainedMoves += 1
                 movedAtRest = true
                 note("P", delta)
@@ -1945,7 +1949,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         // The slide's own steps ("o") and the list's corrections for rows that sized ("c", a pass's) come
         // between pushes and do not break the run (a run more than a few frames apart starts again).
-        if breaksPushes, !pushedAway { awayPushes = 0 }
+        if breaksPushes, !pushedAway { resetPushes() }
         let moved = movedAtRest
         // The place kept is where the reader moved the list: the next pass takes it, not puts back the
         // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
@@ -1987,14 +1991,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// Outside steps in a row that pushed the offset away from the running slide's goal.
     private var awayPushes = 0
+    /// What the pushes of the current run moved the offset by.
+    private var awayPushDeltas: CGFloat = 0
     private var lastAwayPush: CFTimeInterval = 0
     private let pushesThatStopTheSlide = 3
-    /// Longer than a few display frames at 60 Hz (a test on a busy simulator may allow more).
-    var pushGap: CFTimeInterval = 0.05
+    /// Several display frames at 60 Hz, so a driver that hitches a frame or two keeps its run (a test on
+    /// a busy simulator may allow more).
+    var pushGap: CFTimeInterval = 0.1
+    private func resetPushes() {
+        awayPushes = 0
+        awayPushDeltas = 0
+    }
+    /// Starts the newest-rows slide (or carries it on): a run of pushes from an earlier slide does not
+    /// count toward this one.
+    private func runSlide(from offset: CGFloat, jump: Bool = false) {
+        if !spring.isRunning { resetPushes() }
+        spring.run(from: offset, jump: jump)
+    }
     /// Ends the newest-rows slide where an outside move left it: rows it held count as new.
     private func stopSlideForOutsideMoves() {
         spring.stop()
-        awayPushes = 0
+        resetPushes()
         if heldArrivals > 0 {
             newest.arrived += heldArrivals
             heldArrivals = 0
@@ -2080,7 +2097,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard loaded, followsNewest, !spring.isRunning, abs(newestOffset - offset) > 0.5,
               direction == .up || offset > newestOffset else { return }
         if animatesNewest, !UIAccessibility.isReduceMotionEnabled {
-            spring.run(from: collectionView.contentOffset.y)
+            runSlide(from: collectionView.contentOffset.y)
         } else {
             scrollToNewest()
         }

@@ -85,7 +85,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
         host.settle()
         let after = try #require(host.top(10))
         #expect(abs(after - reader) <= 0.5, "the row being read moved \(after - reader) pt as rows arrived")
-        #expect(host.list.contentOffset.y > offset + 100, "the list went back to its newest row")
+        #expect(host.list.contentOffset.y > offset + 100, "the offset did not grow by the arrived rows' height")
         #expect(host.controller.newest.arrived == 3)
         // A layout pass after does not put back the place kept before the move.
         host.controller.collectionView.setNeedsLayout()
