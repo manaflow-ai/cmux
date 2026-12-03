@@ -455,10 +455,10 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-runtime ')) }}
         run: python3 -I tests/test_ios_sim_runtime.py
 
-      - name: A listperf base worktree a killed step left registered is pruned before it is added again (ios_sim_base_worktree)
-        id: tt-ios-sim-base-worktree
-        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-base-worktree ')) }}
-        run: python3 -I tests/test_ios_sim_base_worktree.py
+      - name: build-xcframework.sh with no DEVELOPER_DIR builds with the xcode-pins.txt Xcode for this macOS (ios_ffi_xcode_default)
+        id: tt-ios-ffi-xcode-default
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-ffi-xcode-default ')) }}
+        run: python3 -I tests/test_ios_ffi_xcode_default.py
 
       - name: Every simulator the iOS simulator step makes goes through sim_create (the fleet worker's slim helper, else simctl create)
         id: tt-ios-sim-create

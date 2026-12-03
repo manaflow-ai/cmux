@@ -2198,7 +2198,7 @@ if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_ste
 if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
 if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
 if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
-if want tt-ios-sim-base-worktree; then python3 -I tests/test_ios_sim_base_worktree.py || status=1; fi
+if want tt-ios-ffi-xcode-default; then python3 -I tests/test_ios_ffi_xcode_default.py || status=1; fi
 if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
 if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
 if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi

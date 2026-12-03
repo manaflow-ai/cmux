@@ -150,7 +150,7 @@ path = "tests/test_ios_selected_test_execution.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_ios_sim_base_worktree.py"
+path = "tests/test_ios_ffi_xcode_default.py"
 lane = "linux-guard"
 
 [[test]]
