@@ -52,6 +52,10 @@ final class HomeStressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_HUD"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
         app.launch()
+        // A fresh simulator shows the onboarding intro first (a host where another suite ran first
+        // has passed it): skip it.
+        let skip = app.buttons["setup.intro.skip"]
+        if skip.waitForExistence(timeout: 10) { skip.tap() }
         let choose = app.scrollViews["setup.teams.choose"]
         if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
         var lab = PagedLabDriver(app: app, test: self)
