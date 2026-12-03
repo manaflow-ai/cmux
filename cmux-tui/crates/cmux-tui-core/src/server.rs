@@ -44,8 +44,6 @@ use ghostty_vt::{KeyAction, Mods, sys};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 #[cfg(test)]
-use sha2::Digest;
-#[cfg(test)]
 use tungstenite::WebSocket;
 use zeroize::Zeroize;
 
