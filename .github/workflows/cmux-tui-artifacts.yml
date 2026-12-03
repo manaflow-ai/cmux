@@ -500,8 +500,9 @@ jobs:
       # other owner, no unmarked published tree to test): that job is then
       # skipped and the build starts one runner queue earlier.
       owns_key: ${{ steps.inspect.outputs.owns_key }}
-      # true when this key's builds already failed on a compile error (RED_TREE_MARK): the builds skip.
-      red_known: ${{ steps.red-tree.outputs.cache-hit }}
+      # Either a build leg failed for this tree or the warm check rejected this exact commit.
+      red_known: ${{ steps.red-tree.outputs.cache-hit == 'true' || steps.red-commit.outputs.cache-hit == 'true' }}
+      red_commit: ${{ steps.red-commit.outputs.cache-hit }}
       stale: ${{ steps.stale.outputs.stale }}
       reuse_key: ${{ steps.reuse-key.outputs.key }}
       reuse_hit: ${{ steps.reuse.outputs.hit }}
@@ -1255,6 +1256,24 @@ jobs:
           KEY: ${{ steps.inspect.outputs.key }}
         run: echo "::notice::tree key $KEY already failed on a compile error; builds skip (re-run the run to build anyway)"
 
+      # The warm check covers the workspace and lockfiles. Only reuse its red on the same commit.
+      - name: Look up a warm compile verdict for this commit
+        id: red-commit
+        if: >-
+          ${{ github.repository == 'manaflow-ai/cmux' && github.run_attempt == 1 &&
+              (github.ref == 'refs/heads/feat-cmux-next' || github.ref == 'refs/heads/nightly-next') &&
+              (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' &&
+                inputs.no_reuse != true && inputs.include_windows != true && inputs.macos_runner == '')) &&
+              format('{0}', vars.NEXT_TUI_RED_TREE_SKIP) != '0' && steps.inspect.outputs.key != '' &&
+              steps.inspect.outputs.tree_ready != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .cmux-tui-red-commit
+          key: cmux-tui-red-commit-${{ github.sha }}
+          lookup-only: true
+
       # Observation only: an unavailable marker must never hold up a build.
       - name: Record tree owner observation
         id: tree-source
@@ -1294,7 +1313,7 @@ jobs:
     # !cancelled(): push-gate, two levels up, is skipped on every trunk push, and without a status
     # function GitHub's implicit success() skipped this job there too, so a non-owner left no deferred
     # marker and verify-cdn-publication went red (runs 44818589673, 44834489171).
-    if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.stale != 'true' && needs.tree-preflight.outputs.owns_key != 'true' }}
+    if: ${{ !cancelled() && needs.tree-preflight.result == 'success' && needs.tree-preflight.outputs.stale != 'true' && needs.tree-preflight.outputs.owns_key != 'true' && needs.tree-preflight.outputs.red_commit != 'true' }}
     needs: tree-preflight
     # Secrets only: no deployment on the PR. The tree-claim authority checks the token's
     # repository and workflow_ref, not its subject (cmuxterm-hq controller tree_claim.go).
@@ -1998,7 +2017,7 @@ jobs:
 
   stop-linux-legs-on-compile-red:
     name: "stop the Linux legs: the commit does not compile"
-    if: ${{ !cancelled() && needs.compile-check-fleet.outputs.red == 'true' }}
+    if: ${{ !cancelled() && (needs.compile-check-fleet.outputs.red == 'true' || needs.tree-preflight.outputs.red_commit == 'true') }}
     needs: [tree-preflight, compile-check-fleet]
     # build-linux's group on these branches (key and run id), so entering it cancels this run's Linux legs only.
     # The group is that one only when the check is red: a skipped job must never sit in the legs' group.
@@ -2006,13 +2025,36 @@ jobs:
       group: ${{ needs.compile-check-fleet.outputs.red == 'true' && format('cmux-tui-build-linux-{0}-{1}', needs.tree-preflight.outputs.key, github.run_id) || format('cmux-tui-compile-not-red-{0}', github.run_id) }}
       cancel-in-progress: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}
-    timeout-minutes: 2
+    timeout-minutes: 3
     permissions: {}
     steps:
-      - name: Say why the Linux legs stopped
-        shell: bash
+      - name: Record the warm compile failure
+        if: needs.compile-check-fleet.outputs.red == 'true'
+        continue-on-error: true
         run: |
-          echo "::error title=cmux-tui does not compile::the warm compile check found a compile error (its annotation names it); this run's Linux build legs were cancelled, and no re-run of this commit publishes a tree"
+          mkdir -p .cmux-tui-red-commit
+          echo "$GITHUB_RUN_ID" > .cmux-tui-red-commit/run_id
+
+      - name: Save the warm compile failure before the other legs finish
+        if: needs.compile-check-fleet.outputs.red == 'true'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
+        with:
+          path: .cmux-tui-red-commit
+          key: cmux-tui-red-commit-${{ github.sha }}
+
+      - name: Say why the Linux legs stopped
+        if: ${{ !cancelled() }}
+        shell: bash
+        env:
+          KNOWN_RED: ${{ needs.tree-preflight.outputs.red_commit }}
+        run: |
+          if [[ "$KNOWN_RED" == true ]]; then
+            echo "::error title=cmux-tui does not compile::a warm compile already failed at this commit; builds were skipped"
+          else
+            echo "::error title=cmux-tui does not compile::the warm compile check found a compile error (its annotation names it); this run's Linux build legs were cancelled, and no re-run of this commit publishes a tree"
+          fi
           exit 1
 
   # LOST_LINUX_LEG_RETRIED_IN_RUN: a Linux leg whose runner was lost, or that failed in a step before its

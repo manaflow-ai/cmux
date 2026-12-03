@@ -72,6 +72,8 @@ MAX_RATE_WAIT = 45
 CONFLICT_TITLE = "immutable-r2-conflict"
 TREE_PREFLIGHT_JOB = "cmux-tui tree preflight"
 TREE_PUBLISH_JOBS = ("publish tree-addressed cmux-tui",)
+WARM_COMPILE_STOP_JOB = "stop the Linux legs: the commit does not compile"
+WARM_COMPILE_STOP_STEP = "Say why the Linux legs stopped"
 # The reusable build workflow's legs: "build / build TARGET", "build-linux / build TARGET", and the
 # macOS fallback's legs under its own caller job.
 BUILD_LEG_MARK = " / build "
@@ -133,6 +135,13 @@ def decide(run: dict, jobs: list[dict], annotations: dict[int, list[dict]], comp
             "immutable R2 conflict in " + ", ".join(conflicts)
             + ": a rebuild is not byte-identical, so a retry cannot fix it",
         )
+    if not published and any(
+        job.get("name") == WARM_COMPILE_STOP_JOB and job.get("conclusion") == "failure"
+        and any(step.get("name") == WARM_COMPILE_STOP_STEP and step.get("conclusion") == "failure"
+                for step in job.get("steps") or [])
+        for job in failed
+    ):
+        return Decision("skip", "the warm compile check rejected this exact commit")
     if compile_red:
         return Decision(
             "skip",

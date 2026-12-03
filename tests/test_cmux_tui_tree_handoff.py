@@ -615,7 +615,7 @@ class WorkflowTests(unittest.TestCase):
         for part in ("github.run_attempt == 1", "refs/heads/feat-cmux-next", "github.event_name == 'push'",
                      "format('{0}', vars.NEXT_TUI_RED_TREE_SKIP) != '0'"):
             self.assertIn(part, lookup["if"])
-        self.assertEqual(pre["outputs"]["red_known"], "${{ steps.red-tree.outputs.cache-hit }}")
+        self.assertIn("steps.red-tree.outputs.cache-hit == 'true'", pre["outputs"]["red_known"])
         for name in ("build-linux", "build", "build-windows", "cmux-next-daemon-tests"):
             self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", jobs[name]["if"], name)
         # A skipped red still re-opens the window, so a new push (a new key) builds.
@@ -628,6 +628,26 @@ class WorkflowTests(unittest.TestCase):
         self.assertIn("steps.handoff.outputs.red_tree == 'true'", save["if"])
         hand = next(s for s in notify["steps"] if s.get("id") == "handoff")
         self.assertIn("needs.tree-preflight.outputs.red_known != 'true'", hand["if"])
+
+    def test_a_warm_compile_red_is_reused_only_for_the_same_commit(self):
+        jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+        preflight = jobs["tree-preflight"]
+        lookup = next(step for step in preflight["steps"] if step.get("id") == "red-commit")
+        stop = jobs["stop-linux-legs-on-compile-red"]
+        save = next(step for step in stop["steps"] if "actions/cache/save@" in step.get("uses", ""))
+        for part in ("github.run_attempt == 1", "inputs.no_reuse != true", "inputs.include_windows != true",
+                     "inputs.macos_runner == ''", "steps.inspect.outputs.tree_ready != 'true'",
+                     "github.event_name == 'workflow_dispatch'", "github.event_name == 'push'",
+                     "format('{0}', vars.NEXT_TUI_RED_TREE_SKIP) != '0'"):
+            self.assertIn(part, lookup["if"])
+        self.assertTrue(lookup["with"]["lookup-only"])
+        self.assertEqual(lookup["with"]["key"], "cmux-tui-red-commit-${{ github.sha }}")
+        self.assertEqual(save["with"]["key"], lookup["with"]["key"])
+        self.assertEqual(save["with"]["path"], lookup["with"]["path"])
+        self.assertEqual(save["if"], "needs.compile-check-fleet.outputs.red == 'true'")
+        self.assertIn("steps.red-commit.outputs.cache-hit == 'true'", preflight["outputs"]["red_known"])
+        self.assertIn("needs.tree-preflight.outputs.red_commit == 'true'", stop["if"])
+        self.assertIn("needs.tree-preflight.outputs.red_commit != 'true'", jobs["tree-owner-wait"]["if"])
 
 
 class QuotaWaitTests(unittest.TestCase):
