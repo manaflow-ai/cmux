@@ -150,6 +150,41 @@ import UIKit
         #expect(unconfigured.isEmpty, "rows \(unconfigured) still show the old session's cells")
     }
 
+    /// Review r3 of #73143: a row that leaves and comes back while the chat is off screen (the
+    /// working label: an answer chunk hides it, a finished tool call brings it back) is drawn for
+    /// its new revision on return, not left with the cell of what it showed before it left.
+    @Test func aRowThatLeavesAndComesBackWhileAwayIsDrawnAgain() async throws {
+        let transcript = try await transcript()
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        transcript.store.apply(.batch([
+            .userMessage(text: "run", promptId: "p60", turnId: "t60", attachments: [], at: SmoothChatTests.at),
+            .turnStarted(turnId: "t60", at: SmoothChatTests.at),
+        ]))
+        transcript.controller.scrollTranscript(toTop: false, animated: false)
+        await transcript.settle()
+        try #require(list.cell(for: "w-t60") != nil, "the working row shows: \(list.visibleRowIDs.suffix(3))")
+        let before = list.layout.shownState(of: "w-t60")?.revision
+        transcript.window.rootViewController = UIViewController()
+        await transcript.settle()
+        try #require(list.collectionView.window == nil)
+        transcript.store.apply(.update(.agentMessageChunk(text: "Looking.", messageId: "m60")))
+        await transcript.settle()
+        try #require(!list.shownIDs.contains("w-t60"), "an answer chunk hides the working row")
+        transcript.store.apply(.update(.toolCall(ACPToolCall(id: "c60", title: "Read a.swift", kind: .read, status: .completed))))
+        await transcript.settle()
+        try #require(list.shownIDs.contains("w-t60"), "a finished tool call brings it back")
+        transcript.window.rootViewController = transcript.controller
+        transcript.controller.view.layoutIfNeeded()
+        transcript.controller.scrollTranscript(toTop: false, animated: false)
+        await transcript.settle()
+        let cell = try #require(list.cell(for: "w-t60"), "the working row shows again")
+        let shown = (cell as? ChatNativeRowCell)?.shown ?? (cell as? ChatRowCell)?.shown
+        let now = list.layout.shownState(of: "w-t60")?.revision
+        #expect(now != before, "the row that came back has a new revision")
+        #expect(shown != nil && shown?.revision == now, "the working row's cell draws revision \(String(describing: shown?.revision)), not \(String(describing: now))")
+    }
+
     @Test func anOlderPageAboveAReaderMovesNothingTheyRead() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
