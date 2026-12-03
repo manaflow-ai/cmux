@@ -34,8 +34,14 @@ if [[ "${BUILD_TRACK:-}" == nightly-next ]]; then
   swift_defines="${swift_defines:+$swift_defines }$CMUX_NIGHTLY_NEXT_SWIFT_DEFINES"
   # Never ship a nightly-next build whose pinned CCmuxAppFFI lags behind a merged FFI op the app calls
   # (2026-12-02: Nightly linked an old fallback_op after #72273 merged and broke move-to-cloud).
+  # The committed pin trails the tip by a release by design (pin-app-ffi-on-base.sh), so this check alone failed every
+  # nightly from its merge (2026-12-03 02:32Z to 05:14Z, none published): a stale pin is moved, in this build's tree
+  # only, to the published release of HEAD's own FFI sources (nightly-app-ffi-tip-pin.sh), and the check runs again.
   if [[ "${CMUX_SKIP_APP_FFI_OP_PIN:-0}" != 1 ]]; then
-    python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+    if ! python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified; then
+      bash scripts/cmux-next/nightly-app-ffi-tip-pin.sh
+      python3 -I scripts/cmux-next/check_app_ffi_ops.py --check-modified
+    fi
   fi
 fi
 # The live code variant (app-build-live-code.sh): every CmuxNext target unoptimized, testable and a
