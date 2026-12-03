@@ -389,6 +389,28 @@ mod tests {
         assert_eq!(tail_id(b"plain terminal bytes"), None);
     }
 
+    /// The phone-side suite (cmux-next-ios `TrimmedWorkspaceListTests.swift`) trims with its
+    /// own copy of [`FALSE_MEANS_ABSENT`] to prove `DaemonTree` reads a trimmed answer like a
+    /// whole one; the copy must be exactly this list, or that proof is of another rule.
+    #[test]
+    fn the_phone_suite_trims_with_this_exact_list() {
+        let swift = include_str!(
+            "../../../../CmuxMobileKit/Tests/CmuxMobileLiveTests/TrimmedWorkspaceListTests.swift"
+        );
+        let start = swift.find("falseMeansAbsent: Set<String> = [").expect("the suite's list");
+        let body = &swift[start..];
+        let body = &body[body.find('[').unwrap() + 1..body.find(']').unwrap()];
+        let mut theirs: Vec<&str> = body
+            .split(',')
+            .map(|name| name.trim().trim_matches('"'))
+            .filter(|name| !name.is_empty())
+            .collect();
+        theirs.sort_unstable();
+        let mut ours = FALSE_MEANS_ABSENT.to_vec();
+        ours.sort_unstable();
+        assert_eq!(theirs, ours);
+    }
+
     #[test]
     fn pending_asks_stay_bounded() {
         let trim = WorkspacesTrim::default();

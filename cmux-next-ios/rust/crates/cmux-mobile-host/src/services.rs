@@ -920,9 +920,7 @@ async fn splice(
             line = lines_rx.recv() => match line {
                 Some(line) => {
                     // An answer the phone has since asked for again, and gave up on (workspaces_trim.rs).
-                    if let Some(trim) = &supersede_workspaces
-                        && trim.superseded(&line)
-                    {
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
                         continue;
                     }
                     let Some(line) = exposed_daemon_line(line, exposure.as_ref()) else { continue };
@@ -954,6 +952,9 @@ async fn splice(
                 // The phone closed or broke policy; drain what the daemon
                 // already answered, briefly, then end.
                 while let Ok(Some(line)) = tokio::time::timeout(std::time::Duration::from_millis(200), lines_rx.recv()).await {
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
+                        continue;
+                    }
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(Bytes::from(line)).await;
                     }
@@ -962,6 +963,9 @@ async fn splice(
             }
             _ = &mut from_daemon => {
                 while let Ok(line) = lines_rx.try_recv() {
+                    if supersede_workspaces.as_ref().is_some_and(|trim| trim.superseded(&line)) {
+                        continue;
+                    }
                     if let Some(line) = exposed_daemon_line(line, exposure.as_ref()) {
                         let _ = sender.send(Bytes::from(line)).await;
                     }
