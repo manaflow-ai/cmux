@@ -108,9 +108,12 @@ import Testing
             (#"{"archived":{}}"#, true),
         ]
         for (tags, expected) in archived {
-            #expect(LiveWorkspaceCreationBackend.isArchived(try summary(tags), now: now) == expected, "\(tags)")
+            #expect(AcpmuxSession.isArchived(try summary(tags), now: now) == expected, "\(tags)")
         }
-        #expect(LiveWorkspaceCreationBackend.isArchived(try summary("{}", flag: #","archived":true"#), now: now))
+        #expect(AcpmuxSession.isArchived(try summary("{}", flag: #","archived":true"#), now: now))
         #expect(LiveWorkspaceCreationBackend.listing(try summary(#"{"archived":"false"}"#))?.archived == false)
+        // A live change to the chat reads it the same way, so it does not move to Archived.
+        #expect(AcpmuxSession(try summary(#"{"archived":"false"}"#))?.archived == false)
+        #expect(AcpmuxSession(try summary(#"{"archived":"1699"}"#))?.archived == true)
     }
 }

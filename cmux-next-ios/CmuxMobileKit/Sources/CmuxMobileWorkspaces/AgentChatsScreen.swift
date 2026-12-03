@@ -483,11 +483,16 @@ public final class AgentChatsModel {
         searchGeneration &+= 1
         let generation = searchGeneration
         searchingFor = search
+        // Asked again after a stop: the edge loads again rather than showing the stop.
+        if found?.search == search, found?.failure == Self.stoppedMessage { found = nil }
         defer {
             if generation == searchGeneration { searchingFor = nil }
         }
         if !refresh, !search.query.isEmpty {
-            do { try await pause(Self.typingPause) } catch { return }
+            do { try await pause(Self.typingPause) } catch {
+                stopped(search, generation: generation)
+                return
+            }
         }
         // Changes told while the page is read are laid over it once it lands (as the list's own).
         let revision = backend.agentChatsRevision(on: macID)
@@ -506,13 +511,25 @@ public final class AgentChatsModel {
                 patchFound(told.revision > revision ? told.ids : nil, backend: backend)
             }
         } catch is CancellationError {
+            stopped(search, generation: generation)
         } catch {
             // A cancelled ask may fail as an interrupted link (its wait for the link was cancelled):
             // it is not this search's failure.
-            guard generation == searchGeneration, shownSearch == search, !Task.isCancelled else { return }
+            guard !Task.isCancelled else { return stopped(search, generation: generation) }
+            guard generation == searchGeneration, shownSearch == search else { return }
             found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.message(error))
         }
     }
+
+    /// An ask cancelled with nothing newer asked (its task ended, as a pull's does when the list
+    /// goes): the search still shown, with no answer, offers Try Again instead of loading for ever.
+    /// A newer keystroke or ask moved the generation on, so it never shows for a stale query.
+    private func stopped(_ search: AgentChatSearch, generation: Int) {
+        guard generation == searchGeneration, shownSearch == search, found?.search != search else { return }
+        found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.stoppedMessage)
+    }
+
+    static let stoppedMessage = String(localized: "The search stopped before the Mac answered.")
 
     /// The next page of the Mac's matches, or the first again after it failed (the edge's Try Again).
     private func loadMoreFound(_ search: AgentChatSearch) async {

@@ -87,33 +87,13 @@ extension LiveWorkspaceCreationBackend: AgentChatsBackend {
         guard let id = value["sessionId"]?.stringValue, !id.isEmpty,
               let harness = value["harness"]?.stringValue, !harness.isEmpty else { return nil }
         if let peer = value["peer"]?.stringValue, !peer.isEmpty { return nil }
-        let archived = isArchived(value, now: Date())
+        let archived = AcpmuxSession.isArchived(value, now: Date())
         let title = value["title"]?.stringValue ?? value["lastPrompt"]?.stringValue
         return AgentChatListing(
             id: id, title: title.map { String($0.prefix(200)) }, harness: harness,
             cwd: value["cwd"]?.stringValue ?? "", status: value["status"]?.stringValue ?? "idle",
             updatedAt: value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) },
             archived: archived, lastPrompt: value["lastPrompt"]?.stringValue.map { String($0.prefix(500)) })
-    }
-
-    /// Whether a summary is archived, read as the Mac's search reads it (acpmux
-    /// `session_list_search::summary_archived`), so a chat sits in the same scope in the list and in
-    /// the Mac's search: `archived: true`, or an `archived` tag in force (not expired, its value not
-    /// empty and not "false"). An expired or "false" tag is not archived on either side.
-    nonisolated static func isArchived(_ value: JSONValue, now: Date) -> Bool {
-        if value["archived"] == .bool(true) { return true }
-        guard let tag = value["tags"]?["archived"] else { return false }
-        let tagValue: String?
-        switch tag {
-        case .null: return false
-        case .bool(let archived): return archived
-        case .object:
-            if let at = tag["expires_at"]?.numberValue, at <= now.timeIntervalSince1970 * 1000 { return false }
-            tagValue = tag["value"]?.stringValue
-        case .string(let text): tagValue = text
-        default: tagValue = nil
-        }
-        return tagValue.map { !$0.isEmpty && $0 != "false" } ?? true
     }
 
     public func openAgentChat(_ chat: AgentChatListing, in workspace: Workspace) async throws -> WorkspaceTab {

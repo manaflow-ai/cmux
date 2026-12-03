@@ -257,6 +257,24 @@ import Testing
         #expect(model.edge == .end)
     }
 
+    /// An ask cancelled before the Mac answered, with nothing newer asked (its task ended), offers
+    /// Try Again at the edge instead of loading for ever; asked again, the edge loads, then lands.
+    @Test func aCancelledAskWithNothingNewerOffersTryAgain() async {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.pause = { _ in throw CancellationError() }
+        model.query = "needle"
+        await model.searchOnMac()
+        guard case .failed = model.edge else {
+            Issue.record("a cancelled ask left the edge at \(model.edge)")
+            return
+        }
+        model.pause = { _ in }
+        await model.searchOnMac()
+        #expect(model.visible.map(\.id) == ["c9990"])
+        #expect(model.edge == .end)
+    }
+
     /// A Mac that can't search (an older acpmux) is asked nothing new: the list filters the rows it
     /// holds and reads its own pages, as before.
     @Test func aMacThatCantSearchFiltersTheRowsItHolds() async {
