@@ -51,8 +51,6 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     @ObservationIgnored private(set) var width: CGFloat = 0
     @ObservationIgnored private var textSize = UIContentSizeCategory.large.rawValue
     @ObservationIgnored private var scale: CGFloat = 3
-    /// The live row views (each row's own, made by its host), weakly.
-    @ObservationIgnored private let cells = NSHashTable<FeedRowCell>.weakObjects()
     /// The list's scroll view (PagedList's), found from a row view once one is in it.
     @ObservationIgnored private(set) weak var list: UIScrollView?
     @ObservationIgnored private var offsetWatch: NSKeyValueObservation?
@@ -230,7 +228,6 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     func makeCell() -> FeedRowCell {
         let cell = FeedRowCell(style: .default, reuseIdentifier: nil)
         cell.delegate = self
-        cells.add(cell)
         return cell
     }
 
@@ -264,9 +261,9 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         if ProcessInfo.processInfo.environment["CMUX_MOBILE_FEED_SHOWN_FRAMES"] == "1" { recordShownFrames() }
         FeedShiftProbe.shared.attach(scroll, rowCount: { [weak self] in self?.rows.count ?? 0 }, rowTops: { [weak self] in
             guard let self, let list = self.list else { return [] }
-            return self.cells.allObjects.compactMap { cell in
-                guard cell.window != nil, cell.isDescendant(of: list), let id = cell.layout?.key.item.id else { return nil }
-                return (id, cell.convert(cell.bounds, to: list).minY)
+            return self.shownRows().compactMap { shown in
+                guard let id = shown.cell.layout?.key.item.id else { return nil }
+                return (id, shown.cell.convert(shown.cell.bounds, to: list).minY)
             }
         })
         #endif
@@ -308,28 +305,48 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
     /// chat pushed over the Feed, another tab) rows keep what they hold (`kept`).
     func syncWebBodies() {
         guard let list else { return }
-        let all = cells.allObjects
         if list.window == nil || list.isHidden {
-            for cell in all { cell.setWebDemand(.kept, mayTake: false) }
+            for cell in webRows.allObjects { cell.setWebDemand(.kept, mayTake: false) }
             return
         }
         let bounds = list.bounds
         let near = bounds.insetBy(dx: 0, dy: -bounds.height)
         let settled = !moving
-        for cell in all {
-            guard cell.window != nil, !cell.isHidden, cell.isDescendant(of: list) else {
-                cell.setWebDemand(.none, mayTake: false)
-                continue
-            }
-            let rect = cell.convert(cell.bounds, to: list)
-            if rect.intersects(bounds) {
-                cell.setWebDemand(.visible, mayTake: settled)
-            } else if rect.intersects(near) {
-                cell.setWebDemand(.near, mayTake: settled)
-            } else {
-                cell.setWebDemand(.none, mayTake: false)
-            }
+        // From the rows the list shows, at their rows' own rects: a reused cell waiting hidden in the
+        // collection view, or one an accessibility walk prepared at another row's frame, is no row on screen
+        // and takes no web view (each is a WebContent process).
+        var granted = Set<ObjectIdentifier>()
+        for shown in shownRows(within: near) {
+            shown.cell.setWebDemand(shown.rect.intersects(bounds) ? .visible : .near, mayTake: settled)
+            granted.insert(ObjectIdentifier(shown.cell))
+            webRows.add(shown.cell)
         }
+        for cell in webRows.allObjects where !granted.contains(ObjectIdentifier(cell)) {
+            cell.setWebDemand(.none, mayTake: false)
+            webRows.remove(cell)
+        }
+    }
+
+    /// Row views that were given a web demand: they give it back when their row leaves the screen.
+    @ObservationIgnored private let webRows = NSHashTable<FeedRowCell>.weakObjects()
+
+    /// The event rows the list shows (at most `area` around the screen, in the list's coordinates), each at
+    /// its row's own rect. Not a reused cell waiting hidden in the collection view, and not a cell an
+    /// accessibility walk prepared at a frame that is not its row's (#73105): both hold a row view whose
+    /// row may be one on screen.
+    func shownRows(within area: CGRect? = nil) -> [(cell: FeedRowCell, rect: CGRect)] {
+        guard let collection = list as? UICollectionView, collection.window != nil else { return [] }
+        var shown: [(cell: FeedRowCell, rect: CGRect)] = []
+        for indexPath in collection.indexPathsForVisibleItems {
+            guard let attributes = collection.layoutAttributesForItem(at: indexPath),
+                  area.map({ attributes.frame.intersects($0) }) ?? true,
+                  let item = collection.cellForItem(at: indexPath), !item.isHidden,
+                  abs(item.frame.minY - attributes.frame.minY) < 1,
+                  let content = item.contentView as? FeedRowContentView, let cell = content.rowView as? FeedRowCell,
+                  !cell.isHidden else { continue }
+            shown.append((cell, attributes.frame))
+        }
+        return shown
     }
 
     // MARK: Heights held while the Feed moves
@@ -572,7 +589,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     /// The view showing row `id`, if one is on screen in the list.
     func cell(_ id: String) -> FeedRowCell? {
-        cells.allObjects.first { $0.layout?.key.item.id == id && $0.window != nil && (list.map($0.isDescendant(of:)) ?? false) }
+        shownRows().first { $0.cell.layout?.key.item.id == id }?.cell
     }
 
     /// Runs `body` after the list's next layout pass (a row's new height is placed by then).
@@ -591,7 +608,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         } onChange: { [weak self] in
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                for cell in self.cells.allObjects where cell.window != nil { cell.refreshTime() }
+                for shown in self.shownRows() { shown.cell.refreshTime() }
                 self.followMinuteClock()
             }
         }
@@ -624,7 +641,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
         guard list.window != nil else { return applyBottomInset() }
         let up = keyboardTop(list) != nil
         replyKeyboardDocked = up
-        let focused = cells.allObjects.first(where: \.replyFocused)?.layout?.key.item.id
+        let focused = shownRows().first(where: \.cell.replyFocused)?.cell.layout?.key.item.id
         let updating = replyAsk.updating
         let reply = replyAsk.keyboardFrame(docked: up, focused: focused) { states[$0]?.replying == true }
         withKeyboardAnimation {
@@ -733,7 +750,7 @@ final class FeedPagedModel: NSObject, FeedRowCellDelegate {
 
     func recordShownFrame(committed: Bool) {
         guard let list, let window = list.window else { return }
-        for cell in cells.allObjects where cell.window != nil {
+        for cell in shownRows().map(\.cell) {
             guard let field = cell.shownComposer, let id = cell.layout?.key.item.id else { continue }
             let row = Self.frame(cell, in: window, shown: !committed), box = Self.frame(field, in: window, shown: !committed)
             let keyboard = keyboardEnd.map { window.convert($0, from: window.screen.coordinateSpace).minY }
@@ -877,7 +894,23 @@ final class FeedRowContentView: UIView, UIContentView {
             fold?.isHidden = true
             model.configure(view, content.row, width: width)
         }
+        nameCell()
         setNeedsLayout()
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        nameCell()
+    }
+
+    /// The list's cell carries the row's accessibility identifier (`feed.row.<id>`, a fold line's own), as the
+    /// Feed's table cell did: UI tests and VoiceOver find a row as one cell of the list, not a cell in a cell.
+    /// The row view inside gives its identifier up.
+    private func nameCell() {
+        guard let view = rowView else { return }
+        let id = view.accessibilityIdentifier ?? superview?.accessibilityIdentifier
+        if view.accessibilityIdentifier != nil { view.accessibilityIdentifier = nil }
+        if let cell = superview as? UICollectionViewCell, cell.accessibilityIdentifier != id { cell.accessibilityIdentifier = id }
     }
 
     override func layoutSubviews() {
