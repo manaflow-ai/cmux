@@ -1,16 +1,16 @@
 import { acpmuxPerf } from "./perf";
+import { composerProbe } from "./composerProbe";
 import { withoutHandedBack } from "./handedBack";
 import { sentWords } from "./computerUse/computerUseState";
 import { runResumed, submitResumed } from "./composer/resumedSend";
 import { holdFlag, resumeOrFail, setRef } from "./heldFlag";
 import { useStableHandlers, usePropChurn } from "./stableHandlers";
 import { useStableProps } from "./stableProps";
-import { chatMachine, chatPlace } from "./chatMachine";
+import { chatPlace, chatMachine } from "./chatMachine";
 import { MachineChip } from "./machine/MachineChip";
 import React, {
   useCallback,
   useEffect,
-  useId,
   useImperativeHandle,
   useInsertionEffect,
   useLayoutEffect,
@@ -18,6 +18,7 @@ import React, {
   useRef,
   useState,
   useSyncExternalStore,
+  useId,
 } from "react";
 import type { ExtraFolderControl } from "./extraFolders";
 import { createPortal, flushSync } from "react-dom";
@@ -34,8 +35,8 @@ import {
   withoutInlineTokens,
   type ComposerAttachment,
   type DroppedKind,
-  type KnownPaths,
   inlineTokenSpans,
+  type KnownPaths,
 } from "./attachments";
 import { useReleasedPicks } from "./designSelection";
 import type { SendGesture } from "./heldPrompt";
@@ -869,6 +870,7 @@ function ComposerFrame({
   onFilled,
 }: Props) {
   acpmuxPerf.render("composer");
+  composerProbe.render?.("composer");
   const t = useT();
   // A send held while acpmux starts or reconnects stays in the prompt; this says so (sendWhenReady.ts).
   const heldForHost = useSyncExternalStore(sendsHeldForHost.subscribe, sendsHeldForHost.get);
