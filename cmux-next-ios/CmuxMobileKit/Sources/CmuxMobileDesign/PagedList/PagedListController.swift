@@ -1723,26 +1723,24 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// viewport, as a busy Mac's row from a page not read yet moves to the top while the person reads
     /// further down, or as a windowed model's move drops a hundred rows above the reader and brings
     /// a hundred below. A paging edge that comes, goes or changes state out of view goes with them
-    /// (the spinner of a window that left the newest rows). The shown snapshot is edited (those rows
-    /// and edges inserted, deleted or redrawn, nothing rebuilt), and the update itself keeps the
+    /// (the spinner of a window that left the newest rows), and so does a rows section that comes or
+    /// goes out of view (a group the window left or reached). The shown snapshot is edited (those
+    /// rows, sections and edges inserted, deleted or redrawn, nothing rebuilt), and the update itself keeps the
     /// reader: its own offset puts the row being read where it was, set before the pass that lays
     /// the rows out, so no second pass and no restore. Any number of rows: the plan checks each one,
     /// and the edit costs what changed. A full snapshot, its diff, a pass at the old offset and the
     /// restore after cost 11.6 ms an update under the rig's scroll (ws-500-live8), and a window move
     /// took that path twice (listperf f39333fa). Returns false, changing nothing, for anything else
-    /// (a row or edge on screen, a move, new sections, rows the list follows to its newest end): the
+    /// (a row, edge or section on screen, a move, a row that changes section, rows the list follows to
+    /// its newest end): the
     /// full path takes those.
     private func applyMembershipOutOfView(newSections: [(key: PagedListSectionKey, ids: [Item.ID])], newOrder: [Item.ID],
                                           next: [Item.ID: Item], newShape: [SectionShape], newHeads: [String: Head],
                                           changedHeads: [String], heldNewest: Bool, edges: EdgeChange,
                                           beginApply: () -> Void) -> Bool {
-        // The rows' sections stay the same (an edge's own section may come or go).
-        func rowKeys(_ shape: [SectionShape]) -> [PagedListSectionKey] {
-            shape.lazy.map(\.key).filter { $0 != .edge && $0 != .newerEdge }
-        }
+        // Sections may come or go out of view (``membershipPlan``); the ones that stay keep their order.
         // A row engine lays its own rows out: its updates take the full path.
-        guard engine == nil, seek == nil, !spring.isRunning, !scrollingToTop, !(direction == .up && followsNewest),
-              rowKeys(newShape) == rowKeys(shape) else { return false }
+        guard engine == nil, seek == nil, !spring.isRunning, !scrollingToTop, !(direction == .up && followsNewest) else { return false }
         let removed = order.filter { next[$0] == nil }
         let inserted = newOrder.filter { items[$0] == nil }
         let count = removed.count + inserted.count
@@ -1829,12 +1827,47 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         func frame(_ id: Item.ID) -> CGRect? { cellFrame(.row(id)) }
         func outOfView(_ rect: CGRect) -> Bool { rect.maxY <= top + 0.5 || rect.minY >= bottom }
+        let shown = dataSource.snapshot()
+        // A rows section's span on screen: its header's top (else its first row's) to its footer's
+        // bottom (else its last row's).
+        func span(_ key: PagedListSectionKey) -> CGRect? {
+            guard case .rows(_, let header, let footer) = key, let index = shown.indexOfSection(key) else { return nil }
+            var rects: [CGRect] = []
+            let ids = shown.itemIdentifiers(inSection: key)
+            for (kind, shows) in [(UICollectionView.elementKindSectionHeader, header), (UICollectionView.elementKindSectionFooter, footer)] where shows {
+                if let rect = collectionView.layoutAttributesForSupplementaryElement(ofKind: kind, at: IndexPath(item: 0, section: index))?.frame { rects.append(rect) }
+            }
+            rects += [ids.first, ids.last].compactMap { $0.flatMap(cellFrame) }
+            guard let first = rects.first else { return nil }
+            return rects.dropFirst().reduce(first) { $0.union($1) }
+        }
+        // The rows' sections: the ones both lists hold keep their order; one that leaves does so out of
+        // view (its header and footer too), and one that comes lands out of view, next to a section
+        // that stays (a windowed model's move that drops a section above the reader, or reaches one
+        // below, as Workspaces' groups do: listperf 49866f18 took the full path for those).
+        let oldKeys = shown.sectionIdentifiers.filter { if case .rows = $0 { true } else { false } }
+        let newKeys = newSections.map(\.key)
+        let oldSet = Set(oldKeys)
+        let newSet = Set(newKeys)
+        guard oldKeys.filter(newSet.contains) == newKeys.filter(oldSet.contains) else { return nil }
+        let leaving = oldKeys.filter { !newSet.contains($0) }
+        for key in leaving {
+            guard let rect = span(key), outOfView(rect) else { return nil }
+        }
+        // Where each new section lands: under the section before it that stays, and above the one
+        // after it; each side the list shows is out of view.
+        for (at, key) in newKeys.enumerated() where !oldSet.contains(key) {
+            let before = newKeys[..<at].last(where: oldSet.contains).flatMap(span)?.maxY
+            let after = newKeys[(at + 1)...].first(where: oldSet.contains).flatMap(span)?.minY
+            let sides = [before, after].compactMap { $0 }
+            guard !sides.isEmpty, sides.allSatisfy({ $0 <= top + 0.5 }) || sides.allSatisfy({ $0 >= bottom }) else { return nil }
+        }
         // A row that leaves from the viewport, or comes into it, is the reader's to see: the full path.
         for id in removed {
             guard let rect = frame(id), outOfView(rect) else { return nil }
         }
         let insertedSet = Set(inserted)
-        for section in newSections {
+        for section in newSections where oldSet.contains(section.key) {
             for (at, id) in section.ids.enumerated() where insertedSet.contains(id) {
                 // Where it lands: on the next row the list holds now, else under the one before it.
                 let after = section.ids[(at + 1)...].first { items[$0] != nil && next[$0] != nil }
@@ -1853,7 +1886,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         guard let read else { return nil }
         let (readIP, readID, readFrame) = read
-        var snapshot = dataSource.snapshot()
+        var snapshot = shown
         // No row that stays changes section (the order alone does not say: the last row of one section
         // can become the first of the next).
         for section in newSections {
@@ -1863,6 +1896,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             }
         }
         snapshot.deleteItems(removed.map { CellID.row($0) })
+        if !leaving.isEmpty { snapshot.deleteSections(leaving) }
+        // Each new section goes under the one before it in the new order, else above the first that stays.
+        for (at, key) in newKeys.enumerated() where !oldSet.contains(key) {
+            if at > 0 {
+                snapshot.insertSections([key], afterSection: newKeys[at - 1])
+            } else {
+                guard let after = newKeys.first(where: oldSet.contains) else { return nil }
+                snapshot.insertSections([key], beforeSection: after)
+            }
+        }
         for section in newSections where !inserted.isEmpty {
             // Last first, a run of new rows at a time: each run goes before the row after it, which
             // the snapshot holds (a window move's hundred rows below are one run, one insert).
