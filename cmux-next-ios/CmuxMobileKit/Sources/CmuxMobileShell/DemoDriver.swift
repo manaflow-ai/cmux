@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["ws-agent-idle", "ws-browser-idle", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "home-pull-refresh", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-reattach", "ws-terminal-composer", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "chief-list", "chief-list-placed", "chief-list-cloud-only", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline", "retry-first-launch-handoff", "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "pane-stacks-adj-2", "pane-stacks-adj-3", "pane-stacks-adj-4", "pane-stacks-adj-6", "pane-stacks-adj-8", "pane-stacks-mixed", "pane-stacks-adj-page"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -208,6 +208,7 @@ struct DemoDriver {
             // Opens Chief and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
+        case "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "pane-stacks-adj-2", "pane-stacks-adj-3", "pane-stacks-adj-4", "pane-stacks-adj-6", "pane-stacks-adj-8", "pane-stacks-mixed", "pane-stacks-adj-page": await paneStacks(name)
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-idle", "ws-agent-idle", "ws-browser-idle":
             // A tab of a workspace, as the app shows it (TabsKit chrome), and nothing scripted after:
@@ -896,6 +897,112 @@ struct DemoDriver {
 
     private func step(_ name: String) {
         demoLog.info("demo step: \(name, privacy: .public)")
+    }
+
+    /// The tab grid's pane stacks (Aziz's drawing, 2026-11-23): a workspace laid out as the
+    /// drawing's four cards, a pane of three (docs, zsh, build: a globe and two terminals, docs
+    /// in front), a lone terminal, a lone page, and a pane of two terminals. The grid shows four
+    /// cards, the two panes in glass encasements with a chevron each; opening the first shows
+    /// six. `pane-stacks` opens its grid and leaves it to touches (`PaneStacksUITests`);
+    /// `pane-stacks-page` stays on the docs page; `pane-stacks-lone` is one pane of three
+    /// (the lone card); `pane-stacks-many` adds a pane of eight and four lone tabs (scrolling).
+    private func paneStacks(_ variant: String) async {
+        let store = shell.store
+        guard var ws = store.workspace(id: "ws-cmux") else { return }
+        func terminal(_ id: String, _ title: String) -> WorkspaceTab {
+            WorkspaceTab(id: id, kind: .terminal, title: title, subtitle: "~/Development/cmux")
+        }
+        func page(_ id: String, _ title: String, _ host: String) -> WorkspaceTab {
+            WorkspaceTab(id: id, kind: .browser, title: title, subtitle: host, url: URL(string: "https://\(host)/"))
+        }
+        typealias Pane = WorkspaceLayout.Pane
+        var tabs: [WorkspaceTab]
+        var panes: [Pane]
+        // Every pane holds two or more tabs (Aziz, 2026-12-02: "all 4 adjacent tab panes 2+
+        // tab panes"): `pane-stacks-adj-N` is N panes of two to four tabs side by side, so every
+        // card in the grid is a stack; `pane-stacks-mixed` puts panes of 2, 9, 2, 120 ("99+"),
+        // 3 and 12 next to each other; `pane-stacks-adj-page` is four panes, left on a page
+        // inside the second (the zoom to the grid).
+        let adjacent: [Int]? = switch variant {
+        case "pane-stacks-mixed": [2, 9, 2, 120, 3, 12]
+        case "pane-stacks-adj-page": [2, 3, 2, 4]
+        default: variant.hasPrefix("pane-stacks-adj-") ? Int(variant.dropFirst("pane-stacks-adj-".count)).map { n in
+            (0..<n).map { [2, 3, 2, 4][$0 % 4] }
+        } : nil
+        }
+        if let adjacent {
+            var all: [WorkspaceTab] = []
+            var list: [Pane] = []
+            for (p, size) in adjacent.enumerated() {
+                let ids = (0..<size).map { "t-ps-p\(p)-\($0)" }
+                for (i, id) in ids.enumerated() {
+                    all.append(i % 2 == 0 ? terminal(id, "p\(p + 1) zsh \(i + 1)") : page(id, "p\(p + 1) docs \(i + 1)", "developer.apple.com"))
+                }
+                list.append(Pane(id: p + 1, name: "Pane \(p + 1)", tabIDs: ids, activeTabID: ids[0], isFocused: p == 0))
+            }
+            let active = variant == "pane-stacks-adj-page" ? "t-ps-p1-0" : "t-ps-p0-0"
+            ws.tabs = all
+            ws.activeTabID = active
+            ws.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: list, root: .pane(list[0].id))])
+            store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+            store.requestOpen(tabID: active, in: ws.id)
+            shell.tab = .workspaces
+            await pause(1.0)
+            step("open")
+            shell.workspacesPath = [ws]
+            guard variant != "pane-stacks-adj-page" else { return }
+            await pause(2.5)
+            step("grid")
+            WorkspaceDemoDirector.shared.post(.showGrid(true))
+            return
+        }
+        switch variant {
+        case "pane-stacks-lone":
+            tabs = [page("t-ps-docs", "Swift docs", "developer.apple.com"), terminal("t-ps-zsh", "zsh"), terminal("t-ps-build", "build")]
+            panes = [Pane(id: 1, tabIDs: ["t-ps-docs", "t-ps-zsh", "t-ps-build"], activeTabID: "t-ps-docs", isFocused: true)]
+        default:
+            tabs = [page("t-ps-docs", "Swift docs", "developer.apple.com"), terminal("t-ps-zsh", "zsh"), terminal("t-ps-build", "build"),
+                    terminal("t-ps-server", "server"), page("t-ps-site", "cmux.com", "cmux.com"),
+                    terminal("t-ps-tests", "tests"), terminal("t-ps-logs", "logs")]
+            panes = [Pane(id: 1, tabIDs: ["t-ps-docs", "t-ps-zsh", "t-ps-build"], activeTabID: "t-ps-docs", isFocused: true),
+                     Pane(id: 2, tabIDs: ["t-ps-server"], activeTabID: "t-ps-server"),
+                     Pane(id: 3, tabIDs: ["t-ps-site"], activeTabID: "t-ps-site"),
+                     Pane(id: 4, tabIDs: ["t-ps-tests", "t-ps-logs"], activeTabID: "t-ps-tests")]
+            if variant == "pane-stacks-many" {
+                let many = (0..<8).map { terminal("t-ps-m\($0)", "agent \($0 + 1)") }
+                let lone = (0..<4).map { page("t-ps-l\($0)", "Page \($0 + 1)", "example.com") }
+                tabs += many + lone
+                panes.append(Pane(id: 5, name: "Agents", tabIDs: many.map(\.id), activeTabID: many[0].id))
+                for (i, tab) in lone.enumerated() { panes.append(Pane(id: 6 + i, tabIDs: [tab.id], activeTabID: tab.id)) }
+            }
+        }
+        ws.tabs = tabs
+        ws.activeTabID = "t-ps-docs"
+        ws.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: panes,
+                                                                     root: .pane(panes[0].id))])
+        store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+        store.requestOpen(tabID: "t-ps-docs", in: ws.id)
+        shell.tab = .workspaces
+        await pause(1.0)
+        step("open")
+        shell.workspacesPath = [ws]
+        guard variant != "pane-stacks-page" else { return }
+        await pause(2.5)
+        step("grid")
+        WorkspaceDemoDirector.shared.post(.showGrid(true))
+        guard variant == "pane-stacks-switches" else { return }
+        // The dev switch flipped live on the open grid, as Settings › Developer › Switches
+        // writes it: stacks off, on, off and on again, with no relaunch.
+        let defaults = UserDefaults.standard
+        let stacksKey = CmuxMobilePreferences.Key.devPaneStacks
+        defaults.removeObject(forKey: stacksKey)
+        await pause(4.0)
+        for value in ["off", "on", "off", "on"] {
+            step("switch \(stacksKey)=\(value)")
+            defaults.set(value, forKey: stacksKey)
+            await pause(4.0)
+        }
+        defaults.removeObject(forKey: stacksKey)
     }
 
     /// A workspace first opens on its layout's top-left pane's active tab (user 2026-11-11), and

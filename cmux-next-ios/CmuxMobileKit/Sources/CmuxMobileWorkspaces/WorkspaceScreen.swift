@@ -62,6 +62,8 @@ public struct WorkspaceScreen: View {
     @State private var renamePlaceholder = "Name"
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Dev switch for the grid's pane stacks, read live (no relaunch).
+    @AppStorage(CmuxMobilePreferences.Key.devPaneStacks) private var paneStacks = "on"
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -91,6 +93,7 @@ public struct WorkspaceScreen: View {
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
             .tabsKitTheme(.mobile)
+            .environment(\.tabsKitStacksEnabled, paneStacks != "off")
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
                 if showsGrid, !source.isSelectingTabs {
@@ -377,6 +380,11 @@ struct WorkspaceGridHeader: View {
             }
             .lineLimit(1)
             .frame(maxWidth: 220)
+            // The title sits in the grid's 48 pt top band, beside Back and More: at an
+            // accessibility text size it grew over the first row of cards and took the taps
+            // meant for their close buttons and stack badges (PaneStackEdgesUITests XXXL,
+            // fleet run f797f3c8). The band's other controls are fixed size too.
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             HStack {
                 Button {
                     source.exit()

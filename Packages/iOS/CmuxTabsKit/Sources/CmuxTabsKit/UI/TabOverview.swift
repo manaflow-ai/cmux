@@ -130,6 +130,16 @@ struct TabCard<Content: View>: View {
 /// (+, "N Tabs", Done).
 struct TabOverview<Source: TabsDataSource>: View {
     var source: Source
+    /// The grid's cards in order: the source's tabs less those folded stacks
+    /// hide (`TabStackPlan`).
+    var tabs: [TabsKitTab]
+    var stacks = TabStackPlan()
+    /// How many slots each opening or folding stack's glass covers (`StackMorph.reveal`).
+    var reveals: [String: CGFloat] = [:]
+    /// Cards faded out while a stack opens or folds before them (`StackMorph.movers`):
+    /// they change slot hidden instead of travelling through the stack.
+    var morphHidden: Set<String> = []
+    var onToggleStack: (String) -> Void = { _ in }
     var layout: OverviewLayout
     /// 0 while the page is full screen, 1 with the grid at rest.
     var shown: Double
@@ -182,13 +192,14 @@ struct TabOverview<Source: TabsDataSource>: View {
     var transition: TabTransitionVariant = .safari
 
     var body: some View {
-        let tabs = source.tabs
         ZStack(alignment: .topLeading) {
             LinearGradient(colors: [theme.colors.overviewTop, theme.colors.overviewBottom], startPoint: .top, endPoint: .bottom)
                 .ignoresSafeArea()
             ScrollView(.vertical) {
                 ZStack(alignment: .topLeading) {
                     Color.clear.frame(width: layout.size.width, height: layout.contentHeight)
+                    // Stacks' glass encasements, behind every card.
+                    ForEach(stacks.stacks, id: \.id) { stack in encasement(stack) }
                     // The listed cards, then any swiped card still flying off
                     // after its tab left the list (the same view keeps going).
                     ForEach(gridCards(), id: \.tab.id) { card in gridCardView(card) }
@@ -212,7 +223,9 @@ struct TabOverview<Source: TabsDataSource>: View {
                 // to the slot under the finger (Safari).
                 .onDrop(of: [.text], delegate: CardReorderDrop(layout: layout, ids: tabs.map(\.id), pinned: layout.pinned,
                                                             canMove: source.supportsReordering, dragging: $dragging,
-                                                            move: { source.moveTab($0, to: $1) }))
+                                                            move: { [stacks] id, slot in
+                                                                source.moveTab(id, to: stacks.sourceIndex(forSlot: slot, ids: source.tabs.map(\.id)))
+                                                            }))
                 .onChange(of: tabs.map(\.id)) { _, ids in
                     // A fling's count is the list's now.
                     if swipes.reflowCue == 0, swipes.countHold == max(1, ids.count) { swipes.countHold = nil }
@@ -280,7 +293,7 @@ struct TabOverview<Source: TabsDataSource>: View {
                 }
                     .opacity(shown)
                     .allowsHitTesting(gridInteractive)
-                bottomBar(count: tabs.count)
+                bottomBar(count: source.tabs.count)
                     .opacity(shown)
                     .allowsHitTesting(controlsInteractive)
             }
@@ -321,7 +334,6 @@ struct TabOverview<Source: TabsDataSource>: View {
     /// The listed cards (each in the tree only while `CardResidency` has
     /// it built), then cards still flying off after a swipe.
     private func gridCards() -> [GridCard] {
-        let tabs = source.tabs
         var cards = tabs.enumerated().map { GridCard(tab: $0.element, index: $0.offset, departed: nil) }
         let listed = Set(tabs.map(\.id))
         for d in swipes.departing where !listed.contains(d.id) {
@@ -353,7 +365,11 @@ struct TabOverview<Source: TabsDataSource>: View {
                 .zIndex(Double(card.index))
                 .transition(.opacity)
         } else {
-            ResidentCard(slot: residency.slot(id), held: card.departed != nil || holds(id),
+            // A morphing stack's cards stay built through the morph: a tab
+            // residency had not built yet (it was folded) otherwise showed
+            // its stand-in as the glass reached it (PaneStacksUITests video,
+            // fleet run 2).
+            ResidentCard(slot: residency.slot(id), held: card.departed != nil || inMorph(id) || holds(id),
                          standIn: standIn(card.tab, rect: card.departed?.rect ?? layout.card(card.index), pinned: false)) { tabCardView(card) }
                 // Explicit stacking in grid order: cards crossing in a reflow
                 // keep their order.
@@ -427,11 +443,52 @@ struct TabOverview<Source: TabsDataSource>: View {
                 onDragEnd: { dragging = nil })
             .frame(width: r.width, height: r.height + theme.metrics.titleRow)
         }
-        .opacity(swipes.opacity(tab.id))
+        .opacity(swipes.opacity(tab.id) * (morphHidden.contains(tab.id) ? 0 : 1))
+        // A stack's tab appears as its glass reaches the tab's slot.
+        .modifier(StackRevealOpacity(reveal: revealOf(tab.id), index: memberIndex(tab.id, slot: index)))
         // Lifted about the card's centre while swiped (× 1.093).
         .scaleEffect(swipes.scale(tab.id), anchor: UnitPoint(x: 0.5, y: r.height / 2 / max(1, r.height + 25)))
         .offset(x: r.minX + swipes.offset(tab.id), y: r.minY)
+        .allowsHitTesting(!morphHidden.contains(tab.id))
+        .accessibilityHidden(morphHidden.contains(tab.id))
     }
+
+    /// Whether `id` is a card of a stack that is opening or folding.
+    private func inMorph(_ id: String) -> Bool {
+        guard !reveals.isEmpty, let stack = stacks.stack(of: id) else { return false }
+        return reveals[stack.id] != nil
+    }
+
+    /// The slots `id`'s stack's glass covers (nil: not in a morphing stack).
+    private func revealOf(_ id: String) -> CGFloat? {
+        guard !reveals.isEmpty, let stack = stacks.stack(of: id), reveals[stack.id] != nil else { return nil }
+        return StackMorph.reveal(stack, reveals)
+    }
+
+    /// `id`'s place in its stack as the grid shows it at `slot` (0: the front card).
+    private func memberIndex(_ id: String, slot: Int) -> Int {
+        guard let stack = stacks.stack(of: id) else { return 0 }
+        return max(0, slot - stack.anchor)
+    }
+
+    /// A stack's liquid glass encasement around its cards (folded: its one
+    /// card; open: every card of it, across rows).
+    private func encasement(_ stack: TabStackPlan.Stack) -> some View {
+        let hidden = stack.anchor < tabs.count && morphHidden.contains(tabs[stack.anchor].id)
+        return StackEncasement(layout: layout, first: stack.anchor, reveal: StackMorph.reveal(stack, reveals),
+                               radius: layout.cardRadius + Self.encasementPad, onTap: { onToggleStack(stack.id) })
+            // A new slot (a reflow, or the stack's place after another stack
+            // opened) is new glass: it fades in there instead of sliding
+            // through the cards between.
+            .id(stack.anchor)
+            .zIndex(-1)
+            .opacity(hidden ? 0 : selecting ? 0.4 : 1)
+            .allowsHitTesting(gridInteractive && !selecting)
+            .transition(.opacity)
+    }
+
+    /// How far the encasement reaches past its cards (the gutter is 16).
+    static var encasementPad: CGFloat { StackMorph.pad }
 
     @ViewBuilder private func pinnedCardView(_ tab: TabsKitTab, index: Int) -> some View {
         let r = layout.card(index)

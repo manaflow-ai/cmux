@@ -126,13 +126,47 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
+    /// Stacks the grid lays out open (`TabsKitStack`). A stack joins once the
+    /// cards after it have faded out, and leaves once its glass has shrunk
+    /// back (`StackMorph`).
+    @State private var openStacks: Set<String> = []
+    /// Stacks the person last asked to be open: a tap mid-morph turns it around.
+    @State private var wantOpenStacks: Set<String> = []
+    /// Slots each opening or folding stack's glass covers (`StackMorph.reveal`).
+    @State private var stackReveals: [String: CGFloat] = [:]
+    /// Per morphing stack, the cards after it, faded out while they change slot.
+    @State private var morphHidden: [String: Set<String>] = [:]
+    @State private var morphGenerations: [String: Int] = [:]
     @Environment(\.tabsKitTheme) private var theme
+    @Environment(\.tabsKitStacksEnabled) private var stacksEnabled
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
     private var tabs: [TabsKitTab] { source.tabs }
     private var activeID: String? { source.activeTabID }
     private var activeTab: TabsKitTab? { activeID.flatMap { id in tabs.first { $0.id == id } } }
     private var activeIndex: Int? { activeID.flatMap { id in tabs.firstIndex { $0.id == id } } }
+
+    /// The grid's stacks: which tabs it shows, folded or open.
+    private var stackPlan: TabStackPlan {
+        guard stacksEnabled else { return TabStackPlan() }
+        return TabStackPlan(ids: tabs.map(\.id), stack: { source.stack(of: $0) }, active: activeID, open: openStacks,
+                     pinned: source.pinnedTabIDs)
+    }
+    /// The grid's cards in order: every tab, less those a folded stack hides.
+    private var gridTabs: [TabsKitTab] { gridTabs(stackPlan) }
+    private func gridTabs(_ plan: TabStackPlan) -> [TabsKitTab] {
+        guard !plan.stacks.isEmpty else { return tabs }
+        let byID = Dictionary(tabs.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return plan.visible.compactMap { byID[$0] }
+    }
+    /// The active tab's grid slot (it is always shown: a folded stack's front is the active tab).
+    private var gridActiveIndex: Int? { activeID.flatMap { id in gridTabs.firstIndex { $0.id == id } } }
+    /// The open or fold of a stack: one spring for its cards, its encasement and the cards it moves.
+    private var stackMorph: Animation { theme.motion.resolve(.spring(response: 0.44, dampingFraction: 0.84)) }
+    /// The grid's reflow (a stack's morph moves nothing: its cards fade, `StackMorph`).
+    private var gridMotion: Animation { theme.motion.resolve(theme.motion.reflow) }
+    /// Every card faded out for a morph.
+    private var morphHiddenCards: Set<String> { morphHidden.values.reduce(into: []) { $0.formUnion($1) } }
 
     private var zoomState: TabZoomState { zoomDriver.state }
     /// The grid is on screen (settled, opening, closing or pinched).
@@ -148,8 +182,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private var overviewLayout: OverviewLayout {
-        OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: tabs.map(\.id)) ?? tabs.count,
-                       pinned: pinnedCount)
+        let grid = gridTabs.map(\.id)
+        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: grid) ?? grid.count,
+                              pinned: pinnedCount)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -183,6 +218,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 // a card that reaches the bar covered (+) and the count
                 // (cmux-next re-audit 3 #11).
                 .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
+
+            // On the grid, and while a zoom heads there (the other cards'
+            // badges fade in with their close buttons; the zooming card's
+            // rides the page above until the grid settles).
+            if zoomState.phase == .overview || (overviewVisible && zoomState.headingToOverview) {
+                let plan = stackPlan
+                if !plan.stacks.isEmpty {
+                    StackBadgeLayer(stacks: plan.stacks, cardIDs: plan.visible, layout: overviewLayout, scroll: gridScroll,
+                                      excluding: zoomState.phase == .overview ? nil : activeID,
+                                      swipes: cardSwipes, opacity: zoomDriver.chrome.closeOpacity,
+                                      topLimit: gridSafeTop + 4 + theme.metrics.overviewTopControl,
+                                      interactive: zoomState.gridInteractive, hidden: morphHiddenCards, onToggle: toggleStack)
+                        .animation(gridMotion, value: plan.visible)
+                }
+            }
 
             if chrome.editing {
                 source.editingBackground(addressEditing)
@@ -392,7 +442,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // tab's title) does not re-run it (`DormantGate`).
         let hidden = zoomState.phase == .overview ? (staticCardID == activeID || gridDrawsActive ? nil : activeID) : (zoomTabId ?? activeID)
         DormantGate(dormant: !overviewVisible) {
-        TabOverview(source: source, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
+        let plan = stackPlan
+        let grid = gridTabs(plan)
+        TabOverview(source: source, tabs: grid, stacks: plan, reveals: stackReveals, morphHidden: morphHiddenCards,
+                    onToggleStack: toggleStack, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
                     // On the settled grid the page layer draws the active
                     // tab's card live (the same view as the page); on the
                     // page and in the zoom it is the page itself, so its
@@ -408,7 +461,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     onNewTab: newTabFromOverview,
                     onDone: { closeOverview(selecting: activeID) },
                     onCloseAll: { confirmingCloseAll = CloseAllConfirmation(ids: tabs.map(\.id)) },
-                    pending: newTabSlot?.showsPlaceholder(in: tabs.map(\.id)) == true ? pendingNewTab : nil,
+                    pending: newTabSlot?.showsPlaceholder(in: grid.map(\.id)) == true ? pendingNewTab : nil,
                     onScrolling: { source.overviewScrollingChanged($0) },
                     onQueueSelect: { queuedOpen = $0 },
                     onPressChanged: { pressedCard = $0 },
@@ -523,10 +576,27 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .accessibilityLabel("Close \(activeTab?.title ?? "")")
             }
         }
+        // A stack's count badge rides the zooming card's top leading corner, as
+        // the close button rides its trailing one. On the settled grid the
+        // badge layer above draws it (it stays in its slot while the stack
+        // opens), so this copy is gone there: an invisible one still showed in
+        // the accessibility tree (fleet run 84fd97fe).
+        .overlay(alignment: .topLeading) {
+            if let stack = activeLeadsStack, zoomTabId != TabsScreenSpace.newTabMarker, !settled, phase != .overview, let id = activeID {
+                StackCountBadge(isOpen: stack.isOpen, count: stack.members.count, title: stack.title, action: {})
+                    .offset(x: StackBadgeMetrics.inset.width - StackBadgeMetrics.hitPad,
+                            y: StackBadgeMetrics.inset.height - StackBadgeMetrics.hitPad)
+                    .opacity(close)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .id(id)
+            }
+        }
         .modifier(GridFollowOffset(origin: CGPoint(x: g.rect.minX + (chrome.swiping ? chrome.swipeOffset : 0), y: g.rect.minY),
                                    scroll: phase == .overview ? gridScroll : nil))
         // Hidden under its lifted long-press preview too.
-        .opacity(asCard || (phase == .overview && gridDrawsActive) || (phase == .overview && activeID != nil && cardSwipes.menuCard == activeID) ? 0
+        .opacity(asCard || (phase == .overview && gridDrawsActive) || (phase == .overview && activeID != nil && cardSwipes.menuCard == activeID)
+                 || (phase == .overview && activeID.map { morphHiddenCards.contains($0) } == true) ? 0
                  : phase == .overview ? (activeID.map { cardSwipes.opacity($0) } ?? 1) : 1)
         // On the settled grid this is the active card: it moves with the
         // grid's reflow (a closed tab, the lone-tab layout) instead of jumping.
@@ -534,14 +604,21 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // centre then started from the reflow's in-flight offset (it grew
         // from the top-left corner, re-audit kit D5).
         .animation(phase == .overview && pendingNewTab == nil && !activeChangedOnGrid
-                   ? theme.motion.resolve(theme.motion.reflow) : nil, value: tabs.map(\.id))
+                   ? gridMotion : nil, value: gridTabs.map(\.id))
         .accessibilityHidden(!settled)
         .tabsKitStatusBarStyle(overviewVisible ? nil : activeTab?.statusBarStyle)
     }
 
+    /// The stack whose first card is the active tab's, if any.
+    private var activeLeadsStack: TabStackPlan.Stack? {
+        let plan = stackPlan
+        guard !plan.stacks.isEmpty, let id = activeID, let i = plan.visible.firstIndex(of: id) else { return nil }
+        return plan.stack(anchoredAt: i)
+    }
+
     /// The active tab's card in the grid's content coordinates.
     private var activeCardContentRect: CGRect {
-        let index = activeIndex ?? 0
+        let index = gridActiveIndex ?? 0
         return overviewLayout.holding(index).card(index)
     }
 
@@ -615,10 +692,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
             return lone.zoomScaled(lone.zoomEndpoint(0, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown, variant: zoomState.motion)
         }
         let index: Int
+        let cards = gridTabs
         if zoomTabId == TabsScreenSpace.newTabMarker {
-            index = tabs.count
+            index = cards.count
         } else {
-            index = zoomTabId.flatMap { id in tabs.firstIndex { $0.id == id } } ?? (activeIndex ?? 0)
+            index = zoomTabId.flatMap { id in cards.firstIndex { $0.id == id } } ?? (gridActiveIndex ?? 0)
         }
         return overviewLayout.zoomScaled(overviewLayout.holding(index).zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll),
                                          shown: overviewShown, variant: zoomState.motion)
@@ -698,7 +776,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if chrome.editing { endEditing() }
         if zoomState.phase == .page {
             zoomTabId = activeID
-            prepareOverview(revealing: activeIndex ?? 0, count: tabs.count)
+            prepareOverview(revealing: gridActiveIndex ?? 0, count: gridTabs.count)
         }
         zoomDriver.go(toOverview: true)
     }
@@ -807,7 +885,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             let atMinimumZoom = activeTab?.navigation.isZoomedIn != true
             if sample.scale <= ZoomPinchSession.engageIn, atMinimumZoom || moving <= ZoomPinchSession.decisionWindow {
                 zoomTabId = activeID
-                prepareOverview(revealing: activeIndex ?? 0, count: tabs.count)
+                prepareOverview(revealing: gridActiveIndex ?? 0, count: gridTabs.count)
                 engage()
             } else if sample.scale > 1.005 || (!atMinimumZoom && moving > ZoomPinchSession.decisionWindow) {
                 session.decision = .rejected
@@ -859,7 +937,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The tab whose card is under `point` (screen coordinates).
     private func cardTab(at point: CGPoint) -> String? {
         let grid = overviewLayout
-        for (i, tab) in tabs.enumerated()
+        for (i, tab) in gridTabs.enumerated()
         where grid.zoomEndpoint(i, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll).contains(point) {
             return tab.id
         }
@@ -875,7 +953,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if zoomState.phase == .page {
             guard !chrome.swiping, activeID != nil else { return }
             zoomTabId = activeID
-            prepareOverview(revealing: activeIndex ?? 0, count: tabs.count)
+            prepareOverview(revealing: gridActiveIndex ?? 0, count: gridTabs.count)
             barSwipe = BarSwipe.Tracking(path: zoomPath())
             zoomDriver.beginInteraction()
         }
@@ -914,6 +992,78 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let progress = zoomState.progress
         zoomDriver.updateInteraction(progress: progress, velocity: 0)
         zoomDriver.release(toOverview: BarSwipe.releaseToOverviewOnCancel(progress: progress))
+    }
+
+    /// The count badge (or the encasement) of stack `id`: opens it in place,
+    /// or folds it back to its front card, without any container passing
+    /// through another (`StackMorph`, `StackClearanceTests`). Opening: the
+    /// cards after the stack fade out; the grid takes its open layout with
+    /// them hidden; the glass grows slot by slot as they fade in at their new
+    /// slots. Folding: the glass shrinks back as they fade out; the grid takes
+    /// its folded layout; they fade in. A tap mid-morph turns it around from
+    /// where it is.
+    private func toggleStack(_ id: String) {
+        guard zoomState.phase == .overview else { return }
+        let generation = (morphGenerations[id] ?? 0) + 1
+        morphGenerations[id] = generation
+        let current = { morphGenerations[id] == generation }
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        let grow = reduceMotion ? Animation.easeInOut(duration: 0.2) : stackMorph
+        let fade = Animation.easeOut(duration: StackMorph.fade)
+        let opening = !wantOpenStacks.contains(id)
+        if opening { wantOpenStacks.insert(id) } else { wantOpenStacks.remove(id) }
+        let plan = stackPlan
+        guard let stack = plan.stacks.first(where: { $0.id == id }) else { return }
+        let n = CGFloat(stack.members.count)
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        let settle = { if current() { withTransaction(instant) { stackReveals[id] = nil } } }
+
+        if opening {
+            if openStacks.contains(id) {
+                // Folding, turned around: the glass grows back, the cards after it return where they are.
+                withAnimation(grow) { stackReveals[id] = n; morphHidden[id] = nil } completion: { settle() }
+                return
+            }
+            withAnimation(fade) { morphHidden[id] = StackMorph.movers(plan, stack: id) } completion: {
+                guard current() else { return }
+                // The open layout, with the cards after the stack still hidden and its glass on one slot.
+                withTransaction(instant) {
+                    stackReveals[id] = 1
+                    openStacks.insert(id)
+                }
+                DispatchQueue.main.async {
+                    guard current() else { return }
+                    withAnimation(grow) { stackReveals[id] = n; morphHidden[id] = nil } completion: { settle() }
+                }
+            }
+            return
+        }
+        guard openStacks.contains(id) else {
+            // Opening, turned around before the glass grew: the cards come back where they are.
+            withAnimation(fade) { morphHidden[id] = nil }
+            return
+        }
+        let shrink = {
+            withAnimation(grow) { stackReveals[id] = 1; morphHidden[id] = StackMorph.movers(plan, stack: id) } completion: {
+                guard current() else { return }
+                withTransaction(instant) {
+                    openStacks.remove(id)
+                    stackReveals[id] = nil
+                }
+                DispatchQueue.main.async {
+                    guard current() else { return }
+                    withAnimation(fade) { morphHidden[id] = nil }
+                }
+            }
+        }
+        if stackReveals[id] == nil {
+            // From rest: the tabs' reveal starts at n, so it is set before the shrink animates it.
+            withTransaction(instant) { stackReveals[id] = n }
+            DispatchQueue.main.async { if current() { shrink() } }
+        } else {
+            shrink()
+        }
     }
 
     /// Closing from the grid: the active card is first handed to the grid
