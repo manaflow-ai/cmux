@@ -407,11 +407,11 @@ Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/NoBounceSpringsTests.
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeComposerSendPrepTests.swift	sleep-then-assert	debt (847a5968a00): the 400 ms wait proves a dropped render never happens (a negative check); a slow runner only lengthens the window; move to a drain signal
 Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefBrainWatchFilesHostTests.swift	sleep-then-assert	debt (03335b86d87): the 500 ms wait proves an unrelated host is never watched (a negative check); a slow runner only lengthens the window; move to a watch-tick signal
 # feat-cmux-next timing findings added 2026-11-21..12-02 while the gate was red on the branch (guard run 47006031681
-# at 5f064f71: 564 findings). guards_new_reds.py excused them because the base was already red. They are
-# grandfathered so the gate fails only on new findings again. Each reason names the commit (and PR) that added the
-# finding. A "debt" line names the fix: remove it once its test is determinized. A window, stand-in, fake clock or
-# lower bound says why the finding does not flake. The git-fixture findings from the same span are fixed in the
-# tests, not listed here (tests/test_determinism_allowlist_ratchet.py).
+# at 5f064f71: 564 findings; two more by 0e039392, run 47029842541). guards_new_reds.py excused them because the
+# base was already red. They are grandfathered so the gate fails only on new findings again. Each reason names the
+# commit (and PR) that added the finding. A "debt" line names the fix: remove it once its test is determinized. A
+# window, stand-in, fake clock or lower bound says why the finding does not flake. The git-fixture findings from the
+# same span are fixed in the tests, not listed here (tests/test_determinism_allowlist_ratchet.py).
 Packages/Shared/CmuxMessagesLab/Tests/MessagesLabHomeTests/HomeDraftPicturePreviewTests.swift	sleep-then-assert	the 300 ms pause is a window for an open that must not happen after a double click (d98a4fe6, #57409); nothing signals an open that does not happen, and a slower runner only lengthens the window, which correct code still passes
 Packages/Shared/CmuxVNCWebRTC/Tests/CmuxVNCWebRTCTests/IdleScreenStreamTests.swift	sleep-then-assert	debt (c02775d9, #58080): a 1 s pause for one repeat period before asserting the viewer got a refreshed frame; await the next frame instead
 Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxLookupDeadlineTests.swift	assert-on-duration	debt (70b9db71, #54438): 10 s wall-clock bounds standing in for "the lookup ended at its deadline"; inject the deadline's clock and assert the cut on it
@@ -483,6 +483,7 @@ cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AcpmuxListPagesTests.swift
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AttachWaitsForTheLinkTests.swift	assert-on-duration	debt (aff278b1, #55396): a 100 ms wall-clock bound on the first key being taken; assert the key was held for the attach instead
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/AttachWaitsForTheLinkTests.swift	sleep-then-assert	debt (aff278b1, #55396): a 100 ms pause lets the self-reattach settle and a 300 ms one outlasts the backoff's retries, both on real time; inject the backoff's clock
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/ConnectivityMatrixTests.swift	assert-on-duration	debt (4d930f9d #58678, 3a9e98a0 #60612, 20c47ad7 #50311): reconnect latency bounds (2 s, 30 s, 60 ms) in a test; move them to the connectivity bench
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/DaemonTerminalAttachAheadTests.swift	sleep-then-assert	the 100 ms pause is a window for a resize that a tab nobody opened must not send (554ae193, #73099); a slower runner only lengthens the window, which correct code still passes
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/DaemonTerminalAttachPlanTests.swift	sleep-then-assert	the 50 ms pause is a window for a resize that must not be sent (8dab9a3a, #57778); a slower runner only lengthens the window, which correct code still passes
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/FeedHeldApplyTests.swift	assert-on-duration	debt (841dce7c, #70023): a 2 s wall-clock bound on the held relayout landing; await the relayout and drop the bound
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileLiveTests/HeldPromptSlowWriteTests.swift	sleep-then-assert	the 300 ms pause is a window for a rebind that must not happen while a write is in flight (7594b8fd, #52384); a slower runner only lengthens the window, which correct code still passes
@@ -492,6 +493,7 @@ cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/MainThreadHangWatchdogTes
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileModelTests/MainThreadHangWatchdogTests.swift	sleep-then-assert	the idle pauses are the scenario (468db6b5, #54089): an idle run loop must not wake the watchdog over 500 ms; a slower runner only lengthens the window, which correct code still passes
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTerminalTests/VideoCompressorScopeTests.swift	assert-on-duration	not a latency bound (1348ffc3, #53651): checks the compressed video has a positive media duration; nothing is timed
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTransportTests/CancellableWaitTests.swift	assert-on-duration	debt (7254d98d, #61221): a 2 s wall-clock bound showing a stopped wait returns; await the return and drop the bound
+cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTransportTests/DaemonClientSlowReplyTests.swift	assert-on-duration	debt (0e039392, #73330): a 10 s wall-clock bound standing in for "a reply that never comes fails at its 200 ms stall, not at the 20 s ceiling"; inject the client's clock and assert the cut on it
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileTransportTests/DaemonClientTests.swift	assert-on-duration	debt (b9267f9d, #55007): a 1 s lower and a 3 s upper wall-clock bound on a retry delay; inject the client's clock
 cmux-next-ios/CmuxMobileKit/Tests/CmuxMobileWorkspacesTests/AutoRetryTests.swift	sleep-then-assert	windows for a retry that must not happen, 60 ms after a success and 30 ms in the background (line 85's 60 s sleep is the attempt kept in flight) (42d02e55, #50367); a slower runner only lengthens the window, which correct code still passes
 tests/browser-parity/sites/meet.test.mjs	sleep-then-assert	debt (85468882, #53859): a 1.5 s in-page sleep before reading captions; wait for a caption line instead
