@@ -8,9 +8,25 @@
 import { useEffect, useRef } from "react";
 import { componentEntry } from "../../gallery/format";
 import { FIXTURE_METRICS, FIXTURE_STRINGS, fixtureBlock, fixtureRows } from "./fixtures";
-import type { SidebarChatsBlock, SidebarChatsSlice } from "./model";
+import type { SidebarChatsBlock, SidebarChatsSlice, SidebarChatsStrings } from "./model";
 
-type Props = { block: SidebarChatsBlock; hover?: number; slice?: Omit<SidebarChatsSlice, "revision"> };
+type Props = {
+  block: SidebarChatsBlock;
+  hover?: number;
+  slice?: Omit<SidebarChatsSlice, "revision">;
+  strings?: SidebarChatsStrings;
+};
+
+// Stress fixtures: names no row width holds, so the title must give way before the age and the chevron do.
+const UNBROKEN = "leo--oec-sidebar/webviews/src/pages/sidebar-chats/SidebarChats.tsx#an-unbroken-path-with-no-spaces";
+const LONG =
+  "Investigate why the sidebar's chat history jumps after a relaunch when the session tree is on and the window is narrow";
+const LONG_STRINGS: SidebarChatsStrings = {
+  pinned: "Angeheftete Unterhaltungen aus allen Projekten",
+  earlier: "Frühere Unterhaltungen aus allen Projekten und Geräten",
+  showMore: "Weitere Unterhaltungen aus allen Projekten anzeigen",
+  loading: "Unterhaltungen werden von allen Geräten geladen…",
+};
 
 function SidebarChatsGallery(props: Props) {
   const host = useRef<HTMLDivElement>(null);
@@ -18,13 +34,17 @@ function SidebarChatsGallery(props: Props) {
   useEffect(() => {
     const root = host.current;
     if (!root) return;
-    const { block, hover, slice } = JSON.parse(key) as Props;
+    const { block, hover, slice, strings } = JSON.parse(key) as Props;
     let dispose = () => {};
     let live = true;
     void Promise.all([import("./mount"), import("./mockHost")]).then(
       ([{ mountSidebarChats }, { MockSidebarChatsHost }]) => {
         if (!live) return;
-        const chats = mountSidebarChats(root, new MockSidebarChatsHost(block, slice ?? null), FIXTURE_STRINGS);
+        const chats = mountSidebarChats(
+          root,
+          new MockSidebarChatsHost(block, slice ?? null),
+          strings ?? FIXTURE_STRINGS,
+        );
         dispose = chats.unmount;
         // Drawn now, not after the mock's stream answers, so the stage's first frame has the rows.
         chats.show(block);
@@ -102,6 +122,57 @@ export default componentEntry<Props>({
     folded: {
       note: "Earlier folded to its header: the chevron points right, no rows.",
       props: { block: fixtureBlock({ folded: true }) },
+    },
+    "stress-unbroken-title": {
+      note: "Stress: a title with no spaces (a path) and a long one without an age; each ends in an ellipsis, the age keeps its slot.",
+      props: {
+        block: fixtureBlock({
+          rows: [
+            { id: "unbroken", title: UNBROKEN, meta: "2d", harness: "codex" },
+            { id: "no-age", title: LONG, meta: null, harness: "claude-code" },
+            { id: "plain", title: UNBROKEN, meta: "6d", harness: null },
+          ],
+        }),
+      },
+    },
+    "stress-long-strings": {
+      note: "Stress: long localized header, Show More and Loading strings; the header name ends in an ellipsis clear of the chevron.",
+      props: {
+        block: fixtureBlock({ rows: [{ id: "long", title: LONG, meta: "3h", harness: "claude-code" }] }),
+        strings: LONG_STRINGS,
+      },
+    },
+    "stress-long-strings-loading": {
+      note: "Stress: the long Loading string under a long header, no rows yet.",
+      props: { block: fixtureBlock({ rows: [], tail: "loading" }), strings: LONG_STRINGS },
+    },
+    "stress-large-text": {
+      note: "Stress: larger type in a taller row (a large density); titles stay on one line and nothing clips vertically.",
+      props: {
+        block: fixtureBlock({
+          rows: [{ id: "long", title: LONG, meta: "12m", harness: "codex" }, ...fixtureRows(3, 1)],
+          metrics: {
+            ...FIXTURE_METRICS,
+            header: 34,
+            row: 36,
+            titleSize: 17,
+            metaSize: 14,
+            headerSize: 14,
+            iconBox: 20,
+            glyph: 18,
+            textX: 36,
+          },
+        }),
+      },
+    },
+    "stress-many-long": {
+      note: "Stress: 40 rows, every one too long for the strip, with the hover on one; ages stay in one column.",
+      props: {
+        block: fixtureBlock({
+          rows: fixtureRows(40).map((row, index) => ({ ...row, title: index % 2 ? LONG : UNBROKEN })),
+        }),
+        hover: 3,
+      },
     },
     "v2-dense-meta": {
       note: "V2 (not chosen): a tighter row (24) with the age in the title's size; denser but off the workspace rows' grid.",
