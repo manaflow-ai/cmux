@@ -17,26 +17,16 @@ struct UpdatedCardNativeTests {
                          notes: ReleaseNotes.debugFake(version: "1.0.0-nightly.200", changes: 7), appcast: nil)
     }
 
-    /// Debug Settings `sidebar.updatedCard.native` set for the test's span (on by default; nil is the default).
+    /// Debug Settings `sidebar.updatedCard.native` on for the test's span (off by default: a visible look).
     static func native(_ on: Bool?) { TunableStore.shared.set(ThemeDecorations.nativeUpdatedCard.key, on.map(TunableValue.bool)) }
 
-    @Test func theCardIsNativeByDefault() {
+    @Test func theCardStaysThePageUntilTheNativeLookIsOn() {
         _ = NSApplication.shared
         Self.native(nil)
         let surfaces = UpdateSurfaceIslands(services: AppServices(environment: AppEnvironment.current([:])))
         let card = surfaces.island(.updated)
         defer { card.close() }
-        #expect(card is UpdatedCardIsland, "on by default: the native card")
-    }
-
-    @Test func theCardIsThePageWhenTheNativeLookIsOff() {
-        _ = NSApplication.shared
-        Self.native(false)
-        defer { Self.native(nil) }
-        let surfaces = UpdateSurfaceIslands(services: AppServices(environment: AppEnvironment.current([:])))
-        let card = surfaces.island(.updated)
-        defer { card.close() }
-        #expect(card is UpdateSurfaceIsland, "the kill switch brings back the page's card")
+        #expect(card is UpdateSurfaceIsland, "off by default: the page's card")
     }
 
     @Test func theSurfacesForTheUpdatedCardAndItsNotesAreNative() {

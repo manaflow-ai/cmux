@@ -3,7 +3,7 @@ public import CmuxNextUpdater
 import CmuxNextDesign
 
 /// Picks the native Updated card and its changes popover over the changelog page's (Debug Settings
-/// `sidebar.updatedCard.native`, ``ThemeDecorations/nativeUpdatedCard``, on by default; off draws the page's card).
+/// `sidebar.updatedCard.native`, ``ThemeDecorations/nativeUpdatedCard``, off by default).
 public struct NativeUpdatedCard {
     public init() {}
     /// The native island for `kind`; nil for the staged update's highlights (`ready`) or while the setting is off.
