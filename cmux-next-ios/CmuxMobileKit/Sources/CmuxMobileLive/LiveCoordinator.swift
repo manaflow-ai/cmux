@@ -127,6 +127,8 @@ public final class LiveCoordinator {
     @ObservationIgnored let incidents: ConnectivityIncidentReporter
     @ObservationIgnored private var teamTask: Task<Void, Never>?
     @ObservationIgnored var bannerTask: Task<Void, Never>?
+    /// Per Mac: a dropped list waiting out the shared quiet bound before it says "Offline" (`holdOffline`).
+    @ObservationIgnored var offlineHolds: [String: Task<Void, Never>] = [:]
     @ObservationIgnored var everConnected = false
     /// Macs a link was connected to: a failed redial to one says
     /// "Reconnecting", not "Can't reach" (the link keeps retrying).
