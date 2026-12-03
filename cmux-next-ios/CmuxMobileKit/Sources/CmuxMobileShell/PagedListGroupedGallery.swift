@@ -108,6 +108,9 @@ struct PagedListGroupedGallery: View {
                 Image(systemName: "qrcode.viewfinder").foregroundStyle(Color.accentColor).frame(width: 24)
                 Text("Scan QR on your Mac").font(theme.type.rowTitle).foregroundStyle(Color.accentColor)
             }
+            // One element, as the Mac rows: an identifier on the bare HStack went to both the image and the text,
+            // and a query for it found two (the gallery's grouped shots failed on "Multiple matching elements").
+            .accessibilityElement(children: .combine)
             .accessibilityIdentifier("grouped.row.scan")
         case .remove:
             Text("Remove This iPhone from My Macs")

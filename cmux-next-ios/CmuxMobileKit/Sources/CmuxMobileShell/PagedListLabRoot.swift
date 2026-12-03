@@ -13,7 +13,7 @@ private let theme = CmuxMobileTheme.standard
 ///   bottom, older pages above, a composer under it);
 /// - SCENARIO: `normal` (30-row pages, 0.4 s each, 20 pages), `slow` (6 s a page: the edge's
 ///   spinner shows), `fast` (50 pages at 0.05 s, for fling hitches), `end` (two pages, then the
-///   end), `empty`, `firstfail` (first-page reads fail for 12 s, past the quiet bound: the failed state shows, then the list's own retry loads), `morefail` (the second page fails
+///   end), `empty`, `firstfail` (first-page reads fail for 12 s, past the quiet bound: the failed state shows, then the list's own retry loads), `firstfailstays` (every first-page read fails at once: the failed state shows past the quiet bound and stays, for a screenshot), `firststall` (the first page never answers: its loading state stays), `morefail` (the second page fails
 ///   once), `live` (a new row arrives every 1.5 s), `stall` (the first page at once, then a read
 ///   that doesn't answer for 10 minutes: the edge's spinner stays, for a screenshot).
 /// `-cmux-mobile-gallery-appearance light|dark` picks the scheme; `-cmux-mobile-paged-lab-clean`
@@ -311,7 +311,10 @@ public struct PagedListLabRoot: View {
 enum PagedLabScenario: String, Sendable {
     /// `stall`: the first page at once, then a read that never answers while a test looks at it
     /// (the edge's spinner, reached in one or two flings).
-    case normal, slow, fast, end, empty, firstfail, morefail, live, stall
+    /// `firstfailstays`: every first-page read fails, so the failed state stays once it shows past the quiet bound
+    /// (`firstfail` shows it only until a retry after 12 s answers, as little as 2 s: the gallery's shot raced it).
+    /// `firststall`: the first page never answers, so its loading state stays for a screenshot.
+    case normal, slow, fast, end, empty, firstfail, firstfailstays, firststall, morefail, live, stall
 
     var pageSize: Int { 30 }
     var pages: Int {
@@ -381,8 +384,12 @@ final class PagedLabSource: PagedListSource {
     private func value(_ id: Int) -> PagedLabItem { edited[id] ?? PagedLabItem(id: id) }
 
     func page(after cursor: String?) async throws -> PagedListPage<PagedLabItem> {
+        // Fails at once: each of the list's own retries shows the first page loading until it answers, so a slow
+        // failure would swap the failed state for the spinner on every retry (the gallery's shot raced that too).
+        if scenario == .firstfailstays, cursor == nil { throw Failure() }
         // motion: not an animation; the lab's source answers after a network-like delay.
-        try await Task.sleep(for: scenario == .stall && cursor != nil ? .seconds(600) : scenario.latency)
+        let stalls = (scenario == .stall && cursor != nil) || (scenario == .firststall && cursor == nil)
+        try await Task.sleep(for: stalls ? .seconds(600) : scenario.latency)
         let page = cursor.flatMap(Int.init) ?? 0
         if scenario == .firstfail, cursor == nil {
             let until = firstFailsUntil ?? .now + .seconds(12)
