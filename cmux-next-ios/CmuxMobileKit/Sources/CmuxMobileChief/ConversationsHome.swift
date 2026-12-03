@@ -443,6 +443,11 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         }
         // R1/R2: rows this phone kept, until the Mac's own rows replace them.
         return list.firstContentMark("home", hasContent: rowsShown || !tiles.isEmpty, cached: feed.isShowingKeptRows)
+            // Under the navigation bar, as the SwiftUI List was: the search drawer then collapses
+            // over the rows by the list's top inset. Below the bar, the drawer's collapse moved the
+            // whole list up as well as the scroll did, so the first 60 pt from the top moved the
+            // rows twice as far as the finger (HomeStress: 120 pt for a 60 pt step).
+            .ignoresSafeArea(.container, edges: .top)
     }
 
     /// The list rig's measurement probe (DEBUG, `CMUX_MOBILE_LIST_HUD=1`: ``HomeListProbeHook``).

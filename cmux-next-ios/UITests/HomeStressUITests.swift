@@ -52,8 +52,8 @@ final class HomeStressUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_HUD"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
         app.launch()
-        let choose = app.scrollViews["setup.teams.choose"]
-        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+        // A fresh simulator shows the first-run setup (intro, notifications, team) first.
+        app.passFirstRunSetup()
         var lab = PagedLabDriver(app: app, test: self)
         lab.listID = "home.list"
         XCTAssertTrue(lab.list.waitForExistence(timeout: 30), "Home's list\n\(app.debugDescription)")
