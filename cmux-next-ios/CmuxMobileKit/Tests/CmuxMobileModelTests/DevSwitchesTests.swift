@@ -71,8 +71,11 @@ import Testing
         let history = DevSwitches.named("tabs.history")
         #expect(history?.defaultValue == "dock")
         #expect(history?.options.map(\.value) == ["dock", "today", "split", "address", "hold"])
-        #expect(DevSwitches.named("tabs.paneTabs")?.options.map(\.value) == ["a", "b", "c", "d"])
-        #expect(DevSwitches.named("tabs.paneTabs")?.defaultValue == "a")
+        #expect(DevSwitches.named("tabs.paneTabs") == nil)
+        #expect(DevSwitches.named("tabs.liveNeighbors")?.options.map(\.value) == ["on", "off"])
+        #expect(DevSwitches.named("tabs.liveNeighbors")?.defaultValue == "on")
+        #expect(DevSwitches.named("tabs.newTabMenu")?.options.map(\.value) == ["on", "off"])
+        #expect(DevSwitches.named("tabs.newTabMenu")?.defaultValue == "on")
         #expect(DevSwitches.named("tabs.paneStacks")?.options.map(\.value) == ["on", "off"])
         #expect(DevSwitches.named("tabs.paneStacks")?.defaultValue == "on")
     }
