@@ -3788,6 +3788,7 @@ inputs = [
   "cmux-tui/crates/cmux-tui-core/data/*",
   "cmux-tui/crates/cmux-tui-core/examples/*",
   "cmux-tui/crates/cmux-tui-core/src/*",
+  "cmux-tui/crates/cmux-tui-core/src/program_resume/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/*",
   "cmux-tui/crates/cmux-tui-core/src/apps/testdata/store-signed/hello/*",

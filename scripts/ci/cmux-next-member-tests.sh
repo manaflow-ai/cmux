@@ -10,8 +10,9 @@
 #                                         path holds FILTER (FILTER starts within cmux_next_'s module path, e.g.
 #                                         `it idle_wakeups::cmux_next_`: ci/steps.toml cmux-next-idle-wakeups)
 #
-# Fails when a test fails, when nothing compiles, and when the filter runs no test (as the gate does). A recognized
-# Cargo fetch failure is retried twice, as in the gate.
+# Fails when a test fails, when nothing compiles, and when the filter runs no test (as the gate does). The acpmux
+# dependency uses the same filter to compile only the test shard it can reach. A recognized Cargo fetch failure is
+# retried twice, as in the gate.
 # bash32-parse: skip (the step table's linux job runs it; declare -A)
 set -euo pipefail
 member="${1:?usage: $0 MEMBER_DIR [TEST FILTER]}"
@@ -19,6 +20,18 @@ only_test="${2:-}"
 filter="${3:-cmux_next_}"
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "$repo/cmux-tui"
+# Keep the member routes' acpmux dependency at the same test-shard boundary as the post-merge daemon gate. A caller's
+# explicit shard wins, while `none` is valid and avoids compiling acpmux's unrelated unit-test modules for a filter
+# owned by cmux-tui or cmux-tui-core.
+if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
+  ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py "$filter" || true)"
+fi
+if [[ -n "$ACPMUX_TEST_SHARD" ]]; then
+  export ACPMUX_TEST_SHARD
+  echo "acpmux lib test shards: $ACPMUX_TEST_SHARD"
+else
+  unset ACPMUX_TEST_SHARD
+fi
 read -r -a args <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh "$member")"
 if [[ -n "$only_test" ]]; then
   # The gate's own target only, so the gate's saved target covers it and a red here is a red there.

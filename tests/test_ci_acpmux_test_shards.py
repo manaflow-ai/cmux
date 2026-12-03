@@ -15,6 +15,7 @@ shard. This checks that:
 - a module's shard is its top-level module's (hub, server, cli; everything else is rest);
 - scripts/ci/acpmux-test-shards.py places the gate's cmux_next_ tests, and finds none outside it;
 - scripts/ci/cmux-next-daemon-tests.sh sets ACPMUX_TEST_SHARD from it.
+- scripts/ci/cmux-next-member-tests.sh uses the member filter to keep its acpmux dependency on the same shard.
 """
 
 from __future__ import annotations
@@ -147,7 +148,7 @@ def main() -> int:
                 spans.setdefault(file, []).append(inline_body(text, m.end() - 1))
             line = text.count("\n", 0, m.start()) + 1
             where = f"{file.relative_to(ROOT)}:{line}"
-            shard = re.match(r"all\(test, acpmux_tests_(\w+)\b", cond)
+            shard = re.search(r"\bacpmux_tests_(\w+)\b", cond) if re.search(r"\btest\b", cond) else None
             if not shard and text[m.end() - 1] == ";":
                 child = module_file(file, name, attrs)
                 shard = inner_shard(child) if child else None
@@ -219,6 +220,10 @@ def main() -> int:
     gate = (ROOT / "scripts/ci/cmux-next-daemon-tests.sh").read_text(encoding="utf-8")
     if "acpmux-test-shards.py cmux_next_" not in gate or "export ACPMUX_TEST_SHARD" not in gate:
         failures.append("cmux-next-daemon-tests.sh no longer sets ACPMUX_TEST_SHARD from acpmux-test-shards.py")
+
+    member = (ROOT / "scripts/ci/cmux-next-member-tests.sh").read_text(encoding="utf-8")
+    if 'acpmux-test-shards.py "$filter"' not in member or "export ACPMUX_TEST_SHARD" not in member:
+        failures.append("cmux-next-member-tests.sh no longer sets ACPMUX_TEST_SHARD from its filter")
 
     build = (ROOT / "cmux-tui/crates/acpmux/build.rs").read_text(encoding="utf-8")
     for shard in sorted(SHARDS | {"rest"}):
