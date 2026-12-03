@@ -32,6 +32,13 @@ import UIKit
         }
     }
 
+    /// 1000 rows on the phone, the first page on hand.
+    @MainActor final class Rows: PagedListSource {
+        static let page = PagedListPage(items: (0 ..< 1000).map { Row(id: $0) }, nextCursor: nil)
+        func firstPageNow() -> PagedListPage<Row>? { Self.page }
+        func page(after cursor: String?) async throws -> PagedListPage<Row> { Self.page }
+    }
+
     @MainActor final class Host {
         let window: UIWindow
         let controller: PagedListController<Row, RowView>
@@ -82,6 +89,20 @@ import UIKit
                   let y = list.layoutAttributesForItem(at: indexPath)?.frame.minY else { return }
             list.setContentOffset(CGPoint(x: 0, y: y - list.adjustedContentInset.top), animated: false)
             settle()
+        }
+
+        /// Scrolls so only the last `showing` points of row `id` are on screen, the rows after it below.
+        func scroll(toBottomOf id: Int, showing: CGFloat) {
+            list.layoutIfNeeded()
+            guard let indexPath = controller.indexPathForTest(.row(id)),
+                  let y = list.layoutAttributesForItem(at: indexPath)?.frame.maxY else { return }
+            list.setContentOffset(CGPoint(x: 0, y: y - showing - list.adjustedContentInset.top), animated: false)
+            settle()
+        }
+
+        /// The rows of `ids` with a cell on screen.
+        func onScreen(_ ids: Range<Int>) -> [Int] {
+            ids.filter { id in controller.indexPathForTest(.row(id)).map { list.cellForItem(at: $0) != nil } ?? false }
         }
 
         func height(of id: Int) -> CGFloat {
@@ -152,8 +173,8 @@ import UIKit
         #expect(host.controller.chromeMeasures > first, "a header that may have changed was not measured again")
     }
 
-    /// The reader near the window's older end; the move drops 50 rows above and brings 50 below,
-    /// the first of them onto the screen. Unsized, the update measures them inside its layout pass;
+    /// The reader near the window's older end (the last 10 pt of row 149 on screen); the move drops
+    /// 50 rows above and brings 50 below, the first of them filling the screen. Unsized, the update measures them inside its layout pass;
     /// sized ahead, it measures none, and they lay out at the heights their own measure gives.
     /// The same with rows whose text wraps, at an accessibility text size: the size ahead is the
     /// cell's own measure, as a wrong one would be kept for the row for good.
@@ -162,20 +183,22 @@ import UIKit
         let textSize: UIContentSizeCategory? = long ? .accessibilityExtraLarge : nil
         // Unsized: the control, so the sized case below can't pass for want of a measure to skip.
         let unsized = Host(rows: 0 ..< 150, long: long, textSize: textSize)
-        unsized.scroll(toTopOf: 145)
+        unsized.scroll(toBottomOf: 149, showing: 10)
         let before = unsized.controller.updateRowMeasures
         unsized.controller.measuredIDs = []
         unsized.show(50 ..< 200)
         let measuredInside = unsized.controller.updateRowMeasures - before
         let broughtMeasured = (unsized.controller.measuredIDs ?? []).filter { $0 >= 150 }
-        let expected = (150 ..< 160).map { unsized.height(of: $0) }
+        let shown = unsized.onScreen(150 ..< 200)
+        let expected = shown.map { unsized.height(of: $0) }
         unsized.close()
+        #expect(!shown.isEmpty, "no row the move brought is on screen")
         #expect(measuredInside > 0 && !broughtMeasured.isEmpty,
                 "the move's update measured none of the rows it brought (\(measuredInside) measured inside): nothing to size ahead")
 
         let host = Host(rows: 0 ..< 150, long: long, textSize: textSize)
         defer { host.close() }
-        host.scroll(toTopOf: 145)
+        host.scroll(toBottomOf: 149, showing: 10)
         let sizedBefore = host.controller.premeasures
         let sized = host.premeasure(150 ..< 200)
         #expect(sized == true, "sizing the rows ahead answered \(String(describing: sized))")
@@ -185,10 +208,11 @@ import UIKit
         // Rows the move brought (150...199): none measured by SwiftUI, in the update or after it.
         let brought = (host.controller.measuredIDs ?? []).filter { $0 >= 150 }
         #expect(brought.isEmpty, "rows sized ahead were measured again: \(brought)")
-        let heights = (150 ..< 160).map { host.height(of: $0) }
+        #expect(host.onScreen(150 ..< 200) == shown, "rows on screen \(host.onScreen(150 ..< 200)), unsized \(shown)")
+        let heights = shown.map { host.height(of: $0) }
         #expect(zip(heights, expected).allSatisfy { abs($0 - $1) < 0.5 }, "rows sized ahead lay out at \(heights), measured \(expected)")
         if !long {
-            #expect(zip(heights, (150 ..< 160).map { Row(id: $0).height }).allSatisfy { abs($0 - $1) < 0.5 },
+            #expect(zip(heights, shown.map { Row(id: $0).height }).allSatisfy { abs($0 - $1) < 0.5 },
                     "rows sized ahead lay out at \(heights)")
         }
     }
@@ -207,11 +231,9 @@ import UIKit
     /// moves wait for; one that can't (no height cache, the grouped look's list cells) gives it
     /// none, so the model's moves never wait on a sizing that always answers "not sized".
     @Test(arguments: ["plain", "noCache", "grouped"])
-    func onlyAListThatSizesRowsAheadGivesTheModelItsSizing(_ kind: String) async {
-        let model = PagedListModel<Row>(direction: .down, memory: .window(300)) { _ in
-            PagedListPage(items: (0 ..< 1000).map { Row(id: $0) }, nextCursor: nil)
-        }
-        await model.loadFirst()
+    func onlyAListThatSizesRowsAheadGivesTheModelItsSizing(_ kind: String) {
+        // A first page on hand: the model is loaded as it is made (no async load before the run loop).
+        let model = PagedListModel(direction: .down, source: Rows(), memory: .window(300))
         let list = PagedList(model) { RowView(row: $0) } empty: { Text("Nothing here") }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         switch kind {

@@ -623,6 +623,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
     /// What each chrome cell drew last (``listHeaderID``): ``redrawChrome()`` skips the same again.
     private var drawnChrome: [CellID: AnyHashable] = [:]
+    /// A header or footer whose id changed (``redrawChrome()``): reconfigured by the next update,
+    /// so the layout fits it again for the new id (a redraw of a visible cell alone asks for no fit
+    /// when the update changes nothing else). Kept until an update applies (one held away lands
+    /// when the list comes back).
+    private var rechromed: Set<CellID> = []
     /// The rows ``premeasure(_:done:)`` sizes, a few per frame, and what it calls when it is done.
     private var sizingQueue: [Item] = []
     private var sizingNext = 0
@@ -1020,6 +1025,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if let input, drawnChrome[id] == input { continue }
             guard let indexPath = dataSource.indexPath(for: id),
                   let cell = collectionView.cellForItem(at: indexPath) as? PagedListCell else { continue }
+            // A new id says the header draws something else: the update reconfigures it, and its fit
+            // measures it for the new id (its height for that id isn't kept).
+            if input != nil {
+                rechromed.insert(id)
+                continue
+            }
             timed("chrome.redraw") { configureChrome(cell, id) }
         }
     }
@@ -1125,6 +1136,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         sizingStarved = sized == 0 ? sizingStarved + 1 : 0
         if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
+        // About two seconds (at 120 Hz) with no time to spare: given up, the link stopped; the
+        // model's move goes unsized at the window's end and asks again with its next rows.
+        if sizingStarved > 240 { return finishSizing(false) }
         guard sizingNext >= sizingQueue.count else { return }
         finishSizing(true)
     }
@@ -1177,6 +1191,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let done = sizingDone
         sizingDone = nil
         done?(sized)
+        // Called after the frame's commit, before the run loop sleeps: a move it lets go (a new
+        // update) runs now, not on the next event.
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
     /// Sizes `item` as its cell would at `width` (a cell off screen with the list's traits) and keeps
@@ -1429,6 +1446,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let heldNewest = newerEdge == .end
         edge = newEdge
         newerEdge = newNewerEdge
+        // Only a header or footer the list still has (one removed since is in no snapshot).
+        changed += rechromed.filter { $0 == .listHeader ? listHeader != nil : listFooter != nil }
+            .sorted { $0 == .listHeader && $1 != .listHeader }
+        rechromed = []
         guard newOrder != order || newShape != shape || !changed.isEmpty || !changedHeads.isEmpty
             || edgeChanged || newerEdgeChanged || !loaded else { return }
         let rowsChanged = newOrder != order || newShape != shape
