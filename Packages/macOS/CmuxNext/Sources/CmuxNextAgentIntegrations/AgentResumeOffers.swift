@@ -69,6 +69,9 @@ public final class AgentResumeOffers {
         guard showing.insert(offer.agent).inserted else { return }
         present(offer) { [weak self] answer in
             // task-owner: one answer's install or settings write; ends when it does.
+            // main-hop-allow: not a frame's work: it awaits the `agent hook install` process or one
+            // settings write; its main-actor work is one set removal and one notice, one time per
+            // answer the person gives on the toast
             Task { @MainActor in await self?.answer(answer, for: offer) }
         }
     }
