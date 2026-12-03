@@ -32,8 +32,8 @@ import Testing
     @Test func aStillReaderCountsEachQuietFrameAndNoShift() {
         var watch = ListReaderWatch()
         frames(&watch, 8)
-        // The first still frames wait out the quiet window.
-        #expect(watch.samples == 8 - ListReaderWatch.quietFrames)
+        // The first frame has no reader yet; each one after it kept the offset still and counts.
+        #expect(watch.samples == 7)
         #expect(watch.shiftedFrames == 0)
         #expect(watch.maxShift == 0)
     }
@@ -104,11 +104,37 @@ import Testing
         let before = watch.samples
         // A coast, then the search drawer opening (the inset and the offset change together).
         for step in 1...6 { frames(&watch, 1, .moving, offset: 2000 + CGFloat(step) * 40) }
-        frames(&watch, ListReaderWatch.quietFrames, offset: 2240)
         #expect(watch.samples == before)
-        frames(&watch, 2, offset: 2240)
-        #expect(watch.samples == before + 2)
+        // The coast's last step already landed (2240 twice): the still frames count, and show nothing moved.
+        frames(&watch, ListReaderWatch.quietFrames + 2, offset: 2240)
+        #expect(watch.samples == before + ListReaderWatch.quietFrames + 2)
         #expect(watch.shiftedFrames == 0)
+    }
+
+    /// Review of #72463 (M a): a held reorder lands in the frame the finger lifts (the first still
+    /// frame), and a reader it moves there is a shift, not absorbed by the quiet window.
+    @Test func aShiftInTheFirstStillFrameAfterADragIsCounted() {
+        var watch = ListReaderWatch()
+        frames(&watch, 5)
+        for step in 1...4 {
+            watch.frame(.dragging(6), offset: 2000 - CGFloat(step) * 6, order: order(), reader: "w9", laid: laid(2300))
+        }
+        // The finger lifts (UIKit's frame, not measured), then the held order lands with a row 40 pt
+        // tall above and nothing keeps the reader.
+        frames(&watch, 1, .moving, offset: 1976)
+        frames(&watch, 1, y: 2340, arrived: 1, offset: 1976)
+        #expect(watch.shiftedFrames == 1)
+        #expect(watch.maxShift == 40)
+    }
+
+    /// A still frame whose offset still moves (a coast's last step a frame late) waits out the quiet window.
+    @Test func aStillFrameWhoseOffsetMovesWaits() {
+        var watch = ListReaderWatch()
+        frames(&watch, 5)
+        frames(&watch, 1, .moving, offset: 2000)
+        let before = watch.samples
+        frames(&watch, 1, offset: 2010)
+        #expect(watch.samples == before)
     }
 
     @Test func aResetOffsetAtRestIsAShift() {

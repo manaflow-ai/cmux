@@ -95,6 +95,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// Red probe: declared only, unused (the fix reads it when pruning).
+    var storeRowIDs: (() -> Set<String>)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
