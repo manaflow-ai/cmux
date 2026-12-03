@@ -100,11 +100,17 @@ def load_config(path: Path) -> dict:
     return config
 
 
-def deployed_paths(config: dict, paths: Iterable[str]) -> list[str]:
-    """The paths whose change redeploys classic from main (deploy_guard.deploys, less deploy_guard.exclude)."""
+def deployed_paths(config: dict, paths: Iterable[str], role: str = "") -> list[str]:
+    """The paths whose change redeploys classic from main (deploy_guard.deploys, less deploy_guard.exclude).
+
+    The docs role judges only the paths the docs zone builds from (deploy_guard.docs_zone_paths), when listed."""
     guard = config["deploy_guard"]
     include = [glob_regex(p) for d in config["deploys"] if d["id"] in guard["deploys"] for p in d["paths"]]
     exclude = [glob_regex(p) for p in guard.get("exclude", [])]
+    if role == "docs" and guard.get("docs_zone_paths"):
+        zone = [glob_regex(p) for p in guard["docs_zone_paths"]]
+        return [p for p in paths if any(r.match(p) for r in include) and any(r.match(p) for r in zone)
+                and not any(r.match(p) for r in exclude)]
     return [p for p in paths if any(r.match(p) for r in include) and not any(r.match(p) for r in exclude)]
 
 
@@ -133,7 +139,7 @@ def merged_pr(pulls: list[dict], sha: str, branch: str) -> dict | None:
 
 
 def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]],
-          pulls_of: Callable[[str], list[dict]], branch: str = "main") -> tuple[list[str], list[str]]:
+          pulls_of: Callable[[str], list[dict]], branch: str = "main", role: str = "") -> tuple[list[str], list[str]]:
     """(refusals, notices) for COMMITS landing on BRANCH. Any exception from a reader is a refusal.
 
     Every commit is judged by its own changed paths, a rename's old and new name both: never by whether a path
@@ -142,7 +148,7 @@ def judge(config: dict, commits: list[str], files_of: Callable[[str], list[str]]
     notices: list[str] = []
     for sha in commits:
         try:
-            hits = deployed_paths(config, files_of(sha))
+            hits = deployed_paths(config, files_of(sha), role)
         except Exception as exc:  # noqa: BLE001  (an unread file list cannot show classic is untouched)
             refusals.append(f"{sha[:12]}: its changed files could not be read ({exc})")
             continue
@@ -573,6 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     check.add_argument("--before", default="")
     check.add_argument("--after", required=True)
     check.add_argument("--branch", default="main")
+    check.add_argument("--role", default="", help="docs: judge only commits that change the docs zone's inputs")
     check.add_argument("--baseline-workflow", default=WORKFLOW,
                        help="whose last green push run is the baseline: this workflow for the push run, "
                             "docs-channels.yml for the docs role (a push run green through the live skip has not "
@@ -620,7 +627,7 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         reader = GitFiles(Path.cwd(), github)
         reader.prefetch(args.after, len(commits))
-        refusals, notices = judge(config, commits, reader.files, github.pulls, args.branch)
+        refusals, notices = judge(config, commits, reader.files, github.pulls, args.branch, args.role)
         print(f"::notice::Changed files of {len(commits)} commits: {reader.from_git} from git, {reader.from_rest} "
               "from REST")
         for line in notices:
