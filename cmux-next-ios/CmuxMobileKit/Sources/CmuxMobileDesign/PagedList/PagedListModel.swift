@@ -346,6 +346,23 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         if nearNewer || nearOlder { rebuild() }
     }
 
+    /// The row the list last reported being read (a windowed model), nil before it reports one: a
+    /// screen that swaps the list's rows out for a while (a search) scrolls back to it after.
+    public var readingID: Item.ID? { reader }
+
+    /// Brings row `id` into the window, around its middle (a screen scrolling to a row far from the
+    /// reader: PagedListControl reports a row on disk as not held). Its value comes back from disk
+    /// first when the window left it; the list shows it once it does. False when the model hasn't
+    /// read the row (its page is still to come).
+    @discardableResult
+    public func focus(on id: Item.ID) -> Bool {
+        guard order.contains(id) else { return false }
+        guard windowSize != nil else { return true }
+        reader = id
+        rebuild()
+        return true
+    }
+
     /// The reader asked for the newest rows (a "N new" pill, a jump): the window goes to the head.
     public func showNewest() {
         unseenNewest = 0
