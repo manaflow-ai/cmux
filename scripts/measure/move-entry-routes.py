@@ -3,9 +3,12 @@
 
 Leo, 2026-12-03: "Make sure we have the proper entry routes and they're all blazingly fast and reliable"
 
-move-entry-routes.sh makes a signed-in side copy of a NIGHTLY (or a dev build) and launches it; this drives it:
+Run against a running, signed-in side copy of NIGHTLY or a dev build:
+  python3 scripts/measure/move-entry-routes.py --app APP --control-socket SOCKET \
+    --folder FIXTURE --existing-target MACHINE_ID --out OUTPUT
+The Cloud machine must already exist and be available for the test.
 
-  1 one chat here in a small git folder (`cmux chat --on here --wait`), and a Cloud machine of the run's own
+  1 one chat here in a small git folder (`cmux chat --on here --wait`), and a named, existing Cloud machine
   2 ROUNDS times, for each route: to Cloud, then back here. Each move is started on a thread while the main thread
     polls `cloud.place.get {session}` on the copy's control socket every 10 ms:
       feedback_ms  the gesture to the first poll whose move view differs from the one before the gesture (the row's
@@ -14,13 +17,15 @@ move-entry-routes.sh makes a signed-in side copy of a NIGHTLY (or a dev build) a
       done_ms      the gesture to the route's return (every route waits for the result)
       landed       the chat is where it was sent, by `cmux move SESSION --to here --dry-run` (a chat on a machine
                    routes to bring_back and names it)
-  3 each route's refusal: Bring Back Local of the chat while it is here, and Move to Cloud of an unknown session. A
+  3 each route's refusal: Bring Back Local of the chat while it is here, or a move of an unknown session. A
     loud refusal answers non-zero with a message; refusal_ms is its wall time.
 
 Budgets: feedback <= 200 ms (FEEDBACK_MS). A route that never shows feedback, never lands, or refuses silently fails.
 
 Routes: app (action.run, the palette/context menu/File menu/shortcut/header picker dispatch), cli-move (`cmux move`),
-cli-cloud (`cmux cloud move|bring-back`, the MCP tools' verbs), chat-move (`cmux chat move --on`, acpmux's place).
+cli-cloud (`cmux cloud move|bring-back`), chat-move (`cmux chat move --on local`, acpmux placement).
+For chat-move, cli-cloud stages the fixture on the named machine. The outgoing acpmux placement chooses its own
+destination and can request provisioning, so the harness records that leg as skipped.
 
 Prints MER lines and a table; result.json and summary.md in --out. Exit 0 all good, 1 a route failed, 3 the rig.
 """
@@ -151,7 +156,7 @@ def run_timed(cli: str, env: dict, words: list, timeout: float, t0: float) -> di
             "output_ms": round((first[0] - t0) * 1000) if first else None}
 
 
-def where(cli: str, env: dict, session: str) -> dict:
+def where(cli: str, env: dict, session: str, machine: str) -> dict:
     """{machine, tab_cloud} when SESSION's chat is on a Cloud machine, {tab_local} when here (dry-run routes)."""
     said: dict = {}
     code, so, _ = run(cli, env, ["move", session, "--to", "here", "--dry-run", "--json"], 60)
@@ -159,7 +164,7 @@ def where(cli: str, env: dict, session: str) -> dict:
         if isinstance(m, dict) and m.get("path") == "bring_back":
             said.update(machine=m.get("machine_id"), tab=m.get("tab_id"))
     if not said:
-        code, so, _ = run(cli, env, ["move", session, "--to", "cloud", "--dry-run", "--json"], 60)
+        code, so, _ = run(cli, env, ["move", session, "--to", f"machine:{machine}", "--dry-run", "--json"], 60)
         for m in (body_of(parsed(so)).get("moves") or []) if code == 0 else []:
             if isinstance(m, dict) and m.get("path") == "cloud_move":
                 said.update(tab=m.get("tab_id"), here=True)
@@ -176,12 +181,14 @@ def invoke(route: str, to_cloud: bool, cli: str, env: dict, sock: str, session: 
         return {"exit": 0 if err is None else 1, "out": json.dumps(res or {})[:2000],
                 "err": json.dumps(err) if err else "", "output_ms": None}
     if route == "cli-move":
-        words = ["move", session, "--to", machine if to_cloud else "here", "--json"]
+        words = ["move", session, "--to", f"machine:{machine}" if to_cloud else "here", "--json"]
     elif route == "cli-cloud":
         words = (["cloud", "move", "--target", f"tab:{tab}", "--machine", f"machine:{machine}", "--json"] if to_cloud
                  else ["cloud", "bring-back", "--target", f"tab:{tab}", "--json"])
     elif route == "chat-move":
-        words = ["chat", "move", session, "--on", "cloud" if to_cloud else "local", "--json"]
+        if to_cloud:
+            raise ValueError("chat move cannot select the existing test machine")
+        words = ["chat", "move", session, "--on", "local", "--json"]
     else:
         raise ValueError(route)
     return run_timed(cli, env, words, MOVE_S, t0)
@@ -189,8 +196,9 @@ def invoke(route: str, to_cloud: bool, cli: str, env: dict, sock: str, session: 
 
 def one(route: str, to_cloud: bool, cli: str, env: dict, sock: str, session: str, machine: str) -> dict:
     row: dict = {"route": route, "direction": "to_cloud" if to_cloud else "to_local"}
-    at = where(cli, env, session)
-    if to_cloud != bool(at.get("here")):
+    at = where(cli, env, session, machine)
+    at_source = bool(at.get("here")) if to_cloud else at.get("machine") == machine
+    if not at_source or not at.get("tab"):
         row.update(ok=False, why=f"the chat is not where this move starts: {at}")
         return row
     tab = at.get("tab") or ""
@@ -217,8 +225,8 @@ def one(route: str, to_cloud: bool, cli: str, env: dict, sock: str, session: str
         feedback = done_ms  # only seen once the route returned: as slow as done
     row.update(feedback_ms=feedback, output_ms=box.get("output_ms"), done_ms=done_ms, exit=box.get("exit"),
                states=views[:20], answer=(box.get("out") or "")[-600:], stderr=(box.get("err") or "")[-600:])
-    after = where(cli, env, session)
-    row["landed"] = bool(after.get("machine")) if to_cloud else bool(after.get("here"))
+    after = where(cli, env, session, machine)
+    row["landed"] = after.get("machine") == machine if to_cloud else bool(after.get("here"))
     row["fast"] = feedback is not None and feedback <= FEEDBACK_MS
     row["ok"] = row["exit"] == 0 and row["landed"]
     if not row["ok"]:
@@ -252,11 +260,18 @@ def main() -> int:
     ap.add_argument("--folder", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--control-socket", default="")
+    ap.add_argument("--existing-target", required=True, metavar="MACHINE_ID",
+                    help="Use this existing Cloud machine by ID. The harness never provisions machines.")
     ap.add_argument("--rounds", type=int, default=2)
     ap.add_argument("--routes", default=",".join(ROUTES))
     ap.add_argument("--deadline-s", type=int, default=3000)
     args = ap.parse_args()
     routes = [r for r in args.routes.split(",") if r]
+    if not routes or args.rounds < 1 or args.deadline_s < 1:
+        ap.error("select at least one route and use positive rounds and deadline")
+    machine = args.existing_target.removeprefix("machine:")
+    if not machine or machine.startswith("-") or any(ch.isspace() for ch in machine):
+        ap.error("--existing-target needs an existing Cloud machine ID")
     unknown = [r for r in routes if r not in ROUTES]
     if unknown:
         print(f"MER FAIL rig: unknown routes {unknown} (known: {ROUTES})")
@@ -280,11 +295,21 @@ def main() -> int:
     if not signed:
         print(f"MER FAIL sign-in: {note}")
         return finish(receipt, out, 3)
+    code, so, se = run(cli, env, ["cloud", "list-machines", "--json"], 90)
+    rows = body_of(parsed(so)).get("machines") or []
+    if code != 0 or not any(isinstance(row, dict) and (row.get("machine_id") or row.get("id")) == machine
+                            for row in rows):
+        print(f"MER FAIL rig: existing machine {machine} could not be confirmed: {se[-300:]}", flush=True)
+        return finish(receipt, out, 3)
+    receipt["machine"] = machine
+    if "chat-move" in routes:
+        receipt["skipped"] = [{"route": "chat-move", "direction": "to_cloud",
+                               "why": "the command cannot select the existing test machine"}]
     session = ""
     harness: list = []
     for attempt in range(1, 4):
-        code, so, se = run(cli, env, ["chat", "--on", "here", "--cwd", args.folder, "--name", f"move-routes-{attempt}",
-                                      "--mode", "bypassPermissions", "--prompt", PROMPT, "--wait", "--timeout",
+        code, so, se = run(cli, env, ["chat", "--on", "here", "--cwd", args.folder, "--name",
+                                      f"move-routes-{os.getpid()}-{attempt}", "--prompt", PROMPT, "--wait", "--timeout",
                                       f"{SEND_S}s", "--json", *harness], SEND_S + 60)
         ans = body_of(parsed(so))
         session = ans.get("session_id") or ans.get("chat") or ""
@@ -297,22 +322,10 @@ def main() -> int:
         print(f"MER FAIL start: no chat here ({(so or se)[-300:]})")
         return finish(receipt, out, 1)
     receipt["session"] = session
-    code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"move-routes-{os.getpid()}", "--json"], 900)
-    made = body_of(parsed(so)).get("machine_id") or body_of(parsed(so)).get("id")
-    if not made:
-        print(f"MER FAIL new-machine: exit {code}: {(se or so)[-300:]}")
-        return finish(receipt, out, 1)
-    deadline = time.monotonic() + 120
-    while time.monotonic() < deadline:
-        c, so, _ = run(cli, env, ["cloud", "list-machines", "--json"], 90)
-        rows = body_of(parsed(so)).get("machines") or []
-        if any(isinstance(r, dict) and (r.get("machine_id") or r.get("id")) == made for r in rows):
-            break
-        time.sleep(2)
-    print(f"MER chat {session}, machine {made}", flush=True)
+    print(f"MER chat {session}, machine {machine}", flush=True)
     failed = 0
     try:
-        tab = where(cli, env, session).get("tab") or ""
+        tab = where(cli, env, session, machine).get("tab") or ""
         for route in routes:
             r = refusal(route, cli, env, sock, session, tab)
             receipt["refusals"].append(r)
@@ -325,7 +338,14 @@ def main() -> int:
                     print("MER stop: deadline", flush=True)
                     raise StopIteration
                 for to_cloud in (True, False):
-                    row = one(route, to_cloud, cli, env, sock, session, made)
+                    if route == "chat-move" and to_cloud:
+                        staged = one("cli-cloud", True, cli, env, sock, session, machine)
+                        if not staged.get("ok"):
+                            print(f"MER FAIL staging chat-move: {staged.get('why')}", flush=True)
+                            failed += 1
+                            break
+                        continue
+                    row = one(route, to_cloud, cli, env, sock, session, machine)
                     row["round"] = n
                     receipt["rows"].append(row)
                     (out / "result.json").write_text(json.dumps(receipt, indent=2) + "\n")
@@ -338,18 +358,23 @@ def main() -> int:
                         failed += 1
                     if not row.get("ok"):
                         # Put the chat back here before the next route, whatever this one left.
-                        if where(cli, env, session).get("machine"):
+                        if where(cli, env, session, machine).get("machine") == machine:
                             run(cli, env, ["move", session, "--to", "here", "--json"], MOVE_S)
                         break
     except StopIteration:
-        pass
+        failed += 1
     finally:
-        if where(cli, env, session).get("machine"):
+        at = where(cli, env, session, machine)
+        if at.get("machine") == machine:
             run(cli, env, ["move", session, "--to", "here", "--json"], MOVE_S)
-        c, _, _ = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--yes", "--json"], 300)
-        if c != 0:
-            c, _, _ = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--confirm", "--json"], 300)
-        receipt["machine_deleted"] = c == 0
+            at = where(cli, env, session, machine)
+        receipt["fixture_stopped"] = False
+        if at.get("here"):
+            code, _, _ = run(cli, env, ["agent", "stop", session, "--if-idle", "--json"], 60)
+            receipt["fixture_stopped"] = code == 0
+        if not receipt["fixture_stopped"]:
+            print(f"MER FAIL cleanup: fixture {session} remains for inspection", flush=True)
+            failed += 1
     summarize(receipt, out)
     return finish(receipt, out, 0 if failed == 0 and receipt["rows"] else 1)
 
@@ -381,6 +406,8 @@ def summarize(receipt: dict, out: Path) -> None:
                          f"{cell['feedback_max']} | {cell['output_p50']} | {cell['done_p50']} / {cell['done_max']} |")
     lines += ["", "| route | refusal ms | loud |", "|---|---|---|"]
     lines += [f"| {r['route']} | {r['refusal_ms']} | {r['loud']} |" for r in receipt["refusals"]]
+    for skipped in receipt.get("skipped", []):
+        lines.append(f"\nSkipped {skipped['route']} {skipped['direction']}: {skipped['why']}.")
     receipt["summary"] = table
     (out / "summary.md").write_text("\n".join(lines) + "\n")
     print("\n".join(lines), flush=True)
