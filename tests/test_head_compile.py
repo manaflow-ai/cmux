@@ -583,6 +583,7 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn('echo "=== feat-parity-check summary (mode $mode', script)
         self.assertIn("/^=== feat-parity-check summary /", reader)
         self.assertIn("!/^every Cargo\\.lock matches its manifests /", reader)
+        self.assertIn("summary && /^cargo check .* pass +[0-9]+$/", reader)
         self.assertIn("""print(f"stale: {root + '/' if root else ''}Cargo.lock: does not match its manifests ({why})")""",
                       (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
         retry = (ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py").read_text()
@@ -607,20 +608,45 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     # them, so it must not cancel them. Before, any stale lock in the tree (30 workspaces) cancelled every Linux leg of
     # the tree run, and no cmux-tui tree was published for a lock the legs never read.
     def test_a_stale_lock_no_build_leg_reads_cancels_no_build_leg(self):
-        env = self.env((1, lock_only_red("Native/DiffSidecar/Cargo.lock")))
-        self.assertEqual(self.head_compile("linux", env).returncode, 1)  # head_compile.py's red, as before
-        done, output = self.compile_beside(env)
-        self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)
-        self.assertNotIn("::error", done.stdout)
-        self.assertIn("Native/DiffSidecar/Cargo.lock", done.stdout)
+        # The cloud server builds only on the macOS legs (cmux-tui-build-package.yml "Build cmux-cloud app server",
+        # macos-cross.sh), which this never cancels. Review of #73223 at bf4aeacc (FIX): it was in LEG_LOCKS.
+        for lock in ("Native/DiffSidecar/Cargo.lock", "first-party-apps/cloud/server/Cargo.lock"):
+            with self.subTest(lock=lock):
+                env = self.env((1, lock_only_red(lock)))
+                self.assertEqual(self.head_compile("linux", env).returncode, 1)  # head_compile.py's red, as before
+                done, output = self.compile_beside(env)
+                self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)
+                self.assertNotIn("::error", done.stdout)
+                self.assertIn(f"the only red is a stale lock outside HEAD_COMPILE_LOCKS ({lock})", done.stdout)
 
     def test_a_stale_lock_a_build_leg_reads_cancels_the_legs(self):
-        for lock in ("cmux-tui/Cargo.lock", "cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock",
-                     "first-party-apps/cloud/server/Cargo.lock"):
+        for lock in ("cmux-tui/Cargo.lock", "cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock"):
             with self.subTest(lock=lock):
                 done, output = self.compile_beside(self.env((1, lock_only_red(lock))))
                 self.assertEqual((done.returncode, output), (0, "red=true"), done.stdout)
-                self.assertIn(f"stale: {lock}", done.stdout)
+                self.assertIn(f"::error title=cmux-tui does not compile::{'f' * 12}: stale: {lock}", done.stdout)
+
+    def test_the_annotation_names_the_lock_a_leg_reads_not_the_first_stale_one(self):
+        # cargo-locks prints its stale locks sorted: one no leg reads can come first.
+        both = lock_only_red("cmux-tui/Cargo.lock").replace(
+            "stale: cmux-tui/Cargo.lock", "stale: Native/DiffSidecar/Cargo.lock: does not match its manifests (drift)\n"
+            "stale: cmux-tui/Cargo.lock")
+        done, output = self.compile_beside(self.env((1, both)))
+        self.assertEqual(output, "red=true", done.stdout)
+        self.assertIn(f"::error title=cmux-tui does not compile::{'f' * 12}: stale: cmux-tui/Cargo.lock", done.stdout)
+
+    def test_the_lock_list_may_be_split_by_any_whitespace(self):
+        env = {**self.env((1, lock_only_red("cmux-tui/Cargo.lock"))),
+               "HEAD_COMPILE_LOCKS": "first-party-apps/x/Cargo.lock\n\tcmux-tui/Cargo.lock\n"}
+        self.assertEqual(self.head_compile("linux", env).returncode, 1)
+
+    def test_a_stale_lock_no_leg_reads_passes_only_beside_a_passing_cargo_check_row(self):
+        # Exit 13 ("compiles") on positive evidence: finish's summary says cargo check passed, not just that no row failed.
+        rowless = lock_only_red("Native/DiffSidecar/Cargo.lock").replace(
+            "cargo check --workspace --all-targets --locked (cmux-tui) pass  212\n", "")
+        self.assertNotIn("(cmux-tui) pass", rowless)
+        env = {**self.env((1, rowless)), "HEAD_COMPILE_LOCKS": "cmux-tui/Cargo.lock"}
+        self.assertEqual(self.head_compile("linux", env).returncode, 75)
 
     def test_a_stale_lock_no_leg_reads_beside_a_runner_fault_is_no_verdict_for_the_legs(self):
         # cargo check failed with no source error (a killed rustc): what the legs build has no verdict, and a lock they
@@ -633,17 +659,28 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn("no fast compile verdict", done.stdout)
 
     def test_the_locks_that_cancel_the_legs_are_the_ones_the_legs_build(self):
-        # cmux-tui-compile-beside.sh's LEG_LOCKS is every Cargo.lock of a workspace cmux-tui-build-package.yml's build
-        # job builds (its working directories and the manifests it names, relative to cmux-tui), so a workspace a leg
-        # starts to build joins the list. cmux-rd's own build (build-channel.sh) is optional: a red there is a warning.
+        # cmux-tui-compile-beside.sh's LEG_LOCKS is every Cargo.lock of a workspace that a step of
+        # cmux-tui-build-package.yml's build job a Linux leg runs builds (its working directory and the manifests it
+        # names, relative to cmux-tui), so a workspace a Linux leg starts to build joins the list. A step whose `if:`
+        # needs macOS or a darwin_on_linux leg never runs on the Linux legs stop-linux-legs-on-compile-red cancels.
+        # cmux-rd's own build (build-channel.sh) is optional: a red there is a warning.
         wf = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
         build = wf[wf.index("\n  build:\n"):wf.index("\n  cross-build-windows:\n")]
-        dirs = set(re.findall(r"working-directory: (\S+)", build))
-        for manifest in re.findall(r"([\w./-]*)Cargo\.toml", build):
-            d = manifest.rstrip("/")
-            dirs.add(d if d and (ROOT / d).is_dir() else f"cmux-tui/{d}".rstrip("/"))
+        dirs: set[str] = set()
+        for step in build.split("\n      - name: ")[1:]:
+            cond = re.search(r"^        if: (.*(?:\n {10,}.*)*)", step, re.M)
+            cond = cond.group(1) if cond else ""
+            # Only a condition every leg of which must hold (no ||) can rule a Linux leg out.
+            conjuncts = [c.strip().strip("()") for c in cond.replace("${{", "").replace("}}", "").split("&&")]
+            if "||" not in cond and {"runner.os == 'macOS'", "matrix.darwin_on_linux"} & set(conjuncts):
+                continue
+            dirs |= set(re.findall(r"working-directory: (\S+)", step))
+            for manifest in re.findall(r"([\w./-]*)Cargo\.toml", step):
+                d = manifest.rstrip("/")
+                dirs.add(d if d and (ROOT / d).is_dir() else f"cmux-tui/{d}".rstrip("/"))
         built = sorted(f"{d}/Cargo.lock" for d in dirs if (ROOT / d / "Cargo.lock").is_file())
-        self.assertIn("first-party-apps/cloud/server/Cargo.lock", built)
+        self.assertIn("cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock", built)
+        self.assertNotIn("first-party-apps/cloud/server/Cargo.lock", built)
         beside = (ROOT / "scripts/ci/cmux-tui-compile-beside.sh").read_text()
         listed = re.search(r'^LEG_LOCKS="([^"]*)"$', beside, re.M)
         self.assertIsNotNone(listed, "cmux-tui-compile-beside.sh names the locks the legs build (LEG_LOCKS)")
@@ -651,10 +688,13 @@ class HeadCompileReadsTheClient(unittest.TestCase):
 
     def test_a_spill_wait_of_zero_reads_no_spill_log(self):
         # HEAD_COMPILE_SPILL_WAIT=0 means do not wait. It was perl's alarm 0: no limit at all.
-        env = {**self.env((1, SPILLED), log=SPILL_LOG_RED), "HEAD_COMPILE_SPILL_WAIT": "0"}
-        done = self.head_compile("linux", env)
-        self.assertEqual([c for c in self.calls() if not c.startswith("run ")], [], done.stdout)
-        self.assertEqual(done.returncode, 75, done.stdout)
+        for zero in ("0", "00"):
+            with self.subTest(wait=zero):
+                (self.dir / "calls.txt").unlink(missing_ok=True)
+                env = {**self.env((1, SPILLED), log=SPILL_LOG_RED), "HEAD_COMPILE_SPILL_WAIT": zero}
+                done = self.head_compile("linux", env)
+                self.assertEqual([c for c in self.calls() if not c.startswith("run ")], [], done.stdout)
+                self.assertEqual(done.returncode, 75, done.stdout)
 
 
 if __name__ == "__main__":
