@@ -100,6 +100,30 @@ pub fn status_of(raw: i32) -> u8 {
     }
 }
 
+/// The helper's Location Services authorization now ([`status_of`]), from a manager made and
+/// released here without a delegate, so it needs no run loop and asks macOS nothing (module doc).
+/// Off the main thread, as [`Location`]'s own reads are.
+pub fn authorization() -> Result<u8, String> {
+    core_location::available().map_err(|e| format!("CoreLocation: {e}"))?;
+    sys::objc::available()?;
+    sys::foundation::available()?;
+    let _pool = AutoreleasePool::new();
+    let class = sys::class(c"CLLocationManager");
+    if class.is_null() {
+        return Err("CoreLocation has no CLLocationManager".into());
+    }
+    // SAFETY: +new returns a +1 CLLocationManager, released below; -authorizationStatus (macOS 11)
+    // returns CLAuthorizationStatus (int32_t).
+    let raw = unsafe {
+        let manager = sys::send_id(class, c"new");
+        let raw =
+            msg::<unsafe extern "C" fn(Id, Sel) -> i32>()(manager, sel(c"authorizationStatus"));
+        sys::release(manager);
+        raw
+    };
+    Ok(status_of(raw))
+}
+
 /// A CLError code as the fork's `cmux_geolocation_error` takes it, as Chromium's own CoreLocation
 /// delegate maps it (location_manager_delegate.mm): kCLErrorDenied (1) and
 /// kCLErrorPromptDeclined (18) are a denial, kCLErrorLocationUnknown (0) and kCLErrorNetwork (2)

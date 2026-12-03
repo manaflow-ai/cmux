@@ -38,8 +38,9 @@
 //!   {"hello":{"version":1,"key":"<64 hex>","frames":"<bootstrap name>","audio":"<name>"}}
 //!     first, once (`audio`, optional: the port pages' microphones send to)
 //!     -> {"ready":{"version":1,"pid":N}}
-//!   {"permissions":{}} -> {"permissions":{"screen_recording":bool,"camera":A,"microphone":A}},
-//!     each A "granted", "denied" (or restricted) or "not_determined" (macOS never asked)
+//!   {"permissions":{}} -> {"permissions":{"screen_recording":bool,"location":A,"camera":A,
+//!     "microphone":A}}, each A "granted", "denied" (or restricted) or "not_determined" (macOS
+//!     never asked)
 //!   {"request_permission":{"kind":"screen"|"camera"|"microphone"}} -> macOS's prompt for the
 //!     helper (camera and microphone: only while macOS never asked), then the permissions line
 //!   {"sources":{"id":N}} -> {"sources":{"id":N,"displays":[{"id":"display:<CGDirectDisplayID>",
@@ -691,8 +692,8 @@ fn fps(asked: Option<u32>) -> u32 {
     asked.unwrap_or(DEFAULT_FPS).clamp(*FPS_RANGE.start(), *FPS_RANGE.end())
 }
 
-/// The permissions line: the helper's Screen Recording, Camera and Microphone access, read from
-/// macOS without asking.
+/// The permissions line: the helper's Screen Recording, Location, Camera and Microphone access,
+/// read from macOS without asking.
 fn permissions(out: &Out) {
     match access_now() {
         Ok(access) => out.line(&json!({ "permissions": access })),
@@ -703,9 +704,19 @@ fn permissions(out: &Out) {
 /// The permissions line's fields.
 fn access_now() -> Result<Value, String> {
     let screen = crate::permissions::screen_recording_granted().map_err(|e| e.to_string())?;
+    let location = match crate::mac::location::authorization()? {
+        0 => "not_determined",
+        1 => "denied",
+        _ => "granted",
+    };
     let camera = crate::mac::devices::access(Media::Camera)?.word();
     let microphone = crate::mac::devices::access(Media::Microphone)?.word();
-    Ok(json!({ "screen_recording": screen, "camera": camera, "microphone": microphone }))
+    Ok(json!({
+        "screen_recording": screen,
+        "location": location,
+        "camera": camera,
+        "microphone": microphone,
+    }))
 }
 
 /// A close-on-exec pipe: (read, write).
