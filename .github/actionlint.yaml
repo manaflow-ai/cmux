@@ -9,6 +9,8 @@ self-hosted-runner:
     # plain Mac with Xcode 26.6 reads vars.CI_OVERFLOW_MAC || 'cmux-mac'; the 60
     # shared Mac runners carry it.
     - cmux-mac
+    # The VM host's own runner: nightly.yml macos-matrix-nightly (Tart VMs of each supported macOS) only.
+    - cmux-lawrence-2
     - blacksmith-6vcpu-macos-15
     - blacksmith-6vcpu-macos-26
     - blacksmith-6vcpu-macos-latest

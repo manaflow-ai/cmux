@@ -1,5 +1,29 @@
 use super::*;
 
+/// A scratch folder, removed at the end of the test.
+struct TempHome(PathBuf);
+
+impl TempHome {
+    fn new() -> Self {
+        let nanos =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir =
+            std::env::temp_dir().join(format!("cmux-agy-model-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempHome {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// A protobuf varint.
 fn varint(mut value: usize) -> Vec<u8> {
     let mut bytes = Vec::new();
@@ -53,7 +77,7 @@ fn agy_row_that_does_not_parse_has_no_label() {
 #[cfg(unix)]
 #[test]
 fn agy_last_model_reads_the_newest_turn_of_the_conversation_file() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::new();
     let db = conversation_db(home.path(), "c1");
     std::fs::create_dir_all(db.parent().unwrap()).unwrap();
     let connection = rusqlite::Connection::open(&db).unwrap();
@@ -87,7 +111,7 @@ fn agy_last_model_reads_the_newest_turn_of_the_conversation_file() {
 #[cfg(unix)]
 #[test]
 fn agy_last_model_is_none_for_a_file_of_another_schema() {
-    let home = tempfile::tempdir().unwrap();
+    let home = TempHome::new();
     let db = home.path().join("other.db");
     rusqlite::Connection::open(&db)
         .unwrap()
