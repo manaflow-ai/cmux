@@ -1,10 +1,12 @@
 #if os(iOS)
 import CmuxMobileDesign
 import CmuxMobileModel
+import OSLog
 import SwiftUI
 import UIKit
 
 private let theme = CmuxMobileTheme.standard
+private let restoreLog = Logger(subsystem: "dev.cmux.mobile", category: "workspaces-list")
 
 /// One item of the Workspaces list, as plain values: a row's whole input, so
 /// the list reconfigures exactly the items whose value changed.
@@ -93,6 +95,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// A finger began to scroll the list (a pressed row's warm ahead lets go).
+    var scrollBegan: (() -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -850,6 +854,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         }
     }
 
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        actions?.scrollBegan?()
+    }
+
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         lastScrolled = CACurrentMediaTime()
         pullToRefresh?.scrolled()
@@ -900,24 +908,52 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     }
 
     /// Keeps the anchor's first row that is still listed and not in `moved` where it was on screen.
+    /// Moving the offset can bring rows on screen that the list then sizes (an estimate becomes a
+    /// measured height), which moves the rows below them: the list lays out again and puts the row
+    /// back, `restorePasses` times at most (a row moving into a new Needs You section above the
+    /// reader under a finger moved it 9.33 pt with one pass).
     private func restore(_ anchor: ReadingAnchor, excluding moved: Set<String>) {
         guard let collectionView, let dataSource else { return }
-        collectionView.layoutIfNeeded()
-        for (id, delta) in anchor.ids where !moved.contains(id) {
+        guard let kept = anchor.ids.first(where: { !moved.contains($0.id) && dataSource.indexPath(for: $0.id) != nil })
+        else { return }
+        let (id, delta) = (kept.id, kept.delta)
+        // Where the offset must be for the row to sit `delta` below it, within the list's scroll range.
+        func target() -> CGFloat? {
             guard let indexPath = dataSource.indexPath(for: id),
-                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { continue }
+                  let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
             let minY = -collectionView.adjustedContentInset.top
             let maxY = max(minY, collectionView.contentSize.height - collectionView.bounds.height
                 + collectionView.adjustedContentInset.bottom)
-            let y = min(max(frame.minY - delta, minY), maxY)
+            return min(max(frame.minY - delta, minY), maxY)
+        }
+        var moves = 0
+        for _ in 0..<Self.restorePasses {
+            collectionView.layoutIfNeeded()
+            guard let y = target() else { return }
             // Not `setContentOffset(_:animated:)`: a plain offset keeps a finger's drag and a coast going.
-            if abs(y - collectionView.contentOffset.y) > 0.25 {
-                collectionView.contentOffset.y = y
-                anchoredApplyCount += 1
+            guard abs(y - collectionView.contentOffset.y) > 0.25 else {
+                if moves > 0 { anchoredApplyCount += 1 }
+                return
             }
-            return
+            collectionView.contentOffset.y = y
+            moves += 1
+        }
+        anchoredApplyCount += 1
+        // Still moving after the last pass: the row is where the last layout put it, and the
+        // next apply or layout settles it. Counted (tests) and logged, never looped on.
+        collectionView.layoutIfNeeded()
+        if let y = target(), abs(y - collectionView.contentOffset.y) > 0.25 {
+            unsettledRestoreCount += 1
+            let passes = Self.restorePasses
+            let off = Double(y - collectionView.contentOffset.y)
+            restoreLog.error("the row being read did not settle in \(passes, privacy: .public) passes: \(off, privacy: .public) pt off")
         }
     }
+
+    /// Layout passes a restore takes at most (each sizes the rows the last one brought on screen).
+    static let restorePasses = 3
+    /// Restores whose row was still off its place after `restorePasses` passes (tests).
+    private(set) var unsettledRestoreCount = 0
 
     func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {
         pullToRefresh?.scrolled()

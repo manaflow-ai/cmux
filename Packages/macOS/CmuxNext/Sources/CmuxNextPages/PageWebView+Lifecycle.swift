@@ -8,6 +8,7 @@ extension PageWebView {
     public func close() {
         isClosed = true
         overlayStartTimer.cancel()
+        endHeldCrashRetry(resetBackoff: true)
         _ = claimState.end()
         router.close()
         bridge.uninstall()
@@ -143,12 +144,16 @@ extension PageWebView {
         }
         let reloading = crashReloads.shouldReload(at: now())
         if reloading {
+            // Crashes back inside the limit: a later hold waits the shortest time again.
+            endHeldCrashRetry(resetBackoff: true)
             logger.error("page \(self.descriptor.id, privacy: .public) web content ended; reloading automatically cause=renderer-exit")
             reloadPage()
         } else {
             holdsCrash = true
             let termination = lastTermination ?? .unknown
             logger.error("page \(self.descriptor.id, privacy: .public) keeps crashing; not reloaded reason=\(termination.reason.rawValue, privacy: .public) pid=\(termination.pid) crashes=\(PageCrashReloads.limit + 1) in \(Int(PageCrashReloads.window))s")
+            // No host shows this page a notice (a viewer): it loads again after a backoff, never stays blank.
+            scheduleHeldCrashRetry()
         }
         onCrash?(self, reloading)
     }
@@ -161,6 +166,7 @@ extension PageWebView {
         if reloadCause == nil { reloadCause = .crashRetry }
         crashReloads = PageCrashReloads()
         holdsCrash = false
+        endHeldCrashRetry(resetBackoff: true)
         guard chromiumSession == nil else { return reloadPage() }
         // Chromium ended while the notice showed: the page reopens in WebKit now.
         webKitLoadsOnReload = false
