@@ -350,6 +350,8 @@ final class EmbeddedConversation: UIViewController, ConversationComposeEmbeddabl
         conversation.viewRespectsSystemMinimumLayoutMargins = false
         conversation.view.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 0, leading: margin, bottom: 0, trailing: margin)
         addChild(conversation)
+        // PagedList's newest-rows pill over the transcript, as on Home's Chief screen.
+        ChiefNewestPill.install(in: conversation)
         conversation.view.frame = view.bounds
         conversation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(conversation.view)

@@ -169,6 +169,7 @@ struct ChiefConversationController: UIViewControllerRepresentable {
 
     private func configure(_ conversation: ConversationViewController) {
         conversation.onBack = back
+        ChiefNewestPill.install(in: conversation)
         // A file link in a Chief message opens the file preview (read from
         // Chief's Mac), a cmux link what it names; web links open in Safari as before.
         conversation.onOpenLink = { [weak session, weak conversation] url in

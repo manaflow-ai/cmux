@@ -38,8 +38,11 @@ public enum ConversationStoreChange: Sendable, Equatable {
 }
 
 /// Backend-agnostic transcript state: one ordered window of messages that
-/// always contains the newest message, grows upward as older pages load, and
+/// contains the newest message, grows upward as older pages load, and
 /// absorbs live events (deduped, idempotent) plus optimistic local sends.
+/// A reader who scrolls far up bounds the window from below (`trimNewer`):
+/// the newest messages then wait in the device's history until the reader
+/// comes back down (`loadNewer`) or asks for them (`showNewest`).
 @MainActor
 public final class ConversationStore {
     public private(set) var info: ConversationInfo? {
@@ -102,7 +105,7 @@ public final class ConversationStore {
     /// store would take its updates.
     public var hasPrimaryObserver: Bool { primaryObserver != nil }
 
-    /// Whether a screen that claimed this store (``claimPrimary(_:_:)``) is still alive. A screen
+    /// Whether a screen that claimed this store (``claimPrimary(_:heldOpenRowIDs:_:)``) is still alive. A screen
     /// that left (Home's Chief screen popped) leaves its observer behind, but not itself.
     public var hasLivePrimaryOwner: Bool { primaryOwner != nil }
 
@@ -110,9 +113,11 @@ public final class ConversationStore {
     public private(set) weak var primaryOwner: AnyObject?
 
     /// Sets `onChange` for `owner`.
-    public func claimPrimary(_ owner: AnyObject, _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
+    public func claimPrimary(_ owner: AnyObject, heldOpenRowIDs: (@MainActor () -> Set<String>)? = nil,
+                             _ observer: @escaping @MainActor (ConversationStoreChange) -> Void) {
         primaryOwner = owner
         primaryObserver = observer
+        self.heldOpenRowIDs = heldOpenRowIDs
     }
 
     /// Clears `onChange` only while `owner` still holds it (a newer screen keeps its own).
@@ -120,6 +125,7 @@ public final class ConversationStore {
         guard primaryOwner === owner else { return }
         primaryOwner = nil
         primaryObserver = nil
+        heldOpenRowIDs = nil
     }
 
     func notify(_ change: ConversationStoreChange) {
@@ -245,7 +251,7 @@ public final class ConversationStore {
     public func saveTranscript() {
         guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest else { return }
         transcriptCache.save(transcriptCacheKey, info: info, meID: meID, messages: messages,
-                             deleted: deletedMessageIDs, reachedStart: older == .exhausted)
+                             deleted: deletedMessageIDs, reachedStart: older == .exhausted, asNewest: !isDetached)
     }
 
     /// Runs `body`, a change to `messages` that leaves every message before
@@ -408,7 +414,11 @@ public final class ConversationStore {
                 draftStorage?.setDraft(draft, conversationID: info.id)
             }
             notify(.connection)
-            if lagged || !hasLoadedNewest {
+            if isDetached {
+                // The window is not the newest messages: what the dropped session missed is read
+                // when the reader goes back to them (`attach(refresh:)`).
+                if lagged { detachedStale = true }
+            } else if lagged || !hasLoadedNewest {
                 loadNewest(rebase: lagged)
             }
             refreshScheduled()
@@ -473,6 +483,15 @@ public final class ConversationStore {
         if recoveryBaseline?[incoming.id] == nil, recoveryBaseline != nil {
             liveDuringRecovery.insert(incoming.id)
         }
+        if isBeyondWindow(incoming) {
+            let arrived = holdBeyondWindow(incoming)
+            if arrived, incoming.senderID != meID, typingParticipantIDs.contains(incoming.senderID) {
+                clearTyping(incoming.senderID, notify: false)
+            }
+            notify(.live(insertedRowIDs: [], sentByMe: false))
+            if arrived { refreshReadState() }
+            return
+        }
         let isNew = upsert(incoming)
         if isNew {
             sortAndReindexAfterAppend()
@@ -493,6 +512,26 @@ public final class ConversationStore {
     func upsert(_ serverMessage: ConversationMessage) -> Bool {
         // Deleted on this device: no update, ack or refetch brings it back.
         if deletedMessageIDs.contains(serverMessage.id) || serverMessage.clientMessageID.map(deletedClientIDs.contains) == true {
+            return false
+        }
+        if isDetached {
+            // A message I just made here (a send, a poll, Send Later) goes under the newest
+            // messages, so they come back first.
+            if serverMessage.id.hasPrefix("local:"), indexByID[serverMessage.id] == nil,
+               !heldLocal.contains(where: { $0.id == serverMessage.id }) {
+                showNewest()
+            } else if isBeyondWindow(serverMessage) {
+                holdBeyondWindow(serverMessage)
+                return false
+            }
+        }
+        // A reply to a local action (a tapback, a vote, an edit) for a message above the window
+        // (trimmed, or left behind by `showNewest`) never pulls it back in, which would leave a gap
+        // above it: the device keeps it, and the page that holds it brings it back.
+        if !isApplyingPages, hasLoadedNewest, let seq = serverMessage.seq, indexByID[serverMessage.id] == nil,
+           serverMessage.clientMessageID.map({ indexByID["local:\($0)"] == nil }) ?? true,
+           let oldest = messages.first(where: { $0.seq != nil })?.seq, seq < oldest {
+            if let transcriptCache, let transcriptCacheKey { transcriptCache.keep(transcriptCacheKey, message: serverMessage) }
             return false
         }
         let incoming = absorbPoll(serverMessage)
@@ -766,6 +805,8 @@ public final class ConversationStore {
 
     private func applyNewest(_ pages: [ConversationHistoryPage], retained: [String: ConversationMessage]?) {
         guard let newest = pages.first else { return }
+        isApplyingPages = true
+        defer { isApplyingPages = false }
         var inserted: [String] = []
         let reset = retained.map { Self.historyWasReset(pages, retained: $0) } ?? false
         if reset {
@@ -1146,6 +1187,304 @@ public final class ConversationStore {
     public func trimOlderIfLarge(preserving pinned: Set<String> = []) -> Bool {
         guard messages.count > Self.windowTrimThreshold else { return false }
         return trimOlder(keepingNewest: Self.windowKeepCount, preserving: pinned)
+    }
+
+    // MARK: Window bound, newest side (MEM-CAP)
+
+    /// The window does not hold the newest messages: the reader scrolled far up and
+    /// `trimNewer` left the messages below the reader in the device's history. Live arrivals go
+    /// there too (and count on `newestArrivals`); `loadNewer` reads them back as the reader
+    /// scrolls down, and `showNewest` brings the newest back at once.
+    public private(set) var isDetached = false
+    /// The pager at the bottom of a detached window (`.idle` or `.loading`).
+    public private(set) var newer: ConversationOlderState = .idle
+    /// Messages that arrived since the window left the newest messages (the newest-rows pill).
+    public private(set) var newestArrivals = 0
+    /// The highest seq known below the window.
+    private var detachedHeadSeq = 0
+    /// Seqs of messages from others below the window, ascending, for the unread count: the
+    /// newest `detachedIncomingLimit`; older ones only count (`detachedIncomingFolded`, all at or
+    /// below `detachedIncomingFoldedHead`), so a chat left detached under a stream stays bounded.
+    private var detachedIncomingSeqs: [Int] = []
+    private var detachedIncomingFolded = 0
+    private var detachedIncomingFoldedHead = 0
+    static let detachedIncomingLimit = 1000
+    /// Failed sends and Send Later rows: they end the transcript, so they wait with the newest.
+    var heldLocal: [ConversationMessage] = []
+    /// A lagged reconnect came while detached: the newest messages are read from the server
+    /// again when the reader returns to them.
+    private var detachedStale = false
+    private var newerTask: Task<Void, Never>?
+    private var newerGeneration = 0
+    /// Set while `applyNewer` puts a page under the window (`upsert` admits it).
+    private var admittingNewer = false
+    /// Set while the newest pages apply: their rows go in whatever the window holds.
+    private var isApplyingPages = false
+
+    /// Rows the interface holds open (selection, reveal, reply, edit): any trim the store makes on
+    /// its own (a gap refresh in `attach(refresh:)`) keeps them, as the interface's trims do.
+    /// Set by the primary owner (`claimPrimary`), so only the screen that drives the store pins.
+    public private(set) var heldOpenRowIDs: (@MainActor () -> Set<String>)?
+
+    /// Rows the window keeps below the reader when it bounds itself (`trimNewer`): several
+    /// screens, so the reader's own scroll never reaches the edge before `loadNewer` lands.
+    public static let windowKeepBelow = 300
+
+    /// The typing indicator ends the transcript: it shows only while the window holds the newest.
+    public var transcriptTypingParticipantIDs: [String] { isDetached ? [] : typingParticipantIDs }
+
+    /// Whether `message` belongs below a detached window (not in it, and newer than its end, or
+    /// a failed or Send Later row, which end the transcript).
+    private func isBeyondWindow(_ message: ConversationMessage) -> Bool {
+        guard isDetached, !admittingNewer, indexByID[message.id] == nil else { return false }
+        if let clientID = message.clientMessageID, indexByID["local:\(clientID)"] != nil { return false }
+        guard let seq = message.seq else { return true }
+        return seq > (messages.last { $0.seq != nil }?.seq ?? Int.max)
+    }
+
+    /// Keeps a message that belongs below a detached window: acknowledged ones in the device's
+    /// history, the rest with the window's held rows. Returns whether it is a new arrival.
+    @discardableResult
+    private func holdBeyondWindow(_ message: ConversationMessage) -> Bool {
+        // Deleted for me: never back on the device (`deletedWritten` would not delete it again).
+        if deletedMessageIDs.contains(message.id) || message.clientMessageID.map(deletedClientIDs.contains) == true {
+            return false
+        }
+        if message.seq != nil, let clientID = message.clientMessageID {
+            heldLocal.removeAll { $0.seq == nil && $0.clientMessageID == clientID }
+        }
+        guard let seq = message.seq, !message.isScheduled else {
+            if let index = heldLocal.firstIndex(where: { $0.id == message.id }) {
+                heldLocal[index] = message
+            } else {
+                heldLocal.append(message)
+            }
+            return false
+        }
+        if let transcriptCache, let transcriptCacheKey { transcriptCache.keep(transcriptCacheKey, message: message) }
+        guard seq > detachedHeadSeq else { return false }
+        detachedHeadSeq = seq
+        guard !message.isSystemEvent else { return false }
+        newestArrivals += 1
+        if message.senderID != meID { recordDetachedIncoming([seq]) }
+        return true
+    }
+
+    /// Adds seqs (each newer than every one recorded) to the unread record below the window,
+    /// folding the oldest into a count past `detachedIncomingLimit`.
+    private func recordDetachedIncoming(_ seqs: [Int]) {
+        detachedIncomingSeqs.append(contentsOf: seqs)
+        let over = detachedIncomingSeqs.count - Self.detachedIncomingLimit
+        guard over > 0 else { return }
+        detachedIncomingFolded += over
+        detachedIncomingFoldedHead = max(detachedIncomingFoldedHead, detachedIncomingSeqs[over - 1])
+        detachedIncomingSeqs.removeFirst(over)
+    }
+
+    /// Messages from others below the window newer than `seq`. Exact unless `seq` falls among
+    /// the folded ones (another device read part of a long stream that arrived here detached):
+    /// then all folded ones count until the reader comes back to them.
+    private func detachedIncoming(after seq: Int) -> Int {
+        guard isDetached else { return 0 }
+        var low = 0, high = detachedIncomingSeqs.count
+        while low < high {
+            let mid = (low + high) / 2
+            if detachedIncomingSeqs[mid] > seq { high = mid } else { low = mid + 1 }
+        }
+        return detachedIncomingSeqs.count - low + (detachedIncomingFoldedHead > seq ? detachedIncomingFolded : 0)
+    }
+
+    /// Bounds the window from below for a reader far above the newest messages: keeps the
+    /// messages through `messageID` (the reader's) and `keepingBelow` more, and leaves the rest in
+    /// the device's history, from which `loadNewer` reads them back. The cut moves down to keep
+    /// every message in `preserving` (message or row ids the UI holds open) and every message with
+    /// an edit, unsend or poll answer in flight. Needs the device's history
+    /// (`useTranscriptCache`), the newest page, no recovery running and no send in flight.
+    /// Returns whether anything left the window (observers get `.reset`; the reader's rows stay).
+    @discardableResult
+    public func trimNewer(below messageID: String, keepingBelow keep: Int = ConversationStore.windowKeepBelow,
+                          preserving pinned: Set<String> = []) -> Bool {
+        guard let transcriptCache, let transcriptCacheKey, hasLoadedNewest, !isShowingKeptTranscript,
+              recoveryBaseline == nil, newer != .loading, let reader = indexByID[messageID] else { return false }
+        // A send in flight lands as the newest message: it needs the newest in the window.
+        guard !messages.contains(where: { $0.seq == nil && !$0.isScheduled && $0.delivery?.isFailed != true }) else { return false }
+        var cut = reader + 1
+        var ackedBelow = 0
+        while cut < messages.count, ackedBelow < keep {
+            if messages[cut].seq != nil { ackedBelow += 1 }
+            cut += 1
+        }
+        if let held = messages.indices.last(where: { index in
+            index >= cut && {
+                let message = messages[index]
+                return pinned.contains(message.id) || pinned.contains(message.rowID)
+                    || pendingEdits[message.id] != nil || unsendOriginals[message.id] != nil
+                    || polls.pendingVotes[message.id]?.isEmpty == false
+                    || polls.pendingOptions[message.id]?.isEmpty == false
+            }()
+        }) {
+            cut = held + 1
+        }
+        // Acknowledged rows end at the cut; failed and Send Later rows below it wait with the newest.
+        guard messages[cut...].contains(where: { $0.seq != nil }) else { return false }
+        // Everything that leaves is on the device before the window lets go of it.
+        saveTranscript()
+        transcriptCache.writeNow(transcriptCacheKey)
+        let leaving = messages[cut...]
+        let wasDetached = isDetached
+        detachedHeadSeq = max(detachedHeadSeq, leaving.compactMap(\.seq).max() ?? 0)
+        // A window already detached (the reader went on up) adds what leaves now to what waits.
+        let unread = leaving.compactMap { message in
+            message.senderID != meID && !message.isSystemEvent ? message.seq.flatMap { $0 > lastReadSeq ? $0 : nil } : nil
+        }
+        if !wasDetached {
+            detachedIncomingSeqs = []
+            detachedIncomingFolded = 0
+            detachedIncomingFoldedHead = 0
+        }
+        if detachedIncomingFolded > 0 {
+            // What leaves now is older than what was folded already: it only counts.
+            detachedIncomingFolded += unread.count
+        } else {
+            // What leaves now is older than what waits below it already.
+            let waiting = detachedIncomingSeqs
+            detachedIncomingSeqs = []
+            recordDetachedIncoming(unread.sorted() + waiting)
+        }
+        heldLocal = leaving.filter { $0.seq == nil } + (wasDetached ? heldLocal : [])
+        for message in leaving {
+            polls.server[message.id] = nil
+            pollFailures[message.id] = nil
+        }
+        changingMessages(from: cut) { messages.removeSubrange(cut...) }
+        for message in leaving { indexByID[message.id] = nil }
+        isDetached = true
+        newer = .idle
+        if !wasDetached {
+            newestArrivals = 0
+            detachedStale = false
+        }
+        notify(.reset)
+        refreshReadState()
+        return true
+    }
+
+    /// Reads the page below a detached window from the device's history. Safe to call on every
+    /// scroll tick; one read at a time. The last page brings the window back to the newest.
+    public func loadNewer() {
+        guard isDetached, newer == .idle, let transcriptCache, let transcriptCacheKey,
+              let newest = messages.last(where: { $0.seq != nil })?.seq else { return }
+        newer = .loading
+        let generation = newerGeneration
+        newerTask = Task { [weak self] in
+            let page = await transcriptCache.newer(transcriptCacheKey, afterSeq: newest, limit: self?.pageSize ?? Self.defaultPageSize)
+            guard let self, self.newerGeneration == generation, self.isDetached else { return }
+            guard let page else {
+                // The device can't give them back (an account switch, a failed read): the window
+                // holds the newest again and the server fills what lies below it.
+                self.attach(refresh: true)
+                self.notify(.reset)
+                self.refreshReadState()
+                return
+            }
+            self.applyNewer(page, after: newest)
+        }
+    }
+
+    private func applyNewer(_ page: ConversationHistoryPage, after newest: Int) {
+        newer = .idle
+        // The device's rows must follow the window without a gap (a write that never landed, or
+        // the history trimmed under its byte limit): rows past a jump in seq stay out, and the
+        // server fills from the newest down to the window (`attach(refresh: true)`). A jump the
+        // server also has (a message deleted for me) costs that one read and nothing else.
+        var expected = newest + 1
+        var admitted: [ConversationMessage] = []
+        var gap = false
+        for message in page.messages.sorted(by: { ($0.seq ?? 0) < ($1.seq ?? 0) }) {
+            guard let seq = message.seq, seq > newest else { continue }
+            guard seq == expected else {
+                gap = true
+                break
+            }
+            admitted.append(message)
+            expected = seq + 1
+        }
+        admittingNewer = true
+        changingMessages(from: messages.count) {
+            for message in admitted { upsert(message) }
+        }
+        admittingNewer = false
+        // A failed send kept in the window sorts by its anchor among the rows that came back.
+        if messages.contains(where: { $0.seq == nil }) { sortAndReindex() }
+        let reached = messages.last(where: { $0.seq != nil })?.seq ?? newest
+        if gap || !page.hasMore {
+            // The device's history ends here (or breaks): the window holds the newest again, and
+            // the server fills what the device lacks (a gap, a lagged reconnect while away).
+            attach(refresh: gap || detachedStale || reached < detachedHeadSeq)
+        }
+        notify(.reset)
+        refreshReadState()
+        scheduleTranscriptSave()
+    }
+
+    /// The reader asked for the newest messages (the newest-rows pill, a send): the window
+    /// becomes the newest messages kept on the device, at once, with the held rows below them.
+    /// Observers get `.reset`.
+    public func showNewest() {
+        guard isDetached else { return }
+        // The snapshot of the newest takes the window's rows first (a change this same turn has
+        // not been saved yet), so the newest never shows an older version of one.
+        saveTranscript()
+        newerGeneration += 1
+        newerTask?.cancel()
+        newerTask = nil
+        newer = .idle
+        let kept = transcriptCacheKey.flatMap { transcriptCache?.cached($0) }
+        // Pages asked for above the old window are not this window's.
+        olderGeneration += 1
+        olderTask?.cancel()
+        olderTask = nil
+        olderWanted = false
+        older = .idle
+        for message in messages {
+            polls.server[message.id] = nil
+            pollFailures[message.id] = nil
+        }
+        changingMessages(from: 0) { messages = [] }
+        indexByID = [:]
+        isDetached = false
+        if let kept, !kept.messages.isEmpty {
+            for message in kept.messages { upsert(message) }
+            attach(refresh: detachedStale)
+        } else {
+            // Nothing kept: read the newest from the server, as on open.
+            attach(refresh: false)
+            hasLoadedNewest = false
+            loadNewest(rebase: false)
+        }
+        notify(.reset)
+        refreshReadState()
+    }
+
+    /// The window holds the newest messages again: the held rows return below them. `refresh`
+    /// reads the newest pages from the server over them (what a lagged reconnect missed).
+    private func attach(refresh: Bool) {
+        isDetached = false
+        newer = .idle
+        let held = heldLocal
+        heldLocal = []
+        detachedIncomingSeqs = []
+        detachedIncomingFolded = 0
+        detachedIncomingFoldedHead = 0
+        detachedHeadSeq = 0
+        newestArrivals = 0
+        detachedStale = false
+        for message in held { upsert(message) }
+        sortAndReindex()
+        guard refresh, hasLoadedNewest else { return }
+        // Recovery reads down to the oldest kept row: keep few, so it is a few pages.
+        trimOlder(keepingNewest: Self.windowKeepBelow, preserving: heldOpenRowIDs?() ?? [])
+        loadNewest(rebase: true)
     }
 
     static func backoff(_ attempt: Int) -> Duration {
@@ -1680,7 +2019,9 @@ public final class ConversationStore {
     // MARK: Read state and catch-up
 
     private var newestIncomingSeq: Int? {
-        messages.last { $0.seq != nil && $0.senderID != meID }?.seq
+        let loaded = messages.last { $0.seq != nil && $0.senderID != meID }?.seq
+        guard isDetached, let beyond = detachedIncomingSeqs.last ?? (detachedIncomingFolded > 0 ? detachedIncomingFoldedHead : nil) else { return loaded }
+        return max(loaded ?? beyond, beyond)
     }
 
     /// Marks everything from others through `seq` read and sends the receipt.
@@ -1818,11 +2159,14 @@ public final class ConversationStore {
             // Group status rows ("… named the conversation") are not unread messages.
             messages.reduce(0) { $0 + (($1.seq ?? 0) > seq && $1.senderID != meID && !$1.isSystemEvent ? 1 : 0) }
         }
+        // Messages from others below a window that left the newest messages on the device.
+        func beyond(after seq: Int) -> Int { detachedIncoming(after: seq) }
         if let oldestLoaded, lastReadSeq >= oldestLoaded - 1 || older == .exhausted {
-            return incoming(after: lastReadSeq)
+            return incoming(after: lastReadSeq) + beyond(after: lastReadSeq)
         }
         let base = serverRead.lastReadSeq == lastReadSeq ? serverRead.unreadCount : 0
-        return base + (hasLoadedNewest ? incoming(after: max(serverRead.headSeq, lastReadSeq)) : 0)
+        let after = max(serverRead.headSeq, lastReadSeq)
+        return base + (hasLoadedNewest ? incoming(after: after) + beyond(after: after) : 0)
     }
     // MARK: Conversation background (state)
 
