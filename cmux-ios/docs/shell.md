@@ -48,5 +48,18 @@ stateDiagram-v2
   system's.
 - The tab bar never shrinks on scroll, the Workspaces tab carries the needs-you count, and the tint
   is the neutral accent.
+- **One value decides the tab bar.** A route says whether its page takes the whole screen
+  (`Route.hidesTabBar`: a conversation, a workspace). `TabBarVisibility`, applied outside each
+  tab's stack, sets that value on SwiftUI and on the tab bar controller, because SwiftUI alone
+  drops the hide when a tab is selected and pushed on in one update (a link, a notification, a
+  restored launch).
+
+```mermaid
+flowchart LR
+    Path["tab's path<br/>[Route]"] --> Rule["contains a route<br/>with hidesTabBar"]
+    Rule --> Mod["TabBarVisibility"]
+    Mod --> SUI[".toolbar(for: .tabBar)"]
+    Mod --> UIK["UITabBarController<br/>hidden, no touches,<br/>out of VoiceOver"]
+```
 - A feature never pushes another feature's screen. It calls a closure the shell gave it
   (`open(chief)`), and the shell decides what that means.

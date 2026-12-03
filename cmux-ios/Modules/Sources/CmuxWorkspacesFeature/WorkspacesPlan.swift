@@ -18,6 +18,9 @@ struct WorkspacesHead: Hashable {
     /// The title over the head: "Needs You", "Pinned", "Recent" or "Workspaces".
     var title: String?
     var kind: Kind
+    /// The section starts an area of the list (Needs You, Pinned, the rest as a whole, a Mac's
+    /// line) under another: the gap between areas is above it (``WorkspacesPlan/areaSpacing``).
+    var hasGapAbove = false
 }
 
 /// A Mac whose workspaces fold into one line at the end of the list.
@@ -78,6 +81,10 @@ struct WorkspacesPlan {
 
     static let needsID = "needs"
     static let pinnedID = "pinned"
+    /// The gap above each area of the list but the first: Needs You, Pinned, the rest (its groups
+    /// and folders together are one area) and each Mac's line. The system's plain list kept it
+    /// between its sections.
+    static let areaSpacing: CGFloat = 4
 
     init(_ input: Input) {
         let scoped = input.macs.filter { input.scope == nil || $0.id == input.scope }
@@ -142,6 +149,15 @@ struct WorkspacesPlan {
         }
         sections.append(contentsOf: area)
         sections.append(contentsOf: folds)
+
+        // The areas' gaps. The note that every Mac is asleep heads the list as an area of its own.
+        let starts = Set([Self.needsID, Self.pinnedID] + [area.first?.id].compactMap(\.self) + folds.map(\.id))
+        let hasAreaAbove = allAsleep && !input.isSearching && !input.items.isEmpty
+        for index in sections.indices where (index > 0 || hasAreaAbove) && starts.contains(sections[index].id) {
+            guard var head = sections[index].info?.base as? WorkspacesHead else { continue }
+            head.hasGapAbove = true
+            sections[index].info = AnyHashable(head)
+        }
     }
 
     /// The rows that neither need the person nor are pinned, in the order the list gave them: one

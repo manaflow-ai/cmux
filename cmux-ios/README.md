@@ -76,6 +76,10 @@ The project is generated: `xcodegen generate` in this directory, then scheme `Cm
 | --- | --- |
 | `-cmux-fixture populated` | The whole app on sample data. Also `empty`, `failing`, `slow`, `signedOut`. |
 | `-cmux-tab workspaces` | Opens on that tab (`chiefs`, `workspaces`, `settings`). |
+| `-cmux-open chief` | DEBUG. Pushes a page at launch: `chief`, `workspace`, `macs`, `catalog`. |
+| `-cmux-workspace ws-1` | DEBUG, with `-cmux-open workspace`: which workspace. |
+| `-cmux-grid YES` | DEBUG. A workspace opens on its tab grid. |
+| `-cmux-catalog buttons` | DEBUG, with `-cmux-open catalog`: one section of the design catalog. |
 
 Without `-cmux-fixture` the app is live. Sample data is always labelled on screen.
 

@@ -138,26 +138,6 @@ struct CatalogPanel<Content: View>: View {
     }
 }
 
-/// A row hairline that starts at a list's text column.
-struct CatalogSeparator: View {
-    let leading: CGFloat
-    let trailing: CGFloat
-
-    init(leading: CGFloat, trailing: CGFloat = ListRowMetrics.separatorTrailing) {
-        self.leading = leading
-        self.trailing = trailing
-    }
-
-    var body: some View {
-        Rectangle()
-            .fill(Palette.separator)
-            .frame(height: Sizing.hairline)
-            .padding(.leading, leading)
-            .padding(.trailing, trailing)
-            .accessibilityHidden(true)
-    }
-}
-
 /// One color: its swatch, its name, and its value in the appearance the page is drawn in.
 struct CatalogSwatch: View {
     @Environment(\.colorScheme) private var colorScheme

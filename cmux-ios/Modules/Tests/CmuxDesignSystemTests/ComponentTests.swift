@@ -26,8 +26,8 @@ import UIKit
             Color.black.frame(width: 50, height: 20)
         }
         // The gutter, the gap, the content.
-        #expect(Self.idealWidth(of: marked) == 32 + 8 + 50)
-        #expect(Self.idealWidth(of: unmarked) == 32 + 8 + 50)
+        #expect(Self.idealWidth(of: marked) == CGFloat(32 + 8 + 50))
+        #expect(Self.idealWidth(of: unmarked) == CGFloat(32 + 8 + 50))
     }
 
     /// A mark that draws nothing in one branch (a row with no status) keeps the gutter too.
@@ -38,7 +38,24 @@ import UIKit
         } content: {
             Color.black.frame(width: 50, height: 20)
         }
-        #expect(Self.idealWidth(of: row) == 24 + 50)
+        #expect(Self.idealWidth(of: row) == CGFloat(24 + 50))
+    }
+
+    /// Why the gutter is a stack around the mark and not a frame on it: a frame on a mark that
+    /// draws nothing is no view, and the row loses the gutter's width. This is the layout the
+    /// row had when its text slid left; it shows the measurement above can tell the two apart.
+    @MainActor @Test func aFrameOnAnEmptyMarkCollapses() {
+        struct FrameOnTheMark<Mark: View>: View {
+            @ViewBuilder var mark: Mark
+            var body: some View {
+                HStack(spacing: 0) {
+                    mark.frame(width: 32)
+                    Color.black.frame(width: 50, height: 20)
+                }
+            }
+        }
+        #expect(Self.idealWidth(of: FrameOnTheMark { Color.black.frame(width: 8, height: 8) }) == CGFloat(32 + 50))
+        #expect(Self.idealWidth(of: FrameOnTheMark {}) == CGFloat(50))
     }
 
     /// A mark wider than the gutter (a 28 pt avatar in the 22 pt column) does not push the text.
@@ -50,7 +67,7 @@ import UIKit
         } trailing: {
             Color.black.frame(width: 10, height: 10)
         }
-        #expect(Self.idealWidth(of: row) == 22 + 14 + 50 + 10)
+        #expect(Self.idealWidth(of: row) == CGFloat(22 + 14 + 50 + 10))
     }
 
     @Test func initialsAreTheFirstLettersOfTwoWords() {
@@ -95,7 +112,7 @@ import UIKit
     }
 
     @Test func teamRowTextStartsAfterTheAvatar() {
-        #expect(TeamRow.textLeading == 20 + 36 + 12)
+        #expect(TeamRow.textLeading == CGFloat(20 + 36 + 12))
     }
 
     @Test func codeEntryKeepsOnlyWhatACodeHolds() {

@@ -9,18 +9,53 @@ enum WorkspaceMapping {
     /// is part of it.
     static func id(_ workspace: OldWorkspace) -> String { "\(workspace.macID)/\(workspace.id)" }
 
-    static func workspace(_ old: OldWorkspace, macName: String, macOnline: Bool, seenAt: Date?) -> Workspace {
-        Workspace(
+    /// `isCreating`: the Mac has not answered the create yet (the old store's pending row).
+    /// `groupCount`: how many workspaces its group holds. `actions`: what this phone may do to it now.
+    static func workspace(
+        _ old: OldWorkspace, macName: String, macOnline: Bool, seenAt: Date?,
+        isCreating: Bool = false, groupCount: Int = 0, actions: WorkspaceActions = []
+    ) -> Workspace {
+        let status = isCreating ? Workspace.Status.idle : status(old, macOnline: macOnline, seenAt: seenAt)
+        var waiting: Workspace.Waiting?
+        if case .needsYou = status {
+            switch old.tabs.first(where: { $0.agentStatus == .waiting })?.waitingFor {
+            case .permission?: waiting = .permission
+            case .question?: waiting = .question
+            case nil: waiting = nil
+            }
+        }
+        return Workspace(
             id: id(old),
             macID: old.macID,
             macName: macName,
             name: old.title,
             group: old.group.map(\.name).flatMap { $0.isEmpty ? nil : $0 },
-            status: status(old, macOnline: macOnline, seenAt: seenAt),
-            lastActivity: old.hasActivityTime ? old.lastActivityAt : nil,
+            status: status,
+            lastActivity: old.hasActivityTime && !isCreating ? old.lastActivityAt : nil,
             tabs: old.tabs.map(tab),
-            colorHex: hex(old.colorHex)
+            colorHex: hex(old.colorHex),
+            // One of the Mac's nine colors by name, when the stored value is one.
+            colorName: WorkspaceColor(stored: old.colorHex)?.rawValue,
+            isPinned: old.isPinned,
+            isUnread: old.hasUnread,
+            waiting: waiting,
+            branch: text(old.branch),
+            directory: text(old.directory),
+            icon: text(old.icon),
+            isCreating: isCreating,
+            groupDetail: old.group.map { group($0, count: groupCount) },
+            actions: actions,
+            publicID: text(old.resourceID)
         )
+    }
+
+    static func group(_ old: MacWorkspaceGroup, count: Int) -> WorkspaceGroup {
+        WorkspaceGroup(id: old.id, name: old.displayName, color: text(old.color), isCollapsed: old.isCollapsed, count: count)
+    }
+
+    private static func text(_ value: String?) -> String? {
+        guard let value, !value.isEmpty else { return nil }
+        return value
     }
 
     /// The old Workspaces list's rule (`WorkspaceStatus`): an offline Mac's agent state is stale

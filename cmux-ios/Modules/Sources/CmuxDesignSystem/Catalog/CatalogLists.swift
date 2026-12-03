@@ -32,27 +32,35 @@ struct CatalogRows: View {
         return CatalogPanel {
             VStack(spacing: 0) {
                 ListSectionHeader("Needs You", column: column)
-                plainRow(column, title: "cmux", detail: "1m", subtitle: "Claude is waiting · Refactor transport layer", needsYou: true) {
+                GutterRow(column: column, minHeight: ListRowMetrics.minHeight) {
                     StatusDot(.waiting, size: Sizing.unreadDot)
+                } content: {
+                    RowText(
+                        title: "cmux", detail: "1m",
+                        styledSubtitle: Text("Claude is waiting").fontWeight(.semibold).foregroundStyle(Palette.label)
+                            + Text(verbatim: " · Refactor transport layer"),
+                        detailIsStrong: true
+                    )
                 }
-                CatalogSeparator(leading: column.text)
+                .padding(ListRowMetrics.insets)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 ListSectionHeader("Recent", column: column)
                 plainRow(column, title: "cmux.com", detail: "3m", subtitle: "Codex is working · Fix pricing page layout") {
                     Spinner(.mini)
                 }
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 plainRow(column, title: "fleet", detail: "12m", subtitle: "Done · Claude: Audit runner labels") {
                     StatusDot(.unread)
                 }
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 // No mark: the gutter keeps its width, so the title starts at the same x.
                 plainRow(column, title: "design system", detail: "2h", subtitle: "tokens-v2") {}
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 GutterRow(column: column, minHeight: ListRowMetrics.minHeight) {} content: {
                     RowText(title: "blog", detail: "1d", subtitle: "main", isDimmed: true)
                 }
                 .padding(ListRowMetrics.insets)
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 GutterRow(column: column, minHeight: ListRowMetrics.compactMinHeight) {
                     StatusDot(.online)
                 } content: {
@@ -68,11 +76,10 @@ struct CatalogRows: View {
         title: String,
         detail: String,
         subtitle: String,
-        needsYou: Bool = false,
         @ViewBuilder mark: () -> Mark
     ) -> some View {
         GutterRow(column: column, minHeight: ListRowMetrics.minHeight, mark: mark) {
-            RowText(title: title, detail: detail, subtitle: subtitle, detailIsStrong: needsYou)
+            RowText(title: title, detail: detail, subtitle: subtitle)
         }
         .padding(ListRowMetrics.insets)
     }
@@ -85,11 +92,11 @@ struct CatalogRows: View {
                 conversationRow(column, avatar: avatar, title: "Chief", preview: "Heads up: Claude in cmux is asking to run cargo test -p cmux-mobile-link. Want me to allow it?") {
                     StatusDot(.needsYou, size: Sizing.unreadDot)
                 }
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 conversationRow(column, avatar: avatar, title: "Mac mini", preview: "The nightly finished: 412 tests passed.") {
                     StatusDot(.unread, size: Sizing.unreadDot)
                 }
-                CatalogSeparator(leading: column.text)
+                ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
                 conversationRow(column, avatar: avatar, title: "Studio", preview: "Nothing new since yesterday.") {}
             }
         }
@@ -143,9 +150,10 @@ struct CatalogRows: View {
                     }
                 }
                 VStack(alignment: .leading, spacing: Spacing.s) {
-                    // A grouped list's header keeps the system position: the cell's content margin.
+                    // A grouped list's header is the system's own, at the system position (the
+                    // cell's content margin): the app draws none. This stands in for it.
                     Text("Connection")
-                        .font(Typeface.sectionHeader)
+                        .font(Typeface.rowTitleStrong)
                         .foregroundStyle(Palette.label2)
                         .padding(.leading, Spacing.l)
                     settingsCard {
@@ -153,7 +161,7 @@ struct CatalogRows: View {
                             SettingsValueRow("Devices", symbol: "laptopcomputer.and.iphone", value: "13")
                             DisclosureChevron()
                         }
-                        CatalogSeparator(leading: column.text, trailing: 0)
+                        ListSeparator(leading: column.text)
                         HStack(spacing: Spacing.s) {
                             SettingsLabel("Screen Sharing", symbol: "rectangle.on.rectangle")
                             Spacer(minLength: Spacing.s)
@@ -163,9 +171,9 @@ struct CatalogRows: View {
                 }
                 settingsCard {
                     Toggle(isOn: $hapticsOn) { SettingsLabel("Haptic Feedback", symbol: "hand.tap") }
-                    CatalogSeparator(leading: column.text, trailing: 0)
+                    ListSeparator(leading: column.text)
                     Toggle(isOn: $compactOn) { SettingsLabel("Compact workspace list", symbol: "rectangle.grid.1x2") }
-                    CatalogSeparator(leading: column.text, trailing: 0)
+                    ListSeparator(leading: column.text)
                     SettingsValueRow("Version", symbol: "info.circle", value: "1.0.0 (412)")
                 }
                 .neutralControlTint()

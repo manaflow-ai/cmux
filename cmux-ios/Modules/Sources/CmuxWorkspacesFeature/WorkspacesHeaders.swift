@@ -49,6 +49,7 @@ struct WorkspacesHeadView: View {
                     .padding(EdgeInsets(top: 10, leading: 0, bottom: 4, trailing: 20))
             }
         }
+        .padding(.top, head.hasGapAbove ? WorkspacesPlan.areaSpacing : 0)
     }
 }
 

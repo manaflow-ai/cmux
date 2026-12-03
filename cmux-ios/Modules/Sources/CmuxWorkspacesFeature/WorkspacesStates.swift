@@ -156,7 +156,8 @@ struct WorkspacesEmptyState: View {
             .accessibilityIdentifier("workspaces.empty.connecting")
         case .macEmpty(let name, let canCreate):
             EmptyStateView(symbol: "macwindow", title: "No workspaces on \(name)",
-                           message: canCreate ? "New workspaces open right away." : "\(name) can't take new workspaces from this iPhone yet.")
+                           message: canCreate ? "New workspaces open right away." : "\(name) can't take new workspaces from this iPhone yet.",
+                           primary: canCreate ? StateAction("New Workspace", action: create) : nil)
                 .accessibilityIdentifier("workspaces.empty.mac")
         }
     }

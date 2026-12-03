@@ -74,7 +74,7 @@ import Testing
     }
 
     /// `label` is AAA everywhere. `label2` (second lines, 15 pt regular) is AA in dark; in light
-    /// it is the system's own secondary label, which is under AA: 3.5:1 on white and 3.3:1 on
+    /// it is the system's own secondary label, which is under AA: 3.4:1 on white and 3.3:1 on
     /// the grouped gray. Those are the app's values, held here so they cannot slip further.
     @Test(arguments: [true, false])
     func bodyTextReadsOnEveryGround(dark: Bool) {

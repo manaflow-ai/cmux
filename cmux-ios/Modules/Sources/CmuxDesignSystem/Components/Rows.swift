@@ -61,6 +61,7 @@ public struct RowText: View {
     let subtitleLines: Int
     let detailIsStrong: Bool
     let isDimmed: Bool
+    let styledSubtitle: Text?
 
     /// - Parameters:
     ///   - isStrong: The title is semibold, as every two-line list row's title is. Pass false
@@ -83,6 +84,27 @@ public struct RowText: View {
         self.subtitleLines = subtitleLines
         self.detailIsStrong = detailIsStrong
         self.isDimmed = isDimmed
+        self.styledSubtitle = nil
+    }
+
+    /// A row whose second line carries its own emphasis: a lead-in in `label` before the rest
+    /// ("**Claude is waiting** · Refactor transport layer"). The line's base color is `label2`.
+    public init(
+        title: String,
+        detail: String? = nil,
+        styledSubtitle: Text,
+        subtitleLines: Int = 1,
+        detailIsStrong: Bool = false,
+        isDimmed: Bool = false
+    ) {
+        self.title = title
+        self.detail = detail
+        self.subtitle = nil
+        self.isStrong = true
+        self.subtitleLines = subtitleLines
+        self.detailIsStrong = detailIsStrong
+        self.isDimmed = isDimmed
+        self.styledSubtitle = styledSubtitle
     }
 
     public var body: some View {
@@ -101,8 +123,8 @@ public struct RowText: View {
                         .layoutPriority(1)
                 }
             }
-            if let subtitle {
-                Text(subtitle)
+            if let line = styledSubtitle ?? subtitle.map({ Text($0) }) {
+                line
                     .font(Typeface.rowSubtitle)
                     .foregroundStyle(Palette.label2)
                     .lineLimit(subtitleLines)
