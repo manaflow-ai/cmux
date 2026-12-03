@@ -83,3 +83,35 @@ export const DEEPSEEK_SEARCH_CATALOG: ModelPickerProps["catalog"] = [
   },
   { id: "gemini", name: "Antigravity", models: [{ id: "gemini-3-pro", name: "Gemini 3 Pro" }] },
 ];
+
+// Lawrence 2026-12-03, searching "fable" (screenshot: Claude Code listed Fable 5.1, Fable 5.2, Fable
+// 5; OpenCode Claude Fable 5, 5.1, 5.2): "make search heuristic put bigger numbers first since usually
+// we want models with bigger numbers". His catalogs: Claude Code's own menu names Fable 5.1 (its
+// `top`); OpenCode lists each version through OpenRouter and Vertex, oldest first.
+export const FABLE_SEARCH_CATALOG: ModelPickerProps["catalog"] = [
+  {
+    id: "claude",
+    name: "Claude Code",
+    top: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-1"],
+    models: [
+      ...claudeModels,
+      { id: "claude-fable-5-2", name: "Fable 5.2", family: "Fable" },
+      { id: "claude-fable-5-1", name: "Fable 5.1", family: "Fable" },
+      { id: "claude-fable-5", name: "Fable 5", family: "Fable" },
+    ],
+  },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    models: [
+      { id: "openrouter/anthropic/claude-fable-5", name: "OpenRouter/Claude Fable 5" },
+      { id: "openrouter/anthropic/claude-fable-5.1", name: "OpenRouter/Claude Fable 5.1" },
+      { id: "openrouter/anthropic/claude-fable-5.2", name: "OpenRouter/Claude Fable 5.2" },
+      { id: "google-vertex/claude-fable-5@default", name: "Vertex/Claude Fable 5" },
+      { id: "google-vertex/claude-fable-5-1@default", name: "Vertex/Claude Fable 5.1" },
+      { id: "google-vertex/claude-fable-5-2@default", name: "Vertex/Claude Fable 5.2" },
+    ],
+  },
+];
+
+export const FABLE_SEARCH_QUERY = "fable";
