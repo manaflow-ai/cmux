@@ -374,6 +374,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
+| `en.m.wikipedia.org` | opens | sample pages the iPhone page-history gallery loads, only in a debug build launched with `-cmux-mobile-tab-history`; release builds don't have the gallery |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -478,6 +479,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `api.llama.com` | identifier | Meta's Llama API host, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
+| `api.linear.app` | identifier | the host a Cloud chat's `LINEAR_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.perplexity.ai` | identifier | the host a Cloud chat's `PERPLEXITY_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.together.xyz` | identifier | the host a Cloud chat's `TOGETHER_API_KEY` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
+| `api.vercel.com` | identifier | the host a Cloud chat's `VERCEL_TOKEN` folder secret is pinned to: the app hands this name to cmux Cloud's vault with the secret, and the Cloud machine's network adds the key to its requests here; the app never connects to it |
 
 ### Samples and placeholders
 
@@ -513,8 +518,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `prior.app` | not-a-host | the app bundle `cmux app try` sets aside |
 | `replaced.app` | not-a-host | the app bundle `cmux app try` sets aside when it replaces a copy |
 | `undone.app` | not-a-host | the app bundle `cmux app try undo` sets aside |
-| `runner-fork-guard.sh` | not-a-host | a script file name in the VM pool runner |
-| `runner-guest.sh` | not-a-host | a script file name in the VM pool runner |
 | `task.ai` | not-a-host | a symbol or icon name |
 | `argument.app` | not-a-host | a localized string key |
 | `toast.detail.io` | not-a-host | a localized string key |
