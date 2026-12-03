@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { act, createElement, memo, useState } from "react";
+import { settleReact } from "../../../test/support/domTeardown";
 import { importWithDom } from "../../../test/support/importWithDom";
 
 // Loaded with a document in place, since this file installs its DOM per test (import-order-lint).
@@ -61,6 +62,7 @@ describe("rerender counts", () => {
       expect(counts.stop().commits).toBe(2);
       await act(async () => root.unmount());
     } finally {
+      await settleReact();
       restore(scope, "document", saved.document);
       restore(scope, "window", saved.window);
       await window.happyDOM.close();
