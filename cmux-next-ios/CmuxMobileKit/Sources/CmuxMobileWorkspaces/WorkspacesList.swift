@@ -747,7 +747,7 @@ public struct WorkspacesList: View {
         ListRowsLookup.register("workspaces.list", ListRowsLookup.Rows(ids: { feed.model.items.map(\.id) },
                                                                         frame: { listControl.frame(of: $0) }))
         #endif
-        return PagedList(feed.model, sections: WorkspacesListFeed.sections) { entry in
+        return PagedList(feed.model, sections: { feed.sections($0) }) { entry in
             WorkspacesEntryView(item: feed.item(entry), host: host)
         } empty: {
             EmptyView()
