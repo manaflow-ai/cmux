@@ -35,21 +35,16 @@ fn a_named_auto_start_is_sent_again_without_its_mode() {
     assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
 }
 
-/// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
-/// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
-/// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
-/// A pick, another level and another family keep what the start gave them.
+/// 2026-12-02: "for the cloud chats, give all permissions please". A Claude chat on the
+/// person's own Cloud VM stays in Bypass permissions; nothing moves it to Auto.
 #[test]
-fn an_owner_cloud_claude_start_defaults_to_auto() {
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude"), Some("auto"));
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claude-sr2"), Some("auto"));
-    assert_eq!(cloud_default_mode(Some("bypassPermissions"), Some("fullAccess"), "claude"), None);
+fn an_owner_cloud_claude_start_stays_in_bypass_permissions() {
+    for family in ["claude", "claude-sr2", "codex"] {
+        for level in [Some("fullAccess"), Some("standard"), Some("ask"), None] {
+            assert_eq!(cloud_default_mode(None, level, family), None);
+        }
+    }
     assert_eq!(cloud_default_mode(Some("default"), Some("fullAccess"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("standard"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("ask"), "claude"), None);
-    assert_eq!(cloud_default_mode(None, None, "claude"), None);
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "codex"), None);
-    assert_eq!(cloud_default_mode(None, Some("fullAccess"), "claudette"), None);
 }
 
 /// A call on a Cloud VM (a start, a chat move in, folder trust) runs only

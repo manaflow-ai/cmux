@@ -6085,6 +6085,37 @@ object{terminal_id:string, command:string|null}
 
 `command` is the stored resume command after the request, null when none is set.
 
+### program-resume-records
+
+| Field | Value |
+| --- | --- |
+| name | `program-resume-records` |
+| status | implemented |
+| since | protocol 12 additive extension |
+
+Lists the Program Resume Protocol (OSC 7577) records the owner keeps: for each
+hosted terminal, the resume command a program in it reported, verified with
+that terminal's own token (`docs/program-resume.md`). After a crash or reboot
+the terminal respawns in its own tab and runs the record's command there as
+its new shell's foreground job, while `sessions.resumeAgents` is on. A record
+goes when its program clears it, a report of its owner is rejected, its owner
+exits, its terminal is closed, or a resume of it never reported again.
+
+Params:
+
+| Name | JSON type | Required/default | Constraints |
+| --- | --- | --- | --- |
+| `terminal_id` | string or null | absent lists every terminal | Host id (32 lowercase hex) |
+
+Result:
+
+```text
+object{records:array<object{terminal_id:string, owner_pid:uint32, argv:array<string>, cwd:string|null, cwd_from_key:bool, accepted_at_ms:uint64, exited_at_ms:uint64|null, state:string}>}
+```
+
+`state` is `active`, or `resuming` while a resume started and its program has
+not reported yet. No reply carries a token.
+
 ### focus-pane
 
 | Field | Value |
