@@ -168,7 +168,9 @@ extension SidebarArrangement {
 /// members' group over refreshes while it is in flight, and after the Mac's
 /// yes until a refresh shows it or `confirmWindow` passes; then the Mac's
 /// state wins again (another device may change it). Only the latest edit of
-/// a workspace counts: a refused earlier tap does not undo a later one.
+/// a workspace counts: a refused earlier tap does not undo a later one, and a
+/// refused latest tap goes back to what the Mac holds, not to an earlier tap
+/// the Mac never took.
 struct PendingGroupEdits: Sendable {
     /// How long an answered edit outlasts refreshes that do not show it.
     static let confirmWindow: TimeInterval = 10
@@ -184,9 +186,22 @@ struct PendingGroupEdits: Sendable {
         /// False: the edit only marks the latest one (a new group, which
         /// the Mac names with its own id); refreshes show the Mac's group.
         var holds: Bool
+        /// The group the Mac holds for the workspace as far as this phone knows: an earlier edit's
+        /// group the Mac accepted, or the group shown before an earlier edit it refused. A refusal
+        /// of this edit puts it back. None: no earlier edit of this run has been answered yet, so
+        /// the group shown before this edit is the Mac's (the rows `refused` is given).
+        var mac: MacWorkspaceGroup?? = .none
+    }
+
+    /// An edit not answered yet: its group and whether it holds. The Mac's yes to an earlier edit
+    /// tells a later edit of the same workspace what the Mac holds now.
+    private struct Unanswered: Sendable {
+        var group: MacWorkspaceGroup?
+        var holds: Bool
     }
 
     private var edits: [String: Edit] = [:]
+    private var unanswered: [Int: Unanswered] = [:]
     private var generation = 0
 
     var isEmpty: Bool { edits.isEmpty }
@@ -195,7 +210,14 @@ struct PendingGroupEdits: Sendable {
     /// generation. It replaces any earlier edit of those workspaces.
     mutating func begin(_ workspaceIDs: [String], group: MacWorkspaceGroup?, holds: Bool = true) -> Int {
         generation += 1
-        for id in workspaceIDs { edits[id] = Edit(group: group, generation: generation, holds: holds) }
+        unanswered[generation] = Unanswered(group: group, holds: holds)
+        for id in workspaceIDs {
+            // What the Mac holds carries over from the edit this one replaces: its group once the
+            // Mac accepted it, else what that edit knew.
+            var mac: MacWorkspaceGroup?? = .none
+            if let earlier = edits[id] { mac = earlier.answeredAt != nil ? .some(earlier.group) : earlier.mac }
+            edits[id] = Edit(group: group, generation: generation, holds: holds, mac: mac)
+        }
         return generation
     }
 
@@ -208,8 +230,20 @@ struct PendingGroupEdits: Sendable {
     /// The Mac accepted the edit: refreshes keep it until one shows it (a
     /// non-holding edit is done).
     mutating func answered(_ workspaceIDs: [String], generation: Int, at date: Date) {
-        for id in workspaceIDs where edits[id]?.generation == generation {
-            if edits[id]?.holds == false { edits[id] = nil } else { edits[id]?.answeredAt = date }
+        let accepted = unanswered.removeValue(forKey: generation)
+        for id in workspaceIDs {
+            guard var edit = edits[id] else { continue }
+            if edit.generation > generation {
+                // An earlier tap's yes: the Mac holds its group now, whatever the later tap's
+                // answer. A new group the Mac named itself is not known by its group here.
+                if let accepted {
+                    edit.mac = accepted.holds ? .some(accepted.group) : .none
+                    edits[id] = edit
+                }
+                continue
+            }
+            guard edit.generation == generation else { continue }
+            if edit.holds { edits[id]?.answeredAt = date } else { edits[id] = nil }
         }
     }
 
@@ -217,17 +251,35 @@ struct PendingGroupEdits: Sendable {
     /// from before never matches a later edit.
     mutating func removeAll() {
         edits.removeAll()
+        unanswered.removeAll()
     }
 
-    /// The Mac refused the edit: the workspaces it was still the latest edit
-    /// of (those to roll back).
-    mutating func refused(_ workspaceIDs: [String], generation: Int) -> Set<String> {
-        var latest: Set<String> = []
-        for id in workspaceIDs where edits[id]?.generation == generation {
-            edits[id] = nil
-            latest.insert(id)
+    /// The Mac refused the edit. `old` are its workspaces as they showed just before it; returns
+    /// those it was still the latest edit of (to roll back), each with the group the Mac holds:
+    /// an earlier edit's group it accepted, or the group from before this run of quick taps,
+    /// never an earlier tap it refused too (eight quick folder taps, all refused when their
+    /// channel closed, left the folder as the seventh tap had it, closed, while the Mac had it
+    /// open; 2026-11-28).
+    mutating func refused(_ old: [Workspace], generation: Int) -> [String: MacWorkspaceGroup?] {
+        unanswered[generation] = nil
+        var back: [String: MacWorkspaceGroup?] = [:]
+        for row in old {
+            guard var edit = edits[row.id] else { continue }
+            if edit.generation > generation {
+                // An earlier tap refused: the Mac still holds what showed before it, unless an
+                // answer before it already said what the Mac holds.
+                if case .none = edit.mac {
+                    edit.mac = .some(row.group)
+                    edits[row.id] = edit
+                }
+                continue
+            }
+            guard edit.generation == generation else { continue }
+            edits[row.id] = nil
+            // `updateValue`, not a subscript write: a nil group (no group) is a value to go back to.
+            back.updateValue(edit.mac ?? row.group, forKey: row.id)
         }
-        return latest
+        return back
     }
 
     /// One Mac's refreshed rows, with the edits they do not show yet.
@@ -439,7 +491,8 @@ extension WorkspaceCreator {
 
     /// Sends a group edit already shown, after the Mac's earlier group
     /// requests. `generation` (`PendingGroupEdits`) holds it over refreshes;
-    /// a refusal rolls back only the workspaces whose latest edit it still is.
+    /// a refusal rolls back only the workspaces whose latest edit it still is,
+    /// to the group the Mac holds, and says so only when that changes what shows.
     private func regroup(_ old: [Workspace], generation: Int, workspace: Workspace, failure: String,
                          _ work: @escaping @MainActor () async throws -> Void) {
         let ids = old.map(\.id)
@@ -454,9 +507,17 @@ extension WorkspaceCreator {
                 store.groupEdits.answered(ids, generation: generation, at: store.now())
             } catch {
                 guard let self else { return }
-                let latest = store.groupEdits.refused(ids, generation: generation)
-                for ws in old where latest.contains(ws.id) { store.updateWorkspace(ws.id) { $0.group = ws.group } }
-                onManageFailure?(workspace, failure, Self.message(error))
+                let back = store.groupEdits.refused(old, generation: generation)
+                var undone = false
+                for ws in old {
+                    guard let group = back[ws.id], let shown = store.updateWorkspace(ws.id, { $0.group = group }) else { continue }
+                    if shown.group != group { undone = true }
+                }
+                // Said only when it changes what shows. A tap a later one replaced, or one whose
+                // workspaces already show what the Mac holds, says nothing: eight quick folder taps,
+                // all refused when their channel closed, ended on the open folder the last one
+                // asked for under "Couldn't expand …" (2026-11-28).
+                if undone { onManageFailure?(workspace, failure, Self.message(error)) }
             }
         }
         groupRequestTail[macID] = task

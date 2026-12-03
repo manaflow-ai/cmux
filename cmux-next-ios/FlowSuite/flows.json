@@ -346,7 +346,7 @@
       "id": "workspaces-channel-lost",
       "title": "The Workspaces list's channel closed under a link that stays up binds again, and folder taps refused meanwhile end on the Mac's state without a false banner",
       "source": ["aziz:infinite-lists-video-1128#fold-banners"],
-      "kit": ["CmuxMobileModelTests/WorkspaceGroupCreatorTests"],
+      "kit": ["CmuxMobileLiveTests/WorkspacesChannelLostTests", "CmuxMobileModelTests/WorkspaceGroupCreatorTests"],
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
@@ -354,6 +354,7 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveCoordinator.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MacSession.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/RetryBounds.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceGroups.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileTransport/DaemonClient.swift"
       ]
