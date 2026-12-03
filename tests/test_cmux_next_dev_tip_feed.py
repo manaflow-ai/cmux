@@ -149,8 +149,6 @@ check("tip" not in publish.split("needs:")[1].split("\n")[0], "the rolling prere
 check(all("12vcpu" not in line for job in (sign, tip_dmg_build, tip_dmg, tip, tip_deltas) for line in job.splitlines() if line.strip().startswith("runs-on:")),
       "sign and tip never queue on blacksmith-12vcpu-macos-26")
 check("concurrency:" not in sign.split("steps:")[0], "no concurrency group evicts a newer DEV handoff while a signer waits")
-# No group anywhere in the publisher (a group replaces a pending run): the newest write wins instead.
-check("concurrency:" not in workflow, "no concurrency group in the DEV publisher evicts a pending run")
 upload = tip[tip.index("Upload the tip feed to R2"):]
 # Codex (2026-10-26): a retry after the write cannot stop a rollback; the write itself is conditional.
 check(upload.index("r2_cas.py get") < upload.index("tip_feed.py newest") < upload.index("tip_feed.py merge") < upload.index("r2_cas.py put")
@@ -176,7 +174,19 @@ check("--write-once" in tip, "tip archives and deltas are write-once, so a feed'
 # notarizes while verify runs; tip, the only R2 writer, still needs verify.
 import json
 import yaml
-jobs = yaml.safe_load(workflow)["jobs"]
+publisher = yaml.safe_load(workflow)
+jobs = publisher["jobs"]
+check(
+    publisher["concurrency"] == {
+        "group": (
+            "${{ inputs.pr_head_sha == '' && format('cmux-next-dev-publish-source-{0}', inputs.source_run_id)"
+            " || format('cmux-next-dev-publish-candidate-{0}', github.run_id) }}"
+        ),
+        "cancel-in-progress": False,
+    }
+    and all("concurrency" not in job for job in jobs.values()),
+    "only copies of the same source serialize, without canceling active publication or evicting another source",
+)
 build_job, dmg_job, feed_job = jobs["tip-dmg-build"], jobs["tip-dmg"], jobs["tip"]
 check(build_job["needs"] == ["sign", "runner"] and "verify" not in build_job["if"]
       and "needs.runner" not in build_job["if"], "tip-dmg-build starts right after sign, alongside verify")
@@ -775,15 +785,24 @@ with tempfile.TemporaryDirectory() as tmp:
 # Our signer is built without secrets alongside sign; sign and tip-dmg run only the binary whose
 # sha256 that job reported. The binary is cached under the hash of the build script and the patch.
 signer_job = jobs["rcodesign"]
+publication_check, signer_checkout, *_ = signer_job["steps"]
+check(
+    publication_check["id"] == "publication"
+    and publication_check["continue-on-error"] is True
+    and publication_check["if"] == "inputs.pr_head_sha == '' && github.run_attempt == 1"
+    and all("steps.publication.outputs.published != 'true'" in step.get("if", "") for step in signer_job["steps"][1:])
+    and "needs.rcodesign.outputs.sha256 != ''" in jobs["sign"]["if"],
+    "a proven duplicate skips signer work and fan-out, while read failures, retries and candidates can still sign",
+)
 cache_step = next(step for step in signer_job["steps"] if "actions/cache@" in str(step.get("uses", "")))
 check("environment" not in signer_job and "secrets." not in json.dumps(signer_job)
-      and signer_job["permissions"] == {"contents": "read"} and "concurrency" not in signer_job
+      and signer_job["permissions"] == {"actions": "read", "contents": "read"} and "concurrency" not in signer_job
       and "ubuntu" in signer_job["runs-on"] and "macos" not in signer_job["runs-on"],
       "the signer is built on Linux with no environment, secret or concurrency group")
 check("hashFiles('scripts/ci/build-rcodesign.sh', 'scripts/ci/rcodesign-0.29.0-dmg.patch')" in cache_step["with"]["key"]
       and cache_step["with"]["path"] == "${{ runner.temp }}/rcodesign",
       "the cached signer is keyed by the build script and the patch")
-check(signer_job["steps"][0]["with"]["ref"] == "${{ github.sha }}"
+check(signer_checkout["with"]["ref"] == "${{ github.sha }}"
       and not any("setup-cmux-tui-rust" in str(step.get("uses", "")) or "sh.rustup.rs" in step.get("run", "")
                   for step in signer_job["steps"]),
       "the signer builds from the dispatched commit with the image's rustup, never a fetched installer")
