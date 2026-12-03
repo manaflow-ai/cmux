@@ -249,6 +249,39 @@ final class FeedShiftProbe {
         }
     }
 
+    /// PagedList moved the offset by `delta` for a reason that is not the scroll (`PagedListProbe.offsetCorrected`:
+    /// its corrections, UIKit's moves inside an update or a layout pass, a bounds-only set no `contentOffset`
+    /// notification shows). Told before the notification of the set it is part of: the offset last seen moves
+    /// with it, so the next notification's move is the scroll's alone, as `correcting` did for the table.
+    func offsetCorrected(_ delta: CGFloat) {
+        guard measuring, !isCorrecting else { return }
+        correctionsReported = true
+        lastOffset += delta
+        if abs(delta) > 0.25 { correctedThisFrame = true }
+        libraryCorrected += delta
+        // The big ones are kept with who made them (I8-10: the 455 pt move mid-fling).
+        if abs(delta) > 120, let table {
+            let state = table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"
+            capture("corrected", String(format: "corrected %+.1f to %.1f %@", delta, table.contentOffset.y, state))
+        }
+    }
+
+    /// PagedList's frame-shift measure after each of its layout passes (`PagedListProbe.frameShift`).
+    func libraryShift(_ shift: CGFloat) {
+        guard measuring else { return }
+        librarySamples += 1
+        if abs(shift) > 0.5 { libraryShifted += 1 }
+        libraryMaxShift = max(libraryMaxShift, abs(shift))
+    }
+    private(set) var libraryCorrected: CGFloat = 0
+    /// PagedList reports its own offset moves (``offsetCorrected(_:)``): a deceleration step that undoes one shows
+    /// as the read row's own move, so a frame flagged against the deceleration is judged on that row
+    /// (``FeedDecelerationJudge/Verdict/seenAgainst(rowScroll:)``).
+    private(set) var correctionsReported = false
+    private(set) var librarySamples = 0
+    private(set) var libraryShifted = 0
+    private(set) var libraryMaxShift: CGFloat = 0
+
     /// The table's layout pass (`FeedCollectionView.layoutSubviews`).
     func tableLayout(_ body: () -> Void) {
         let was = inTableLayout
@@ -336,7 +369,8 @@ final class FeedShiftProbe {
         // the offset move the scroll's callbacks explain.
         let scrollOnScreen = fingerTravel ?? -explained
         let still = looksStill(table)
-        let againstShift = checkDeceleration(table, at: now)
+        let verdict = checkDeceleration(table, at: now)
+        var againstShift = verdict.stall == nil ? verdict.against ?? 0 : 0
         let count = rows(table)
         if count > lastRows { arrivals += count - lastRows }
         lastRows = count
@@ -391,6 +425,11 @@ final class FeedShiftProbe {
         }
         guard let read, let last, last.id == read.0, !atEdge else { return }
         let screenY = read.1 - table.contentOffset.y
+        // Judged on what the reader saw once PagedList reports its own moves (I8-10): the row's move on screen.
+        if againstShift > 0, correctionsReported {
+            againstShift = verdict.seenAgainst(rowScroll: -(screenY - last.screenY)) ?? 0
+        }
+        if againstShift > 0 { againstFrames += 1 }
         // The row's on-screen move, against the scroll's.
         let rowShift = FeedShiftFinger.shift(screenMove: screenY - last.screenY, scrollOnScreen: scrollOnScreen)
         let shift = max(rowShift, againstShift)
@@ -445,7 +484,7 @@ final class FeedShiftProbe {
 
     /// A decelerating frame's move against the deceleration (``FeedDecelerationJudge``), else 0. Logs
     /// each decelerating frame's velocity, and notes a stall.
-    private func checkDeceleration(_ table: UIScrollView, at now: CFTimeInterval) -> CGFloat {
+    private func checkDeceleration(_ table: UIScrollView, at now: CFTimeInterval) -> FeedDecelerationJudge.Verdict {
         defer { correctedThisFrame = false }
         let decelerating = table.isDecelerating && !table.isTracking
         if !decelerating { tailArrived = false }
@@ -462,18 +501,17 @@ final class FeedShiftProbe {
                 note(String(format: "stall %.0f ms (decel move %+.1f, at %.0f pt/s; alone it read %@)", length * 1000, verdict.move,
                             verdict.previousVelocity ?? 0, verdict.alone.map { String(format: "%.1f pt against", $0) } ?? "no jump"))
             }
-            return 0
+            return verdict
         }
         if let v = verdict.velocity {
             log.notice("FEEDSHIFT decel t=\(now, format: .fixed(precision: 3)) move=\(Double(verdict.move), format: .fixed(precision: 2)) v=\(Double(v), format: .fixed(precision: 1)) prev_v=\(Double(verdict.previousVelocity ?? 0), format: .fixed(precision: 1))\((verdict.against ?? 0) > 0 ? " AGAINST" : "", privacy: .public)")
         }
-        if verdict.against != nil { againstFrames += 1 }
         // The tail: the list looks at rest while UIKit still moves it.
         if decelerating, deceleration.calm, !tailArrived, Self.arriveOn.contains("tail") {
             tailArrived = true
             arrive("tail")
         }
-        return verdict.against ?? 0
+        return verdict
     }
 
     // MARK: Stacks: who moved the list while it looked at rest
@@ -639,8 +677,9 @@ final class FeedShiftProbe {
     }
 
     private func publish() {
-        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d",
-                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls)
+        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d paged(n=%d over=%d top=%.2f corr=%.1f)",
+                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls,
+                             librarySamples, libraryShifted, libraryMaxShift, libraryCorrected)
         table?.accessibilityLabel = notes.isEmpty ? reading : reading + " | " + notes.joined(separator: " ; ")
     }
 }
