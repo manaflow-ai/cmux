@@ -268,3 +268,42 @@ async fn without_acpmux_the_workspaces_still_come_and_the_chats_are_cut() {
     assert_eq!(reply["chats"], json!([]));
     assert_eq!(reply["cut"], json!(["chatList", format!("chats:{S1}")]));
 }
+
+/// WS-PAGE-24 (c): with `catch-up-window-v1` hostd forwards `workspaces.window` to the daemon's
+/// `list-workspaces` line untouched, beside `known` and `limit`, and its reply names the keys the
+/// line carried (`workspace_keys`), so the phone knows its window went through. The request is the
+/// one the old-hostd fixture recorded a refusal of (`cmux-mobile-core` `catch_up/fixtures`).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_goes_on_the_workspaces_line_and_the_reply_names_the_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let daemon = fake_daemon(dir.path());
+    let (url, _) = fake_acpmux().await;
+    let window = json!({"limit": 40, "count": 0, "prefix": [], "rows": []});
+    let request = json!({"v": 1, "wake": "foreground", "budgetBytes": 65536,
+        "workspaces": {"known": {}, "limit": 40, "window": window, "capabilities": ["page-tabs-v1"]},
+        "chatList": {}, "chats": [{"sessionId": S1, "lastSeq": 0, "first": "screenful"}]});
+    let (text, code) = catch_up(config(dir.path(), url.clone()), exposure(&[]), request).await;
+    assert_eq!(code, "eof");
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["workspace_keys"], json!(["known", "limit", "window"]));
+    assert_eq!(reply["workspaces"]["revision"], "r2");
+    assert_eq!(reply["chats"][0]["sessionId"], S1, "the chat pages ride the same reply");
+    let lines = daemon.lock().unwrap().clone();
+    let list = lines.iter().find(|line| line["cmd"] == "list-workspaces").unwrap();
+    assert_eq!(list["window"], window, "the window reached the daemon as the phone sent it");
+    assert_eq!(list["known"], json!({}));
+    assert_eq!(list["limit"], 40);
+
+    // Without a window the reply still names what the line carried.
+    let (text, _) = catch_up(config(dir.path(), url.clone()), exposure(&[]), json!({"v": 1})).await;
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["workspace_keys"], json!([]));
+
+    // A window that is not an object never reaches the daemon: the open is refused.
+    let before = daemon.lock().unwrap().len();
+    let bad = json!({"v": 1, "workspaces": {"window": [1, 2]}});
+    let (text, code) = catch_up(config(dir.path(), url), exposure(&[]), bad).await;
+    assert_eq!(code, "bad_request");
+    assert!(text.is_empty());
+    assert_eq!(daemon.lock().unwrap().len(), before);
+}

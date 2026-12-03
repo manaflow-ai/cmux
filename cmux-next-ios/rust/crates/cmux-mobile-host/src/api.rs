@@ -59,7 +59,7 @@ pub const LINK_SERVICES: &[LinkService] = &[
     LinkService {
         name: "catch-up",
         capability: None,
-        meaning: "What changed since the phone's last cursor.",
+        meaning: "What changed since the phone's last cursor. With `catch-up-window-v1` it also forwards `workspaces.window` and its reply names the forwarded keys (`workspace_keys`).",
     },
     LinkService {
         name: "cloud-acpmux",

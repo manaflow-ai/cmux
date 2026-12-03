@@ -9,7 +9,12 @@
 //!   passed through as they came, so a daemon that keeps a change ring answers the
 //!   changes and an older one, ignoring a field it does not know, the tree. With
 //!   `workspaces.capabilities` a `set-client-info` goes first (`page-tabs-v1` changes
-//!   how page tabs read).
+//!   how page tabs read). `workspaces.window` (`catch-up-window-v1`, an object of at most
+//!   [`WINDOW_MAX_BYTES`]) is the phone's paged window over the list and goes on the same
+//!   line untouched; the daemon reads it (`list-workspaces-window-v1`) or, older, ignores it
+//!   and answers `known`/`limit`. The reply's `workspace_keys` names the keys the line
+//!   carried, so a phone knows this hostd forwarded its window (an older hostd refuses a
+//!   key it does not know with `bad_request`, and the phone asks again without it).
 //! - acpmux, on one connection (the phone's own credential when the app gave it one, else
 //!   the dashboard token, as the `acpmux` channel connects): `_acpmux/watch
 //!   {afterSeq, listEpoch}` for the chat list and one `_acpmux/attach` per chat, all
@@ -88,8 +93,15 @@ const TOOL_OUTPUT_MAX_BYTES: u64 = 64 * 1024;
 const LIST_ROWS: u64 = 50;
 /// The most chat-list rows one catch-up asks for.
 const LIST_ROWS_MAX: u64 = 200;
-/// The keys a request's `workspaces` cursor may carry (besides `capabilities`).
-const WORKSPACE_KEYS: [&str; 4] = ["known", "since", "limit", "after"];
+/// The keys a request's `workspaces` cursor may carry (besides `capabilities`). `window`
+/// came with [`cmux_mobile_link::names::CATCH_UP_WINDOW`].
+const WORKSPACE_KEYS: [&str; 5] = ["known", "since", "limit", "after", "window"];
+/// The largest `workspaces.window` a request may carry, serialized. The phone's largest
+/// window (4,096 rows held as 64 chunks, 464 body rows, 64 needed ids, 256 session ids) is
+/// about 40 KiB; anything past this is `bad_request`, never a line hostd passes on. (A catch-up's
+/// open args travel in one link frame, at most 256 KiB; the bound matters on the `daemon` lane,
+/// whose lines run to 4 MiB, and for a request built on the Mac.)
+pub const WINDOW_MAX_BYTES: usize = 512 * 1024;
 /// The longest daemon reply line read; a longer one is a failure, not an unbounded read.
 const DAEMON_LINE_MAX: u64 = 2 * 1024 * 1024;
 /// How long the daemon and acpmux each have to answer.
@@ -165,6 +177,9 @@ impl Request {
         if let Some(key) = workspaces.keys().find(|key| !WORKSPACE_KEYS.contains(&key.as_str())) {
             return Err(bad(format!("workspaces.{key} is not understood")));
         }
+        if let Some(why) = workspaces.get("window").and_then(window_refusal) {
+            return Err(bad(format!("workspaces.{why}")));
+        }
         let mut chat_list = Map::new();
         for (key, value) in object("chatList")? {
             match key.as_str() {
@@ -217,6 +232,29 @@ impl Request {
         };
         Ok(Self { foreground, budget, workspaces, capabilities, chat_list, chats, over, kinds })
     }
+}
+
+/// Why a `window` (of `list-workspaces`, on a catch-up or the `daemon` lane) is refused, or
+/// `None`: it is an object of at most [`WINDOW_MAX_BYTES`] serialized (null is no window). The
+/// daemon checks what is in it (`list_window` request bounds); hostd only keeps a window that is
+/// not one, or an oversized one, off the line.
+pub(crate) fn window_refusal(window: &Value) -> Option<String> {
+    if window.is_null() {
+        return None;
+    }
+    if !window.is_object() {
+        return Some("window is an object".into());
+    }
+    let size = serde_json::to_vec(window).map_or(usize::MAX, |bytes| bytes.len());
+    (size > WINDOW_MAX_BYTES).then(|| format!("window is {size} bytes; at most {WINDOW_MAX_BYTES}"))
+}
+
+/// The workspace keys the `list-workspaces` line carries, in order: the reply's
+/// `workspace_keys`.
+fn forwarded_keys(workspaces: &Map<String, Value>) -> Vec<String> {
+    let mut keys: Vec<String> = workspaces.keys().cloned().collect();
+    keys.sort();
+    keys
 }
 
 /// Each chat's `maxBytes`, in request order: the first of several may take half of the
@@ -346,6 +384,9 @@ async fn answer(config: &ServiceConfig, peer: &Peer, request: &Request) -> Resul
         }
     }
     reply.insert("chats".into(), Value::Array(entries));
+    // What the workspaces line carried (`catch-up-window-v1`): a phone that sent `window`
+    // reads here that this hostd passed it on, whatever the daemon made of it.
+    reply.insert("workspace_keys".into(), json!(forwarded_keys(&request.workspaces)));
     reply.insert("cut".into(), json!(cut));
     reply.insert("cutWhy".into(), Value::Object(why));
     Ok(Value::Object(reply))
@@ -660,5 +701,53 @@ mod tests {
         }
         let request = Request::parse(&json!({"v": 1, "chatList": {"limit": 1u64 << 40}})).unwrap();
         assert_eq!(request.chat_list.get("limit"), Some(&json!(LIST_ROWS_MAX)));
+    }
+
+    /// `catch-up-window-v1`: `workspaces.window` is a key of the read, passed on as it came
+    /// beside `known` and `limit`, and the reply's `workspace_keys` names the line's keys.
+    #[test]
+    fn a_window_rides_the_workspaces_read_and_is_named_in_workspace_keys() {
+        let window = json!({"limit": 40, "count": 0, "prefix": [], "rows": [], "keep": null});
+        let request = Request::parse(&json!({"v": 1,
+            "workspaces": {"known": {}, "limit": 40, "window": window, "capabilities": ["page-tabs-v1"]}}))
+        .unwrap();
+        assert_eq!(request.workspaces.get("window"), Some(&window), "passed on untouched");
+        assert_eq!(forwarded_keys(&request.workspaces), ["known", "limit", "window"]);
+        // `capabilities` goes in `set-client-info`, not on the read: it is not a forwarded key.
+        assert!(!forwarded_keys(&request.workspaces).contains(&"capabilities".to_owned()));
+    }
+
+    #[test]
+    fn a_window_that_is_not_an_object_or_too_large_is_refused() {
+        assert!(
+            Request::parse(&json!({"v": 1, "workspaces": {"window": null}})).is_ok(),
+            "null is no window"
+        );
+        for window in [json!("w"), json!([1]), json!(40), json!(true)] {
+            let refusal = Request::parse(&json!({"v": 1, "workspaces": {"window": window}})).unwrap_err();
+            assert_eq!(refusal.code, "bad_request");
+            assert_eq!(refusal.reason, "workspaces.window is an object", "{window}");
+        }
+        // The phone's biggest window (about 40 KiB) passes; one past the bound does not.
+        let rows: Vec<Value> =
+            (0..464).map(|i| json!([format!("ws_{i:032x}"), "0123456789abcdef"])).collect();
+        let chunks: Vec<Value> = (0..64)
+            .map(|i| {
+                json!([
+                    format!("ws_{:032x}", i * 64),
+                    format!("ws_{:032x}", i * 64 + 63),
+                    64,
+                    "0123456789abcdef"
+                ])
+            })
+            .collect();
+        let big = json!({"limit": 40, "prefix": chunks, "rows": rows});
+        assert!(serde_json::to_vec(&big).unwrap().len() < 64 * 1024);
+        assert!(Request::parse(&json!({"v": 1, "workspaces": {"window": big}})).is_ok());
+        let over = json!({"pad": "x".repeat(WINDOW_MAX_BYTES)});
+        let refusal = Request::parse(&json!({"v": 1, "workspaces": {"window": over}})).unwrap_err();
+        assert_eq!(refusal.code, "bad_request");
+        assert!(refusal.reason.starts_with("workspaces.window is "), "{}", refusal.reason);
+        assert!(refusal.reason.ends_with(&format!("at most {WINDOW_MAX_BYTES}")), "{}", refusal.reason);
     }
 }

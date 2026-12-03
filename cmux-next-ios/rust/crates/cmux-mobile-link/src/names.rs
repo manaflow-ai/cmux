@@ -122,6 +122,7 @@ pub const MAC_DISPLAY: &str = "mac-display-v1";
 pub const TRY_PR: &str = "try-pr-v1";
 pub const API_DESCRIBE: &str = "api-describe-v1";
 pub const SITE_DATA_HANDOFF: &str = "site-data-handoff-v1";
+pub const CATCH_UP_WINDOW: &str = "catch-up-window-v1";
 
 pub const CLOUD_MOBILE_CHAT: &str = "cloud-mobile-chat-v1";
 pub const CONVERSATION_TABS: &str = "conversation-tabs-v1";
@@ -250,6 +251,11 @@ pub const ALL: &[Capability] = &[
         API_DESCRIBE,
         "(2026-11-27) The host serves `api`: every method a phone may call on this Mac with its JSON Schemas (`list`, `describe`, `llms`), so a phone checks what this Mac answers instead of its version (cmux-mobile-api).",
         &["service:api"],
+    ),
+    host(
+        CATCH_UP_WINDOW,
+        "(2026-12-02) `catch-up` takes `workspaces.window` (an object, at most 512 KiB) and forwards it to the daemon's `list-workspaces` beside `known` and `limit`; its reply names the keys it forwarded (`workspace_keys`). A phone sends window keys only to a Mac that lists it, and a catch-up refused with `bad_request` is asked again once without them.",
+        &["param:catch-up#workspaces.window", "field:catch-up#workspace_keys"],
     ),
     host(
         BROWSER_STREAM,

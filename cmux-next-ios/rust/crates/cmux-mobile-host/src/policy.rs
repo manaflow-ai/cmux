@@ -436,6 +436,18 @@ impl DaemonPolicy {
         {
             return Verdict::Refuse(error_line(id, "forbidden", &why));
         }
+        // The paged window (`list-workspaces-window-v1`): an object the daemon bounds itself
+        // (`list_window`); here only one that is not an object or past its size.
+        if command == "list-workspaces"
+            && let Some(why) = object.get("window").and_then(crate::catch_up::window_refusal)
+        {
+            return Verdict::Refuse(error_line(id, "bad_request", &why));
+        }
+        if command == "search-tabs"
+            && let Some((code, why)) = search_tabs_refusal(&object)
+        {
+            return Verdict::Refuse(error_line(id, code, &why));
+        }
         if command == "bind-conversation-tab-session"
             && let Some(why) = unbound_bind_refusal(&object)
         {
@@ -1083,6 +1095,40 @@ fn notification_reply_refusal(object: &Map<String, Value>) -> Option<String> {
     }
 }
 
+/// The longest `search-tabs` query a phone sends, in characters.
+pub const SEARCH_TABS_QUERY_MAX_CHARS: usize = 256;
+/// The most hits a phone's `search-tabs` asks for.
+pub const SEARCH_TABS_LIMIT_MAX: u64 = 200;
+
+/// Why a phone's `search-tabs` is refused, `(code, why)`, or `None`: a read of tab titles,
+/// subtitles and URLs that takes a `query` (a string of at most [`SEARCH_TABS_QUERY_MAX_CHARS`]
+/// characters) and a `limit` (at most [`SEARCH_TABS_LIMIT_MAX`]), and nothing else from a phone.
+fn search_tabs_refusal(object: &Map<String, Value>) -> Option<(&'static str, String)> {
+    if let Some(key) = object
+        .keys()
+        .find(|key| !["query", "limit"].contains(&key.as_str()) && !ENVELOPE_FIELDS.contains(&key.as_str()))
+    {
+        return Some(("forbidden", format!("search-tabs does not take {key} from a phone")));
+    }
+    match object.get("query") {
+        None | Some(Value::Null) => {}
+        Some(Value::String(query)) if query.chars().count() <= SEARCH_TABS_QUERY_MAX_CHARS => {}
+        Some(_) => {
+            return Some((
+                "bad_request",
+                format!("search-tabs query is a string of at most {SEARCH_TABS_QUERY_MAX_CHARS} characters"),
+            ));
+        }
+    }
+    match object.get("limit") {
+        None | Some(Value::Null) => None,
+        Some(limit) if limit.as_u64().is_some_and(|limit| limit <= SEARCH_TABS_LIMIT_MAX) => None,
+        Some(_) => {
+            Some(("bad_request", format!("search-tabs limit is a number of at most {SEARCH_TABS_LIMIT_MAX}")))
+        }
+    }
+}
+
 /// A v12 error response line, keys sorted like the Swift policy.
 pub fn error_line(id: Option<&Value>, code: &str, message: &str) -> String {
     json!({"error": message, "error_code": code, "id": id.cloned().unwrap_or(Value::Null), "ok": false})
@@ -1425,6 +1471,68 @@ mod tests {
         ] {
             assert_eq!(policy().evaluate(line), Verdict::Forward, "{}", String::from_utf8_lossy(line));
         }
+    }
+
+    /// The paged window (`list-workspaces-window-v1`) rides `list-workspaces` beside
+    /// `known` and `limit`: an object goes on as it came; one that is not an object, or past
+    /// its size, is refused here and never reaches the daemon.
+    #[test]
+    fn a_list_workspaces_window_is_an_object_within_its_size() {
+        let window = serde_json::json!({"limit": 40, "count": 0, "prefix": [["ws_a", "ws_b", 2, "0123456789abcdef"]],
+            "rows": [["ws_a", null]], "keep": {"focus": "ws_a", "through": "ws_b", "below": 1}});
+        let line = serde_json::json!({"cmd": "list-workspaces", "id": "w1", "known": {}, "limit": 40, "window": window});
+        assert_eq!(policy().evaluate(line.to_string().as_bytes()), Verdict::Forward);
+        let null = br#"{"cmd":"list-workspaces","id":"w2","limit":40,"window":null}"#;
+        assert_eq!(policy().evaluate(null), Verdict::Forward, "null is no window");
+        for window in [r#""w""#, "[1]", "40", "true"] {
+            let line = format!(r#"{{"cmd":"list-workspaces","id":"w3","window":{window}}}"#);
+            let Verdict::Refuse(reply) = policy().evaluate(line.as_bytes()) else { panic!("{line} went on") };
+            let reply: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(reply["error_code"], "bad_request");
+            assert_eq!(reply["error"], "window is an object");
+            assert_eq!(reply["id"], "w3");
+        }
+        let over = serde_json::json!({"cmd": "list-workspaces", "id": "w4",
+            "window": {"pad": "x".repeat(crate::catch_up::WINDOW_MAX_BYTES)}});
+        let Verdict::Refuse(reply) = policy().evaluate(over.to_string().as_bytes()) else {
+            panic!("over went on")
+        };
+        let reply: Value = serde_json::from_str(&reply).unwrap();
+        assert_eq!(reply["error_code"], "bad_request");
+        assert!(reply["error"].as_str().unwrap().starts_with("window is "), "{reply}");
+    }
+
+    /// `search-tabs` (the palette's Search Tabs): read-only, a query of at most 256 characters
+    /// and a limit of at most 200, nothing else from a phone. (The command joins
+    /// `ALLOWED_COMMANDS` with its daemon schema; until then the rule is checked alone.)
+    #[test]
+    fn search_tabs_takes_a_bounded_query_and_limit_only() {
+        let judge = |line: Value| search_tabs_refusal(line.as_object().unwrap());
+        let longest = "é".repeat(SEARCH_TABS_QUERY_MAX_CHARS);
+        for line in [
+            serde_json::json!({"cmd": "search-tabs", "id": "s1", "query": "build", "limit": 200}),
+            serde_json::json!({"cmd": "search-tabs", "id": "s2", "query": ""}),
+            serde_json::json!({"cmd": "search-tabs", "id": "s3", "query": longest, "limit": 0}),
+            serde_json::json!({"cmd": "search-tabs", "id": "s4", "query": "x", "_meta": {"traceId": "abc123"}}),
+        ] {
+            assert_eq!(judge(line.clone()), None, "{line}");
+        }
+        let (code, why) = judge(
+            serde_json::json!({"cmd": "search-tabs", "query": "x".repeat(SEARCH_TABS_QUERY_MAX_CHARS + 1)}),
+        )
+        .unwrap();
+        assert_eq!(
+            (code, why.as_str()),
+            ("bad_request", "search-tabs query is a string of at most 256 characters")
+        );
+        assert_eq!(judge(serde_json::json!({"cmd": "search-tabs", "query": 7})).unwrap().0, "bad_request");
+        let (code, why) =
+            judge(serde_json::json!({"cmd": "search-tabs", "query": "x", "limit": 201})).unwrap();
+        assert_eq!((code, why.as_str()), ("bad_request", "search-tabs limit is a number of at most 200"));
+        assert_eq!(judge(serde_json::json!({"cmd": "search-tabs", "limit": -1})).unwrap().0, "bad_request");
+        let (code, why) =
+            judge(serde_json::json!({"cmd": "search-tabs", "query": "x", "workspace": "ws_a"})).unwrap();
+        assert_eq!((code, why.as_str()), ("forbidden", "search-tabs does not take workspace from a phone"));
     }
 
     /// The exact lines the iOS Feed sends for terminal agents (CmuxMobileLive

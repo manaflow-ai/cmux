@@ -1,4 +1,5 @@
 #if canImport(CmuxMobileLinkFFI)
+import CmuxConnectivityTelemetry
 import CmuxMobileLinkFFI
 import CmuxMobileTransport
 import Foundation
@@ -65,6 +66,52 @@ final class MacCatchUps {
 
     func lacksService(_ macID: String) -> Bool { withoutService.contains(macID) }
     func markWithoutService(_ macID: String) { withoutService.insert(macID) }
+
+    /// The Mac's hostd capabilities were read again (`version`): a refusal of the window keys
+    /// ends, so the next round may carry them (`PhoneCatchUp.hostCapabilitiesRead`).
+    func hostCapabilitiesRead(_ macID: String) { cursors[macID]?.hostCapabilitiesRead() }
+
+    /// How a round ended.
+    enum Round: Equatable {
+        /// The reply frame to apply.
+        case reply(Data)
+        /// The Mac has no `catch-up`: list as today.
+        case listAsToday
+        /// Today's error path.
+        case failed
+    }
+
+    /// One catch-up round to `macID`: each request is built by Rust (window keys only where its
+    /// gate allows them), `attempt` sends it, and Rust says what comes next (`PhoneCatchUp.decide`):
+    /// apply, ask again at once without the window keys (an older hostd refused them, so its
+    /// chat pages come in the retry), list as today, or fail as today. A retry carries no window
+    /// keys, so Rust never asks for a third attempt; the loop's bound only backs that up.
+    static func round(
+        _ phone: PhoneCatchUp, macID: String, ask: CatchUpAsk, wake: CatchUpWake,
+        attempt: (String) async -> CatchUpOutcome
+    ) async -> Round {
+        for _ in 0..<2 {
+            let args = LiveCoordinator.catchUpArgs(phone, ask: ask, wake: wake)
+            let outcome = await attempt(args)
+            switch phone.decide(macId: macID, argsJson: args, outcome: outcome) {
+            case .apply:
+                guard case .reply(let bytes) = outcome else { return .failed }
+                return .reply(bytes)
+            case .retryWithoutWindowKeys(let line, let refusals):
+                log.info("\(line, privacy: .public)")
+                ConnectivityTelemetry.shared.record(.link, "catch_up_window_refused", outcome: .failure, fields: [
+                    "refusals": .number(Double(refusals)),
+                ])
+            case .listAsToday:
+                log.info("catch-up: \(macID, privacy: .public) has no catch-up service; listing as today")
+                return .listAsToday
+            case .fail(let code, let reason):
+                log.error("catch-up: \(macID, privacy: .public) \(code, privacy: .public): \(reason, privacy: .public)")
+                return .failed
+            }
+        }
+        return .failed
+    }
 
     /// Runs `work` for the Mac unless one already runs.
     func run(_ macID: String, _ work: @escaping @MainActor () async -> Void) {
@@ -163,23 +210,23 @@ extension LiveCoordinator {
             chats: session.acpmux.catchUpChats().map {
                 CatchUpChatAsk(sessionId: $0.sessionID, lastSeq: UInt64(clamping: max(0, $0.lastSeq)))
             },
-            budgetBytes: 0)
-        guard let args = Self.catchUpArgs(phone, ask: ask, wake: wake) else { return }
+            budgetBytes: 0,
+            // No phone list sends its window yet (the paged Workspaces list does, later).
+            windowJson: nil,
+            hostCapabilities: Array(store.macCapabilities[macID] ?? []))
+        let round = await MacCatchUps.round(phone, macID: macID, ask: ask, wake: wake) { [weak self] args in
+            guard let self else { return .closed(code: "cancelled", reason: "the app let go of the Mac") }
+            return await self.catchUpAttempt(session, args: args)
+        }
         let reply: Data
-        do {
-            let link = try await pairedLink(session)
-            let channel = try await link.openChannel(service: catchUpService(), argsJSON: args)
-            reply = try await MacCatchUps.readReply(channel)
-            if reply.isEmpty, let closed = channel.closedBy, catchUpFallsBack(code: closed.code) {
-                throw closed
-            }
-        } catch let error as LinkError where catchUpFallsBack(code: error.code) {
-            log.info("catch-up: \(macID, privacy: .public) has no catch-up service; listing as today")
+        switch round {
+        case .reply(let bytes):
+            reply = bytes
+        case .listAsToday:
             catchUps.markWithoutService(macID)
             await session.workspaces.refresh()
             return
-        } catch {
-            log.error("catch-up: \(macID, privacy: .public) \(String(describing: error), privacy: .public)")
+        case .failed:
             // The Mac did not answer: what the relay holds of it, when that is on.
             if case .background(let pushChat) = wake { _ = await relayCatchUp(session, pushChat: pushChat) }
             return
@@ -211,8 +258,21 @@ extension LiveCoordinator {
         }
     }
 
-    /// The request's args for the wake; nil asks nothing.
-    static func catchUpArgs(_ phone: PhoneCatchUp, ask: CatchUpAsk, wake: CatchUpWake) -> String? {
+    /// One `catch-up` open with `args` on the Mac's link, and how it ended.
+    private func catchUpAttempt(_ session: MacSession, args: String) async -> CatchUpOutcome {
+        do {
+            let link = try await pairedLink(session)
+            let channel = try await link.openChannel(service: catchUpService(), argsJSON: args)
+            return .reply(bytes: try await MacCatchUps.readReply(channel))
+        } catch let error as LinkError {
+            return .closed(code: error.code, reason: error.message)
+        } catch {
+            return .closed(code: "error", reason: String(describing: error))
+        }
+    }
+
+    /// The request's args for the wake.
+    static func catchUpArgs(_ phone: PhoneCatchUp, ask: CatchUpAsk, wake: CatchUpWake) -> String {
         switch wake {
         case .foreground:
             return phone.foregroundRequest(ask: ask)

@@ -336,8 +336,10 @@ const UPLOAD_PART_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(
 /// applied once in each phone's `seq` order (`mailbox.rs`, PROTOCOL.md "Store and forward").
 /// `bundle-v1`: the `bundle` service (attachment `put` and file `get` as sealed
 /// content-defined chunks, `bundle.rs`).
+/// `catch-up-window-v1`: `catch-up` forwards `workspaces.window` to the daemon and names the
+/// workspace keys it forwarded in its reply (`workspace_keys`, `catch_up.rs`).
 /// The names are declared once in `cmux_mobile_link::names`.
-pub const CAPABILITIES: [&str; 16] = [
+pub const CAPABILITIES: [&str; 17] = [
     names::REMOVAL,
     names::FILE_PREVIEW,
     names::LOCALHOST_FORWARD,
@@ -354,6 +356,7 @@ pub const CAPABILITIES: [&str; 16] = [
     names::BUNDLE,
     names::ZSTD_STREAM,
     names::API_DESCRIBE,
+    names::CATCH_UP_WINDOW,
 ];
 /// Added to [`CAPABILITIES`] when this Mac can stream browser tabs (`browser`).
 pub const BROWSER_STREAM: &str = names::BROWSER_STREAM;
@@ -3852,7 +3855,8 @@ mod tests {
                 "mailbox-send-v1",
                 "bundle-v1",
                 "zstd-stream-v1",
-                "api-describe-v1"
+                "api-describe-v1",
+                "catch-up-window-v1"
             ]
         );
         let launcher: crate::browser::Launcher = std::sync::Arc::new(|_| {
@@ -3878,6 +3882,7 @@ mod tests {
                 "bundle-v1",
                 "zstd-stream-v1",
                 "api-describe-v1",
+                "catch-up-window-v1",
                 BROWSER_STREAM,
                 BROWSER_VIDEO_TRACK
             ]

@@ -8,6 +8,11 @@
 //! read back with [`PhoneCatchUp::open`]), so the chat list's `listSeq`/`listEpoch` and each
 //! chat's `lastSeq` survive a relaunch.
 //!
+//! Window keys (`workspaces.window`, the paged list's window) go only where the catch-up core's
+//! gate allows ([`PhoneCatchUp::window_keys_allowed`]); after each attempt Swift hands over how it
+//! ended and does what [`PhoneCatchUp::decide`] says: apply, ask again once without the window
+//! keys (an older hostd refused them), list as today, or fail as today. Swift decides nothing.
+//!
 //! With the Mac asleep the same surfaces come from the relay cache (`relay_*`, RFD 0142 R9,
 //! `cmux_mobile_core::catch_up::relay`): the one relay cache client
 //! (`cmux_mobile_link::relay_cache`) builds the call and opens the reply, core turns each delta
@@ -17,7 +22,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use cmux_mobile_core::catch_up::relay::{self, Floors};
-use cmux_mobile_core::catch_up::service::{self as core, Answer, Ask, Workspaces};
+use cmux_mobile_core::catch_up::service::{self as core, Answer, Ask, Next, Outcome, WindowGate, Workspaces};
 use cmux_mobile_core::catch_up::{Cursors, Wake};
 use cmux_mobile_link::relay_cache;
 use serde_json::Value;
@@ -55,6 +60,34 @@ pub struct CatchUpAsk {
     pub chats: Vec<CatchUpChatAsk>,
     /// Bytes the chats may answer with; 0 for the default (64 KiB).
     pub budget_bytes: u64,
+    /// The paged Workspaces window (JSON object) to send as `workspaces.window`; nil sends none.
+    /// It goes only when the gate allows it for `host_capabilities`.
+    pub window_json: Option<String>,
+    /// The capabilities the Mac's hostd listed in its last `version` reply.
+    pub host_capabilities: Vec<String>,
+}
+
+/// How one `catch-up` attempt ended.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CatchUpOutcome {
+    /// The channel answered this frame.
+    Reply { bytes: Vec<u8> },
+    /// No frame: the open was refused, or the channel closed or failed, with `code`.
+    Closed { code: String, reason: String },
+}
+
+/// What to do after an attempt.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Enum)]
+pub enum CatchUpNext {
+    /// Apply the frame ([`PhoneCatchUp::apply`]).
+    Apply,
+    /// The Mac refused the window keys: log `log`, count it, and ask again at once with a request
+    /// built the same way (it now carries no window keys, so it is never asked a third time).
+    RetryWithoutWindowKeys { log: String, refusals: u64 },
+    /// The Mac has no `catch-up`: list as today.
+    ListAsToday,
+    /// Today's error path.
+    Fail { code: String, reason: String },
 }
 
 /// What the reply said of the workspace tree.
@@ -96,6 +129,9 @@ pub struct CatchUpAnswer {
     pub chat_list_json: Option<String>,
     pub chats: Vec<CatchUpChatPage>,
     pub cut: Vec<CatchUpCut>,
+    /// The `workspaces` keys the Mac's hostd forwarded to its daemon (`catch-up-window-v1`); nil
+    /// from a hostd that does not say.
+    pub workspace_keys: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
@@ -184,6 +220,9 @@ pub struct RelayCatchUpAnswer {
 pub struct PhoneCatchUp {
     cursors: Mutex<Cursors>,
     floors: Mutex<Floors>,
+    /// Whether this Mac refused window keys since its capabilities were last read. In memory
+    /// only: a relaunch asks with them again.
+    window: Mutex<WindowGate>,
 }
 
 impl PhoneCatchUp {
@@ -193,6 +232,10 @@ impl PhoneCatchUp {
 
     fn floors(&self) -> std::sync::MutexGuard<'_, Floors> {
         self.floors.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn window(&self) -> std::sync::MutexGuard<'_, WindowGate> {
+        self.window.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn take(&self, answer: &Answer, now: u64) -> CatchUpAnswer {
@@ -219,6 +262,7 @@ impl PhoneCatchUp {
                 })
                 .collect(),
             cut: cuts(&answer.cut, &answer.cut_why),
+            workspace_keys: answer.workspace_keys.clone(),
         }
     }
 }
@@ -230,6 +274,8 @@ impl PhoneCatchUp {
         core_ask.known = ask.known_json.and_then(|text| serde_json::from_str::<Value>(&text).ok());
         core_ask.capabilities = ask.capabilities;
         core_ask.chats = ask.chats.into_iter().map(|chat| (chat.session_id, chat.last_seq)).collect();
+        core_ask.window = ask.window_json.and_then(|text| serde_json::from_str::<Value>(&text).ok());
+        core_ask.window_keys = self.window().sends_keys(&ask.host_capabilities);
         core::request(&self.cursors(), &core_ask).to_string()
     }
 }
@@ -248,7 +294,42 @@ impl PhoneCatchUp {
     #[uniffi::constructor]
     pub fn open(kept: Option<Vec<u8>>) -> Arc<Self> {
         let cursors = kept.map(|bytes| Cursors::decode(&bytes)).unwrap_or_default();
-        Arc::new(Self { cursors: Mutex::new(cursors), floors: Mutex::default() })
+        Arc::new(Self { cursors: Mutex::new(cursors), floors: Mutex::default(), window: Mutex::default() })
+    }
+
+    /// Whether a catch-up to this Mac may carry window keys now, given the capabilities its
+    /// hostd listed: it lists `catch-up-window-v1` and has not refused them since they were read.
+    pub fn window_keys_allowed(&self, host_capabilities: Vec<String>) -> bool {
+        self.window().sends_keys(&host_capabilities)
+    }
+
+    /// The Mac's hostd capabilities were read again (its `version` reply): a window refusal ends.
+    pub fn host_capabilities_read(&self) {
+        self.window().capabilities_read();
+    }
+
+    /// Window refusals this Mac gave, for telemetry.
+    pub fn window_refusals(&self) -> u64 {
+        self.window().refusals
+    }
+
+    /// What to do after an attempt that sent `args_json` (the open args, as sent) to `mac_id`
+    /// ended with `outcome`. A `bad_request` of a request with window keys marks this Mac refused
+    /// and says to ask again without them; the retry carries none, so it is never retried.
+    pub fn decide(&self, mac_id: String, args_json: String, outcome: CatchUpOutcome) -> CatchUpNext {
+        let args = serde_json::from_str::<Value>(&args_json).unwrap_or(Value::Null);
+        let outcome_ref = match &outcome {
+            CatchUpOutcome::Reply { bytes } => Outcome::Reply(bytes),
+            CatchUpOutcome::Closed { code, reason } => Outcome::Closed { code, reason },
+        };
+        match core::decide(&mut self.window(), &mac_id, &args, outcome_ref) {
+            Next::Apply => CatchUpNext::Apply,
+            Next::RetryWithoutWindowKeys { log, refusals } => {
+                CatchUpNext::RetryWithoutWindowKeys { log, refusals }
+            }
+            Next::ListAsToday => CatchUpNext::ListAsToday,
+            Next::Fail { code, reason } => CatchUpNext::Fail { code, reason },
+        }
     }
 
     /// Reads back the relay positions [`PhoneCatchUp::relay_encode`] kept.
@@ -389,6 +470,8 @@ mod tests {
             capabilities: vec!["page-tabs-v1".into()],
             chats: vec![CatchUpChatAsk { session_id: "a".into(), last_seq: Some(4) }],
             budget_bytes: 0,
+            window_json: None,
+            host_capabilities: vec![],
         }))
         .unwrap();
         assert_eq!(args["workspaces"]["known"]["tree_revision"], "r1");
@@ -411,6 +494,8 @@ mod tests {
             capabilities: vec![],
             chats: vec![CatchUpChatAsk { session_id: "a".into(), last_seq: None }],
             budget_bytes: 0,
+            window_json: None,
+            host_capabilities: vec![],
         }))
         .unwrap();
         assert_eq!(args["chatList"], serde_json::json!({"afterSeq": 9, "listEpoch": "E"}));
@@ -418,6 +503,63 @@ mod tests {
         assert!(catch_up.apply(b"nope".to_vec(), 2).is_err());
         assert!(catch_up_falls_back("unknown_service".into()));
         assert!(!catch_up_falls_back("timeout".into()));
+    }
+
+    fn window_ask(host_capabilities: Vec<String>) -> CatchUpAsk {
+        CatchUpAsk {
+            on_screen_chat: Some("a".into()),
+            known_json: None,
+            capabilities: vec![],
+            chats: vec![CatchUpChatAsk { session_id: "a".into(), last_seq: Some(4) }],
+            budget_bytes: 0,
+            window_json: Some(r#"{"limit":40,"count":0,"prefix":[],"rows":[]}"#.into()),
+            host_capabilities,
+        }
+    }
+
+    /// The window keys through the FFI: sent only to a hostd that lists `catch-up-window-v1`; a
+    /// `bad_request` refusal of them says to ask again, and the request built again carries none
+    /// (a second refusal fails), until the Mac's capabilities are read again.
+    #[test]
+    fn window_keys_follow_the_core_gate_and_a_refusal_is_asked_again_once() {
+        let catch_up = PhoneCatchUp::open(None);
+        let old = catch_up.foreground_request(window_ask(vec!["removal-v1".into()]));
+        assert!(!old.contains("\"window\""), "{old}");
+        let host = vec![core::WINDOW_CAPABILITY.to_string()];
+        assert!(catch_up.window_keys_allowed(host.clone()));
+        let first = catch_up.foreground_request(window_ask(host.clone()));
+        let args: Value = serde_json::from_str(&first).unwrap();
+        assert_eq!(args["workspaces"]["window"]["limit"], 40);
+        assert_eq!(args["workspaces"]["limit"], 40);
+        let refused = CatchUpOutcome::Closed {
+            code: "bad_request".into(),
+            reason: "workspaces.window is not understood".into(),
+        };
+        assert_eq!(
+            catch_up.decide("mac".into(), first, refused.clone()),
+            CatchUpNext::RetryWithoutWindowKeys {
+                log: "catch-up: mac refused the window keys (workspaces.window is not understood); asking again without them".into(),
+                refusals: 1,
+            }
+        );
+        assert!(!catch_up.window_keys_allowed(host.clone()));
+        let retry = catch_up.foreground_request(window_ask(host.clone()));
+        let args: Value = serde_json::from_str(&retry).unwrap();
+        assert!(args["workspaces"].get("window").is_none() && args["workspaces"].get("limit").is_none());
+        assert_eq!(args["chats"][0]["sessionId"], "a", "the chats ride the retry");
+        assert!(matches!(catch_up.decide("mac".into(), retry, refused), CatchUpNext::Fail { .. }));
+        assert_eq!(catch_up.window_refusals(), 1);
+        catch_up.host_capabilities_read();
+        assert!(catch_up.window_keys_allowed(host));
+        let reply = br#"{"v":1,"chats":[],"cut":[],"workspace_keys":["known","limit","window"]}"#.to_vec();
+        assert_eq!(
+            catch_up.decide("mac".into(), "{}".into(), CatchUpOutcome::Reply { bytes: reply.clone() }),
+            CatchUpNext::Apply
+        );
+        let answer = catch_up.apply(reply, 1).unwrap();
+        assert_eq!(answer.workspace_keys, Some(vec!["known".into(), "limit".into(), "window".into()]));
+        let gone = CatchUpOutcome::Closed { code: "unknown_service".into(), reason: String::new() };
+        assert_eq!(catch_up.decide("mac".into(), "{}".into(), gone), CatchUpNext::ListAsToday);
     }
 
     #[test]
@@ -478,6 +620,8 @@ mod tests {
             capabilities: vec![],
             chats: vec![CatchUpChatAsk { session_id: "a".into(), last_seq: None }],
             budget_bytes: 0,
+            window_json: None,
+            host_capabilities: vec![],
         }))
         .unwrap();
         assert_eq!(args["chats"][0]["lastSeq"], 9);

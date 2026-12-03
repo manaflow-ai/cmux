@@ -1,0 +1,67 @@
+{
+  "fixture": "the base commit's hostd answering a catch-up that carries workspaces.window, then the same request without it",
+  "recorded_from": {
+    "commit": "443bf8a4f6ae246177d51f39d3b33cd6fdf72c26",
+    "tree": "fdf2a79599cf94acf82375d6a4c75e97ef2a2591",
+    "how": "the commit's tree plus only cmux-next-ios/rust/crates/cmux-mobile-host/tests/record_catch_up_window.rs (on this branch, ignored): cargo test -p cmux-mobile-host --test record_catch_up_window -- --ignored, with RECORD_COMMIT and RECORD_OUT set. Not hand-written: each exchange is what the phone side of a Link read from that hostd's services::serve.",
+    "crate": "cmux-mobile-host",
+    "catch_up_rs_bytes": 30456
+  },
+  "exchanges": [
+    {
+      "close": {
+        "code": "bad_request",
+        "reason": "workspaces.window is not understood"
+      },
+      "frames": [],
+      "request": {
+        "budgetBytes": 65536,
+        "chatList": {},
+        "chats": [
+          {
+            "first": "screenful",
+            "lastSeq": 0,
+            "sessionId": "00000000-0000-7000-8000-000000000001"
+          }
+        ],
+        "v": 1,
+        "wake": "foreground",
+        "workspaces": {
+          "known": {},
+          "limit": 40,
+          "window": {
+            "count": 0,
+            "limit": 40,
+            "prefix": [],
+            "rows": []
+          }
+        }
+      }
+    },
+    {
+      "close": {
+        "code": "eof",
+        "reason": ""
+      },
+      "frames": [
+        "{\"chatList\":{\"follow\":false,\"listEpoch\":\"E\",\"listSeq\":91,\"sessions\":[{\"sessionId\":\"00000000-0000-7000-8000-000000000001\",\"title\":\"one\"}]},\"chats\":[{\"events\":[{\"kind\":\"transcript\",\"msg\":{\"text\":\"hi\"},\"seq\":11,\"sessionId\":\"00000000-0000-7000-8000-000000000001\"},{\"kind\":\"transcript\",\"msg\":{\"text\":\"hi\"},\"seq\":12,\"sessionId\":\"00000000-0000-7000-8000-000000000001\"}],\"hasMore\":true,\"lastSeq\":12,\"olderBefore\":11,\"pageThrough\":12,\"session\":{\"sessionId\":\"00000000-0000-7000-8000-000000000001\"},\"sessionId\":\"00000000-0000-7000-8000-000000000001\"}],\"cut\":[],\"cutWhy\":{},\"v\":1,\"workspaces\":{\"tree_revision\":\"r2\",\"workspaces\":[{\"id\":\"w1\",\"screens\":[{\"panes\":[{\"tabs\":[{\"id\":7,\"title\":\"shell\"}]}]}]}]}}"
+      ],
+      "request": {
+        "budgetBytes": 65536,
+        "chatList": {},
+        "chats": [
+          {
+            "first": "screenful",
+            "lastSeq": 0,
+            "sessionId": "00000000-0000-7000-8000-000000000001"
+          }
+        ],
+        "v": 1,
+        "wake": "foreground",
+        "workspaces": {
+          "known": {}
+        }
+      }
+    }
+  ]
+}
