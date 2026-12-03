@@ -59,6 +59,8 @@ struct PagedTabStrip: View {
     var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
     /// The menu went away without a pick (a tap outside it).
     var onNewTabMenuDismiss: () -> Void = {}
+    /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
+    var quick: QuickSlideContext? = nil
 
     @Environment(\.tabsKitTheme) private var theme
     @State private var widths: [String: CGFloat] = [:]
@@ -73,6 +75,14 @@ struct PagedTabStrip: View {
     @GestureState private var dragLive = false
     /// When the last drag ended: a chip's tap that lands with a drag's release is the drag's.
     @State private var dragEnded = Date.distantPast
+    /// The quick slide's hold-and-scrub gesture is live (reset when the system cancels it).
+    @GestureState private var scrubLive = false
+    /// The drag being tracked is the drawer's pull (`drop`), fixed on its first move.
+    @State private var dragPulls: Bool?
+
+    private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
+    /// A hold on the strip opens the quick slide (the scrubber, the dock).
+    private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
     private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
 
@@ -111,7 +121,19 @@ struct PagedTabStrip: View {
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
-        .highPriorityGesture(drag)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
+        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        .highPriorityGesture(drag, isEnabled: !holdOpens)
+        .onChange(of: scrubLive) { _, live in
+            guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+            DispatchQueue.main.async {
+                // The system took the touch: close with no jump.
+                guard !scrubLive, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                q.state.frames.stop()
+                withAnimation(.easeOut(duration: 0.15)) { q.state.dockOpen = 0 }
+                q.state.end()
+            }
+        }
         .onChange(of: activeID) { old, _ in
             guard dragBase == nil else { return }
             // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
@@ -125,6 +147,11 @@ struct PagedTabStrip: View {
             // Spring back to the active chip (and the page with it), as a short release would.
             guard !live else { return }
             DispatchQueue.main.async {
+                if !dragLive, let q = quick, q.state.phase == .dropping || q.state.phase == .flinging {
+                    q.state.end()
+                    q.state.trace = "cancelled"
+                }
+                if !dragLive { dragPulls = nil }
                 guard !dragLive, dragBase != nil else { return }
                 dragBase = nil
                 trace = "cancelled at \(Int(x)) -> \(activeIndex)"
@@ -136,32 +163,170 @@ struct PagedTabStrip: View {
         .accessibilityIdentifier("tabs.strip")
         // The last drag or tap, and where the row rests: `centered` when its offset puts the active
         // chip in the middle of the screen (UI tests read it; chip frames can trail the row on iOS 27.2).
-        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex)")
+        .accessibilityValue("\(trace); \(abs(x - p.offset(activeIndex)) < 0.5 ? "centered" : "off") \(activeIndex)"
+                            + (quick.map { "; quick \($0.mode.rawValue): \($0.state.trace)" } ?? ""))
     }
 
     /// Puts the active chip in the middle (no animation unless the caller animates).
     private func rest() { x = paging.offset(activeIndex) }
 
     private var drag: some Gesture {
-        DragGesture(minimumDistance: 8, coordinateSpace: .global)
+        DragGesture(minimumDistance: 8, coordinateSpace: .named(quickSlideSpace))
             .updating($dragLive) { _, live, _ in live = true }
             .onChanged { v in
+                if dragPulls == nil {
+                    // `drop`: a first move mostly downward is the drawer's pull, not a page.
+                    let down = quickMode == .drop && v.translation.height > 0 && abs(v.translation.height) > abs(v.translation.width)
+                    dragPulls = down
+                    if down { quick?.state.begin(.dropping, hover: nil) }
+                }
+                if dragPulls == true, let q = quick { return pull(v.location, q) }
                 let p = paging
                 let base = dragBase ?? x
                 if dragBase == nil { dragBase = base }
-                x = StripPaging.clamp(base - v.translation.width, low: 0, high: p.offset(lastDragPage))
-                onMove(p.position(offset: x))
+                // `fling` drags on out onto New Tab; otherwise the last tab is the end.
+                let high = quickMode == .fling ? p.offset(entries.count - 1) : p.offset(lastDragPage)
+                x = StripPaging.clamp(base - v.translation.width, low: 0, high: high)
+                let at = p.position(offset: x)
+                if quickMode == .fling, let q = quick {
+                    if q.state.phase != .flinging { q.state.begin(.flinging, hover: activeIndex) }
+                    q.state.flingPosition = at
+                    q.state.setHover(Int(at.rounded()))
+                }
+                onMove(at)
             }
             .onEnded { v in
+                let pulled = dragPulls == true
+                dragPulls = nil
+                if pulled, let q = quick { return pullEnded(v, q) }
                 let p = paging
                 let base = dragBase ?? x
                 dragBase = nil
                 dragEnded = Date()
                 let start = Int(p.position(offset: base).rounded())
-                let page = min(lastDragPage, p.target(start: start, projected: base - v.predictedEndTranslation.width, velocity: -v.velocity.width))
+                let page: Int
+                if quickMode == .fling, let q = quick {
+                    let newTab = entries.last?.id == Self.newTabID ? entries.count - 1 : nil
+                    page = QuickSlideFling.target(
+                        position: p.position(offset: x),
+                        projected: p.position(offset: QuickSlideFling.projectedOffset(offset: x, predictedTravel: v.predictedEndTranslation.width - v.translation.width)),
+                        velocity: -v.velocity.width, lastTab: lastTabPage, newTab: newTab)
+                    q.state.end()
+                    q.state.trace = "fling from \(start) v \(Int(-v.velocity.width)) -> \(page) of \(entries.count) ticks \(q.state.ticks)"
+                    if abs(page - start) > 1 { q.state.didJump() }
+                } else {
+                    page = min(lastDragPage, p.target(start: start, projected: base - v.predictedEndTranslation.width, velocity: -v.velocity.width))
+                }
                 trace = "release from \(start) at \(Int(x)) v \(Int(-v.velocity.width)) -> \(page)"
                 go(to: page)
             }
+    }
+
+    // MARK: Quick slide
+
+    /// `scrub`: hold the strip still for a moment, then slide along it; lift on a tab.
+    private var scrub: some Gesture {
+        LongPressGesture(minimumDuration: 0.3, maximumDistance: 10)
+            .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named(quickSlideSpace)))
+            .updating($scrubLive) { _, live, _ in live = true }
+            .onChanged { value in
+                guard let q = quick else { return }
+                switch value {
+                // The hold is done (a long press's own change fires at touch-down, so not there).
+                case .second(true, nil):
+                    openHold(q, finger: nil)
+                case .second(true, let drag?):
+                    openHold(q, finger: drag.location)
+                    q.state.finger = drag.location
+                    if q.mode == .dock {
+                        let fisheye = q.geometry.dockFisheye
+                        q.state.setHover(q.geometry.dockTrack.index(at: drag.location.x))
+                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger).
+                        let focus = fisheye.focus(forFinger: drag.location.x)
+                        if UIAccessibility.isReduceMotionEnabled {
+                            q.state.dockFocus = focus
+                        } else {
+                            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { q.state.dockFocus = focus }
+                        }
+                    } else {
+                        q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    }
+                default:
+                    break
+                }
+            }
+            .onEnded { value in
+                guard let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                let track = q.mode == .dock ? q.geometry.dockTrack : q.geometry.scrubTrack
+                let index: Int = if case .second(true, let drag?) = value {
+                    track.index(at: drag.location.x)
+                } else {
+                    q.state.hover ?? activeIndex
+                }
+                dragEnded = Date()
+                let frames = q.state.frames.stop()
+                q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
+                if q.mode == .dock {
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    q.state.didJump()
+                    q.state.landingTarget = index
+                    q.state.phase = .landing
+                    return
+                }
+                q.state.end()
+                if index != activeIndex {
+                    q.state.didJump()
+                    q.onJump(index)
+                }
+            }
+    }
+
+    /// The hold finished: the scrubber or the dock opens once, counting frames from here.
+    private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
+        let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
+        guard q.state.phase != phase else { return }
+        q.state.begin(phase, hover: activeIndex)
+        q.state.frames.start()
+        guard q.mode == .dock else { return }
+        let lastTab = entries.lastIndex { !$0.isNewTab } ?? 0
+        q.state.detentIndices = [0, lastTab, entries.count - 1]
+        let fisheye = q.geometry.dockFisheye
+        var t = Transaction()
+        t.disablesAnimations = true
+        // It opens centered on the tab the strip shows, wherever the finger came down.
+        withTransaction(t) {
+            q.state.dockFocus = fisheye.track.center(of: activeIndex)
+            q.state.landProgress = 0
+            q.state.landingTarget = nil
+        }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+            q.state.dockOpen = 1
+            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x) }
+        }
+    }
+
+    /// `drop`: the finger pulled the strip down and slides over the drawer's tiles.
+    private func pull(_ location: CGPoint, _ q: QuickSlideContext) {
+        q.state.finger = location
+        q.state.setHover(q.geometry.dropGrid.index(at: location))
+    }
+
+    /// The pull lifted: on a tile it jumps there; a short pull leaves the drawer open for taps;
+    /// a long one that lifts on no tile closes it.
+    private func pullEnded(_ v: DragGesture.Value, _ q: QuickSlideContext) {
+        dragEnded = Date()
+        if let index = q.geometry.dropGrid.index(at: v.location) {
+            q.state.trace = "drop -> \(index) of \(entries.count) ticks \(q.state.ticks)"
+            q.state.end()
+            q.state.didJump()
+            q.onJump(index)
+        } else if v.location.y < q.geometry.dropGrid.frame.minY {
+            q.state.begin(.dropOpen, hover: nil)
+            q.state.trace = "drop open"
+        } else {
+            q.state.end()
+            q.state.trace = "drop cancelled"
+        }
     }
 
     /// Springs the row to `index` and tells the parent, which springs the page with it.
@@ -184,6 +349,13 @@ struct PagedTabStrip: View {
     private var lastDragPage: Int {
         let last = entries.count - 1
         if !newTabIsPage, last > 0, case .newTab = entries[last] { return last - 1 }
+        return max(0, last)
+    }
+
+    /// The last real tab's page (New Tab, a page or not, comes after it).
+    private var lastTabPage: Int {
+        let last = entries.count - 1
+        if last > 0, case .newTab = entries[last] { return last - 1 }
         return max(0, last)
     }
 

@@ -322,7 +322,8 @@ private struct CloudMachineChatsScreen: View {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             } else if let relay, relay.hub.isReady,
                       CloudChatList.preferredUnavailable(preferredSession, sessions: relay.hub.sessions,
-                                                         listWhole: relay.hub.listWhole, opened: openedPreferred) {
+                                                         listWhole: relay.hub.listWhole, opened: openedPreferred,
+                                                         missing: preferredSession.map { relay.hub.isMissing($0) } ?? false) {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left",
                                        description: Text("This chat is no longer listed on this Cloud machine."))
             } else if page == nil, relay?.hub.isReady != true, let cause = failure {
@@ -335,9 +336,15 @@ private struct CloudMachineChatsScreen: View {
                 // the row being read.
                 let ready = relay?.hub.isReady == true
                 let state = CloudChatsListState(
-                    rows: page.rows.map { CloudChatsListItem($0, current: relay?.hub.sessions[$0.id], ready: ready) },
+                    rows: page.rows.map {
+                        CloudChatsListItem($0, current: relay?.hub.sessions[$0.id], ready: ready, whole: relay?.hub.listWhole == true)
+                    },
                     hasOlder: page.hasOlder, pageShown: pageShown, shown: shown, failure: moreError)
-                CloudMachineChatsList(state: state, shown: $shown, select: { selectedSession = $0 },
+                // A chat past the ones the hub holds is read by id as it opens (MEM-CAP).
+                CloudMachineChatsList(state: state, shown: $shown, select: { id in
+                    relay?.hub.pin([id], for: .openedChat)
+                    selectedSession = id
+                },
                                       retry: { moreError = nil; listRetry += 1 }, refresh: { await refreshList() })
                     .safeAreaInset(edge: .top, spacing: 0) { notices(listErrorOnTop: !state.readsOlder) }
             } else {
@@ -369,6 +376,9 @@ private struct CloudMachineChatsScreen: View {
         .navigationDestination(item: $selectedSession) { sessionID in
             if let store = relay?.store(sessionID: sessionID) {
                 AgentChatScreen(store: store)
+            } else if relay?.hub.isResolving(sessionID) == true {
+                // placeholder-ok: the chat's row is on its way from the machine (read by id).
+                CmuxSpinner(label: Text("Loading chat…"))
             } else {
                 ContentUnavailableView("Chat unavailable", systemImage: "bubble.left")
             }
@@ -385,6 +395,8 @@ private struct CloudMachineChatsScreen: View {
             do {
                 guard let live else { error = "Connect your Mac."; return }
                 relay = try await live.cloudChats(on: macID, machine: machine)
+                // The chat asked to open is held and read by id however old it is (MEM-CAP).
+                relay?.hub.pin(preferredSession.map { [$0] } ?? [], for: .preferredChat)
             } catch {
                 guard !Task.isCancelled else { return }
                 self.error = "Couldn't connect. Try again."
@@ -607,11 +619,12 @@ struct CloudChatsListItem: Identifiable, Equatable {
     }
 
     /// A row of acpmux's page, as the hub knows the chat now (the watch keeps it current), else as
-    /// the page sent it.
-    init(_ row: CloudChatList.CachedRow, current: AcpmuxSession?, ready: Bool) {
+    /// the page sent it. A chat the hub does not hold opens too unless the hub holds the machine's
+    /// whole list (then it is gone): the hub holds a capped set (MEM-CAP) and reads it by id.
+    init(_ row: CloudChatList.CachedRow, current: AcpmuxSession?, ready: Bool, whole: Bool = true) {
         self.init(id: row.id, title: current?.displayName ?? row.displayName,
                   prompt: (current?.lastPrompt ?? row.lastPrompt).flatMap { $0.isEmpty ? nil : $0 },
-                  openable: ready && current != nil && current?.peer == nil)
+                  openable: ready && (current.map { $0.peer == nil } ?? !whole))
     }
 }
 
