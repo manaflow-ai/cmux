@@ -124,6 +124,9 @@ jobs:
               [ -n "$token" ] || continue
               hqdir="$RUNNER_TEMP/hq-$name.git"
               gauth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$token" | base64 -w0)"
+              # A fresh directory every try: fetch_round calls this again after a rate-limit wait, and a
+              # reused runner can keep RUNNER_TEMP, so `remote add hq` on the old one failed "already exists".
+              rm -rf "$hqdir"
               if git init --quiet --bare "$hqdir" \
                   && git -C "$hqdir" remote add hq "https://github.com/${GITHUB_REPOSITORY_OWNER}/cmuxterm-hq.git" \
                   && GIT_TERMINAL_PROMPT=0 timeout 60 git -C "$hqdir" -c "http.https://github.com/.extraheader=$gauth" \
@@ -169,6 +172,9 @@ jobs:
           # commits that fetch took about 2 minutes where a shallow blobless one takes seconds (job p50 12 s before
           # #61892, 131 s after; 263 runs in the 17:00Z hour, about 500 runner-minutes).
           gitdir="$RUNNER_TEMP/head.git"
+          # A reused runner can keep RUNNER_TEMP: on 2026-12-03 run 47175983862 ended "error: remote pr-head
+          # already exists" (exit 3) on PR #72068 with nothing of its own wrong. Start from an empty directory.
+          rm -rf "$gitdir"
           git init --quiet --bare "$gitdir"
           git -C "$gitdir" remote add pr-head "https://github.com/${GITHUB_REPOSITORY}.git"
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
