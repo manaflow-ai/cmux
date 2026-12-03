@@ -20,13 +20,18 @@ struct SidebarPinMove {
 }
 
 extension SidebarListViewComponents {
-    /// The workspaces the drawn blocks show as tiles (their regions, before this apply shows the new blocks) and the
-    /// ones `blocks` shows. Empty for a change that does not animate. A handful of tiles at most.
+    /// The workspaces the drawn blocks show as tiles (their regions, before this apply shows the new blocks), the ones
+    /// `blocks` shows and the ones the model's top sections hold. Empty for a change that does not animate. A handful of tiles at most.
     func pinMove(animated: Bool) -> SidebarPinMove {
         guard animated else { return SidebarPinMove() }
         var tiled = Set(blocks?.infos.values.compactMap(\.workspace) ?? [])
         for region in blockRegions {
             for view in region.itemViews.values { if let id = view.info.workspace { tiled.insert(id) } }
+        }
+        // The model's document as well: the rows reload before the view sets the new `blocks`
+        // (`SidebarView+Sections`), so a pin's row leaves while neither the drawn regions nor `blocks` show its tile yet.
+        for section in model.layout.sections where section.region == .top {
+            for item in section.items { if let id = model.itemInfo[item.id]?.workspace { tiled.insert(id) } }
         }
         return SidebarPinMove(tiled: tiled)
     }

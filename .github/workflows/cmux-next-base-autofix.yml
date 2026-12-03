@@ -158,11 +158,16 @@ on:
       - scripts/ios-ffi-bindings.sh
       # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
       - .github/actions/setup-cmux-tui-rust/action.yml
+      - scripts/ci/apt-retry.sh
+      - scripts/ci/clippy-base-seed.sh
       - scripts/ci/cmux_next_media_runner.py
       - scripts/ci/init-submodule.sh
       - scripts/ci/machine-channel-warm-target.sh
+      - scripts/ci/pool-token-pick.sh
+      - scripts/ci/pool-warm-target.sh
       - scripts/ci/reset-stale-submodules.sh
       - scripts/ci/toolchain-r2.sh
+      - scripts/cmux-next/autofix-clippy.sh
       - scripts/cmux-next/build-optchat-inspector-web.sh
       - scripts/cmux-next/build-web-bundles.sh
       - scripts/cmux-next/judge-action-exports.sh
@@ -359,7 +364,8 @@ jobs:
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && ((needs.action-areas.outputs.actions == 'true' || needs.action-areas.outputs.settings == 'true') && needs.action-areas.outputs.mac_busy != 'true') }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 65
+    # The steps' limits add up to 65 since the pool token step and its join (cmux#69728): 67 keeps two minutes over them.
+    timeout-minutes: 67
     permissions:
       contents: read
     # Every step is continue-on-error and the lookup's own limit is under the job's, so this job
@@ -411,6 +417,8 @@ jobs:
       - name: Routing read token (read-token)
         id: read-token
         if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
+        continue-on-error: true
+        timeout-minutes: 1
         env:
           POOL: ${{ steps.read-token-pool.outputs.token }}
           MINT: ${{ steps.read-token-mint.outputs.token }}
@@ -520,7 +528,8 @@ jobs:
     needs: [action-areas, pushed-exports]
     if: >-
       ${{ !cancelled() && !failure() && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) && needs.action-areas.result == 'success' && needs.pushed-exports.result == 'success' && (needs.action-areas.outputs.actions == 'true' && needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && needs.pushed-exports.outputs.hit != 'true' && (vars.CMUX_ACTION_EXPORTS_LINUX || 'on') != '0') }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    # Why: needs Docker (container); cmux-has-netem keeps it on a pool VM, off the owned container runners and the lane-host runners, which have no Docker (hq build-fleet/owned-ci).
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
     timeout-minutes: 30
     container: public.ecr.aws/docker/library/swift:6.2-noble@sha256:d6f8f6112e9a63da0a4a151d6b93acd16699d35c0b82531ac1a245f5af210197
     defaults:
@@ -595,9 +604,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
       - name: Keep the fresh action exports for pull requests on that commit
@@ -703,9 +714,11 @@ jobs:
         timeout-minutes: 3
         run: |
           home="$RUNNER_TEMP/acpmux-home"
-          [[ -d "$home" ]] || exit 0
-          acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
-          [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          # The delete runs on every path: the job-home guard credits only a delete bash surely runs.
+          if [[ -d "$home" ]]; then
+            acpmux="$(PATH="$PATH:$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin" command -v acpmux || true)"
+            [[ -z "$acpmux" ]] || env -u ACPMUX_SOCKET ACPMUX_HOME="$home" "$acpmux" daemon shutdown --end-agents || true
+          fi
           rm -rf "$home"
 
   action-exports:
@@ -1062,8 +1075,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for clippy
@@ -1188,6 +1201,7 @@ jobs:
           grep -qx 'locks=true' <<<"$areas" && flags+=(--locks)
           grep -qx 'sdk=true' <<<"$areas" && flags+=(--api-compat)
           grep -qx 'acpmuxir=true' <<<"$areas" && flags+=(--acpmux-ir)
+          grep -qx 'clirequests=true' <<<"$areas" && flags+=(--cli-requests)
           grep -qx 'phoneapi=true' <<<"$areas" && flags+=(--phone-api)
           grep -qx 'iosffi=true' <<<"$areas" && flags+=(--ios-ffi)
           printf '%s\n' ${flags[@]+"${flags[@]}"} > "$out/cargo.flags"
@@ -1206,8 +1220,8 @@ jobs:
           if dpkg -s clang libclang-dev pkg-config >/dev/null 2>&1; then
             echo "clang libclang-dev pkg-config: already installed"
           else
-            sudo apt-get update
-            sudo apt-get install -y clang libclang-dev pkg-config
+            # Updates and installs again when the mirror is mid-sync (tests/test_ci_workflow_apt_mirror_sync.py).
+            bash scripts/ci/apt-retry.sh -y clang libclang-dev pkg-config
           fi
 
       - name: Init the ghostty-next submodule for the cargo repairs
