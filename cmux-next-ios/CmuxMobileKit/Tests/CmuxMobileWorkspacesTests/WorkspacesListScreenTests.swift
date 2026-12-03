@@ -127,10 +127,17 @@ import UIKit
         let room: CGFloat = 88
         let (window, list) = try host(count: 30, bottomRoom: room)
         defer { window.isHidden = true }
-        list.layoutIfNeeded()
-        let maxY = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
-        list.setContentOffset(CGPoint(x: 0, y: max(maxY, -list.adjustedContentInset.top)), animated: false)
-        settle(0.3)
+        // To the end as it is once every row and the room have sized: the room's cell sizes when it
+        // first shows, so the content grows after the first scroll to the end (fleet aebf5cc8, 8a153f4d:
+        // 90 pt short), and the reader scrolls on to the new end, as a finger does.
+        var lastContent: CGFloat = -1
+        for _ in 0..<5 where abs(list.contentSize.height - lastContent) > 0.5 {
+            list.layoutIfNeeded()
+            lastContent = list.contentSize.height
+            let maxY = list.contentSize.height + list.adjustedContentInset.bottom - list.bounds.height
+            list.setContentOffset(CGPoint(x: 0, y: max(maxY, -list.adjustedContentInset.top)), animated: false)
+            settle(0.3)
+        }
         // The list's last cell is the room (its footer), so the last workspace row ends above it.
         let last = try #require(list.visibleCells.max { $0.frame.maxY < $1.frame.maxY }, "no cells drawn")
         #expect(abs(last.frame.height - room) < 1, "the last cell is \(last.frame.height) pt, not the \(room) pt room")
