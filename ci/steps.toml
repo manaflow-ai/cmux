@@ -3644,6 +3644,7 @@ inputs = [
   "cmux-tui/crates/acpmux/src/cli/orchestrate/*",
   "cmux-tui/crates/acpmux/src/cli/run/*",
   "cmux-tui/crates/acpmux/src/codex_app_server/*",
+  "cmux-tui/crates/acpmux/src/collate/*",
   "cmux-tui/crates/acpmux/src/complete/*",
   "cmux-tui/crates/acpmux/src/computer_use/*",
   "cmux-tui/crates/acpmux/src/config/*",

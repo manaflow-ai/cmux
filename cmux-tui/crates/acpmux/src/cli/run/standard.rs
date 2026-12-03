@@ -1496,7 +1496,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
                 }
             };
             let v = match crate::cli::slow_notice::noted("the session's details", read).await {
-                Ok(record) => record,
+                Ok(record) => crate::collate::with_session_cost(record), // + collation's cost, while on
                 // A row only the send relay lists: its details are the relay's row, `via: relay`.
                 Err(e) => match crate::cli::send_relay::relayed_row(&e) {
                     Some(row) => row.clone(),
@@ -1522,7 +1522,7 @@ pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> R
             println!("name:      {}", g("name"));
             println!("id:        {}", g("sessionId"));
             println!("agent:     {}  (agent session {})", g("harness"), g("agentSessionId"));
-            println!("cwd:       {}", g("cwd"));
+            println!("cwd:       {}{}", g("cwd"), crate::collate::session_cost_suffix(&v));
             // Its agent restarts on its profile's new launch when the turn ends.
             let respawn = v
                 .get("respawnPending")

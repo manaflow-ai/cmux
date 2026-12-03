@@ -1,0 +1,137 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "settings.agents.collate.scanSlots.help" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 lets cmux pick from this machine's cores."
+          }
+        },
+        "ar" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "القيمة 0 تجعل cmux يختار بحسب أنوية هذا الجهاز."
+          }
+        },
+        "bs" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 prepušta cmuxu izbor prema jezgrama ovog računara."
+          }
+        },
+        "da" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 lader cmux vælge ud fra denne maskines kerner."
+          }
+        },
+        "de" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 lässt cmux anhand der Kerne dieses Rechners wählen."
+          }
+        },
+        "es" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 deja que cmux elija según los núcleos de este equipo."
+          }
+        },
+        "fr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 laisse cmux choisir selon les cœurs de cette machine."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 lascia scegliere a cmux in base ai core di questa macchina."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "0 にすると、このマシンのコア数から cmux が決めます。"
+          }
+        },
+        "km" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 អនុញ្ញាតឱ្យ cmux ជ្រើសតាមស្នូលរបស់ម៉ាស៊ីននេះ។"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0이면 이 컴퓨터의 코어 수에 맞춰 cmux가 정합니다."
+          }
+        },
+        "nb" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 lar cmux velge ut fra kjernene på denne maskinen."
+          }
+        },
+        "pl" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 pozwala cmux wybrać na podstawie rdzeni tego komputera."
+          }
+        },
+        "pt-BR" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 deixa o cmux escolher pelos núcleos desta máquina."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 — cmux выберет по числу ядер этого компьютера."
+          }
+        },
+        "th" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 ให้ cmux เลือกตามจำนวนคอร์ของเครื่องนี้"
+          }
+        },
+        "tr" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0, cmux'un bu makinenin çekirdeklerine göre seçmesini sağlar."
+          }
+        },
+        "uk" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 — cmux вибере за кількістю ядер цього комп’ютера."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 để cmux tự chọn theo số lõi của máy này."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 表示由 cmux 根据本机核心数决定。"
+          }
+        },
+        "zh-Hant" : {
+          "stringUnit" : {
+            "state" : "needs_review",
+            "value" : "0 表示由 cmux 依本機核心數決定。"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}
