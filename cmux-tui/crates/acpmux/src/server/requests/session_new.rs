@@ -241,6 +241,14 @@ pub(super) async fn create(
         model: copy.model.or_else(|| pick("model")),
         effort: copy.effort.or_else(|| pick("effort")),
         adopt,
+        // The caller hears that the adopted chat reads (`_acpmux/adopt_shown`) when its past is
+        // logged, not only in the reply once its harness runs.
+        adopt_shown: adopting.then(|| {
+            let conn = conn.clone();
+            crate::hub::AdoptShown::new(move |shown| {
+                conn.send(&Message::notification(crate::hub::AdoptShown::METHOD, shown));
+            })
+        }),
         workspace_id,
         env,
         // LocalApp = same-user secret, equal to the unix socket for STARTING presets; writes stay unix-socket only.

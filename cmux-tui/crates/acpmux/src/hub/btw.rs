@@ -391,6 +391,7 @@ impl Hub {
                     model: model.clone(),
                     effort: None,
                     adopt: None,
+                    adopt_shown: None,
                     remote: meta.remote_origin,
                     vm_boundary: meta.vm_boundary,
                     // The answer of the Mac that started its chat (`cmux_tools_answer.rs`).

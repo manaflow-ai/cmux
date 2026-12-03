@@ -651,7 +651,7 @@ pub(crate) use crate::shell_readonly;
 pub(crate) use crate::time_breakdown;
 pub use moved_forward::{MAX_MOVES_FOLLOWED, MOVED_HOPS_FIELD};
 pub use new_request::{
-    NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
+    AdoptShown, NewRequest, SUFFIX_TAKEN_NAME, declared_model_json, profile_takes_model_at_spawn,
     suffixed_name, terminal_harness_refusal,
 };
 pub use paging::{

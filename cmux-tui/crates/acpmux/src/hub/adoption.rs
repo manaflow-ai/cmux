@@ -520,6 +520,48 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 }
 
 impl Hub {
+    /// An adopted Claude Code chat shows its past before its harness starts: the newest turns are
+    /// read from the transcript alone ([`Hub::replay_adopted`]) and Claude Code's resume replays
+    /// nothing, so a client that reads the chat while `claude` starts already has its rows. A
+    /// start that fails removes the session, and these records with it. `early` is the adopt and
+    /// its transcript, None for a fork. Codex replays after its load
+    /// ([`Hub::replay_adopted_own`]): a harness that sends its own history then keeps it.
+    pub(super) async fn show_adopted_early(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        early: Option<(&AdoptRequest, &PathBuf)>,
+        shown: Option<&AdoptShown>,
+    ) {
+        let Some((adopt, file)) = early.filter(|_| family == "claude") else { return };
+        self.replay_adopted(session, family, file.clone()).await;
+        // The creating connection learns the session's id here (`_acpmux/adopt_shown`): its
+        // `session/new` answers only once the harness runs, and the chat reads from now on.
+        if let Some(shown) = shown {
+            shown.tell(json!({
+                "sessionId": session.id,
+                "harness": family,
+                "agentSessionId": adopt.agent_session_id,
+            }));
+        }
+    }
+
+    /// The adopted chat shows its past once its harness resumed it: Claude Code's resume replays
+    /// nothing, and a Codex session/load's history is logged as `.replay` records no client shows,
+    /// so both replay their own transcript (OpenCode's store is a database: not replayed). A
+    /// Claude Code chat shown early ([`Hub::show_adopted_early`]) has its past already, and
+    /// [`Hub::replay_adopted`] then writes nothing.
+    pub(super) async fn replay_adopted_own(
+        &self,
+        session: &Arc<Session>,
+        family: &str,
+        file: Option<PathBuf>,
+    ) {
+        if let (true, Some(file)) = (matches!(family, "claude" | "codex"), file) {
+            self.replay_adopted(session, family, file).await;
+        }
+    }
+
     /// Appends the adopted conversation's past turns (`adopt_replay::read`) as this session's
     /// history, unless the session already shows some (a harness that sent history after its load).
     pub(super) async fn replay_adopted(&self, session: &Arc<Session>, family: &str, file: PathBuf) {

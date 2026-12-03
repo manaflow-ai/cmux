@@ -240,11 +240,14 @@ async fn adopt_forks_a_live_claude_chat_when_asked() {
     let _ = std::fs::remove_dir_all(root);
 }
 
-/// The replayed history of an adopted chat: its records from the first `turn_started` on.
+/// The replayed history of an adopted chat: its records from the first `turn_started` through
+/// the last `turn_result`. A Claude Code chat's start records (`resumed`) follow them, as its
+/// past is replayed before its harness starts.
 fn replayed(hub: &Hub, id: &str) -> Vec<acpmux::store::EventRecord> {
     let events = hub.events(id, 0, 10_000).unwrap();
     let start = events.iter().position(|e| e.kind == "turn_started").expect("a replayed turn");
-    events[start..].to_vec()
+    let end = events.iter().rposition(|e| e.kind == "turn_result").expect("a replayed turn's end");
+    events[start..=end].to_vec()
 }
 
 /// The session update of an `in` record.
@@ -628,6 +631,122 @@ async fn adopt_replays_a_claude_turns_tool_calls() {
         update_of(&events[8]).pointer("/content/text"),
         Some(&json!("Renamed old_helper to new_helper; one test still fails."))
     );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// A Claude Code store under a new folder with one finished chat of one turn: the folder, the
+/// store (`CLAUDE_CONFIG_DIR`) and the chat's id.
+fn claude_chat_of_one_turn() -> (std::path::PathBuf, std::path::PathBuf, String) {
+    let root = std::path::PathBuf::from("/tmp")
+        .join(format!("acpmux-adopt-claude-early-{}", uuid::Uuid::now_v7()));
+    let claude = root.join("claude");
+    let project = root.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let chat = session_id();
+    let line = |kind: &str, content: Value, at: &str| {
+        json!({"type": kind, "isSidechain": false, "cwd": project, "sessionId": chat,
+               "timestamp": at, "message": {"role": kind, "content": content}})
+    };
+    let lines = [
+        line("user", json!("What does the helper do?"), "2026-10-02T10:00:00.000Z"),
+        line(
+            "assistant",
+            json!([{"type": "text", "text": "It trims the name."}]),
+            "2026-10-02T10:00:05.000Z",
+        ),
+    ];
+    let transcript = claude.join(format!("projects/p/{chat}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, lines.iter().map(|l| format!("{l}\n")).collect::<String>())
+        .unwrap();
+    (root, claude, chat)
+}
+
+/// An adopted Claude Code chat's past is in its log before its harness starts: the turns come
+/// from the transcript alone, so a client that reads the chat while `claude` starts already has
+/// its rows. The start's own record (`resumed`) follows them.
+#[tokio::test]
+async fn adopt_shows_a_claude_chats_past_before_its_harness_starts() {
+    let (root, claude, chat) = claude_chat_of_one_turn();
+    let (hub, mut c) = super::fork_through::claude_setup(&claude, &[]).await;
+
+    let s = c.request(method::SESSION_NEW, adopt("claude", &chat)).await.unwrap();
+    let id = s["sessionId"].as_str().unwrap().to_owned();
+    let events = hub.events(&id, 0, 10_000).unwrap();
+    let kinds: Vec<&str> = events.iter().map(|e| e.kind.as_str()).collect();
+    let at = |kind: &str| {
+        kinds.iter().position(|k| *k == kind).unwrap_or_else(|| panic!("no {kind} in {kinds:?}"))
+    };
+    // The harness resumed the chat (`resumed` is the start's record), after its past was logged.
+    assert!(at("adopted") < at("user_message"), "{kinds:?}");
+    assert!(at("turn_result") < at("resumed"), "the past is logged before the start: {kinds:?}");
+    // Logged once: the start replays nothing more.
+    assert_eq!(kinds.iter().filter(|k| **k == "user_message").count(), 1, "{kinds:?}");
+    let _ = std::fs::remove_dir_all(root);
+}
+
+/// The connection that adopts a Claude Code chat hears the session's id (`_acpmux/adopt_shown`)
+/// once the chat's past is logged, while `claude` still starts: its `session/new` answers only
+/// when the harness runs, and a client that waited for that showed nothing meanwhile.
+#[tokio::test]
+async fn adopt_tells_its_connection_the_session_before_the_harness_starts() {
+    let (root, claude, chat) = claude_chat_of_one_turn();
+    // A slow start, so the log read at the notification is one of a harness still starting.
+    let (hub, mut c) =
+        super::fork_through::claude_setup(&claude, &[("FAKE_CLAUDE_INIT_DELAY_MS", "1500")]).await;
+    c.next += 1;
+    let request = c.next;
+    let new = Message::request(request, method::SESSION_NEW, adopt("claude", &chat));
+    c.tx.send(new.to_line()).await.unwrap();
+    let mut shown: Option<Value> = None;
+    let reply = loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), c.rx.recv())
+            .await
+            .expect("timeout waiting for the reply")
+            .expect("connection closed");
+        match Message::parse(&line).unwrap() {
+            Message::Notification { method: m, params } if m == acpmux::hub::AdoptShown::METHOD => {
+                let p = params.unwrap_or(Value::Null);
+                let id = p["sessionId"].as_str().expect("the session's id").to_owned();
+                let kinds: Vec<String> =
+                    hub.events(&id, 0, 10_000).unwrap().into_iter().map(|e| e.kind).collect();
+                assert!(kinds.iter().any(|k| k == "turn_result"), "the past reads: {kinds:?}");
+                assert!(!kinds.iter().any(|k| k == "resumed"), "still starting: {kinds:?}");
+                assert!(shown.replace(p).is_none(), "told once");
+            }
+            Message::Response { id, result, error } if id == request => {
+                assert!(error.is_none(), "{:?}", error.map(|e| e.message));
+                break result.unwrap_or(Value::Null);
+            }
+            _ => {}
+        }
+    };
+    let shown = shown.expect("told before the reply");
+    assert_eq!(
+        shown,
+        json!({"sessionId": reply["sessionId"], "harness": "claude", "agentSessionId": chat})
+    );
+    // Nobody is told of a chat that shows nothing before its start: a plain new chat.
+    c.next += 1;
+    let request = c.next;
+    let plain = json!({"cwd": cwd(), "mcpServers": []});
+    c.tx.send(Message::request(request, method::SESSION_NEW, plain).to_line()).await.unwrap();
+    loop {
+        let line = tokio::time::timeout(Duration::from_secs(20), c.rx.recv())
+            .await
+            .expect("timeout waiting for the reply")
+            .expect("connection closed");
+        match Message::parse(&line).unwrap() {
+            Message::Notification { method: m, .. } => {
+                assert_ne!(m, acpmux::hub::AdoptShown::METHOD)
+            }
+            Message::Response { id, error, .. } if id == request => {
+                assert!(error.is_none(), "{:?}", error.map(|e| e.message));
+                break;
+            }
+            _ => {}
+        }
+    }
     let _ = std::fs::remove_dir_all(root);
 }
 

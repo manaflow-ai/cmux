@@ -101,6 +101,7 @@ impl Hub {
             model,
             effort,
             adopt,
+            adopt_shown,
             remote,
             vm_boundary,
             env: session_env,
@@ -597,6 +598,9 @@ impl Hub {
             creation_guard.disarm();
             return Ok(self.begin_watch(&session, &store_family, file.clone()));
         }
+        // Claude Code's past shows before its harness starts (`adoption.rs` `show_adopted_early`).
+        let early = adopt.as_ref().filter(|_| fork_from.is_none()).zip(adopted_file.as_ref());
+        self.show_adopted_early(&session, &store_family, early, adopt_shown.as_ref()).await;
         // A fresh Claude Code chat the person started spawns in its start mode (`--permission-mode`,
         // `claude_spawn_start_mode`), so `start_mode_for` below finds it there and sends no
         // `set_mode`, which Claude Code would answer only once booted. The chat's modes are the
@@ -641,14 +645,8 @@ impl Hub {
         // An agent that started fresh instead of resuming fails creation.
         if let Some(a) = adopt.as_ref().filter(|_| fork_from.is_none()) {
             self.check_resumed(&session, a, agent).await?;
-            // The adopted chat shows its past at once: Claude Code's resume replays nothing, and a
-            // Codex session/load's history is logged as `.replay` records no client shows, so both
-            // replay their own transcript (OpenCode's store is a database: not replayed).
-            if matches!(store_family.as_str(), "claude" | "codex")
-                && let Some(file) = adopted_file.clone()
-            {
-                self.replay_adopted(&session, &store_family, file).await;
-            }
+            // The adopted chat shows its past at once (`adoption.rs` `replay_adopted_own`).
+            self.replay_adopted_own(&session, &store_family, adopted_file.clone()).await;
         }
         // Defaults and explicit values, applied once the harness is up. A bad
         // value fails creation loudly rather than starting a session that

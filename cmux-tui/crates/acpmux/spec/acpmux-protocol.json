@@ -3550,6 +3550,11 @@
       "params": true
     },
     {
+      "kind": "notification",
+      "name": "_acpmux/adopt_shown",
+      "params": true
+    },
+    {
       "kind": "client_local",
       "name": "_acpmux/disconnected",
       "params": true
