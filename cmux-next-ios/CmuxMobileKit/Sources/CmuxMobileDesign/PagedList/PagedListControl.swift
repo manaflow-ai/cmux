@@ -16,7 +16,8 @@ public enum PagedListScrollPosition: Sendable, Hashable {
 /// How a scroll asked of ``PagedListControl`` ended. Its completion runs once (a list released
 /// mid-scroll ends it ``notHeld``).
 public enum PagedListScrollResult: Sendable, Hashable {
-    /// The row is where it was asked to be.
+    /// The row is where it was asked to be, or as near as the content allows: a row near the end
+    /// can't reach the top or the middle, and the scroll stops at the end of the content.
     case arrived
     /// Stopped on the way: the person's finger, the status bar's scroll to top, the newest-rows
     /// jump, or another scroll asked for; refused because one of those owns the offset; or a jump

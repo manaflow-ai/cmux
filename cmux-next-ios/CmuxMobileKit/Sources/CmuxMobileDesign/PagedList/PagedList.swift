@@ -318,6 +318,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// accepts show the delete control, which reveals their trailing swipe actions
     /// (``pagedSwipeActions(allowsFullSwipe:_:)``, where the screen's Delete or Remove lives), as a
     /// SwiftUI `List` row with `onDelete` does. Without swipe actions the control shows but does nothing.
+    /// For short lists (Settings Devices): an editable list draws every row in a list cell, which asks
+    /// its hosted row for a separator inset on each layout (costly on a long list).
     public func pagedEditable(_ canEdit: @escaping (Item) -> Bool = { _ in true }) -> Self {
         var copy = self
         copy.canEdit = canEdit
