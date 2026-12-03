@@ -29,7 +29,7 @@ pub(super) fn subscribe_activity(
     if !mux.control_clients().is_unix(client) {
         anyhow::bail!("subscribe-activity requires a trusted local connection");
     }
-    mux.activity.subscribe(mux, client, writer)
+    mux.activity.subscribe(mux, client, std::sync::Arc::new(writer.clone()))
 }
 
 /// A connection that has no use for `scroll-changed` on its event stream (the Mac app: its terminals' scrollbars come

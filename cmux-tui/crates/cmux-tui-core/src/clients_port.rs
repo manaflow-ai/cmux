@@ -24,6 +24,9 @@ pub(crate) trait ClientsPort: Send + Sync {
 
     /// Connected clients, of any role.
     fn client_count(&self) -> usize;
+    /// Clients attached to at least one surface whose `set-client-info` kind is one of `kinds`
+    /// (the activity stream's person count).
+    fn attached_person_count(&self, kinds: &[&str]) -> usize;
 
     // Attachments.
     fn contains(&self, client: u64) -> bool;
