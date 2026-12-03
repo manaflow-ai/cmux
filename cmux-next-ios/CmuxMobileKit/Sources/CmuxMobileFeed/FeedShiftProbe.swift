@@ -529,7 +529,9 @@ final class FeedShiftProbe {
 
     /// A frame's kind from its "module symbol" name.
     nonisolated static func kind(of name: String) -> FrameKind {
-        if name.contains("_notifyDidScroll") { return .notify }
+        // UIKit's scroll notification, or (the Feed on PagedList, whose scroll delegate is the list's own) the
+        // key-value notification of the offset the model observes: either way the frames after it are the set's.
+        if name.contains("_notifyDidScroll") || name.contains("NSKeyValueNotifyObserver") { return .notify }
         // UIKit's deceleration (and its edge bounce): the display link's step sets the offset.
         if ["_smoothScrollSyncWithUpdateTime:", "_smoothScrollWithUpdateTime:", "_smoothScrollDisplayLink:"].contains(where: name.contains) { return .step }
         // The list's DEBUG offset setter (FeedCollectionView.contentOffset), between UIKit's setter and its caller.
