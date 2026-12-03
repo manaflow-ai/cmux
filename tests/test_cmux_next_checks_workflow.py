@@ -1015,10 +1015,15 @@ class PathRoutingStructure(unittest.TestCase):
         swift = jobs["swift-test"]
         self.assertNotIn("same-tree-cmux-tui", swift["needs"])
         # Only `path`, which names where the tree would be and never fetches or waits (#26809's broad pass
-        # reads it once so every shard sees the same tree).
-        calls = [call for step in swift["steps"]
-                 for call in re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", step.get("run", ""))]
-        self.assertEqual([call for call in calls if call != "path"], [])
+        # reads it once so every shard sees the same tree), and a `fetch` that looks once and never waits
+        # (CMUX_TUI_TREE_WAIT_SECONDS=0 in the same step: the CloudBringBack cases, 2026-12-02).
+        for step in swift["steps"]:
+            run = step.get("run", "")
+            calls = re.findall(r"pin-cmux-tui\.sh(?:[ \t]+(\S+))?", run)
+            with self.subTest(step=step.get("name")):
+                self.assertEqual([call for call in calls if call not in ("path", "fetch")], [])
+                if "fetch" in calls:
+                    self.assertTrue(looks_once(step), step.get("name"))
         self.assertIn("SWIFT_FILTER", job_env(swift))
 
     def test_swift_test_prioritizes_changed_suites_before_the_broad_pass(self):
@@ -1828,6 +1833,13 @@ class ReusedWorkspaceSubmodules(unittest.TestCase):
 
 
 
+def looks_once(step: dict) -> bool:
+    """A step whose tree fetch looks once and never waits: its env and its own script say
+    CMUX_TUI_TREE_WAIT_SECONDS=0, so a missing tree costs one request, never a wait."""
+    return (str((step.get("env") or {}).get("CMUX_TUI_TREE_WAIT_SECONDS")) == "0"
+            and "export CMUX_TUI_TREE_WAIT_SECONDS=0\n" in step.get("run", ""))
+
+
 class SupersededCommitIsNotRed(unittest.TestCase):
     """A superseded commit's cmux-next run skips the jobs that need its tree.
 
@@ -1846,7 +1858,8 @@ class SupersededCommitIsNotRed(unittest.TestCase):
     def test_every_tree_fetching_job_runs_only_on_a_ready_tree(self):
         fetching = {
             name: job for name, job in self.jobs().items()
-            if any("pin-cmux-tui.sh fetch" in step.get("run", "") for step in job.get("steps", []))
+            if any("pin-cmux-tui.sh fetch" in step.get("run", "") and not looks_once(step)
+                   for step in job.get("steps", []))
         }
         # The landing compile's placement probes the tree itself (dev-landing-place).
         landing = fetching.pop("dev-landing-compile")
@@ -1857,6 +1870,19 @@ class SupersededCommitIsNotRed(unittest.TestCase):
                 condition = " ".join(job["if"].split())
                 self.assertIn("needs.path_route.outputs.tree_state == 'ready'", condition)
                 self.assertIn("path_route", job["needs"])
+
+    def test_a_job_that_only_looks_once_for_the_tree_gives_no_verdict_on_a_miss(self):
+        # swift-test needs no tree to run: its CloudBringBack cases look once for it, and a miss (a superseded
+        # commit's tree is never published) is no verdict in a step of its own, never a red on the code
+        # (docs/ci/cmux-next-workflow-notes/2026-12-02-cloud-bring-back-no-verdict.md).
+        looking = [(name, index) for name, job in self.jobs().items()
+                   for index, step in enumerate(job.get("steps", []))
+                   if "pin-cmux-tui.sh fetch" in step.get("run", "") and looks_once(step)]
+        self.assertEqual([name for name, _ in looking], ["swift-test"])
+        steps = self.jobs()["swift-test"]["steps"]
+        after = steps[looking[0][1] + 1]
+        self.assertEqual(after["name"], "CloudBringBack cases gave no verdict")
+        self.assertIn("required tests did not run", (ROOT / "scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh").read_text())
 
 
 
