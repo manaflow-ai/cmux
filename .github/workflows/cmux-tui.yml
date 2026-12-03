@@ -2240,7 +2240,7 @@ jobs:
       # only light jobs. Never vars.MACOS_RUNNER_PR either: it names the
       # 12 vCPU macOS 26 label the nightly app build needs, and Blacksmith's
       # macOS capacity is shared. tests/test_ci_tui_routes_avoid_nightly_label.py
-      macos_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
+      macos_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_15 || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
       macos_retry_runner: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(vars.RUNNER_POOLS).macos_15 }}
       linux_runner: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
       windows_runner: ${{ github.repository_owner != 'manaflow-ai' && 'windows-2025' || vars.WINDOWS_RUNNER || fromJSON(vars.RUNNER_POOLS).windows }}

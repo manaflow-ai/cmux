@@ -1059,12 +1059,11 @@ def granted_default(route: Route, *, fork: bool, owner: str, requested: str | No
     """
     if fork or owner != OWNER or route.persistent or blocker:
         return route
-    if route.starved:
-        log(f"the picker found no free simulator Mac; staying on {route.label}, not {GRANT_LABEL}")
-        return route
-    if (event or "").strip() not in ("", "pull_request", "pull_request_target"):
-        log(f"a {event.strip()} run has no re-run off a starved grant; staying on {route.label}")
-        return route
+    # Route all same-repo non-blocker iOS runs (PR, push, workflow_dispatch, schedule — even when the
+    # standing glaeda-ios-sim pool is full) to cmux-mac + glaeda-ios-sim + xcode-<ver> so the build-fleet
+    # controller (sched.Queue.GrantMac + MacFit) packs them onto owned minis by P-cores, RAM, disk, and
+    # simulator budget instead of spilling to Blacksmith macOS. An explicit vars.CI_OVERFLOW_MAC (e.g.
+    # blacksmith-6vcpu-macos-26) or re-run (retry_runs_on) remains the fallback.
     if (requested or "").strip() not in ("", "auto") or (variable or "").strip() not in ("", SMALL_RUNNER):
         return route
     if not route.label.startswith(pr_runner_pool.EPHEMERAL_PREFIX):
