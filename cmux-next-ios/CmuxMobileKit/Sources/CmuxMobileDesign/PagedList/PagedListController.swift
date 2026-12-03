@@ -706,6 +706,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// list's top. A pass mid-scroll puts the first of them the scroll has not carried past the top
     /// edge back there, moved by what the scroll explains since (``holdAtPlace()``).
     private var place: [PlaceRow] = []
+    /// The offset as the last frame was left (where the ledger's interval starts): what the cells as
+    /// drawn sit against.
+    private var placeOffset: CGFloat = 0
     private struct PlaceRow {
         var id: CellID
         var index: Int
@@ -1572,8 +1575,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// ``place`` from the visible cells' frames as drawn (the last frame's), the first rows whose bottom
     /// is below the reader's top edge.
     private func takePlaceFromDrawnCells() {
-        let offset = collectionView.contentOffset.y
-        let top = readerTop
+        // Against the offset they were drawn at: the scroll since then is in `ledger.explained`, which
+        // the hold takes off once (against the offset now, it took the first step off twice).
+        let offset = placeOffset
+        let top = offset + collectionView.adjustedContentInset.top
         let starts = sectionStarts()
         let cells = collectionView.visibleCells.filter { $0.frame.maxY > top + 0.5 }.sorted { $0.frame.minY < $1.frame.minY }
         for cell in cells {
@@ -1750,9 +1755,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // left open, a correction owed here took the person's first step on return for UIKit's.
             ledger.reset()
             place.removeAll()
+            placeOffset = collectionView.contentOffset.y
             return
         }
         // Where the reader is as this frame is left: the next pass mid-scroll holds it there.
+        placeOffset = collectionView.contentOffset.y
         querying += 1
         takePlaceRows()
         querying -= 1

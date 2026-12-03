@@ -255,5 +255,22 @@ import UIKit
         let next = try host.frame(step: -20, holding: reading)
         #expect(abs(next) <= 0.5, "the row being read moved \(next) pt beyond the next drag step")
     }
+
+    /// A drag from rest: its first step moves the row being read by the step alone, and so does every
+    /// step after it (the first pass starts from the cells as drawn, against the offset they were drawn
+    /// at, not the one the step left).
+    @Test(arguments: [true, false])
+    func aDragFromRestMovesTheReaderByItsStepsAlone(probed: Bool) throws {
+        let host = Host(probed: probed)
+        try host.jump(to: 120)
+        host.settle()
+        host.list.tracksInTests = true
+        defer { host.list.tracksInTests = false }
+        for index in 0 ..< 4 {
+            let reading = try #require(host.reading())
+            let moved = try host.frame(step: 12, holding: reading)
+            #expect(abs(moved) <= 0.5, "step \(index) of the drag moved the row being read \(moved) pt beyond the step")
+        }
+    }
 }
 #endif
