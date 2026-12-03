@@ -37,7 +37,7 @@ pub struct Verb {
     pub line: &'static str,
     /// `cmux` CLI spellings (leading words) that do it.
     pub cli: &'static [&'static str],
-    /// MCP tool names that do it.
+    /// MCP tool names that do it; one ending in `*` names every tool with that prefix.
     pub mcp: &'static [&'static str],
     /// Agent socket keys (cmux-host) it uses.
     pub socket: &'static [&'static str],
@@ -149,6 +149,19 @@ server listening on PORT here, for one day; anyone with the link opens it.",
             "POST /v1/cloud/machines/{machine}/previews/refresh",
             "POST /v1/cloud/machines/{machine}/previews/{port}/links",
         ],
+        state: State::Works,
+    },
+    Verb {
+        id: "web-browser",
+        line: "Browse the web: browser_repl_open and browser_repl_eval drive a Chrome on this \
+machine (page.goto, page.title(), screenshot()); browser_repl_list and browser_repl_close manage \
+its sessions.",
+        cli: &[],
+        // The browser host's catalog names these tools (cmux-tui `cli/mcp/browser_tools.rs`); the
+        // image ships its Chrome and the bake's agent tools probe calls browser_repl_eval.
+        mcp: &["browser_repl_*"],
+        socket: &[],
+        platform: &[],
         state: State::Works,
     },
     Verb {
@@ -297,12 +310,20 @@ pub fn cli_route(words: &[&str]) -> CliRoute {
 
 /// Whether the `cmux` MCP server may offer and run tool `name` on a Cloud machine.
 pub fn mcp_allows(name: &str) -> bool {
-    VERBS.iter().any(|v| v.state == State::Works && v.mcp.contains(&name))
+    VERBS.iter().any(|v| v.state == State::Works && lists_tool(v, name))
+}
+
+/// Whether `verb` names MCP tool `name`, exactly or by a `prefix*` entry.
+fn lists_tool(verb: &Verb, name: &str) -> bool {
+    verb.mcp.iter().any(|t| match t.strip_suffix('*') {
+        Some(prefix) => name.starts_with(prefix),
+        None => *t == name,
+    })
 }
 
 /// The refusal for MCP tool `name` on a Cloud machine: why, when it is a verb not available yet.
 pub fn mcp_missing(name: &str) -> Option<&'static str> {
-    VERBS.iter().find(|v| v.mcp.contains(&name)).and_then(|v| match v.state {
+    VERBS.iter().find(|v| lists_tool(v, name)).and_then(|v| match v.state {
         State::Missing(why) => Some(why),
         State::Works => None,
     })

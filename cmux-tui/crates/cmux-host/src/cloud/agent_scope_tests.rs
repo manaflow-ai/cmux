@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 
 use super::{
-    CliRoute, PLUMBING, State, VERBS, cli_route, platform_listed, refusal_text, socket_listed,
+    CliRoute, PLUMBING, State, VERBS, cli_route, mcp_allows, mcp_missing, platform_listed,
+    refusal_text, socket_listed,
 };
 
 /// Every non-test Rust file under this crate's `src`.
@@ -144,4 +145,19 @@ fn plumbing_never_shadows_a_verb() {
             );
         }
     }
+}
+
+#[test]
+fn the_machines_own_browser_tools_run() {
+    // The bake's agent tools probe calls browser_repl_eval on a Cloud machine (cmux#71871 refused
+    // it, and every image roll failed until this).
+    for name in
+        ["browser_repl_open", "browser_repl_eval", "browser_repl_list", "browser_repl_close"]
+    {
+        assert!(mcp_allows(name), "{name}");
+        assert_eq!(mcp_missing(name), None, "{name}");
+    }
+    assert!(!mcp_allows("browser_back"), "the person's browser pane stays off a Cloud machine");
+    assert!(!mcp_allows("browser_repl"), "a prefix entry needs its own prefix");
+    assert!(!mcp_allows("workspace_list"));
 }
