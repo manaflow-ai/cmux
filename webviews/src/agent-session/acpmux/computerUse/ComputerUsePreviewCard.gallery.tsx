@@ -170,7 +170,7 @@ const closeHover: Play = async (ctx) => {
   await ctx.hover({ role: "button", name: "Hide Preview" });
 };
 
-/// A close: the card is dismissed for the session, with nothing left where it sat.
+/// A close: the card is dismissed for that run, with nothing left where it sat.
 const close: Play = async (ctx) => {
   await ctx.click({ role: "button", name: "Hide Preview" });
   await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cu-preview") === null);
