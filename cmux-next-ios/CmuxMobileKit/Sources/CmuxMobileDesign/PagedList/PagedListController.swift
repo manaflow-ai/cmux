@@ -626,12 +626,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The rows ``premeasure(_:done:)`` sizes, a few per frame, and what it calls when it is done.
     private var sizingQueue: [Item] = []
     private var sizingNext = 0
-    private var sizingDone: (@MainActor () -> Void)?
+    private var sizingDone: (@MainActor (Bool) -> Void)?
+    /// Frames ``premeasure(_:done:)`` has waited for a row on screen to take the width from.
+    private var sizingWaits = 0
     private var sizingWidth: CGFloat = 0
     private var sizingLink: CADisplayLink?
     private lazy var sizingCell = PagedListCell(frame: .zero)
-    /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``).
-    var preparesFor: ObjectIdentifier?
+    /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``), how to take
+    /// that from it, and where the rows on screen are reported.
+    weak var preparesFor: AnyObject?
+    var detachPrepare: (() -> Void)?
+    var reportScreenRows: ((Int) -> Void)?
     /// The main-thread time ``premeasure(_:done:)`` takes per frame (s).
     static var sizingSlice: CFTimeInterval { 0.004 }
     /// The list layout's estimate for a row it hasn't sized (`UICollectionLayoutListConfiguration`'s).
@@ -999,17 +1004,19 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the rows of one still running (its `done` never runs). Done at once (on the next turn) when
     /// the list can't size rows itself: no cache, list cells (grouped, editable), no row on screen
     /// to take the width from.
-    func premeasure(_ rows: [Item], done: @escaping @MainActor () -> Void) {
+    func premeasure(_ rows: [Item], done: @escaping @MainActor (Bool) -> Void) {
         sizingQueue = []
         sizingNext = 0
         sizingDone = nil
-        guard cachesHeights, !usesListCells, !rows.isEmpty, let width = rowWidth() else {
+        guard cachesHeights, !usesListCells, !rows.isEmpty else {
             stopSizing()
-            DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } }
             return
         }
         sizingQueue = rows
-        sizingWidth = width
+        // No row on screen yet (the list's first update is still to come): taken on a later frame.
+        sizingWidth = rowWidth() ?? 0
+        sizingWaits = 0
         sizingDone = done
         guard sizingLink == nil else { return }
         let link = CADisplayLink(target: PagedListFrameTick { [weak self] in self?.sizeAhead() ?? false },
@@ -1028,8 +1035,20 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func sizeAhead() -> Bool {
         let start = CACurrentMediaTime()
         let textSize = collectionView.traitCollection.preferredContentSizeCategory
-        // The width or text size changed since: the rows would be sized for another layout.
-        if rowWidth().map({ $0 != sizingWidth }) ?? false { sizingNext = sizingQueue.count }
+        if sizingWidth == 0 {
+            guard let width = rowWidth() else {
+                sizingWaits += 1
+                // About two seconds with no row on screen: nothing to size for.
+                if sizingWaits > 120 { finishSizing(false) }
+                return true
+            }
+            sizingWidth = width
+        }
+        // The width changed since: the rows would be sized for another layout.
+        if rowWidth().map({ $0 != sizingWidth }) ?? false {
+            finishSizing(false)
+            return true
+        }
         while sizingNext < sizingQueue.count {
             let item = sizingQueue[sizingNext]
             sizingNext += 1
@@ -1038,13 +1057,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         if probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
         guard sizingNext >= sizingQueue.count else { return true }
+        finishSizing(true)
+        return true
+    }
+
+    private func finishSizing(_ sized: Bool) {
         stopSizing()
         sizingQueue = []
         sizingNext = 0
         let done = sizingDone
         sizingDone = nil
-        done?()
-        return true
+        done?(sized)
     }
 
     /// Sizes `item` as its cell would at `width` (a cell off screen with the list's traits) and keeps
@@ -1619,6 +1642,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func report(_ id: Item.ID) {
         guard let onReading, id != lastReported else { return }
         lastReported = id
+        if let reportScreenRows {
+            reportScreenRows(collectionView.indexPathsForVisibleItems.count(where: { indexPath in
+                if case .row? = dataSource.itemIdentifier(for: indexPath) { true } else { false }
+            })
+        }
         onReading(id)
     }
 

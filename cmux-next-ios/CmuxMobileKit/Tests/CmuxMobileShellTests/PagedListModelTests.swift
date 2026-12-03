@@ -399,7 +399,7 @@ struct PagedListModelGuardTests {
         script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
         let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
         var asked: [[Int]] = []
-        var answer: (@MainActor () -> Void)?
+        var answer: (@MainActor (Bool) -> Void)?
         model.prepare = { rows, done in
             asked.append(rows.map(\.id))
             answer = done
@@ -420,7 +420,7 @@ struct PagedListModelGuardTests {
         model.reading(131)
         #expect(model.windowMoves == moves)
         #expect(asked.count == 1, "a one-row jitter dropped the rows read ahead")
-        answer?()
+        answer?(true)
         #expect(model.windowMoves == moves + 1, "the window did not move once its rows were sized")
         // By the rows read ahead (50...199), all in memory, though the reader went on while it waited.
         #expect(model.items.first?.id == 50 && model.items.last?.id == 199)
@@ -430,6 +430,44 @@ struct PagedListModelGuardTests {
         await drain(model)
         // The next rows ahead are handed over in turn.
         #expect(asked.count == 2 && asked.last?.first == 200, "the next rows ahead were not handed over: \(asked.count)")
+    }
+
+    /// A screen showing more rows than the window's middle leaves (a tall sheet of short rows): its
+    /// top row never strays far enough to move the window, so the list's ask at the window's end
+    /// moves it, by the rows read ahead. Before, the window stopped there for good, its edge spinning.
+    @Test func aTallScreenAtTheWindowsEndMovesItWhenTheListAsks() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        // 90 shown (0...89), 30 rows on screen: the top row goes at most to 60.
+        model.screenRows = 30
+        for id in 0 ... 60 {
+            model.reading(id)
+            await model.loadMore()
+            await drain(model)
+        }
+        #expect(model.windowMoves > 0, "the window never moved under a screen at its end")
+        #expect((model.items.last?.id ?? 0) > 89, "the rows past the window never came: \(model.items.last?.id ?? -1)")
+        #expect(model.items.contains { $0.id == 60 }, "the window moved past the row being read")
+        #expect(model.valuesInMemory <= 120)
+    }
+
+    /// The margin a waiting move keeps is counted from the screen's leading row, not its top one:
+    /// with 20 rows on screen, a move due with the top row at 125 (the screen ending at 144, 5 rows
+    /// from the window's end) goes at once.
+    @Test func aWaitingMoveCountsItsMarginFromTheScreensLeadingRow() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        model.prepare = { _, _ in }
+        await model.loadFirst()
+        await drain(model)
+        model.screenRows = 20
+        let moves = model.windowMoves
+        model.reading(125)
+        #expect(model.windowMoves == moves + 1, "the move waited with the screen at the window's end")
     }
 
     /// A list attached after the rows read ahead landed (a source with its first page on hand

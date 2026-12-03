@@ -129,15 +129,26 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The reader last moved toward the older rows (true) or the newer ones: the side read ahead.
     @ObservationIgnored private var headingOlder = true
     /// Sizes rows before a move shows them (the list sets it, ``PagedList``): the rows read ahead,
-    /// all landed, then a call back once their heights are known. Nil: moves never wait.
-    @ObservationIgnored var prepare: (@MainActor ([Item], @escaping @MainActor () -> Void) -> Void)? {
+    /// all landed, then a call back once their heights are known (true) or the list could not size
+    /// them (false: the move goes ahead without). Nil: moves never wait.
+    @ObservationIgnored var prepare: (@MainActor ([Item], @escaping @MainActor (Bool) -> Void) -> Void)? {
         didSet {
-            // A new list (or none): what the old one was sizing is asked of this one.
+            // A new list (or none): its height cache is its own, so everything is asked of it again.
             preparing = []
+            prepared.removeAll()
+            unsizable.removeAll()
             prepareRun &+= 1
             prepareAhead()
         }
     }
+    /// Rows the list shows on screen at once (it reports them, ``PagedList``): the window keeps the
+    /// screen in its middle, not only its top row. 0: unknown (the reported row alone).
+    @ObservationIgnored var screenRows = 0
+    /// The rows read ahead the list said it could not size: no move waits on them.
+    @ObservationIgnored private var unsizable: Set<Item.ID> = []
+    /// A move the list asked for at the window's end (``moveWindow(older:end:)``): toward the older
+    /// rows (true) or the newer ones, applied by the next rebuild.
+    @ObservationIgnored private var forcedMove: Bool?
     /// Rows the reader has gone back against ``headingOlder`` since it last went that way.
     @ObservationIgnored private var backtrack = 0
     /// The rows read ahead the list has sized (``prepare``), and the ones it is sizing.
@@ -372,7 +383,19 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // A reader in the window moves it itself (``reading(_:)``), and its direction is its own: the
         // list asks for both ends on every scroll step while both are near (a short window, short
         // rows), which must not swap the rows read ahead back and forth.
-        if let reader, windowIDs.contains(reader) { return }
+        // Only a screen already at the window's end on the asked side moves it from here: one that
+        // shows more rows than the window's middle leaves can't get its reported row to stray.
+        if let reader, let at = windowIDs.firstIndex(of: reader), let size = windowSize {
+            let screen = onScreen(at, count: windowIDs.count)
+            let toEnd = older ? windowIDs.count - 1 - screen.upperBound : screen.lowerBound
+            let end = older ? windowIDs.last : windowIDs.first
+            guard toEnd <= Self.edgeMargin(size), end != (older ? order.tail : order.head) else { return }
+            headingOlder = older
+            backtrack = 0
+            forcedMove = older
+            rebuild()
+            return
+        }
         headingOlder = older
         backtrack = 0
         reader = end
@@ -503,8 +526,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         values[item.id] = item
         if spill != nil { dirty.insert(item.id) }
         if inFlight.contains(item.id) { staleReads.insert(item.id) }
-        // A row read ahead with a new value: sized again before a move waits on it.
+        // A row read ahead with a new value: sized again before a move waits on it (a sizing running
+        // has the old value: asked again).
         prepared.remove(item.id)
+        unsizable.remove(item.id)
+        if preparing.contains(item.id) {
+            preparing = []
+            prepareRun &+= 1
+        }
     }
 
     private func replaceAll(_ fresh: [Item]) {
@@ -588,19 +617,25 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         if let start = windowStart, !order.contains(start) { windowStart = nil }
         let span = Self.shown(size)
         var ids = order.ids(from: windowStart ?? order.head, count: span)
+        let force = forcedMove
+        forcedMove = nil
         if let reader, order.contains(reader) {
             let at = ids.firstIndex(of: reader)
-            if let at, strays(at, in: ids, size: span) {
-                if moveWaits(at, in: ids) {
+            if let at, force != nil || strays(at, in: ids, size: span) {
+                if force == nil, moveWaits(at, in: ids) {
                     moveWaiting = true
                 } else {
-                    // Toward the middle by at most the rows read ahead (a reader that went on while the
-                    // move waited is a little past it): the move takes only rows in memory.
+                    // Toward the middle (or the end the list asked for) by at most the rows read ahead
+                    // (a reader that went on while the move waited is a little past it), so the move
+                    // takes only rows in memory; never past the reader.
                     let reach = PagedListMemory.readAhead(window: size)
-                    let shift = at - span / 2
-                    let start = shift > 0 ? ids[min(shift, reach)] : order.walkBack(from: ids[0], steps: min(-shift, reach))
-                    windowStart = start == order.head ? nil : start
-                    ids = order.ids(from: windowStart ?? order.head, count: span)
+                    var shift = force.map { $0 ? reach : -reach } ?? (middle(at, count: ids.count) - span / 2)
+                    shift = shift > 0 ? min(shift, reach, at) : -min(-shift, reach, ids.count - 1 - at)
+                    if shift != 0 {
+                        let start = shift > 0 ? ids[shift] : order.walkBack(from: ids[0], steps: -shift)
+                        windowStart = start == order.head ? nil : start
+                        ids = order.ids(from: windowStart ?? order.head, count: span)
+                    }
                 }
             } else if at == nil {
                 // The reader is outside the window (a jump): the window centers on it.
@@ -668,7 +703,21 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// each. They never move past either end of the list.
     private func strays(_ at: Int, in ids: [Item.ID], size: Int) -> Bool {
         let reach = PagedListMemory.readAhead(window: windowSize ?? size)
-        return (at <= size / 2 - reach && ids.first != order.head) || (at >= size / 2 + reach && ids.last != order.tail)
+        let mid = middle(at, count: ids.count)
+        return (mid <= size / 2 - reach && ids.first != order.head) || (mid >= size / 2 + reach && ids.last != order.tail)
+    }
+
+    /// The rows on screen in a window of `count` rows whose reported row (the top one) is at `at`:
+    /// toward the newer rows from it in an `.up` list, the older ones in a `.down` one.
+    private func onScreen(_ at: Int, count: Int) -> ClosedRange<Int> {
+        let rows = max(1, screenRows)
+        return direction == .down ? at ... min(count - 1, at + rows - 1) : max(0, at - rows + 1) ... at
+    }
+
+    /// The middle of the screen (``onScreen(_:count:)``).
+    private func middle(_ at: Int, count: Int) -> Int {
+        let screen = onScreen(at, count: count)
+        return (screen.lowerBound + screen.upperBound) / 2
     }
 
     /// Whether a move due with the reader at `at` in the rows shown `ids` waits for the list to size
@@ -677,10 +726,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// A reader within ``edgeMargin(_:)`` rows of the window's end on its side, or heading away from
     /// the rows read ahead, moves it at once, as with no list to size them.
     private func moveWaits(_ at: Int, in ids: [Item.ID]) -> Bool {
-        guard prepare != nil, let size = windowSize, !stageIDs.isEmpty else { return false }
-        let older = at >= ids.count / 2
+        guard prepare != nil, let size = windowSize, !stageIDs.isEmpty, stageIDs != unsizable else { return false }
+        let older = middle(at, count: ids.count) >= ids.count / 2
         guard older == headingOlder else { return false }
-        let toEnd = older ? ids.count - 1 - at : at
+        // From the screen's leading row: the one that reaches the window's end first.
+        let screen = onScreen(at, count: ids.count)
+        let toEnd = older ? ids.count - 1 - screen.upperBound : screen.lowerBound
         guard toEnd > Self.edgeMargin(size) else { return false }
         return !stageIDs.isSubset(of: prepared)
     }
@@ -692,17 +743,17 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// Asks the list to size the rows read ahead (``prepare``) once they have all landed; a move
     /// waiting for them applies when it answers.
     private func prepareAhead() {
-        guard let prepare, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), preparing != stageIDs,
+        guard let prepare, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), preparing != stageIDs, stageIDs != unsizable,
               stageIDs.allSatisfy({ staged[$0] != nil }) else { return }
         let ids = stageIDs
         preparing = ids
         prepareRun &+= 1
         let run = prepareRun
         // Nearest the window first: the rows the reader reaches first.
-        prepare(aheadIDs.compactMap { staged[$0] }) { [weak self] in
+        prepare(aheadIDs.compactMap { staged[$0] }) { [weak self] sized in
             guard let self, run == self.prepareRun else { return }
             self.preparing = []
-            self.prepared.formUnion(ids)
+            if sized { self.prepared.formUnion(ids) } else { self.unsizable = ids }
             guard self.moveWaiting else { return }
             if self.rebuilding {
                 DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.rebuild() } }

@@ -520,7 +520,9 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
-        windowPrepare = PagedListWindowPrepare(model: ObjectIdentifier(model)) { model.prepare = $0 }
+        windowPrepare = PagedListWindowPrepare(model: model, attach: { model.prepare = $0 },
+                                               detach: { [weak model] in model?.prepare = nil },
+                                               screenRows: { [weak model] in model?.screenRows = $0 })
     }
 
     /// A list over a ``PagedListModel`` whose rows show in sections: `sections` groups the rows the
@@ -540,7 +542,9 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
-        windowPrepare = PagedListWindowPrepare(model: ObjectIdentifier(model)) { model.prepare = $0 }
+        windowPrepare = PagedListWindowPrepare(model: model, attach: { model.prepare = $0 },
+                                               detach: { [weak model] in model?.prepare = nil },
+                                               screenRows: { [weak model] in model?.screenRows = $0 })
     }
 }
 
@@ -625,8 +629,12 @@ struct PagedListEdgeView: View {
 /// (``PagedListModel/prepare``).
 struct PagedListWindowPrepare<Item> {
     /// The model it attaches to: attached once per list and model, not on every update.
-    let model: ObjectIdentifier
-    let attach: @MainActor (@escaping @MainActor ([Item], @escaping @MainActor () -> Void) -> Void) -> Void
+    let model: AnyObject
+    let attach: @MainActor (@escaping @MainActor ([Item], @escaping @MainActor (Bool) -> Void) -> Void) -> Void
+    /// Takes the list's sizing back from the model (the list moved to another model).
+    let detach: @MainActor () -> Void
+    /// The rows on screen, as the list reports the row being read.
+    let screenRows: @MainActor (Int) -> Void
 }
 
 /// Everything the UIKit side reads from a ``PagedList`` on each update.
@@ -702,10 +710,13 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.listHeaderID = listHeaderID
         controller.listFooterID = listFooterID
         // A windowed model's moves wait for the list to size the rows they bring (I9-4).
-        if let windowPrepare, controller.preparesFor != windowPrepare.model {
+        if let windowPrepare, controller.preparesFor !== windowPrepare.model {
+            controller.detachPrepare?()
             controller.preparesFor = windowPrepare.model
+            controller.detachPrepare = windowPrepare.detach
+            controller.reportScreenRows = windowPrepare.screenRows
             windowPrepare.attach { [weak controller] rows, done in
-                guard let controller else { return done() }
+                guard let controller else { return done(false) }
                 controller.premeasure(rows, done: done)
             }
         }

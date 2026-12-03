@@ -135,7 +135,11 @@ that come land in one update, with no disk read and no second update between, on
 list sizes the rows read ahead into its height cache once they land, about 4 ms of main-thread time per
 frame, and a move that is due waits until they are all sized, so its update lays them out at known heights
 with no SwiftUI sizing inside it; a reader within a quarter of the read-ahead of the window's end (12 rows
-of 200) moves it at once, sized or not, and a move never shifts by more than the rows read ahead. At most N values are in memory,
+of 200, counted from the screen's leading row) moves it at once, sized or not, and a move never shifts by
+more than the rows read ahead. The list reports how many rows are on screen, and the window keeps the
+screen in its middle. A screen that shows more rows than the window's middle leaves can't stray far
+enough on its own, so the list's ask at the window's end (`loadMore`, `loadNewer`) moves the window then.
+A turn takes 12 rows back, so a row of jitter keeps the rows read ahead. At most N values are in memory,
 the rows read ahead included. Values that leave go to the list's spill file (`PagedListSpill`, one append-only
 file in Caches, an index in memory, one serial queue off the main thread), or stay as read-ahead rows
 when the reader turns back toward them. The list shows the contiguous run in memory and an edge (spinner) at a side still
