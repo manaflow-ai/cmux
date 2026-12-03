@@ -2080,6 +2080,9 @@ export class AcpmuxDirectClient {
   private shedFollowingGeneration?: number;
   /// Count of next mid-turn shed (`HELD_RETRY`)
   private shedRetryAt = 0;
+  /// A turn's end waiting for the view to draw its fold before it sheds (`shedAfterFold`): the fold draws the
+  /// turn's records in a few rows, so the row the view kept from before it is not the one it keeps from after.
+  private foldShed?: ReturnType<typeof setTimeout>;
   /// Running turn's opening seq: under `HELD_KEPT` sheds at `turn_result`. Undefined: opened unheld.
   private turnOpenedSeq?: number;
   /// Oldest held `native_history`: older end.
@@ -7800,7 +7803,7 @@ export class AcpmuxDirectClient {
     }
     if (event.dir === "mux" && event.kind === "turn_result" && event.sessionId) {
       this.checkFinishedTurn(event.sessionId, event.seq);
-      this.shedOlderHeld();
+      this.shedAfterFold();
     } else if (
       this.events.length > HELD_RECORDS &&
       this.events.length >= this.shedRetryAt &&
@@ -7878,6 +7881,54 @@ export class AcpmuxDirectClient {
   setKeepFrom(rowId: string | null, at?: number): void {
     this.keepFromRow = rowId ?? undefined;
     this.keepFromAt = rowId === null ? undefined : at;
+    // The view drew past a turn's end: shed now, below the row it shows over the fold.
+    if (rowId !== null && this.foldShed !== undefined) this.runFoldShed();
+  }
+
+  /// How long a turn's end waits for the view to say what it draws over the fold (`setKeepFrom`) before it
+  /// sheds anyway: a view whose top row did not change says nothing.
+  private static readonly FOLD_SHED_MS = 250;
+
+  /// A turn's end sheds (`shedOlderHeld`) once the view has drawn its fold. Shed at the record, the cut kept from
+  /// the row the view showed inside the running turn; the fold then drew the turn's held records in a few rows and
+  /// the view reached above them into shed history, bare until a page came back
+  /// (https://github.com/manaflow-ai/cmux/issues/73317). No view keeping rows (hidden, a test's client): at once.
+  /// Held history that holds no turn before the one that ended (the turns before it let go of while it ran, the
+  /// view's top inside it) draws nothing over the fold: the page above is read now, not once the view finds the
+  /// band bare.
+  private shedAfterFold(): void {
+    const opened = this.endedTurnPrompt();
+    if (opened !== undefined && opened > 1 && this.seqHistoryLeft())
+      // Through the record before its prompt: the turn above it, not only the turn's own steps.
+      void this.loadOlder(opened - 1, true).catch(() => {
+        // The view asks again when it finds its top bare (VirtualTranscript `checkOlder`).
+      });
+    if (this.keepFromRow === undefined) return this.shedOlderHeld();
+    if (this.foldShed !== undefined) return;
+    this.foldShed = setTimeout(() => this.runFoldShed(), AcpmuxDirectClient.FOLD_SHED_MS);
+  }
+
+  /// The seq of the prompt that opened the turn that just ended, when no turn before it is held: its own
+  /// prompt is the oldest held turn start, or the held records start inside it (`turnOpener`). Else undefined.
+  private endedTurnPrompt(): number | undefined {
+    let starts = 0;
+    let newest: number | undefined;
+    for (let index = this.events.length - 1; index >= 0 && starts < 2; index -= 1) {
+      const event = this.events[index]!;
+      if (!startsTurn(event) || !endsTurnBefore(this.events, index)) continue;
+      starts += 1;
+      newest ??= event.seq;
+    }
+    if (starts >= 2) return undefined;
+    const opener = this.turnOpener;
+    if (newest === undefined) return opener && opener.sessionId === this.selectedSessionId ? opener.seq : undefined;
+    return newest;
+  }
+
+  private runFoldShed(): void {
+    clearTimeout(this.foldShed);
+    this.foldShed = undefined;
+    if (!this.closed) this.shedOlderHeld();
   }
 
   /// Past `HELD_RECORDS`, an open chat sheds its oldest records so memory and per-update work stay flat
@@ -7976,14 +8027,14 @@ export class AcpmuxDirectClient {
       });
     cut = unspanned(cut);
     // Never above the view's oldest row (`setKeepFrom`): cutting past it left under a screen, the view reread
-    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). Held only within `HELD_KEPT`
-    // extra records; else the count cuts. keepAt: held index of the view row's oldest record; rows with no id
-    // (fold, date line, header, turns.ts) match by start time; unmatched keeps all within `HELD_KEPT`.
+    // it and the next record shed it again (~7/s at 60 chunks, 2,000 lines/s). However many records that row
+    // and those under it hold: a fold (a long turn's "Worked for", a command that streamed thousands of output
+    // lines) draws them in a few rows, and a count cut under it left the view bare above them until a page came
+    // back (https://github.com/manaflow-ai/cmux/issues/73317). The view moves on as rows come; the next shed
+    // cuts there. keepAt: held index of the view row's oldest record; rows with no id (fold, date line, header,
+    // turns.ts) match by start time; a row matched by neither keeps nothing (the count cuts).
     const keepAt = this.keepFromRow === undefined ? undefined : this.keepFromIndex(this.keepFromRow, this.keepFromAt);
-    if (keepAt !== undefined && cut > 0 && keepAt < cut) {
-      const kept = unspanned(keepAt);
-      if (cut - kept <= HELD_KEPT) cut = kept;
-    }
+    if (keepAt !== undefined && cut > 0 && keepAt < cut) cut = unspanned(keepAt);
     // Moved: clean turn start, else its prompt opens.
     if (cut > 0 && cut !== chosen)
       opener = startsTurn(this.events[cut]!) && endsTurnBefore(this.events, cut) ? undefined : this.openerBefore(cut);
@@ -8117,13 +8168,14 @@ export class AcpmuxDirectClient {
     }
   }
 
-  /// Held index to keep from for `rowId`: its oldest record, else first at/after `at`, else 0.
-  private keepFromIndex(rowId: string, at: number | undefined): number {
+  /// Held index to keep from for `rowId`: its oldest record, else first at/after `at`, else undefined (no
+  /// held record says where it is).
+  private keepFromIndex(rowId: string, at: number | undefined): number | undefined {
     const seq = this.rows.orderOf(rowId);
     if (seq !== Infinity) return firstHeldFrom(this.events, seq);
-    if (at === undefined) return 0;
+    if (at === undefined) return undefined;
     const index = this.events.findIndex((event) => event.at >= at);
-    return index < 0 ? 0 : index;
+    return index < 0 ? undefined : index;
   }
 
   /// Drops held `events[start, end)` (a run at either end) and rows only they drew, in place: no refold;
@@ -18404,6 +18456,8 @@ export class AcpmuxDirectClient {
   }
   /// onclose skips a let-go socket; settle here.
   close(): void {
+    clearTimeout(this.foldShed);
+    this.foldShed = undefined;
     if (this.promptStartTimer !== undefined) clearTimeout(this.promptStartTimer);
     this.promptStartTimer = undefined;
     this.raceListeners.clear();

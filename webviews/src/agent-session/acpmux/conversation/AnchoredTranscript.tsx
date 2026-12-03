@@ -67,7 +67,7 @@ export type AnchoredTranscriptProps = {
   registry?: NativeRegistry;
   githubRepository?: string;
   canLoadOlder?: boolean;
-  onLoadOlder?: (fill: boolean, rising: boolean) => Promise<void>;
+  onLoadOlder?: (fill: boolean, rising: boolean, near: boolean) => Promise<void>;
   /** The composer's stack, which floats over the scroller's foot: the last row ends above it. */
   dock?: HTMLElement | null;
   /** Whether the pane draws Jump to latest, and the agent is still working (its label). */
@@ -295,7 +295,8 @@ export function AnchoredTranscript({
     );
     if (canLoadOlder && onLoadOlder && !loadingOlder.current && top < node.clientHeight * OLDER_VIEWPORTS) {
       loadingOlder.current = true;
-      void onLoadOlder(false, true).finally(() => (loadingOlder.current = false));
+      // Read-ahead: the anchored list always draws rows from its scroll top, so no band above them is in sight.
+      void onLoadOlder(false, true, false).finally(() => (loadingOlder.current = false));
     }
   }, [canLoadOlder, onLoadOlder]);
 
