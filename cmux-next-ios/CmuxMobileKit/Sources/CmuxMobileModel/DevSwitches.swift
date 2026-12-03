@@ -73,6 +73,11 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // A pick in the New Tab menu opens its tab here at once and the Mac's tab takes it over,
+        // or waits for the Mac's tab (WorkspaceTabsSource.newTabNowKey; paged strip lane).
+        DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
+            "on": "Open at once", "off": "Wait for the Mac",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
