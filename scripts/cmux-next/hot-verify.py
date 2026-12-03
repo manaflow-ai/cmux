@@ -2060,7 +2060,7 @@ def widen_sparse(tree: Path) -> None:
     (gen-strings.mjs: ENOENT release-notes/next/highlights, 2026-11-22). Adding is all it does; nothing leaves."""
     if git(tree, "config", "--bool", "core.sparseCheckout", check=False).strip() != "true":
         return
-    done = subprocess.run([sys.executable, str(inputs_script(tree)), str(tree), "--inputs"],
+    done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
                           capture_output=True, text=True, timeout=120)
     if done.returncode != 0:
         raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
