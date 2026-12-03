@@ -61,6 +61,8 @@ struct PagedListFocusTests {
     /// window's first row) don't move the window off the focused row until the list reports it.
     @Test func aFocusedRowHoldsTheWindowUntilTheListReportsIt() async {
         let model = await windowed(1000)
+        // No real time in the test: the hold lasts until the list reports the row.
+        model.focusHold = 600
         model.reading(10)
         #expect(model.focus(on: 700))
         model.reading(12)
@@ -75,6 +77,37 @@ struct PagedListFocusTests {
         model.reading(700)
         model.reading(first)
         #expect(model.readingID == first)
+    }
+
+    /// I7-1: a focused row that leaves the model ends the hold, and the last report it dropped
+    /// becomes the reader.
+    @Test func aFocusedRowThatLeavesEndsTheHold() async {
+        let model = await windowed(1000)
+        model.focusHold = 600
+        #expect(model.focus(on: 700))
+        await drain(model)
+        model.reading(660)
+        #expect(model.readingID == 700, "a report moved the reader during the hold")
+        model.remove(700)
+        #expect(model.readingID == 660, "the hold outlived its row")
+        model.reading(670)
+        #expect(model.readingID == 670)
+    }
+
+    /// I7-1: the hold runs out on its own with nothing more reported, and the last report it
+    /// dropped becomes the reader (the list never reports a row twice).
+    @Test func aFocusHoldRunsOutWithoutAnotherReport() async {
+        let model = await windowed(1000)
+        model.focusHold = 0.05
+        #expect(model.focus(on: 700))
+        await drain(model)
+        model.reading(680)
+        let deadline = Date().addingTimeInterval(3)
+        while model.readingID != 680, Date() < deadline {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            await drain(model)
+        }
+        #expect(model.readingID == 680)
     }
 
     /// I7-1: a row the model hasn't read is refused, and nothing moves.

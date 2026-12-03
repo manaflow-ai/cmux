@@ -111,6 +111,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// list's reports of other rows (the old rows it still shows while the new window is read from
     /// disk, or the new window's first row) don't move the window off it meanwhile.
     @ObservationIgnored private var focused: (id: Item.ID, until: Date)?
+    /// The last row the list reported while the hold dropped its reports: the reader once the hold
+    /// ends without the list reporting the focused row (the list doesn't report a row twice).
+    @ObservationIgnored private var droppedReport: Item.ID??
+    @ObservationIgnored private var focusSerial = 0
+    /// How long a focus holds the window against the list's other reports (tests set it).
+    @ObservationIgnored var focusHold: TimeInterval = 1
     @ObservationIgnored private var reads: Set<Item.ID> = []
     /// Disk reads belong to this generation: a list read again from its first page drops older answers.
     @ObservationIgnored private var readGeneration = 0
@@ -343,11 +349,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// the middle half of its window, reading rows back from disk ahead of the reader.
     public func reading(_ id: Item.ID?) {
         if let hold = focused {
-            // The focused row is the reader until the list reports it, or the hold runs out with its
-            // value in memory (the list may never scroll to it).
-            if id == hold.id || (Date() >= hold.until && values[hold.id] != nil) {
+            // The focused row is the reader until the list reports it, the row leaves the model, or the
+            // hold runs out with no disk read pending for it (the list may never scroll to it).
+            if id == hold.id || !focusHoldLasts(hold) {
                 focused = nil
+                droppedReport = nil
             } else {
+                droppedReport = .some(id)
                 return
             }
         }
@@ -372,9 +380,42 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         guard order.contains(id) else { return false }
         guard windowSize != nil else { return true }
         reader = id
-        focused = (id, Date().addingTimeInterval(1))
+        focused = (id, Date().addingTimeInterval(focusHold))
+        droppedReport = nil
+        focusSerial += 1
+        let serial = focusSerial
         rebuild()
+        // The hold runs out even if the list reports nothing more (it rests on a row it reported).
+        DispatchQueue.main.asyncAfter(deadline: .now() + focusHold) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.focusSerial == serial else { return }
+                self.checkFocusHold()
+            }
+        }
         return true
+    }
+
+    private func focusHoldLasts(_ hold: (id: Item.ID, until: Date)) -> Bool {
+        guard order.contains(hold.id) else { return false }
+        if Date() < hold.until { return true }
+        return values[hold.id] == nil && !reads.isEmpty
+    }
+
+    /// Ends a focus hold that no longer lasts, and makes the last report it dropped the reader.
+    private func checkFocusHold() {
+        guard let hold = focused, !focusHoldLasts(hold) else {
+            if focused != nil {
+                // Still reading the row back: look again shortly.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    MainActor.assumeIsolated { self?.checkFocusHold() }
+                }
+            }
+            return
+        }
+        focused = nil
+        let dropped = droppedReport
+        droppedReport = nil
+        if let dropped { reading(dropped) }
     }
 
     /// The reader asked for the newest rows (a "N new" pill, a jump): the window goes to the head.
@@ -384,6 +425,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         reader = nil
         windowStart = nil
         focused = nil
+        droppedReport = nil
         rebuild()
     }
 
@@ -454,6 +496,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.remove(removed)
         if phase != .loaded, !order.isEmpty { phase = .loaded }
         rebuild()
+        if let hold = focused, !order.contains(hold.id) { checkFocusHold() }
     }
 
     // MARK: The window
@@ -475,6 +518,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         windowStart = nil
         reader = nil
         focused = nil
+        droppedReport = nil
         unseenNewest = 0
         for item in fresh {
             order.append(item.id)
@@ -608,6 +652,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             lostRows += lost.count
         }
         rebuild()
+        if let hold = focused, !order.contains(hold.id) { checkFocusHold() }
     }
 
     private func isFailed(_ edge: PagedListEdge) -> Bool {
