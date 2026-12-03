@@ -8,7 +8,7 @@ import XCTest
 /// picture is not taken here: it is a real Codex session on a Mac, opened from a simulator.
 /// The asset catalog's copies have the clean 9:41 status bar, which a UI test can't set: the same
 /// scene as a fleet `shots` step, e.g. `cmux-next-ios-sim.sh shots statusbar=clean
-/// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com,-cmux-mobile-demo,ws-browser-idle`.
+/// browser=SHOT_WAIT=15,CMUX_MOBILE_DEMO_BROWSER_URL=https://cmux.com/?demo,-cmux-mobile-demo,ws-browser-idle`.
 final class OnboardingTourShotsUITests: UIStateCaptureCase {
     @MainActor
     func testTourScreens() {
@@ -18,9 +18,9 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
             Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], ready: .clock(6)),
             Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], ready: .clock(6)),
             Scene(group: g, id: "browser", args: ["-cmux-mobile-demo", "ws-browser-idle"],
-                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com"], ready: .clock(6)) { app in
-                // The live page has loaded once its line under the headline shows (the headline itself
-                // rotates: "built for Codex", "for Claude Code", "for multitasking").
+                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com/?demo"], ready: .clock(6)) { app in
+                // The live page has loaded once its line under the headline shows. `?demo` holds cmux.com's
+                // typed headline on "multitasking", with no cursor, so both looks say the same.
                 let line = app.webViews.staticTexts
                     .matching(NSPredicate(format: "label CONTAINS[c] %@", "native macOS terminal")).firstMatch
                 guard line.waitForExistence(timeout: 40) else { return "cmux.com did not load" }
