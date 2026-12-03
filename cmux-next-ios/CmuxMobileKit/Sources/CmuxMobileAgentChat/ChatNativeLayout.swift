@@ -550,6 +550,25 @@ final class ChatNativeLayouts {
         return layout
     }
 
+    #if DEBUG
+    /// Tests: rows whose off-main layout waits for ``releaseHeld()``, as a slow host's late batch
+    /// does, on demand instead of by chance.
+    var hold: ((String) -> Bool)?
+    private var held: [String: Job] = [:]
+    private var heldReady: (@MainActor ([String]) -> Void)?
+    var heldCount: Int { held.count }
+
+    /// Lays the held rows out off the main thread now, in one batch run, and holds no more.
+    func releaseHeld() {
+        hold = nil
+        let jobs = Array(held.values)
+        held = [:]
+        guard let ready = heldReady, !jobs.isEmpty else { return }
+        heldReady = nil
+        prepare(jobs, urgent: false, ready: ready)
+    }
+    #endif
+
     /// Rows in the first off-main batch; each next one is twice the last, up to `batchLimit` (few
     /// landings, so few reloads, on a long transcript). A batch is the most a superseded environment
     /// still lays out: a width change (a rotation, a Split View or Stage Manager resize, each step of
@@ -563,6 +582,14 @@ final class ChatNativeLayouts {
     /// is dropped and the batches after it are not made.
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
+        var jobs = jobs
+        #if DEBUG
+        if let hold {
+            for job in jobs where hold(job.id) { held[job.id] = job }
+            jobs.removeAll { hold($0.id) }
+            heldReady = ready
+        }
+        #endif
         let generation = generation
         let fresh = jobs.filter { queued[$0.id] != Queued(generation: generation, revision: $0.revision, expanded: $0.expanded) }
         guard !fresh.isEmpty else { return }
