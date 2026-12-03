@@ -384,7 +384,6 @@ struct EmbeddedTerminalControllerView: UIViewControllerRepresentable {
         // Kept by the container: the controller is shared by every page of the tab, and the
         // one holding it must lay it out for its own page, not for the last page that updated.
         container.pageInsets = UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0)
-        container.pageChromeTop = chromeTop ?? insets.top
         guard controller.parent === container else { return }
         controller.setEmbeddedInsets(UIEdgeInsets(top: insets.top, left: 0, bottom: insets.bottom, right: 0))
         // Zoomed into the grid or mid-swipe the page is a picture: SwiftUI's
@@ -474,9 +473,8 @@ final class EmbeddedTerminalContainer: UIViewController {
     /// one goes, even one that never reached a window (a page SwiftUI built and dropped at launch
     /// left the page on screen with an empty container, a black page).
     private weak var previousHolder: EmbeddedTerminalContainer?
-    /// This page's insets and chrome line, applied to the terminal whenever this page takes it.
+    /// This page's insets, applied to the terminal whenever this page takes it.
     var pageInsets: UIEdgeInsets?
-    var pageChromeTop: CGFloat?
 
     deinit {
         let terminal = terminal, previous = previousHolder
@@ -509,7 +507,6 @@ final class EmbeddedTerminalContainer: UIViewController {
         // Laid out for this page: a page that held it before left its own insets on it (the
         // composer and rows sat 26 pt off on a cold launch, over each other on the phone).
         if let pageInsets { terminal.setEmbeddedInsets(pageInsets) }
-        if let pageChromeTop, terminal.needsChromeTop(pageChromeTop) { terminal.setChromeTop(pageChromeTop) }
     }
 }
 #endif
