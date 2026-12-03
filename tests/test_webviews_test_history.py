@@ -1240,7 +1240,12 @@ class Workflow(unittest.TestCase):
         self.assertIn("base_bundle_same != 'true'", producer["if"])
         for red, same in ((False, False), (True, False), (True, True)):
             with self.subTest(red=red, same=same), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
+                # RUNNER_TEMP sits beside the checkout, as on a runner, not in it: a runner whose git keeps a state
+                # file in RUNNER_TEMP (.git-invocation-counts.json) had it committed by `git add .` and rewritten by
+                # the next git call, and the plan's `git checkout` of the base refused to overwrite it.
+                root = Path(tmp) / "checkout"
+                runner_temp = Path(tmp) / "runner-temp"
+                runner_temp.mkdir()
                 (root / "scripts/cmux-next").mkdir(parents=True)
                 (root / "scripts/ci").mkdir(parents=True)
                 (root / "scripts/ci/webviews_test_history.py").write_text(SCRIPT.read_text())
@@ -1248,7 +1253,8 @@ class Workflow(unittest.TestCase):
                 (root / "webviews/test").mkdir(parents=True)
                 (root / "webviews/test/one.test.ts").write_text("test")
                 (root / "input").write_text("base")
-                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=tmp, GITHUB_OUTPUT=str(root / "output"), REACT_APPS_CLASS="full"))
+                env = git_fixture_env.fixture_env(dict(os.environ, RUNNER_TEMP=str(runner_temp),
+                                                       GITHUB_OUTPUT=str(runner_temp / "output"), REACT_APPS_CLASS="full"))
                 def git(*args):
                     return subprocess.check_output(["git", *args], cwd=root, env=env, text=True).strip()
                 git("init", "-q")
@@ -1260,14 +1266,14 @@ class Workflow(unittest.TestCase):
                 git("add", ".")
                 git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-qm", "head")
                 head = git("rev-parse", "HEAD")
-                duration = root / "webviews-durations"
+                duration = runner_temp / "webviews-durations"
                 duration.mkdir()
                 (duration / "base-reds.json").write_text(json.dumps({"inputs": "fixture", "red": ["test/one.test.ts > test"] if red else []}))
                 (duration / "manifest.json").write_text("{}")
                 result = subprocess.run(["bash", "-e", "-c", plan], cwd=root, env=env, capture_output=True, text=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(git("rev-parse", "HEAD"), head, "planning restores the source checkout")
-                output = (root / "output").read_text() if (root / "output").exists() else ""
+                output = (runner_temp / "output").read_text() if (runner_temp / "output").exists() else ""
                 self.assertEqual("ref=" in output, red)
                 self.assertEqual("same=true" in output, red and same)
                 if red:
