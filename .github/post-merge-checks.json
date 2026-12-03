@@ -360,6 +360,10 @@
       "kind": "publish",
       "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
     },
+    "static-analysis-daily.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only issue filer (a person dispatches it; main's nightly dispatcher is #47406); its job skips a push"
+    },
     "web-bundle-matrix.yml": {
       "kind": "check",
       "why": "catches breaks that only the merged base shows: two pull requests each green alone whose union breaks the web bundles"
