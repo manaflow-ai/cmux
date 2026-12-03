@@ -32,6 +32,13 @@ import UIKit
         }
     }
 
+    /// 1000 rows on the phone, the first page on hand.
+    @MainActor final class Rows: PagedListSource {
+        static let page = PagedListPage(items: (0 ..< 1000).map { Row(id: $0) }, nextCursor: nil)
+        func firstPageNow() -> PagedListPage<Row>? { Self.page }
+        func page(after cursor: String?) async throws -> PagedListPage<Row> { Self.page }
+    }
+
     @MainActor final class Host {
         let window: UIWindow
         let controller: PagedListController<Row, RowView>
@@ -224,11 +231,9 @@ import UIKit
     /// moves wait for; one that can't (no height cache, the grouped look's list cells) gives it
     /// none, so the model's moves never wait on a sizing that always answers "not sized".
     @Test(arguments: ["plain", "noCache", "grouped"])
-    func onlyAListThatSizesRowsAheadGivesTheModelItsSizing(_ kind: String) async {
-        let model = PagedListModel<Row>(direction: .down, memory: .window(300)) { _ in
-            PagedListPage(items: (0 ..< 1000).map { Row(id: $0) }, nextCursor: nil)
-        }
-        await model.loadFirst()
+    func onlyAListThatSizesRowsAheadGivesTheModelItsSizing(_ kind: String) {
+        // A first page on hand: the model is loaded as it is made (no async load before the run loop).
+        let model = PagedListModel(direction: .down, source: Rows(), memory: .window(300))
         let list = PagedList(model) { RowView(row: $0) } empty: { Text("Nothing here") }
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
         switch kind {
