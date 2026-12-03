@@ -456,8 +456,8 @@ final class PaneContentView: NSView, PaneContentChrome, PaneMotionHolding, Agent
 
     /// Its parked workspace shows: content an agent drove off screen meanwhile (`AgentRenderWindows`) comes back.
     override func viewDidUnhide() { super.viewDidUnhide(); if let content { takeBack(content) } }
-    /// Its window draws again (`AgentRenderHome`): the tab an agent drove off screen comes back if this pane still shows it.
-    func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
+    /// Its window draws again (`AgentRenderHome`) or its render panel was suspended: the tab an agent drove off screen comes back if this pane still shows it.
+    func takeBack(_ view: NSView) { if view === content, !hostsContent, view.window == nil || view.window?.identifier == AgentRenderPanel.windowIdentifier { show(view) } }
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()

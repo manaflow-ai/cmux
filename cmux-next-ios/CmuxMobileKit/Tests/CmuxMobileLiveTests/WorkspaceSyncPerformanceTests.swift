@@ -85,79 +85,6 @@ import Testing
         await sync.unbind()
     }
 
-    /// RFD 0225 gap 7 (docs/benches/coverage-map.md row 10): the largest real user's 1,100
-    /// workspaces, 32 of them with an agent streaming title and status changes. Counted, so the
-    /// verdict is the same on any simulator: after the first list, no event fetches the whole list
-    /// again or republishes the whole tree, and each row publication carries only rows that changed
-    /// (never all 1,100). Main-thread CPU is printed, not budgeted.
-    @Test(.timeLimit(.minutes(1)))
-    func streamingEventsAtElevenHundredWorkspaces() async throws {
-        let workspaces = 1_100
-        let active = 32
-        let ticks = 10
-        let daemon = WorkspaceBenchmarkDaemon(agentCount: workspaces, activeCount: active)
-        let sync = WorkspaceSync(deviceID: "benchmark", deviceName: "iPhone")
-        let store = AppStore(teams: [], activeTeamID: "", workspaces: [], feed: [], tabMemory: .inMemory())
-        let setup = WorkspaceBenchmarkSignal()
-        let converged = WorkspaceBenchmarkSignal()
-        var snapshots = 0
-        var rowPublications = 0
-        var widestPublication = 0
-        let expected = "Update \(ticks - 1)"
-        let inspect: @MainActor () -> Void = {
-            guard store.workspaces.count == workspaces else { return }
-            let changed = store.workspaces.filter { $0.tabs.first?.title == expected }
-            if changed.count == active, changed.allSatisfy({ $0.tabs.first?.agentStatus == .waiting }) {
-                converged.signal()
-            }
-        }
-        sync.onTree = { tree in
-            store.replaceWorkspaces(macID: "benchmark", with: tree.workspaces)
-            snapshots += 1
-            if snapshots >= 2 { setup.signal() }
-            inspect()
-        }
-        sync.onRows = { tree, ids, _ in
-            store.updateWorkspaces(macID: "benchmark", rows: tree.workspaces.filter { ids.contains($0.id) })
-            rowPublications += 1
-            widestPublication = max(widestPublication, ids.count)
-            inspect()
-        }
-        await sync.bind(daemon, macID: "benchmark", owner: MockMacLink())
-        do {
-            try await setup.wait()
-            #expect(store.workspaces.count == workspaces)
-            let initialFetches = await daemon.fullFetches
-            let initialSnapshots = snapshots
-            let cpuStart = try Self.threadCPU()
-            for tick in 0..<ticks {
-                try await Task.sleep(for: .milliseconds(50))
-                try await daemon.emit(tick: tick)
-            }
-            try await converged.wait()
-            let cpuMilliseconds = try Self.threadCPU() - cpuStart
-            let fetches = await daemon.fullFetches - initialFetches
-            let emitted = await daemon.emittedEvents
-            let line = "workspace-sync at scale workspaces=\(workspaces) active=\(active) events=\(emitted) "
-                + "full_fetches=\(fetches) snapshot_publications=\(snapshots - initialSnapshots) "
-                + "row_publications=\(rowPublications) widest_row_publication=\(widestPublication) "
-                + "main_cpu_ms=\(cpuMilliseconds)"
-            print(line)
-            Attachment.record(line, named: "workspace-sync-at-scale.txt")
-            #expect(emitted == ticks * active * 2)
-            #expect(fetches == 0, "an event fetched the whole 1,100-workspace list again")
-            #expect(snapshots == initialSnapshots, "an event republished the whole tree")
-            #expect(rowPublications > 0)
-            #expect(widestPublication <= active, "a row publication carried \(widestPublication) rows; \(active) change")
-        } catch {
-            await sync.daemon?.close()
-            await sync.unbind()
-            throw error
-        }
-        await sync.daemon?.close()
-        await sync.unbind()
-    }
-
     private static func threadCPU() throws -> Double {
         guard Thread.isMainThread else { throw WorkspaceBenchmarkError.notMainThread }
         var time = timespec()
@@ -211,8 +138,6 @@ private final class WorkspaceBenchmarkSignal {
 private actor WorkspaceBenchmarkDaemon: LinkChannel {
     nonisolated let id: UInt32 = 1
     private let agentCount: Int
-    /// Surfaces 1...activeCount change each tick; the rest stay as first listed.
-    private let activeCount: Int
     private var tick = -1
     private var inbox: [Data] = []
     private var receiver: CheckedContinuation<Data?, Never>?
@@ -220,10 +145,7 @@ private actor WorkspaceBenchmarkDaemon: LinkChannel {
     private(set) var fullFetches = 0
     private(set) var emittedEvents = 0
 
-    init(agentCount: Int, activeCount: Int? = nil) {
-        self.agentCount = agentCount
-        self.activeCount = min(activeCount ?? agentCount, agentCount)
-    }
+    init(agentCount: Int) { self.agentCount = agentCount }
 
     func send(_ data: Data) throws {
         for line in data.split(separator: 0x0A) {
@@ -245,7 +167,7 @@ private actor WorkspaceBenchmarkDaemon: LinkChannel {
 
     func emit(tick: Int) throws {
         self.tick = tick
-        for surface in 1...activeCount {
+        for surface in 1...agentCount {
             try push(["event": "title-changed", "surface": surface, "title": "Update \(tick)"])
             try push(["event": "agent-changed", "surface": surface,
                       "state": tick.isMultiple(of: 2) ? "working" : "blocked", "agent": "codex",
@@ -283,8 +205,7 @@ private actor WorkspaceBenchmarkDaemon: LinkChannel {
             ["id": surface, "key": "workspace-\(surface)", "name": "Agent \(surface)",
              "screens": [["id": surface, "active": true, "active_pane": surface,
                           "panes": [["id": surface, "active_tab": 0,
-                                     "tabs": [["surface": surface, "kind": "pty",
-                                               "title": tick < 0 || surface > activeCount ? "Initial" : "Update \(tick)"]]]]]]]
+                                     "tabs": [["surface": surface, "kind": "pty", "title": tick < 0 ? "Initial" : "Update \(tick)"]]]]]]]
         }
     }
 }

@@ -560,7 +560,18 @@ jobs:
         run: |
           # The job ends at 15 minutes; the group gets 13 of them (--deadline: a mini has no GNU timeout), so a stuck
           # step ends in a "timed out" verdict instead of a cancelled job.
-          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$(getconf _NPROCESSORS_ONLN)" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
+          # A worker per core of the slot, not of the host: at most one per visible core, per CPU of its cgroup cpu.max
+          # quota and per 256 MiB of its memory.max (a worker here uses 130-200 MiB). A worker per visible thread ran
+          # 96 workers on an elastic slot capped at 8 GiB (job 143801484124) or 2 GiB (job 143704540939), and the group
+          # ran into the 780 s deadline with steps unfinished. 1 GiB a worker would give a 2 GiB slot 2 workers, about
+          # 1,200 s for the group on a pool slot (434-469 s at 8, jobs 143889690407, 143912455421, 143920467017).
+          # The quota term never goes under 8 (--quota-floor): cpu.max can read 1 CPU for a tick before the slot grows
+          # (cmuxterm-hq#47481), and these workers mostly wait, so 8 on a smaller quota cost nothing (96 workers on 8
+          # CPUs took 501 s, 8 took 485 s, run 47023858390). A failed sizing falls back to 8, never to the host's
+          # threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --mib-per-job 256 --cpu-quota --quota-floor 8 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
+          scripts/ci/guards-local.sh --no-stamp --keep-going --jobs "$workers" --group release-notary --deadline 780 --results "$RUNNER_TEMP/release-notary.json" || true
           python3 scripts/ci/guards_new_reds.py --tip "$RUNNER_TEMP/release-notary.json"
 
   # ci-guards.yml's `ci` group (workflow lints, hook trust, runner and cache policy: scripts/ci/guards-local.sh's
@@ -779,14 +790,16 @@ jobs:
           # timeout went to 35 and the deadline stayed at 22, so 13 minutes of the job went unused while the head was cut.
           job_deadline=$(( ${GUARD_JOB_STARTED:-$step_started} + (35 - 3) * 60 ))
           # A worker per core of the slot, not of the host: at most one per visible core, per CPU of the slot's cgroup
-          # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under a
-          # quota of a few CPUs and 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job
-          # 143801484064), and 16 steps red only from contention (timeouts, a hung-test watchdog; job 143866347887),
-          # each green at 8 workers (run 46999928417). 8 workers peak at about 3 GiB (run 46986938927). The quota is read
-          # once, after the checkouts: an elastic slot is resized to it a tick after it takes the job. env -u: the script
-          # answers a set CARGO_BUILD_JOBS as is, and that is cargo's count, not this one.
-          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota --max "$(getconf _NPROCESSORS_ONLN)") \
-            && [ -n "$workers" ] || workers=$(getconf _NPROCESSORS_ONLN)
+          # cpu.max quota and per GiB of its memory.max. An elastic cmux-linux slot sees its host's 96 threads under
+          # 8 GiB: 96 workers there cut the head at 900 s with 448 of 730 steps unrun (job 143801484064), and 16 steps
+          # red only from contention (timeouts, a hung-test watchdog; job 143866347887), each green at 8 workers (run
+          # 46999928417). 8 workers peak at about 3 GiB (run 46986938927). On a 4-CPU elastic slot, 4 workers ran with no
+          # contention red where 96 had 11 (run 47021138989). The quota term never goes under 4 (--quota-floor): cpu.max
+          # is set per job and can read 1 CPU for a tick before it grows (cmuxterm-hq#47481, ovh-3-el-w9). A failed sizing
+          # falls back to 8, never to the host's threads. env -u: the script answers a set CARGO_BUILD_JOBS as is, and
+          # that is cargo's count, not this one.
+          workers=$(env -u CARGO_BUILD_JOBS bash scripts/ci/cargo-mem-jobs.sh --gib-per-job 1 --cpu-quota --quota-floor 4 --max "$(getconf _NPROCESSORS_ONLN)") \
+            && [ -n "$workers" ] || workers=8
           # The base checkout is untracked in this workspace; the workload profile refuses a dirty checkout.
           echo "/.guard-base/" >> .git/info/exclude
           # The same call on a pull request and a push: a push has no changed-files list, so --feat-routes routes every group.

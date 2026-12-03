@@ -182,9 +182,6 @@ import { rememberNewChatPlace } from "../lastNewChatPlace";
 import { KeyHint } from "../../../ui/KeyHint";
 import type { EvacuateState } from "../place/placeModel";
 import type { ComputerUsePlace } from "../computerUse/computerUseState";
-import { useTabRow } from "../header/tabRow";
-import { NewTabOmnibar } from "./NewTabOmnibar";
-import type { NewTabToolbarMenuButton, NewTabToolbarMenuRect } from "./newTabOmnibarModel";
 
 /// A prompt stays in the page (the tab becomes the chat).
 /// Browser picks navigate the page's own tab by default; `beside` opens a new tab where links go
@@ -310,8 +307,6 @@ export type NewTabScreenActions = NewTabCommandActions & {
   /// The one-time Cloud hint (cloudChatHintModel.ts) is due: shown over the strip while Cloud isn't
   /// the mode; its Use Cloud is this page's Cloud pick.
   cloudHint?: { onClose(): void };
-  /// Opens a native omnibar toolbar menu (Extensions, Browser Profile, More) anchored to the button rect.
-  onToolbarMenu?(button: NewTabToolbarMenuButton, rect: NewTabToolbarMenuRect): void;
 };
 
 /// The agent's model, effort and speed chip (App's composer chips) for the prompt's agent and project.
@@ -457,7 +452,6 @@ const NO_PROJECTS: Project[] = [];
 /// and open-tab rows show only when relevant (cx-e2aa); recent chats are cards. Keys typed anywhere go to the field.
 export function NewTabScreen(props: Props) {
   const nt = useNt();
-  const tabRowHeight = useTabRow().height;
   // Shown or opened content appears at once; exits keep their fades (noEntryMotion.ts).
   useNoEntryMotion();
   const { snapshot, omnibar = EMPTY_OMNIBAR, location, lastAgent, home, now, inputToken } = props;
@@ -3328,22 +3322,7 @@ export function NewTabScreen(props: Props) {
         }
       }
     >
-      <OnNewTab.Provider value={true}>
-        <div
-          className="nt-omnibar-shell"
-          data-under-tabs={tabRowHeight > 0 ? "true" : undefined}
-          style={tabRowHeight > 0 ? ({ "--nt-omni-tab-row-h": `${tabRowHeight}px` } as React.CSSProperties) : undefined}
-        >
-          <NewTabOmnibar
-            omnibar={omnibar}
-            onOpen={props.onOpen}
-            onSearch={props.onSearch}
-            onJump={props.onJump}
-            onToolbarMenu={props.onToolbarMenu}
-          />
-          {page}
-        </div>
-      </OnNewTab.Provider>
+      <OnNewTab.Provider value={true}>{page}</OnNewTab.Provider>
     </SignInContext.Provider>
   );
 }
