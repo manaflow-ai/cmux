@@ -406,9 +406,9 @@ pub struct Enabled {
 ///
 /// On a Cloud machine the `cmux` commands it names come from one table, cmux-host's agent scope
 /// (`cloud/agent_scope.rs`), which also scopes the `cmux` CLI and MCP server there: the lines
-/// that name a command (no tool server) and the browser pane's (the `cmux` server's own tools,
-/// which a Cloud machine does not offer) give way to the table's verbs, so the card never names
-/// a command the machine refuses.
+/// that name a command (no tool server) and the browser pane's (a pane in the person's window,
+/// which a Cloud machine has none of) give way to the table's verbs, among them the browser host's
+/// headless REPL there, so the card never names a command the machine refuses.
 pub fn enabled(place: Place, servers: &[String]) -> Vec<Enabled> {
     let cloud = CLOUD.contains(&place);
     let mut out: Vec<Enabled> = CAPABILITIES
