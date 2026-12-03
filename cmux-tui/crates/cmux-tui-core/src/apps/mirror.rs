@@ -131,6 +131,14 @@ impl Facts {
         }
     }
 
+    /// Whether a confirmed install grants `scope` when the app asks for it: never an elevated
+    /// scope (its own confirmation sheet) or one the tier may never hold. The consent card lists
+    /// only these (`apps.catalog.get` scope rows' `granted_on_install`), so the card and the
+    /// grants agree.
+    pub fn grants_on_install(&self, scope: &str) -> bool {
+        !is_elevated(scope) && self.tier_may_hold(scope)
+    }
+
     /// Grants and sandbox after a confirmed install: exactly what the
     /// consent card listed and the person confirmed (`AppsPageConfirmations`
     /// lists `scopes`, and `optionalScopes` too when the install asks for
@@ -146,7 +154,7 @@ impl Facts {
             .requested
             .iter()
             .chain(optional)
-            .filter(|s| !is_elevated(s) && self.tier_may_hold(s))
+            .filter(|s| self.grants_on_install(s))
             .cloned()
             .collect();
         let reaches_out = grants.iter().any(|s| cmux_app_manifest::scope_reaches_out(s));
@@ -541,15 +549,15 @@ fn reduce_set(mirror: &Mirror, set: &SetOp, facts: Option<&Facts>) -> Result<Out
     let installing = set.installed == Some(true) && !before.installed;
     let uninstalling = set.installed == Some(false) && before.installed;
     let mut effects = Vec::new();
-    let mut record = if installing && facts.source == Source::Local {
-        // A local app is the person's own folder, added without a consent
-        // card: it starts with the tier's defaults (sandboxed, read scopes).
-        fresh(facts, Source::Local)
-    } else if installing {
+    let mut record = if installing {
         // Installing needs origin user: the person confirmed the consent
-        // card, so the app gets what the card listed.
+        // card (a local app's too: `cmux ext dev` and `ext add` ask with it),
+        // so the app gets what the card listed. A local app stays local, so
+        // its folder's reloads keep reaching it. An app installed with no
+        // card (`local_reload::seed_customize`) keeps the tier defaults.
         let (grants, sandboxed) = facts.confirmed_install(set.grant_optional);
-        Record { grants, sandboxed, ..fresh(facts, Source::User) }
+        let source = if facts.source == Source::Local { Source::Local } else { Source::User };
+        Record { grants, sandboxed, ..fresh(facts, source) }
     } else if uninstalling {
         effects.push(Effect::StopHost(set.app.clone()));
         effects.push(Effect::ClearStorage(set.app.clone()));

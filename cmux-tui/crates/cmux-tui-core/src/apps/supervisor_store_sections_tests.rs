@@ -218,3 +218,34 @@ fn the_shipped_store_features_cloud_first() {
         .unwrap();
     assert_eq!(detail["versions"][0]["version"], detail["version"], "{app}: {detail}");
 }
+
+/// The consent card lists a scope only when the install grants it: each `apps.catalog.get` scope
+/// row says so (`granted_on_install`, the mirror's own rule), and a confirmed install of a local
+/// app (`cmux ext dev`) grants exactly those (base red: it granted the read scopes only, so the
+/// card named `effect:write` and the app never held it).
+#[test]
+fn a_local_apps_card_rows_say_what_its_install_grants_and_the_install_grants_them() {
+    let f = fixture();
+    let scopes = json!({ "workspace:read": "r", "effect:write": "e", "fs:write": "f" });
+    write_app(&f.state.join("apps/local"), "maker", "local/maker", scopes);
+    f.supervisor.reload_local_apps(&Default::default());
+    let detail = f
+        .supervisor
+        .store_call(CLIENT, "apps.catalog.get", json!({ "app": "local/maker" }), Origin::Cli)
+        .unwrap();
+    let rows: std::collections::BTreeMap<String, Value> = detail["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| (row["scope"].as_str().unwrap().to_owned(), row["granted_on_install"].clone()))
+        .collect();
+    assert_eq!(
+        json!(rows),
+        json!({ "effect:write": true, "fs:write": false, "workspace:read": true }),
+        "fs:write is restricted: an unverified app never holds it, so the card must not list it"
+    );
+    f.install("local/maker");
+    let maker = app_entry(&f.supervisor.list(), "local/maker");
+    assert_eq!(maker["grants"], json!(["effect:write", "workspace:read"]), "{maker}");
+    assert_eq!(maker["source"], "local");
+}
