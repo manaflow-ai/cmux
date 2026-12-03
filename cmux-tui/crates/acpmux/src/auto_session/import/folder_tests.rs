@@ -249,7 +249,7 @@ fn a_plain_folder_past_the_cap_stops_the_walk() {
     for (name, bytes) in [("a/one.txt", 600usize), ("b/two.txt", 600), ("c/three.txt", 600)] {
         write(&root.path().join(name), &vec![b'x'; bytes], 0o644);
     }
-    let error = folder::read(root.path(), 1000).err().expect("past the cap");
+    let error = folder::read(root.path(), 1000).expect_err("past the cap");
     assert!(error.downcast_ref::<folder::TooLarge>().is_some(), "{error:#}");
     let Folder::Plain(_) = folder::read(root.path(), 1800).unwrap() else { panic!("a tar") };
 }
