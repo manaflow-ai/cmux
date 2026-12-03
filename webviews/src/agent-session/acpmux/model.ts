@@ -1561,6 +1561,10 @@ export type AcpmuxSnapshot = {
   /// the open's first frame. Read by the host in the first-paint report: a cold read fades in,
   /// this shows in one frame (AgentPaneView+Loading.swift).
   drewKeptTail?: true;
+  /// This snapshot draws a window from the v2 chat row store.
+  chatRowsV2?: true;
+  /// The live v2 subscription whose host accepts width-specific row heights.
+  chatRowsHeightSid?: string;
   /// Kept tail ends inside a turn (kept while it ran, e.g. revive after update) and neither list
   /// nor attach has said if it still runs. The transcript draws it as running so the attach moves
   /// nothing; `isWorking` stays false, so no Stop, clock or queue acts (Leo, 2026-11-24, on a
@@ -2953,7 +2957,7 @@ export const isContinuationFooter = (row: AcpmuxRow, next: AcpmuxRow | undefined
     next.kind === WORKING ||
     next.kind === THINKING);
 /// What the next row changes about a row's height (`beforeFooter`, `keepsReplyRoom`), as one key.
-const rowEdge = (row: AcpmuxRow, next: AcpmuxRow | undefined, prev: AcpmuxRow | undefined) => {
+export const rowEdge = (row: AcpmuxRow, next: AcpmuxRow | undefined, prev: AcpmuxRow | undefined) => {
   const status = statusEdge(row, next, prev);
   if (isLiveStep(row, prev)) return LIVE_STEP_EDGE;
   const edge = status ? `${footerEdge(row, next) ?? ""}${STATUS_EDGE}${status}` : footerEdge(row, next);
