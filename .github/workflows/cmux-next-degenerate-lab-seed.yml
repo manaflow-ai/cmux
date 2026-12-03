@@ -9,10 +9,10 @@ name: cmux-next degenerate lab build seed
 # cold release build at two cargo jobs; eight SIGKILLs the cell's 32 GB VM (50 GB of rustc), so more jobs is no fix.
 #
 # Cost: a run only on a feat-cmux-next push that changes the cache key's inputs (Cargo.lock, the toolchain, the cargo
-# config) or this seed, and then at most one seed build per 12 h window (`due`, an Actions-cache marker on a pool
-# slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the newest entry, and
-# cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes it (the
-# next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
+# config), this seed or the scripts it runs, and then at most one seed build per 12 h window (`due`, an Actions-cache
+# marker on a pool slot): about 30 min each, so at most ~60 runner-min a day. Between seeds a lab run restores the
+# newest entry, and cargo rebuilds only the dependencies a newer Cargo.lock changed. Only a feat-cmux-next push writes
+# it (the next-cache-writer environment holds the R2 credentials); the lab's runs read the public URL.
 
 on:
   push:
