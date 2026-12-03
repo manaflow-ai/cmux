@@ -12,7 +12,9 @@ import Testing
 /// one launch stops a home's daemon by itself at most five times in ten minutes.
 ///
 /// Each test plays this app launch against real daemons of the same-tree acpmux that "another
-/// launch" started: run as the launcher runs them, with their own spawn key on `--person-key-fd`.
+/// launch" started: run as the launcher runs them, with their own spawn key on `--person-key-fd`;
+/// the last one plays a daemon that keeps dying on its own, which one launch starts at most ten
+/// times in ten minutes.
 @Suite(.serialized, .timeLimit(.minutes(3)), .enabled(if: SameTreeAcpmuxBinary.url != nil, "needs the same-tree cmux-tui"))
 struct AcpmuxHandOffLoopTests {
     struct Fixture {
@@ -159,5 +161,46 @@ struct AcpmuxHandOffLoopTests {
         #expect(failures.isEmpty, "\(failures)\n--- daemon.log\n\(log)")
         #expect(handedOff == 5, "this launch handed the home's daemon off \(handedOff) times in a row\n--- daemon.log\n\(log)")
         #expect(kept != nil, "the sixth daemon was handed off too\n--- daemon.log\n\(log)")
+    }
+
+    /// Whatever ends a home's daemon (here a kill, as a crash), one launch starts it at most ten
+    /// times in ten minutes; the eleventh lookup fails with the reason and starts nothing. Before,
+    /// each lookup that found it gone started one more.
+    @Test func aLaunchStartsAHomesDaemonAtMostTenTimesInTenMinutes() async throws {
+        let fixture = try Fixture()
+        let daemons = AcpmuxLocalDaemons()
+        var started = 0
+        var refusal: AcpmuxFailureCause?
+        var others: [String] = []
+        rounds: for _ in 1...11 {
+            // A lookup that meets the killed daemon still exiting fails on its own; the pane asks
+            // again, and so does this test (a few times), until a daemon answers or the cap refuses.
+            for _ in 1...5 {
+                do {
+                    try await AcpmuxHost(daemons: daemons, environment: fixture.environment).prewarm()
+                    break
+                } catch AgentPaneHostError.daemonFailed(_, let cause) where Self.isRefused(cause) {
+                    refusal = cause
+                    break rounds
+                } catch {
+                    others.append(String(describing: error))
+                }
+            }
+            guard let pid = await fixture.servingPid() else { break }
+            started += 1
+            kill(pid, SIGKILL)
+            _ = await AgentPaneProcessExit(pid: pid).event(within: .seconds(15))
+        }
+        let serving = await fixture.servingPid()
+        let log = fixture.log()
+        await fixture.remove()
+        #expect(started == 10, "this launch started the home's daemon \(started) times in a row; other failures: \(others)\n--- daemon.log\n\(log)")
+        #expect(refusal != nil, "the eleventh lookup started a daemon too; other failures: \(others)\n--- daemon.log\n\(log)")
+        #expect(serving == nil, "a daemon runs after the refused lookup: \(String(describing: serving))")
+    }
+
+    private static func isRefused(_ cause: AcpmuxFailureCause) -> Bool {
+        if case .refused = cause { return true }
+        return false
     }
 }
