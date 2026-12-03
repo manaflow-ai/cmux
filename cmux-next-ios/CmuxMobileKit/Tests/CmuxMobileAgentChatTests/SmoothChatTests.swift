@@ -443,11 +443,11 @@ import UIKit
 
         let url = try #require(URL(string: href))
         var opened: [URL] = []
-        let titles = ChatNativeRowCell.linkMenu(url) { opened.append($0) }.compactMap { ($0 as? UIAction)?.title }
+        let titles = ChatLinkMenu.rows(url) { opened.append($0) }.compactMap { ($0 as? UIAction)?.title }
         #expect(titles == ["Open Link", "Copy Link"])
         let pasteboard = try #require(UIPasteboard(name: UIPasteboard.Name("cmux.test.copyLink.\(UUID().uuidString)"), create: true))
         defer { UIPasteboard.remove(withName: pasteboard.name) }
-        ChatNativeRowCell.copyLink(url, to: pasteboard)
+        ChatLinkMenu.copy(url, to: pasteboard)
         #expect(pasteboard.string == href)
         #expect(pasteboard.url == url)
     }
@@ -457,7 +457,7 @@ import UIKit
     @Test func linkRowsLeadAMenuWithoutHidingItsRows() throws {
         let url = try #require(URL(string: "https://cmux.com"))
         let own = UIMenu(title: "", children: [UIAction(title: "Copy") { _ in }, UIAction(title: "Open Diff") { _ in }])
-        let merged = ChatNativeRowCell.leading(ChatNativeRowCell.linkMenu(url) { _ in }, in: own)
+        let merged = ChatNativeRowCell.leading(ChatLinkMenu.rows(url) { _ in }, in: own)
         let group = try #require(merged.children.first as? UIMenu)
         #expect(group.options.contains(.displayInline))
         #expect(group.children.compactMap { ($0 as? UIAction)?.title } == ["Open Link", "Copy Link"])

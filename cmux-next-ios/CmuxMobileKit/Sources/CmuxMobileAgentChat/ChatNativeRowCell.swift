@@ -2,7 +2,6 @@
 import CmuxMobileDesign
 import CmuxMobileMarkdown
 import UIKit
-import UniformTypeIdentifiers
 
 /// What a native row's views do with the person's input (links, copy and share of the
 /// whole message, showing a long code card in full).
@@ -416,7 +415,7 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
         guard let layout else { return nil }
         // A long-press on a link leads with Open Link and Copy Link (Leo, 2026-11-09: "feel like this
         // should have a copy link button"), above the block's or message's own rows.
-        let linkRows = link(at: location).map { url in Self.linkMenu(url) { [weak self] in self?.actions.openLink($0) } } ?? []
+        let linkRows = link(at: location).map { url in ChatLinkMenu.rows(url) { [weak self] in self?.actions.openLink($0) } } ?? []
         var items: [UIMenuElement] = []
         switch layout.content {
         case .code(let code):
@@ -449,21 +448,6 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
         let links = UIMenu(options: .displayInline, children: linkRows)
         guard let menu else { return UIMenu(children: [links]) }
         return menu.replacingChildren([links] + menu.children)
-    }
-
-    /// A link's long-press rows: Open Link, then Copy Link, which copies its address.
-    static func linkMenu(_ url: URL, open: @escaping (URL) -> Void) -> [UIMenuElement] {
-        [
-            UIAction(title: String(localized: "mobile.agentChat.menu.openLink", defaultValue: "Open Link", bundle: .module),
-                     image: UIImage(systemName: "arrow.up.right.square")) { _ in open(url) },
-            UIAction(title: String(localized: "mobile.agentChat.menu.copyLink", defaultValue: "Copy Link", bundle: .module),
-                     image: UIImage(systemName: "link")) { _ in copyLink(url) },
-        ]
-    }
-
-    /// Puts `url` on `pasteboard` as a URL and as its address.
-    static func copyLink(_ url: URL, to pasteboard: UIPasteboard = .general) {
-        pasteboard.items = [[UTType.url.identifier: url, UTType.plainText.identifier: url.absoluteString]]
     }
 
     /// An answer block's long-press menu: the whole message, copied, selected from or shared
