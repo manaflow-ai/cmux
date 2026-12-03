@@ -537,11 +537,12 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
                 host: host, sessionName: "work", clock: SidebarTestManualClock())
         }
         defer { attach.cancel() }
-        // The attach caches what it launches and starts waiting on it in the same main-actor turn,
-        // so once the connection is cached and prompting, the attach is waiting on it.
+        // The attach records its wait on the connection in the same main-actor turn it registers it,
+        // and `remote.tmux.state` reports the record.
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            controller.connection(host: host, sessionName: "work")?.isHoldingForTransportLogin == true
-        }, "the attach never launched its connection")
+            controller.connection(host: host, sessionName: "work")?.snapshot().recentEvents
+                .contains("control-attach-waiting waiters=1") == true
+        }, "the attach never started waiting on the connection it launched")
         let launched = try #require(controller.connection(host: host, sessionName: "work"))
         defer { launched.stop() }
         _ = try #require(controller.createMirrorWorkspace(
@@ -739,11 +740,9 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             .appendingPathComponent("remote-tmux-attach-shared-\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let pidFile = root.appendingPathComponent("has-session.pid")
         let ssh = try writeSSH("""
         case "$*" in
           *display-message*) printf '3.4\\n' ;;
-          *has-session*) echo $$ > '\(pidFile.path)' ;;
         esac
         exit 0
         """, in: root)
@@ -767,16 +766,8 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
 
         let (task, outcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
         defer { task.cancel() }
-        // The preflight's last ssh has exited and been reaped.
-        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
-            guard let text = try? String(contentsOf: pidFile, encoding: .utf8),
-                  let pid = pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
-            return Darwin.kill(pid, 0) != 0 && errno == ESRCH
-        }, "the preflight never reached its last command")
-        // Let the attach get from the preflight to its wait on the shared connection. Nothing marks
-        // that point, so this only makes the cancellation likely to land there. A correct attach
-        // passes wherever it lands; a broken one is only caught when it lands in the wait.
-        for _ in 0..<50 { await AppKitTestEventPump().drain() }
+        try #require(await waitForControlAttachWaiters(1, on: shared),
+                     "the attach never started waiting on the shared connection")
 
         task.cancel()
         try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { outcome.result != nil },
@@ -786,6 +777,79 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
             controller.connection(host: host, sessionName: "work") === shared,
             "the cancelled attach evicted a connection it only reused"
         )
+    }
+
+    /// Waits for the attach's own record that `waiters` attaches are waiting on `connection`. The
+    /// attach records it in the same main-actor turn it registers the wait, and `remote.tmux.state`
+    /// reports it, so seeing it means the wait is in place.
+    private func waitForControlAttachWaiters(
+        _ waiters: Int, on connection: RemoteTmuxControlConnection
+    ) async -> Bool {
+        await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            connection.snapshot().recentEvents.contains("control-attach-waiting waiters=\(waiters)")
+        }
+    }
+
+    /// Two `remote.tmux.attach` requests for one session share a connection: the first launches it
+    /// and the second reuses it. Cancelling the first must leave the connection to the second,
+    /// which then connects when the login is tapped.
+    @Test(.timeLimit(.minutes(1)))
+    func aCancelledAttachLeavesItsConnectionToAnotherAttachWaitingOnIt() async throws {
+        let root = URL(fileURLWithPath: NSTemporaryDirectory(), isDirectory: true)
+            .appendingPathComponent("remote-tmux-attach-pair-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let ssh = try writeSSH("""
+        case "$*" in
+          *display-message*) printf '3.4\\n' ;;
+        esac
+        exit 0
+        """, in: root)
+        // Launched through the host's broker: it prompts and waits for a tap.
+        let client = try Fixture.securityKeyClient(in: root, connectingLaunches: [])
+
+        let controller = RemoteTmuxController()
+        let host = RemoteTmuxHost(
+            destination: "attach-pair-\(UUID().uuidString).test", transport: .et, transportPort: 2039,
+            transportBroker: RemoteTmuxTransportBroker(executable: client.path))
+        controller.transportRegistry.transports[host.connectionHash] =
+            RemoteTmuxSSHTransport(host: host, sshExecutablePath: ssh.path)
+        defer { controller.connection(host: host, sessionName: "work")?.stop() }
+
+        let (first, firstOutcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { first.cancel() }
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            controller.connection(host: host, sessionName: "work") != nil
+        }, "the first attach never launched its connection")
+        let launched = try #require(controller.connection(host: host, sessionName: "work"))
+        try #require(await waitForControlAttachWaiters(1, on: launched),
+                     "the first attach never started waiting on its connection")
+
+        let (second, secondOutcome) = startAttach(controller, host: host, clock: SidebarTestManualClock())
+        defer { second.cancel() }
+        try #require(await waitForControlAttachWaiters(2, on: launched),
+                     "the second attach never started waiting on the shared connection")
+
+        first.cancel()
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { firstOutcome.result != nil },
+                     "the cancelled attach never finished")
+        #expect(launched.connectionState != .ended, "the cancelled attach stopped a connection another attach waits on")
+        #expect(
+            controller.connection(host: host, sessionName: "work") === launched,
+            "the cancelled attach evicted a connection another attach waits on"
+        )
+
+        // The tap fifo exists once the client has printed its prompt.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            launched.isHoldingForTransportLogin
+        }, "the shared connection's prompt never arrived")
+        try Fixture.tap(1, in: root)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) { secondOutcome.result != nil },
+                     "the second attach never finished after the tap")
+        if case let .failure(error) = secondOutcome.result {
+            Issue.record("the attach still waiting failed: \(error)")
+        }
+        #expect(Fixture.launchCount(in: root) == 1, "the second attach launched its own connection")
     }
 
     @Test(.timeLimit(.minutes(1)))

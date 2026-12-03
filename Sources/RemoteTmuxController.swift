@@ -259,6 +259,9 @@ final class RemoteTmuxController {
         )
         let waitID = ObjectIdentifier(connection)
         controlAttachWaitsByConnection[waitID, default: 0] += 1
+        // Reported by `remote.tmux.state`. Recorded in the same main-actor turn that registers the
+        // wait below, so seeing it means this attach is waiting on the connection.
+        connection.record("control-attach-waiting waiters=\(controlAttachWaitsByConnection[waitID] ?? 0)")
         let connected = await connection.waitUntilConnected()
         if let waits = controlAttachWaitsByConnection[waitID], waits > 1 {
             controlAttachWaitsByConnection[waitID] = waits - 1
