@@ -950,15 +950,25 @@ function ThreadMinimapView({
   /// The rail's one prompt-index ask per chat, shared by a hover sweep over a hundred pending ticks
   /// and a click. One that named the prompts is kept; one that did not may be asked again (the client
   /// backs off a failed read).
-  const indexAsk = useRef<{ sessionId?: string; read: Promise<boolean>; named?: boolean } | undefined>(undefined);
+  /// Prompts a window let go of since carry no text (`earlier.unnamed`, direct.ts `shedHeld`): those ask again.
+  type IndexAsk = { sessionId?: string; earlier?: PromptHeads; read: Promise<boolean>; named?: boolean };
+  const indexAsk = useRef<IndexAsk | undefined>(undefined);
   const askPromptIndex = useRef((): Promise<boolean> | undefined => {
     const read = loadPromptIndexNow.current;
     if (!read) return undefined;
     const session = live.current.sessionId;
+    const earlier = live.current.turns.earlier;
     const asked = indexAsk.current;
-    if (asked && asked.sessionId === session && asked.named !== false) return asked.read;
-    const ask: { sessionId?: string; read: Promise<boolean>; named?: boolean } = {
+    if (
+      asked &&
+      asked.sessionId === session &&
+      asked.named !== false &&
+      (!earlier.unnamed || asked.earlier === earlier)
+    )
+      return asked.read;
+    const ask: IndexAsk = {
       sessionId: session,
+      earlier,
       read: read().then(
         (named) => {
           ask.named = named;
@@ -979,7 +989,7 @@ function ThreadMinimapView({
   /// load fast").
   const revealAndWarm = () => {
     revealRail();
-    if (live.current.turns.pendingCount > 0) void askPromptIndex();
+    if (live.current.turns.pendingCount > 0 || live.current.turns.earlier.unnamed) void askPromptIndex();
   };
   const [{ jump, advance }] = useState(() => {
     /// Moves a pending-tick jump on: the jump itself once its row is a named prompt (index answered or
