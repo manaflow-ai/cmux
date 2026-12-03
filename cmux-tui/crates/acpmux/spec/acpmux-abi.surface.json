@@ -25429,6 +25429,13 @@
       "/excludeStatus/*": {
         "ty": "string"
       },
+      "/ids": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/ids/*": {
+        "ty": "string"
+      },
       "/idsOnly": {
         "ty": "boolean",
         "nullable": true
@@ -40625,6 +40632,13 @@
         "ty": "uint64",
         "nullable": true
       },
+      "/data/missing": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/data/missing/*": {
+        "ty": "string"
+      },
       "/data/more": {
         "ty": "boolean",
         "nullable": true
@@ -42679,6 +42693,13 @@
       "/data/listSeq": {
         "ty": "uint64",
         "nullable": true
+      },
+      "/data/missing": {
+        "ty": "array",
+        "nullable": true
+      },
+      "/data/missing/*": {
+        "ty": "string"
       },
       "/data/more": {
         "ty": "boolean",

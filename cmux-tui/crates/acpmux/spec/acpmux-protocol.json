@@ -10228,6 +10228,16 @@
             "null"
           ]
         },
+        "ids": {
+          "description": "`_acpmux/sessions` only (a watch refuses it): the rows of these chats alone (1 to 64 ids),\nnewest first, with the ids it has no row for as `missing`; takes `localOnly` and no other\nfilter, page or `withTools`, and has no cursor (capability `session-list-ids-v1`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "idsOnly": {
           "description": "`_acpmux/sessions` only (a watch refuses it), with `limit` (at most 4096): the page's ids\nalone, in its order, as `sessionIds` with `more` and `nextCursor`, no row built or sent\n(capability `session-list-query-v1`).",
           "type": [
@@ -10342,6 +10352,16 @@
           "minimum": 0,
           "type": [
             "integer",
+            "null"
+          ]
+        },
+        "missing": {
+          "description": "With `ids`: the ids asked that this daemon has no row for (a chat purged, or never\nlisted here), in the order asked.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
