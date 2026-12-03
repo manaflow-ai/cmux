@@ -167,6 +167,19 @@ public final class PhoneTabPictures {
         favicons.removeValue(forKey: key)?.cancel()
     }
 
+    /// Tab `key`'s page left the page its thumbnail shows, and no picture of the new page comes yet: the thumbnail
+    /// leaves the phones' cache folder and the host's replay, so no hostd started from now gets it; its favicon stays.
+    /// A running hostd keeps the thumbnail it read until the tab's next one or its close (no line clears one part).
+    public func dropThumbnail(tab key: String) {
+        guard let surface = surfaces[key] else { return }
+        let part = "\(surface)-\(Part.thumb.rawValue)"
+        turns[part] = (turns[part] ?? 0) &+ 1
+        if let file = sent.removeValue(forKey: part)?.file { Self.remove([file]) }
+        let iphone = iphone
+        // task-owner: one hop to the supervisor actor; ends on its own.
+        Task { await iphone?.forgetTabPictures(surface: surface, parts: [Part.thumb.rawValue]) }
+    }
+
     /// Tab `key` closed: its pictures leave the phones' cache folder and the host's replay.
     public func forget(tab key: String) {
         offeredHeld.remove(key)
@@ -241,8 +254,8 @@ extension IPhoneHostService {
         await supervisor.setTabPicture(surface: surface, part: part, line: line)
     }
 
-    /// The tab of `surface` closed: no new hostd gets its pictures.
-    func forgetTabPictures(surface: UInt64) async {
-        await supervisor.forgetTabPictures(surface: surface)
+    /// The tab of `surface` closed, or its page left its thumbnail (`parts`): no new hostd gets those pictures.
+    func forgetTabPictures(surface: UInt64, parts: [String] = ["thumb", "favicon"]) async {
+        await supervisor.forgetTabPictures(surface: surface, parts: parts)
     }
 }

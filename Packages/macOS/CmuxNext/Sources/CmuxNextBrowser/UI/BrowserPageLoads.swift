@@ -1,3 +1,4 @@
+import CmuxNextWakeups
 import Foundation
 
 /// What a tab's loads write while it lives, whether or not its pane shows it (Chrome's HistoryTabHelper is per tab,
@@ -12,12 +13,17 @@ final class BrowserPageLoads {
     /// Each committed main-frame URL once, as soon as its document replaces the old one (before it
     /// finishes loading): the host's `browser.siteEngines` check for a page that navigated.
     var onPageCommitted: ((URL) -> Void)?
+    /// A main-frame commit replaced a page this tab had committed since it was followed (never its first commit: a
+    /// restored or woken page committing the page it slept on), as soon as the new document replaces the old one.
+    var onPageReplaced: (() -> Void)?
     /// A typed https upgrade in flight (Chrome's http fallback).
     var httpsFallback = HTTPSUpgradeFallback()
     private var recordedURL: URL?
     private var recordedTitle: String?
     private var finishedURL: URL?
     private var committedURL: URL?
+    /// The main-frame URL committed last since the tab was followed (`onPageReplaced`).
+    private var pageURL: URL?
     private weak var tab: (any BrowserTab)?
     private var observation: ObservationLoop?
 
@@ -49,9 +55,16 @@ final class BrowserPageLoads {
             // task-owner: one load, after this observation (never a load inside the observed read).
             Task { @MainActor [weak tab] in tab?.load(http) }
         }
-        if let onPageCommitted, state.phase == .committed || state.phase == .finished, let url = state.url, url != committedURL {
-            committedURL = url
-            onPageCommitted(url)
+        if state.phase == .committed || state.phase == .finished, let url = state.url {
+            if let onPageCommitted, url != committedURL {
+                committedURL = url
+                onPageCommitted(url)
+            }
+            if url != pageURL {
+                // The main queue's next turn, after this observation: its work reads no state into the observed read.
+                if pageURL != nil, onPageReplaced != nil { MainDelivery().later { [weak self] in self?.onPageReplaced?() } }
+                pageURL = url
+            }
         }
         guard case .finished = state.phase, let url = state.url else { return }
         if let history {

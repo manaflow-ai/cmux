@@ -79,7 +79,7 @@ public actor MobileHostSupervisor {
     /// on every change and to each new hostd.
     private var appearanceLine: Data?
     /// The last `tab_picture` line of each browser tab's part (`"<surface>-<part>"`): sent on every
-    /// change and to each new hostd, until the tab closes (``forgetTabPictures(surface:)``).
+    /// change and to each new hostd, until the tab closes (``forgetTabPictures(surface:parts:)``).
     private var tabPictureLines: [String: Data] = [:]
     /// Default-off opt-in and in-flight exports; data is never retained here.
     private var siteDataHandoffEnabled = false
@@ -229,10 +229,10 @@ public actor MobileHostSupervisor {
         process?.send(line)
     }
 
-    /// The tab of `surface` closed: no new hostd gets its pictures (the running one drops them with the tab).
-    public func forgetTabPictures(surface: UInt64) {
-        tabPictureLines.removeValue(forKey: "\(surface)-thumb")
-        tabPictureLines.removeValue(forKey: "\(surface)-favicon")
+    /// The tab of `surface` closed, or its page left its thumbnail (`parts` ["thumb"]): no new hostd gets those pictures
+    /// (the running one drops them with the tab, or keeps the thumbnail until the tab's next one).
+    public func forgetTabPictures(surface: UInt64, parts: [String] = ["thumb", "favicon"]) {
+        for part in parts { tabPictureLines.removeValue(forKey: "\(surface)-\(part)") }
     }
 
     /// Forgets the kept set (the feed's account changed or signed out): no hostd started from now

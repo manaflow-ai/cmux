@@ -456,7 +456,7 @@ final class TabContentCache {
         let page = entry.tab
         entry.state.tabKey = key
         showPendingNotice(on: entry, key: key); MachineBrowserPages(cache: self).wireChip(entry, page: page, key: key)
-        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }
+        entry.state.onReturnFocusToPage = { [weak self] in self?.onPageFocusRequest?(key) }; entry.state.onPageReplaced = { [weak self, weak page] in if page?.picturesAtHide == false { self?.forgetPagePicture(key, kept: true) } } // a page pictured only while shown keeps no picture of a page it left (a stale picture is worse than none)
         serveAppPages(entry, key: key)
         entry.state.profileBadge = profileBadge?(key)
         onBrowserEntryCreated?(entry)
@@ -539,8 +539,7 @@ final class TabContentCache {
         browsers.removeValue(forKey: key)?.close(); pageInstalls.forget(key)
         browserTabs.untrack(key)
         previews.remove(key); if displacing { lastFrames.remove(key) } // a closed tab's last frame goes with it (#32315)
-        pageThumbnails.remove(key)
-        pageThumbnailVersions[key] = nil; pageThumbnailURLs[key] = nil
+        forgetPagePicture(key)
         shownPages.remove(key)
         presentationChanges.notify(changed: [key])
     }
