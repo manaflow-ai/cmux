@@ -51,7 +51,8 @@ import UIKit
             controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
             controller.animatesNewest = false
             if header {
-                controller.listHeader = { AnyView(Color.blue.frame(height: 120)) }
+                // 120 pt at the window's 402 pt, shorter when narrower: its height is the width's.
+                controller.listHeader = { AnyView(Color.blue.aspectRatio(402.0 / 120.0, contentMode: .fit)) }
                 controller.listHeaderID = headerID
             }
             controller.collectionView.frame = holder.bounds
@@ -127,6 +128,15 @@ import UIKit
         host.settle()
         host.show(55 ..< 205)
         #expect(host.controller.chromeMeasures > redrawn, "a header at a new width was not measured again")
+        // Away, back to the first width, and back to the header: drawn again, its first fit takes the
+        // height kept for this width (120 pt), not the one measured last (at 360 pt).
+        host.scroll(toTopOf: 120)
+        host.list.frame.size.width = 402
+        host.settle()
+        host.list.setContentOffset(CGPoint(x: 0, y: -host.list.adjustedContentInset.top), animated: false)
+        host.settle()
+        let header = host.controller.indexPathForTest(.listHeader).flatMap { host.list.layoutAttributesForItem(at: $0)?.frame.height } ?? -1
+        #expect(abs(header - 120) < 0.5, "the header at 402 pt lays out at \(header) pt")
     }
 
     /// The same moves under a header that doesn't say what it draws: drawn again on each update,

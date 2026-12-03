@@ -635,7 +635,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``), how to take
     /// that from it, and where the rows on screen are reported.
     weak var preparesFor: AnyObject?
-    var detachPrepare: (() -> Void)?
+    var detachPrepare: ((AnyObject) -> Void)?
     var reportScreenRows: ((Int) -> Void)?
     /// The main-thread time ``premeasure(_:done:)`` takes per frame (s).
     static var sizingSlice: CFTimeInterval { 0.004 }

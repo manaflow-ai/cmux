@@ -141,14 +141,16 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             prepareAhead()
         }
     }
+    /// The list ``prepare`` belongs to: only it takes it back (two lists over one model).
+    @ObservationIgnored weak var prepareOwner: AnyObject?
     /// Rows the list shows on screen at once (it reports them, ``PagedList``): the window keeps the
     /// screen in its middle, not only its top row. 0: unknown (the reported row alone).
     @ObservationIgnored var screenRows = 0
     /// The rows read ahead the list said it could not size: no move waits on them.
     @ObservationIgnored private var unsizable: Set<Item.ID> = []
-    /// A move the list asked for at the window's end (``moveWindow(older:end:)``): toward the older
-    /// rows (true) or the newer ones, applied by the next rebuild.
-    @ObservationIgnored private var forcedMove: Bool?
+    /// A move the list asked for at the window's end (``moveWindow(older:end:)``): rows toward the
+    /// older end (negative: the newer), applied by the next rebuild.
+    @ObservationIgnored private var forcedMove: Int?
     /// Rows the reader has gone back against ``headingOlder`` since it last went that way.
     @ObservationIgnored private var backtrack = 0
     /// The rows read ahead the list has sized (``prepare``), and the ones it is sizing.
@@ -387,12 +389,18 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // shows more rows than the window's middle leaves can't get its reported row to stray.
         if let reader, let at = windowIDs.firstIndex(of: reader), let size = windowSize {
             let screen = onScreen(at, count: windowIDs.count)
+            let margin = Self.edgeMargin(size)
             let toEnd = older ? windowIDs.count - 1 - screen.upperBound : screen.lowerBound
+            let toOther = older ? screen.lowerBound : windowIDs.count - 1 - screen.upperBound
             let end = older ? windowIDs.last : windowIDs.first
-            guard toEnd <= Self.edgeMargin(size), end != (older ? order.tail : order.head) else { return }
+            let reach = PagedListMemory.readAhead(window: size)
+            // Never so far that the other end comes near (the list asks for both on every step: it
+            // would move back, for good), nor so far that a row on screen leaves the window.
+            let most = min(abs(clampedShift(older ? reach : -reach, at, count: windowIDs.count)), toOther - margin - 1)
+            guard toEnd <= margin, most > 0, end != (older ? order.tail : order.head) else { return }
             headingOlder = older
             backtrack = 0
-            forcedMove = older
+            forcedMove = older ? most : -most
             rebuild()
             return
         }
@@ -599,13 +607,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             return
         }
         let started = ContinuousClock.now
-        let wasFirst = windowIDs.first
+        // A move: the window shifted under a reader in it (not rows arriving at the head, not a jump).
+        var moved = false
         let ready = !stageIDs.isEmpty && stageIDs.isSubset(of: prepared)
         moveWaiting = false
         rebuilding = true
         defer {
             rebuilding = false
-            if wasFirst != nil, windowIDs.first != wasFirst {
+            if moved {
                 windowMoves += 1
                 if prepare != nil { if ready { preparedMoves += 1 } else { unpreparedMoves += 1 } }
             }
@@ -628,10 +637,10 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                     // Toward the middle (or the end the list asked for) by at most the rows read ahead
                     // (a reader that went on while the move waited is a little past it), so the move
                     // takes only rows in memory; never past the reader.
-                    let reach = PagedListMemory.readAhead(window: size)
-                    var shift = force.map { $0 ? reach : -reach } ?? (middle(at, count: ids.count) - span / 2)
-                    shift = shift > 0 ? min(shift, reach, at) : -min(-shift, reach, ids.count - 1 - at)
+                    let shift = force.map { clampedShift($0, at, count: ids.count) }
+                        ?? clampedShift(middle(at, count: ids.count) - span / 2, at, count: ids.count)
                     if shift != 0 {
+                        moved = true
                         let start = shift > 0 ? ids[shift] : order.walkBack(from: ids[0], steps: -shift)
                         windowStart = start == order.head ? nil : start
                         ids = order.ids(from: windowStart ?? order.head, count: span)
@@ -710,8 +719,19 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The rows on screen in a window of `count` rows whose reported row (the top one) is at `at`:
     /// toward the newer rows from it in an `.up` list, the older ones in a `.down` one.
     private func onScreen(_ at: Int, count: Int) -> ClosedRange<Int> {
-        let rows = max(1, screenRows)
-        return direction == .down ? at ... min(count - 1, at + rows - 1) : max(0, at - rows + 1) ... at
+        guard screenRows > 0 else { return at ... at }
+        // With the row the reported one follows: the list reports the next row when the top one is
+        // cut, and the cut row is still on screen.
+        return direction == .down ? max(0, at - 1) ... min(count - 1, at + screenRows - 1)
+            : max(0, at - screenRows + 1) ... min(count - 1, at + 1)
+    }
+
+    /// `shift` (rows toward the older end, or the newer one when negative) at most the rows read ahead
+    /// and never so far that a row on screen, the reader's included, leaves the window.
+    private func clampedShift(_ shift: Int, _ at: Int, count: Int) -> Int {
+        let reach = PagedListMemory.readAhead(window: windowSize ?? count)
+        let screen = onScreen(at, count: count)
+        return shift > 0 ? min(shift, reach, screen.lowerBound) : -min(-shift, reach, count - 1 - screen.upperBound)
     }
 
     /// The middle of the screen (``onScreen(_:count:)``).
