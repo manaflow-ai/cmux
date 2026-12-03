@@ -210,8 +210,8 @@ struct PagedListModelGuardTests {
             await drain(model)
         }
         #expect(model.total == 1000)
-        // The window and the rows read ahead of the reader (I9-4).
-        let cap = 200 + PagedListMemory.readAhead(window: 200)
+        // The rows shown and the rows read ahead of the reader together (I9-4).
+        let cap = 200
         #expect(model.valuesInMemory <= cap, "\(model.valuesInMemory) values in memory with a window of 200")
         let onDisk = await withCheckedContinuation { done in model.spillStats { onDisk, _, _ in done.resume(returning: onDisk) } }
         #expect(onDisk >= 800, "only \(onDisk) rows on disk")
@@ -254,8 +254,8 @@ struct PagedListModelGuardTests {
             worst = max(worst, model.valuesInMemory, sections().reduce(0) { $0 + $1.items.count })
         }
         #expect(model.total == total)
-        // The window and the rows read ahead of the reader (I9-4); the sections show only the window.
-        let cap = 300 + PagedListMemory.readAhead(window: 300)
+        // The rows shown and the rows read ahead together (I9-4); the sections show only the rows shown.
+        let cap = 300
         #expect(worst <= cap, "\(worst) rows held across the sections with a window of 300")
         // Deep in Recent: the first sections are on disk, not held beside the window.
         #expect(!sections().contains { $0.id == "needs" }, "Needs You stayed in memory while the reader was deep in Recent")
@@ -288,14 +288,16 @@ struct PagedListModelGuardTests {
         await model.loadFirst()
         model.reading(100)
         await drain(model)
+        // 90 rows shown of a window of 120 (30 read ahead), the reader in their middle.
+        let half = (120 - PagedListMemory.readAhead(window: 120)) / 2
         #expect(model.items.contains { $0.id == 100 })
-        #expect(model.items.contains { $0.id == 159 }, "the window did not move toward the older rows")
+        #expect(model.items.contains { $0.id == 100 + half - 1 }, "the window did not move toward the older rows")
         await model.loadMore()
         await model.loadMore()
         await drain(model)
         #expect(model.items.contains { $0.id == 100 }, "the window moved past the row being read")
         let shown = model.items.map(\.id)
-        #expect(shown.firstIndex(of: 100) == 60, "the reader is not in the window's middle: \(shown.first ?? -1)...\(shown.last ?? -1)")
+        #expect(shown.firstIndex(of: 100) == half, "the reader is not in the window's middle: \(shown.first ?? -1)...\(shown.last ?? -1)")
         // Asked again with the rows back: the window already keeps the reader in its middle.
         await model.loadMore()
         await drain(model)
@@ -313,14 +315,15 @@ struct PagedListModelGuardTests {
         let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
         await model.loadFirst()
         await drain(model)
-        let cap = 200 + PagedListMemory.readAhead(window: 200)
+        let cap = 200
+        let span = 200 - PagedListMemory.readAhead(window: 200)
         var waited: [Int] = []
         func step(_ id: Int) async {
             let moves = model.windowMoves
             model.reading(id)
             if model.windowMoves != moves {
                 // The move's one update: whole, and nothing left to read for it.
-                if model.items.count != 200 || model.edge == .loading || model.newerEdge == .loading { waited.append(id) }
+                if model.items.count != span || model.edge == .loading || model.newerEdge == .loading { waited.append(id) }
                 #expect(model.items.contains { $0.id == id }, "the window moved past the row being read, \(id)")
             }
             #expect(model.valuesInMemory <= cap, "\(model.valuesInMemory) values in memory at row \(id)")
@@ -329,7 +332,9 @@ struct PagedListModelGuardTests {
         }
         for id in 0 ..< 1500 { await step(id) }
         let down = model.windowMoves
-        #expect(down >= 1500 / PagedListMemory.readAhead(window: 200), "the window moved \(down) times over 1500 rows")
+        // A move each read-ahead's worth of rows (50), no more often: each one is a list update.
+        let step = PagedListMemory.readAhead(window: 200)
+        #expect(down >= 1300 / step && down <= 1500 / step, "the window moved \(down) times over 1500 rows")
         // The reader turns back toward the newest rows: the rows ahead are on that side now.
         for id in stride(from: 1499, through: 0, by: -1) { await step(id) }
         #expect(model.windowMoves > down, "the window did not follow the reader back")

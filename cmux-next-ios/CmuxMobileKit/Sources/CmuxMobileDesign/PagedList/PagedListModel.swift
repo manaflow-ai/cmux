@@ -56,11 +56,12 @@ public struct PagedListMemory: Sendable, Equatable {
     /// milliseconds, as the reader nears them. At least 120.
     public static func window(_ rows: Int) -> PagedListMemory { PagedListMemory(window: max(120, rows)) }
 
-    /// Rows a window of `window` rows reads ahead of the reader, past its end, and the most it moves
-    /// at once: an eighth of it (25 of 200). A move takes them from memory, so the rows that leave
-    /// and the rows that come land in one update with no disk read on the way (I9-4). At most
-    /// `window + readAhead(window:)` row values are in memory.
-    public static func readAhead(window: Int) -> Int { max(8, window / 8) }
+    /// Of a window of `window` rows in memory, the rows read ahead of the reader past the end of the
+    /// rows shown, unshown, and the most the rows shown move at once: a quarter (50 of 200). A move
+    /// takes them from memory, so the rows that leave and the rows that come land in one update, with
+    /// no disk read on the way (I9-4). The list shows the rest (150 of 200); at most `window` row
+    /// values are in memory.
+    public static func readAhead(window: Int) -> Int { max(8, window / 4) }
 }
 
 /// A paged source's state for a ``PagedList``: rows in the order they show, the first page's phase
@@ -232,9 +233,12 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         spill?.stats(done)
     }
 
-    /// Row values in memory now, the window's and the ones read ahead of the reader (the bench's
-    /// memory bound: at most the window plus ``PagedListMemory/readAhead(window:)``).
+    /// Row values in memory now, the ones shown and the ones read ahead of the reader (the bench's
+    /// memory bound: at most the window, ``PagedListMemory/window(_:)``).
     public var valuesInMemory: Int { values.count + staged.count }
+
+    /// The rows a window of `size` shows: the rest of it is read ahead (``PagedListMemory/readAhead(window:)``).
+    private static func shown(_ size: Int) -> Int { size - PagedListMemory.readAhead(window: size) }
 
     // MARK: Reading pages
 
@@ -359,7 +363,7 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         let was = reader.flatMap { windowIDs.firstIndex(of: $0) }
         reader = id
         guard let id, let size = windowSize, let at = windowIDs.firstIndex(of: id) else { return }
-        let moves = strays(at, in: windowIDs, size: size)
+        let moves = strays(at, in: windowIDs, size: Self.shown(size))
         if let was, at != was, (at > was) != headingOlder {
             // The reader turned: the rows ahead are on the other side now.
             headingOlder = at > was
@@ -522,12 +526,13 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             windowWorkMaxMs = max(windowWorkMaxMs, ms)
         }
         if let start = windowStart, !order.contains(start) { windowStart = nil }
-        var ids = order.ids(from: windowStart ?? order.head, count: size)
+        let span = Self.shown(size)
+        var ids = order.ids(from: windowStart ?? order.head, count: span)
         if let reader, order.contains(reader) {
-            if ids.firstIndex(of: reader).map({ strays($0, in: ids, size: size) }) ?? true {
-                let start = order.walkBack(from: reader, steps: size / 2)
+            if ids.firstIndex(of: reader).map({ strays($0, in: ids, size: span) }) ?? true {
+                let start = order.walkBack(from: reader, steps: span / 2)
                 windowStart = start == order.head ? nil : start
-                ids = order.ids(from: windowStart ?? order.head, count: size)
+                ids = order.ids(from: windowStart ?? order.head, count: span)
             }
         }
         windowIDs = ids
@@ -582,13 +587,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         if headShown, unseenNewest != 0 { unseenNewest = 0 }
     }
 
-    /// Whether the reader, at `at` in the window `ids`, has left the window's middle band (an eighth
-    /// of the window wide, ``PagedListMemory/readAhead(window:)``), so the window moves to put it back
-    /// in the middle: a step of about a sixteenth of the window, always within the rows read ahead,
-    /// so a move never waits on the disk. The window never moves past either end of the list.
+    /// Whether the reader, at `at` in the rows shown `ids` (`size` of them), is further from their
+    /// middle than the rows read ahead reach (``PagedListMemory/readAhead(window:)``, a third of the
+    /// rows shown) or as far, so they move to put it back in the middle: a step of at most the rows read ahead,
+    /// so a move never waits on the disk, and once per that many rows the reader goes, one update
+    /// each. They never move past either end of the list.
     private func strays(_ at: Int, in ids: [Item.ID], size: Int) -> Bool {
-        let slack = PagedListMemory.readAhead(window: size) / 2
-        return (at < size / 2 - slack && ids.first != order.head) || (at > size / 2 + slack && ids.last != order.tail)
+        let reach = PagedListMemory.readAhead(window: windowSize ?? size)
+        return (at <= size / 2 - reach && ids.first != order.head) || (at >= size / 2 + reach && ids.last != order.tail)
     }
 
     /// Holds the rows just past the window's end the reader heads to (``staged``): `leaving`, rows

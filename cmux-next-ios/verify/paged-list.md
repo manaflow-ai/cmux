@@ -124,13 +124,14 @@ spinner or Try Again. `PagedListNewestPill` is a ready-made one; no screen uses 
 
 `PagedListModel(direction:source:memory: .window(N))` (rows that are `Codable`) holds every row's id in
 order (`PagedListOrder`, a linked list: a change anywhere is O(1)) but only about N values, the rows
-around the reader (at least 120). As the reader moves, the window recenters on them when they leave its
-middle eighth, a step of about a sixteenth of the window (13 rows of 200) at a time. The rows just past
-the window's end the reader heads to (`PagedListMemory.readAhead(window:)`, an eighth of the window)
-are read back from disk ahead of the reader, off the main thread, and held beside the window, unshown:
-a move takes them from memory, so the rows that leave and the rows that come land in one update, with no
-disk read and no second update between (I9-4). At most `N + readAhead(window: N)` values are in memory
-(225 for 200). Values that leave go to the list's spill file (`PagedListSpill`, one append-only
+around the reader (at least 120). A quarter of them (`PagedListMemory.readAhead(window:)`, 50 of 200)
+are the rows just past the end of the rows shown that the reader heads to, read back from disk ahead of
+the reader, off the main thread, and held unshown; the list shows the rest (150 of 200), the reader in
+their middle. When the reader is as far from that middle as the rows read ahead reach, the rows shown
+move by that much (50 rows), taking the rows read ahead from memory: the rows that leave and the rows
+that come land in one update, with no disk read and no second update between, once per 50 rows read
+(I9-4; it was two updates per 50, the trim and then the rows read back). At most N values are in memory,
+the rows read ahead included. Values that leave go to the list's spill file (`PagedListSpill`, one append-only
 file in Caches, an index in memory, one serial queue off the main thread), or stay as read-ahead rows
 when the reader turns back toward them. The list shows the contiguous run in memory and an edge (spinner) at a side still
 reading from disk, the same edge a page read shows. All lists' files share a 1 GB cap
@@ -144,7 +145,7 @@ The window's own guards:
   ahead on that side and moves nothing more (with no reader reported, the end is taken as the reader).
   Asking again, before or after the rows are back, moves nothing, and no move starts while the window
   waits on a disk read, so the window never passes the reader. A scroll faster than the read-ahead
-  (more than an eighth of the window between two reported rows) reads the rest from disk as before:
+  (more than the rows read ahead between two reported rows) reads the rest from disk as before:
   that side's edge spins until they land.
 - Nothing the model publishes is set again unchanged: a call that changes nothing the list shows (a read
   ahead landing, an edit to a row out of the window) costs the screen no update.
