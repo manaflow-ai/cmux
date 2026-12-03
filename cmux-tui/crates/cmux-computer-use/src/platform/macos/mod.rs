@@ -10,6 +10,7 @@
 mod actions;
 mod activation;
 mod alerts;
+mod app_copy;
 mod ax;
 mod capture;
 mod cgwindows;
@@ -879,6 +880,13 @@ impl Desktop for MacDesktop {
 
     fn launches_by_identity(&self) -> bool {
         true
+    }
+
+    fn app_copy_host(
+        &self,
+        state_dir: Option<&std::path::Path>,
+    ) -> Option<Arc<dyn crate::app_copy::CopyHost>> {
+        Some(Arc::new(app_copy::MacCopyHost::new(state_dir)))
     }
 
     fn launch_identities(&self, app_id: &str) -> DResult<Vec<String>> {

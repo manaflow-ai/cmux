@@ -364,8 +364,16 @@ pub static TOOLS: &[Tool] = &[
     Tool {
         name: "launch_app",
         access: Access::Act,
-        description: "Start an app by id (bundle id, executable or desktop id; on macOS also its name, such as Notes) without bringing it to the front where the platform allows. Returns its pid and its windows (window_id, title, frame, as list_windows gives them), so act on one next without listing; the list is empty while a cold start's window has not mapped. When the task needs the app in front (shown to the person, frontmost) and the person allowed foreground input, act on one of its windows with delivery foreground, which raises it.",
-        schema: || obj(json!({"app_id": {"type": "string"}}), &["app_id"]),
+        description: "Start an app by id (bundle id, executable or desktop id; on macOS also its name, such as Notes) without bringing it to the front where the platform allows. Returns its pid and its windows (window_id, title, frame, as list_windows gives them), so act on one next without listing; the list is empty while a cold start's window has not mapped. When the task needs the app in front (shown to the person, frontmost) and the person allowed foreground input, act on one of its windows with delivery foreground, which raises it. With own_copy, you get an app copy of your own instead of the running app.",
+        schema: || {
+            obj(
+                json!({
+                    "app_id": {"type": "string"},
+                    "own_copy": {"type": "boolean", "description": "Run your own copy of the app (macOS): its own windows, settings and data, apart from the person's and other agents' copies of it. Use it when the task should not touch the person's open app, or when several agents may use the same app. Approvals and the deny list apply as to the app itself; the copy is paused while you are not calling a tool and closed when your session ends."}
+                }),
+                &["app_id"],
+            )
+        },
     },
     Tool {
         name: "request_permission",

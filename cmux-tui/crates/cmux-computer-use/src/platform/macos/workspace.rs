@@ -260,6 +260,22 @@ fn start_launch(bundle_id: &str) -> DResult<mpsc::Receiver<LaunchResult>> {
     Ok(rx)
 }
 
+/// Where the installed app with this bundle id is (LaunchServices' answer).
+pub fn bundle_path(bundle_id: &str) -> Option<std::path::PathBuf> {
+    autoreleasepool(|_| {
+        let ws = shared_workspace().ok()?;
+        let id = Cf::string(bundle_id)?;
+        let id_obj: *const AnyObject = id.ptr().cast();
+        // SAFETY: -URLForApplicationWithBundleIdentifier: takes an NSString and
+        // returns nil or an NSURL; -path returns its NSString path.
+        let url: Option<Retained<AnyObject>> =
+            unsafe { msg_send![&*ws, URLForApplicationWithBundleIdentifier: id_obj] };
+        let url = url?;
+        let path = ns_string(unsafe { msg_send![&*url, path] })?;
+        Some(std::path::PathBuf::from(path))
+    })
+}
+
 /// Whether an app with this bundle id is installed (LaunchServices knows it).
 pub fn bundle_installed(bundle_id: &str) -> bool {
     autoreleasepool(|_| {

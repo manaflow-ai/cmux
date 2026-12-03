@@ -25,6 +25,7 @@
 
 pub mod activity;
 pub mod alerts;
+pub mod app_copy;
 #[cfg(unix)]
 pub mod client;
 pub mod cursor;
