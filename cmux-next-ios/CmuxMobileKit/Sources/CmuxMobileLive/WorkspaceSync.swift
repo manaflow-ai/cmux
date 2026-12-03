@@ -1006,6 +1006,7 @@ public final class WorkspaceSync {
             next.pins = doc.pins
             next.documentItems = doc.items
             next.documentRows = doc.rows
+            next.documentGroups = doc.groups
         } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }
