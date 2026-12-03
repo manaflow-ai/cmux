@@ -353,6 +353,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `openai.com` | opens | a site the address bar suggests before it is in your history |
 | `developers.openai.com` | opens | setup docs for an agent, opened from onboarding |
 | `platform.openai.com` | opens | a page to get an API key, opened from Settings |
+| `dash.cloudflare.com` | opens | Cloudflare's API token page, to get a key for Cloudflare AI Gateway, opened from Settings |
 | `www.qwant.com` | opens | a search engine, when you search with it |
 | `reddit.com` | opens | a site the address bar suggests before it is in your history |
 | `slack.com` | opens | a site the address bar suggests before it is in your history |
@@ -375,7 +376,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `developer.mozilla.org` | opens | a site the address bar suggests before it is in your history |
 | `wikipedia.org` | opens | a site the address bar suggests; also a search keyword's site |
 | `en.wikipedia.org` | opens | a search engine, when you search with it |
-| `en.m.wikipedia.org` | opens | sample pages the iPhone page-history gallery loads, only in a debug build launched with `-cmux-mobile-tab-history`; release builds don't have the gallery |
 | `notion.so` | opens | a site the address bar suggests before it is in your history |
 | `twitch.tv` | opens | a site the address bar suggests before it is in your history |
 
@@ -428,7 +428,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `myshopify.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `onrender.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `stripe.com` | identifier | a checkout host name the app recognizes |
-| `trycloudflare.com` | identifier | a shared hosting domain, so sites under it are told apart |
 | `vs-ssh.visualstudio.com` | identifier | a git host name, so it is not shown as one of your computers |
 | `m.youtube.com` | identifier | YouTube host names, to find captions in a page you have open |
 | `meet.google.com` | identifier | the Google Meet host name, so an agent finds the call you have open in a cmux browser tab to read its captions; never fetched by the app |
@@ -440,13 +439,10 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `github.io` | identifier | a shared hosting domain, so sites under it are told apart |
 | `gitlab.io` | identifier | a shared hosting domain, so sites under it are told apart |
 | `ngrok.io` | identifier | a shared hosting domain, so sites under it are told apart |
-| `ac.jp` | identifier | a public suffix, so sites under it are told apart |
-| `go.jp` | identifier | a public suffix, so sites under it are told apart |
 | `ne.jp` | identifier | a public suffix, so sites under it are told apart |
 | `or.jp` | identifier | a public suffix, so sites under it are told apart |
 | `azurewebsites.net` | identifier | a shared hosting domain, so sites under it are told apart |
 | `cloudfront.net` | identifier | a shared hosting domain, so sites under it are told apart |
-| `govt.nz` | identifier | a public suffix, so sites under it are told apart |
 | `bitbucket.org` | identifier | a known code forge, to read a module's source URL |
 | `altssh.bitbucket.org` | identifier | a git host name, so it is not shown as one of your computers |
 | `codeberg.org` | identifier | a known code forge, to read a module's source URL |
@@ -456,10 +452,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `schemas.microsoft.com` | identifier | the Task Scheduler XML namespace in acpmux's Windows logon task, never fetched |
 | `freestyle.sh` | identifier | a cloud host name the app recognizes |
 | `ac.uk` | identifier | a public suffix, so sites under it are told apart |
-| `ltd.uk` | identifier | a public suffix, so sites under it are told apart |
-| `me.uk` | identifier | a public suffix, so sites under it are told apart |
-| `plc.uk` | identifier | a public suffix, so sites under it are told apart |
-| `turn.cloudflare.com` | identifier | the TURN relay host the iPhone's blocked-network message asks IT to allow; the code never dials this name (the link's ICE servers come from the relay; config/network/allowlist.json lists it) |
 | `get.docker.com` | identifier | the Docker installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks Docker, the app never fetches it |
 | `mise.run` | identifier | the mise installer URL written into a migrated project's Cloud machine setup line; the machine runs it when it lacks mise, the app never fetches it |
 | `install.determinate.systems` | identifier | the Nix installer URL written into a migrated Nix project's Cloud machine setup line; the machine runs it when it lacks Nix, the app never fetches it |
@@ -467,15 +459,7 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `dot.net` | identifier | the .NET installer URL written into a Cloud machine setup line when a migrated devcontainer names the dotnet feature; the app never fetches it |
 | `aka.ms` | identifier | the Azure CLI installer URL written into a Cloud machine setup line when a migrated devcontainer names the azure-cli feature; the app never fetches it |
 | `git-lfs.github.com` | identifier | the version line of a Git LFS pointer file, matched when seeding a project, never fetched |
-| `1password.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `appstoreconnect.apple.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `atlassian.net` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `cloudflare.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `dash.cloudflare.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `dashboard.stripe.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `netlify.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `portal.azure.com` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
-| `sentry.io` | identifier | a sign-in site the iPhone app compares a page's host with, to stream that page from the Mac instead of loading it on the phone; never fetched for this |
+| `sentry.io` | identifier | the host a Cloud chat's `SENTRY_AUTH_TOKEN` folder secret is pinned to (the app hands this name to cmux Cloud's vault with the secret and never connects to it), and a name the MCP connector list matches to Sentry |
 | `openai.azure.com` | identifier | an Azure OpenAI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `cognitiveservices.azure.com` | identifier | an Azure AI host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
 | `services.ai.azure.com` | identifier | an Azure AI Foundry host suffix, checked against the base URL you enter for a bring-your-own model endpoint to pick its preset or request quirks; the app connects only to the URL you enter |
@@ -503,7 +487,6 @@ each part it fills in. Reserved names (`.example`, `.test`, `.invalid`, `localho
 | `mini.tail1234.ts.net` | example | a placeholder in a settings field |
 | `*.example.ts.net` | example | a device address in the Debug menu's sample device list |
 | `r.org` | example | a value in a self-check |
-| `www.bbc.co.uk` | example | a sample site in the iPhone site-monogram gallery |
 | `developers.cloudflare.com` | example | a link in a sample agent reply in the iPhone Feed's preview data |
 
 ### Text that looks like a host name

@@ -1264,6 +1264,34 @@ impl Chat {
     }
 }
 
+/// The daemon's own values of these are never a chat's server's: a chat's own value comes in its
+/// launch (`AgentTools::scoped` puts a preset's tool list and engine there, and the fold its
+/// upstreams). A harness's stdio launch never saw them (`agent/command.rs` removes them before
+/// the harness starts); the gateway runs the server from the daemon itself, so it inherited them.
+/// A daemon restarted from a Chief turn's shell carried that turn's `CMUX_MCP_TOOLS`, and every
+/// chat of the machine (the person's own, and the Chief's subagents) then listed only the
+/// Chief's 39 tools: no `cmux_exec`, so no `bg_stop` for the tasks they started (2026-12-03).
+pub(crate) const DAEMON_ONLY_SERVER_ENV: [&str; 3] = [
+    crate::agent_tools::MCP_TOOLS_ENV,
+    crate::agent_tools::CHIEF_ENGINE_ENV,
+    crate::agent_tools::UPSTREAMS_ENV,
+];
+
+/// A chat's server's environment: the daemon's (`inherited`) without
+/// [`DAEMON_ONLY_SERVER_ENV`], then the launch's own (`own`) over it.
+pub(crate) fn server_env(
+    inherited: impl IntoIterator<Item = (std::ffi::OsString, std::ffi::OsString)>,
+    own: &[(String, String)],
+) -> Vec<(std::ffi::OsString, std::ffi::OsString)> {
+    let mut env: Vec<_> = inherited
+        .into_iter()
+        .filter(|(key, _)| !DAEMON_ONLY_SERVER_ENV.iter().any(|only| key == *only))
+        .filter(|(key, _)| !own.iter().any(|(k, _)| key == k.as_str()))
+        .collect();
+    env.extend(own.iter().map(|(k, v)| (k.into(), v.into())));
+    env
+}
+
 impl Server {
     /// Starts the server; its reader runs in `scope`. The [`Child`] ends it when dropped.
     fn spawn(
@@ -1274,7 +1302,8 @@ impl Server {
         let mut command = Command::new(&launch.command);
         command
             .args(&launch.args)
-            .envs(launch.env.iter().map(|(k, v)| (k, v)))
+            .env_clear()
+            .envs(server_env(std::env::vars_os(), &launch.env))
             .env(NO_CLIENT_NOTICES_ENV, "1")
             .stdin(cmux_process::Stdio::piped())
             .stdout(cmux_process::Stdio::piped())

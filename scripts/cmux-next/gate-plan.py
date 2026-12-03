@@ -454,6 +454,53 @@ def nx_worker(hq: Path, name: str) -> Path:
     return hq / ".cmux-scratch" / "nx-worker" / name
 
 
+def declared_webviews_bun() -> str:
+    """The bun webviews/package.json declares (scripts/webviews_bun_version.py, the one reader); "" when none."""
+    done = subprocess.run([sys.executable, "-I", str(ROOT / "scripts" / "webviews_bun_version.py"),
+                           str(ROOT / "webviews" / "package.json")], capture_output=True, text=True)
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in re.findall(r"\d+", text)[:3])
+
+
+def webviews_bun_problem(tool: Path, want: str) -> str | None:
+    """Why `tool` (a freestyle-run.sh) would run the web bundle build with a bun older than `want`, or None.
+    Its webviews snapshot carries WEBVIEWS_BUN (freestyle-run/main.ts); a tool that installs the bun the
+    checkout declares (declaredBun + bunStep, hq#36436) is fine whatever its snapshot has."""
+    try:
+        source = (tool.parent / "freestyle-run" / "main.ts").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return f"{tool}: no freestyle-run/main.ts beside it"
+    if "function declaredBun" in source and "function bunStep" in source:
+        return None
+    baked = re.search(r'WEBVIEWS_BUN\s*=\s*"([^"]+)"', source)
+    if not want or (baked and _version(baked.group(1)) >= _version(want)):
+        return None
+    return (f"{tool}: its webviews snapshot has bun {baked.group(1) if baked else '(unknown)'} and it does not"
+            f" install the bun webviews/package.json declares ({want}); build-web-bundles.sh would refuse on the VM")
+
+
+def freestyle_run_tool(hq: Path, want: str) -> Path:
+    """The freestyle-run.sh a gate step names: the installed copy of hq main ($CMUX_HQ_TOOLS_HOME/current, which
+    hq_installed.py keeps at main) before the hq checkout's own, which can be months behind (2026-12-03: the
+    primary checkout was 32,818 commits behind and its webviews snapshot had bun 1.4.2, so every web bundle step
+    of the omnibar gate failed). The first whose webviews VM gets the declared bun; none stops the plan."""
+    home = Path(os.environ.get("CMUX_HQ_TOOLS_HOME") or Path.home() / ".local" / "share" / "cmux" / "hq-tools")
+    problems = []
+    for tool in (home / "current" / "scripts" / "freestyle-run.sh", hq / "scripts" / "freestyle-run.sh"):
+        if not tool.is_file():
+            continue
+        problem = webviews_bun_problem(tool, want)
+        if problem is None:
+            return tool
+        problems.append(problem)
+    raise SystemExit("gate-plan: no freestyle-run.sh fits the web bundle step: " + ("; ".join(problems) or "none found")
+                     + ". Update hq main's installed tools (any hq entrypoint, e.g. scripts/new-cmux-worktree.sh) or set HQ_ROOT"
+                     " to a current hq checkout.")
+
+
 # A tool path in an installed release (hq_installed.py: $CMUX_HQ_TOOLS_HOME/versions/<main sha>/...). Pruning keeps only
 # the newest releases, so a gate step written now names the `current` link, which always holds hq main's tools.
 RELEASE_PATH = re.compile(r"(/hq-tools)/versions/[0-9a-f]{40}/")
@@ -619,7 +666,7 @@ def main(argv: list[str]) -> int:
         left_out.append("Release compile: the change reaches no native tier")
 
     if any(fnmatch.fnmatch(p, pattern) for p in changed for pattern in route_mod.BUNDLE_INPUTS):
-        steps.append(shlex.join([str(hq / "scripts" / "freestyle-run.sh"), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
+        steps.append(shlex.join([str(freestyle_run_tool(hq, declared_webviews_bun())), "--label", args.lane, "--snapshot", "webviews", "--sync", ".",
                                  "--", "./scripts/cmux-next/build-web-bundles.sh", "--force"]))
         notes.append("#   web bundles: a bundle input changed (safe-push needs this build in the receipt)")
 
