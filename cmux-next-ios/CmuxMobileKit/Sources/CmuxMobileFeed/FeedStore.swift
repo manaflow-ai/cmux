@@ -730,7 +730,11 @@ public final class FeedStore {
     @discardableResult
     public func loadOlder(slides: Bool = true, keepingFrom anchor: Date? = nil) -> Bool {
         guard spill != nil, olderOnDisk > 0, !isLoadingOlder, !isLoadingNewer else { return false }
-        if slides, filter == .all, let anchor, pageRoom(droppable: { $0.createdAt > anchor }) <= 0 { return false }
+        if filter != .all || !slides {
+            guard items.count < Self.filteredReachLimit else { return false }
+        } else if let anchor, pageRoom(droppable: { $0.createdAt > anchor }) <= 0 {
+            return false
+        }
         Task { @MainActor in await loadOlderPage(slides: slides, keepingFrom: anchor) }
         return true
     }
@@ -780,13 +784,12 @@ public final class FeedStore {
                 spilledIDs.formUnion(rest.map(\.id))
                 olderOnDisk += rest.count
             }
-            let back = fit
-            readBackIDs.formUnion(back.map(\.id))
+            readBackIDs.formUnion(fit.map(\.id))
             // At their time, a stable sort as `mergeHistory`'s: the window's own rows are newer
             // than any page on disk and do not move, and an older row the window kept (an open
             // ask, a reply on its way) goes below the page's newer events. Appended after it, the
             // page put that ask above newer events until the next re-sort moved it under the reader.
-            var next = (items + back).sorted { $0.createdAt > $1.createdAt }
+            var next = (items + fit).sorted { $0.createdAt > $1.createdAt }
             if slides {
                 // The window slides: past the cap its newest events go to disk, far above the reader.
                 windowLimit = Self.memoryCap
@@ -1406,7 +1409,10 @@ public final class FeedStore {
 
     public func replaceAll(_ next: [FeedItem]) {
         // A new list of every event: nothing waits above it.
-        if newerOnDisk > 0 || !returningIDs.isEmpty { discardNewer() }
+        if newerOnDisk > 0 || !returningIDs.isEmpty {
+            discardNewer()
+            windowLimit = Self.memoryLimit
+        }
         setItems(next.sorted { $0.createdAt > $1.createdAt }, holdingNewer: false)
         clearUnseen()
     }

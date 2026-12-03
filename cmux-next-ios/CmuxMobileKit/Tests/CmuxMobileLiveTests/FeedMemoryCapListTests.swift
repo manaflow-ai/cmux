@@ -98,20 +98,26 @@ import UIKit
         update()
         await quiet()
         let table = try #require(list.collectionView)
-        // To the list's end: the rows near it ask for the next page (the list's own request).
+        // To the list's end: the rows near it ask for the next page (the list's own request, which
+        // lands after this turn: the reader's row is read before it).
+        let disk = store.olderOnDisk
         let last = try #require(store.visibleItems.last?.id)
         list.scrollTo(id: last, animated: false)
-        await quiet()
+        window.layoutIfNeeded()
         let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
-        let disk = store.olderOnDisk
+        await quiet()
         // The list asks again as it shows what the store holds; a few rounds of that.
+        var states: [String] = []
         for _ in 0..<4 {
             update()
             await quiet()
             list.scrollViewDidEndDecelerating(table)
             await quiet()
+            states.append("\(store.olderOnDisk)/\(store.newerOnDisk)/\(store.items.first?.id ?? "-")")
         }
         #expect(store.olderOnDisk < disk, "the list never read the next page")
+        // The reader is still: the window settles (no page back and forth between the two edges).
+        #expect(states.suffix(2).count == 2 && states.suffix(2).first == states.last, "the window kept moving: \(states)")
         #expect(store.items.count <= FeedStore.memoryCap)
         #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
         #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved: \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not \(before)")

@@ -2298,6 +2298,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
               latest.last?.id == store.visibleItems.last?.id else { return }
         let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let first = visible.min(), let last = visible.max() else { return }
+        // Within reach of both edges at once (few rows: long runs folded): a page at one edge would
+        // bring the other edge's request, which undoes it, again and again with the reader still.
+        // Neither slides; the window stays at the cap, as a short list's does.
+        if first < Self.loadOlderLead, last >= rows - Self.loadOlderLead, store.newerOnDisk > 0 || !store.olderPageFits { return }
         // No room for an older page above the reader's bound (the window's rows above them are its
         // own, or the whole window shows on one screen, a single chat folded): nothing slides. A slide
         // there would drop the rows on screen, and at the list's true top `restoreWindow` would send it
