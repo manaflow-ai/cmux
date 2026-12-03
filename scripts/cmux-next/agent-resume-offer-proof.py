@@ -178,9 +178,21 @@ try:
     cli("terminal", terminal, "write", "--text", f"export PATH=\"{BIN}:$PATH\"; clear\n")
     cli("terminal", terminal, "write", "--text", "agy\n")
     check(bool(wait(lambda: "stand-in for this proof" in screen_text(terminal), 20, step=0.5)), "agy started in the terminal")
-    # The toast's entrance: the offer travels daemon -> subscribe -> app, then animates in (a
-    # bounded settle for the picture only; the toast's arrival is proven by the daemon tests).
-    time.sleep(2.0)  # sleep-ok: the entrance animation settles before the shot
+    # The offer travels daemon -> subscribe -> app; wait until the app lists the toast
+    # (`debug.toast`) on two reads 0.5 s apart, so the shot shows it past its entrance. A build
+    # before the feature never lists one.
+    seen = []
+
+    def offer_toast():
+        listed = rpc("debug.toast") or {}
+        with open(os.path.join(opts.out, "toasts.json"), "w") as f:
+            json.dump(listed, f, indent=1)
+        if "agentResumeOffer.antigravity" in json.dumps(listed):
+            seen.append(True)
+        return len(seen) >= 2
+
+    check(bool(wait(offer_toast, 20, step=0.5)) or opts.setting != "sessions.askAgentResume",
+          "the app lists the resume offer toast for Antigravity")
     main = next((w for w in windows(app.pid) if w.get("is_on_screen") and w.get("title", "").startswith("cmux")), None)
     shot(app.pid, "1-terminal-agy.png", main.get("window_id") if main else None)
 
