@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Time the fast gate's base export, merge guards, and speculative base guards on pinned trees.
 
-Run on a full checkout with the base and its parent:
+Run on a full checkout with the head and base commits:
     python3 scripts/measure/fast_gate_static_seconds.py --changed Packages/macOS/CmuxNext/Package.swift
     cmux-ci run --os linux --class exclusive --measurement --label measure --ref SHA \
         --script scripts/measure/fast_gate_static_seconds.py \
@@ -18,7 +18,6 @@ import importlib.util
 import io
 import json
 from pathlib import Path
-import subprocess
 import tempfile
 import time
 
