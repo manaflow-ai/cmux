@@ -295,8 +295,10 @@ final class FeedStressRig {
             // The ledger re-read: an existing event's text changes in place.
             let index = (tick * 7) % count
             guard let existing = store.items[stress: index] else { return }
+            // A plain seed stays plain: a re-merge with the default kinds would turn 3 rows in 8 into open
+            // asks, which stay in memory whatever the window (`keepsOutsideWindow`).
             var item = FeedStore.stressItem(index: Int(existing.id.split(separator: "-").last ?? "") ?? index, now: existing.createdAt,
-                                            revision: tick)
+                                            revision: tick, plain: config.plainSeed)
             item.id = existing.id
             store.mergeHistory([item])
         case 2:
