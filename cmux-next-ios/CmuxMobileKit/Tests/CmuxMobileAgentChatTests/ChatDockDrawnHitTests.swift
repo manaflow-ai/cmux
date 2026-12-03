@@ -29,8 +29,11 @@ import UIKit
     @Test func aTapOnTheDrawnFieldMidSlideReachesTheField() throws {
         let (window, dock, field, button) = makeDock()
         defer { window.isHidden = true }
-        // The slide up 50 pt, slow and linear: drawn at about its start for the test.
-        UIView.animate(withDuration: 30, delay: 0, options: [.curveLinear]) {
+        // The slide up 50 pt, slow and linear: drawn at about its start for the test. The dock
+        // rides the keyboard layout guide, whose animation keeps touches on; without
+        // `.allowUserInteraction` UIKit would leave the moving dock out of the hit-test entirely,
+        // and the test would pass or fail for that reason instead of the drawn position.
+        UIView.animate(withDuration: 30, delay: 0, options: [.curveLinear, .allowUserInteraction]) {
             dock.frame.origin.y = 250
         }
         CATransaction.flush()
