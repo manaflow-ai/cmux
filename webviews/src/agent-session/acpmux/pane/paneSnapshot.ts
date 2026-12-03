@@ -269,6 +269,7 @@ export type PaneSnapshotArgs = {
   sandbox: SandboxTab;
   setWorkflowLabsEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setLiveTreeEnabled: React.Dispatch<React.SetStateAction<boolean>>;
+  setFleetSagasEnabled: React.Dispatch<React.SetStateAction<boolean>>;
   setDraft: React.Dispatch<React.SetStateAction<string | undefined>>;
   setNewSession: React.Dispatch<React.SetStateAction<boolean>>;
   setHandshaken: React.Dispatch<React.SetStateAction<boolean>>;
@@ -463,6 +464,7 @@ export function paneSnapshotEffect({
   sandbox,
   setWorkflowLabsEnabled,
   setLiveTreeEnabled,
+  setFleetSagasEnabled,
   setDraft,
   setNewSession,
   setHandshaken,
@@ -790,6 +792,9 @@ export function paneSnapshotEffect({
     },
     applyLiveTree(on) {
       setLiveTreeEnabled(on === true);
+    },
+    applyFleetSagas(on) {
+      setFleetSagasEnabled(on === true);
     },
     applyWorkflowLabs(on) {
       setWorkflowLabsEnabled(on === true);

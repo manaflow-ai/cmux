@@ -37,6 +37,7 @@ public final class AgentPaneView: NSView {
     public var shortcuts = AgentPaneShortcuts() { didSet { if shortcuts != oldValue { applyShortcuts() } } }
     public var previewFeatures = false { didSet { if previewFeatures != oldValue { applyPreviewFeatures() } } }
     public var liveTree = false { didSet { if liveTree != oldValue { applyLiveTree() } } }
+    public var fleetSagas = false { didSet { if fleetSagas != oldValue { applyFleetSagas() } } }
     /// The newest device chats for the New Tab cards.
     public var deviceChats: [AgentPaneDeviceChat] = [] { didSet { if deviceChats != oldValue { AgentPaneDeviceChat.owe(to: self) } } }
     /// App-wide state pushes held to one per turn, and while nobody sees the pane (``AgentPaneShownPushes``).

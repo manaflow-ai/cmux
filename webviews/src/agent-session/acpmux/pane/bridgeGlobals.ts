@@ -36,6 +36,7 @@ declare global {
       applyPreview?(on: boolean): void;
       /// The default-off live-tree status card (Settings > Advanced > Labs, `labs.liveTree`).
       applyLiveTree?(on: boolean): void;
+      applyFleetSagas?(on: boolean): void;
       /// How a Cloud start goes (cloudStartProgress.ts `cloudStartPushed`): `{key, step?, machine?,
       /// size?, secrets?, network?}` for the start `cloud.startChat {key}` began.
       cloudStartProgress?(push: unknown): void;

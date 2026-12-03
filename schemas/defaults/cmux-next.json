@@ -866,6 +866,7 @@
     "setting.labs.connectionsUpcoming": false,
     "setting.labs.hostsSidebar": false,
     "setting.labs.liveCode": false,
+    "setting.labs.fleetSagas": false,
     "setting.labs.liveTree": false,
     "setting.labs.machineJoin": false,
     "setting.labs.pauseAgentMachines": false,

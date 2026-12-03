@@ -1160,6 +1160,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
   const [workflowLabsEnabled, setWorkflowLabsEnabled] = useState(initialChat?.workflowLabs !== false);
   /// The first live-tree slice is opt-in from Settings > Advanced > Labs; the default pane is unchanged.
   const [liveTreeEnabled, setLiveTreeEnabled] = useState(initialChat?.liveTree === true);
+  const [fleetSagasEnabled, setFleetSagasEnabled] = useState(false);
   /// What a chat opened from another tab inherited (#16620); the composer starts with it.
   const [draft, setDraft] = useState<string | undefined>();
   /// Where this New Tab page's new chat starts, as the app knew it at load (AgentPaneNewTabStart): the first frame draws its project with no acpmux round trip.
@@ -3521,6 +3522,13 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     () =>
       snapshot.sessionId
         ? (directClient.current?.liveTreeStatus(snapshot.sessionId) ?? Promise.resolve(undefined))
+        : Promise.resolve(undefined),
+    [snapshot.sessionId],
+  );
+  const readFleetSagas = useCallback(
+    () =>
+      snapshot.sessionId
+        ? (directClient.current?.fleetSagasStatus(snapshot.sessionId) ?? Promise.resolve(undefined))
         : Promise.resolve(undefined),
     [snapshot.sessionId],
   );
@@ -8572,6 +8580,7 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
       sandbox,
       setWorkflowLabsEnabled,
       setLiveTreeEnabled,
+      setFleetSagasEnabled,
       setDraft,
       setNewSession,
       setHandshaken,
@@ -11920,6 +11929,8 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     tabRowTools,
     liveTreeEnabled,
     readLiveTree,
+    fleetSagasEnabled,
+    readFleetSagas,
     shareOpen,
     setShareOpen,
     sessionInfo,

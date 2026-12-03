@@ -139,7 +139,7 @@
     "_acpmux/seen": {"params": ["sessionId", "seq"]},
     "catalog.get": {"params": []},
     "catalog.refresh": {"params": []},
-    "_acpmux/info": {"params": ["sessionId", "waitLogs", "includeLiveTree"]},
+    "_acpmux/info": {"params": ["sessionId", "waitLogs", "includeLiveTree", "includeFleetSagas"]},
     "_acpmux/request_state": {"params": []},
     "_acpmux/place_chat": {"params": ["where", "targets", "parent", "key"]},
     "_acpmux/prompts_list": {"params": []},

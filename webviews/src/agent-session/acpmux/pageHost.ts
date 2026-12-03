@@ -107,6 +107,8 @@ export function applyHostEvent(event: HostEvent, view: string | null = null): vo
       return bridge?.applyPreview?.(event.value === true);
     case "liveTree":
       return bridge?.applyLiveTree?.(event.value === true);
+    case "fleetSagas":
+      return bridge?.applyFleetSagas?.(event.value === true);
     case "workflowLabs":
       // Separate from the existing preview environment toggle. The host can opt the
       // experimental workflow summary in without changing preview semantics.

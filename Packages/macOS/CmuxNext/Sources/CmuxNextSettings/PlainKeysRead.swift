@@ -33,6 +33,7 @@ extension CmuxConfigSnapshot {
             (Self.previewFeaturesPath, \.previewFeatures, Self.previewFeaturesDefault),
             (Self.appStorePath, \.appStore, Self.appStoreDefault),
             (Self.liveTreePath, \.liveTree, Self.liveTreeDefault),
+            (Self.fleetSagasPath, \.fleetSagas, Self.fleetSagasDefault),
             (Self.voiceRoomPath, \.voiceRoom, Self.voiceRoomDefault),
             (Self.machineJoinPath, \.machineJoin, Self.machineJoinDefault),
             (Self.liveCodePath, \.liveCode, Self.liveCodeDefault),

@@ -113,6 +113,7 @@ import { openOfferChat } from "../rows/rowActions";
 import { VirtualTranscript } from "../VirtualTranscript";
 import { SpareRehearsal } from "../spareRehearsal";
 import { LiveTreePill } from "../header/LiveTreePill";
+import { FleetSagaPill } from "../header/FleetSagaPill";
 import { readFolderStatus } from "./hostBindings";
 import { chatMenuHasRows } from "./chatMenu";
 import { NewTabComposerChips } from "./ComposerChips";
@@ -369,6 +370,8 @@ export type PaneBodyDeps = NewTabShown &
     tabRowTools: (element: HTMLElement | null) => void;
     liveTreeEnabled: boolean;
     readLiveTree: () => Promise<unknown>;
+    fleetSagasEnabled: boolean;
+    readFleetSagas: () => Promise<unknown>;
     shareOpen: boolean;
     setShareOpen: React.Dispatch<React.SetStateAction<boolean>>;
     sessionInfo: ReturnType<typeof useSessionInfo>;
@@ -681,6 +684,8 @@ export function drawPaneBody({
   tabRowTools,
   liveTreeEnabled,
   readLiveTree,
+  fleetSagasEnabled,
+  readFleetSagas,
   shareOpen,
   setShareOpen,
   sessionInfo,
@@ -1436,6 +1441,9 @@ export function drawPaneBody({
                   >
                     {liveTreeEnabled && snapshot.sessionId && (
                       <LiveTreePill key={snapshot.sessionId} cwd={snapshot.summary?.cwd} readStatus={readLiveTree} />
+                    )}
+                    {fleetSagasEnabled && snapshot.sessionId && (
+                      <FleetSagaPill key={snapshot.sessionId} readStatus={readFleetSagas} />
                     )}
                     <LivePresenceStack
                       sessionId={snapshot.sessionId ?? snapshot.summary?.sessionId}

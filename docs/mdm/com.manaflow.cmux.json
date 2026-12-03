@@ -5557,6 +5557,12 @@
       "title" : "Upcoming Connections",
       "type" : "boolean"
     },
+    "labs.fleetSagas" : {
+      "default" : false,
+      "description" : "Show unfinished local fleet operations and the step where each stopped.",
+      "title" : "Fleet Sagas",
+      "type" : "boolean"
+    },
     "labs.hostsSidebar" : {
       "default" : false,
       "description" : "Shows your machines in the sidebar with Add Host and per-host terminal actions.",

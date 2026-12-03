@@ -1,0 +1,4 @@
+{
+  "agent": "userOnly",
+  "why": "Fleet sagas expose local operation state; only the person turns this read-only experiment on."
+}
