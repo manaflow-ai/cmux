@@ -49,7 +49,8 @@ import UIKit
             [model("scratch"), model(long), model("api", branch: "main", compact: true),
              model("z", status: .working, compact: true), model("off", status: .offline)],
             // Two lines with a symbol icon, and with an emoji; an icon that is neither draws none.
-            [model("sym", branch: "main", icon: "terminal"), model(long, directory: "~/p", icon: "hammer")],
+            [model("sym", branch: "main", icon: "terminal"), model(long, directory: "~/p", icon: "terminal")],
+            [model("ham", branch: "main", icon: "hammer"), model(long, icon: "hammer", status: .working)],
             [model("plain", branch: "main", icon: "ab"), model("api2", branch: "main")],
             [model("emo", branch: "main", icon: "🚀"), model(long, icon: "🧪", status: .needsYou)],
         ]
@@ -69,6 +70,8 @@ import UIKit
             if let other = heights[key] { #expect(abs(other - expected) <= 0.5) }
             heights[key] = expected
         }
+        // Each symbol its own shape (they draw at their own heights).
+        #expect(shape(model("a", branch: "main", icon: "terminal")) != shape(model("b", branch: "main", icon: "hammer")))
         let oneLine = try #require(shape(model("scratch")))
         let twoLines = try #require(shape(model("api", branch: "main")))
         #expect(oneLine != twoLines)

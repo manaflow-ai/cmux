@@ -37,12 +37,14 @@ struct WorkspacesListEntry: Identifiable, Hashable, Codable, Sendable {
     /// shape's first row measured. The old list's height cache keyed rows the same way (393692ec
     /// `WorkspacesHeightCache`). Nil at accessibility sizes (its lines may wrap there) and for every
     /// other item (titles, headers, a Mac's fold), which are measured each. The icon's kind is what
-    /// the row draws: an icon that is neither a symbol on this phone nor an emoji draws none.
+    /// the row draws: an icon that is neither a symbol on this phone nor an emoji draws none. A
+    /// symbol keys by its name: symbols draw at their own heights (`hammer` 3.3 pt taller than
+    /// `terminal` at Large, WorkspacesHeightShapeTests on fleet), and a workspace picks from a few.
     @MainActor func heightShape(_ size: UIContentSizeCategory) -> AnyHashable? {
         guard case let .row(model) = kind, !size.isAccessibilityCategory else { return nil }
         let icon = model.workspace.icon ?? ""
         let iconKind = icon.isEmpty ? "none"
-            : WorkspaceSwatch.isSymbol(icon) ? "symbol" : (WorkspaceIcon.emoji(icon) != nil ? "emoji" : "none")
+            : WorkspaceSwatch.isSymbol(icon) ? "symbol.\(icon)" : (WorkspaceIcon.emoji(icon) != nil ? "emoji" : "none")
         let oneLine = !WorkspaceRow.showsStatusLine(model.workspace, status: model.status, macName: model.macName, compact: model.compact)
         return "row.\(iconKind)\(oneLine ? ".compact" : "")"
     }
