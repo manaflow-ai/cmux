@@ -14,6 +14,7 @@ and the sample stays installed. `cmux ext remove ID` uninstalls it.
 | [New Tab launcher](newtab-launcher) | A live clock, recent chats, workspaces and quick actions on a whole New Tab page | `cmux ext dev examples/extensions/newtab-launcher` |
 | [Changes](changes) | A live pull request list: lines added and removed, checks, review; your branch, yours, mentions or a saved search | `cmux ext dev examples/extensions/changes` |
 | [Recent PRs](recent-prs) | Your pull requests from the last 72 hours, in the sidebar | `cmux ext dev examples/extensions/recent-prs` |
+| [Power mode](power-mode) | Sparks at your cursor while you type in a terminal, and a window nudge on a long streak (hears key counts, never keys) | `cmux ext dev examples/extensions/power-mode` |
 | [Agent pet](agent-pet) | A cat that reacts as your agents work, wait or fail | `cmux ext dev examples/extensions/agent-pet` |
 | [Standup](agent-standup) | What your agents did since yesterday, by project | `cmux ext dev examples/extensions/agent-standup` |
 | [Workspace notes](workspace-notes) | A short to-do list for each workspace | `cmux ext dev examples/extensions/workspace-notes` |

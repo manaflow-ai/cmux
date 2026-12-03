@@ -128,9 +128,7 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY);
         // The owner's model credential with the start and its refresh (agent_session_start.rs).
         capabilities.push(AGENT_SESSION_START_CREDENTIALS_CAPABILITY);
-        capabilities.push(
-            agent_session_attach::agent_session_start::AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY,
-        );
+        capabilities.push(AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY);
         capabilities
             .push(agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY);
         capabilities
