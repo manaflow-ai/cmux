@@ -1544,6 +1544,19 @@ fn extend(
     Err(("projection.unavailable", "projected folders mount on Linux only".into()))
 }
 
+/// The head manifest's files, by path from the folder: the sync barrier's ledger lines
+/// (`cmux_git::sync_barrier::ledger_holds`) for a read of one of them, which the mount answers
+/// before the extend (Read README.md in a folder whose whole listing still comes: it waited the
+/// hook's 30 s and was refused). Files only: a folder's line would claim all of it, and a link's
+/// target may be outside the head.
+fn head_files(manifest: &cmux_projection::manifest::Manifest) -> Vec<String> {
+    use cmux_projection::manifest::Kind;
+    (1..u32::try_from(manifest.len()).unwrap_or(u32::MAX))
+        .filter(|index| manifest.entry(*index).is_some_and(|entry| entry.kind == Kind::File))
+        .map(|index| manifest.path_of(index))
+        .collect()
+}
+
 /// Marks the folder's sync barrier ready, when a `"head": true` dial left it held at the head.
 #[cfg(target_os = "linux")]
 fn open_barrier(projected: &Projected) -> Result<(), Refusal> {
@@ -1655,6 +1668,9 @@ fn mount(
     }
     std::fs::create_dir_all(state).map_err(|error| io("making the projection's state", &error))?;
     let meta = std::fs::metadata(state).map_err(|error| io("reading the state folder", &error))?;
+    // A head's files are in place as soon as it mounts (a read fetches them from the Mac), so its
+    // barrier says so ([`head_files`]) and a read-only tool on one goes ahead before the extend.
+    let head_files = if head { head_files(&manifest) } else { Vec::new() };
     let link = Arc::new(cmux_projection::link::Link::default());
     let fetch: Arc<dyn cmux_projection::Fetch> = link.clone();
     let away = {
@@ -1737,6 +1753,11 @@ fn mount(
         drop(old_barrier.take());
         // The mount is the head (a few entries): the harness may start, its tools wait for the extend.
         let held = BarrierSync::begin(at).map(|mut barrier| {
+            // Before the head: a reader believes the ledger only past it. A failed write only
+            // leaves readers waiting for the extend, as before.
+            if let Err(error) = barrier.filled(&head_files) {
+                eprintln!("cmux projection {name}: the head's files are not recorded: {error}");
+            }
             barrier.head_ready();
             barrier
         });

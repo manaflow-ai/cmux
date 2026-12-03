@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use super::super::{base, local};
 use super::{
     CarryFiles, GIVE_UP_AFTER, Listed, Offer, Rules, base_of_listing, code, dial, elapsed_ms,
-    from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
+    fitted, from_set, hold_lock, keep_base, note_failure, ok, packs, print_ready, projection_carry,
     ready_timing, record_listing, redial, retry_wait, serve_full, serve_reads, stamp_ready,
 };
 
@@ -35,7 +35,7 @@ pub(super) fn list_full(
 ) -> anyhow::Result<(Listed, Option<CarryFiles>)> {
     let carry = projection_carry(folder);
     let (set, _) = local::listed(folder, Rules::Copy, None)?;
-    let listed = from_set(folder, set, dirs, carry.as_ref())?;
+    let listed = fitted(folder, set, dirs, carry.as_ref())?;
     Ok((listed, carry))
 }
 
