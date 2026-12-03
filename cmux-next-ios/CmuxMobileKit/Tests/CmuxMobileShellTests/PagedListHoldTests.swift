@@ -291,6 +291,44 @@ import UIKit
         #expect(large > small + 8, "row 0 is \(large) pt after the text size grew, \(small) pt before")
     }
 
+    /// A reorder held under a finger, then the list leaves the screen and a newer update arrives:
+    /// only the newer update applies on return; the held reorder never lands over it.
+    @Test func anUpdateWhileAwaySupersedesAHeldReorder() throws {
+        let host = Host { $0.holdsReorders = true }
+        host.show(Host.rows(0 ..< 3), Host.rows(3 ..< 60))
+        host.settle()
+        host.list.tracksInTests = true
+        host.show(Host.rows([10, 0, 1]), Host.rows([2] + Array(3 ..< 10) + Array(11 ..< 60)))
+        #expect(host.controller.heldReorders == 1)
+        host.list.removeFromSuperview()
+        // The newer model: row 5 is gone.
+        host.show(Host.rows(0 ..< 3), Host.rows(Array(3 ..< 5) + Array(6 ..< 60)))
+        host.list.tracksInTests = false
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        host.holder.addSubview(host.list)
+        host.settle()
+        #expect(host.indexPath(of: 5) == nil, "the held reorder brought a removed row back")
+        #expect(host.rows(inSection: "a") == [0, 1, 2])
+    }
+
+    /// The screen stops letting a row on screen be edited: its delete control goes at once.
+    @Test func aRevokedEditPermissionHidesTheDeleteControl() throws {
+        var allowed: Set<Int> = [0, 1]
+        let host = Host {
+            $0.canEdit = { allowed.contains($0.id) }
+            $0.swipeActions = { _ in [PagedListAction("Remove", systemImage: "trash", tint: .red, removesRow: true) {}] }
+        }
+        host.controller.update(items: Host.rows(0 ..< 10), edge: .end)
+        host.settle()
+        host.controller.setEditing(true)
+        host.settle()
+        let cell = try #require(host.list.cellForItem(at: try #require(host.indexPath(of: 1))) as? UICollectionViewListCell)
+        #expect(cell.accessories.count == 1)
+        allowed = [0]
+        host.controller.setEditing(true)
+        #expect(cell.accessories.isEmpty, "row 1 still shows its delete control")
+    }
+
     // MARK: Context menu and editing
 
     @Test func aRowsContextMenuIsTheScreens() throws {

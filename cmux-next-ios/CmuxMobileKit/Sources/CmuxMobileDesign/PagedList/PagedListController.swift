@@ -475,6 +475,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Rows this accepts show the delete control while the list edits (the screen's EditButton),
     /// which reveals their trailing swipe actions (nil: the list doesn't edit).
     var canEdit: ((Item) -> Bool)?
+    /// Rows `canEdit` accepted when their cells were filled (``refreshEditAccessories()``).
+    private var editableIDs: Set<Item.ID> = []
     /// A reorder waits while the person scrolls and slides at rest at the top
     /// (``PagedList/pagedHoldsReorders(_:)``).
     var holdsReorders = false
@@ -819,6 +821,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // trailing swipe actions (a list cell's: a plain list that edits uses them too).
         if let listCell = cell as? UICollectionViewListCell {
             let editable = canEdit?(item) ?? false
+            if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
             listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
         }
         cell.sizing = sizing
@@ -973,6 +976,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         if loaded, collectionView.window == nil {
             heldAway = Pending(sections: given, edge: newEdge, newerEdge: newNewerEdge)
             heldAwayUpdates += 1
+            // The latest update supersedes a reorder held from before: only it applies on return.
+            heldReorder = nil
             return
         }
         heldAway = nil
@@ -1099,6 +1104,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         showsNewerEdge = newShowsNewerEdge
         // Rows that leave keep their heights (a cleared filter measures none again), within the cap.
         if rowsChanged { for size in heights.keys { boundHeights(at: size) } }
+        if rowsChanged, !editableIDs.isEmpty { editableIDs = editableIDs.filter { next[$0] != nil } }
         if !changedHeads.isEmpty || headHeights.count > 2 * Self.keptTextSizes * max(16, newHeads.count) {
             headHeights = headHeights.filter { key, _ in
                 newHeads[key.id].map { key.text == (key.footer ? $0.footer : $0.header) && key.info == $0.info } ?? false
@@ -2049,7 +2055,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     private func applyHeldReorder() {
-        guard let held = heldReorder, !isMoving else { return }
+        guard let held = heldReorder, !isMoving, collectionView.window != nil else { return }
         heldReorder = nil
         restedReorders += 1
         update(sections: held.sections, edge: held.edge, newerEdge: held.newerEdge)
@@ -2124,6 +2130,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     func scroll(to id: Item.ID, at position: PagedListScrollPosition, animated: Bool,
                 completion: ((PagedListScrollResult) -> Void)?) {
         endSeek(.interrupted)
+        // The ended scroll's completion asked for another one: that one wins, this one ends here.
+        if seek != nil {
+            completion?(.interrupted)
+            return
+        }
         guard loaded, collectionView.window != nil, dataSource.indexPath(for: .row(id)) != nil else {
             completion?(.notHeld)
             return
@@ -2218,9 +2229,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// The screen's EditButton: rows ``canEdit`` accepts show their delete control.
     func setEditing(_ editing: Bool) {
+        refreshEditAccessories()
         let editing = editing && canEdit != nil
         guard collectionView.isEditing != editing else { return }
         collectionView.isEditing = editing
+    }
+
+    /// A screen's `canEdit` that now answers differently for a row on screen (a permission revoked)
+    /// shows or hides that row's delete control at once, without a new value for the row.
+    private func refreshEditAccessories() {
+        guard canEdit != nil || !editableIDs.isEmpty else { return }
+        for cell in collectionView.visibleCells {
+            guard let listCell = cell as? UICollectionViewListCell,
+                  let indexPath = collectionView.indexPath(for: cell), let id = rowID(at: indexPath),
+                  let item = items[id] else { continue }
+            let editable = canEdit?(item) ?? false
+            guard editable != editableIDs.contains(id) else { continue }
+            if editable { editableIDs.insert(id) } else { editableIDs.remove(id) }
+            listCell.accessories = editable ? [.delete(displayed: .whenEditing)] : []
+        }
     }
 
     // MARK: Swipe actions

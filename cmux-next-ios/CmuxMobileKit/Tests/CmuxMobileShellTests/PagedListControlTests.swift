@@ -148,6 +148,24 @@ import UIKit
         #expect(PagedListControl<Int>().visibleBottom == .infinity)
     }
 
+    /// A scroll's completion that asks for another scroll: each completion still runs once, and
+    /// the one asked last is the one that runs.
+    @Test func aScrollAskedFromACompletionRunsAndEndsOnce() {
+        let host = Host()
+        var a: [PagedListScrollResult] = [], b: [PagedListScrollResult] = [], c: [PagedListScrollResult] = []
+        host.control.scrollTo(150, at: .top, animated: true) { result in
+            a.append(result)
+            host.control.scrollTo(120, at: .top, animated: true) { c.append($0) }
+        }
+        #expect(host.controller.isSeeking)
+        host.control.scrollTo(100, at: .top, animated: true) { b.append($0) }
+        #expect(a == [.interrupted])
+        #expect(b == [.interrupted])
+        host.run { !c.isEmpty }
+        #expect(c == [.arrived])
+        #expect(!host.controller.isSeeking)
+    }
+
     /// A control the screen replaced no longer moves or reads the list; the new one does.
     @Test func aReplacedControlIsDetached() {
         let host = Host()
