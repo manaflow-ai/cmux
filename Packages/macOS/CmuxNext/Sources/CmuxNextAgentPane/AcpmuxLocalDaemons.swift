@@ -133,7 +133,7 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
             // The person's way out: a new launch of the app starts with no starts counted.
             throw AcpmuxDaemonLauncher.Failure.refused(String(
                 localized: "agentPane.error.cause.startLimit",
-                defaultValue: "it stopped too often, so cmux waits a few minutes before starting it again. To start it now, quit and reopen cmux",
+                defaultValue: "it stopped too often. To start it now, quit and reopen cmux",
                 bundle: .localizedModule))
         }
         do {
