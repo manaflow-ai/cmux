@@ -47,8 +47,13 @@ import UIKit
         return (ids, ids.map { fresh.row($0) })
     }
 
-    @Test func aTokenWeighsTheRowsItChangedNotItsTurn() {
-        let (store, list, rest) = Self.streamingChat()
+    @Test func aTokenWeighsTheRowsItChangedNotItsTurn() async {
+        // In a window (review r2 of #73143): off one, PagedList holds every update and the in-place
+        // token redraw this counts never runs.
+        let (store, list, _, window, rest) = StreamingOffScreenTests.shownChat()
+        defer { window.isHidden = true }
+        list.surface.following = false
+        list.collectionView.contentOffset = .zero
         #expect(rest.count == Self.tokens)
         let answerBlocks = list.layout.items.filter { $0.id.hasPrefix("m-m40#") }.count
         #expect(answerBlocks > 80, "the answer has \(answerBlocks) blocks")
@@ -57,9 +62,12 @@ import UIKit
             store.apply(.update(.agentMessageChunk(text: token, messageId: "m40")))
             list.reload()
             if index % 250 == 249 {
-                // Nothing lost or stale: the streamed list shows what a list built now shows.
+                // Nothing lost or stale: the rows applied (the layout's, what the collection view
+                // holds) are what a list built now shows.
+                for _ in 0 ..< 3 { await ListWorkCountersTests.frame(window) }
                 let fresh = Self.freshRows(store)
                 let ids = list.layout.items.map(\.id)
+                #expect(list.collectionView.numberOfItems(inSection: 0) == ids.count, "after \(index + 1) tokens")
                 #expect(ids == fresh.ids, "after \(index + 1) tokens")
                 #expect(ids.map { list.row($0) } == fresh.rows, "after \(index + 1) tokens")
             }
