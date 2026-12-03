@@ -42,7 +42,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-turn-cloud-${{ github.run_id }}
+  # The registration push keys on its sha (tests/test_ci_workflow_concurrency.py); a dispatch is its own run.
+  group: agent-turn-cloud-${{ github.event_name == 'push' && github.sha || github.run_id }}
   cancel-in-progress: false
 
 env:
