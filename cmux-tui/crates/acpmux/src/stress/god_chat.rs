@@ -457,6 +457,36 @@ fn costs(bytes: u64) -> Costs {
     });
     // The hub's tasks end with its runtime, before the next size is measured.
     runtime.shutdown_timeout(Duration::from_secs(5));
+    {
+        fn walk(dir: &std::path::Path, root: &std::path::Path, out: &mut Vec<(String, u64)>) {
+            for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, root, out);
+                } else {
+                    let len = e.metadata().map(|m| m.len()).unwrap_or(0);
+                    out.push((p.strip_prefix(root).unwrap_or(&p).display().to_string(), len));
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(home.path(), home.path(), &mut files);
+        files.sort();
+        eprintln!(
+            "PROBE home {} before second restart ({} files):",
+            home.path().display(),
+            files.len()
+        );
+        for (f, len) in files {
+            eprintln!("PROBE file {len:>12} {f}");
+        }
+        if let Ok(dir) = std::env::var("PROBE_COPY_HOME") {
+            let _ = std::process::Command::new("cp")
+                .args(["-a", &home.path().display().to_string(), &format!("{dir}/home-{bytes}")])
+                .status();
+        }
+    }
+    eprintln!("PROBE second-restart-begin pid={}", std::process::id());
     // A second restart over the same home once the first hub and its runtime are gone (they
     // hold the event journal): whether the start read repeats on every start or is paid once.
     let runtime =
