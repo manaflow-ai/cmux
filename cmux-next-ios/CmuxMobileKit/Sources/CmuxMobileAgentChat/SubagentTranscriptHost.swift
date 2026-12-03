@@ -72,7 +72,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             guard let self else { return false }
             return self.follow.sizeChangeAnchor(running: self.running()) == .bottom
         }
-        list.collectionView.didLayout = { [weak self] in self?.laidOut() }
+        list.didLayout = { [weak self] in self?.laidOut() }
         newRows.jump = { [weak self] in self?.jumpToEnd() }
         syncFollowing()
     }
@@ -134,6 +134,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             jumping = false
             scrollView.contentOffset.y = target
             syncFollowing()
+            list.readerMoved()
             return
         }
         let screen = scrollView.bounds.height
@@ -153,7 +154,10 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
             self.syncFollowing()
             // Rows that landed during the slide grew the end: the next pass keeps it.
             scrollView.setNeedsLayout()
+            self.list.readerMoved()
         }
+        // The model offset is the target: the reader's place is kept from there.
+        list.readerMoved()
     }
 
     override func viewDidLoad() {
@@ -195,6 +199,7 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         if !positioned {
             positioned = true
             scrollView.contentOffset.y = follow.follows ? bottomOffset : topOffset
+            list.readerMoved()
             return
         }
         guard !scrollView.isDecelerating else { return }
