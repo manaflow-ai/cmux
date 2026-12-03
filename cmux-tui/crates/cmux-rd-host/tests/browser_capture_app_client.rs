@@ -3,9 +3,10 @@
 //! that plays the app (tests/app_client/driver.mm), and runs it against this crate's
 //! `cmux-rd __browser-capture`. tests/browser_capture.rs checks the worker's side of the protocol
 //! with a Rust client; this checks the app's real client speaks it: hello and the frame port,
-//! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, a page's location
-//! session and its positions, a page's camera frames and its microphone's quanta on the audio
-//! port (at 44.1 kHz stereo), and the worker's exit when the app's channel closes.
+//! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, pages' location
+//! sessions (the app's `location_sessions.mm`: one per site, for as long as a tab shows it) and
+//! their positions, a page's camera frames and its microphone's quanta on the audio port (at
+//! 44.1 kHz stereo), and the worker's exit when the app's channel closes.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture_app_client` (macOS).
 
@@ -31,6 +32,7 @@ fn the_apps_capture_client_drives_the_worker() {
         .arg(&shim)
         .arg(&driver)
         .arg(shim.join("capture_client.mm"))
+        .arg(shim.join("location_sessions.mm"))
         .args(["-framework", "IOSurface", "-framework", "CoreFoundation", "-o"])
         .arg(&binary)
         .output()

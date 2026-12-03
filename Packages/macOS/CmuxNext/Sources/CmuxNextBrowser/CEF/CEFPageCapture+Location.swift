@@ -12,16 +12,19 @@ import Foundation
 /// Pages' location in the Screen Sharing helper (plans/cmux-next/browser-permissions-shared-helper.md §7.2), when
 /// ``CEFPageCapture/servesLocation``: cmux's question is unchanged ("example.com wants to know your location."), and
 /// its Allow (or cmux's site setting answering for the person) reaches Chromium only once the helper's worker runs,
-/// because the shim opens the tab's location session in it with a single-use consent for that answer
-/// (`CEFShim/src/shim_location.mm`). CoreLocation then runs in the helper, so macOS asks for and charges the helper's
-/// own Location Services grant, and a grant made later reaches the running worker with no restart of anything.
+/// because the shim opens the site's location session in it with a single-use consent for that answer
+/// (`CEFShim/src/shim_location.mm`), for as long as a tab shows the site, as Chromium's one-time grant lasts.
+/// CoreLocation then runs in the helper, so macOS asks for and charges the helper's own Location Services grant, and
+/// a grant made later reaches the running worker with no restart of anything. cmux's site store keeps a remembered
+/// Allow; Chromium never does (the shim keeps it out: `shim_site.mm`), so every use passes cmux's answer.
 ///
 /// The bar tells the person when the helper cannot read the location (``BrowserPromptKind/helperLocationOff``):
 /// Location Services off for the helper or for the Mac (with System Settings one click away), or a helper that did
 /// not start. The page itself gets Chromium's own answer (PERMISSION_DENIED or POSITION_UNAVAILABLE).
 ///
 /// The worker is shared with pages' screen shares: a share's probe that replaces a worker which read Screen
-/// Recording off (CEFPageCapture+Requests.swift) ends pages' location sessions with it, and a page asks again.
+/// Recording off (CEFPageCapture+Requests.swift) ends pages' location sessions with it; the shim takes their grants
+/// back, so a page asks again.
 extension CEFPageCapture {
     /// `site` was allowed its location in `tab`. Starts the worker (or finds it running), then `proceed`s, which
     /// continues Chromium's request (the shim applies the Allow once and opens the tab's session first) and returns
@@ -58,11 +61,12 @@ extension CEFPageCapture {
         }
     }
 
-    /// The worker would not open a page's session (its consent was refused): that page has no location, as if the
-    /// helper had not started.
-    func locationRefused() {
-        guard !locationAllowances.isEmpty else { return }
-        let allowance = locationAllowances.removeFirst()
+    /// The worker would not open the session of the page allowed in tab `browser` (its consent was refused): that
+    /// page has no location, as if the helper had not started (the shim took Chromium's grant back). Pages of other
+    /// tabs still wait for their own answer.
+    func locationRefused(browser: Int32?) {
+        guard let browser, let index = locationAllowances.firstIndex(where: { $0.tab?.browserID == browser }) else { return }
+        let allowance = locationAllowances.remove(at: index)
         if let tab = allowance.tab { tellLocationOff(.notRunning, tab: tab, site: allowance.site) }
     }
 

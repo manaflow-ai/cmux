@@ -73,15 +73,16 @@ import os
     var locationAllowances: [PageLocationAllowance] = []
 
     /// Before Chromium starts (`CEFRuntime.start`, once the library loaded): the helper's worker serves pages' location,
-    /// under the helper's own Location Services grant (§7.2), and opens their cameras and microphones, under its own
-    /// Camera and Microphone access (§7.3, §7.4), when `engine` (the loaded shim) takes captures from the helper and
-    /// this build has one. Otherwise Chromium's own location source runs in cmux and Chromium opens the devices in cmux,
-    /// as before, and the start does not look the helper up at all. Only ever turns them on: a second start's call once
-    /// Chromium runs gets 0 from the shim and leaves the answers the first one got.
+    /// under the helper's own Location Services grant (§7.2), when this build's helper reads location
+    /// (``BrowserCaptureHelper/readsLocation``), and opens their cameras and microphones, under its own Camera and
+    /// Microphone access (§7.3, §7.4), when `engine` (the loaded shim) takes captures from the helper. Otherwise Chromium's
+    /// own location source runs in cmux and Chromium opens the devices in cmux, as before, and the start does not look the
+    /// helper up at all. Only ever turns them on: a second start's call once Chromium runs gets 0 from the shim and leaves
+    /// the answers the first one got.
     func prepareHelper(engine: CEFShimCapture?) async {
         guard let engine, engine.isSupported, engine.useHelperLocation != nil || engine.useHelperDevices != nil,
-              await foundHelper() != nil else { return }
-        if engine.useHelperLocation?() == 1 {
+              let helper = await foundHelper() else { return }
+        if helper.readsLocation, engine.useHelperLocation?() == 1 {
             servesLocation = true
             logger.notice("pages' location comes from the Screen Sharing helper")
         }
@@ -233,8 +234,9 @@ import os
             // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
             locationStatus(status: (body["status"] as? NSNumber)?.intValue ?? 0, services: body["services"] as? Bool ?? true)
         case "location_refused":
-            // Only a refused session open carries the line's id; a watch with no session is the page's own denial.
-            if body["id"] != nil { locationRefused() }
+            // Only a refused session open carries the line's id (and its tab); a watch with no session is the page's
+            // own denial.
+            if body["id"] != nil { locationRefused(browser: (body["browser"] as? NSNumber)?.int32Value) }
         case "device_off":
             // The shim's own line: the helper may not open a page's camera or microphone, or no worker ran.
             deviceOff(body)

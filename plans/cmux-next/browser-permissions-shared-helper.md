@@ -176,8 +176,11 @@ spawns the worker (`SignedHelperLaunch`, the same staging and disclaim) and hand
   start names its own grant. Camera and microphone: the fork passes the requesting frame's browser id at device
   start (the audio broker has `render_process_id()`/`render_frame_id()`, `content/browser/media/audio_input_stream_broker.cc:124-131`;
   the video path resolves the session's requester), and the start consumes that browser's unused token of the
-  kind. Location: Chromium's system source is process wide, so the worker watches while at least one tab holds a
-  live location grant; the shim tracks them and stops the worker when the last one goes.
+  kind. Location: Chromium's system source is process wide, so the worker watches while at least one site holds a
+  live location grant. The grant is Chrome's one-time grant for the origin, which serves every tab showing it until
+  the last one closes or navigates away, so the token opens the site's session and the shim closes it with that
+  last tab (`CEFShim/src/location_sessions.h`); a grant whose site lost its session (refused, no worker, the worker
+  ended) is taken back, so the page asks again.
 - **Every capture passes cmux's decision.** Chromium would otherwise remember an Allow and start the next capture
   without asking cmux. The fork maps cmux's Allow for camera, microphone and location to Chrome's one-time grant
   (`delegate_->AcceptThisTime`, `libcef/browser/permission_prompt.cc:145-150`, behind switch

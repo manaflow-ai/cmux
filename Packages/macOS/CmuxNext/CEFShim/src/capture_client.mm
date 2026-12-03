@@ -364,8 +364,8 @@ bool Client::OpenLocation(uint64_t id, const Consent& consent) {
               JsonString(consent.token) + "}}");
 }
 
-bool Client::CloseLocation(int64_t browser) {
-  return Send("{\"location_close\":{\"browser\":" + std::to_string(browser) + "}}");
+bool Client::CloseLocation(const std::string& origin) {
+  return Send("{\"location_close\":{\"origin\":" + JsonString(origin) + "}}");
 }
 
 bool Client::WatchLocation(bool high_accuracy) {

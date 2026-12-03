@@ -234,12 +234,12 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
   const PermissionPrompt prompt = it->second;
   CefRefPtr<CefPermissionPromptCallback> callback = prompt.callback;
   prompts().erase(it);
-  // The helper serves location: an allowed page gets its tab's session (and consent) before Chromium hears
+  // The helper serves location: an allowed page's site gets its session (and consent) before Chromium hears
   // the Allow. With no worker (the host starts it before it allows), Chromium's watch reports the position
-  // unavailable (shim_location.mm); the Allow is still applied once, never a Deny Chromium would keep.
-  if (result == 1 && (prompt.requested & kPermissionGeolocation) && LocationInHelper()) {
-    AllowPageLocation(prompt.browser_id, prompt.origin);
-  }
+  // unavailable (shim_location.mm) and the Allow, applied once, is taken back after (never a Deny Chromium
+  // would keep), so the page's next use asks again.
+  const bool unserved = result == 1 && (prompt.requested & kPermissionGeolocation) && LocationInHelper() &&
+                        !AllowPageLocation(prompt.browser_id, prompt.origin);
   // The helper serves cameras and microphones: the tab's page may open the kinds allowed, each device under its own
   // consent when Chromium opens it (shim_devices.mm). Nothing starts here.
   constexpr uint32_t kDevices = kPermissionCamera | kPermissionCameraPanTiltZoom | kPermissionMicrophone;
@@ -254,6 +254,7 @@ int cmux_shim_permission_continue(int prompt_token, int result) {
     // when the page goes away.
     default: break;
   }
+  if (unserved) RevokeUnservedLocation(prompt.origin);
   return 1;
 }
 

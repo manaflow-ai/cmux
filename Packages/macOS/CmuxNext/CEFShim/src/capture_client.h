@@ -24,8 +24,8 @@
 //   and each page's location session carries HMAC-SHA256(key, "cmux-capture-v1\n
 //   {kind}\n{source}\n{grant}\n{browser}\n{origin}\n{not_after_ms}"), minted
 //   here only for what the person allowed, valid for 60 s and once.
-// - Location (src/browser_location.rs): a page's session opens with its consent
-//   (kind and source "location"); the worker runs CoreLocation while one is open.
+// - Location (src/browser_location.rs): a site's session opens with the consent of the
+//   person's Allow (kind and source "location"); the worker runs CoreLocation while one is open.
 // - Camera and microphone: a start with kind "camera" or "microphone" and source
 //   "camera:<device id>" or "microphone:<device id>" (Chromium's own id of the
 //   device), one consent per device start.
@@ -136,11 +136,12 @@ class Client {
   bool Start(uint64_t id, const Consent& consent, const StartOptions& options);
   bool Start(uint64_t id, const Consent& consent, int fps, int max_width);
   bool Stop(uint64_t id);
-  // {"location_open":...}: `consent.browser`'s location session, as request `id`. The worker
-  // answers {"location":{"status":..,"services":..}}, or {"location_refused":{"id":..}}.
+  // {"location_open":...}: the location session of `consent.origin`, the site the person allowed in
+  // `consent.browser`, as request `id` (location_sessions.h keeps them). The worker answers
+  // {"location":{"status":..,"services":..}}, or {"location_refused":{"id":..,"browser":..}}.
   bool OpenLocation(uint64_t id, const Consent& consent);
-  // Ends `browser`'s session; the worker stops CoreLocation with the last one.
-  bool CloseLocation(int64_t browser);
+  // Ends `origin`'s session; the worker stops CoreLocation with the last one.
+  bool CloseLocation(const std::string& origin);
   // Chromium watches (best accuracy when `high_accuracy`), or stops watching. Positions come as
   // {"position":{...}}, failures as {"location_error":{"code":..,"message":..}}.
   bool WatchLocation(bool high_accuracy);

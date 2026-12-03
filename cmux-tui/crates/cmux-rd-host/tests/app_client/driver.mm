@@ -25,6 +25,7 @@
 #include <vector>
 
 #include "capture_client.h"
+#include "location_sessions.h"
 
 extern char** environ;
 
@@ -92,6 +93,12 @@ bool WaitCount(const uint64_t* counter, uint64_t count) {
   std::unique_lock<std::mutex> hold(mutex);
   return changed.wait_for(hold, std::chrono::seconds(20), [&] { return *counter >= count || gone; }) &&
          *counter >= count;
+}
+
+// The request id a worker's answer names (0 for none).
+uint64_t IdOf(const std::string& line) {
+  const size_t at = line.find("\"id\":");
+  return at == std::string::npos ? 0 : std::strtoull(line.c_str() + at + 5, nullptr, 10);
 }
 
 // Waits until `count` frames of the person's stream arrived, within 20 s.
@@ -250,10 +257,72 @@ int main(int argc, char** argv) {
   client->OpenLocation(11, other_tab);
   Check(WaitLine("\"location_refused\"").find("\"id\":11") != std::string::npos,
         "a location consent does not carry over to another tab");
-  client->CloseLocation(3);
+  client->CloseLocation("https://maps.example");
   client->WatchLocation(false);
   Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
-        "the last page's close ends positions");
+        "the last site's close ends positions");
+
+  // The app's sessions (location_sessions.mm, which shim_location.mm runs): Chromium's Allow is a
+  // one-time grant for the page's site that lasts while any tab shows it, and so does the site's
+  // session in the worker.
+  cmux_capture::LocationSessions sessions;
+  const cmux_capture::LocationSessions::Close close = [&](const std::string& origin) {
+    return client->CloseLocation(origin);
+  };
+  const cmux_capture::LocationSessions::Open open = [&](uint64_t id, int64_t browser, const std::string& origin) {
+    return client->OpenLocation(id, client->Mint("location", "location", browser, origin));
+  };
+  // An open the worker refuses (a consent it did not sign).
+  const cmux_capture::LocationSessions::Open forged_open = [&](uint64_t id, int64_t browser,
+                                                              const std::string& origin) {
+    cmux_capture::Consent consent = client->Mint("location", "location", browser, origin);
+    consent.token[0] = consent.token[0] == '0' ? '1' : '0';
+    return client->OpenLocation(id, consent);
+  };
+  sessions.Navigated(21, "https://maps.example/route?to=home", close);
+  sessions.Navigated(22, "https://maps.example/", close);
+  sessions.Navigated(23, "https://news.example/today", close);
+  Check(sessions.Allow(21, "https://maps.example/", open), "the person's Allow opens the site's session");
+  Check(WaitLine("\"location\"").find("\"status\":2") != std::string::npos, "the site's session answers its status");
+  // The tab that asked closes. Tab 22 still shows the site, so Chromium still serves it without asking.
+  sessions.Closed(21, close);
+  client->WatchLocation(false);
+  Check(!WaitLine("\"position\"").empty(), "a second tab of the site gets positions after the first closed");
+  // about:blank keeps the origin of the page that opened it, and so does a page of the same site.
+  sessions.Navigated(22, "about:blank", close);
+  sessions.Navigated(22, "https://maps.example/search?q=coffee", close);
+  client->WatchLocation(false);
+  Check(!WaitLine("\"position\"").empty(), "the site's tab still shows it");
+  // The site's last tab navigates to another site: the session ends with Chromium's grant.
+  sessions.Navigated(22, "https://news.example/", close);
+  client->WatchLocation(false);
+  Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
+        "the site's last tab leaving ends its session");
+  Check(!sessions.any(), "no session left");
+
+  // The worker refuses an open: the site has no session, so the app revokes the grant it gave.
+  Check(sessions.Allow(23, "https://news.example/", forged_open), "the open reached the worker");
+  const std::string refusal = WaitLine("\"location_refused\"");
+  Check(refusal.find("\"browser\":23") != std::string::npos, "the refusal names the tab the open was for");
+  Check(sessions.Refused(IdOf(refusal)) == "https://news.example", "a refused open leaves its site to revoke");
+  Check(!sessions.any(), "a refused open is no session");
+  // Two opens of a site, one refused: the other's session stays, and nothing is revoked.
+  Check(sessions.Allow(23, "https://news.example/", open), "the person allows the site again");
+  Check(WaitLine("\"location\"").find("\"status\":2") != std::string::npos, "its session opens");
+  Check(sessions.Allow(22, "https://news.example/", forged_open), "a second open of the site");
+  Check(sessions.Refused(IdOf(WaitLine("\"location_refused\""))).empty(), "the site keeps the session it has");
+  client->WatchLocation(false);
+  Check(!WaitLine("\"position\"").empty(), "the site still gets positions");
+
+  // No worker took the open: no session, and the tab's site is the one to revoke.
+  const cmux_capture::LocationSessions::Open no_worker = [](uint64_t, int64_t, const std::string&) { return false; };
+  Check(!sessions.Allow(24, "https://shop.example/", no_worker), "no worker: no session");
+  Check(sessions.TabsOn("https://shop.example") == std::vector<int64_t>{24}, "the tab whose grant to revoke");
+
+  // The worker ends: every site with a session lost it, so their grants are the app's to revoke.
+  Check(sessions.Gone() == std::vector<std::string>{"https://news.example"}, "the worker's end names the sites it served");
+  Check(sessions.TabsOn("https://news.example") == (std::vector<int64_t>{22, 23}), "in every tab that shows them");
+  Check(!sessions.any(), "no session outlives the worker");
 
   // A page's camera, as shim_devices.mm starts it: its own consent, the page's requested size as
   // an upper bound, and frames on the frame port as a screen's come.

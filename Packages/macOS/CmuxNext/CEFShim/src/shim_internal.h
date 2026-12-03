@@ -418,11 +418,13 @@ void DropDisplayCaptures(int browser_id);
 void InstallExternalCapture();
 void ForgetCaptures();
 
-// The capture worker, for the location module (shim_capture.mm; any thread): sends one line, or mints a
-// location consent for `browser` and `origin` and sends that session's location_open. False when no
-// worker is attached or its channel closed. CaptureShuttingDown: ForgetCaptures ran.
+// The capture worker, for the location module (shim_capture.mm; any thread): sends one line; mints a
+// location consent for `browser` and `origin` and sends that site's location_open as request `id`; or
+// sends `origin`'s location_close. False when no worker is attached or its channel closed.
+// CaptureShuttingDown: ForgetCaptures ran.
 bool SendToCaptureWorker(const std::string& line);
-bool OpenLocationInCaptureWorker(int browser_id, const std::string& origin);
+bool OpenLocationInCaptureWorker(uint64_t id, int64_t browser_id, const std::string& origin);
+bool CloseLocationInCaptureWorker(const std::string& origin);
 bool CaptureShuttingDown();
 // The engine takes captures from the host (the fork's external capture API at 42).
 bool CaptureSupported();
@@ -443,12 +445,16 @@ void TellHostDeviceOff(int browser_id, const std::string& kind, const std::strin
 
 // Pages' location in the helper's worker (shim_location.mm), UI thread. InstallExternalLocation: before
 // CefInitialize, when the host asked (cmux_shim_capture_use_helper_location) and the fork has the API;
-// LocationInHelper: it did. AllowPageLocation: the person allowed `origin` in `browser` (false: no
-// worker, so the request must be denied). LocationLine and LocationWorkerGone: the worker's lines and
-// its end (from shim_capture.mm). ForgetPageLocation: the tab closed. ForgetLocation: shutdown.
+// LocationInHelper: it did. AllowPageLocation: the person allowed `origin` in `browser`, before Chromium
+// hears it; false when the site has no session (no worker), and then RevokeUnservedLocation after
+// Chromium applied the Allow. PageLocationNavigated and ForgetPageLocation: a tab's main frame committed
+// `url`, or the tab closed (a site's session lasts while a tab shows it). LocationLine and
+// LocationWorkerGone: the worker's lines and its end (from shim_capture.mm). ForgetLocation: shutdown.
 void InstallExternalLocation();
 bool LocationInHelper();
 bool AllowPageLocation(int browser_id, const std::string& origin);
+void RevokeUnservedLocation(const std::string& origin);
+void PageLocationNavigated(int browser_id, const std::string& url);
 void LocationLine(CefRefPtr<CefDictionaryValue> line);
 void LocationWorkerGone();
 void ForgetPageLocation(int browser_id);
