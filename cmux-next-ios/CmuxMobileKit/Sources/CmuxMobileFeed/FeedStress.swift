@@ -31,6 +31,8 @@ public struct FeedStressConfig: Equatable, Sendable {
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
         seedCount = environment["CMUX_MOBILE_FEED_STRESS"].flatMap(Int.init)
+        // I8 scratch (not for merge): energy scroll-chat-200 is listperf feed-ref (320 events).
+        if environment["CMUX_MOBILE_LIST_SCREEN"] == "chat", environment["CMUX_MOBILE_LIST_COUNT"] == "200" { seedCount = 320 }
         liveHz = environment["CMUX_MOBILE_FEED_STRESS_LIVE"].flatMap(Double.init)
         autoscrollPasses = environment["CMUX_MOBILE_FEED_AUTOSCROLL"].flatMap(Int.init)
         scrollSpeed = environment["CMUX_MOBILE_FEED_SCROLL_SPEED"].flatMap(Double.init) ?? 2400

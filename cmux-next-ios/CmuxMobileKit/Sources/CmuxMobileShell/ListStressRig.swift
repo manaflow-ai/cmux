@@ -557,7 +557,7 @@ final class ListStressRig: NSObject {
         // A transcript opens at its bottom: its first pass goes up.
         let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         if !horizontal, scroll.contentOffset.y >= bottom - 4 { direction = -1 }
-        log.notice("FRAMELOG list-stress \(self.settings.screen ?? "-", privacy: .public) scroll=\(String(describing: type(of: scroll)), privacy: .public) content=\(Int(scroll.contentSize.height), privacy: .public)x\(Int(scroll.contentSize.width), privacy: .public)")
+        log.notice("FRAMELOG list-stress \(ProcessInfo.processInfo.environment["CMUX_MOBILE_LIST_SCREEN"] ?? "-", privacy: .public) scroll=\(String(describing: type(of: scroll)), privacy: .public) content=\(Int(scroll.contentSize.height), privacy: .public)x\(Int(scroll.contentSize.width), privacy: .public)")
         startPass()
     }
 
