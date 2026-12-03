@@ -48,6 +48,10 @@ public final class ListPullToRefresh {
     /// The inset this control adds while a refresh runs (0 or `slotHeight`).
     private var held: CGFloat = 0
     public private(set) var isRefreshing = false
+    /// The clock the slot's slide reads each display frame. The slide is timed, not
+    /// counted in frames, so a main thread that misses frames finishes it in fewer of
+    /// them; a test that counts frames steps this clock once per frame instead.
+    public var clock: () -> CFTimeInterval = { CACurrentMediaTime() }
 
     public init(scrollView: UIScrollView, action: @escaping () async -> Void) {
         self.scrollView = scrollView
@@ -164,7 +168,7 @@ public final class ListPullToRefresh {
         guard resting, !UIAccessibility.isReduceMotionEnabled, scrollView.window != nil else {
             return setHeld(inset, in: scrollView, pinToTop: resting)
         }
-        slide = Slide(from: held, to: inset, start: CACurrentMediaTime(), top: top,
+        slide = Slide(from: held, to: inset, start: clock(), top: top,
                       fromOffset: scrollView.contentOffset.y, written: scrollView.contentOffset.y)
         let link = CADisplayLink(target: SlideTarget(self), selector: #selector(SlideTarget.tick(_:)))
         link.add(to: .main, forMode: .common)
@@ -196,7 +200,7 @@ public final class ListPullToRefresh {
             return setHeld(slide.to, in: scrollView, pinToTop: false)
         }
         let spring = CmuxMobileTheme.standard.motion.smooth
-        let elapsed = CACurrentMediaTime() - slide.start
+        let elapsed = clock() - slide.start
         // A critically damped spring (bounce 0) settling within the spring's duration.
         let omega = 2 * Double.pi / spring.duration
         let progress = CGFloat(elapsed >= spring.duration ? 1 : 1 - (1 + omega * elapsed) * exp(-omega * elapsed))

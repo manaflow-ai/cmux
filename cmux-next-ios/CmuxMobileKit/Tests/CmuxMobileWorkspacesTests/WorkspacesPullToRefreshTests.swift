@@ -10,8 +10,14 @@ import UIKit
 /// the navigation bar behind a collapsible search drawer, where it fights the
 /// field: drawn behind it while pulled, then the field jumps 60 pt down and
 /// back up. The refresh must stay in the list.
+///
+/// Serialized: each test puts a key window on screen and waits on real display
+/// frames for its slot to open and close. Run side by side they share the main
+/// run loop and the key window, so one test's frames wait on another's; in the
+/// full kit run (4,000+ tests, about 38 min) the close missed its wait with the
+/// slot still open (cmux post-merge batch 46181076635).
 @MainActor
-@Suite struct WorkspacesPullToRefreshTests {
+@Suite(.serialized) struct WorkspacesPullToRefreshTests {
     /// A refresh that runs until the test lets it finish.
     @MainActor
     final class Gate {
@@ -101,10 +107,25 @@ import UIKit
         _ = host.view.accessibilityScroll(.up)
         gate.finish()
         await frames { host.view.contentInset.top == top }
-        #expect(host.view.contentInset.top == top)
+        #expect(host.view.contentInset.top == top,
+                """
+                the slot stayed open after the refresh ended: dragging \(host.view.isDragging), \
+                decelerating \(host.view.isDecelerating), offset \(host.view.contentOffset.y), \
+                adjusted top \(host.view.adjustedContentInset.top), window \(host.view.window != nil)
+                """)
         #expect(host.view.contentOffset.y == -host.view.adjustedContentInset.top)
         #expect(gate.started == 1)
         host.window.isHidden = true
+    }
+
+    /// A clock that moves one 60 Hz frame each time it is read.
+    @MainActor
+    final class SteppedClock {
+        private var now = CACurrentMediaTime()
+        func next() -> CFTimeInterval {
+            now += 1.0 / 60
+            return now
+        }
     }
 
     /// A scroll view whose finger and coasting the test decides.
@@ -169,6 +190,11 @@ import UIKit
         let watch = list.observe(\.contentOffset, options: [.new]) { _, change in
             if let y = change.newValue?.y { MainActor.assumeIsolated { offsets.append(y) } }
         }
+        // The slide is timed: on a busy simulator (the full kit run) the main thread misses display
+        // frames and a wall-clock slide ends in one or two. Step its clock one 60 Hz frame per read
+        // (the start, then each frame), so the count below measures the slide, not the machine.
+        let stepped = SteppedClock()
+        refresh.clock = { stepped.next() }
         refresh.endedDecelerating()
         await frames { list.contentInset.top == 0 }
         watch.invalidate()
