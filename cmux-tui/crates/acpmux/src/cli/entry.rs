@@ -151,6 +151,13 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if let Some(run) = crate::mcp_pool::subcommand(&args) {
         return run;
     }
+    // `acpmux collate stats|install` (`collate.rs`): no daemon, no runtime. A collate shim's own
+    // call comes in as `run-vm --shim collate-PROGRAM` (below), whose exit the shell reads.
+    if args.first().is_some_and(|a| a == crate::collate::SUBCOMMAND) {
+        let rest: Vec<String> =
+            args.iter().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+        return crate::collate::cli_main(&rest);
+    }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
         return crate::bg_hook::main(args.get(1).map(std::path::PathBuf::from));
@@ -814,6 +821,11 @@ async fn async_main(parsed: Parsed) -> Result<()> {
             let code = match cmd {
                 Command::RunVm { shim, command } => {
                     let ran = match shim {
+                        // A collate shim (`collate.rs`): shared reads and the scan budget.
+                        Some(program) if program.starts_with(crate::collate::SHIM_PREFIX) => {
+                            let program = &program[crate::collate::SHIM_PREFIX.len()..];
+                            Ok(crate::collate::shim_main(program, &command))
+                        }
                         Some(program) => {
                             crate::placement::exec_router::shim_main(&program, &command).await
                         }
