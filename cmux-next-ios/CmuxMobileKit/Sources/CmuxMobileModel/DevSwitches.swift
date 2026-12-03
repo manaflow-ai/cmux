@@ -146,12 +146,22 @@ public enum DevSwitches {
     /// how UI tests pick a variant) out of the argument domain into the app's own defaults, so a
     /// later link or Settings pick is not hidden behind the launch value. Called once at DEBUG launch.
     public static func prepareAtLaunch(_ defaults: UserDefaults = .standard) {
+        migrateLegacyKeys(defaults)
+        storeLaunchArguments(defaults)
+    }
+
+    /// Moves each legacy key's value to its switch (a value already on the switch wins).
+    static func migrateLegacyKeys(_ defaults: UserDefaults) {
         for (old, name) in legacyKeys {
             if let value = defaults.string(forKey: old) {
                 if defaults.object(forKey: key(name)) == nil { defaults.set(value, forKey: key(name)) }
                 defaults.removeObject(forKey: old)
             }
         }
+    }
+
+    /// Stores launch-argument switches and takes them out of the (process-wide) argument domain.
+    static func storeLaunchArguments(_ defaults: UserDefaults) {
         var arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
         let launched = arguments.filter { $0.key.hasPrefix(keyPrefix) }
         guard !launched.isEmpty else { return }

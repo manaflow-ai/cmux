@@ -114,16 +114,18 @@ import Testing
         }
     }
 
+    /// The legacy move alone: the argument-domain half is process-wide, tested in the serialized
+    /// DeveloperOptionsTests (a parallel suite would take its launch key).
     @Test func launchMovesTheOldTabHistoryKeyIntoItsSwitch() throws {
         try withDefaults { defaults in
             defaults.set("split", forKey: "tabs-history-style")
-            DevSwitches.prepareAtLaunch(defaults)
+            DevSwitches.migrateLegacyKeys(defaults)
             #expect(defaults.string(forKey: "devswitch.tabs.history") == "split")
             #expect(defaults.object(forKey: "tabs-history-style") == nil)
 
             // A value already on the switch wins over the old key.
             defaults.set("hold", forKey: "tabs-history-style")
-            DevSwitches.prepareAtLaunch(defaults)
+            DevSwitches.migrateLegacyKeys(defaults)
             #expect(defaults.string(forKey: "devswitch.tabs.history") == "split")
             #expect(defaults.object(forKey: "tabs-history-style") == nil)
         }

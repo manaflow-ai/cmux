@@ -58,7 +58,7 @@ import Testing
             arguments[key] = "b"
             defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
             defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-            DevSwitches.prepareAtLaunch(defaults)
+            DevSwitches.storeLaunchArguments(defaults)
             #expect(defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] == nil)
             #expect(defaults.string(forKey: key) == "b")
             defaults.set("c", forKey: key)
