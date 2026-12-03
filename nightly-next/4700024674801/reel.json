@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "build": "4700024674801",
+  "notes": "notes/4700024674801.json",
+  "repo": "manaflow-ai/cmux",
+  "reel": "reel.mp4",
+  "dryRun": false,
+  "treeTruncated": false,
+  "prs": [
+    {
+      "pr": 72640,
+      "title": "fix(model-picker): show all models reported by Antigravity (agy)",
+      "author": "Austin Wang",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/72640/hv-498b0d9e786c-video.mp4",
+      "source": "manual"
+    },
+    {
+      "pr": 73116,
+      "title": "base red: ci-guards runs the four linux-guard tests no workflow ran (from #70956, #71944, 63f4ad190e57, d79a0ef8698d)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73145,
+      "title": "base red: FeedWebEngineBoundTests' checkHanded runs on the main actor (from #73105)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73144,
+      "title": "base red: the actionlint downloader test stays off the host's machine cache (from #56272)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73081,
+      "title": "base red: the accounts walk runs only by name, not in a routed mac job (from #70592)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73078,
+      "title": "base red: every sparse table checkout holds ci/shell-guard-reads.txt (from #70777)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73130,
+      "title": "signing: the nightly DMG and every Developer ID timestamped signature in scripts and workflows retry when only Apple's timestamp service failed",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73114,
+      "title": "iOS kit tests: compile again on macOS and iOS",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73066,
+      "title": "base red: the Cloud MCP server catalog is read off the main actor (from #71548)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73080,
+      "title": "base red: every nightly step has a coverage entry again (from #69631, #70344, #56208, #70739, #72420)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73094,
+      "title": "base red: mobile-ffi picks its simulator runtime through ios_sim_runtime.py --prefer-pin (from #70180)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73112,
+      "title": "base red: the bench coverage map matches the benches on the branch (from #45778, #62105, #69176, #69804, #69886, #69909, #70023, #70355, #70360)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73082,
+      "title": "base red: the browser capture app-client test lists what it reads from the repo root (from #72991)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73115,
+      "title": "base red: CmuxAgentCursorKitTests run in the owned-Mac package lane (from 69cef5fb3650)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73123,
+      "title": "base red: merged-before-compile and tip compile watch read GitHub lists one bounded page per call (from #70002, #72202)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73084,
+      "title": "base red: mark the kept retry prompts in webviews and the phone Worker (from #72580, #50043, #71027)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73105,
+      "title": "iOS Feed FEED-15: an accessibility walk's cells stay out of the list's shown record (#72334)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73121,
+      "title": "base red: rate-limit waits consult the job's deadline; cold-model prompts names its job limit (from #51145, #49968, #71020, #70055)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73118,
+      "title": "base red: release-notary tours past 30 steps and highlights with no link (from #71885, #66391, #71596)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73109,
+      "title": "base red: the machines walk sends Finder no Apple event (from #70843)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73092,
+      "title": "base red: the advisory report's dispatch holds the CI pool tokens, not github.token alone (from #71075)",
+      "author": "Abdulaziz Albahar",
+      "clip": "no clip"
+    },
+    {
+      "pr": 73086,
+      "title": "base red: live sync's carrier and CLI calls start through cmux_process (from #71462)",
+      "author": "Abdulaziz Albahar",
+      "clip": "https://raw.githubusercontent.com/manaflow-ai/cmux/pr-media/73086/hv-7397efee3db9-video.mp4",
+      "source": "manual"
+    }
+  ]
+}
