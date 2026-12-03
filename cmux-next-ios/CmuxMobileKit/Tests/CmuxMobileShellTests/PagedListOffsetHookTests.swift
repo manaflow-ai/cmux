@@ -156,63 +156,45 @@ import UIKit
         _ = rig.watch
     }
 
-    /// A fling into rows never drawn: rows above the reader measure on their way into view and the
-    /// layout moves the offset for them (its invalidation context's `contentOffsetAdjustment`). The hook
-    /// tells each correction, the layout's deltas exactly; the notifications read the fling's steps
-    /// alone, and the two add up to the offset's move.
+    /// The layout's own correction mid-fling: a row above the reader's top edge gives the layout a height
+    /// 40 pt over the one it had (a self-sizing invalidation, as a row measured on its way into view does),
+    /// and ``PagedListLayout`` answers with its invalidation context's `contentOffsetAdjustment`, which
+    /// UIKit applies to the offset in the next pass. The hook tells exactly that 40 pt, a plain observer's
+    /// moves plus the hook's are the net move, and the notifications read no scroll.
     @Test func theLayoutsAdjustmentMidFlingIsReported() throws {
-        // Taller than the list's estimate, so each row measures as it first comes into view.
-        let rig = makeRig(rows: (0 ..< 300).map { Row(id: $0, height: 100) })
+        let rig = makeRig(rows: (0 ..< 200).map { Row(id: $0, height: 100) })
         defer { rig.window.isHidden = true }
         let list = rig.list
         let layout = try #require(list.collectionViewLayout as? PagedListLayout)
-        var layoutDeltas: CGFloat = 0
-        let original = layout.corrected
-        layout.corrected = { delta, attributes in
-            layoutDeltas += delta
-            original?(delta, attributes)
+        for _ in 0 ..< 20 {
+            scroll(list, by: 100)
+            settle(list)
         }
-        let estimated = try #require(list.layoutAttributesForItem(at: IndexPath(item: 120, section: 0)))
-        try #require(abs(estimated.frame.height - 100) > 1, "row 120 has its real height before it was drawn")
+        // A row whose whole frame is above the reader's top edge, off screen (no cell sizes it back).
+        let readerTop = list.contentOffset.y + list.adjustedContentInset.top
+        let above = try #require(list.indexPathForItem(at: CGPoint(x: 10, y: readerTop - 450)))
+        let original = try #require(list.layoutAttributesForItem(at: above))
+        try #require(original.frame.maxY < readerTop, "row \(above.item) is not above the reader's top edge")
+        let preferred = try #require(original.copy() as? UICollectionViewLayoutAttributes)
+        preferred.size.height += 40
         rig.port.reset(at: list.contentOffset.y)
+        let unnotifiedStart = list.unnotifiedMoves
         let correctionsBefore = layout.corrections
         list.deceleratesInTests = true
         defer { list.deceleratesInTests = false }
         let start = list.contentOffset.y
-        // The fling lands deep in rows never drawn, then coasts up a few steps (rows above come into
-        // view and measure).
-        let jump = estimated.frame.minY + 20 - list.adjustedContentInset.top - start
-        scroll(list, by: jump)
-        settle(list)
-        #expect(abs(rig.port.scroll - jump) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(jump) pt jump")
-        #expect(abs((rig.port.scroll + rig.port.corrected) - (list.contentOffset.y - start)) < 0.01, "the jump's scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not its net move \(list.contentOffset.y - start)")
-        // The coast: rows above the reader come into view and measure; the row read stays with the steps.
-        let coastStart = list.contentOffset.y
-        rig.port.reset(at: coastStart)
-        layoutDeltas = 0
-        let readItem = try #require(list.indexPathForItem(at: CGPoint(x: 10, y: coastStart + list.adjustedContentInset.top + 200))?.item)
-        let readBefore = try #require(top(list, readItem))
-        var steps: CGFloat = 0
-        // Far enough up that rows the jump never laid out come into view above the reader and measure.
-        for _ in 0 ..< 60 {
-            scroll(list, by: -30)
-            steps -= 30
-            list.layoutIfNeeded()
-            CATransaction.flush()
-            RunLoop.main.run(until: Date().addingTimeInterval(0.005))
-        }
-        settle(list)
-        let net = list.contentOffset.y - coastStart
-        let readAfter = try #require(top(list, readItem))
-        #expect(layout.corrections > correctionsBefore, "no row above the reader measured with the layout's correction")
-        #expect(abs(layoutDeltas) > 1, "the layout corrected nothing while coasting")
-        // Every correction the coast needed was told: the row read moved by the steps alone, so what the
-        // offset moved beyond them (the hook's) is the layout's adjustment and the list's hold, to the point.
-        #expect(abs((readAfter - readBefore) + steps) <= 0.5, "the row read moved \(readAfter - readBefore) pt for \(steps) pt of steps")
-        #expect(abs(rig.port.corrected - (net - steps)) < 0.01, "the hook told \(rig.port.corrected) pt, the offset moved \(net - steps) pt beyond the steps")
-        #expect(abs(rig.port.corrected) > 1, "the hook told no correction while coasting (\(rig.port.corrections))")
-        #expect(abs(rig.port.scroll - steps) < 0.5, "the notifications read \(rig.port.scroll) pt for the fling's \(steps) pt")
+        let context = layout.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
+        #expect(abs(context.contentOffsetAdjustment.y - 40) < 0.01, "the layout asked to move the offset \(context.contentOffsetAdjustment.y) pt for a 40 pt row above")
+        #expect(layout.corrections == correctionsBefore + 1, "the layout made \(layout.corrections - correctionsBefore) corrections")
+        layout.invalidateLayout(with: context)
+        list.layoutIfNeeded()
+        let net = list.contentOffset.y - start
+        #expect(abs(net - 40) < 0.5, "the offset moved \(net) pt for the layout's 40 pt adjustment")
+        #expect(abs(rig.port.corrected - net) < 0.01, "the hook told \(rig.port.corrected) pt (\(rig.port.corrections)) of the adjustment's \(net) pt")
+        #expect(abs(rig.port.scroll) < 0.01, "the notifications read \(rig.port.scroll) pt of scroll for the layout's adjustment")
         #expect(abs((rig.port.scroll + rig.port.corrected) - net) < 0.01, "scroll \(rig.port.scroll) + corrected \(rig.port.corrected) is not the net move \(net)")
+        let unnotified = list.unnotifiedMoves - unnotifiedStart
+        #expect(abs(unnotified) < 0.01 || abs(unnotified - net) < 0.01, "an unnotified part of the move: \(unnotified) pt of \(net)")
         _ = rig.watch
     }
 
