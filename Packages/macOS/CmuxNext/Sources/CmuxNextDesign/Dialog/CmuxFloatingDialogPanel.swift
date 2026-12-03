@@ -9,6 +9,11 @@ public import AppKit
 /// nothing. A click into the card makes it key without activating cmux, so its keys (Return, Escape, Tab) work from
 /// then on, as its keycaps say.
 ///
+/// It moves as a window does: a drag anywhere on the card but its controls takes it along, and it stays where the
+/// person put it while it shows and redraws (Leo, 2026-11-23: "it pops up looking like a window and you can't drag it
+/// around like one"). A card the person opened (``hidesWhenInactive``) closes on a click outside it, in cmux or any
+/// other app, as a popover does.
+///
 /// The card keeps the glass's key look while the panel is not key (the app's ``ActiveLookScope``): an inactive
 /// window's glass turns a flat grey. Liquid Glass on macOS 26, the blur before it, the opaque surface under Reduce
 /// Transparency (``CmuxDialogCardSurface``).
@@ -20,7 +25,15 @@ open class CmuxFloatingDialogPanel: NSPanel {
 
     /// The window the card shows over, top center (a card the person opened from it: app health); nil: the top
     /// right of the main screen (a prompt over every app).
-    public var anchor: (@MainActor () -> NSWindow?)?
+    public var anchor: (@MainActor () -> NSWindow?)? {
+        // A card opened over a window floats over that app's windows, not over every app's (a prompt's status-bar level).
+        didSet { level = anchor == nil ? .statusBar : .floating }
+    }
+    /// Where the person dragged the card to (its top left on screen); nil while they have not. Kept for the panel's
+    /// life, so a card opened again shows where they last put it.
+    public private(set) var movedTopLeft: CGPoint?
+    /// Watches clicks in other apps while a card that closes on one shows.
+    private var outsideClicks: Any?
     /// Whether showing gives the card the keyboard (a card the person opened by a click, so Escape and Return work
     /// at once); a prompt that comes on its own never takes it.
     public var takesKeyboardOnShow = false
@@ -123,6 +136,7 @@ open class CmuxFloatingDialogPanel: NSPanel {
         }
         orderFrontRegardless()
         if !wasVisible {
+            watchOutsideClicks()
             enter()
             if takesKeyboardOnShow, let card = dialogView {
                 let route = FocusRoute(.person, "the person opened a card: its keys work at once")
@@ -135,6 +149,7 @@ open class CmuxFloatingDialogPanel: NSPanel {
     /// Takes the card away at once, with no fade: an answered prompt never lingers to take a second click.
     public func hide() {
         let wasShown = hosted != nil
+        stopWatchingOutsideClicks()
         orderOut(nil)
         hosted?.removeFromSuperview()
         hosted = nil
@@ -144,6 +159,34 @@ open class CmuxFloatingDialogPanel: NSPanel {
     open override func resignKey() {
         super.resignKey()
         if hidesWhenInactive, hosted != nil { hide() }
+    }
+
+    /// A click in another app closes a card the person opened: a nonactivating panel is not told it lost the key then.
+    private func watchOutsideClicks() {
+        guard hidesWhenInactive, outsideClicks == nil else { return }
+        outsideClicks = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.hosted != nil else { return }
+                self.hide()
+            }
+        }
+    }
+
+    private func stopWatchingOutsideClicks() {
+        if let outsideClicks { NSEvent.removeMonitor(outsideClicks) }
+        outsideClicks = nil
+    }
+
+    /// Sizes the panel to its card again after the card grew or shrank in place (a smart field's rows filtered),
+    /// keeping its top where it is.
+    public func refit() {
+        guard isVisible, let hosted else { return }
+        contentView?.layoutSubtreeIfNeeded()
+        let size = hosted.fittingSize
+        let room = Self.shadowRoom
+        let top = frame.maxY - room
+        setFrame(NSRect(x: frame.minX + room, y: top - size.height, width: size.width, height: size.height).insetBy(dx: -room, dy: -room),
+                 display: true)
     }
 
     /// The window is this much larger than the card on every side, so the card's shadow is not clipped.
@@ -159,7 +202,12 @@ open class CmuxFloatingDialogPanel: NSPanel {
         let window = anchor?()
         let area = (window?.screen ?? NSScreen.main ?? NSScreen.screens.first)?.visibleFrame ?? NSRect(origin: .zero, size: size)
         var card: NSRect
-        if let window {
+        if let movedTopLeft {
+            // Where the person put it, kept on the screen.
+            card = NSRect(x: movedTopLeft.x, y: movedTopLeft.y - size.height, width: size.width, height: size.height)
+            card.origin.x = min(max(card.minX, area.minX), area.maxX - size.width)
+            card.origin.y = min(max(card.minY, area.minY), area.maxY - size.height)
+        } else if let window {
             card = NSRect(x: window.frame.midX - size.width / 2, y: min(window.frame.maxY, area.maxY) - Self.anchorTopInset - size.height,
                           width: size.width, height: size.height)
             card.origin.x = min(max(card.minX, area.minX + Self.screenMargin), area.maxX - Self.screenMargin - size.width)
@@ -195,6 +243,12 @@ open class CmuxFloatingDialogPanel: NSPanel {
             route.makeKey(self)
             route.moveKeyboard(in: self, to: view)
         }
+        // A press on the card's glass or words (not a control) drags the card, as a window's background does.
+        if event.type == .leftMouseDown, personOnlyClick == nil, let card = dialogView, Self.drags(from: contentView?.hitTest(event.locationInWindow), in: card) {
+            performDrag(with: event)
+            movedTopLeft = CGPoint(x: frame.minX + Self.shadowRoom, y: frame.maxY - Self.shadowRoom)
+            return
+        }
         // Escape always takes the card away: its Cancel answers it, and a card with none (a failed run's Copy Details
         // and Try Again) closes as a popover does.
         if event.type == .keyDown, event.keyCode == 53, let card = dialogView, card.spec.cancelButton == nil { return hide() }
@@ -205,6 +259,25 @@ open class CmuxFloatingDialogPanel: NSPanel {
         }
         let control = personOnlyClick.dispatch(event, allows: allows, in: windowNumber) { super.sendEvent(event) }
         if let id = (control as? CmuxDialogButtonView)?.button.id { onPersonPress?(id) }
+    }
+}
+
+extension CmuxFloatingDialogPanel {
+    /// Whether a press on `hit` drags the card: its glass, its stacks and its words do; a button, a field, a pop-up, a
+    /// check box or a smart field's row (any enabled control but a plain label) and the text being edited do not.
+    static func drags(from hit: NSView?, in card: CmuxDialogView) -> Bool {
+        guard let hit, hit === card || hit.isDescendant(of: card) else { return false }
+        var view: NSView? = hit
+        while let current = view, current !== card {
+            if current is NSTextView { return false }
+            if let field = current as? NSTextField {
+                if field.isEditable { return false }
+            } else if current is NSControl {
+                return false
+            }
+            view = current.superview
+        }
+        return true
     }
 }
 

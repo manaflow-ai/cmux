@@ -2,9 +2,9 @@ public import AppKit
 public import CmuxNextDesignTokens
 
 /// The one cmux dialog card, drawn by AppKit (dialogs are native chrome: plans/cmux-next/language-layers.md).
-/// The icon leads at the left (the spec's, else the app's for a cmux dialog; a web page's dialog, which names
-/// its origin, never wears the app's icon), and the title, the asking origin, the lines, the fields and the
-/// buttons sit in one column beside it, each button with its key on a keycap (Lawrence 2026-11-09).
+/// The title, the asking origin, the lines, the fields and the buttons sit in one column, each button with its key
+/// on a keycap (Lawrence 2026-11-09). Only a spec's own icon (an extension's) leads at the left: the app's icon is
+/// never drawn, so no column stands empty under it (Leo, 2026-11-23: "a symbol making space for ABSOLUTLEY NOTHING").
 ///
 /// It draws one ``CmuxDialogPresentation``: the person's edits and presses go to it, and the values automation
 /// sets and the focus moves keys ask come back through ``CmuxDialogRendering``. Keys follow `CmuxDialogKeys`;
@@ -15,6 +15,8 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     public var spec: CmuxDialogSpec { dialog.spec }
     private(set) var buttonViews: [CmuxDialogButtonView] = []
     private var inputs: [String: NSControl] = [:]
+    /// The smart fields by id (``CmuxDialogField/suggest(_:)``).
+    private var suggests: [String: CmuxDialogSuggestView] = [:]
     /// Text fields, choices, check boxes, then buttons: the focus order.
     var focusables: [NSView] = []
     private let body = NSStackView()
@@ -69,7 +71,7 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     }
 
     /// The person changed a field: the presentation holds what the card shows.
-    private func noteEdit() {
+    func noteEdit() {
         dialog.edited(shownValues)
     }
 
@@ -137,6 +139,9 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
     /// The drawn button for `id` (a host reads the person's click on it, ``CmuxDialogPersonClick``).
     public func buttonView(_ id: String) -> CmuxDialogButtonView? { buttonViews.first { $0.button.id == id } }
 
+    /// The smart field for `id` (``CmuxDialogField/suggest(_:)``): its host updates its rows and status in place.
+    public func suggestView(_ id: String) -> CmuxDialogSuggestView? { suggests[id] }
+
     /// Enables or disables every button (no second answer while one is on its way).
     public func setButtonsEnabled(_ enabled: Bool) {
         for button in buttonViews { button.isEnabled = enabled }
@@ -149,11 +154,10 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
 
     // MARK: Layout
 
-    /// The icon the card leads with: the spec's, else the app's for a cmux dialog; none for a web page's.
+    /// The icon the card leads with: the spec's own (an extension's), else none. The app's icon said nothing a cmux
+    /// card does not already say and left a dead column under it.
     static func icon(for spec: CmuxDialogSpec) -> NSImage? {
-        if let data = spec.icon { return NSImage(data: data) }
-        guard spec.origin == nil else { return nil }
-        return NSApplication.shared.applicationIconImage
+        spec.icon.flatMap { NSImage(data: $0) }
     }
 
     private func build() {
@@ -424,6 +428,17 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
             check.identifier = NSUserInterfaceItemIdentifier("cmux.dialog.field.\(id)")
             register(check, id: id)
             return [check]
+        case .suggest(let suggest):
+            let view = CmuxDialogSuggestView(suggest, width: width)
+            view.field.delegate = self
+            register(view.field, id: suggest.id)
+            if let name = view.nameField, let nameID = suggest.nameID {
+                name.delegate = self
+                register(name, id: nameID)
+            }
+            view.onPick = { [weak self] _ in self?.noteEdit() }
+            suggests[suggest.id] = view
+            return [view]
         case .preview, .code, .copyLine, .pairingCode, .progress, .note, .steps:
             return readOnlyFieldViews(field, width: width)
         }
@@ -449,11 +464,21 @@ public final class CmuxDialogView: NSView, CmuxDialogRendering {
 
 extension CmuxDialogView: NSTextFieldDelegate {
     public func controlTextDidChange(_ notification: Notification) {
+        if let field = notification.object as? NSTextField, let suggest = suggests.values.first(where: { $0.field === field }) { suggest.filter() }
         noteEdit()
     }
 
-    /// Return, Escape and Tab inside a text field follow the dialog keys.
+    /// Return, Escape and Tab inside a text field follow the dialog keys; in a smart field Up and Down move through
+    /// its rows and Return picks the one moved to.
     public func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        if let suggest = suggests.values.first(where: { $0.field === control }) {
+            switch selector {
+            case #selector(NSResponder.moveDown(_:)): return suggest.move(by: 1)
+            case #selector(NSResponder.moveUp(_:)): return suggest.move(by: -1)
+            case #selector(NSResponder.insertNewline(_:)) where suggest.pickHighlighted(): return true
+            default: break
+            }
+        }
         switch selector {
         case #selector(NSResponder.insertNewline(_:)): handle(.return, modifiers: [])
         case #selector(NSResponder.cancelOperation(_:)): handle(.escape, modifiers: [])

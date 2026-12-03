@@ -147,9 +147,11 @@ public final class CmuxDialogPresentation {
     // MARK: Values
 
     private func accepts(_ value: CmuxDialogValue, for id: String) -> Bool {
-        for field in spec.fields where field.id == id {
+        for field in spec.fields {
+            if case let .suggest(suggest) = field, suggest.nameID == id, case .text = value { return true }
+            guard field.id == id else { continue }
             switch (field, value) {
-            case (.text, .text): return true
+            case (.text, .text), (.suggest, .text): return true
             case (.choice(_, _, let options, _), .text(let picked)): return options.contains { $0.value == picked && $0.isEnabled }
             case (.check, .bool): return true
             default: return false
@@ -169,6 +171,9 @@ public final class CmuxDialogPresentation {
                 let enabled = options.filter(\.isEnabled)
                 values[id] = .text(selected.flatMap { s in enabled.first { $0.value == s }?.value } ?? enabled.first?.value ?? "")
             case .check(let id, _, let on): values[id] = .bool(on)
+            case .suggest(let suggest):
+                values[suggest.id] = .text(suggest.initial)
+                if let nameID = suggest.nameID { values[nameID] = .text(suggest.nameInitial) }
             case .preview, .code, .copyLine, .pairingCode, .progress, .note, .steps: break
             }
         }

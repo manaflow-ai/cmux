@@ -50,7 +50,7 @@ extension CmuxDialogView {
             list.setAccessibilityElement(true)
             list.setAccessibilityRole(.list)
             return [list]
-        case .text, .choice, .check:
+        case .text, .choice, .check, .suggest:
             return []
         }
     }

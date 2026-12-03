@@ -1,4 +1,4 @@
-import CmuxNextRemote
+public import CmuxNextRemote
 import Foundation
 
 /// One `cmux-tui acp host` run the Add Machine card starts (plans/cmux-next/add-machine-DESIGN.md).
@@ -80,12 +80,15 @@ public struct AddMachineServices {
     public var record: (_ machineID: String, _ report: HostReport) -> Void
     public var openWorkspace: (_ machineID: String) -> Void
     public var copy: (String) -> Void
+    /// Whether key-only ssh reaches a host now (``HostCLI/reach(_:)``): the card's live check as the person types.
+    public var reach: (_ host: String) async -> HostReach
 
     public init(parse: @escaping (String) -> HostDestination?, candidates: @escaping (Bool) async -> [HostCandidate]?,
                 run: @escaping (HostCommand) -> AsyncThrowingStream<String, any Error>,
                 install: @escaping (String, String) async -> Installed, connect: @escaping (String, String) -> String?,
                 record: @escaping (String, HostReport) -> Void, openWorkspace: @escaping (String) -> Void,
-                copy: @escaping (String) -> Void) {
+                copy: @escaping (String) -> Void, reach: @escaping (String) async -> HostReach = { _ in HostReach(.ready) }) {
+        self.reach = reach
         self.parse = parse
         self.candidates = candidates
         self.run = run
@@ -281,6 +284,7 @@ public final class AddMachineRuns {
     public func parse(_ text: String) -> HostDestination? { services.parse(text) }
 
     public func candidates(probe: Bool) async -> [HostCandidate]? { await services.candidates(probe) }
+    public func reach(_ host: String) async -> HostReach { await services.reach(host) }
 
     /// Waits for the run in flight; nil when it ended ready, else why not (the failed step and its
     /// detail, or the CLI's words when it stopped without a report).

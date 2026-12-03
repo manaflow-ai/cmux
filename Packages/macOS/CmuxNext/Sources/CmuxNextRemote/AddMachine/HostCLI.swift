@@ -42,6 +42,27 @@ public struct HostCLI: Sendable {
         return Data(result.stdout.utf8)
     }
 
+    /// Whether key-only ssh reaches `host` now, for the Add Machine field as the person types: `ssh -o BatchMode=yes
+    /// HOST true`, the options `host candidates --probe` uses (`probe_argv`), so a known host's key is checked and
+    /// never updated. A host whose key this Mac has not seen yet gets one more try that trusts the key for that try
+    /// only (known_hosts untouched; the Add click records it, as enroll's `--accept-new-host-key` does).
+    public func reach(_ host: String) async -> HostReach {
+        let environment = await Self.grouped(environment())
+        let strict = await Self.ssh(host, ["-o", "StrictHostKeyChecking=yes"], environment: environment)
+        guard strict.reason == .hostKeyUnknown else { return strict }
+        let trial = await Self.ssh(host, ["-o", "StrictHostKeyChecking=no", "-o", "UserKnownHostsFile=/dev/null",
+                                          "-o", "GlobalKnownHostsFile=/dev/null"], environment: environment)
+        return trial.reason == .ready ? HostReach(.newHostKey) : trial
+    }
+
+    private static func ssh(_ host: String, _ keys: [String], environment: [String: String]) async -> HostReach {
+        let argv = [SSHCommandLine.systemSSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "UpdateHostKeys=no",
+                    "-o", "LogLevel=ERROR"] + keys + ["--", host, "true"]
+        guard let result = try? await SSHProcessRunner.run(argv, environment: environment, deadline: .seconds(8), label: "ssh reach",
+                                                           stop: stop) else { return HostReach(.noAnswer) }
+        return HostReach.classify(status: result.status, stderr: result.stderr)
+    }
+
     /// The stdout of one short `cmux-tui <arguments>` run that prints JSON (`device list --json`,
     /// `device remove ID --yes --json`); nil when it failed or passed `deadline`.
     public func json(_ arguments: [String], deadline: Duration = .seconds(20), label: String) async -> Data? {
@@ -247,5 +268,56 @@ struct LineBuffer {
         guard !pending.isEmpty else { return [] }
         defer { pending = Data() }
         return [String(decoding: pending, as: UTF8.self)]
+    }
+}
+
+/// What one ssh try at a host found (``HostCLI/reach(_:)``).
+public nonisolated struct HostReach: Equatable, Sendable {
+    public enum Reason: String, Equatable, Sendable {
+        /// ssh ran `true` there.
+        case ready
+        /// ssh ran `true` there with a key this Mac has not recorded yet.
+        case newHostKey
+        /// The host answered and refused this Mac's keys (or wants a password).
+        case needsKey
+        /// The name does not resolve.
+        case unknownHost
+        /// Nothing listens for ssh there.
+        case refused
+        /// No answer before the timeout.
+        case noAnswer
+        /// The host's key is not the one this Mac recorded.
+        case hostKeyChanged
+        /// This Mac has no key recorded for it (only the strict try says so; ``HostCLI/reach(_:)`` tries again).
+        case hostKeyUnknown
+        case failed
+    }
+
+    public var reason: Reason
+    /// ssh's last words, for a hover.
+    public var detail: String?
+    public var ok: Bool { reason == .ready || reason == .newHostKey }
+
+    public init(_ reason: Reason, detail: String? = nil) {
+        self.reason = reason
+        self.detail = detail
+    }
+
+    /// Reads one ssh run's exit and stderr.
+    public static func classify(status: Int32, stderr: String) -> HostReach {
+        let last = stderr.split(whereSeparator: \.isNewline).last.map(String.init)
+        guard status != 0 else { return HostReach(.ready) }
+        let text = stderr.lowercased()
+        let reason: Reason
+        if text.contains("identification has changed") { reason = .hostKeyChanged }
+        else if text.contains("host key verification failed") || text.contains("no host key is known") { reason = .hostKeyUnknown }
+        else if text.contains("permission denied") || text.contains("too many authentication failures") { reason = .needsKey }
+        else if text.contains("could not resolve hostname") || text.contains("name or service not known")
+                    || text.contains("nodename nor servname") { reason = .unknownHost }
+        else if text.contains("connection refused") { reason = .refused }
+        else if text.contains("timed out") || text.contains("no route to host") || text.contains("network is unreachable")
+                    || text.contains("host is down") { reason = .noAnswer }
+        else { reason = .failed }
+        return HostReach(reason, detail: last)
     }
 }

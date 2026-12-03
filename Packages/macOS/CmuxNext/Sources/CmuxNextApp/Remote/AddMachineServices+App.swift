@@ -48,7 +48,8 @@ extension AddMachineServices {
             connect: { host, name in (try? connect(host, name))?.machineID },
             record: { health.record($0, $1) },
             openWorkspace: { id in registry.perform("remote.newWorkspace", invocation: ActionInvocation(target: ActionTargetRef(kind: .machine, id: id))) },
-            copy: { CloudPresenter.copy($0) })
+            copy: { CloudPresenter.copy($0) },
+            reach: { host in await cli?.reach(host) ?? HostReach(.failed) })
     }
 
     /// A run that reads the signed-in account's cmux access token on stdin (a joined machine's

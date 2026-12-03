@@ -27,10 +27,15 @@ public nonisolated enum CmuxDialogField: Equatable, Sendable {
     case note(String, danger: Bool)
     /// The steps of a run, one row each: its state's glyph, its name, what it found and how to fix it.
     case steps([CmuxDialogStep])
+    /// One smart field with what it could be under it, filtered as the person types: a row's click (or Up, Down and
+    /// Return) puts the row's value in the field. A status line under the field says what the host found (checking,
+    /// ready, why not), and an inline name sits at its end (``CmuxDialogSuggest``).
+    case suggest(CmuxDialogSuggest)
 
     public var id: String? {
         switch self {
         case .text(let id, _, _, _, _), .choice(let id, _, _, _), .check(let id, _, _): id
+        case .suggest(let suggest): suggest.id
         case .preview, .code, .copyLine, .pairingCode, .progress, .note, .steps: nil
         }
     }
@@ -83,6 +88,90 @@ public nonisolated struct CmuxDialogPairingCode: Equatable, Sendable {
     public static func clock(until date: Date, now: Date) -> String {
         let left = max(0, Int((date.timeIntervalSince(now)).rounded(.up)))
         return String(format: "%d:%02d", left / 60, left % 60)
+    }
+}
+
+/// A smart field as a dialog shows it (``CmuxDialogField/suggest(_:)``): the field, the rows it can take, the status
+/// line and an inline name. The field's text comes back under ``id``; the name's under ``nameID``.
+public nonisolated struct CmuxDialogSuggest: Equatable, Sendable {
+    public var id: String
+    public var initial: String
+    public var placeholder: String
+    public var rows: [CmuxDialogSuggestion]
+    /// What the field's text found (nil: nothing to say yet).
+    public var status: CmuxDialogStatus?
+    /// The inline name's id and caption; nil draws none.
+    public var nameID: String?
+    public var nameCaption: String
+    public var nameInitial: String
+    /// What the name is when the person types none (derived from the field); the host updates it as the field changes.
+    public var namePlaceholder: String
+    /// The most rows shown before the list scrolls.
+    public var visibleRows: Int
+
+    public init(id: String, initial: String = "", placeholder: String, rows: [CmuxDialogSuggestion] = [], status: CmuxDialogStatus? = nil,
+                nameID: String? = nil, nameCaption: String = "", nameInitial: String = "", namePlaceholder: String = "", visibleRows: Int = 6) {
+        self.id = id
+        self.initial = initial
+        self.placeholder = placeholder
+        self.rows = rows
+        self.status = status
+        self.nameID = nameID
+        self.nameCaption = nameCaption
+        self.nameInitial = nameInitial
+        self.namePlaceholder = namePlaceholder
+        self.visibleRows = visibleRows
+    }
+}
+
+/// One row under a smart field: an SF Symbol, its title and a quiet detail, an online dot, a trailing badge.
+public nonisolated struct CmuxDialogSuggestion: Equatable, Sendable, Identifiable {
+    public var id: String
+    public var title: String
+    public var detail: String
+    /// What the field takes when the row is picked.
+    public var value: String
+    public var symbol: String
+    /// The dot before the title: true green, false hollow, nil none.
+    public var online: Bool?
+    public var badge: String?
+    /// False lists the row dimmed: it cannot be picked.
+    public var isEnabled: Bool
+
+    public init(id: String, title: String, detail: String = "", value: String, symbol: String, online: Bool? = nil, badge: String? = nil,
+                isEnabled: Bool = true) {
+        self.id = id
+        self.title = title
+        self.detail = detail
+        self.value = value
+        self.symbol = symbol
+        self.online = online
+        self.badge = badge
+        self.isEnabled = isEnabled
+    }
+
+    /// Whether the row shows for `text` typed in the field: every row for none, else a row whose title, value or
+    /// detail holds it (case and diacritics ignored).
+    public func matches(_ text: String) -> Bool {
+        let query = text.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return true }
+        let options: String.CompareOptions = [.caseInsensitive, .diacriticInsensitive]
+        return [title, value, detail].contains { $0.range(of: query, options: options) != nil }
+    }
+}
+
+/// A smart field's status line: a glyph and a few words (``CmuxDialogSuggest/status``).
+public nonisolated struct CmuxDialogStatus: Equatable, Sendable {
+    public enum State: String, Equatable, Sendable { case checking, ready, failed }
+    public var state: State
+    public var text: String
+    /// The longer why, shown on hover (an ssh error's last line); nil shows none.
+    public var help: String?
+
+    public init(_ state: State, _ text: String, help: String? = nil) {
+        self.state = state
+        self.text = text
+        self.help = help
     }
 }
 
