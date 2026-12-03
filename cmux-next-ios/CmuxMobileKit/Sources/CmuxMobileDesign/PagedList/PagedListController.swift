@@ -764,9 +764,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var previousInterval = ""
     /// The trail of the interval open now, as the probe's detail prints it (tests).
     var probeTrail: String { trail.joined }
-    /// Passes an update ran after its restore moved the offset, to lay out the rows it brought into
-    /// view and put the reader back after them (tests).
-    private(set) var landingSettles = 0
     /// Depth of the controller's own reads of the layout outside a pass (an anchor, the measure):
     /// UIKit may apply layout work it deferred inside one.
     private var querying = 0
@@ -1326,34 +1323,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         arriving = false
         // Rows that came or went: put the reader back now, also mid-fling (an `.up` list's older page
         // lands above a reader who is still scrolling into it).
-        let placedFrom = collectionView.contentOffset.y
-        var used = anchor.flatMap { restore($0) }
-        // A restore that moved the offset shows rows the pass above did not lay out (an older page
-        // moves the viewport thousands of points): their cells come, and size themselves, in the next
-        // pass. A row there that sizes off its estimate and that the layout does not correct for (a
-        // row cut by the top edge, which a row engine's layout leaves alone) moved the row being read
-        // after the last restore. The place this update keeps below now comes from the rows in view
-        // (``itemsInView()``), so the next pass puts the reader back; but a row that sizes in UIKit's own
-        // work after that pass waits a pass more (I10-4: the transcript's row moved 1.67 pt in 2 of 30 runs).
-        // Those rows are laid out here, inside the update, and the reader put back after them, until
-        // a pass moves nothing (at most a few: each lays out only what the last restore brought in).
-        if let anchor, used != nil {
-            // Only a restore that moved the viewport past every row it showed: a shorter one keeps cells in
-            // view, the place below is taken from them, and the next pass puts the reader back.
-            var moved = abs(collectionView.contentOffset.y - placedFrom) > collectionView.bounds.height
-            var passes = 0
-            while moved, passes < 3 {
-                passes += 1
-                landingSettles += 1
-                note("@s", 0)
-                collectionView.layoutIfNeeded()
-                let laidOut = collectionView.contentOffset.y
-                used = restore(anchor) ?? used
-                moved = abs(collectionView.contentOffset.y - laidOut) > 0.01
-            }
-            // Still moving after the last pass: the next frame's pass is left the rest (the trail says so).
-            if moved { note("R!", 0) }
-        }
+        let used = anchor.flatMap { restore($0) }
         collectionView.flushOnLayout()
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined
         placing = false

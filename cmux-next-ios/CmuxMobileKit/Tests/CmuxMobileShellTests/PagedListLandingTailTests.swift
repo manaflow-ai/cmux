@@ -6,7 +6,8 @@ import UIKit
 /// I10-4: the agent chat transcript (a row engine's `.up` list) moved the row being read 1.67 pt after
 /// an older page landed while a turn streamed below. The rows a landing's restore brings into view get
 /// their cells, and size themselves, after the restore; one the layout does not correct for (cut by
-/// the top edge) moved the reader with nothing to put it back. And the probe's trail kept only its
+/// the top edge) moved the reader with nothing to put it back: the place the update kept was taken from
+/// the old viewport's cells, all above the reader's top edge, so it held no row. And the probe's trail kept only its
 /// first 24 entries, so the move after the last restore never showed.
 @MainActor
 @Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListLandingTailTests {
@@ -193,7 +194,7 @@ import UIKit
     /// screens) lands above while the turn below the reader streams (row 62 grows), and row 59, as the
     /// restore brings it back into view, sizes itself 10/3 pt (ten pixels at 3x) off the height the
     /// layout holds. The layout leaves a cut row alone, so the list must put the reader back after that
-    /// measure.
+    /// measure, in the next pass, from the place the update kept.
     @Test func aRowCutByTheTopEdgeThatSizesAfterALandingsRestoreMovesNothingTheReaderReads() throws {
         let host = Host()
         defer { host.close() }
@@ -214,7 +215,6 @@ import UIKit
         host.engine.truth[1062] = 100 + 1.0 / 3
         host.rows = (0 ..< 40).map { Row(id: 500 + $0) } + host.rows
         host.show()
-        let settlesInUpdate = host.list.controller.landingSettles
         let afterUpdate = try #require(host.top(of: 1060))
         // The next frame's pass: every cell in view is laid out and sized.
         host.collectionView.layoutIfNeeded()
@@ -225,13 +225,12 @@ import UIKit
         #expect(armed, "the restore never moved the offset past the old viewport: the test changes nothing")
         #expect(abs((host.engine.column.measured[1059] ?? 0) - (60 + 10.0 / 3)) < 0.01,
                 "row 59 never sized itself off its height: the test changes nothing")
-        #expect(settlesInUpdate > 0, "the update laid out none of the rows its restore brought into view")
         #expect(abs(afterUpdate - readerTop) <= 0.01, "the update moved the row being read \(afterUpdate - readerTop) pt")
         #expect(abs(afterPass - readerTop) <= 0.01, "the pass after the update moved the row being read \(afterPass - readerTop) pt")
         #expect(abs(settled - readerTop) <= 0.01, "the frames after the update moved the row being read \(settled - readerTop) pt")
     }
 
-    /// The same landing with nothing sizing off its height: the update's extra pass moves nothing.
+    /// The same landing with nothing sizing off its height: nothing moves.
     @Test func aLandingWhoseRowsAllKeepTheirHeightsMovesNothingTheReaderReads() throws {
         let host = Host()
         defer { host.close() }
