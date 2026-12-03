@@ -19,14 +19,15 @@ import SwiftUI
 extension WorkspaceTabsSource {
     /// `on`: a New Tab pick opens a local tab at once and the Mac's takes it over. `off`: the pick
     /// waits for the Mac's tab.
-    public static let newTabNowKey = "devswitch.tabs.newTabNow"
+    public nonisolated static let newTabNowKey = "devswitch.tabs.newTabNow"
 
     /// One tab opened here before the Mac made it.
     struct NewTabNow {
         var option: TabsKitNewTabOption
         var tab: WorkspaceTab
-        /// When it was picked (`WorkspaceTabsSource.uptime`).
-        var pickedAt = WorkspaceTabsSource.uptime
+        /// When it was picked (system uptime, as `WorkspaceTabsSource.uptime`; read here directly,
+        /// since that one is main-actor isolated and this default is not).
+        var pickedAt = ProcessInfo.processInfo.systemUptime
         /// The tab on screen when it was picked: its pane is the new tab's in the strip until the
         /// Mac lists the tab in a pane.
         var from: String?
@@ -47,7 +48,7 @@ extension WorkspaceTabsSource {
 
     /// The switch as the tabs read it: on unless `devswitch.tabs.newTabNow` is `off`, and only
     /// with the paged strip (the catalog's entry is checked against this).
-    public static func opensNewTabsNow(in defaults: UserDefaults, stripOn: Bool) -> Bool {
+    public nonisolated static func opensNewTabsNow(in defaults: UserDefaults, stripOn: Bool) -> Bool {
         stripOn && defaults.string(forKey: newTabNowKey) != "off"
     }
 
