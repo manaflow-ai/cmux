@@ -1,22 +1,4 @@
-    private var isMoving: Bool {
-        menuOpen || seek != nil || scrollingToTop || spring.isRunning
-            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || codeScrolls))
-    }
-
-    /// The list rig scrolls from code, which sets no dragging flag (``ListApplyProbe/codeDrivenScroll``):
-    /// while it runs, a list whose offset another caller moved in the last 0.1 s is scrolling, so its
-    /// reorders wait as under a finger (WorkspacesListController's `isScrolling`). Without it listperf
-    /// measured every live reorder landing mid-scroll on PagedList and never on the list it replaced.
-    private var codeScrolls: Bool {
-        #if DEBUG
-        ListApplyProbe.shared.codeDrivenScroll && CACurrentMediaTime() - lastCodeScroll < Self.codeScrollWindow
-        #else
-        false
-        #endif
-    }
-    /// When the offset last moved by another caller than the list (no finger, no fling).
-    private var lastCodeScroll: CFTimeInterval = 0
-    static var codeScrollWindow: CFTimeInterval { 0.1 }#if os(iOS)
+#if os(iOS)
 import SwiftUI
 import UIKit
 
@@ -1906,14 +1888,6 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let delta = y - lastOffsetY
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
-        if !scrollView.isTracking, !scrollView.isDecelerating, corrections == 0, ownMoves == 0, !updating,
-           collectionView.laying == 0, collectionView.layingLayer == 0, !spring.isRunning {
-            lastCodeScroll = CACurrentMediaTime()
-        }
-        if !scrollView.isTracking, !scrollView.isDecelerating, corrections == 0, ownMoves == 0, !updating, !keeping,
-           collectionView.laying == 0, collectionView.layingLayer == 0, !spring.isRunning {
-            lastCodeScroll = CACurrentMediaTime()
-        }
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
             && !updating && collectionView.laying == 0 && collectionView.layingLayer == 0 && !spring.isRunning
         if corrections > 0 {
@@ -1949,6 +1923,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 note(kind, delta)
             }
         } else {
+            // A move no one in the list made: a screen's scroll from code, VoiceOver, an auto-scroller.
+            // The reader's, as a finger's is: reorders wait until it rests (``isMoving``).
+            lastUnexplainedMove = CACurrentMediaTime()
             note("n", delta)
         }
         pullToRefresh?.scrolled()
@@ -2117,26 +2094,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// The list cells: the grouped look's, and a list that edits (their delete control).
     private var usesListCells: Bool { appearance == .insetGrouped || canEdit != nil }
 
-    /// A finger on the list or a fling, outside a scroll's own end callbacks.
+    /// A finger on the list, a fling, or a move no one in the list made, outside a scroll's own end
+    /// callbacks.
     private var isMoving: Bool {
         menuOpen || seek != nil || scrollingToTop || spring.isRunning
-            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || codeScrolls))
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating || movedFromOutside))
     }
 
-    /// The list rig scrolls from code, which sets no dragging flag (``ListApplyProbe/codeDrivenScroll``):
-    /// while it runs, a list whose offset another caller moved in the last 0.1 s is scrolling, so its
-    /// reorders wait as under a finger (WorkspacesListController's `isScrolling`). Without it, listperf
-    /// measured every live reorder landing mid-scroll on PagedList, and none on the list it replaced.
-    private var codeScrolls: Bool {
-        #if DEBUG
-        ListApplyProbe.shared.codeDrivenScroll && CACurrentMediaTime() - lastCodeScroll < Self.codeScrollWindow
-        #else
-        false
-        #endif
+    /// The offset moved in the last ``outsideMoveWindow`` by no one in the list: no finger, no fling,
+    /// no correction, slide or layout of its own (a screen's scroll from code, VoiceOver, an
+    /// auto-scroller, the list rig). That scroll is the reader's, as a finger's is: reorders wait until
+    /// it rests, as WorkspacesListController's did. Without it, a live reorder landed mid-scroll on
+    /// PagedList under such a scroll (listperf scrolls from code) and never on the list it replaced. The
+    /// 0.1 s rest check lands what waited.
+    private var movedFromOutside: Bool {
+        CACurrentMediaTime() - lastUnexplainedMove < Self.outsideMoveWindow
     }
-    /// When another caller than the list (no finger, no fling) last moved its offset.
-    private var lastCodeScroll: CFTimeInterval = 0
-    static var codeScrollWindow: CFTimeInterval { 0.1 }
+    /// When the offset last moved by no one in the list (``scrollViewDidScroll(_:)``).
+    private var lastUnexplainedMove: CFTimeInterval = -.infinity
+    static var outsideMoveWindow: CFTimeInterval { 0.1 }
     /// A row's context menu is open (from `willDisplayContextMenu` until it closes): reorders wait.
     private(set) var menuOpen = false
 

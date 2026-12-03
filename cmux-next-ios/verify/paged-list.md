@@ -207,9 +207,10 @@ the shift measure counts it as explained, and the place it ends at is kept.
   shows. A row whose height changes sizes on its own, and the reader stays put as for any row that sizes.
   A `reconfigureItems` snapshot per value made a busy Mac's Workspaces list re-solve its layout and put
   the reader back on every tick (`PagedListLiveValuesTests`).
-- **The list rig's scroll from code** (`ListApplyProbe.codeDrivenScroll`, DEBUG): an offset moved by
-  another caller in the last 0.1 s counts as scrolling, so reorders wait as under a finger (the list it
-  replaced did the same; listperf otherwise measured every live reorder landing mid-scroll).
+- **A scroll from code** (a screen's, VoiceOver's, an auto-scroller's, the list rig's): an offset move no one
+  in the list made (no finger, fling, correction, slide or layout of its own) counts as the reader scrolling
+  for 0.1 s, so reorders wait as under a finger and the rest check lands them (the list it replaced did the
+  same; listperf otherwise measured every live reorder landing mid-scroll).
 
 ## Heights per text size
 
