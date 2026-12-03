@@ -336,7 +336,7 @@ public final class FeedStore {
     /// event on disk, so they come back after `newerSpill` is empty. Full pages wait on disk
     /// (`arrivalPages`, oldest first); fewer than a page wait here.
     @ObservationIgnored private var arrivals: [FeedItem] = []
-    @ObservationIgnored private var arrivalPages: [(spill: RowSpill<FeedItem>, ids: [String], newest: Date)] = []
+    @ObservationIgnored private var arrivalPages: [(spill: RowSpill<FeedItem>, ids: [String], oldest: Date, newest: Date)] = []
     /// The newest arrival: a later one must be newer, or it is a stray.
     @ObservationIgnored private var lastArrivalAt: Date?
     /// The oldest event on `newerSpill` (the last pushed, or the newest of the last page read back):
@@ -349,6 +349,10 @@ public final class FeedStore {
     /// time). Newest first, in memory (few), each merged back with the page whose time range holds it.
     @ObservationIgnored private var strays: [FeedItem] = []
     @ObservationIgnored private var strayIDs: Set<String> = []
+    /// Strays that came as live events (a Mac whose clock runs behind): new to the person.
+    @ObservationIgnored private var newStrayIDs: Set<String> = []
+    /// A live event is being written (`insert`): one that waits above the window is new.
+    @ObservationIgnored private var writingLive = false
     /// Bumped whenever what waits above the window is thrown away (`discardNewer`): a page read
     /// before that never lands after it.
     @ObservationIgnored private var newerGeneration = 0
@@ -456,26 +460,34 @@ public final class FeedStore {
         return kept
     }
 
-    /// While newer events are on disk, the window is not the Feed's top: an event newer than
-    /// everything waiting above the window comes with them (`arrivals`, counted for the "N new" pill)
-    /// instead of landing above the reader; one between the window and the newest waiting is a stray;
-    /// one already waiting is not brought back by a re-report. An open ask comes in at once (it never
+    /// The oldest time of what waits above the window (the newer stack's floor, the oldest arrival or
+    /// stray): every row newer than it belongs above the window, every older one in it.
+    private var aboveWindowFloor: Date? {
+        [newerFloor, arrivalPages.first?.oldest ?? arrivals.first?.createdAt, strays.last?.createdAt].compactMap { $0 }.min()
+    }
+
+    /// While newer events wait above the window, the window is not the Feed's top: an event newer
+    /// than everything waiting comes with them (`arrivals`, counted for the "N new" pill) instead of
+    /// landing above the reader; one between the window and the newest waiting is a stray (as is a
+    /// window row that stopped being kept: an ask answered while the window slid past it); one
+    /// already waiting is not brought back by a re-report. An open ask comes in at once (it never
     /// waits out of memory), and its copy above the window is skipped when that comes back.
     private func holdingNewer(_ next: [FeedItem]) -> [FeedItem] {
-        guard newerOnDisk > 0 || !returningIDs.isEmpty,
-              let top = items.first(where: { !keepsOutsideWindow($0) })?.createdAt else { return next }
+        guard newerOnDisk > 0 || !returningIDs.isEmpty else { return next }
+        let floor = aboveWindowFloor
         var kept: [FeedItem] = []
         kept.reserveCapacity(next.count)
         for item in next {
-            if itemIndex[item.id] != nil {
-                kept.append(item)
-                continue
-            }
             let away = newerSpilledIDs.contains(item.id) || arrivalIDs.contains(item.id) || strayIDs.contains(item.id)
                 || returningIDs.contains(item.id)
             if keepsOutsideWindow(item) {
                 if away { takeAway(item.id) }
                 kept.append(item)
+                continue
+            }
+            if itemIndex[item.id] != nil, !away {
+                // In the window: it stays, unless it is newer than what waits above (released there).
+                if let floor, item.createdAt > floor { addStray(item) } else { kept.append(item) }
                 continue
             }
             if away {
@@ -484,8 +496,8 @@ public final class FeedStore {
                 if let index = strays.firstIndex(where: { $0.id == item.id }) { strays[index] = item }
                 continue
             }
-            // Older than the window's top: as before.
-            guard item.createdAt > top else {
+            // Older than what waits above: the window's, as before (and with nothing waiting).
+            guard let floor, item.createdAt > floor else {
                 kept.append(item)
                 continue
             }
@@ -495,28 +507,38 @@ public final class FeedStore {
             // The source withdrew it while it was on disk, and now reports it again: it is back.
             removedWhileSpilled.remove(item.id)
             let waitingNewest = [newerCeiling, lastArrivalAt, strays.first?.createdAt].compactMap { $0 }.max()
-            if let waitingNewest, item.createdAt <= waitingNewest { addStray(item) } else { arrive(item) }
+            if let waitingNewest, item.createdAt <= waitingNewest {
+                addStray(item, isNew: writingLive)
+            } else {
+                arrive(item)
+            }
         }
         return kept
     }
 
     /// A row above the window that fits neither stack (`strays`).
-    private func addStray(_ item: FeedItem) {
+    private func addStray(_ item: FeedItem, isNew: Bool = false) {
+        if isNew {
+            newStrayIDs.insert(item.id)
+            if !unseenNewIDs.contains(item.id) { unseenNewIDs.append(item.id) }
+        }
         strayIDs.insert(item.id)
         strays.insert(item, at: strays.firstIndex { $0.createdAt <= item.createdAt } ?? strays.endIndex)
         newerOnDisk += 1
     }
 
     /// The strays no newer than `time` (all with nil), taken out to land with a page.
-    private func takeStrays(upTo time: Date?) -> [FeedItem] {
-        guard !strays.isEmpty else { return [] }
+    private func takeStrays(upTo time: Date?) -> (rows: [FeedItem], new: Set<String>) {
+        guard !strays.isEmpty else { return ([], []) }
         let taken = time.map { time in strays.filter { $0.createdAt <= time } } ?? strays
-        guard !taken.isEmpty else { return [] }
+        guard !taken.isEmpty else { return ([], []) }
         let ids = Set(taken.map(\.id))
         strays.removeAll { ids.contains($0.id) }
         strayIDs.subtract(ids)
+        let new = newStrayIDs.intersection(ids)
+        newStrayIDs.subtract(ids)
         newerOnDisk = max(0, newerOnDisk - taken.count)
-        return taken
+        return (taken, new)
     }
 
     /// `id` comes into memory by another way (an open ask re-reported): its copy waiting above the
@@ -549,7 +571,8 @@ public final class FeedStore {
             .appending(path: newerSpill.directory.lastPathComponent + ".arrivals-\(UUID().uuidString)", directoryHint: .isDirectory),
             pageSize: arrivals.count, maxRows: arrivals.count)
         page.push(arrivals)
-        arrivalPages.append((page, arrivals.map(\.id), arrivals.map(\.createdAt).max() ?? item.createdAt))
+        let times = arrivals.map(\.createdAt)
+        arrivalPages.append((page, arrivals.map(\.id), times.min() ?? item.createdAt, times.max() ?? item.createdAt))
         arrivals = []
     }
 
@@ -568,6 +591,10 @@ public final class FeedStore {
         lastArrivalAt = nil
         strays = []
         strayIDs = []
+        newStrayIDs = []
+        // A return to the newest still running gathers for a Feed that is gone.
+        returningIDs = []
+        wantsNewest = false
         newerGeneration += 1
     }
 
@@ -634,6 +661,12 @@ public final class FeedStore {
 
     /// The person reached the end of the Feed: the newest page of spilled events comes back
     /// from disk, read off the main thread, and the window grows to hold it.
+    /// Whether the next older page fits under the cap without sliding the window (the list may ask
+    /// for it while its own rows wait for rest: nothing above the reader leaves).
+    public var olderPageFits: Bool {
+        items.count + (spill?.pageSize ?? 100) <= Self.memoryCap
+    }
+
     /// `slides` false: the list's top and end are on screen together (a few rows show, the rest
     /// folded or hidden), so the window does not slide; it reads back up to the cap and stops there,
     /// as a filtered Feed does. Sliding there would read back and forth between the two edges.
@@ -729,7 +762,8 @@ public final class FeedStore {
                 // be no newer than it.
                 newerFloor = newest
             }
-            return (page + takeStrays(upTo: newest), [])
+            let strays = takeStrays(upTo: newest)
+            return (page + strays.rows, strays.new)
         }
         if let first = arrivalPages.first {
             arrivalPages.removeFirst()
@@ -742,24 +776,28 @@ public final class FeedStore {
             let lost = Set(first.ids).subtracting(page.map(\.id))
             if !lost.isEmpty { unseenNewIDs.removeAll { lost.contains($0) } }
             if arrivalPages.isEmpty, arrivals.isEmpty { lastArrivalAt = nil }
-            return (page + takeStrays(upTo: first.newest), Set(page.map(\.id)))
+            let strays = takeStrays(upTo: first.newest)
+            return (page + strays.rows, Set(page.map(\.id)).union(strays.new))
         }
         // The last of them: nothing else waits above the window (`newerOnDisk` may have been an estimate).
         let page = arrivals
-        let rows = page + takeStrays(upTo: nil)
+        let strays = takeStrays(upTo: nil)
         arrivals = []
         newerOnDisk = 0
         arrivalIDs = []
         lastArrivalAt = nil
-        return (rows, Set(page.map(\.id)))
+        return (page + strays.rows, Set(page.map(\.id)).union(strays.new))
     }
 
     /// A page as it comes back: not one already in memory (`known`) or withdrawn, with what the
     /// person read while it was away.
-    private func readBack(_ page: [FeedItem], known: (String) -> Bool) -> [FeedItem] {
+    /// `arrived`: live events that waited above the window; Mark All as Read marked the ones waiting
+    /// then (`markAllRead`), so its time (the Mac's clock, not this phone's) does not judge them.
+    private func readBack(_ page: [FeedItem], arrived: Set<String> = [], known: (String) -> Bool) -> [FeedItem] {
         page.filter { !known($0.id) && !removedWhileSpilled.contains($0.id) }.map { item in
             var item = item
-            if readSet.contains(item.id) || allReadThrough.map({ item.createdAt <= $0 }) == true { item.isRead = true }
+            let throughMark = !arrived.contains(item.id) && allReadThrough.map({ item.createdAt <= $0 }) == true
+            if readSet.contains(item.id) || throughMark { item.isRead = true }
             return item
         }
     }
@@ -779,7 +817,7 @@ public final class FeedStore {
             // drops (withdrawn, or already back) is not counted at all.
             let ids = Set(page.map(\.id))
             unseenNewIDs.removeAll { ids.contains($0) }
-            let back = readBack(page, known: { itemIndex[$0] != nil })
+            let back = readBack(page, arrived: arrived, known: { itemIndex[$0] != nil })
             guard !back.isEmpty else { continue }
             // Rows the list showed before they went up, and strays (history): not new.
             readBackIDs.formUnion(back.map(\.id).filter { !arrived.contains($0) })
@@ -808,6 +846,16 @@ public final class FeedStore {
         let directory = spill.directory
         let generation = newerGeneration
         let pageSize = newerSpill?.pageSize ?? spill.pageSize
+        // A window row released above what waits there (an ask answered since the last write) goes
+        // with the rows above, at its time.
+        if let floor = aboveWindowFloor {
+            let released = items.filter { !keepsOutsideWindow($0) && !$0.isDone && $0.createdAt > floor }
+            if !released.isEmpty {
+                for item in released { addStray(item) }
+                let ids = Set(released.map(\.id))
+                items.removeAll { ids.contains($0.id) }
+            }
+        }
         // The window (but what it keeps in memory anyway) is newer than all of the older spill.
         let leaving = items.filter { !keepsOutsideWindow($0) }
         let window = leaving.filter { !$0.isDone }
@@ -829,7 +877,8 @@ public final class FeedStore {
             let (page, arrived) = popped
             arrivedIDs.formUnion(arrived)
             let topIDs = Set(top.map(\.id))
-            let back = readBack(page, known: { topIDs.contains($0) || (self.itemIndex[$0] != nil && !self.spilledIDs.contains($0)) })
+            let back = readBack(page, arrived: arrived,
+                                known: { topIDs.contains($0) || (self.itemIndex[$0] != nil && !self.spilledIDs.contains($0)) })
             top = (back + top).sorted { $0.createdAt > $1.createdAt }
             returningIDs.formUnion(back.map(\.id))
             returnPeakRows = max(returnPeakRows, items.count + top.count)
@@ -846,7 +895,7 @@ public final class FeedStore {
         recordEvictedDone(windowIDs.filter { item(id: $0)?.isDone == true })
         // What the person or the Mac did to the gathered rows while they were held here (a read, Mark
         // All as Read, a withdrawal) applies now.
-        top = readBack(top, known: { _ in false })
+        top = readBack(top, arrived: arrivedIDs, known: { _ in false })
         readBackIDs.formUnion(top.map(\.id).filter { !arrivedIDs.contains($0) })
         let gathered = Set(top.map(\.id)).union(arrivedIDs)
         unseenNewIDs.removeAll { gathered.contains($0) }
@@ -1123,6 +1172,8 @@ public final class FeedStore {
         // One already waiting above the window (on disk, or an arrival) is not new again.
         if !atTop, !newerSpilledIDs.contains(item.id), !arrivalIDs.contains(item.id), !strayIDs.contains(item.id),
            !returningIDs.contains(item.id) { unseenNewIDs.append(item.id) }
+        writingLive = true
+        defer { writingLive = false }
         var next = items
         // At its place in time: above every event that is not newer. A live event is the newest
         // and goes first; an older one (a Mac's request read on connect) goes where its time is.
@@ -1161,6 +1212,16 @@ public final class FeedStore {
     /// Mark All Notifications as Read: every event in the Feed, in one write.
     public func markAllRead() {
         if olderOnDisk > 0 || newerOnDisk > 0 { allReadThrough = Date() }
+        // Live events waiting above the window are read now, by id (their times are the Mac's).
+        if !arrivalIDs.isEmpty || !newStrayIDs.isEmpty || !returningIDs.isEmpty {
+            for index in arrivals.indices { arrivals[index].isRead = true }
+            for index in strays.indices { strays[index].isRead = true }
+            let waiting = arrivalIDs.union(newStrayIDs).union(returningIDs).subtracting(readSet)
+            if !waiting.isEmpty {
+                readIDs.append(contentsOf: waiting.sorted())
+                readMarks?.save(readIDs)
+            }
+        }
         guard items.contains(where: { !$0.isRead }) else { return }
         items = items.map { item in
             var item = item
@@ -1222,8 +1283,8 @@ public final class FeedStore {
 
     public func replaceAll(_ next: [FeedItem]) {
         // A new list of every event: nothing waits above it.
-        if newerOnDisk > 0 { discardNewer() }
-        setItems(next.sorted { $0.createdAt > $1.createdAt })
+        if newerOnDisk > 0 || !returningIDs.isEmpty { discardNewer() }
+        setItems(next.sorted { $0.createdAt > $1.createdAt }, holdingNewer: false)
         clearUnseen()
     }
 

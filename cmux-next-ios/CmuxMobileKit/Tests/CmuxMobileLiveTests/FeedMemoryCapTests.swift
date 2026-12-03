@@ -240,11 +240,10 @@ import Testing
         while store.olderOnDisk > 0 { await store.loadOlderPage() }
         #expect(store.newerOnDisk == 2000)
         let task = Task { await store.returnToNewest() }
-        var spins = 0
         // Pages come back nearest the window first: wait until the return holds some of the newest 500.
-        while store.returningIDs.compactMap(Self.number).filter({ $0 >= 2500 }).count < 2, spins < 100_000 {
+        let deadline = Date().addingTimeInterval(30)
+        while store.returningIDs.compactMap(Self.number).filter({ $0 >= 2500 }).count < 2, Date() < deadline {
             await Task.yield()
-            spins += 1
         }
         let held = store.returningIDs.compactMap(Self.number).filter { $0 >= 2500 }.sorted()
         #expect(held.count >= 2, "the return held no rows of the newest 500 to act on")
@@ -320,6 +319,48 @@ import Testing
             if at > 0, ids[at - 1] == "e1501", below { placed += 1 } else { misplaced += 1 }
         }
         #expect(placed > 0 && misplaced == 0, "the late event showed \(placed) times between e1501 and e1500, \(misplaced) elsewhere")
+        #expect(store.unseenNewIDs.isEmpty)
+    }
+
+    /// An ask the window slid past while it waited (kept on top of the window), then answered on the
+    /// Mac while the reader is still deep: it goes with the rows above the window, at its time, and
+    /// the window stays one run; back at the newest it is in order with nothing twice.
+    @Test func anAskAnsweredWhileDeepGoesBackToItsPlace() async {
+        let store = Self.store(events: 3000, ask: 2500)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        #expect(store.items.first?.id == "e2500")
+        store.resolveElsewhere("e2500", text: "Answered")
+        // The Mac re-reports its history: the answered ask leaves the window's top.
+        store.mergeHistory([FeedSpillTests.item(10, bytes: Self.bodyBytes)])
+        #expect(store.item(id: "e2500") == nil, "the answered ask stayed on top of the deep window")
+        #expect(Self.isOneRun(store.items))
+        #expect(store.unseenNewIDs.isEmpty)
+        var broken = 0
+        while store.newerOnDisk > 0 {
+            await store.loadNewerPage()
+            if !Self.isOneRun(store.items) { broken += 1 }
+        }
+        #expect(broken == 0)
+        #expect(store.item(id: "e2500")?.resolution == "Answered")
+        #expect(store.items.first?.id == "e2999")
+    }
+
+    /// A team switch while a return to the newest runs: the new team's rows show, none behind the pill.
+    @Test func aReplacedFeedDuringAReturnShowsItsRows() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        let task = Task { await store.returnToNewest() }
+        let deadline = Date().addingTimeInterval(30)
+        while store.returningIDs.isEmpty, Date() < deadline { await Task.yield() }
+        #expect(!store.returningIDs.isEmpty)
+        store.useSpill(FeedSpillTests.spill())
+        store.replaceAll((5000..<5100).map { FeedSpillTests.item($0) })
+        await task.value
+        #expect(store.items.count == 100)
+        #expect(store.items.first?.id == "e5099")
+        #expect(store.newerOnDisk == 0)
         #expect(store.unseenNewIDs.isEmpty)
     }
 

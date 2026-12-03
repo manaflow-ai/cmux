@@ -767,6 +767,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     #endif
                     self.applyScheduled = true
                     self.applyPending()
+                    // A page request skipped while this batch ran goes now.
+                    self.checkEdgePages()
                 }
             }
         }
@@ -2276,9 +2278,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// each new edge row slide the window another page, past the rows the reader is on.
     private func requestEdgePages(top: Int, end: Int) {
         guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
-        guard !heldUntilRest, !applyScheduled, latest.first?.id == store.visibleItems.first?.id,
-              latest.last?.id == store.visibleItems.last?.id else { return }
         let rows = view.numberOfRows(inSection: 1)
+        // A page that grows the window without sliding it moves nothing above the reader: it loads
+        // during a fling too, as before the cap.
+        if end >= rows - Self.loadOlderLead, store.olderOnDisk > 0, store.olderPageFits {
+            store.loadOlder()
+            return
+        }
+        guard !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else { return }
         // A list where one screen can reach both edges' triggers (few rows: folded, filtered) reads
         // back up to the store's cap and stops; sliding there would read back and forth between them.
         let short = rows < 2 * Self.loadOlderLead + (view.indexPathsForVisibleRows?.count ?? 0) + 1
@@ -2288,7 +2296,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// At rest: the edges are checked again (a request skipped while the list was behind the store).
     private func checkEdgePages() {
-        guard let view = collectionView else { return }
+        guard let view = collectionView, !isMoving(view) else { return }
         let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
         guard let low = rows.min(), let high = rows.max() else { return }
         requestEdgePages(top: low, end: high)
@@ -2341,18 +2349,10 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     }
 
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
-        if !decelerate {
-            scrollEnded()
-            releaseHeld()
-            checkEdgePages()
-        }
+        if !decelerate { scrollEnded(); releaseHeld() }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
-        scrollEnded()
-        releaseHeld()
-        checkEdgePages()
-    }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scrollEnded(); releaseHeld() }
 
     /// While the list moves away from the top, changes wait (FEED-15): a finger is on it, a drag or a
     /// deceleration runs, or UIKit moved the offset within `restQuiet`. Once rows wait, every change
@@ -2421,6 +2421,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         releasing = true
         applyHeldHeights()
         releasing = false
+        // Every way to rest ends here (the end callbacks and the rest timer): the edges are checked
+        // again, for a page request skipped while the list was behind the store.
+        defer { checkEdgePages() }
         guard heldUntilRest else { return }
         trace("released at rest")
         dropHold()
