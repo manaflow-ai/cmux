@@ -25,9 +25,11 @@ public protocol PagedListRowEngine: AnyObject {
     /// Row `id`'s cell.
     func cell(for id: ID, at indexPath: IndexPath, in collectionView: UICollectionView) -> UICollectionViewCell
 
-    /// The rows the list was last given go in now: the list calls this inside each update, after it
-    /// took the reader's place and before the rows are applied, so the layout gives the place taken
-    /// from the old rows and lays out the new ones.
+    /// The rows the list was last given go in now: the list calls this inside each update that changes
+    /// something (an update equal to the shown one returns before it; one sent while the list is off
+    /// screen waits and calls it as the list comes back), after it took the reader's place and before
+    /// the rows are applied, so the layout gives the place taken from the old rows and lays out the
+    /// new ones.
     func willApply()
 
     /// Rows whose value changed since the last update: the engine draws them again in place itself
@@ -131,7 +133,8 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
 
     /// Whether the host follows the newest row (it keeps it on the bottom edge itself): the list keeps
     /// no reader's place and counts no arrivals then. Read on each update, layout pass and scroll
-    /// step; when it turns true the arrivals counted so far are cleared.
+    /// step; when it turns true the arrivals counted so far are cleared. Unset, the host is taken
+    /// as away from the newest row (the list keeps the reader and counts arrivals).
     public var follows: (() -> Bool)? {
         get { controller.hostFollowing }
         set {
@@ -159,15 +162,19 @@ public final class PagedListEngineList<Item: Identifiable & Equatable> where Ite
     /// calls ``readerMoved()``.
     public var newest: PagedListNewest { controller.newest.value }
 
-    /// Called when ``newest`` changed outside an update: the host's ``follows`` turned true (in its
-    /// own scroll handling, after which the list cleared the arrivals), so a pill reads it again.
+    /// Called when the list cleared ``newest``'s arrivals because the host's ``follows`` turned true
+    /// (read after the host's own scroll handling, in a layout pass, or as an update starts), so a pill
+    /// reads it again.
     public var newestChanged: (() -> Void)? {
         get { controller.onHostNewestChange }
         set { controller.onHostNewestChange = newValue }
     }
 
-    /// Collection view and scroll callbacks the list does not keep for itself (cells displayed, a
-    /// prefetch, the scroll's steps), forwarded after the list's own handling.
+    /// Callbacks forwarded after the list's own handling, and only these: `willDisplay` and
+    /// `didEndDisplaying` a cell, prefetch and its cancel, and the scroll view's `didScroll`,
+    /// `willBeginDragging`, `willEndDragging`, `didEndDragging`, `didEndDecelerating`,
+    /// `didEndScrollingAnimation`, `shouldScrollToTop`, `didScrollToTop` and
+    /// `didChangeAdjustedContentInset`. Any other delegate method is not called.
     public weak var delegate: (any UICollectionViewDelegate & UICollectionViewDataSourcePrefetching)? {
         get { controller.forward }
         set { controller.forward = newValue }
