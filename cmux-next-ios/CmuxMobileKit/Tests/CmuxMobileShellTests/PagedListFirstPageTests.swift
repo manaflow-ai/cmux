@@ -109,7 +109,8 @@ import UIKit
         let model = PagedListModel(direction: .down, source: LocalSource(rows: Self.rows(1000)), memory: .window(300))
         #expect(model.phase == .loaded)
         #expect(model.total == 1000)
-        #expect(model.items.count == 300)
+        // The rows shown; the rest of the window is read ahead past them (I9-4).
+        #expect(model.items.count == 300 - PagedListMemory.readAhead(window: 300))
         #expect(model.items.first?.id == 0)
         #expect(model.valuesInMemory <= 300)
         #expect(model.newerEdge == .end, "the newest rows are in the window")
