@@ -1068,16 +1068,17 @@ fn browser_camera_and_microphone_end_with_the_apps_channel() {
     assert_eq!(app.exit_code(), Some(0));
 }
 
-/// The `permissions` line names the helper's Camera and Microphone access beside Screen Recording,
-/// read from macOS without asking (no test runner holds these grants, so any answer may come).
+/// The `permissions` line names the helper's Location, Camera and Microphone access beside Screen
+/// Recording, read from macOS without asking (no test runner holds these grants, so any answer may
+/// come).
 #[test]
-fn browser_capture_reports_the_helpers_camera_and_microphone_access() {
+fn browser_capture_reports_the_helpers_location_camera_and_microphone_access() {
     let mut app = App::start();
     app.hello();
     app.send(&json!({ "permissions": {} }));
     let line = app.answer();
     assert!(line["permissions"]["screen_recording"].is_boolean(), "{line}");
-    for kind in ["camera", "microphone"] {
+    for kind in ["location", "camera", "microphone"] {
         let access = line["permissions"][kind].as_str().unwrap_or_else(|| panic!("{kind}: {line}"));
         assert!(["granted", "denied", "not_determined"].contains(&access), "{kind}: {line}");
     }
