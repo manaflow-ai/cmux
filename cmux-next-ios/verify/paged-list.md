@@ -194,6 +194,8 @@ way kept from reaching the row) or `.notHeld` (the list doesn't show
 that row, or was released mid-scroll). `scrollTo` never
 loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
 reader) and calls `scrollTo` again once the list shows it.
+An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
+the shift measure counts it as explained, and the place it ends at is kept.
 
 ### Moving the reader
 
@@ -211,8 +213,6 @@ moving nothing, for an unbounded model.
 not for the list's own slides or a scroll the screen asked for: a screen that started work on a row's
 touch-down (a terminal's attach ahead) lets it go when the press turns into a scroll. `pagedProbe`'s
 `scrolling` is the bench's hook; screens use this one.
-An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
-the shift measure counts it as explained, and the place it ends at is kept.
 
 ## UIKit rows
 
