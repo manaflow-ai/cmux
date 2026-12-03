@@ -46,10 +46,15 @@ def end_epoch(env=None) -> float | None:
     env = os.environ if env is None else env
     found = [_epoch(env.get(ENV)), _epoch(env.get("GH_HTTP_DEADLINE_AT"))]
     ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
+    # The deadline file lives in the runner's temp folder, which a reused (elastic) runner keeps across jobs:
+    # a deadline already past is an earlier job's, never this one's (a job past its deadline is no longer
+    # running), so it does not count. Run 47076421035 (12-03): a 07:20Z file cut both gates at 09:30Z.
     try:
-        found.append(_epoch(ledger.read_text()))
+        kept = _epoch(ledger.read_text())
     except OSError:
-        pass
+        kept = None
+    if kept and kept > time.time():
+        found.append(kept)
     found = [at for at in found if at and at > 0]
     return min(found) if found else None
 
