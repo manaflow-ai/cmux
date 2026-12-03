@@ -46,6 +46,17 @@ pub enum LeaseOp {
     TargetGone {
         target: String,
     },
+    /// Host-local, not in the shared vectors: one of the holder's calls
+    /// starts waiting for the person to hand the target back (`paused` or
+    /// `user_driving`). The lease renders `waiting` while any call waits, so
+    /// the app shows the agent's request; another session changes nothing.
+    WaitBegin {
+        target: String,
+    },
+    /// Host-local: that call stopped waiting (woken or timed out).
+    WaitEnd {
+        target: String,
+    },
 }
 
 /// Who sent an operation.
@@ -137,6 +148,10 @@ impl LeaseError {
 pub struct LeaseRecord {
     pub lease: Lease,
     pub needs_fresh_observe: bool,
+    /// The holder's calls waiting for a hand back (`WaitBegin` less
+    /// `WaitEnd`); the lease renders `waiting` from it while the person
+    /// holds the target.
+    pub waiters: u32,
 }
 
 /// A `lease {target, lease?}` frame to send: the rendered lease changed.
@@ -184,6 +199,9 @@ impl LeaseTable {
         let before: BTreeMap<String, Lease> =
             self.leases.iter().map(|(t, r)| (t.clone(), r.lease.clone())).collect();
         self.mutate(op, caller, now_ms)?;
+        for record in self.leases.values_mut() {
+            record.lease.waiting = record.waiters > 0 && record.lease.state != LeaseState::Driving;
+        }
         let mut frames = Vec::new();
         let targets: BTreeSet<&String> = before.keys().chain(self.leases.keys()).collect();
         for target in targets {
@@ -277,6 +295,21 @@ impl LeaseTable {
             LeaseOp::TargetGone { target } => {
                 self.leases.remove(target);
             }
+            LeaseOp::WaitBegin { target } => {
+                if let Some(record) = self.leases.get_mut(target)
+                    && record.lease.session == caller.session
+                    && record.lease.state != LeaseState::Driving
+                {
+                    record.waiters += 1;
+                }
+            }
+            LeaseOp::WaitEnd { target } => {
+                if let Some(record) = self.leases.get_mut(target)
+                    && record.lease.session == caller.session
+                {
+                    record.waiters = record.waiters.saturating_sub(1);
+                }
+            }
         }
         Ok(())
     }
@@ -296,6 +329,7 @@ fn new_record(caller: &LeaseCaller, now_ms: u64) -> LeaseRecord {
             waiting: false,
         },
         needs_fresh_observe: false,
+        waiters: 0,
     }
 }
 

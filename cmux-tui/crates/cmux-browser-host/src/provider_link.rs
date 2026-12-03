@@ -21,7 +21,7 @@ mod lease_wire;
 mod tab_table;
 pub use handshake::{ProviderInfo, accept};
 pub use input_wire::{AUTOMATION_INPUT, tee_inputs};
-use lease_wire::{Leases, apply_lease, user_lease_op};
+use lease_wire::{Leases, apply_lease, user_lease_op, wait_for_hand_back};
 pub use tab_table::BROWSER_PAGE;
 use tab_table::TabTable;
 
@@ -192,12 +192,13 @@ impl ProviderDriver {
                         }
                         events(event);
                     }
-                    // A person used a tab: its driving lease pauses.
-                    Ok(Some(Frame::UserInput { target_id })) => {
-                        let op = crate::lease::LeaseOp::UserInput { target: target_id };
-                        let caller = crate::lease::LeaseCaller::default();
-                        let _ = apply_lease(&thread_leases, &thread_writer, &op, &caller);
-                    }
+                    // A person's input never takes a tab from its agent
+                    // (Lawrence 2026-12-03): the app keeps input off a tab an
+                    // agent drives, and only Take over (`lease.user`) moves
+                    // it to the person. An older app's `user.input` (sent on
+                    // any key, click or scroll while the tab had focus,
+                    // wherever the event landed) changes nothing.
+                    Ok(Some(Frame::UserInput { .. })) => {}
                     Ok(Some(Frame::LeaseUser { op, target_id, actor })) => {
                         if let Some(op) = user_lease_op(&op, target_id, actor) {
                             let caller = crate::lease::LeaseCaller {
@@ -236,6 +237,12 @@ impl ProviderDriver {
                 }
             };
             *thread_closed.lock().unwrap_or_else(PoisonError::into_inner) = Some(reason.clone());
+            // Calls waiting for a hand back wake and see the closed link
+            // (under the table lock, so none misses the signal).
+            {
+                let _table = thread_leases.table.lock().unwrap_or_else(PoisonError::into_inner);
+                thread_leases.changed.notify_all();
+            }
             let relays: Vec<_> =
                 thread_relays.lock().unwrap_or_else(PoisonError::into_inner).drain().collect();
             for (_, relay) in relays {
@@ -357,9 +364,22 @@ impl ProviderDriver {
     }
 
     /// Adds an event receiver (one per session); returns its id.
+    /// Blocks an agent's call while the person holds `target_id`, until
+    /// they hand it back or stop the agent, the tab or link ends, or
+    /// `deadline` passes ([`lease_wire::wait_for_hand_back`]).
+    pub fn wait_for_hand_back(
+        &self,
+        target_id: &str,
+        caller: &crate::lease::LeaseCaller,
+        deadline: std::time::Instant,
+    ) -> bool {
+        wait_for_hand_back(&self.leases, &self.writer, &self.closed, target_id, caller, deadline)
+    }
+
     /// The lease state of a tab, if it has a lease.
     pub fn lease_state(&self, target_id: &str) -> Option<crate::provider::LeaseState> {
         self.leases
+            .table
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(target_id)

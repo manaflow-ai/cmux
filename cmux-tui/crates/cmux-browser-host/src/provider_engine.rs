@@ -68,12 +68,31 @@ const OBSERVE_METHODS: &[&str] = &[
     "frame.focused",
 ];
 
+/// How long an act waits for the person to hand a tab back: the call's own
+/// `timeoutMs`, else the protocol's default, at most [`MAX_HAND_BACK_WAIT`].
+fn hand_back_wait(params: &Value) -> std::time::Duration {
+    params
+        .get("timeoutMs")
+        .and_then(Value::as_u64)
+        .map_or(crate::protocol::DEFAULT_TIMEOUT, std::time::Duration::from_millis)
+        .min(MAX_HAND_BACK_WAIT)
+}
+
+/// The longest one call waits for a hand back; the agent calls again to
+/// keep waiting (one call per wait, never a retry loop).
+const MAX_HAND_BACK_WAIT: std::time::Duration = std::time::Duration::from_secs(600);
+
 fn lease_refusal(method: &str, error: LeaseError) -> DriverError {
     let reason = match error {
         LeaseError::LeaseHeld => "another agent session holds this tab",
-        LeaseError::PausedByUser => "the person used this tab; wait for them to hand it back",
-        LeaseError::UserDriving => "the person is driving this tab; wait for them to hand it back",
-        LeaseError::StaleAfterHandBack => "the person handed the tab back; observe it again first",
+        LeaseError::PausedByUser | LeaseError::UserDriving => {
+            "the person took over this tab and has not handed it back; the call waited \
+             until its timeout. Call again to keep waiting; do not retry in a loop"
+        }
+        LeaseError::StaleAfterHandBack => {
+            "the person handed the tab back; observe it again (snapshot or screenshot), \
+             then repeat the call"
+        }
         LeaseError::StoppedByUser => "the person stopped this agent",
         LeaseError::SessionRequired => "the person's tabs need a named session",
         _ => "the tab's automation lease refused the call",
@@ -449,7 +468,22 @@ impl ProviderEngine {
             || matches!(method, "tab.handleEvents" | "dialog.respond" | "filechooser.respond");
         if !reads && !registration {
             let act = LeaseOp::Act { target: target_id.to_owned() };
-            self.provider.lease(&act, &self.lease).map_err(|error| lease_refusal(method, error))?;
+            let mut leased = self.provider.lease(&act, &self.lease);
+            // The person holds the tab (Take over): the call waits for their
+            // Hand back, asleep (the lease shows the app that the agent
+            // waits), within its own timeout. A hand back asks for a fresh
+            // observe, so the woken call answers `stale_after_hand_back` and
+            // never acts on what it saw before the person drove.
+            let deadline = std::time::Instant::now() + hand_back_wait(params);
+            while matches!(leased, Err(LeaseError::UserDriving | LeaseError::PausedByUser))
+                && self.provider.wait_for_hand_back(target_id, &self.lease, deadline)
+            {
+                if self.ended.load(std::sync::atomic::Ordering::SeqCst) {
+                    return Err(DriverError::closed("the session was closed"));
+                }
+                leased = self.provider.lease(&act, &self.lease);
+            }
+            leased.map_err(|error| lease_refusal(method, error))?;
             // A close that ran between the check at the top and this lease
             // call must not leave a lease that nothing ends.
             if self.ended.load(std::sync::atomic::Ordering::SeqCst) {
