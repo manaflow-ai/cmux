@@ -216,7 +216,7 @@ import UIKit
             let after = try #require(host.top(41))
             #expect(abs(after - before) <= 0.5, "\(motion): the row read under the grown row moved \(after - before) pt")
         case .slide:
-            // At the top, rows arrive and the list slides to them; mid-slide, a row on screen grows.
+            // At the top, rows arrive (the list stays at its top, I8-7); then a row on screen grows.
             host.controller.animatesNewest = true
             host.a.insert(contentsOf: [Row(id: 900), Row(id: 901)], at: 0)
             host.show()

@@ -64,24 +64,26 @@ final class PagedListUITests: XCTestCase {
         XCTAssertLessThanOrEqual(reading.frameShift, 0.5, "a row moved \(reading.frameShift) pt in a frame the slide does not explain")
     }
 
-    /// A row that arrives while a `.down` reader is at the top slides in from above: the rows stay
-    /// put for a frame, then the list slides to the new top over many frames.
-    @MainActor func testDownNewRowSlidesInAtTheTop() {
+    /// A row that arrives while a `.down` reader is at the top shows there at once and the list stays
+    /// at its top (I8-7): no hold and no slide, which left the list off its top for each arrival and
+    /// counted it away from its newest row.
+    @MainActor func testDownNewRowShowsAtTheTop() {
         let lab = PagedLabDriver.launch("down:normal", test: self)
         XCTAssertTrue(lab.row(0).waitForExistence(timeout: 10))
         lab.settle(lab.row(0))
         let top = lab.row(0).frame.minY
+        let slides = lab.reading.slides
         lab.app.buttons["lab.op.insert"].tap()
         let arrived = lab.row(-2)
         XCTAssertTrue(arrived.waitForExistence(timeout: 5), "the new row did not show")
-        lab.waitFor("the slide", timeout: 5) { lab.reading.slides >= 1 }
         lab.settle(arrived)
         lab.attach("down-new-row-at-top")
         let reading = lab.reading
-        lab.record("down-new-row-slide", reading.json)
-        XCTAssertEqual(arrived.frame.minY, top, accuracy: 1, "the list did not end at its new top")
-        XCTAssertGreaterThan(reading.slideFrames, 5, "the new row jumped into place (\(reading.slideFrames) frames)")
-        XCTAssertLessThanOrEqual(reading.frameShift, 0.5, "a row moved \(reading.frameShift) pt in a frame the slide does not explain")
+        lab.record("down-new-row-at-top", reading.json)
+        XCTAssertEqual(arrived.frame.minY, top, accuracy: 1, "the list is not at its new top")
+        XCTAssertEqual(reading.slides, slides, "the list slid to the new row instead of staying at its top")
+        XCTAssertFalse(lab.app.buttons["pagedList.newest"].exists, "the indicator shows for a row at the top")
+        XCTAssertLessThanOrEqual(reading.frameShift, 0.5, "a row moved \(reading.frameShift) pt in a frame nothing explains")
     }
 
     /// A row that arrives under a resting finger (touching the list, not dragging) waits: the rows
