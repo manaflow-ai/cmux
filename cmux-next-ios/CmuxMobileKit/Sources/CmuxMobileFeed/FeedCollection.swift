@@ -1844,6 +1844,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         if top != control.atTop { control.atTop = top }
         // A jump clears the count when it lands (finishJump), not when it first touches the top.
         if top, !jumpingToTop { reachedTop() }
+        // Left the top before a return to the newest it asked for began: the reader stays where they are.
+        if !top, !jumpingToTop { store.cancelReturnToNewest() }
         return top
     }
 
@@ -2271,27 +2273,45 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #endif
     }
 
+    /// Rows kept between the reader's visible rows and where a slide may drop events.
+    static let edgeMargin = 5
+
     /// Near the end, the next older page of spilled events; near the top while newer events wait on
     /// disk (the reader went deep, MEM-CAP), the next newer page, which lands above the reader while
-    /// their row stays put (the apply keeps the anchor off the top). Only while the list shows what
-    /// the store holds now: a page that landed and has not shown yet, or one held for rest, would let
-    /// each new edge row slide the window another page, past the rows the reader is on.
+    /// their row stays put (the apply keeps the anchor off the top). A page that slides the window
+    /// waits until the list shows what the store holds (no apply held for rest, none scheduled), and
+    /// it drops nothing within `edgeMargin` rows of the reader's visible rows (the store reads part of
+    /// the page, or none, when that leaves no room): the list's rows are folded and filtered, so a
+    /// row count says nothing of how many events lie between the reader and an edge.
     private func requestEdgePages(top: Int, end: Int) {
         guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
         let rows = view.numberOfRows(inSection: 1)
+        guard rows > 0 else { return }
+        let nearEnd = end >= rows - Self.loadOlderLead
         // A page that grows the window without sliding it moves nothing above the reader: it loads
         // during a fling too, as before the cap.
-        if end >= rows - Self.loadOlderLead, store.olderOnDisk > 0, store.olderPageFits {
+        if nearEnd, store.olderOnDisk > 0, store.olderPageFits {
             store.loadOlder()
             return
         }
         guard !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
               latest.last?.id == store.visibleItems.last?.id else { return }
-        // A list where one screen can reach both edges' triggers (few rows: folded, filtered) reads
-        // back up to the store's cap and stops; sliding there would read back and forth between them.
-        let short = rows < 2 * Self.loadOlderLead + (view.indexPathsForVisibleRows?.count ?? 0) + 1
-        if end >= rows - Self.loadOlderLead, store.olderOnDisk > 0 { store.loadOlder(slides: !short) }
-        if top < Self.loadOlderLead, !short, store.newerOnDisk > 0 { store.loadNewer() }
+        let visible = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
+        guard let first = visible.min(), let last = visible.max() else { return }
+        if nearEnd, store.olderOnDisk > 0 {
+            guard let bound = rowTime(max(0, first - Self.edgeMargin), in: view) else { return }
+            store.loadOlder(keepingFrom: bound)
+        } else if top < Self.loadOlderLead, store.newerOnDisk > 0 {
+            guard let bound = rowTime(min(rows - 1, last + Self.edgeMargin), in: view) else { return }
+            store.loadNewer(keepingThrough: bound)
+        }
+    }
+
+    /// The time of the event a list row shows (a fold line: its stack's newest event).
+    private func rowTime(_ row: Int, in view: UITableView) -> Date? {
+        guard let id = dataSource?.itemIdentifier(for: IndexPath(row: row, section: 1)) else { return nil }
+        let event = FeedStacks.head(ofFold: id) ?? id
+        return items[event]?.createdAt ?? store.item(id: event)?.createdAt
     }
 
     /// At rest: the edges are checked again (a request skipped while the list was behind the store).

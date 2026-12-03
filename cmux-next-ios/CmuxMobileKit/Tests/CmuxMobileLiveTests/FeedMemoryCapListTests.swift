@@ -64,5 +64,57 @@ import UIKit
         #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved: \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not \(before)")
         #expect(control.newAbove == 0, "the pill counts \(control.newAbove) rows read back from disk as new")
     }
+
+    /// The window's newest rows are unfolded and the rest fold into one chat's stack: a hundred events
+    /// are a hundred rows at the top but one row below. A reader at the list's end reads the next
+    /// page; the slide drops only events above the reader's bound, never the rows they are on (FEED-15).
+    @Test func aSlideNeverDropsTheReadersRows() async throws {
+        let store = FeedStore(items: [], memoryPressure: MemoryPressure(observesSystem: false))
+        store.useSpill(FeedSpillTests.spill())
+        defer { store.useSpill(nil) }
+        func item(_ index: Int) -> FeedItem { index >= 2900 ? FeedReadBackPillTests.item(index) : FeedSpillTests.item(index) }
+        for start in stride(from: 0, to: 3000, by: 500) { store.mergeHistory((start..<(start + 500)).map(item)) }
+        for _ in 0..<5 { await store.loadOlderPage() }
+        #expect(store.items.count == FeedStore.memoryCap)
+
+        let control = FeedListControl()
+        let list = FeedListController(context: FeedRowContext(store: store), swipe: FeedSwipeCoordinator(), control: control)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = FeedCollectionController(collection: list.makeView())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let update = {
+            list.update(items: store.visibleItems, header: AnyView(EmptyView()), signature: AnyHashable(0), headerContent: AnyHashable(0))
+        }
+        func quiet() async {
+            let deadline = Date().addingTimeInterval(30)
+            var calm = 0
+            while calm < 6, Date() < deadline {
+                window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(16))
+                calm = list.hasPendingWork || store.isLoadingOlder || store.isLoadingNewer ? 0 : calm + 1
+            }
+        }
+        update()
+        await quiet()
+        let table = try #require(list.collectionView)
+        // To the list's end: the rows near it ask for the next page (the list's own request).
+        let last = try #require(store.visibleItems.last?.id)
+        list.scrollTo(id: last, animated: false)
+        await quiet()
+        let before = try #require(FeedReadBackPillTests.topRow(table), "no row at the top")
+        let disk = store.olderOnDisk
+        // The list asks again as it shows what the store holds; a few rounds of that.
+        for _ in 0..<4 {
+            update()
+            await quiet()
+            list.scrollViewDidEndDecelerating(table)
+            await quiet()
+        }
+        #expect(store.olderOnDisk < disk, "the list never read the next page")
+        #expect(store.items.count <= FeedStore.memoryCap)
+        #expect(store.item(id: before) != nil, "the slide dropped \(before), the reader's row")
+        #expect(FeedReadBackPillTests.topRow(table) == before, "the reader's row moved: \(FeedReadBackPillTests.topRow(table) ?? "none") at the top, not \(before)")
+    }
 }
 #endif

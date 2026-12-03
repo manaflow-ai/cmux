@@ -364,6 +364,68 @@ import Testing
         #expect(store.unseenNewIDs.isEmpty)
     }
 
+    /// The list's bound near the reader: a slide drops no event at or past it. A page that does not
+    /// fit comes in part, the rest back to disk in order, and none fits means nothing is read.
+    @Test func theReadersBoundLimitsEachSlide() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        for _ in 0..<5 { await store.loadOlderPage() }
+        #expect(store.items.count == Self.cap)
+        #expect(store.items.first?.id == "e2999" && store.items.last?.id == "e2000")
+        func time(_ index: Int) -> Date { FeedSpillTests.item(index).createdAt }
+
+        // The reader near the window's top: only the 49 events above e2950 may go.
+        await store.loadOlderPage(keepingFrom: time(2950))
+        #expect(store.items.first?.id == "e2950")
+        #expect(store.items.last?.id == "e1951")
+        #expect(store.items.count == Self.cap)
+        #expect(Self.isOneRun(store.items))
+        #expect(store.olderOnDisk == 2000 - 49)
+        // No room left above the bound: nothing is read.
+        await store.loadOlderPage(keepingFrom: time(2950))
+        #expect(store.items.first?.id == "e2950" && store.items.last?.id == "e1951")
+        // Unbounded: what went back to disk comes back first, in order, then a whole page.
+        await store.loadOlderPage()
+        #expect(store.items.last?.id == "e1900")
+        #expect(Self.isOneRun(store.items))
+        await store.loadOlderPage()
+        #expect(store.items.last?.id == "e1800")
+        #expect(Self.isOneRun(store.items))
+
+        // The reader near the window's end: only the 30 events below e1830 may go.
+        await store.loadNewerPage(keepingThrough: time(1830))
+        #expect(store.items.last?.id == "e1830")
+        #expect(store.items.count <= Self.cap)
+        #expect(Self.isOneRun(store.items))
+        let top = store.items.first?.id
+        await store.loadNewerPage(keepingThrough: time(1830))
+        #expect(store.items.first?.id == top, "a page came in with no room below the bound")
+        // And back to the top: every event once, in order.
+        var broken = 0
+        while store.newerOnDisk > 0 {
+            await store.loadNewerPage()
+            if !Self.isOneRun(store.items) { broken += 1 }
+        }
+        #expect(broken == 0)
+        #expect(store.items.first?.id == "e2999")
+    }
+
+    /// The source changes an event while it waits on disk above the window (its full reply was read,
+    /// say): the change shows when the event comes back.
+    @Test func anUpdateToAnEventOnDiskShowsWhenItComesBack() async {
+        let store = Self.store(events: 3000)
+        defer { store.useSpill(nil) }
+        while store.olderOnDisk > 0 { await store.loadOlderPage() }
+        var update = FeedSpillTests.item(2990, bytes: Self.bodyBytes)
+        update.markdown = "the whole reply"
+        store.upsert(update, atTop: false)
+        #expect(store.item(id: "e2990") == nil)
+        #expect(store.unseenNewIDs.isEmpty, "an update to an old event counted as new")
+        while store.newerOnDisk > 0 { await store.loadNewerPage() }
+        #expect(store.item(id: "e2990")?.markdown == "the whole reply")
+        #expect(Self.isOneRun(store.items))
+    }
+
     /// An open ask never leaves memory as the window slides past it either way, and is never held twice.
     @Test func anOpenAskStaysInMemoryAsTheWindowSlides() async {
         let store = Self.store(events: 3000, ask: 2500)
