@@ -257,6 +257,7 @@ import { parseSessionIcon } from "../shared/harnessIcons";
 import { liveModes, permissionModes } from "./permissionModes";
 import { handoffPromptId, namesHandoffTurn, TURN_WAIT_MS } from "./cloudHandoffTurn";
 import { sendDrawsBeforeAsks } from "./sendDrawsFirst.experiment";
+import { composerReadback } from "./composerReadback";
 import { STALL_CHECK_MS, type StallCause, quietDelay, stallLine, stallTiming } from "./stallLog";
 import { hostTurn, hostTurnState } from "./hostTurnState";
 import { bridgedWatch, terminalWatch } from "./watchBannerModel";
@@ -12666,7 +12667,9 @@ export class AcpmuxDirectClient {
     this.optimisticPromptTexts.set(promptId, text);
     // Perf span (perfReporter.ts); cheap off.
     acpmuxPerf.markSend(() => this.perfSendInfo(sessionId, rowId));
+    composerReadback.sendBegan(promptId);
     if (emit) this.emit();
+    composerReadback.sendShown(promptId, rowId);
   }
 
   /// Draw the bubble first? Shown idle chat, new prompt (not Retry), and a Cloud hand-off ask or
@@ -12920,6 +12923,7 @@ export class AcpmuxDirectClient {
     const at = Date.now();
     // From Enter (actionTrace.ts).
     actionTrace.beginSend(promptId, sessionId);
+    composerReadback.sendBegan(ownPromptId);
     this.promptRowKeys.set(promptId, rowId);
     if (!emptyContinuation) {
       this.optimisticPromptRows.set(promptId, rowId);
@@ -12986,6 +12990,7 @@ export class AcpmuxDirectClient {
     releaseSendHold?.();
     // Bubble or queue row: first visible step.
     actionTrace.sendShown(promptId);
+    composerReadback.sendShown(ownPromptId, rowId);
     let taken = false;
     let released = false;
     /// Releases its "Sending when ready" hold (sendWhenReady.ts) when taken or ended.

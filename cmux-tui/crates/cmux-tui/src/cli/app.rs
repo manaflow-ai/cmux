@@ -212,6 +212,10 @@ pub(super) enum AppCommand {
     ChatMemory {
         empty: Value,
     },
+    /// `--recent`: the composer's send-to-bubble and drop-to-chip marks from real use (app/chat_perf.rs).
+    ChatPerfRecent {
+        params: Value,
+    },
     /// `page_source`: how each chat page got its page; no capture (app/chat_perf.rs).
     ChatPageSource {
         params: Value,
@@ -1118,6 +1122,9 @@ fn call(global: &GlobalArgs, stream: &mut UnixStream, command: AppCommand) -> Ra
         }
         AppCommand::ChatMemory { empty } => {
             return Ran::Done(chat_memory::run(global, stream, &empty));
+        }
+        AppCommand::ChatPerfRecent { params } => {
+            return Ran::Done(chat_perf::run_recent(global, stream, params));
         }
         AppCommand::ChatPageSource { params } => {
             return Ran::Done(chat_perf::run_page_source(global, stream, params));

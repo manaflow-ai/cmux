@@ -259,6 +259,27 @@ fn decode(method: &str, p: &Params) -> Option<Option<Value>> {
             }),
         )),
         "pane.renderFailed" => bare("renderFailed"),
+        // The composer's send-to-bubble and drop-to-chip timings (webviews composerReadback.ts): a
+        // kind, a duration, counts and sizes. Never text, names or paths: only these keys are read.
+        "pane.composerMark" => {
+            let kind = p.text("kind").filter(|k| matches!(*k, "send" | "attach"))?;
+            let ms = p.number("ms").filter(|ms| ms.is_finite() && (0.0..=600_000.0).contains(ms))?;
+            let count = p.number("count").filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0).min(100_000.0).trunc();
+            let bytes = p.number("bytes").filter(|n| n.is_finite() && *n >= 0.0).unwrap_or(0.0).min(1e15).trunc();
+            let via = p.text("via").filter(|v| matches!(*v, "drop" | "paste" | "choose")).unwrap_or("other");
+            Some(case(
+                "composerMark",
+                json!({
+                    "kind": kind,
+                    "ms": ms,
+                    "drawn": p.flag("drawn").unwrap_or(true),
+                    "count": count,
+                    "bytes": bytes,
+                    "via": via,
+                    "sendEnabled": p.flag("sendEnabled").unwrap_or(false),
+                }),
+            ))
+        }
         "pane.inputEchoed" => p
             .number("echoedEpochMs")
             .filter(|ms| ms.is_finite())

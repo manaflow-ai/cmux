@@ -393,6 +393,10 @@ public nonisolated enum AgentPaneRequest: Equatable, Sendable {
     /// harness reads the marks, the frame where the composer first drew a key the person typed. Forwarded as the
     /// launch mark `agent_pane.input_echoed` only (``AgentPaneLaunchTimings/inputEchoed(at:)``).
     case inputEchoed(at: Date)
+    /// `pane.composerMark` (webviews composerReadback.ts): the composer's send-to-bubble or drop-to-chip
+    /// timing from real use, kept in ``ComposerMarkLog`` for `cmux app chat perf --recent`. Counts, sizes and
+    /// timings only.
+    case composerMark(ComposerMarkLog.Mark)
     /// `pane.clientReady {ready}`: the page's acpmux client finished connecting (its handshake,
     /// machines and first chat list are in, and its page actions answer), or lost its connection.
     /// A prewarmed page serves a tab opening an existing chat only while it is ready

@@ -252,6 +252,25 @@ pub(crate) struct ChatPerfMessages {
     pub page_source_pages: &'static str,
     /// `--page-source` against an app that answered without the counts.
     pub page_source_unsupported: &'static str,
+    /// `--last` outside 1 to 500.
+    pub recent_last: &'static str,
+    /// `--recent`: `{count}` marks shown of the `{capacity}` the app keeps.
+    pub recent_header: &'static str,
+    /// `--recent`: per kind, `{count}` marks (`{undrawn}` never drew), p50, p95, max of those that drew.
+    pub recent_summary_send: &'static str,
+    /// `--recent`: as above, and `{enabled}` of them had Send enabled in the frame that drew the chip.
+    pub recent_summary_attach: &'static str,
+    /// One mark: `{ago}` s ago, `{ms}`.
+    pub recent_row_send: &'static str,
+    /// One mark: `{ago}` s ago, `{ms}`, `{count}` files, `{bytes}`, `{via}`, Send enabled `{enabled}`.
+    pub recent_row_attach: &'static str,
+    pub recent_undrawn: &'static str,
+    pub recent_yes: &'static str,
+    pub recent_no: &'static str,
+    /// No marks yet.
+    pub recent_none: &'static str,
+    /// The app answered without a `recent` list (a build from before the marks).
+    pub recent_unsupported: &'static str,
 }
 
 /// `cmux live start|stop|status`: run a checkout's web UI dev server and point the running app at it.
@@ -762,7 +781,7 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         summary: "Web content: {processes} processes ({shared} shared), {total} in all; ratio to an empty chat: median {median}, max {max}",
     },
     chat_perf: ChatPerfMessages {
-        usage: "usage: cmux app chat perf --tab <tab> [--seconds <1-60>]\n       cmux app chat perf --page-source\n  Measures the chat in <tab> as it runs, without focusing or showing it: frames, long tasks, layout\n  shift, and how long each record the chat receives takes to reach a painted frame, by kind. Default\n  5 seconds. A hidden or covered chat draws no frames, and the result says so. --json prints the report.\n  --page-source reads, without a tab and without measuring, how each chat page made since launch got\n  its page: the warm spare, a kept page, or a cold build and why. Read-only; an unloaded chat is fine.",
+        usage: "usage: cmux app chat perf --tab <tab> [--seconds <1-60>]\n       cmux app chat perf --page-source\n       cmux app chat perf --recent [--last <1-500>]\n  Measures the chat in <tab> as it runs, without focusing or showing it: frames, long tasks, layout\n  shift, and how long each record the chat receives takes to reach a painted frame, by kind. Default\n  5 seconds. A hidden or covered chat draws no frames, and the result says so. --json prints the report.\n  --page-source reads, without a tab and without measuring, how each chat page made since launch got\n  its page: the warm spare, a kept page, or a cold build and why. Read-only; an unloaded chat is fine.\n  --recent reads what the composer cost in real use, without a tab and without driving the app: each send's\n  action to its bubble first drawn, each dropped, pasted or picked file's gesture to its chip drawn and\n  whether Send was enabled then, with p50 and p95. Counts, sizes and timings only.",
         seconds: "--seconds must be a whole number from 1 to 60",
         header: "Chat {tab}: {seconds} s, page {visibility}",
         page_hidden: "Measured nothing: the chat's page was hidden for most of the window. Show the chat, then run this again.",
@@ -792,6 +811,17 @@ pub(super) const ENGLISH: AppControlMessages = AppControlMessages {
         page_source_refused_why: "  Spare refused because: {reasons}",
         page_source_pages: "Pages now: {chat} chat pages built ({frozen} asleep), {new_tab} New Tab pages; {released} chat pages let go while hidden since launch",
         page_source_unsupported: "This cmux does not count how chat pages were made (a build from before the count was added)",
+        recent_last: "--last must be a whole number from 1 to 500",
+        recent_header: "Composer marks from real use: the last {count} (the app keeps {capacity})",
+        recent_summary_send: "send (the send action to the sent bubble drawn): {count} marks, {undrawn} never drew; p50 {p50} ms, p95 {p95} ms, max {max} ms",
+        recent_summary_attach: "attach (a file dropped, pasted or picked to its chip drawn): {count} marks, {undrawn} never drew; p50 {p50} ms, p95 {p95} ms, max {max} ms; Send enabled at once in {enabled}",
+        recent_row_send: "  {ago} s ago  send    {ms} ms",
+        recent_row_attach: "  {ago} s ago  attach  {ms} ms, {count} files, {bytes} bytes, by {via}, Send enabled: {enabled}",
+        recent_undrawn: " (never drew)",
+        recent_yes: "yes",
+        recent_no: "no",
+        recent_none: "No composer marks yet: the app records one for each send and each file dropped, pasted or picked in. Use the composer, then read again.",
+        recent_unsupported: "This cmux does not record composer marks (a build from before they were added)",
     },
     search_text_usage: "usage: cmux {scope} search <text> [OPTIONS]; `cmux {scope} --help` lists the options",
     history_clear_range_usage: "usage: cmux history clear-range --range hour|today|week|month|all [--kind <kind,...>] [--profile <profile>]",

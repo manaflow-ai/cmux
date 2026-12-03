@@ -786,6 +786,7 @@ import { SNAPSHOT_TRANSIENT_ATTRIBUTE } from "./chatSnapshot/shared";
 import { snapshotDraft } from "./chatSnapshot/restoredDraft";
 import { watchLaunchSettle } from "./launchSettle";
 import { watchLaunchInputEcho } from "./launchInputEcho";
+import { composerReadback, watchComposerEnter } from "./composerReadback";
 import { type NativeRegistry, type OpenDiff } from "./rows/rowProps";
 import { editQueued, openOfferChat, openSenderChat } from "./rows/rowActions";
 import { PermissionAsk } from "./rows/PermissionAsk";
@@ -908,6 +909,9 @@ const HEADER_TOOLS_WAIT_MS = 250;
 /// An inbox notice's thread the person opened (`chat.inbox.thread`): its messages, oldest first.
 // Agent links and `HOST/NAME` refs in replies resolve through the page's acpmux client.
 setSessionRefResolver((query) => callNative<unknown>("chat.session.resolve", { query }));
+// The composer's send-to-bubble and drop-to-chip marks go to the host's ring (composerReadback.ts).
+composerReadback.connect(callNative);
+if (typeof document !== "undefined") watchComposerEnter();
 const NO_STARTED: readonly StartedSession[] = [];
 const NO_EXPANDED: ReadonlySet<string> = new Set();
 const NO_CALLS: readonly string[] = [];

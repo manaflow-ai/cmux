@@ -37,6 +37,7 @@ pub const PANE_METHODS: [&str; 35] = [
     "pane.clientReady",
     "pane.painted",
     "pane.inputEchoed",
+    "pane.composerMark",
     "pane.launchSettle",
     "pane.renderRate",
     "tab.typeAhead",
@@ -129,6 +130,16 @@ pub enum PaneOp {
         settled: bool,
         copy: bool,
         live: bool,
+    },
+    #[serde(rename_all = "camelCase")]
+    ComposerMark {
+        kind: String,
+        ms: f64,
+        drawn: bool,
+        count: f64,
+        bytes: f64,
+        via: String,
+        send_enabled: bool,
     },
     #[serde(rename_all = "camelCase")]
     InputEchoed {
@@ -268,6 +279,32 @@ pub fn decode(method: &str, params: Option<&Map<String, Value>>) -> Option<PaneO
             copy: flag("copy").unwrap_or(false),
             live: flag("live").unwrap_or(false),
         },
+        "pane.composerMark" => {
+            let kind = string("kind").filter(|k| matches!(*k, "send" | "attach"))?;
+            let ms = get("ms")
+                .and_then(Value::as_f64)
+                .filter(|ms| ms.is_finite() && (0.0..=600_000.0).contains(ms))?;
+            let amount = |key: &str, cap: f64| {
+                get(key)
+                    .and_then(Value::as_f64)
+                    .filter(|n| n.is_finite() && *n >= 0.0)
+                    .unwrap_or(0.0)
+                    .min(cap)
+                    .trunc()
+            };
+            PaneOp::ComposerMark {
+                kind: kind.to_owned(),
+                ms,
+                drawn: flag("drawn").unwrap_or(true),
+                count: amount("count", 100_000.0),
+                bytes: amount("bytes", 1e15),
+                via: string("via")
+                    .filter(|v| matches!(*v, "drop" | "paste" | "choose"))
+                    .unwrap_or("other")
+                    .to_owned(),
+                send_enabled: flag("sendEnabled").unwrap_or(false),
+            }
+        }
         "pane.inputEchoed" => PaneOp::InputEchoed {
             epoch_ms: get("echoedEpochMs")?.as_f64().filter(|ms| ms.is_finite())?,
         },

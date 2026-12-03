@@ -110,6 +110,14 @@ public struct AgentChatPerfControl: Sendable {
         if params["page_source"]?.boolValue == true {
             return pageSourceReport(sources(), reset: params["reset"]?.boolValue == true, pages: pages())
         }
+        // `recent: N` (no tab): the composer's send-to-bubble and drop-to-chip marks from real use
+        // (``ComposerMarkLog``), the newest N. Nothing is measured or shown; a covered chat's marks are still there.
+        if let raw = params["recent"] {
+            guard let value = raw.doubleValue, value.rounded() == value, value >= 1, value <= Double(ComposerMarkLog.capacity) else {
+                throw ControlError.invalidParams(Text.recent)
+            }
+            return ComposerMarkLog.shared.report(limit: Int(value))
+        }
         let seconds = try seconds(params)
         guard let raw = params["tab"]?.stringValue, !raw.isEmpty else {
             throw ControlError.invalidParams(Text.needsTab)
@@ -146,6 +154,7 @@ public struct AgentChatPerfControl: Sendable {
     /// The refusals, in this package's Localizable.xcstrings (`agentPane.chatPerf.*`).
     nonisolated enum Text {
         static var seconds: String { String(localized: "agentPane.chatPerf.seconds", defaultValue: "seconds must be a whole number from 1 to %lld", bundle: .localizedModule) }
+        static var recent: String { String(localized: "agentPane.chatPerf.recent", defaultValue: "recent must be a whole number from 1 to 500", bundle: .localizedModule) }
         static var needsTab: String { String(localized: "agentPane.chatPerf.needsTab", defaultValue: "Name the chat tab to measure.", bundle: .localizedModule) }
         static var noTab: String { String(localized: "agentPane.chatPerf.noTab", defaultValue: "That tab is no longer open.", bundle: .localizedModule) }
         static var notAgentChat: String { String(localized: "agentPane.chatPerf.notAgentChat", defaultValue: "That tab isn't an agent chat.", bundle: .localizedModule) }
