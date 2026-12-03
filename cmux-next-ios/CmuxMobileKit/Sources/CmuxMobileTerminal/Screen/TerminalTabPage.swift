@@ -94,6 +94,11 @@ public struct TerminalTabPage: View {
     public var body: some View {
         @Bindable var model = host.model
         EmbeddedTerminalControllerView(host: host, insets: insets, isInteractive: isInteractive)
+            // Sideways, the grid, key row and composer keep clear of the
+            // Dynamic Island and the corners: TabsKit's side insets (zero in
+            // portrait). The black below fills the sides.
+            .padding(.leading, insets.leading)
+            .padding(.trailing, insets.trailing)
             // Zoomed into the grid or mid-swipe, the page is a picture: its
             // composer and key bar are not controls then (R4-3).
             .accessibilityHidden(!isInteractive)
@@ -114,9 +119,7 @@ public struct TerminalTabPage: View {
                 host.model.setPageShown(false)
                 TerminalPageOrientation.shared.page(pageID, shows: false)
             }
-            // Full bleed top and bottom (the page's own insets place the rows);
-            // sideways, the grid keeps clear of the Dynamic Island and the
-            // corners (no side insets in portrait). The black fills them.
+            // Full bleed top and bottom (the page's own insets place the rows).
             .ignoresSafeArea(.all, edges: .vertical)
             .background(Color.black)
             // Not attached: the page as last seen on this phone, as it was (a

@@ -32,6 +32,7 @@ public struct TabsView<Source: TabsDataSource>: View {
                     let kb = withKeyboard.safeAreaInsets.bottom
                     TabsScreen(source: source, isShowingOverview: isShowingOverview, size: full.size, safeTop: outer.safeAreaInsets.top,
                                safeBottom: outer.safeAreaInsets.bottom,
+                               safeSides: (outer.safeAreaInsets.leading, outer.safeAreaInsets.trailing),
                                keyboard: kb > outer.safeAreaInsets.bottom + 1 ? kb : 0)
                 }
                 .ignoresSafeArea()
@@ -56,6 +57,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     let size: CGSize
     let safeTop: CGFloat
     let safeBottom: CGFloat
+    /// The side safe area (leading, trailing): zero in portrait; sideways, the
+    /// Dynamic Island's side and the other. A page that turns keeps its
+    /// content inside them (`TabsKitContentContext.safeAreaInsets`).
+    var safeSides: (leading: CGFloat, trailing: CGFloat) = (0, 0)
     /// Software keyboard height from the screen bottom (0 when hidden).
     let keyboard: CGFloat
 
@@ -430,7 +435,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         let chrome = chrome, theme = theme
         return TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
+            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: safeSides.leading, bottom: top ? safeBottom : barInset,
+                                       trailing: safeSides.trailing),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
             isOnPage: zoomState.pageInteractive,
             isZoomGestureActive: zoomPinchActive,
