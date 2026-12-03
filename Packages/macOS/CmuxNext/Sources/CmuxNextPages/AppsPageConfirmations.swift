@@ -23,6 +23,15 @@ public nonisolated struct AppsPageConfirmations {
     /// and update sheets list only the rows the install grants. Without it the sheet names
     /// the app id.
     ///
+    /// A page install with no sheet goes out without the page's `scopes_digest`: only the sheet binds
+    /// one, so the daemon grants the tier defaults, all one click may grant (the listing's `one_click`),
+    /// even when the manifest changed after the host read the listing.
+    public func unconfirmed(_ op: String, params: JSONValue) -> JSONValue {
+        guard op == "cmux.apps.install", case .object(var fields) = params else { return params }
+        fields["scopes_digest"] = nil
+        return .object(fields)
+    }
+
     /// `fromPage` is the App Store page, where the person's Install click is the consent (Leo,
     /// 2026-11-16: "if i click install it means it works") only for an app whose card grants
     /// nothing past the tier defaults (the listing's `one_click`, the daemon's rule): that install

@@ -95,14 +95,16 @@ struct AppsStoreChangeTests {
     /// palette and MCP path (not the page) always does.
     @Test func thePagesInstallClickInstallsWithNoCard() async throws {
         let owner = Owner(), presenter = Presenter(answer: true)
-        let page = ConfirmingPageProvider(inner: owner, presenter: presenter) { op, params in
+        let page = ConfirmingPageProvider(inner: owner, presenter: presenter, unconfirmed: AppsPageConfirmations().unconfirmed) { op, params in
             AppsPageConfirmations().confirmation(op: op, params: params, detail: ["name": "Standup", "scopes": [], "one_click": true], fromPage: true)
         }
         let click = PageCallContext(page: "cmux.apps", userGesture: true, gestureEvent: 1)
-        _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": false], context: click)
+        _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": false, "scopes_digest": "stale"], context: click)
         #expect(presenter.shown.isEmpty, "no second card after the Install click")
         let call = try #require(owner.calls.first)
         #expect(!call.context.confirmed && call.context.userGesture, "it rides the click, not a sheet")
+        #expect(call.params["scopes_digest"] == nil, "only a sheet binds a digest: one click gets the tier defaults")
+        #expect(call.params["app"]?.stringValue == "acme/tool")
 
         _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "grant_optional": true], context: click)
         _ = try await page.call("cmux.apps.install", params: ["app": "acme/tool", "deploy": ["target": "cloud-vm:m1"]], context: click)
