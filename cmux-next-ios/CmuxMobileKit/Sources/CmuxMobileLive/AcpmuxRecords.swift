@@ -147,7 +147,7 @@ struct AcpmuxRecords {
             let result = AgentSessionEvent.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)
             // A signed-out Codex turn names its device code sign-in (acpmux `recovery::fields`
             // keeps `signIn`): the card offers it. No other agent's sign-in runs from a phone.
-            if status == .failed, let offer = signInOffer(msg["signIn"]) {
+            if status == .failed, let offer = Self.signInOffer(msg["signIn"]) {
                 return [.turnSignIn(turnId: turnID, offer: offer), result]
             }
             return [result]

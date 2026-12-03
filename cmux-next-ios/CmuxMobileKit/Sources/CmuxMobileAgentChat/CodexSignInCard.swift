@@ -39,12 +39,14 @@ struct CodexSignInCard: View {
                 }
                 .accessibilityIdentifier("chat.codexSignIn.starting")
             case .code(let code, let copied):
+                Label("Sign in with ChatGPT", systemImage: "person.badge.key")
+                    .font(.footnote.weight(.semibold))
                 Text(code.userCode)
                     .font(.system(.title2, design: .monospaced).weight(.semibold))
                     .textSelection(.enabled)
                     .accessibilityIdentifier("chat.codexSignIn.code")
                 HStack(spacing: 8) {
-                    Button(copied ? "Copied" : "Copy code", systemImage: copied ? "checkmark" : "doc.on.doc") {
+                    Button(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc") {
                         model.copyCode()
                     }
                     .buttonStyle(.bordered)
@@ -60,7 +62,7 @@ struct CodexSignInCard: View {
                     .lineLimit(1)
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Enter this code on the page. Waiting for approval…")
+                    Text("Paste this code on the sign-in page. It's already copied.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
