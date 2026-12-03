@@ -24,11 +24,16 @@ final class GlobalSearchPanelCaptureManager {
     /// Terminal panels with a refresh in flight. A newer refresh and
     /// `cancelCaptures` each bump the generation, and a refresh that sees it
     /// moved after an await writes no document or state back: not for a pane
-    /// that closed under it, and not the title it read before a rename.
+    /// that closed under it, and not the title it read before a rename. A
+    /// write that already landed in the index is still recorded, unless the
+    /// captures were cancelled, so the next refresh compares against what
+    /// the index holds.
     private var terminalRefreshEpochs: [UUID: TerminalRefreshEpoch] = [:]
 
     private struct TerminalRefreshEpoch {
         var generation = 0
+        /// The generation `cancelCaptures` last moved to.
+        var cancelledGeneration = 0
         var inFlight = 0
     }
 
@@ -110,6 +115,12 @@ final class GlobalSearchPanelCaptureManager {
     /// weren't cancelled.
     private func isCurrentTerminalRefresh(_ panelID: UUID, generation: Int) -> Bool {
         !Task.isCancelled && terminalRefreshEpochs[panelID]?.generation == generation
+    }
+
+    /// Whether the panel's captures were cancelled after the refresh that
+    /// holds `generation` began.
+    private func wereCapturesCancelled(_ panelID: UUID, since generation: Int) -> Bool {
+        (terminalRefreshEpochs[panelID]?.cancelledGeneration ?? 0) > generation
     }
 
     /// Drops transcript readers for sessions no panel indexes anymore.
@@ -241,7 +252,11 @@ final class GlobalSearchPanelCaptureManager {
         cancelMarkdownCapture(forPanelID: panelID)
         terminalCaptureFingerprints[panelID] = nil
         agentSessionIndexStates[panelID] = nil
-        terminalRefreshEpochs[panelID]?.generation += 1
+        if var epoch = terminalRefreshEpochs[panelID] {
+            epoch.generation += 1
+            epoch.cancelledGeneration = epoch.generation
+            terminalRefreshEpochs[panelID] = epoch
+        }
     }
 
     private func cancelBrowserCapture(forPanelID panelID: UUID) {
@@ -311,9 +326,18 @@ final class GlobalSearchPanelCaptureManager {
             return
         }
 
+        let previousFingerprint = terminalCaptureFingerprints[panelID]
         do {
             try await index.upsert(document)
-            guard isCurrentTerminalRefresh(panelID, generation: generation) else { return }
+            // The row is in the index now. Record it even if a newer refresh
+            // began meanwhile, or that one skips against the older
+            // fingerprint; an overtaken refresh leaves a fingerprint the
+            // newer one already recorded.
+            guard !wereCapturesCancelled(panelID, since: generation) else { return }
+            guard isCurrentTerminalRefresh(panelID, generation: generation)
+                || terminalCaptureFingerprints[panelID] == previousFingerprint else {
+                return
+            }
             terminalCaptureFingerprints[panelID] = prepared.fingerprint
         } catch {
 #if DEBUG
@@ -353,7 +377,9 @@ final class GlobalSearchPanelCaptureManager {
             title: title,
             location: context.location
         )
-        guard next != previous else {
+        // Read again: an overtaken refresh may have recorded its write while
+        // this one waited on the transcript.
+        guard next != agentSessionIndexStates[panelID] else {
             // An overlapping refresh that fell back to the scrollback can
             // index it after this session's document landed.
             if terminalCaptureFingerprints.removeValue(forKey: panelID) != nil {
@@ -382,8 +408,16 @@ final class GlobalSearchPanelCaptureManager {
         guard isCurrentTerminalRefresh(panelID, generation: generation) else { return true }
         do {
             try await index.upsert(document)
-            guard isCurrentTerminalRefresh(panelID, generation: generation) else { return true }
-            agentSessionIndexStates[panelID] = next
+            // The document is in the index now. Record it even if a newer
+            // refresh began meanwhile, or that one skips against the older
+            // state; an overtaken refresh leaves a state the newer one
+            // already recorded.
+            guard !wereCapturesCancelled(panelID, since: generation) else { return true }
+            let isCurrent = isCurrentTerminalRefresh(panelID, generation: generation)
+            if isCurrent || agentSessionIndexStates[panelID] == previous {
+                agentSessionIndexStates[panelID] = next
+            }
+            guard isCurrent else { return true }
         } catch {
 #if DEBUG
             cmuxDebugLog("globalSearch.agentSession.upsert failed panel=\(panelID.uuidString.prefix(5)) error=\(error.localizedDescription)")
