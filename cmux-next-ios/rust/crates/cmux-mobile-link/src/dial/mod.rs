@@ -18,6 +18,7 @@ pub mod diagnosis;
 pub(crate) mod dpi;
 pub mod portmap;
 pub mod relay;
+pub mod relay_rank;
 pub(crate) mod turn;
 #[doc(hidden)]
 pub use dpi::dropped_wireguard_datagrams;
@@ -222,6 +223,11 @@ pub struct DialOptions {
     /// privacy) or a firewall drops outbound UDP. Inbound UDP still works.
     #[doc(hidden)]
     pub drop_outbound_udp: bool,
+    /// The device this dial's link is with, so its TURN allocations rank
+    /// relays for the pair ([`relay_rank`]). Set by the dial itself; None
+    /// ranks by this side's round trips alone.
+    #[doc(hidden)]
+    pub relay_peer: Option<String>,
     /// Test support: WireGuard's plain UDP sends to addresses this returns
     /// true for fail as refused by the OS (`EHOSTUNREACH`, as macOS Local
     /// Network privacy answers for LAN peers).
@@ -394,6 +400,7 @@ impl Default for DialOptions {
             turn_tls_roots: None,
             routes: crate::route_literals::RouteLiterals::shared(),
             drop_outbound_udp: false,
+            relay_peer: None,
             refuse_udp_to: None,
             drop_udp_to: None,
             init_after_gather: false,
@@ -866,7 +873,7 @@ pub async fn connect_after_held<E: std::fmt::Display>(
     let early = held
         .filter(|_| kind == TransportKind::WireGuard)
         .and_then(|held| held.take(options))
-        .or_else(|| EarlyTurn::for_dial(kind, options));
+        .or_else(|| EarlyTurn::for_dial_to(kind, options, mac));
     let signaling = signaling.await.map_err(|error| DialError::Signaling(error.to_string()))?;
     options.timeline.mark("signaling_connected");
     let connected = connect_on(&signaling, mac, kind, options, link_config, early).await?;
