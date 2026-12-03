@@ -458,6 +458,14 @@ extension PagedListController where Row == EmptyView {
     }
 }
 
+/// The delegate methods that make UICollectionView install its context-menu interaction: a list with
+/// no menu answers none (``PagedListController/responds(to:)``).
+nonisolated(unsafe) private let pagedListMenuSelectors: Set<Selector> = [
+    #selector(UICollectionViewDelegate.collectionView(_:contextMenuConfigurationForItemsAt:point:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willDisplayContextMenu:animator:)),
+    #selector(UICollectionViewDelegate.collectionView(_:willEndContextMenuInteraction:animator:)),
+]
+
 /// The UIKit side of ``PagedList`` (verify/paged-list.md): a diffable list whose rows are SwiftUI,
 /// which reads the next page ahead of the reader, never moves what they read when a page or a live row
 /// lands, follows the newest row on a spring while the reader is there, and answers its bottom edge
@@ -539,6 +547,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // UICollectionView installs its context-menu interaction only for a delegate that answers
             // its menu methods (``responds(to:)``): ask it again when the list gains or loses a menu.
             answersMenus = contextMenu != nil
+            // UIKit sends no end for a menu open when the list stops answering its menu methods.
+            if contextMenu == nil, menuOpen { menuClosed() }
             guard (oldValue == nil) != (contextMenu == nil), collectionView.delegate === self else { return }
             collectionView.delegate = nil
             collectionView.delegate = self
@@ -1225,7 +1235,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // A host that holds the place moves the rows itself (a fold closing): a change of content is
         // left to it, but rows that came or went above the reader (an older page) are still kept.
         let keeps = hostFollows ? (!followsNewest && (!hostHoldsPlace || rowsChanged)) : (!follows || slidesDown || holdsForSlide)
-        let anchor = !slides && seek == nil && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && keeps
+        let anchor = !slides && (rowsChanged || !changed.isEmpty || !changedHeads.isEmpty || edgeResized) && loaded && keeps
             ? captureAnchor(fromBottom: direction == .up && followsNewest) : nil
         items = next
         order = newOrder
@@ -2285,7 +2295,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
 
     /// A finger on the list or a fling, outside a scroll's own end callbacks.
     private var isMoving: Bool {
-        !endingScroll && (collectionView.isTracking || collectionView.isDecelerating || menuOpen || seek != nil)
+        menuOpen || seek != nil || scrollingToTop || spring.isRunning
+            || (!endingScroll && (collectionView.isTracking || collectionView.isDecelerating))
     }
     /// A row's context menu is open (from `willDisplayContextMenu` until it closes): reorders wait.
     private(set) var menuOpen = false
@@ -2553,16 +2564,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A list with no ``contextMenu`` answers none of the menu methods, so UICollectionView installs
     /// no context-menu interaction of its own over rows that carry their own SwiftUI `.contextMenu`.
     nonisolated override func responds(to selector: Selector!) -> Bool {
-        if !answersMenus, Self.menuSelectors.contains(selector) { return false }
+        if !answersMenus, pagedListMenuSelectors.contains(selector) { return false }
         return super.responds(to: selector)
     }
     /// Whether ``contextMenu`` is set, readable from ``responds(to:)`` (UIKit asks on the main thread).
     nonisolated(unsafe) private var answersMenus = false
-    nonisolated private static var menuSelectors: Set<Selector> {
-        [#selector(UICollectionViewDelegate.collectionView(_:contextMenuConfigurationForItemsAt:point:)),
-         #selector(UICollectionViewDelegate.collectionView(_:willDisplayContextMenu:animator:)),
-         #selector(UICollectionViewDelegate.collectionView(_:willEndContextMenuInteraction:animator:))]
-    }
 
     /// A row's menu opened: reorders wait until it closes.
     func menuOpened() { menuOpen = true }
