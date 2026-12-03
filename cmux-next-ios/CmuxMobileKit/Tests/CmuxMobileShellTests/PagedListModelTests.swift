@@ -323,6 +323,10 @@ struct PagedListModelGuardTests {
         func step(_ id: Int) async {
             let moves = model.windowMoves
             model.reading(id)
+            // The list asks for both ends on every scroll step while they are near (short rows, a
+            // tall screen): the reader's own direction holds.
+            await model.loadMore()
+            model.loadNewer()
             if model.windowMoves != moves {
                 // The move's one update: whole, and nothing left to read for it.
                 if model.items.count != span || model.edge == .loading || model.newerEdge == .loading { waited.append(id) }
@@ -411,6 +415,11 @@ struct PagedListModelGuardTests {
         #expect(model.items.last?.id == 149)
         model.reading(131)
         #expect(model.windowMoves == moves)
+        // A row back (a fling's last row, a finger easing back) is no turn: the rows read ahead stay.
+        model.reading(130)
+        model.reading(131)
+        #expect(model.windowMoves == moves)
+        #expect(asked.count == 1, "a one-row jitter dropped the rows read ahead")
         answer?()
         #expect(model.windowMoves == moves + 1, "the window did not move once its rows were sized")
         // By the rows read ahead (50...199), all in memory, though the reader went on while it waited.
@@ -421,6 +430,19 @@ struct PagedListModelGuardTests {
         await drain(model)
         // The next rows ahead are handed over in turn.
         #expect(asked.count == 2 && asked.last?.first == 200, "the next rows ahead were not handed over: \(asked.count)")
+    }
+
+    /// A list attached after the rows read ahead landed (a source with its first page on hand
+    /// stages them as the model is made) is asked to size them at once.
+    @Test func aListAttachedLaterIsAskedToSizeTheRowsAlreadyAhead() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        var asked: [[Int]] = []
+        model.prepare = { rows, _ in asked.append(rows.map(\.id)) }
+        #expect(asked == [Array(150 ..< 200)], "the rows already ahead were not handed to the list")
     }
 
     /// A move waiting for its rows' sizes goes ahead without them once the reader is within a
