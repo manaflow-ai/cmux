@@ -208,6 +208,14 @@ final class PromptBarView: NSView {
             addButton(Strings.screenShareShare, prominent: true, response: nil)
         case .helperCaptureOff(let helper, let stage):
             showHelperNotice(helper: helper, stage: stage, origin: prompt.origin)
+        case .helperLocationOff(let helper, let reason):
+            messageLabel.stringValue = Strings.helperLocationOff(helper: helper, reason: reason, origin: prompt.origin)
+            if reason == .notRunning {
+                addButton(Strings.ok, prominent: true, response: .accept)
+            } else {
+                addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
+                addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
+            }
         case .systemCaptureOff(let capture):
             messageLabel.stringValue = Strings.systemCaptureOff(capture, origin: prompt.origin)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
@@ -264,7 +272,7 @@ final class PromptBarView: NSView {
         case .needed, .stillOff:
             messageLabel.stringValue = stage == .needed
                 ? Strings.helperCaptureSteps(helper: helper)
-                : Strings.helperCaptureStepsStillOff(helper: helper, origin: origin)
+                : Strings.helperCaptureStepsStillOff(helper: helper)
             addButton(Strings.systemCaptureNotNow, prominent: false, response: .cancel)
             addButton(Strings.systemCaptureOpenSettings, prominent: true, response: .accept)
         case .notRunning:

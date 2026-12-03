@@ -41,6 +41,8 @@ public struct WorkspacesList: View {
     var switchTeam: ((String) -> Void)?
     /// Opens Settings → Account (the empty state, when no Mac uses this account).
     var openAccount: (() -> Void)?
+    /// The terminal pages: a pressed row starts its opening tab's attach ahead of the page.
+    var terminal: (any TerminalTabContent)?
     @State private var filter: MacFilter
     /// Reloads the failed team/Mac discovery, not just already-connected workspaces.
     var retryLoad: (() async -> Void)?
@@ -105,6 +107,7 @@ public struct WorkspacesList: View {
                 reconnect: ((String) -> Void)? = nil, linking: MacLinking? = nil,
                 refresh: (() async -> Void)? = nil, retryLoad: (() async -> Void)? = nil,
                 switchTeam: ((String) -> Void)? = nil, openAccount: (() -> Void)? = nil,
+                terminal: (any TerminalTabContent)? = nil,
                 filter: MacFilter = MacFilter(),
                 open: @escaping (Workspace) -> Void) {
         self.store = store
@@ -116,6 +119,7 @@ public struct WorkspacesList: View {
         self.retryLoad = retryLoad
         self.switchTeam = switchTeam
         self.openAccount = openAccount
+        self.terminal = terminal
         _filter = State(initialValue: filter)
         self.open = open
     }
@@ -372,6 +376,22 @@ public struct WorkspacesList: View {
         // Its tabs come from its Mac: opening a workspace links that Mac.
         if let id = MacScope.macToLink(opening: ws, in: macs) { linking?.link(id) }
         open(ws)
+    }
+
+    /// A row's press began (the finger is down and the list did not take it as a scroll):
+    /// the tab `openWorkspace` will show starts its Mac attach now, so the page built after
+    /// the lift shows the Mac's screen in its first frames. A press that becomes a scroll lets
+    /// it go (`listScrollBegan`); one never lifted is let go after its grace.
+    func rowPressBegan(_ ws: Workspace, status: WorkspaceStatus) {
+        guard status != .offline, let terminal else { return }
+        let tab = (status == .needsYou ? ws.agentTab(for: .needsYou) : nil) ?? store.openingTab(for: ws)
+        guard let tab, tab.kind == .terminal else { return }
+        terminal.attachAhead(for: tab, in: ws)
+    }
+
+    /// The list began to scroll under a finger: a press that started an attach ahead was a scroll.
+    func listScrollBegan() {
+        terminal?.letGoAttachAhead()
     }
 
     /// The placeholder rows show while the team loads (`firstLoad`) and then while the Macs'
@@ -715,7 +735,8 @@ public struct WorkspacesList: View {
             content: { _, item in host.content(item) },
             menu: { _, item in host.menu(item) },
             swipe: { _, item in host.swipeActions(item) },
-            refresh: refresh
+            refresh: refresh,
+            scrollBegan: { host.listScrollBegan() }
         )
     }
 
@@ -1277,7 +1298,7 @@ struct WorkspaceListRow: View, Equatable {
         }
         // Not the List's cell highlight: it stuck on as a gray pill while a
         // swipe was under way. A press fill that ends when the touch moves.
-        .buttonStyle(RowPressStyle())
+        .buttonStyle(RowPressStyle { host.rowPressBegan(ws, status: model.status) })
         // The layout-shift count (ios-placeholder-bounds suite): this row must not move once drawn.
         .layoutShiftTracked("workspace.\(ws.id)")
         // Last-known rows (live mode), dimmed until the Mac answers on this link.
@@ -1493,6 +1514,9 @@ struct FrameProbe: UIViewRepresentable {
 /// while the finger is down. A scroll or a swipe cancels the press, so it
 /// never stays on behind swipe actions.
 struct RowPressStyle: ButtonStyle {
+    /// The press began (the fill shows): the row's warm ahead (`rowPressBegan`).
+    var pressBegan: () -> Void = {}
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
             .background {
@@ -1500,6 +1524,9 @@ struct RowPressStyle: ButtonStyle {
                     .opacity(configuration.isPressed ? 1 : 0)
                     .padding(.vertical, -10)
                     .padding(.trailing, -20)
+            }
+            .onChange(of: configuration.isPressed) { _, pressed in
+                if pressed { pressBegan() }
             }
     }
 }
