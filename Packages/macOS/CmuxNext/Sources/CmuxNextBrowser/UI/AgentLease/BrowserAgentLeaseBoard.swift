@@ -104,6 +104,11 @@ public final class BrowserAgentLeaseBoard {
     /// before AppKit delivers the event. A kept press or key keeps its release; a hover shows the
     /// Take over card, and a kept press or key makes the card answer.
     public func blocksInput(_ event: NSEvent, keyWindow: NSWindow?) -> Bool {
+        blocksInput(event, in: event.window, keyWindow: keyWindow)
+    }
+
+    /// ``blocksInput(_:keyWindow:)`` for an event in `window` (the event's own window in the app).
+    func blocksInput(_ event: NSEvent, in window: NSWindow?, keyWindow: NSWindow?) -> Bool {
         guard drivenCount > 0 || !keptButtons.isEmpty || !keptKeys.isEmpty || hoveredTab != nil else { return false }
         switch event.type {
         case .keyDown:
@@ -120,7 +125,7 @@ public final class BrowserAgentLeaseBoard {
         case .keyUp:
             return keptKeys.remove(event.keyCode) != nil
         case .leftMouseDown, .rightMouseDown, .otherMouseDown:
-            guard let tab = drivenTab(under: event) else {
+            guard let tab = drivenTab(under: event, in: window) else {
                 keptButtons.remove(event.buttonNumber)
                 return false
             }
@@ -133,20 +138,20 @@ public final class BrowserAgentLeaseBoard {
         case .leftMouseUp, .rightMouseUp, .otherMouseUp:
             return keptButtons.remove(event.buttonNumber) != nil
         case .mouseMoved:
-            let tab = drivenTab(under: event)
-            hover(tab ?? tabOfCard(under: event))
+            let tab = drivenTab(under: event, in: window)
+            hover(tab ?? tabOfCard(under: event, in: window))
             // The page sets no cursor of its own while it takes no input (no I-beam over its text).
             if tab != nil { NSCursor.arrow.set() }
             return tab != nil
         case .mouseEntered, .mouseExited, .cursorUpdate:
             // These belong to their tracking area's view (a tab chip, a divider, the sidebar), which may
             // be beside the page with the pointer already over it: only the page's own stay off it.
-            let tab = drivenTab(under: event)
-            hover(tab ?? tabOfCard(under: event))
+            let tab = drivenTab(under: event, in: window)
+            hover(tab ?? tabOfCard(under: event, in: window))
             guard let tab, let owner = event.trackingArea?.owner as? NSView else { return false }
             return isInPage(owner, of: tab)
         case .scrollWheel, .magnify, .rotate, .swipe, .smartMagnify, .beginGesture, .endGesture, .pressure:
-            return drivenTab(under: event) != nil
+            return drivenTab(under: event, in: window) != nil
         default:
             return false
         }
@@ -199,8 +204,8 @@ public final class BrowserAgentLeaseBoard {
     /// the page (not a bar or card over it), or the event's window is a Chromium page's child window.
     /// An event in the overlay host (the page's cards) or another window (a sheet, a popover) is not
     /// the page's.
-    private func drivenTab(under event: NSEvent) -> String? {
-        guard let window = event.window, !(window is OverlayHostPanel) else { return nil }
+    private func drivenTab(under event: NSEvent, in window: NSWindow?) -> String? {
+        guard let window, !(window is OverlayHostPanel) else { return nil }
         for chrome in drivenChromes() {
             let page = chrome.tab.contentView
             if window === chrome.window {
@@ -218,8 +223,8 @@ public final class BrowserAgentLeaseBoard {
 
     /// The driven tab whose Take over card the pointer is on (the card is in the overlay host, over
     /// the page): moving onto it keeps the card open.
-    private func tabOfCard(under event: NSEvent) -> String? {
-        guard let window = event.window, window is OverlayHostPanel else { return nil }
+    private func tabOfCard(under event: NSEvent, in window: NSWindow?) -> String? {
+        guard let window, window is OverlayHostPanel else { return nil }
         for chrome in drivenChromes() {
             guard let card = chrome.agentLeaseCard, card.window === window else { continue }
             if card.bounds.contains(card.convert(event.locationInWindow, from: nil)) { return chrome.tab.id.rawValue }

@@ -29,6 +29,22 @@ import Testing
             board.set(.init(agent: "a12", session: "s1", agentDrives: true), for: tab.id.rawValue)
         }
 
+        /// The guard's answer for `event`, in this window (as the app asks it for the event's window).
+        func blocks(_ event: NSEvent) -> Bool {
+            board.blocksInput(event, in: window, keyWindow: window)
+        }
+
+        /// The fixture shows the driven page where the guard looks for it.
+        func expectPageShown() throws {
+            let page = tab.contentView
+            try #require(page.window === window, "the page is not in the chrome's window")
+            try #require(!chrome.isAwaitingTab, "the chrome waits for its tab")
+            let root = try #require(window.contentView?.superview ?? window.contentView)
+            let hit = root.hitTest(root.convert(onPage, from: nil))
+            try #require(hit.map { $0 === page || $0.isDescendant(of: page) } == true,
+                         "the page's middle hits \(hit.map { String(describing: type(of: $0)) } ?? "nothing")")
+        }
+
         func close() {
             window.close()
             pane.drop()
@@ -58,36 +74,39 @@ import Testing
         }
     }
 
-    @Test func aPressOnTheDrivenPageStaysOffItWithItsRelease() {
+    @Test func aPressOnTheDrivenPageStaysOffItWithItsRelease() throws {
         let f = Fixture()
         defer { f.close() }
-        #expect(f.board.blocksInput(f.mouse(.leftMouseDown, at: f.onPage), keyWindow: f.window))
-        #expect(f.board.blocksInput(f.mouse(.leftMouseUp, at: f.onPage), keyWindow: f.window))
-        #expect(!f.board.blocksInput(f.mouse(.leftMouseDown, at: f.offPage), keyWindow: f.window), "the toolbar takes its click")
+        try f.expectPageShown()
+        #expect(f.blocks(f.mouse(.leftMouseDown, at: f.onPage)))
+        #expect(f.blocks(f.mouse(.leftMouseUp, at: f.onPage)))
+        #expect(!f.blocks(f.mouse(.leftMouseDown, at: f.offPage)), "the toolbar takes its click")
     }
 
     /// A kept press whose release never came (the button went up over another app) must not swallow the
     /// release of the person's next press elsewhere: that view would see a press with no release.
-    @Test func theReleaseOfALaterPressElsewhereReachesItsView() {
+    @Test func theReleaseOfALaterPressElsewhereReachesItsView() throws {
         let f = Fixture()
         defer { f.close() }
-        #expect(f.board.blocksInput(f.mouse(.leftMouseDown, at: f.onPage), keyWindow: f.window))
+        try f.expectPageShown()
+        #expect(f.blocks(f.mouse(.leftMouseDown, at: f.onPage)))
         // Its release went to another app. The next press lands on the toolbar.
-        #expect(!f.board.blocksInput(f.mouse(.leftMouseDown, at: f.offPage), keyWindow: f.window))
-        #expect(!f.board.blocksInput(f.mouse(.leftMouseUp, at: f.offPage), keyWindow: f.window),
+        #expect(!f.blocks(f.mouse(.leftMouseDown, at: f.offPage)))
+        #expect(!f.blocks(f.mouse(.leftMouseUp, at: f.offPage)),
                 "the toolbar's press lost its release")
     }
 
     /// Entered and exited events belong to their tracking area's view (a tab chip, a divider, the sidebar),
     /// not to the page under the pointer: the chip's exit arrives with the pointer already over the page.
-    @Test func trackingEventsOfViewsAroundThePagePass() {
+    @Test func trackingEventsOfViewsAroundThePagePass() throws {
         let f = Fixture()
         defer { f.close() }
-        #expect(!f.board.blocksInput(f.enterExit(.mouseExited, at: f.onPage), keyWindow: f.window),
+        try f.expectPageShown()
+        #expect(!f.blocks(f.enterExit(.mouseExited, at: f.onPage)),
                 "a view's exit over the page was kept from it (its hover stays on)")
-        #expect(!f.board.blocksInput(f.enterExit(.mouseEntered, at: f.onPage), keyWindow: f.window))
+        #expect(!f.blocks(f.enterExit(.mouseEntered, at: f.onPage)))
         #expect(f.board.hoveredTab == f.tab.id.rawValue, "the pointer over the driven page still opens its card")
-        #expect(f.board.blocksInput(f.mouse(.mouseMoved, at: f.onPage), keyWindow: f.window), "the page sees no hover of its own")
+        #expect(f.blocks(f.mouse(.mouseMoved, at: f.onPage)), "the page sees no hover of its own")
     }
 }
 
