@@ -40,11 +40,11 @@ final class PagedTabLandingUITests: XCTestCase {
             let released = fling(center)
             let settle = measureSettle(app, region: region, from: released)
             let kind = kinds[id] ?? "?"
-            print("CMUX_STRIP_SETTLE appearance=\(a) tab=\(id) kind=\(kind) lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
+            record("CMUX_STRIP_SETTLE appearance=\(a) tab=\(id) kind=\(kind) lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
             shot(app, "\(a)-\(String(format: "%02d", step + 1))-landed-\(id)")
             XCTAssertEqual(activeID(app), id, "each fling pages one tab")
             let landing = lastLanding(app)
-            print("CMUX_STRIP_LANDING appearance=\(a) tab=\(id) \(landing.map { "\($0)" } ?? "none")")
+            record("CMUX_STRIP_LANDING appearance=\(a) tab=\(id) \(landing.map { "\($0)" } ?? "none")")
             XCTAssertEqual(landing?["id"] as? String, id, "the probe saw the landing on \(id)")
             XCTAssertEqual(landing?["liveBeforeSwipe"] as? Bool, true,
                            "\(id) (\(kind)) slid in as its own live page, not a picture swapped at the landing")
@@ -58,11 +58,12 @@ final class PagedTabLandingUITests: XCTestCase {
         // Past the last tab: New Tab's page, drawn before the swipe reached it.
         let released = fling(center)
         let settle = measureSettle(app, region: region, from: released)
-        let page = app.descendants(matching: .any)["tabs.newTabPage"]
-        let found = page.exists && page.isHittable
+        // Usable: one of its rows takes a tap (the page's own element is a scroll view).
+        let firstRow = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabPage.'")).firstMatch
+        let found = firstRow.exists && firstRow.isHittable
         let foundMs = Int(Date().timeIntervalSince(released) * 1000)
-        print("CMUX_STRIP_SETTLE appearance=\(a) tab=newTab kind=newTab lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
-        print("CMUX_STRIP_NEWTAB appearance=\(a) pageHittable=\(found) atMs=\(foundMs) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
+        record("CMUX_STRIP_SETTLE appearance=\(a) tab=newTab kind=newTab lastChangeMs=\(settle.lastChangeMs) samples=\(settle.samples)")
+        record("CMUX_STRIP_NEWTAB appearance=\(a) pageHittable=\(found) atMs=\(foundMs) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
         shot(app, "\(a)-06-new-tab-page")
         XCTAssertTrue(found, "New Tab's page is there and usable at the landing\n\(app.debugDescription)")
         if !found {
@@ -80,7 +81,7 @@ final class PagedTabLandingUITests: XCTestCase {
                     opened = chipIDs(app).first { !before.contains($0) && activeID(app) == $0 }
                     if opened == nil { pause(0.05) }
                 }
-                print("CMUX_STRIP_NEWTAB_CHIP appearance=\(a) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
+                record("CMUX_STRIP_NEWTAB_CHIP appearance=\(a) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000)) landing=\(lastLanding(app).map { "\($0)" } ?? "none")")
                 pause(1.0)
                 shot(app, "\(a)-06b-new-tab-by-chip")
             }
@@ -91,7 +92,7 @@ final class PagedTabLandingUITests: XCTestCase {
 
         // A kind picked on it opens in its place.
         let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.newTabPage.'"))
-        print("CMUX_STRIP_NEWTAB_ROWS \(rows.allElementsBoundByIndex.map(\.identifier))")
+        record("CMUX_STRIP_NEWTAB_ROWS \(rows.allElementsBoundByIndex.map(\.identifier))")
         if let first = rows.allElementsBoundByIndex.first(where: { $0.isHittable }) {
             let before = chipIDs(app)
             let tapped = Date()
@@ -101,7 +102,7 @@ final class PagedTabLandingUITests: XCTestCase {
                 opened = chipIDs(app).first { !before.contains($0) }
                 if opened == nil { pause(0.05) }
             }
-            print("CMUX_STRIP_NEWTAB_OPEN appearance=\(a) row=\(first.identifier) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000))")
+            record("CMUX_STRIP_NEWTAB_OPEN appearance=\(a) row=\(first.identifier) opened=\(opened ?? "none") ms=\(Int(Date().timeIntervalSince(tapped) * 1000))")
             pause(1.0)
             shot(app, "\(a)-07-new-tab-opened")
             if let opened { XCTAssertEqual(activeID(app), opened, "the new tab is the active one") }
@@ -110,10 +111,10 @@ final class PagedTabLandingUITests: XCTestCase {
         // Back from the last tab: the drag the other way lands on a live page too.
         let back = fling(center, dx: 120)
         let backSettle = measureSettle(app, region: region, from: back)
-        print("CMUX_STRIP_SETTLE appearance=\(a) tab=back kind=back lastChangeMs=\(backSettle.lastChangeMs) samples=\(backSettle.samples)")
+        record("CMUX_STRIP_SETTLE appearance=\(a) tab=back kind=back lastChangeMs=\(backSettle.lastChangeMs) samples=\(backSettle.samples)")
         shot(app, "\(a)-08-back")
         XCTAssertEqual(lastLanding(app)?["liveBeforeSwipe"] as? Bool, true, "paging back lands on a live page")
-        print("CMUX_STRIP_PROBE appearance=\(a) \(probeText(app))")
+        record("CMUX_STRIP_PROBE appearance=\(a) \(probeText(app))")
     }
 
     // MARK: Helpers
@@ -210,6 +211,25 @@ final class PagedTabLandingUITests: XCTestCase {
     private func activeID(_ app: XCUIApplication) -> String? {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tabs.strip.chip.'")).allElementsBoundByIndex
             .first { $0.isSelected }?.identifier.replacingOccurrences(of: "tabs.strip.chip.", with: "")
+    }
+
+    /// The measurements, kept as a text attachment too (the fleet step exports attachments, not
+    /// the runner's console).
+    private var lines: [String] = []
+
+    private func record(_ line: String) {
+        print(line)
+        lines.append(line)
+    }
+
+    override func tearDown() {
+        if !lines.isEmpty {
+            let a = XCTAttachment(string: lines.joined(separator: "\n"))
+            a.name = "landing-measurements"
+            a.lifetime = .keepAlways
+            add(a)
+        }
+        super.tearDown()
     }
 
     private func pause(_ seconds: TimeInterval) {
