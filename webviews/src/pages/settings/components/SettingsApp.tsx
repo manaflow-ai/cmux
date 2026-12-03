@@ -1,5 +1,5 @@
 import { Outlet, useRouterState } from "@tanstack/react-router";
-import { useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
+import { Activity, useCallback, useDeferredValue, useEffect, useRef, useState, lazy, Suspense } from "react";
 import { useSettingsRouter, useSettingsState, useStore, useRowState } from "../context";
 import { installKeyboard, runPageCommand } from "../keyboard";
 import { CLOUD_MODELS_FOCUS, parseLocation, sectionHref } from "../router";
@@ -61,17 +61,30 @@ export function SettingsApp() {
     url.searchParams.set("focus", connectionFocus);
     router.history.replace("/settings/models" + url.search);
   }, [href, router]);
-  // The field answers each keystroke from its own text; the URL follows (replace, no history
-  // entry) and is what the results read. A route change from elsewhere (back, forward, the host,
-  // a section link) puts its text in the field.
+  // The field answers each keystroke from its own text. The URL keeps it (replace, no history
+  // entry) once the search rests: when the field loses focus (a click anywhere else, a section
+  // link among them) and before the page's own navigations (go, Back, Forward), so Back returns to
+  // the search. Not on each keystroke: a route change runs the router's load and draws the page
+  // again, synchronously, which took the deferred results out of the background and was most of
+  // a keystroke's cost. Any other route change (back, forward, a swipe, the host, a section link)
+  // puts its text in the field, typed text not yet written included. The route reaches the page
+  // after the history does (the router's load), so its own write can arrive after more keys: a
+  // route holding the text last written, at the same place (section, focus and workspace), is that
+  // write landing, and leaves the field's newer text alone.
   const [query, setFieldQuery] = useState(location.query);
   const written = useRef(location.query);
+  const typed = useRef(location.query);
+  const place = `${location.section}\n${location.focus ?? ""}\n${location.workspace ?? ""}`;
+  const routed = useRef(place);
   useEffect(() => {
-    if (location.query !== written.current) {
-      written.current = location.query;
-      setFieldQuery(location.query);
-    }
-  }, [location.query]);
+    const moved = routed.current !== place;
+    routed.current = place;
+    if (!moved && location.query === written.current) return;
+    written.current = location.query;
+    if (location.query === typed.current) return;
+    typed.current = location.query;
+    setFieldQuery(location.query);
+  }, [place, location.query]);
   const replaceSearch = useCallback(
     (next: { query: string }) => {
       const current = parseLocation(router.state.location.href);
@@ -81,25 +94,40 @@ export function SettingsApp() {
     [router],
   );
   const setQuery = (next: string) => {
+    typed.current = next;
     setFieldQuery(next);
-    replaceSearch({ query: next });
   };
+  const keepSearch = useCallback(() => {
+    if (typed.current !== written.current) replaceSearch({ query: typed.current });
+  }, [replaceSearch]);
   // The field answers each keystroke at once; the results (many rows with editors) render at a
   // lower priority that React can interrupt, so typing never waits on them.
   const shownQuery = useDeferredValue(query);
-  const searching = shownQuery.trim() !== "";
+  // The results show while the field holds a search: the deferred text names them, and the field's
+  // own text ends them at once (a revealed row's category shows in the same frame as its route).
+  const searching = shownQuery.trim() !== "" && query.trim() !== "";
+  // The results stay mounted once a search has drawn them, and the category page while a search
+  // shows: a search's first key and the key that empties the field swap them, instead of drawing
+  // every result slot or the whole category again. The one not shown is a hidden Activity: no box,
+  // and none of its effects run (no document listeners, observers or open popovers), so a hidden
+  // page answers no key; and inert, so focus, Up/Down (keyboard.ts) and assistive tech skip its
+  // rows. Hidden, the results keep their last search and filter nothing.
+  const [heldQuery, setHeldQuery] = useState<string | null>(searching ? shownQuery : null);
+  if (searching && heldQuery !== shownQuery) setHeldQuery(shownQuery);
 
   // A section link or a revealed row ends the search: the field empties with the URL.
   const clearField = useCallback(() => {
     written.current = "";
+    typed.current = "";
     setFieldQuery("");
   }, []);
   const go = useCallback(
     (section: string, focus?: string) => {
+      keepSearch();
       clearField();
       router.history.push(sectionHref(section, focus));
     },
-    [router, clearField],
+    [router, clearField, keepSearch],
   );
   const reveal = useCallback(
     (key: string) => {
@@ -118,8 +146,14 @@ export function SettingsApp() {
     (root: HTMLDivElement | null) => {
       if (!root) return;
       const actions = {
-        back: () => router.history.back(),
-        forward: () => router.history.forward(),
+        back: () => {
+          keepSearch();
+          router.history.back();
+        },
+        forward: () => {
+          keepSearch();
+          router.history.forward();
+        },
         reveal,
         reset: (key: string) => {
           const current = store.getSnapshot();
@@ -133,7 +167,7 @@ export function SettingsApp() {
         removeCommands();
       };
     },
-    [router, store, reveal],
+    [router, store, reveal, keepSearch],
   );
   // A DEV-only category (Development) is never shown outside DEV builds, however it was reached.
   const section = shownSection(location.section, state.host?.dev_build === true);
@@ -160,6 +194,7 @@ export function SettingsApp() {
   }, [section, location.focus]);
   const select = (category: string) => {
     if (category === section && !searching) content.current?.scrollTo?.({ top: 0 });
+    keepSearch();
     clearField();
   };
   const submit = () => {
@@ -199,7 +234,7 @@ export function SettingsApp() {
       data-glass-controls={glassControlsOn(state) ? "" : undefined}
     >
       <aside className="sidebar">
-        <SearchField query={query} onQuery={setQuery} onSubmit={submit} />
+        <SearchField query={query} onQuery={setQuery} onSubmit={submit} onRest={keepSearch} />
         {/* The categories scroll under the search in the app's own thin scrollbar, the one the New Tab
             page's folder menu draws (Lucas 2026-11-11), never WebKit's. No title above the search and
             no notice under the list (Lawrence 2026-11-23: "remove settings header ... remove this
@@ -218,7 +253,18 @@ export function SettingsApp() {
               <DoctorNoticeSlot place="banner" />
             </Suspense>
           )}
-          {searching ? <SearchResults query={shownQuery} /> : <Outlet />}
+          <div className="search-swap" data-category-page="" data-shown={searching ? undefined : ""} inert={searching}>
+            <Activity mode={searching ? "hidden" : "visible"}>
+              <Outlet />
+            </Activity>
+          </div>
+          {heldQuery !== null && (
+            <div className="search-swap" data-shown={searching ? "" : undefined} inert={!searching}>
+              <Activity mode={searching ? "visible" : "hidden"}>
+                <SearchResults query={heldQuery} paused={!searching} />
+              </Activity>
+            </div>
+          )}
         </div>
       </main>
     </div>

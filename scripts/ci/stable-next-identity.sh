@@ -135,7 +135,7 @@ env ${timestamp[@]+"${timestamp[@]}"} CMUX_SIGN_MODE=all \
 signed_entitlements="$(codesign -d --entitlements :- "$app" 2>/dev/null)"
 for restricted in com.apple.application-identifier com.apple.developer.team-identifier keychain-access-groups \
   com.apple.developer.web-browser.public-key-credential; do
-  if grep -q "<key>$restricted</key>" <<<"$signed_entitlements"; then
+  if grep -q "<key>$restricted</key>" < <(printf '%s\n' "$signed_entitlements"); then
     echo "signed app claims $restricted, which needs the NIGHTLY profile" >&2
     exit 1
   fi

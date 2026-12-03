@@ -88,7 +88,7 @@ function PickerChips({
   const picked = useCloudAgentPicked();
   const onCloud = isCloudPickerActive(snapshot);
   const thisMac = localPickForCloud(snapshot);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
+  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked ?? null).harness : undefined;
   const picker = usePickerCatalog(
     snapshot.catalog,
     onCloud

@@ -295,6 +295,16 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
     /// The crash clock (tests set it).
     var now: () -> Date = { Date() }
     var crashReloads = PageCrashReloads()
+    /// The clock of a held page's timed retry (``PageWebView/scheduleHeldCrashRetry()``; tests set it).
+    var crashRetryClock: any Clock<Duration> = ContinuousClock()
+    /// Whether a held page may load again now; nil reads ``isShownForHealth`` (tests set it).
+    var isShownForCrashRetry: (@MainActor () -> Bool)?
+    /// The held page's next timed retry; nil when none is pending.
+    var heldCrashTimer: DemandTimer?
+    /// Tries of the held page since its crashes last fell inside ``PageCrashReloads/limit``.
+    var heldCrashRetries = 0
+    /// The held page's backoff ended while it was hidden: it loads again when it shows.
+    var heldCrashRetryWhenShown = false
     /// The page's process ended and its host holds it for the host's own answer: the crash notice and
     /// its Reload, or the host's automatic retry (the agent chat's ``reloadsAfterCrash`` false), or the
     /// notice after ``PageCrashReloads`` ran out. App health's repairs leave such a page alone: they
@@ -778,6 +788,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
             shouldFocusOnAttach = false
             focusPage()
         }
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeBackingProperties() {
@@ -801,6 +812,7 @@ public final class PageWebView: NSView, PageSurface, WKNavigationDelegate {
         setChromiumVisibility(true)
         onVisibilityChanged?(visible)
         healthFeed?.pageVisibilityChanged(self)
+        retryHeldCrashIfShown()
     }
 
     public override func viewDidChangeEffectiveAppearance() {
