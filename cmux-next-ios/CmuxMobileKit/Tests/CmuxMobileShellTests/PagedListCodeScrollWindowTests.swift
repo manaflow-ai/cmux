@@ -119,6 +119,7 @@ import UIKit
         var steps = 0
         var held = 0
         var stalled = 0
+        var progressed = Date()
         var furthest = -1
         // Its own budget inside the suite's minute: a slow or stuck run stops and says where.
         let started = Date()
@@ -131,15 +132,19 @@ import UIKit
             let line = "#\(steps) \(ms)ms y=\(Int(host.list.contentOffset.y)) h=\(Int(host.list.contentSize.height)) read=\(host.reading() ?? -1) model=\(first)...\(last) applies=\(c.applies) full=\(c.fullApplies) edits=\(c.membershipApplies) restores=\(c.restores) follows=\(c.followsNewest) newer=\(host.model.newerEdge) unseen=\(host.model.unseenNewest)"
             trace.append(line)
         }
-        while steps < 1500, stalled < 20, Date().timeIntervalSince(started) < 40 {
+        // Stuck: no row read further down for 3 s. At the end of the rows in memory the reader waits for
+        // the next ones from disk, as a person waits on the spinner (the combined build's spill took
+        // longer than 20 quick steps: fleet 104d14fb stopped at row 185 of 199 at the bottom).
+        while steps < 4000, Date().timeIntervalSince(progressed) < 3, Date().timeIntervalSince(started) < 40 {
             steps += 1
             let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
             host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
             host.frame()
-            // No row read further down than any before for 20 steps: the scroll is stuck (the list put
-            // it back, jumps back and forth, or the window never moved). Stop and say where.
+            // No row read further down than any before for 3 s: the scroll is stuck (the list put it
+            // back, jumps back and forth, or the window never moved). Stop and say where.
             let now = host.reading() ?? -1
             stalled = now > furthest ? 0 : stalled + 1
+            if now > furthest { progressed = Date() }
             furthest = max(furthest, now)
             if steps % 25 == 0 || stalled == 1 { note() }
             held = max(held, host.model.items.count, host.list.numberOfItems(inSection: 0))
@@ -172,7 +177,7 @@ import UIKit
         }
         note()
         let path = trace.suffix(30).joined(separator: " | ")
-        let stop = "stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
+        let stop = "stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) steps and \(String(format: "%.1f", Date().timeIntervalSince(progressed))) s without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
         #expect(host.top(rows - 1) != nil, "\(stop)")
         #expect(held <= size, "held \(held) rows, more than the window of \(size)")
         #expect(arrivedAt != nil, "the scroll never passed the middle")
