@@ -53,7 +53,9 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const search = useSearch({ strict: false }) as SettingsSearch;
   const { open } = search;
   const fromSend = cloud && search.fromSend;
-  const family = cloud ? search.provider?.trim().toLowerCase() : undefined;
+  // A link to the Mac's Models > Add (`focus=models.add.X`) is that card's: Cloud does not open its own setup beside it.
+  const forMacAdd = !!focus?.startsWith(MODELS_ADD_FOCUS + ".");
+  const family = cloud && !forMacAdd ? search.provider?.trim().toLowerCase() : undefined;
   const machine = family === "claude" ? search.machine : undefined;
   const environment = family === "claude" ? search.environment : undefined;
   const machineName = family === "claude" && !machine ? search.machineName : undefined;
@@ -307,16 +309,24 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     setup?.id === requestedId && family === "claude" && claudeConnected && !recoverySession && !setup?.target;
   const active = setup && !existingClaude ? providerById(setup.id) : undefined;
   // Cloud connects Claude one way, as Capy does: the token `claude setup-token` makes (Connect Claude
-  // runs it on this Mac; Paste a token instead takes one), which every Cloud machine gets for its chats.
+  // runs it on this Mac; Step 2 pastes one), which every Cloud machine gets for its chats. One exception:
+  // a chat whose token Claude rejected (its card's Set it up again, `recoverySession`) still signs in on
+  // its own machine. That sign-in switches that chat over (acpmux `use_claude_machine_login`); a new token
+  // would not reach it, since a chat stays bound to the token it started with.
   const allowClaudeToken =
-    active?.id === "claude" && (cloud || (!setup?.target && !visitMachine && !environment && !machineName));
+    active?.id === "claude" &&
+    (cloud ? !visitRecovery : !setup?.target && !visitMachine && !environment && !machineName);
   const allowChatGPTBrowser = active?.id === "chatgpt" && !setup?.target;
   // Cloud's Claude setup is part of the page (steps under the connections), never a dialog.
-  const inlineClaude = cloud && available && active?.id === "claude" && !rowAction;
-  // Leaving the in-page setup puts focus back where the dialog's would go (the row or Add button).
+  const inlineClaude = cloud && available && active?.id === "claude" && !rowAction && !visitRecovery;
+  // Closing the in-page setup (its ×, Cancel, or a saved token: `close()`) puts focus back where the
+  // dialog's would go (the row or Add button). A pick that replaces it with another form keeps that form's focus.
   const wasInlineClaude = useRef(false);
+  const closedInlineClaude = useRef(false);
   useEffect(() => {
-    if (wasInlineClaude.current && !inlineClaude)
+    const closed = closedInlineClaude.current;
+    closedInlineClaude.current = false;
+    if (wasInlineClaude.current && !inlineClaude && closed)
       focusRoute(returnFocus.current, "system", "Return focus from Cloud's closed Claude setup steps", {
         preventScroll: true,
       });
@@ -352,6 +362,7 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       trigger?.dataset.menu === `connection-${rowAction.connection.id}` &&
       !store.getSnapshot().models?.personal.connections.some((c) => c.id === rowAction.connection.id);
     returnFocus.current = trigger?.isConnected && !removingTrigger ? trigger : addButton.current;
+    closedInlineClaude.current = inlineClaude;
     setSelection((current) => (current === selection ? null : current));
     if (formError) clearError();
   };

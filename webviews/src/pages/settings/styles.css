@@ -5026,6 +5026,7 @@ button.menu-disclosure {
 }
 .models-claude-setup-intro > .row-help {
   margin: var(--ds-space-1) 0 0;
+  white-space: normal;
   text-wrap: pretty;
 }
 .models-claude-step {

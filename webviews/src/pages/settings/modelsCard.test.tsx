@@ -836,7 +836,6 @@ const setupPanel = () => document.querySelector<HTMLElement>("[data-models-claud
 test.each([
   ["no machine", "/settings/cloud?focus=card.cloudModels&provider=claude"],
   ["a machine", "/settings/models?provider=claude&machine=vm_b&open=1"],
-  ["a recovery visit", "/settings/models?provider=claude&machine=vm_b&recoverySession=chat-b&open=recovery"],
 ] as const)("Cloud Claude sets up with a setup token in the page (%s)", async (_, route) => {
   const rendered = await render(
     { ...mockModels.empty, cloudClaudeLogin: { phase: "idle", error: null, machine: "vm_b" } },
@@ -851,6 +850,23 @@ test.each([
   expect(action(setup, "connectClaude")).toBeNull();
   await click(action(setup, "connectClaudeToken")!);
   expect(rendered.provider.modelRuns).toEqual([{ action: "connectClaudeToken" }]);
+});
+
+// The one Cloud exception to the token: a chat whose token Claude rejected signs in on its own machine,
+// which switches that chat over (a new token would not reach it). No token steps beside it.
+test("a Cloud Claude recovery link signs in for the affected chat on its machine", async () => {
+  const rendered = await render(
+    { ...mockModels.claudeTokenOnly, cloudClaudeLogin: { phase: "connected", error: null, machine: "vm_a" } },
+    "/settings/cloud?focus=card.cloudModels&provider=claude&machine=vm_b&recoverySession=chat-b&open=1",
+  );
+  expect(setupPanel()).toBeNull();
+  const form = panel()!;
+  expect(form.querySelector("[data-models-claude-token]")).toBeNull();
+  expect(form.querySelector("[data-models-claude-form]")?.getAttribute("data-login")).toBe("idle");
+  await click(action(form, "connectClaude")!);
+  expect(rendered.provider.modelRuns).toEqual([
+    { action: "connectClaude", cloud: true, machine: "vm_b", recoverySession: "chat-b" },
+  ]);
 });
 
 test("Cloud Claude's in-page setup adds a pasted token and closes", async () => {

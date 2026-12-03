@@ -278,7 +278,7 @@ export function ModelConnectionDialog({
                 <ConnectionFooter busy={busy} onClose={dismiss} />
               </form>
             ))}
-          {!accountFamily && directClaude && !cloud && !(allowClaudeToken && tokenPending) && (
+          {!accountFamily && directClaude && (!cloud || recoverClaude) && !(allowClaudeToken && tokenPending) && (
             <ClaudeLoginForm
               models={models}
               cloud={cloud}

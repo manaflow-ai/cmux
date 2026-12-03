@@ -99,6 +99,17 @@ export function CloudClaudeSetup({
 }) {
   const claude = state ?? CLAUDE_IDLE;
   const running = useClaudeTokenSaved(claude, onDone);
+  // A refusal shows under the step that asked: Connect Claude's (and its Try Again or Cancel) under
+  // Step 1, Add Token's under Step 2, never both.
+  const [asked, setAsked] = useState<"connect" | "paste" | null>(null);
+  const connectRun: Run = (gesture, onVerificationFailure) => {
+    setAsked("connect");
+    return run(gesture, onVerificationFailure);
+  };
+  const pasteRun: Run = (gesture, onVerificationFailure) => {
+    setAsked("paste");
+    return run(gesture, onVerificationFailure);
+  };
   const titleId = useId();
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
@@ -136,7 +147,7 @@ export function CloudClaudeSetup({
         <div className="row-title">{t("settingsWindow.models.claude.step1")}</div>
         <CodeLine text={CLAUDE_SETUP_TOKEN_COMMAND} what="claude-setup-token" />
         {running || claude.error ? (
-          <ClaudeTokenStatus claude={claude} busy={busy} run={run} />
+          <ClaudeTokenStatus claude={claude} busy={busy} run={connectRun} />
         ) : (
           <div className="accounts-buttons">
             <Button
@@ -144,16 +155,23 @@ export function CloudClaudeSetup({
               className="button"
               data-models-action="connectClaudeToken"
               disabled={busy}
-              onClick={() => void run({ action: "connectClaudeToken" })}
+              onClick={() => void connectRun({ action: "connectClaudeToken" })}
             >
               {t("connect.claude.button")}
             </Button>
           </div>
         )}
+        {error && asked === "connect" && !claude.error && <ConnectionError>{error}</ConnectionError>}
       </div>
       <div className="models-claude-step" data-models-claude-step="2">
         <div className="row-title">{t("settingsWindow.models.claude.step2")}</div>
-        <ClaudeTokenForm busy={busy || running} run={run} error={error} onDone={onDone} onCancel={onCancel} />
+        <ClaudeTokenForm
+          busy={busy || running}
+          run={pasteRun}
+          error={asked === "paste" ? error : null}
+          onDone={onDone}
+          onCancel={onCancel}
+        />
       </div>
     </section>
   );
