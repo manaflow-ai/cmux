@@ -294,12 +294,17 @@ import UIKit
     @Test func aRunningTurnBehindTheWindowStaysInMemoryAndTheCapHoldsOnceItEnds() async throws {
         let store = Self.longChat(600)
         await Self.scrollUp(store, to: 200)
-        store.apply(.batch(SmoothChatTests.turn(600, finished: false)))
-        AgentChatSpillTests.fill(store, count: 300, from: 601)
-        #expect(store.turns.contains { $0.id == "t600" }, "the running turn went to disk")
-        store.apply(.update(.agentMessageChunk(text: " more", messageId: "m600")))
-        #expect(store.turns.first { $0.id == "t600" }?.answerMarkdown.hasSuffix("more") == true, "its stream found it")
-        store.apply(.turnResult(turnId: "t600", status: .completed, errorText: nil, at: Date(timeIntervalSince1970: 1_000_000)))
+        // A queue runs 300 turns behind the window (the trim moves them to disk as they end), then
+        // one that streams: the trim never takes it, and its chunks find it.
+        AgentChatSpillTests.fill(store, count: 300, from: 600)
+        store.apply(.batch(SmoothChatTests.turn(900, finished: false)))
+        for _ in 0 ..< 3 {
+            store.apply(.update(.agentMessageChunk(text: " more", messageId: "m900")))
+            #expect(store.turns.last?.id == "t900", "the running turn went to disk")
+        }
+        #expect(store.turns.last?.answerMarkdown.hasSuffix("more") == true, "its stream found it")
+        #expect(store.turns.count <= AgentChatStore.turnsCap, "turns held \(store.turns.count) > cap while it ran")
+        store.apply(.turnResult(turnId: "t900", status: .completed, errorText: nil, at: Date(timeIntervalSince1970: 1_000_000)))
         AgentChatSpillTests.fill(store, count: 10, from: 901)
         #expect(store.turns.count <= AgentChatStore.turnsCap, "turns held \(store.turns.count) > cap once the turn ended")
         Self.expectInOrder(store, "after the running turn ended")

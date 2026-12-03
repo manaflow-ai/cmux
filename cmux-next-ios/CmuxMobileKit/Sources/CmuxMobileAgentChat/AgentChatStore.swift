@@ -2199,7 +2199,8 @@ public final class AgentChatStore {
 
     /// The reader nears the bottom of the turns shown: the newer page on disk comes back below them.
     public func loadNewer() {
-        guard turnsOnDiskNewer > 0, !isLoadingNewer, newerDrain == nil else { return }
+        // (Only below a window: once a jump clears it, the newer disk is the move's alone.)
+        guard newerGapAfter != nil, turnsOnDiskNewer > 0, !isLoadingNewer, newerDrain == nil else { return }
         isLoadingNewer = true
         newerLoad = Task { @MainActor [weak self] in
             guard let self else { return }
@@ -2219,7 +2220,11 @@ public final class AgentChatStore {
     private func restoreNewer(_ page: [AgentTurn]) {
         isLoadingNewer = false
         newerLoad = nil
-        guard let gap = newerGapIndex else { return }
+        guard let gap = newerGapIndex else {
+            // A page with no window to land under would be lost: loads run only below a window.
+            assert(page.isEmpty, "a newer page landed with no reader's window")
+            return
+        }
         turnsOnDiskNewer = page.isEmpty ? 0 : max(0, turnsOnDiskNewer - page.count)
         newerSpilledIDs.subtract(page.map(\.id))
         let present = Set(turns.map(\.id))
@@ -2258,8 +2263,12 @@ public final class AgentChatStore {
         guard spillOlder(upTo: gap + 1) == gap + 1 else { return false }
         newerGapAfter = nil
         arrivedBehindWindow = 0
-        revision &+= 1
-        refreshDerived()
+        // The move is in place before anyone hears of the jump (an observer that asks for a newer
+        // page must find the newer disk taken).
+        defer {
+            revision &+= 1
+            refreshDerived()
+        }
         if turnsOnDiskNewer > 0 {
             newerDrain = Task { @MainActor [weak self] in
                 while let self {
