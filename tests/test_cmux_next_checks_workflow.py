@@ -3081,6 +3081,44 @@ class FastTierTriggers(unittest.TestCase):
                          "scripts/cmux-next/quarantine.json", "scripts/cmux-next/tests/fast-tier.test.sh"):
                 self.assertTrue(any(fnmatch.fnmatch(path, pattern) for pattern in paths), f"{event}: {path}")
 
+    def test_the_cloud_app_manifests_are_cargo_inputs_and_start_the_workflow(self):
+        from cargo_affected import Crate, crate_references, tree_inputs
+        from cargo_test_verdict import tested_crate_inputs
+        from ci_steps import load, nightly_gate_steps, route
+        from git_tree import GitTree
+
+        readers = {}
+        for name in ("cmux-cloud-start-core", "cmux-tui-core"):
+            directory = f"cmux-tui/crates/{name}"
+            readers[name] = Crate(name, directory, [directory], set(), set())
+        references = crate_references(ROOT, list(readers.values()))
+        inputs = tree_inputs(ROOT, "cmux-tui")
+        document = load_yaml(WORKFLOW.read_text(encoding="utf-8"))
+        triggers = document.get("on", document.get(True))
+        manifests = {
+            "first-party-apps/cloud/cmux-app.v2.json": {"cmux-cloud-start-core", "cmux-tui-core"},
+            "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json": {
+                "cmux-tui-core",
+            },
+        }
+        with GitTree(ROOT) as tree:
+            tested_inputs = {
+                name: set(tested_crate_inputs(tree, crate.dir))
+                for name, crate in readers.items()
+            }
+        table = load()
+        step = "cloud-manifest-admission"
+        for manifest, expected_readers in manifests.items():
+            self.assertIn(manifest, inputs)
+            self.assertEqual(expected_readers, references.get(manifest))
+            self.assertEqual(expected_readers, {name for name, paths in tested_inputs.items() if manifest in paths})
+            self.assertIn(step, route(table, [manifest], pr_scope=True, tier="pr").get("linux", []))
+            self.assertIn(step, nightly_gate_steps(table, [manifest], ["linux"]))
+            for event in ("pull_request", "push"):
+                with self.subTest(manifest=manifest, event=event):
+                    self.assertTrue(any(fnmatch.fnmatch(manifest, pattern) for pattern in triggers[event]["paths"]))
+        self.assertNotIn(step, nightly_gate_steps(table, ["first-party-apps/cloud/server/package.json"], ["linux"]))
+
 
 class NightlyControlPushAdmission(unittest.TestCase):
     def release_compile_requested(self, changed_path):

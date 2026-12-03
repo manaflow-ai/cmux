@@ -59,6 +59,9 @@ blob scripts/ci/stage-agent-detector.sh
 # crate outside cmux-tui/ (macos-cross.sh, cmux-tui-build-package.yml). Its
 # cmux-tui path dependencies are covered by `tree cmux-tui`.
 tree first-party-apps/cloud/server
+# The Cloud-start catalog tests read serves.ops in the source and bundled manifests.
+blob first-party-apps/cloud/cmux-app.v2.json
+blob Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/first-party/cloud/cmux-app.v2.json
 # `cmux vm` links the cmux VM API CLI crates (workers/cmux-vm/cli) in process.
 tree workers/cmux-vm/cli
 # Files cmux-tui crates compile in with include_str!/include_bytes! (cx-t3e5,

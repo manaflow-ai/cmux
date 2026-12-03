@@ -47,6 +47,7 @@ on:
       - scripts/ci/macos_stubs.py
       # Why: 2026-11-24-paths-1.md
       - backend/catalog/cloud-operations.json
+      - first-party-apps/cloud/cmux-app.v2.json
       - backend/packages/home-core/conformance/**
       - mux/packages/brain/conformance/**
       - skills/*/SKILL.md
@@ -482,6 +483,7 @@ on:
       - Resources/cmux-cli-path/**
       - Resources/theme-files/**
       - backend/catalog/cloud-operations.json
+      - first-party-apps/cloud/cmux-app.v2.json
       - backend/packages/home-core/conformance/**
       - mux/packages/brain/conformance/**
       - skills/*/SKILL.md
