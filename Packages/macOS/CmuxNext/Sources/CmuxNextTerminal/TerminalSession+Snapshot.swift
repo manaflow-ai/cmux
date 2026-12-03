@@ -51,6 +51,20 @@ extension TerminalSession {
 }
 
 extension TerminalSession {
+    /// Locks the live mirror to the owner's grid in stream order: the lock
+    /// is queued on the output lane behind every chunk received before this
+    /// event, so Ghostty reflows the same screen the owner reflowed. Every
+    /// `.resize` applies; the event is the PTY's size at this point in the
+    /// stream.
+    func applyCanonicalGrid(_ grid: TerminalGridSize) async {
+        if canonicalGrid != grid {
+            echo?.gridChanged()
+            digestRepair.gridChanged()
+        }
+        canonicalGrid = grid
+        surfaceView.applyAnnouncedGrid(grid)
+    }
+
     /// Restores GHOSTSNP bytes on the live surface's output lane, in stream
     /// order behind earlier output and the grid lock of the preceding
     /// `.resize` (a READY keeps that lock's generation and takes its size).
@@ -65,6 +79,7 @@ extension TerminalSession {
             // GhosttyNextKit 68ac618db), keeping the program's overrides.
             lane.restoreSnapshot(data, phase: GHOSTTY_SURFACE_SNAPSHOT_READY)
             await lane.drained()
+            if lane.lastReadyRestored { digestRepair.readyRestored() }
             return lane.lastReadyRestored
         case .history:
             await lane.waitForCapacity()
@@ -81,9 +96,11 @@ extension TerminalSession {
     /// fresh READY + history; on an error the IO asks as well.
     private func restoreLocalHistory(_ data: Data, _ local: TerminalLocalHistory, on lane: TerminalOutputLane) async -> Bool {
         lane.restoreLocalHistory(data, expectedRows: local.historyRows, digest: local.digest)
+        digestRepair.gridChanged() // the restore is the grid change: it reflows to the owner's new grid
         surfaceView.applyAnnouncedGrid(TerminalGridSize(columns: local.columns, rows: local.rows), restored: true)
         await lane.drained()
         let result = lane.lastLocalHistoryResult
+        if result != Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_ERROR.rawValue) { digestRepair.readyRestored() }
         guard result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_RESTORED.rawValue) else {
             noteLocalHistoryMismatch()
             return result == Int32(GHOSTTY_SURFACE_LOCAL_HISTORY_MISMATCH.rawValue)

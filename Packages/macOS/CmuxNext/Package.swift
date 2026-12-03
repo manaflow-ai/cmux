@@ -2682,6 +2682,8 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextCompat",
                 "CmuxNextCopyMode",
                 "CmuxNextDesign",
+                // VariantSwitch.terminalDigestRepair (TerminalSession+DigestRepair).
+                "CmuxNextDesignTokens",
                 "CmuxNextDictation",
                 "CmuxNextHibernation",
                 "CmuxNextIcons",
@@ -2704,6 +2706,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
             dependencies: [ // sorted: scripts/cmux-next/check-package-dependency-lists.py
                 "CmuxNextCompat",
                 "CmuxNextDesign",
+                "CmuxNextDesignTokens",
                 "CmuxNextDictation",
                 "CmuxNextTerminal",
                 "CmuxNextTerminalFind",
