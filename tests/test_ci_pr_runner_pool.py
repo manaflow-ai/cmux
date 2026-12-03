@@ -2836,7 +2836,7 @@ IOS_SLOTS = {MINI: 40, ROOT_MINI: 10, IOS_SIM: 2}
 
 # test-ios.yml's per-job Xcode pin: only on an owned Mac, and never for a fork's pull request.
 # feat-cmux-next pushes run test-ios on the owned minis too (adaccb5c3755), so they read the pin.
-IOS_XCODE_PIN = ("${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-')) && (github.event_name == 'workflow_dispatch' || "
+IOS_XCODE_PIN = ("${{ startsWith(needs.runner.outputs.label, 'glaeda-') && (github.event_name == 'workflow_dispatch' || "
                  "github.event_name == 'push' || "
                  "github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}")
 
@@ -4608,7 +4608,7 @@ class IOSWiring(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", step["env"])
         screenshots = jobs["screenshots"]
         self.assertEqual(env_of(screenshots)["CMUX_CI_XCODE_APP"],
-                         "${{ (startsWith(needs.runner.outputs.label, 'glaeda-') || startsWith(needs.runner.outputs.label, 'mac-')) && vars.CMUX_CI_XCODE_APP_PR || '' }}")
+                         "${{ startsWith(needs.runner.outputs.label, 'glaeda-') && vars.CMUX_CI_XCODE_APP_PR || '' }}")
         capture = next(step for step in screenshots["steps"] if step.get("name") == "Capture screenshots")
         self.assertEqual(capture["env"]["SNAPSHOT_DERIVED_DATA_PATH"],
                          "${{ runner.temp }}/cmux-ios-snapshot-derived-data")

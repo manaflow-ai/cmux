@@ -184,17 +184,14 @@ pub const CAPACITY_MAX_WAIT_MS: u64 = 300_000;
 /// lifts itself; a capacity wait is [`capacity_wait`]. A refused connection (`error` says
 /// `ECONNREFUSED`: the inference gateway is down, [`super::turn_errors::is_refused_connection`])
 /// is a transport error waited out the same way, with capacity's capped waits: its outage ends
-/// when the gateway listens again, which four attempts over 26 minutes may not see. So is a
-/// route whose upstream account needs reauth ([`super::turn_errors::is_route_account_signed_out`]):
-/// it ends when that account is signed in or skipped, and it is never drawn as capacity. Every
-/// other transport error keeps its configured attempts. Off (`[]`) stays off.
+/// when the gateway listens again, which four attempts over 26 minutes may not see. Every other
+/// transport error keeps its configured attempts. Off (`[]`) stays off.
 pub(in crate::hub) fn waits_it_out(reason: RetryReason, error: &str, delays: &[u64]) -> bool {
     let outage = match reason {
         RetryReason::Capacity | RetryReason::RateLimit | RetryReason::Disk => true,
         RetryReason::Transport => {
             super::turn_errors::is_refused_connection(error)
                 || super::turn_errors::is_route_refused(error)
-                || super::turn_errors::is_route_account_signed_out(error)
         }
         RetryReason::AgentExited | RetryReason::Context => false,
     };

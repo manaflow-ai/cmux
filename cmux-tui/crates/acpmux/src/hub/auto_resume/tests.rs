@@ -581,10 +581,6 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     // (`turn_errors::is_route_refused`, lane VMs 2026-11-29 02:08Z).
     let route = crate::turn_errors::route_refused_text();
     assert!(super::waits_it_out(RetryReason::Transport, &route, &delays));
-    // A route whose upstream account needs reauth is waited out the same way, never as capacity
-    // (`turn_errors::is_route_account_signed_out`, scw-1 2026-12-01).
-    let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
-    assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
     assert!(!super::waits_it_out(RetryReason::AgentExited, refused, &delays));
     assert!(!super::waits_it_out(RetryReason::RateLimit, "", &[]));

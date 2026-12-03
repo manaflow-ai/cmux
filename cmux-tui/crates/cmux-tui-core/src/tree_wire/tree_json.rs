@@ -443,12 +443,11 @@ fn screen_in_tree(state: &State, id: u64) -> Option<(&Workspace, usize, &crate::
         .and_then(|workspace| state.workspace_index(*workspace))
         .and_then(|index| state.workspaces.get(index))
         && let Some(index) = found(workspace)
-        && let Some(screen) = workspace.screens.get(index)
     {
-        return Some((workspace, index, screen));
+        return Some((workspace, index, &workspace.screens[index]));
     }
     state.workspaces.iter().find_map(|workspace| {
-        found(workspace).and_then(|index| Some((workspace, index, workspace.screens.get(index)?)))
+        found(workspace).map(|index| (workspace, index, &workspace.screens[index]))
     })
 }
 

@@ -530,22 +530,6 @@ pub fn validate(file: &RouteFile) -> Result<(), RouteError> {
     validate_contents(file)
 }
 
-/// Refuses a route secret that is not a reference (`keychain:`, `env:`, `file:`): the secret
-/// itself (`route.secret_inline`) or an `op://` one, before anything reads or sends it.
-pub fn reference_check(secret: &str) -> Result<(), RouteError> {
-    if secret.starts_with("op://") {
-        return Err(RouteError::BadParams(
-            "op:// references are not supported yet: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, or store the secret in the Keychain and pass keychain:SERVICE/ACCOUNT".into(),
-        ));
-    }
-    if !is_reference(secret) {
-        return Err(RouteError::SecretInline(
-            "secret must be a reference (keychain:SERVICE/ACCOUNT, env:VAR or file:/ABSOLUTE/PATH), never the secret itself: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, which stores it in the Keychain, or store it there yourself and pass keychain:SERVICE/ACCOUNT".into(),
-        ));
-    }
-    Ok(())
-}
-
 fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
     for url in
         [&file.anthropic_base_url, &file.openai_base_url, &file.health_url].into_iter().flatten()
@@ -554,8 +538,18 @@ fn validate_contents(file: &RouteFile) -> Result<(), RouteError> {
             return Err(RouteError::BadParams(format!("{url:?} is not an http(s) URL")));
         }
     }
-    if let Some(secret) = &file.secret {
-        reference_check(secret)?;
+    match &file.secret {
+        Some(s) if s.starts_with("op://") => {
+            return Err(RouteError::BadParams(
+                "op:// references are not supported yet: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, or store the secret in the Keychain and pass keychain:SERVICE/ACCOUNT".into(),
+            ));
+        }
+        Some(s) if !is_reference(s) => {
+            return Err(RouteError::SecretInline(
+                "secret must be a reference (keychain:SERVICE/ACCOUNT, env:VAR or file:/ABSOLUTE/PATH), never the secret itself: add a model key with `cmux cloud connect api-key --provider anthropic|openai`, which stores it in the Keychain, or store it there yourself and pass keychain:SERVICE/ACCOUNT".into(),
+            ));
+        }
+        _ => {}
     }
     for (name, value) in &file.headers {
         if name.is_empty() || name.contains([':', '\n', '\r']) {

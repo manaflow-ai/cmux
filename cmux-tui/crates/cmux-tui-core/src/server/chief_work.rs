@@ -495,9 +495,7 @@ fn chief_plans(sessions: &[&Value], children: &HashSet<String>) -> Vec<Value> {
             let plan = plan(s);
             (!plan.is_null()).then(|| {
                 let mut row = agent(s);
-                if let Some(fields) = row.as_object_mut() {
-                    fields.insert("plan".into(), plan);
-                }
+                row["plan"] = plan;
                 row
             })
         })

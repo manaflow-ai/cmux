@@ -138,15 +138,9 @@ const PAGE_BYTES: u64 = 131072;
 /// How long the run waits for every chat log to be read, and how often it asks.
 const ALL_LOGS: Duration = Duration::from_secs(120);
 const ALL_LOGS_POLL: Duration = Duration::from_millis(50);
-/// When, after the restarted daemon was spawned, its timed sends start (`restartSendFirstTokenUs`):
-/// past startup's background passes (cold segments, retention, packs), the same wait at every
-/// size. The first send right after the restart is kept beside them (`restartFirstSendUs`).
-const RESTART_SETTLE_MS: u64 = 1500;
-/// How many sends the restart's time to first token is the median of: one send's swing (10 to
-/// 18 ms on one host, the same build) decided the size ratio's max on its own.
-const RESTART_SENDS: usize = 7;
-/// When, after the restarted daemon was spawned, the sweep sends once more (`restartSendAfterUs`).
-const RESTART_SEND_AFTER_MS: [u64; 1] = [4000];
+/// When, after the restarted daemon was spawned, the sweep sends again (`restartSendAfterUs`):
+/// past startup's background passes, so a slower first send names startup work, not size.
+const RESTART_SEND_AFTER_MS: [u64; 2] = [1500, 4000];
 
 /// The longest a size sweep waits for a chat's adoption checkpoint before its restart.
 const ADOPTION_CHECKPOINT_WITHIN: Duration = Duration::from_secs(300);
@@ -2713,19 +2707,9 @@ fn size_run(label: &str, bytes: u64) -> Value {
         .and_then(|p| oldest_seq(&p))
         .zip(last_before_restart)
         .is_some_and(|(seq, before)| seq > before);
-    let restart_first = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
+    let restart_send = send_first_token(&mut rpc, &id, &format!("size {label} restarted"));
     let (restart_rss, restart_peak_rss) = daemon.rss();
     let restart_maps = daemon.rss_maps();
-    // The timed sends: the median of `RESTART_SENDS` once startup's passes settle, so the size
-    // ratio reads the chat's size, not one send's luck.
-    let since = daemon.spawned.elapsed().as_millis() as u64;
-    std::thread::sleep(Duration::from_millis(RESTART_SETTLE_MS.saturating_sub(since)));
-    let restart_sends: Vec<Result<u64, Value>> = (0..RESTART_SENDS)
-        .map(|round| send_first_token(&mut rpc, &id, &format!("size {label} restarted {round}")))
-        .collect();
-    let restart_samples: Vec<u64> =
-        restart_sends.iter().filter_map(|r| r.as_ref().ok().copied()).collect();
-    let restart_send_error = restart_sends.iter().find_map(|r| r.as_ref().err().cloned());
     // The same send again once startup's background passes (cold segments, retention, packs)
     // have had time to run: a first send slower than these waited on startup work, not on size.
     let restart_send_after: Vec<(u64, Result<u64, Value>)> = RESTART_SEND_AFTER_MS
@@ -2798,8 +2782,8 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "restartAttachMs": restart_attach_ms, "restartAttachError": restart_attach.as_ref().err(),
         "restartAllLogsMs": restart_all_logs.as_ref().ok(),
         "restartAllLogsError": restart_all_logs.as_ref().err(), "restartAdopted": adopted,
-        "restartSendFirstTokenUs": median(&restart_samples),
-        "restartSendError": restart_send_error,
+        "restartSendFirstTokenUs": restart_send.as_ref().ok(),
+        "restartSendError": restart_send.as_ref().err(),
         "restartSendAfterUs": restart_send_after.iter()
             .map(|(after, r)| json!({"afterMs": after, "us": r.as_ref().ok(), "error": r.as_ref().err()}))
             .collect::<Vec<_>>(),
@@ -2815,10 +2799,6 @@ fn size_run(label: &str, bytes: u64) -> Value {
         "homeBytes": home_bytes, "freeBytes": free,
     });
     result["mallocPhases"] = malloc_phases;
-    // Beside the json! above, which is at serde_json's macro recursion limit.
-    result["restartSendSamplesUs"] = json!(restart_samples);
-    result["restartFirstSendUs"] = json!(restart_first.as_ref().ok());
-    result["restartFirstSendError"] = json!(restart_first.as_ref().err());
     if let Some(out) = std::env::var_os("FAST_CHECKS_OUT") {
         let out = PathBuf::from(out);
         std::fs::create_dir_all(&out).unwrap();

@@ -177,7 +177,7 @@ pub fn write_class_of<S: AsRef<str>>(args: &[S]) -> Class {
         ["api", rest @ ..] => {
             let put = rest
                 .windows(2)
-                .any(|w| matches!(w, [flag, m] if matches!(*flag, "-X" | "--method") && m.eq_ignore_ascii_case("PUT")))
+                .any(|w| matches!(w[0], "-X" | "--method") && w[1].eq_ignore_ascii_case("PUT"))
                 || rest.iter().any(|w| {
                     w.strip_prefix("--method=")
                         .or_else(|| w.strip_prefix("-X="))
@@ -186,7 +186,10 @@ pub fn write_class_of<S: AsRef<str>>(args: &[S]) -> Class {
             let path = api_path(rest);
             let segs: Vec<&str> = path.trim_start_matches('/').split(['/', '?']).collect();
             let merge = segs.windows(3).any(|w| {
-                matches!(w, ["pulls", n, "merge"] if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+                w[0] == "pulls"
+                    && !w[1].is_empty()
+                    && w[1].bytes().all(|b| b.is_ascii_digit())
+                    && w[2] == "merge"
             });
             if put && merge { Class::MergeCritical } else { Class::Reader }
         }
@@ -442,14 +445,11 @@ impl Budget {
             .collect();
         if in_minute.len() >= minute_cap {
             // The write that frees a slot is the one `minute_cap` back from the newest.
-            let freeing = in_minute.len().checked_sub(minute_cap).and_then(|at| in_minute.get(at));
-            let next = freeing.copied().unwrap_or(now_ms).saturating_add(MINUTE_MS);
+            let next = in_minute[in_minute.len() - minute_cap] + MINUTE_MS;
             return Err(write_refusal("write_pace", caller, class, next, now_ms));
         }
         if self.writes.len() >= hour_cap {
-            let freeing =
-                self.writes.len().checked_sub(hour_cap).and_then(|at| self.writes.get(at));
-            let next = freeing.map_or(now_ms, |(t, _)| *t).saturating_add(HOUR_MS);
+            let next = self.writes[self.writes.len() - hour_cap].0 + HOUR_MS;
             let top = self.pool_ledger(Pool::Write, now_ms);
             return Err(write_refusal("write_hour", caller, class, next, now_ms).with_top(&top));
         }

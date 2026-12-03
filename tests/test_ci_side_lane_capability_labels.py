@@ -38,7 +38,7 @@ READ = "vars.CI_SIDE_LANE_RUNNER"
 WRAPPED = ("(vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || "
            "vars.CI_SIDE_LANE_RUNNER)")
 # A read in value position: the label the route picks. A read as a function argument or either side of a
-# comparison is a condition ((startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-') || vars.CI_SIDE_LANE_RUNNER == 'mac-std' || vars.CI_SIDE_LANE_RUNNER == 'mac-light'), X != vars.CI_SIDE_LANE_RUNNER)
+# comparison is a condition (startsWith(vars.CI_SIDE_LANE_RUNNER, 'glaeda-side-'), X != vars.CI_SIDE_LANE_RUNNER)
 # and stays a string.
 BARE_READ = re.compile(r"(?<![\w.(])(?<!!= )(?<!== )vars\.CI_SIDE_LANE_RUNNER(?!\w)(?! *(?:==|!=|,))")
 SIDE_LABEL = "glaeda-side-std-xcode-26.6"

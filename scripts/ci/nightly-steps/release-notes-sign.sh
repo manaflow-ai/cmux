@@ -34,11 +34,11 @@ signed=("notes/$NIGHTLY_BUILD.json" notes/index.json)
 # notes/pr-index.json: each PR number to the first build that shipped it, merged into the
 # published (verified) copy. A first publish (404) seeds it from the notes the index lists; any
 # other failure to read or verify it skips it, so a bad fetch never overwrites the history.
-pr_status="$(curl -sSL --retry 3 --retry-delay 5 -A "cmux-release-notes/1" -o notes/previous-pr-index.json -w '%{http_code}' \
+pr_status="$(curl -sSL -A "cmux-release-notes/1" -o notes/previous-pr-index.json -w '%{http_code}' \
   "$NIGHTLY_NEXT_FEED_BASE/notes/pr-index.json" || true)"
 pr_args=()
 if [ "$pr_status" = 200 ] \
-   && curl -fsSL --retry 3 --retry-delay 5 -A "cmux-release-notes/1" -o notes/previous-pr-index.json.sig "$NIGHTLY_NEXT_FEED_BASE/notes/pr-index.json.sig" \
+   && curl -fsSL -A "cmux-release-notes/1" -o notes/previous-pr-index.json.sig "$NIGHTLY_NEXT_FEED_BASE/notes/pr-index.json.sig" \
    && python3 scripts/cmux-next/release-notes.py verify --public-key "$CONTENT_PUBLIC_KEY" notes/previous-pr-index.json; then
   pr_args=(--previous notes/previous-pr-index.json)
 elif [ "$pr_status" = 404 ]; then

@@ -25,7 +25,7 @@ import sys
 
 RUNTIME_ONLY = frozenset({
     "agent-inventory-watch-admission-v1", "agent-inventory-watch-v1",
-    "agent-session-attach-v1", "agent-session-attention-v1", "agent-session-btw-v1", "agent-session-host-call-v1", "agent-session-children-v1", "agent-session-content-v1", "agent-session-context-v1", "agent-session-folders-v1", "agent-session-fork-v1", "agent-session-fork-live-v1", "agent-session-login-v1", "agent-session-login-machine-v1", "agent-session-login-settings-v1", "agent-session-observe-v1", "agent-session-page-bytes-v1",
+    "agent-session-attach-v1", "agent-session-attention-v1", "agent-session-btw-v1", "agent-session-host-call-v1", "agent-session-children-v1", "agent-session-content-v1", "agent-session-context-v1", "agent-session-folders-v1", "agent-session-fork-v1", "agent-session-login-v1", "agent-session-login-machine-v1", "agent-session-login-settings-v1", "agent-session-observe-v1", "agent-session-page-bytes-v1",
     "agent-session-member-v1", "agent-session-queue-decision-v1", "agent-session-steer-v1",
     "agent-session-presence-v1", "agent-session-settings-v1", "agent-session-share-events-v1", "agent-session-side-v1", "agent-session-start-claude-team-route-v1", "agent-session-start-keyed-reason-v1", "agent-session-start-v1",
     "agent-session-start-vm-kind-v1", "agent-session-start-model-v1", "agent-session-start-permission-mode-v1", "agent-session-start-mode-v1", "agent-session-start-no-cwd-v1", "agent-session-trust-v1", "agent-session-trust-vm-kind-v1",

@@ -203,9 +203,6 @@ pub fn is_context_overflow(message: &str) -> bool {
 /// failure (`recovery::auth_kind`: not one that says the provider was unreachable), a bad
 /// request, a refused permission ([`is_refused_request`]) and anything else are not: None.
 pub fn transient_cause(error: &str) -> Option<&'static str> {
-    if is_route_account_signed_out(error) {
-        return Some("transport");
-    }
     if (is_limit_error(error) && !is_gateway_error(error))
         || crate::recovery::auth_kind(error).is_some()
         || is_refused_request(error)
@@ -254,12 +251,6 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
     if is_route_refused(raw) || is_route_refused(shown) {
         return Some("transport");
     }
-    // The model route's own upstream account needs a fresh sign-in (`route_account_signed_out`):
-    // not capacity, and not this chat's sign-in either. Waited out with capped waits until the
-    // route's operator signs that account in or the route picks another.
-    if is_route_account_signed_out(raw) || is_route_account_signed_out(shown) {
-        return Some("transport");
-    }
     if (is_limit_error(raw) && !is_usage_limit_error(raw) && !is_gateway_error(raw))
         || (is_limit_error(shown) && !is_usage_limit_error(shown) && !is_gateway_error(shown))
         || crate::recovery::auth_kind(raw).is_some()
@@ -289,19 +280,6 @@ pub fn resume_cause(raw: &str, shown: &str) -> Option<&'static str> {
         return transient_cause(shown).or(Some("agent_exited"));
     }
     transient_cause(raw).or_else(|| transient_cause(shown))
-}
-
-/// Whether `message` is a model route's 5xx saying the upstream account it picked cannot sign in
-/// (the detector `route_account_signed_out`): "503 Service Unavailable: refresh selected
-/// account: token refresh previously failed (401): refresh_token_expired: ... reauth required".
-/// Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING". scw-1 2026-12-01
-/// 00:05Z: all 8 chats shown "paused: capacity" were this 503, its failure recorded 2 to 6 weeks
-/// earlier, and none was a model overload. Waiting does not make capacity appear here; only the
-/// route's operator signing that account in (or the route skipping it) does, so the chat says so.
-pub fn is_route_account_signed_out(message: &str) -> bool {
-    let m = message.to_lowercase();
-    is_gateway_error(message)
-        && (m.contains("reauth required") || m.contains("token refresh previously failed"))
 }
 
 /// What a joined machine's turn says when the hub refused this machine's credential

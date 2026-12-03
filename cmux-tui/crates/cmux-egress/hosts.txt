@@ -29,16 +29,6 @@ accounts.google.com
 # when: when an agent uses your Vertex key
 # off: remove the Google Cloud key
 aiplatform.googleapis.com
-# the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux)
-# sends: a plain download request, no account data
-# when: when you install Antigravity
-# off: don't install Antigravity
-antigravity-cli-auto-updater-974169037036.us-central1.run.app
-# the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches
-# sends: a plain download request, no account data
-# when: when you install Antigravity from the agent picker or `acpmux harness install antigravity`
-# off: don't install Antigravity
-antigravity.google
 # cmux's chat relay API on staging, only when chosen
 # sends: your chatmux session's messages and your account token
 # when: only when you choose staging
@@ -514,11 +504,6 @@ somafm.com
 # when: when a Cloud machine's crates cache needs a `.crate` neither the machine nor a peer has
 # off: create `/etc/cmux/crates-cache.disabled` on the Cloud machine
 static.crates.io
-# the Antigravity CLI build the manifest names, checked against its sha512 by Google's installer
-# sends: a plain download request, no account data
-# when: when you install Antigravity
-# off: don't install Antigravity
-storage.googleapis.com
 # a STUN server for the phone and remote-desktop links when the link names none: it learns only the device's public address, no session traffic
 # sends: a STUN probe: only the device's public address
 # when: when a phone or remote-desktop link starts and names no STUN server

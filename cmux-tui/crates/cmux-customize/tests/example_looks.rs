@@ -283,7 +283,6 @@ fn every_look_installed_over_the_others_puts_its_theme_on() {
 fn every_look_and_theme_says_what_it_looks_like_in_a_few_plain_words() {
     let mut checked = 0;
     // A look's own folder, and each folder of this repo the gallery lists (the app profiles).
-    // affected-reads: examples/looks
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
     let listed = setup::looks::catalog()
         .unwrap()
