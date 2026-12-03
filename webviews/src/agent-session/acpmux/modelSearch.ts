@@ -1,14 +1,18 @@
 // The model picker's search over a catalog of any size (a router's thousands of models): each
 // model's search keys are made once, when the picker's catalog is indexed, and a typed key filters
 // only what it must. A query that narrows an earlier one (typing on) filters that one's matches; a
-// query seen a moment ago (a deleted letter) is the same result again. Matches keep the catalog's
-// order, so the first row is the same whichever way the result was reached.
+// query seen a moment ago (a deleted letter) is the same result again. The filter keeps the catalog's
+// order, and each harness's matches are then ordered the one way the picker orders them
+// (modelRank.ts: stronger matches first, a line's higher versions first), so the first row is the
+// same whichever way the result was reached.
+import { matchStrength, newestFirstBySection } from "./modelRank";
 import { acpmuxPerf } from "./perf";
 import {
   fitsKeys,
   narrows,
   queryFlatWords,
   searchKeys,
+  settledWords,
   type ParsedQuery,
   type QueryModel,
   type SearchKeys,
@@ -16,7 +20,8 @@ import {
 
 export type SearchRow<M, E> = { model: M; entry: E; keys: SearchKeys };
 
-type Result<M, E> = { query: ParsedQuery; rows: readonly SearchRow<M, E>[] };
+/// A query's matches in catalog order (`rows`, what a narrowing query filters) and as listed (`ranked`).
+type Result<M, E> = { query: ParsedQuery; rows: readonly SearchRow<M, E>[]; ranked: readonly SearchRow<M, E>[] };
 
 /// The results kept for a deleted letter or a narrowing query: a query's few last steps.
 const HISTORY = 32;
@@ -51,23 +56,24 @@ export class ModelSearchIndex<M extends QueryModel, E> {
     this.rows = rows;
   }
 
-  /** The rows `query` finds, in catalog order. The same query gives the same array. When none fits
+  /** The rows `query` finds, each harness's in the picker's order (modelRank.ts), harnesses in catalog
+   * order. The same query gives the same array. When none fits
    * and the query ends with an effort or fast word still being typed ("opus 5.5 m" on the way to
    * "medium"), those words wait, as matchingModels does: the rows the rest of the query finds stay. */
   find(query: ParsedQuery): readonly SearchRow<M, E>[] {
-    const rows = this.findExact(query);
-    if (rows.length > 0 || !query.typing) return rows;
+    const result = this.findExact(query);
+    if (result.rows.length > 0 || !query.typing) return result.ranked;
     const { typing, ...rest } = query;
-    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) });
+    return this.findExact({ ...rest, words: query.words.slice(0, query.words.length - typing.length) }).ranked;
   }
 
-  private findExact(query: ParsedQuery): readonly SearchRow<M, E>[] {
+  private findExact(query: ParsedQuery): Result<M, E> {
     const key = queryKey(query);
     const kept = this.history.get(key);
     if (kept) {
       this.history.delete(key);
       this.history.set(key, kept);
-      return kept.rows;
+      return kept;
     }
     const start = performance.now();
     // The fewest rows an earlier query found that hold every match of this one.
@@ -76,10 +82,18 @@ export class ModelSearchIndex<M extends QueryModel, E> {
       if (result.rows.length < from.length && narrows(result.query, query)) from = result.rows;
     const flatWords = queryFlatWords(query);
     const rows = from.filter((row) => fitsKeys(row.keys, row.model, query, flatWords));
-    this.history.set(key, { query, rows });
+    const words = settledWords(query);
+    const ranked = newestFirstBySection(
+      rows,
+      (row) => row.entry,
+      (row) => row.model.name,
+      (row) => matchStrength(row.model.name, words),
+    );
+    const result = { query, rows, ranked };
+    this.history.set(key, result);
     if (this.history.size > HISTORY) this.history.delete(this.history.keys().next().value!);
     recordFilter(performance.now() - start);
-    return rows;
+    return result;
   }
 }
 

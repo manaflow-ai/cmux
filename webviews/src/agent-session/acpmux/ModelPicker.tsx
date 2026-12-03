@@ -41,7 +41,16 @@ import { CHAT_COLUMN, MODEL_PICKER_MIN_HEIGHT, type ModelPickerProps } from "./m
 import { curatedSections, modelSections } from "./modelSections";
 import { ModelSearchIndex } from "./modelSearch";
 import { SHORTCUT_ACTIONS, useShortcut } from "./shortcuts";
-import { effortWords, fitsQuery, matchingModels, modelEffort, parseQuery, type ParsedQuery } from "./modelQuery";
+import {
+  effortWords,
+  fitsQuery,
+  matchingModels,
+  modelEffort,
+  parseQuery,
+  settledWords,
+  type ParsedQuery,
+} from "./modelQuery";
+import { matchStrength, newestFirst, newestFirstBySection } from "./modelRank";
 import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
@@ -125,8 +134,12 @@ function quickSections(
 ): { shown: ModelChoice[]; more: ModelChoice[] } {
   const { latest, older } = sectionsFor(entry, lang);
   const all = groupChoices([...latest, ...older], model).filter(usable);
-  return relevantModelSections(all, entry?.top, model);
+  const { shown, more } = relevantModelSections(all, entry?.top, model);
+  // A harness's own menu may name a line's older version first: each line lists newest first.
+  return { shown: [...newestFirst(shown, choiceName)], more: [...newestFirst(more, choiceName)] };
 }
+
+const choiceName = (choice: { name: string }) => choice.name;
 
 /// A harness's models, each once: curated top models, else each family's newest (`latest`), then
 /// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
@@ -175,7 +188,12 @@ function sectionsFor(
       },
     ];
   });
-  const sections = curatedSections(modelSections(choices, entry.name), entry.top);
+  const curated = curatedSections(modelSections(choices, entry.name), entry.top);
+  // Each line newest first in its places (modelRank.ts): a curated menu may list Fable 5.1 before 5.2.
+  const sections = {
+    latest: [...newestFirst(curated.latest, choiceName)],
+    older: [...newestFirst(curated.older, choiceName)],
+  };
   choiceCache.set(entry, { lang, sections });
   return sections;
 }
@@ -1298,6 +1316,7 @@ export function ModelPicker(props: ModelPickerProps) {
     // Harnesses set up here first, then those a pick signs in first.
     const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
     const found = searchModels(searchable, typed, lang);
+    const words = settledWords(typed);
     // A model several providers serve is one match, at its best-ranked provider's row.
     const groupOf = new Map<ModelChoice, ModelChoice>();
     for (const entry of new Set(found.map((match) => match.entry))) {
@@ -1310,7 +1329,7 @@ export function ModelPicker(props: ModelPickerProps) {
           );
     }
     const seen = new Set<ModelChoice>();
-    return found.flatMap(({ model: match, entry }) => {
+    const rows = found.flatMap(({ model: match, entry }) => {
       const model = groupOf.get(match) ?? match;
       if (seen.has(model)) return [];
       seen.add(model);
@@ -1328,9 +1347,19 @@ export function ModelPicker(props: ModelPickerProps) {
           ...(setup ? { setupNote: setup } : {}),
           ...(effort ? { effort } : {}),
           ...(typed.fast ? { fast: true } : {}),
+          match: matchStrength(model.name, words),
         },
       ];
     });
+    // Each harness's stronger matches first, then a line's higher versions (modelRank.ts).
+    return [
+      ...newestFirstBySection(
+        rows,
+        (row) => row.family,
+        choiceName,
+        (row) => row.match,
+      ),
+    ];
   };
   // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
   // harness with numbered top models and the rest under More models.
