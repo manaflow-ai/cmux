@@ -24,6 +24,8 @@ pub(in super::super) const JAPANESE: AppControlMessages = AppControlMessages {
     unexpected_argument: "予期しない引数「{value}」。--help でオプションを確認してください",
     missing_value: "{flag} には値が必要です",
     arg_shape: "--arg には 名前=値 が必要です (「{value}」は不正)",
+    unknown_action_argument: "{flag} は `{action}` の引数ではありません。{usage}",
+    extra_values: "`{action}` がフラグなしで受け取る値は {count} 個です。「{value}」は多すぎます。{usage}",
     flag_bool: "{flag} には true か false を指定してください (「{value}」は不正)",
     no_app: "cmux アプリが見つかりません: cmux のターミナル内で実行するか、アプリ同梱の cmux を使うか、--app-socket パス を指定してください",
     unreachable: "cmux アプリが {path} で動作していません ({error})",
