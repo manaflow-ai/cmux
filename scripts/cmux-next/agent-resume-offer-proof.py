@@ -156,7 +156,7 @@ try:
     if os.path.exists(SOCKET):
         os.unlink(SOCKET)
     env = {"HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
-           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation",
+           "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_NO_ACTIVATE": "1", "CMUX_NEXT_SOCKET_MODE": "automation", "CMUX_NEXT_SKIP_ONBOARDING": "1",
            "CMUX_NEXT_CONFIG_FILE": CONFIG, "CMUX_NEXT_GHOSTTY_CONFIG": GHOSTTY, "CMUX_NEXT_CHIEF_ISOLATED": "1",
            "CMUX_NEXT_CHIEF_HOME": os.path.join(SCRATCH, "chief"), "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1000,640"}
     log_path = os.path.join(opts.out, "app.log")
@@ -181,7 +181,8 @@ try:
     # The toast's entrance: the offer travels daemon -> subscribe -> app, then animates in (a
     # bounded settle for the picture only; the toast's arrival is proven by the daemon tests).
     time.sleep(2.0)  # sleep-ok: the entrance animation settles before the shot
-    shot(app.pid, "1-terminal-agy.png")
+    main = next((w for w in windows(app.pid) if w.get("is_on_screen") and w.get("title", "").startswith("cmux")), None)
+    shot(app.pid, "1-terminal-agy.png", main.get("window_id") if main else None)
 
     # Settings opens as a page (cmux.settings): in its own window, or as a tab of the main window.
     # Wait until the page painted, then shoot the on-screen window that shows it.
