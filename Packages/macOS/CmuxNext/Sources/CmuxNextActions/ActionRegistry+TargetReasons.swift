@@ -28,10 +28,11 @@ public enum ActionTargetReasons {
 
     /// Refuses `invocation` with the action's target reason, if it has one. Quiet: a caller gets
     /// the reason; a shortcut or menu run shows nothing, as for an action that is disabled
-    /// (`bind(_:unavailable:)`) or out of context (`requires`).
+    /// (`bind(_:unavailable:)`) or out of context (`requires`). Loud for an action that says why
+    /// (``ActionRegistry/refusesAloud(_:)``).
     static func refuses(_ action: Action, _ invocation: ActionInvocation, in registry: ActionRegistry) -> Bool {
         guard let reason = action.targetUnavailableReason?(invocation) else { return false }
-        registry.refuse(reason, quiet: true)
+        registry.refuse(reason, quiet: !registry.refusesAloud(action.id))
         return true
     }
 }

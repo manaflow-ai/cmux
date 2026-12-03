@@ -29,7 +29,7 @@ extension ActionRegistry {
     /// `settle` puts a preview of another action back; every path that does work calls it first,
     /// inside its timing (`ActionRegistry+Preview`).
     private func performNow(_ id: ActionID, invocation: ActionInvocation, settle: () -> Void) -> Bool {
-        if disabledFeature(for: id) != nil { return false }
+        if disabledFeature(for: id) != nil { return refuseAloud(id, unavailableReason(for: id)) }
         if let route = keyWindowRoute?(canonicalID(for: id), invocation) {
             guard case .run = route else { return route.perform { refuse($0) } }
             // A route run of an id nothing bound (rare) interns it here, once.
@@ -39,11 +39,11 @@ extension ActionRegistry {
                 return route.perform { refuse($0) }
             }
         }
-        guard let action = action(for: id), isAvailable(id, for: invocation) else { return false }
+        guard let action = action(for: id), isAvailable(id, for: invocation) else { return refuseAloud(id, unavailableReason(for: id)) }
         guard action.isEnabled() else {
             // A person's run of an action a recovery covers (Sign In for a signed-out Cloud action)
             // takes that way past the reason, then runs; every other caller is refused as before.
-            guard let recovery = personRecovery(for: id, invocation) else { return false }
+            guard let recovery = personRecovery(for: id, invocation) else { return refuseAloud(id, unavailableReason(for: id)) }
             signposted(id, index: action.timingIndex, invocation) {
                 settle()
                 recovery.run(canonicalID(for: id), invocation)
