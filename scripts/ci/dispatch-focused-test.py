@@ -527,6 +527,22 @@ def machine_failures(failures: list[dict]) -> str | None:
     return reasons[0] if reasons else None
 
 
+def workflow_declares_input(ref: str, name: str) -> bool:
+    """Whether test-e2e.yml at `ref` lists workflow_dispatch input `name`.
+
+    False when the file cannot be read: the caller then sends the old inputs.
+    """
+    try:
+        text = output(
+            "gh", "api", f"repos/{REPO}/contents/.github/workflows/{WORKFLOW}?ref={ref}",
+            "-H", "Accept: application/vnd.github.raw",
+            timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,
+        )
+    except (subprocess.SubprocessError, OSError, ValueError):
+        return False
+    return re.search(rf"^\s+{re.escape(name)}:\s*$", text, re.MULTILINE) is not None
+
+
 def parsed_runner(run: dict) -> str:
     parsed = parse_run_name(str(run.get("displayTitle", "")))
     return parsed[1] if parsed else "an unknown runner"
@@ -1320,7 +1336,12 @@ def main() -> int:
         "job_timeout": str(args.job_timeout),
         "dispatch_id": dispatch_id,
     }
-    if selected_group_key[0]:
+    if selected_group_key[0] and workflow_declares_input(
+        args.workflow_ref or DEFAULT_WORKFLOW_REF, "group_key"
+    ):
+        # Only a workflow file that declares the input accepts it (HTTP 422
+        # "Unexpected inputs provided" otherwise, 2026-12-03); the default
+        # branch's copy lacks it until the change that adds it merges.
         fields["group_key"] = selected_group_key[0]
     if args.runner is not None:
         fields["runner"] = args.runner
