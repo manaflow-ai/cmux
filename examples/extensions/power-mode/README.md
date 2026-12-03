@@ -9,4 +9,6 @@ nudge the window.
   extension draws nothing. cmux rate-limits them, and plays none with Reduce Motion on.
 - Scopes: `terminal_typing:read`, `effect:write`.
 
-Try it: `cmux ext dev examples/extensions/power-mode`, then type in a terminal.
+Try it: `cmux ext dev examples/extensions/power-mode`. A folder you load this way starts with its
+read scopes only, so it hears your typing but cannot play effects yet: open Power mode in the App
+Store and turn on `effect:write`. Then type in a terminal.

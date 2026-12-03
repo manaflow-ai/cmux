@@ -1691,7 +1691,9 @@ class MergedHeadChecksRegression(unittest.TestCase):
             result, marker, fleet = self.run_with_fleet(directory, "printf 'compile check app: passed (80 s)\\n'\n")
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertTrue(marker.exists())
-            self.assertIn(f"--ref {self.MERGE_73303} --app --release", fleet)
+            self.assertIn(f"--ref {self.MERGE_73303} --app", fleet)
+            self.assertIn("--recipe-version 2", fleet)
+            self.assertNotIn("--release", fleet)
 
     def test_a_fleet_with_no_verdict_warns_and_merges(self):
         with tempfile.TemporaryDirectory() as directory:

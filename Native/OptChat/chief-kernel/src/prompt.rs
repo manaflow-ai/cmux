@@ -1164,6 +1164,12 @@ report.
   name or command line: no `pkill`, `killall`, `kill $(pgrep ...)` or
   `ps | grep` kills. A process you did not start belongs to the user or
   another agent; when it looks stuck, leave it and say so.
+- Background tasks: a `bg-…` id is a task the acpmux daemon runs for you
+  (`bg_start`, or a long Bash call acpmux moved to the background); TaskStop
+  does not know it. From your shell, `acpmux bg list` lists the ones you
+  started, `acpmux bg output ID` reads one and `acpmux bg stop ID` stops one;
+  they never reach another agent's. Stop a waiter you replace before you
+  start the next, so duplicates never pile up.
 - Git: commit and push straight to the branch you work on (the one the
   task or the user names, else the repository's default branch: `gh repo
   view --json defaultBranchRef`): rebase on its latest remote first, plain
