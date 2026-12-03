@@ -653,6 +653,77 @@ supervise_one() {
   echo "ios-live supervise: $(date -u +%FT%TZ) $device_name: $cause -> $how ($ms ms, $result)"
 }
 
+# reclaim [--dry]: disk back from slots nobody is using. Per slots/N, only when its lease (lease/owner.json until) has
+# lapsed: src/ and test-src/ rust targets and test-dd/ untouched for IOS_LIVE_RECLAIM_IDLE_H hours (default 24; 2 when
+# the disk has under IOS_LIVE_RECLAIM_PRESSURE_GB free, default 60) go, each only while this pass holds that tree's
+# own host.sh lock without waiting (lease/drive.lock for src/, lease/test.lock for the test tree); and finished test
+# runs (tests/ID with an rc file) beyond the newest IOS_LIVE_RECLAIM_KEEP (default 3) go. A tree is renamed aside
+# under the lock and deleted after, so a driver waits for a rename, never for an rmtree. Checkouts, sims, live/, dd/,
+# state, leases, people/ and pairs/ are never touched. supervise_all runs it at most every 30 min on every host
+# (leo-workspace tools/ios_live_reclaim.py is the fleet-side twin of this rule). Leo 2026-12-03: "i hope we can have
+# them be more aggressive/have it more automated for disk stuff".
+reclaim_all() {
+  python3 -I -c '
+import errno, fcntl, json, os, shutil, sys, time
+root, dry = sys.argv[1], sys.argv[2] == "dry"
+env = os.environ.get
+idle_h, hot_h = float(env("IOS_LIVE_RECLAIM_IDLE_H", "24")), float(env("IOS_LIVE_RECLAIM_PRESSURE_IDLE_H", "2"))
+keep, pressure_gb = int(env("IOS_LIVE_RECLAIM_KEEP", "3")), float(env("IOS_LIVE_RECLAIM_PRESSURE_GB", "60"))
+now = time.time()
+try:
+    st = os.statvfs(root); free_gb = st.f_bavail * st.f_frsize / 1e9
+except OSError:
+    sys.exit(0)
+limit = (hot_h if free_gb < pressure_gb else idle_h) * 3600
+TREES = (("src/cmux-next-ios/rust/target", "lease/drive.lock"), ("test-src/cmux-next-ios/rust/target", "lease/test.lock"),
+         ("test-dd", "lease/test.lock"))
+def newest(p, depth=2):
+    best, stack = 0.0, [(p, 0)]
+    while stack:
+        q, d = stack.pop()
+        try: best = max(best, os.lstat(q).st_mtime)
+        except OSError: continue
+        if d < depth and os.path.isdir(q) and not os.path.islink(q):
+            try: stack += [(os.path.join(q, c), d + 1) for c in os.listdir(q)]
+            except OSError: pass
+    return best
+def leased(slot):
+    try: return float(json.load(open(os.path.join(slot, "lease/owner.json"))).get("until", 0)) > now
+    except Exception: return False
+def take(slot, path, lock, why):
+    # The tree goes only while this pass holds its lock, never waiting; a missing lock file is not ours to judge.
+    try: fd = os.open(os.path.join(slot, lock), os.O_RDWR)
+    except OSError: return
+    try:
+        try: fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EACCES): return
+            raise
+        print("%s %s (%s)" % ("would remove" if dry else "removing", path, why), flush=True)
+        if dry: return
+        aside = os.path.join(slot, ".ios-live-reclaim-%d-%d" % (os.getpid(), now))
+        os.rename(path, aside)
+    finally:
+        os.close(fd)
+    shutil.rmtree(aside, ignore_errors=True)
+for name in sorted(os.listdir(os.path.join(root, "slots"))):
+    slot = os.path.join(root, "slots", name)
+    if not name.isdigit() or not os.path.isdir(slot): continue
+    for a in os.listdir(slot):
+        if a.startswith(".ios-live-reclaim-") and not dry: shutil.rmtree(os.path.join(slot, a), ignore_errors=True)
+    tdir = os.path.join(slot, "tests")
+    runs = sorted((r for r in os.listdir(tdir) if os.path.isdir(os.path.join(tdir, r))), reverse=True) if os.path.isdir(tdir) else []
+    for r in runs[keep:]:
+        if os.path.exists(os.path.join(tdir, r, "rc")):
+            take(slot, os.path.join(tdir, r), "lease/test.lock", "a finished test run past the newest %d" % keep)
+    if leased(slot): continue
+    for rel, lock in TREES:
+        t = os.path.join(slot, rel)
+        if os.path.isdir(t) and now - newest(t) > limit:
+            take(slot, t, lock, "build output idle %.1f h, lease lapsed" % ((now - newest(t)) / 3600))
+' "$base_root" "${1:-run}" 2>&1 | sed 's/^/reclaim: /' || true
+}
+
 # Every person slot, and every slot someone holds. Each in its own process (its own root) under its own lock.
 supervise_all() {
   local d n
@@ -674,6 +745,11 @@ supervise_all() {
 sys.exit(0 if json.load(open(sys.argv[1])).get("until", 0) > time.time() else 1)' "$d/lease/owner.json" 2>/dev/null || continue
     (IOS_LIVE_PERSON="" IOS_LIVE_SLOT="$n" with_lock try "$d/lease/drive.lock" bash "$self" supervise-one) || true
   done
+  # Disk back from idle slots, at most every 30 min (reclaim_all).
+  local rs="$base_root/logs/reclaim.stamp"
+  if [[ "${IOS_LIVE_RECLAIM:-1}" != 0 && -d "$base_root/slots" ]] && { [[ ! -f "$rs" ]] || (( $(date +%s) - $(stat -f %m "$rs" 2>/dev/null || stat -c %Y "$rs") >= ${IOS_LIVE_RECLAIM_EVERY:-1800} )); }; then
+    mkdir -p "$base_root/logs"; touch "$rs"; reclaim_all run >>"$base_root/logs/reclaim.log" 2>&1 || true
+  fi
   warm_tick
 }
 
@@ -718,8 +794,8 @@ os.execvp("bash", ["bash"] + sys.argv[2:])' "$base_root/logs/warm.log" "$self" _
 # checkout's host.sh (any call copies its own to bin/host.sh) never takes supervision away.
 plist_label=com.cmux.ios-live.supervise
 # Raise it with any change the running supervisor must pick up (slot-take installs a higher one; 1: warm keeper,
-# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts).
-supervisor_version=3
+# 2: Homebrew rustup for its FFI builds, 3: host.conf slot and warm counts, 4: idle slot disk reclaim).
+supervisor_version=4
 supervise_install() {
   local agents="$HOME/Library/LaunchAgents" plist bin="$base_root/bin/supervise-host.sh" tmp changed=0
   plist="$agents/$plist_label.plist"
@@ -859,6 +935,7 @@ except Exception: print(0)' "$root/state.json")" ;;
     ps -A -o command= | grep -c '[l]aunchd_sim ' || true ;;
 
   supervise) supervise_all ;;
+  reclaim) reclaim_all "${1:-run}" ;;  # reclaim [dry]: idle slots' build outputs and old test runs (reclaim_all)
   supervise-one) supervise_one ;;
   supervise-install) supervise_install ;;
   _launch)  # the app launched again from its last build, with the slot's launch env (supervise)
