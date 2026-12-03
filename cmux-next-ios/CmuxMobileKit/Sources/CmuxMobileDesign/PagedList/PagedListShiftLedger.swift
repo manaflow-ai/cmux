@@ -14,17 +14,16 @@ struct PagedListShiftLedger {
     private var owed: [Int: CGFloat] = [:]
     /// Rows whose correction is still owed (tests).
     var owedRows: Int { owed.count }
-    /// Rows whose correction an offset move paid as one whole row's (``pays(_:exactly:)``): a later
-    /// move of the same size does not pay it again.
-    private var paidRows: Set<Int> = []
-    /// Each row's whole correction this interval, as sized or as the layout announced it: what one
-    /// offset set that pays a single row moves by (``pays(_:exactly:)``). Kept after `corrected`
-    /// drops the row from `owed`.
-    private var wholes: [Int: CGFloat] = [:]
+    /// Each row's correction still unpaid this interval, as sized or as the layout announced it: an
+    /// offset set the scroll made pays one row's, or several rows' together (``pays(_:exactly:)``).
+    /// Kept after `corrected` drops the row from `owed`.
+    private var unpaid: [Int: CGFloat] = [:]
+    /// Rows that sized as rows above the reader this interval, or that the layout corrected for.
+    private var above: Set<Int> = []
 
     /// Whether row `item` sized as a row above the reader this interval (or the layout corrected for
     /// it): the rows below it stay put, so a hold must not keep its own top.
-    func sizedAbove(_ item: Int) -> Bool { wholes[item] != nil }
+    func sizedAbove(_ item: Int) -> Bool { above.contains(item) }
 
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
@@ -39,7 +38,10 @@ struct PagedListShiftLedger {
         } else {
             pending += delta
         }
-        if let item { wholes[item] = delta }
+        if let item {
+            unpaid[item] = delta
+            above.insert(item)
+        }
     }
 
     /// A row's cell sized itself `delta` taller (or shorter) than the layout had it; `aboveReader`
@@ -50,24 +52,46 @@ struct PagedListShiftLedger {
     mutating func sized(item: Int, by delta: CGFloat, aboveReader: Bool) {
         guard aboveReader else { return }
         owed[item, default: 0] += delta
-        wholes[item, default: 0] += delta
+        unpaid[item, default: 0] += delta
+        above.insert(item)
         pending += delta
     }
 
     /// Whether an offset move of `delta` pays a pending correction (UIKit may pay several rows'
     /// corrections one at a time or together); takes it from what is pending when it does.
     /// `exactly`: the move is a set of the offset the scroll made (a finger's or a fling's step, which
-    /// UIKit's own correction can look like), which pays only a whole correction: all that is pending,
-    /// or one row's. A step smaller than what is pending, the same way, taken for a part of it, was
-    /// never explained, and the next pass undid it (a fling that stalled a frame).
+    /// UIKit's own correction can look like), which pays only whole corrections: all that is pending,
+    /// or the unpaid corrections of some rows together (UIKit may pay some rows' and leave an earlier
+    /// one owed). A step smaller than what is pending, the same way, taken for a part of it, was never
+    /// explained, and the next pass undid it (a fling that stalled a frame).
     mutating func pays(_ delta: CGFloat, exactly: Bool = false) -> Bool {
         guard pending != 0, delta * pending > 0, abs(delta) <= abs(pending) + 0.5 else { return false }
         if exactly, abs(delta - pending) >= 0.5 {
-            guard let row = wholes.first(where: { !paidRows.contains($0.key) && abs(delta - $0.value) < 0.5 })?.key else { return false }
-            paidRows.insert(row)
+            guard let rows = Self.rows(summingTo: delta, in: unpaid) else { return false }
+            for row in rows { unpaid.removeValue(forKey: row) }
+        } else if abs(delta - pending) < 0.5 {
+            unpaid.removeAll(keepingCapacity: true)
         }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
         return true
+    }
+
+    /// Rows whose unpaid corrections sum to `delta` (within half a point): the fewest rows first. Only
+    /// the rows of one interval, a handful; past 12 none is matched.
+    static func rows(summingTo delta: CGFloat, in unpaid: [Int: CGFloat]) -> [Int]? {
+        let rows = unpaid.filter { $0.value * delta > 0 }.sorted { $0.key < $1.key }
+        guard !rows.isEmpty, rows.count <= 12 else { return nil }
+        var best: [Int]?
+        for mask in 1 ..< (1 << rows.count) {
+            var sum: CGFloat = 0
+            var picked: [Int] = []
+            for (bit, row) in rows.enumerated() where mask & (1 << bit) != 0 {
+                sum += row.value
+                picked.append(row.key)
+            }
+            if abs(sum - delta) < 0.5, picked.count < (best?.count ?? .max) { best = picked }
+        }
+        return best
     }
 
     /// A correction UIKit already applied where the measure does not see it as paid (in its own work
@@ -84,7 +108,7 @@ struct PagedListShiftLedger {
         explained = 0
         pending = 0
         owed.removeAll(keepingCapacity: true)
-        paidRows.removeAll(keepingCapacity: true)
-        wholes.removeAll(keepingCapacity: true)
+        unpaid.removeAll(keepingCapacity: true)
+        above.removeAll(keepingCapacity: true)
     }
 }

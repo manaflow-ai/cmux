@@ -121,6 +121,23 @@ struct PagedListShiftLedgerTests {
         #expect(!ledger.sizedAbove(3))
     }
 
+    /// UIKit pays two rows' corrections in one set while an earlier row's stays owed (review r8): the
+    /// set pays those two, not taken for the fling, and the earlier one stays pending.
+    @Test func aScrollsSetPaysSomeRowsTogetherWhileAnotherStaysOwed() {
+        var ledger = PagedListShiftLedger()
+        ledger.sized(item: 1, by: 74.3, aboveReader: true)
+        ledger.sized(item: 2, by: 94.3, aboveReader: true)
+        ledger.sized(item: 3, by: 114.7, aboveReader: true)
+        let together = ledger.pays(209, exactly: true)
+        #expect(together)
+        #expect(abs(ledger.pending - 74.3) < 0.5)
+        let step = ledger.pays(20, exactly: true)
+        #expect(!step)
+        let last = ledger.pays(74.3, exactly: true)
+        #expect(last)
+        #expect(abs(ledger.pending) < 0.5)
+    }
+
     @Test func aSampleStartsTheNextIntervalEmpty() {
         var ledger = PagedListShiftLedger()
         ledger.sized(item: 3, by: 20, aboveReader: true)
