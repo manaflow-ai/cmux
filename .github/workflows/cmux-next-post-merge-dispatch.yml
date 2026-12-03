@@ -37,8 +37,11 @@ jobs:
           persist-credentials: false
           # Fully qualified: a tag named feat-cmux-next must never be picked.
           ref: refs/heads/feat-cmux-next
+          # github_refusal.py: post_merge_batch.py's gh_api imports it on any failed call; without it a refused
+          # read ended in ModuleNotFoundError instead of the token fallback (run 46639864699, 2026-12-01 11:50Z).
           sparse-checkout: |
             scripts/ci/post_merge_batch.py
+            scripts/ci/github_refusal.py
             .github/post-merge-batch.json
           sparse-checkout-cone-mode: false
       # The job token shares the repository's per-hour Actions budget with every other workflow: on

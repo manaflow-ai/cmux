@@ -73,12 +73,27 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            scripts/ci/job_token_floor.py
+            scripts/ci/app_spend_mark.py
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
         run: bash .gh-budget-tooling/scripts/ci/gh_budget_wait.sh --install
 
+      # The repository GITHUB_TOKEN hour is shared by every workflow; under its floor this tick sends nothing
+      # on it, ends green, and the next tick looks again (scripts/ci/job_token_floor.py; GET /rate_limit is
+      # free). Before it, on 2026-12-01 the 07:29Z, 08:29Z, 09:25Z, 10:23Z and 11:21Z ticks (runs 46598762950
+      # to 46635646699) failed "API rate limit exceeded for installation" with the reset past this job's wait.
+      - name: Read the GITHUB_TOKEN floor
+        id: job-floor
+        continue-on-error: true
+        timeout-minutes: 1
+        env:
+          JOB_TOKEN: ${{ github.token }}
+        run: python3 .gh-budget-tooling/scripts/ci/job_token_floor.py cmux-next-tip-swift-suite-dispatch/dispatch
+
       - name: Checkout the plan
+        if: steps.job-floor.outputs.held != 'true'
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
@@ -88,6 +103,7 @@ jobs:
 
       - name: Plan this tick
         id: plan
+        if: steps.job-floor.outputs.held != 'true'
         env:
           SUITE: ${{ matrix.suite }}
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
