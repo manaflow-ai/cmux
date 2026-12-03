@@ -57,7 +57,7 @@ signed_pointer_tree() {
   echo "older-tree: no published cmux-tui tree within ${CMUX_TUI_TREE_MAX_AGE_HOURS:-24} h of ${tip:0:12} has its daemon-capabilities.json (window and signed pointer)" >&2
   exit 1
 }
-field() { sed -n "s/^$1=//p" <<<"$out" | head -1; }
+field() { sed -n "s/^$1=//p" < <(printf '%s\n' "$out") | head -1; }
 commit="$(field commit)" key="$(field key)" from="$(field source_commit)" behind="$(field behind)" hours="$(field behind_hours)"
 [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$from" =~ ^[0-9a-f]{40}$ ]] \
   || { echo "older-tree: the resolver printed no tree" >&2; exit 1; }
@@ -75,7 +75,7 @@ fits_rc=0 fits_why=""
 if [[ -f "$root/scripts/ci/nightly_fallback_covers.py" ]]; then
   fits_why="$(python3 -I "$root/scripts/ci/nightly_fallback_covers.py" --repo "$root" --app-commit "$tip" \
     --client-commit "$from" --app-references "$root" 2>&1 >/dev/null)" || fits_rc=$?
-  fits_why="$(tail -n 1 <<<"$fits_why")"
+  fits_why="$(tail -n 1 < <(printf '%s\n' "$fits_why"))"
 fi
 if (( fits_rc == 1 || fits_rc == 3 )); then
   echo "older-tree: tree $key of ${from:0:12} does not fit ${tip:0:12}'s app (nightly_fallback_covers exit $fits_rc): $fits_why" >&2

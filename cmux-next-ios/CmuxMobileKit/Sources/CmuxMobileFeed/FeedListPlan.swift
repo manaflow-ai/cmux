@@ -50,6 +50,9 @@ final class FeedRowLayoutCache<Value> {
         entries[key.item.id] = (key, value)
     }
 
+    /// Row `id`'s last layout, whatever key it was made for (its key may have changed since).
+    func latest(_ id: String) -> Value? { entries[id]?.value }
+
     func value(for key: FeedRowKey, compute: () -> Value) -> Value {
         if let hit = cached(key) { return hit }
         let value = compute()
@@ -104,6 +107,15 @@ struct FeedListPlan: Equatable {
         var fresh = Set<String>()
         for id in inserted where seen.insert(id).inserted { fresh.insert(id) }
         return fresh
+    }
+
+    /// The "N new" pill's count for rows held while the person scrolls (FEED-15): the rows of `next`
+    /// above the reader's row (`anchor`) that the list never showed (`known` is false). A row below the
+    /// reader (a page read back from disk at the end, older history) is not new to them; with no anchor
+    /// in `next`, the apply at rest counts.
+    static func heldNewAbove(_ next: [String], anchor: String?, known: (String) -> Bool) -> Int {
+        guard let anchor, let index = next.firstIndex(of: anchor) else { return 0 }
+        return next[..<index].count { !known($0) }
     }
 
     /// New rows placed above `anchor` (the first row the person sees): the "N new" pill's count.

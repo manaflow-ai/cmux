@@ -726,6 +726,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `browser.showLoadingBar` | boolean | `false` |  | Show Loading Bar. A thin line under the address bar while a page loads. |
 | `browser.defaultEngine` | string | `"chromium"` | `chromium`, `webkit` | Browser Engine. Browser tabs and cmux pages, such as History and Apps, open in this engine. |
 | `browser.siteEngines` | dictionary | `{"amazon.com/gp/video":"webkit","disneyplus.com":"webkit","hulu.com":"webkit","max.com":"webkit","music.apple.com":"webkit","netflix.com":"webkit","primevideo.com":"webkit","spotify.com":"webkit","tv.apple.com":"webkit"}` |  | Site Engines. Sites that always open in chromium or webkit, such as spotify.com. |
+| `browser.learnedWebKitSites` | array | `[]` |  | Sites Moved to WebKit. Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again. |
 | `browser.newTabPage` | string | `""` |  | New Tab Page. An address such as https://example.com. Empty opens a blank page. |
 | `browser.showBookmarksBar` | boolean | `false` |  | Show Bookmarks Bar. A row of bookmarks under each browser toolbar. |
 | `browser.import.enabled` | boolean | `true` |  | Import from Other Browsers. Offers to import bookmarks, history, passwords and sign-ins. Off hides the offers. |
@@ -960,6 +961,7 @@ Files: `com.manaflow.cmux.plist` (ProfileManifests: iMazing Profile Editor, Prof
 | `agents.codexPersonality` | string | `"agent"` | `agent`, `pragmatic`, `friendly`, `none` | Codex Personality. The personality new Codex chats use. Agent’s Own keeps Codex’s setting. |
 | `agents.commitAttribution` | string | `"agent"` | `agent`, `strip` | Co-Author Line on Commits and PRs. Remove leaves Claude Code’s co-author line and footer off commits and pull requests. Codex has no such setting. |
 | `agents.claudeCodeInboxRelay` | boolean | `false` |  | Add Message Relay to Claude Code. Adds a small server to Claude Code's settings so messages from other agents arrive without being held. Applies to Claude Code chats started afterwards. |
+| `agents.desktopSessions.enabled` | boolean | `true` |  | Show Desktop App Chats. Lists the chats open in the Claude and Codex desktop apps on this Mac beside your own. Each one takes messages by its own name. |
 | `agents.defaults.claude.model` | string | `""` |  | Claude Code Model for New Chats. A model id such as claude-opus-5-5. Empty starts on the last model you picked. |
 | `agents.defaults.claude.effort` | string | `"auto"` | `auto`, `low`, `medium`, `high`, `xhigh`, `max` | Claude Code Effort for New Chats. How hard a new chat thinks. Last Used keeps the last effort you picked. |
 | `agents.defaults.codex.model` | string | `""` |  | Codex Model for New Chats. A model id such as gpt-6.2-sol. Empty starts on the last model you picked. |

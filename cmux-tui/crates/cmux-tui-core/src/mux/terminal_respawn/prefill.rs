@@ -8,8 +8,11 @@
 //!   (its launcher, flags and account directory, `relaunch_store::agent_launch`):
 //!   `CLAUDE_CONFIG_DIR=<dir> claude --resume <id> <flags>`,
 //!   `sr2 claude --resume <id> <flags>` for one a launcher started,
-//!   `CODEX_HOME=<dir> codex resume <id> <flags>` or
-//!   `muse resume <id> <flags>`. It runs (Return after it), with the flags
+//!   `CODEX_HOME=<dir> codex resume <id> <flags>`,
+//!   `muse resume <id> <flags>` or
+//!   `agy --conversation <id> --model <label> <flags>`, on the model and
+//!   effort its conversation last ran (`agy_model`): agy itself would start
+//!   on its global default, which any session's `/model` pick rewrites. It runs (Return after it), with the flags
 //!   the person started it with, approvals included: a restored agent
 //!   resumes by itself, and a resume opens the session at its prompt and
 //!   starts no turn (https://github.com/manaflow-ai/cmux/issues/55601), when all of these hold:
@@ -45,7 +48,7 @@ use crate::terminal_loss_log::Prefilled;
 use crate::terminal_respawn_text::Ran;
 use crate::workspace_registry::program_resume_store::ProgramResumeRecord;
 use crate::workspace_registry::relaunch_store::{
-    AgentLaunch, RelaunchKind, StoredRelaunch, resumable_session_id,
+    AgentLaunch, RelaunchKind, StoredRelaunch, harness_program, resumable_session_id,
 };
 
 /// The longest wait for the new shell's prompt.
@@ -210,7 +213,7 @@ fn resume_line(
     prefill: &Prefill,
     typed: Option<Result<(), &'static str>>,
     at_ms: u64,
-) -> Option<serde_json::Value> {
+) -> Option<Value> {
     let note = prefill.note.as_ref()?;
     Some(serde_json::json!({
         "v": 1,
@@ -453,7 +456,8 @@ fn agent_resume(record: &StoredRelaunch) -> Option<String> {
 /// The resume command of a known harness, with how its CLI was started
 /// (`launch`): the account directory as a variable before it, its launcher
 /// words (`sr2`) before the harness's name, the flags around the resume
-/// words as each CLI takes them.
+/// words as each CLI takes them. An agy conversation resumes on the model
+/// its newest turn ran, read from its conversation file.
 pub(in crate::mux) fn resume_command(
     harness: &str,
     session_id: &str,
@@ -462,10 +466,27 @@ pub(in crate::mux) fn resume_command(
     if !resumable_session_id(session_id) {
         return None;
     }
+    let model =
+        (harness == "antigravity").then(|| crate::agy_model::last_model_of(session_id)).flatten();
+    resume_command_on(harness, session_id, launch, model.as_deref())
+}
+
+/// [`resume_command`] with agy's conversation model `agy_model` given: it
+/// goes in place of any `--model` or `--effort` the CLI started with (its
+/// label carries the effort, `Gemini 4 Neon (High)`).
+pub(in crate::mux) fn resume_command_on(
+    harness: &str,
+    session_id: &str,
+    launch: Option<&AgentLaunch>,
+    agy_model: Option<&str>,
+) -> Option<String> {
+    if !resumable_session_id(session_id) {
+        return None;
+    }
     let flags = launch.map(|launch| launch.args.clone()).unwrap_or_default();
     // A launcher that started the CLI by name (`sr2 claude`) starts it again.
     let mut argv = launch.map(|launch| launch.wrapper.clone()).unwrap_or_default();
-    argv.push(harness.to_string());
+    argv.push(harness_program(harness).to_string());
     match harness {
         "claude" => {
             // The session first: no flag can take it as its value.
@@ -476,6 +497,16 @@ pub(in crate::mux) fn resume_command(
             argv.extend(["resume".to_string(), session_id.to_string()]);
             argv.extend(flags);
         }
+        "antigravity" => {
+            argv.extend(["--conversation".to_string(), session_id.to_string()]);
+            match agy_model {
+                Some(model) => {
+                    argv.extend(["--model".to_string(), model.to_string()]);
+                    argv.extend(without_model_flags(flags));
+                }
+                None => argv.extend(flags),
+            }
+        }
         _ => return None,
     }
     let command = shell_quoted(&argv)?;
@@ -485,6 +516,23 @@ pub(in crate::mux) fn resume_command(
         .map(|(key, value)| Some(format!("{key}={}", shell_quoted(std::slice::from_ref(value))?)))
         .collect::<Option<Vec<_>>>()?;
     Some(account.into_iter().chain([command]).collect::<Vec<_>>().join(" "))
+}
+
+/// agy's `flags` without `--model` and `--effort` and their values (given
+/// as the next word or after `=`).
+fn without_model_flags(flags: Vec<String>) -> Vec<String> {
+    let mut kept = Vec::with_capacity(flags.len());
+    let mut flags = flags.into_iter();
+    while let Some(flag) = flags.next() {
+        match flag.split_once('=').map_or(flag.as_str(), |(name, _)| name) {
+            "--model" | "--effort" if !flag.contains('=') => {
+                flags.next();
+            }
+            "--model" | "--effort" => {}
+            _ => kept.push(flag),
+        }
+    }
+    kept
 }
 
 /// `argv` as one POSIX shell line, or `None` when an argument holds a

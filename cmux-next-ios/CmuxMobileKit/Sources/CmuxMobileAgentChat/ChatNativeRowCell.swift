@@ -349,7 +349,6 @@ final class ChatNativeRowCell: UICollectionViewCell, UIContextMenuInteractionDel
                 element.accessibilityHint = "Shows details"
                 element.accessibilityValue = "Collapsed"
             }
-            element.accessibilityIdentifier = area.identifier
             element.activate = { [weak self] in
                 guard let self, index < self.hits.count else { return }
                 self.perform(self.hits[index].hit)
@@ -643,7 +642,7 @@ final class ChatTableView: UIScrollView, UIScrollViewDelegate {
     func link(at point: CGPoint) -> URL? {
         for label in labels where !label.isHidden {
             let inLabel = convert(point, to: label)
-            if label.bounds.contains(inLabel), let url = NativeMarkdownView.link(in: label, at: inLabel) { return url }
+            if label.bounds.contains(inLabel), let url = NativeMarkdownView.link(in: label, at: inLabel, asDrawn: true) { return url }
         }
         return nil
     }
