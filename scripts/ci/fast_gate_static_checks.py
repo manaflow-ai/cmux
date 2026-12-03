@@ -154,10 +154,14 @@ _ROOTISH = re.compile(r"/tmp/[\w.-]+|/(?:home|Users|mnt|private)/\S*?/(?=(?:Pack
 _LINE_NO = re.compile(r"(:|\bline |#L)\d+")
 _DURATION = re.compile(r"\b\d+(?:\.\d+)?\s?(?:ms|s)\b")
 _NUMBER = re.compile(r"\d+")
-# Lines a guard prints that are not findings: summaries and backlogs ("4678 tables, 14672 keys", which grows with every
-# table a pull request adds while the finding lines above it stay the same). The prepush gate's INFO, kept equal to it
-# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on the l10n tally alone.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
+# Lines a guard prints that are not findings: summaries and backlogs. An inventory tally ("N tables, M keys",
+# "N catalogs, M locales: K parity errors") grows with every table a pull request adds while the finding lines above it
+# stay the same; each finding is its own line. The prepush gate's INFO, kept equal to it
+# by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on check-l10n's tally, then
+# on localization_catalog.py's. localization_catalog.py's "more strings await review" note is growth it reports and
+# never fails (its DEBT_ENFORCED), so no pull request adding translated-by-machine strings to a catalog fails on it:
+# cmux#73193 did, and the debt ratchet forbids raising the baseline to quiet it.
+_INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:

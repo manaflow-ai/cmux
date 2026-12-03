@@ -43,7 +43,22 @@ function testFiles(): string[] {
 // its test name, so a single test listing every offender let a new offender (draftSettleHold.test.tsx,
 // #43591) hide behind an old one (failed-send-keeps-prompt.test.ts, #43462) for the whole base red.
 // With a test per file a new offender is a new red name (handbook: excuse-key-drops-identity).
-const files = testFiles();
+// A shared test helper that builds the DOM for many files (src/pages/settings/testDom.ts: 128 files tear down
+// through its restore) is the same class: its restore closed the window and deleted the globals with React
+// still busy, so rowLayout.test.tsx failed "window is not defined" after 21 passes once a larger page
+// stylesheet shifted the timing (first-run N7). Helpers are named test*.ts(x) and are not test files.
+function helperFiles(): string[] {
+  const listed = Bun.spawnSync(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "src"], {
+    cwd: webviews,
+    stdout: "pipe",
+  });
+  return new TextDecoder()
+    .decode(listed.stdout)
+    .split("\0")
+    .filter((name) => /(?:^|\/)test[A-Z]\w*\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name));
+}
+
+const files = [...testFiles(), ...helperFiles()];
 const offenders = files.flatMap((name) => {
   const finding = teardownFinding(readFileSync(resolve(webviews, name), "utf8"));
   return finding ? [{ name, finding }] : [];
@@ -51,6 +66,7 @@ const offenders = files.flatMap((name) => {
 
 test("every test file that deletes DOM globals settles React first", () => {
   expect(files.length).toBeGreaterThan(100);
+  expect(files).toContain("src/pages/settings/testDom.ts");
 });
 
 for (const { name, finding } of offenders) {

@@ -142,8 +142,13 @@ test("sizes past the plan's largest show lock pills and open that plan's upgrade
   }
   expect(sizeRow("lg").textContent).toContain("Pro");
   expect(sizeRow("xl").textContent).toContain("Max");
+  expect(sizeRow("2xl").textContent).toContain("Max");
+  expect(sizeRow("2xl").getAttribute("aria-disabled")).not.toBe("true");
   await act(async () => sizeRow("lg").click());
   expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_pro" } });
+  await openSubmenu(translate("cloudOptions.size"));
+  await act(async () => sizeRow("2xl").click());
+  expect(calls).toContainEqual({ method: "cloud.plan.subscribe", params: { plan: "next_max" } });
 });
 
 test("picking a team, a size and a snapshot sends each as a patch; the active team clears the pick", async () => {
@@ -210,4 +215,35 @@ test("an unread plan never locks the trigger", async () => {
   expect(document.querySelector("[data-value='cloudOptions.subscribe']")).toBeNull();
   await openSubmenu(translate("cloudOptions.size"));
   expect(sizeRow("2xl").querySelector("[data-locked]")).toBeNull();
+});
+
+test("switching teams clears a picked snapshot, and snapshot list scopes to the selected team with setup/settings links", async () => {
+  const { patches, calls } = await openMenu({ team: "acme", snapshot: "snap_1" });
+  await openSubmenu(translate("cloudOptions.snapshot"));
+  expect(calls).toContainEqual({ method: "cloud.snapshot.list", params: { team: "acme" } });
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSetup']")).not.toBeNull();
+  expect(document.querySelector("[data-value='cloudOptions.snapshotSettings']")).not.toBeNull();
+
+  await openSubmenu(translate("cloudOptions.team"));
+  const personal = radioRows().find((row) => row.querySelector("[data-cloud-team='team_00000000000000000000']"))!;
+  await act(async () => personal.click());
+  expect(patches).toEqual([{ team: undefined, snapshot: undefined }]);
+});
+
+test("Environment variables links directly to Settings > Cloud > Cloud Environments", async () => {
+  await openMenu();
+  const envRow = document.querySelector<HTMLElement>("[data-value='cloudOptions.env']")!;
+  expect(envRow).not.toBeNull();
+  expect(envRow.getAttribute("aria-haspopup")).toBeNull();
+  const clicked: string[] = [];
+  const origClick = dom!.window.HTMLAnchorElement.prototype.click;
+  dom!.window.HTMLAnchorElement.prototype.click = function click(this: HTMLAnchorElement) {
+    clicked.push(this.href);
+  };
+  try {
+    await act(async () => envRow.click());
+  } finally {
+    dom!.window.HTMLAnchorElement.prototype.click = origClick;
+  }
+  expect(clicked).toEqual(["cmux://settings/cloud/cloudEnvironments"]);
 });

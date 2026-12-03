@@ -91,17 +91,16 @@ final class CEFSpareWindow {
     /// extension navigated it, `unownedLoadEvent`). At most one.
     private(set) var page: (browser: Int32, host: CEFPaneHost, freeze: CEFPageFreeze, loaded: Bool)?
     /// Debug Settings > Browser Page Loading > "Make new Chromium tab pages ahead" (`BrowserPageTunables.all`).
-    /// On by default (2026-11-05: a promising unlock is not kept opt-in); memory pressure holds it (`holdPages`).
+    /// On by default (2026-11-05: a promising unlock is not kept opt-in); memory pressure holds it (`follow(_:)`).
     /// Off: no spare page is made, no tab takes one, and one left waiting closes at the next new tab (`takePage`).
     nonisolated static let pageSetting = Tunable<Bool>.toggle(
         "browserPage.sparePage", BrowserPageTunables.section, "Make new Chromium tab pages ahead",
         help: "One Chromium page is made ahead at an idle moment, frozen and hidden, and the next new tab you open takes it instead of waiting for Chromium to make its page. A new page is made at the next idle moment after each take. Off makes each tab's page when the tab opens.",
         default: true, code: "CEFSpareWindow.pageSetting")
     static var makesPages: Bool { pageSetting.value }
-    /// Memory pressure (warning or critical) holds pages: the waiting one closed when it began
-    /// (`holdPages`), and none is made until the level is normal again, as Chrome's Memory Saver
-    /// drops a spare renderer first.
-    private(set) var pagesHeld = false
+    /// The app's memory pressure events (`follow(_:)`; nil: none), whose level holds pages as Chrome's Memory Saver
+    /// drops a spare renderer first. Each page this window would make asks them (`preparePage`).
+    private var memoryPressure: MemoryPressureEvents?, pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     /// Non-nil inside the `tab_add` that makes the spare page: the browsers Chromium created during the
     /// call (`CEFRuntime.browserCreated`). The page's is not a Chromium tab to adopt; any other one is,
     /// once the call returned and the page is known.
@@ -145,6 +144,8 @@ final class CEFSpareWindow {
     /// Spare pages a new tab took in this runtime (`debug.cef` `spare_pages_taken`); a page the take refused
     /// (navigated or moved by an extension) is no take.
     private(set) var pagesTaken = 0
+    /// cmux pages that took the placeholder as their own browser (`CEFPaneHost.adoptPlaceholder`, `debug.cef`).
+    var placeholdersAdopted = 0
 
     /// Starts the spare window: true when it started. Chromium must run, no
     /// untaken spare may exist, and no other Chromium window may be on its
@@ -195,8 +196,8 @@ final class CEFSpareWindow {
     /// active tab), with an empty URL. Needs `cmux_shim_tab_move_to_window` (fork API 3), which takes it
     /// into a pane's window. True when it was made.
     private func preparePage(in spare: CEFPaneHost, runtime: CEFRuntime) -> Bool {
-        guard makesSparePages, !pagesHeld, page == nil, spare.isLive, runtime.forkAPIVersion >= 3, let anchor = spare.placeholder?.browserID,
-              let shim = runtime.shim else { return false }
+        guard makesSparePages, page == nil, spare.isLive, runtime.forkAPIVersion >= 3, let anchor = spare.placeholder?.browserID,
+              let shim = runtime.shim, memoryPressure?.allowsWarming() != false else { return false }
         if let restsUntil {
             guard now() >= restsUntil else { return false }
             self.restsUntil = nil
@@ -341,16 +342,14 @@ final class CEFSpareWindow {
         if runtime.lastShownWebHost === taken { runtime.lastShownWebHost = nil }
     }
 
-    /// Under memory pressure (`held`) the waiting page closes and none is made; back to normal, the
-    /// spare window asks for its page again at the next idle moment (`onNeeded`).
-    func holdPages(_ held: Bool) {
-        guard held != pagesHeld else { return }
-        pagesHeld = held
-        if held, let page {
-            self.page = nil
-            page.host.runtime.shim?.close(page.browser)
-        } else if !held, host != nil, makesSparePages {
-            onNeeded?()
+    /// Follows the app's memory pressure events (`ChromiumWarmup`): a warning or critical level closes the waiting page,
+    /// and back at normal the spare window asks for its page again at the next idle moment (`onNeeded`). No page is made
+    /// while the events do not allow warming (``MemoryPressureEvents/allowsWarming()`` reads the level again then).
+    func follow(_ events: MemoryPressureEvents) {
+        memoryPressure = events
+        pressureObservation = events.observe { [weak self] level in
+            guard let self else { return }
+            if level != .normal, let page { self.page = nil; page.host.runtime.shim?.close(page.browser) } else if level == .normal, host != nil, makesSparePages { onNeeded?() }
         }
     }
 

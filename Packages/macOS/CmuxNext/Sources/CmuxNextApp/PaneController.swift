@@ -313,10 +313,9 @@ final class PaneController: SurfacePresenter, PresentablePane {
             item.setMachineBadge(machine, name: machine.flatMap { _ in services.machines.machineName(daemon.machineID) }, cloud: services.machines.session(daemon.machineID) != nil); if daemon.isLocal, let cloud = CloudChatTabMark.mark(agent: tab.agentSession != nil, frontedMachine: services.agentTabs.frontedChats.front(of: AgentTabKey(machine: daemon.machineID, key: tab.id))?.machine, sentToCloud: services.cloudStartTitles.marksCloud(tab, workspace: ownWorkspace?.id), localSession: tab.agentSession?.session != nil) { item.setCloudChatBadge(name: cloud.machine.flatMap { services.machines.machineName($0) }) } // a Cloud chat this Mac's tab sends, starts or shows in place: the cloud from the Send (cmux#51000)
             item.themeBadge = services.themes.badge(forTerminal: TerminalThemeKey(machine: daemon.machineID, tab: tab))
         } else {
-            // A browser tab names the machine whose localhost it sees.
+            // A browser tab names the machine whose localhost it sees; a Cloud browser tab wears the cloud icon.
             let engine: BrowserEngineKind = tab.browserEngine == BrowserEngineTag.cef.rawValue ? .cef : .webkit
-            let badge = services.remoteLocalhost.badge(for: tab, url: tab.url.flatMap(URL.init(string:)), engine: engine, known: (daemon, ownWorkspace?.id))
-            (item.machineBadge, item.machineBadgeHelp, item.machineName) = (badge?.text, badge?.help, services.machines.tabColorName(daemon.machineID, badge: badge?.text))
+            CloudFrontedChats.applyBrowserBadge(for: tab, daemon: daemon, workspace: ownWorkspace?.id, engine: engine, to: &item, services: services)
             if BrowserTabIconState.pageIcon(tab.url.flatMap(URL.init(string:))) == .remoteDisplay { item.setCloudBadgeIfUnbadged() } // a Cloud desktop
             // Incognito tabs have only a placeholder record in the daemon; its own workspace answers (a lookup by key walks every store).
             let incognito = ownWorkspace.map { services.windows.isIncognito(workspace: $0) } ?? services.cache.browserTabs.isIncognitoTab(tab.id)
@@ -454,7 +453,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
         guard !isSuspended else { return } // `resume`'s apply shows the selection then
         // A stale strip takes its record first, as `select` does: its selection can name a tab the record dropped (a new chat's provisional tab, just replaced), and showing that hid the chat until the strip's apply a turn later (SPLIT OPEN CHAT).
         if stripIsStale, workspace?.isApplying != true { syncStripFromStore(); services.presentation.cancel(self); if stripIsStale { return } } // this call shows it: a show that apply queued would stay in a draining scheduler; still stale: the layout removed this pane
-        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey
+        let key = stripModel.selectedID?.rawValue, shownBefore = currentTabKey, rowBefore = AgentPaneView.omnibarRow(of: view.content) // the omnibar row that shows now, for the morph to the next one
         // Before withdrawing this pane or rebinding Chromium's window: the source may still need
         // the moving view while its cold replacement waits for the shared presentation budget.
         if let key, key != takesHere, !(isGuestView && pane.tabs.first(where: { $0.id == key })?.kind == .pty),
@@ -485,16 +484,26 @@ final class PaneController: SurfacePresenter, PresentablePane {
             (entry.tab as? CEFTab)?.willShow(inPane: BrowserPaneID(rawValue: "pane-\(state.map { String(describing: $0.id) } ?? "-")-\(paneKey)")) // its pane's Chromium window
             _ = BenchSpans.measure("switch.bindChrome") { view.browserChrome.bind(entry.tab, state: entry.state) }
         }
-        DebugTabSwitch.mark(self, "content")
-        if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
+        let morph = AgentPaneView.showOmnibarRow(content, key: key, after: rowBefore, machine: daemon.machineID, services: services) // a New Tab page shows a browser tab's own omnibar row; between the two, the row morphs
+        DebugTabSwitch.mark(self, "content"); if let content { DebugTabSwitch.kind(self, content.kind.rawValue) }
         currentTabKey = key
         services.themes.applyPaneBackground(self, waitsForTerminal: content == nil && showsLiveTerminal) // a tab's own tint (no work while nothing is set)
         if let key, content != nil, !ownsView { BenchSpans.measure("switch.present") { services.cache.present(key, by: self, presence: presence) } }
         DebugTabSwitch.mark(self, "reveal")
         if view.stripView.window != nil { BenchSpans.measure("switch.strip") { view.stripView.syncFromModel() } } // strip + content: one transaction (L4)
         DebugTabSwitch.mark(self, "stripSync")
-        BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
-        showTerminalHistoryLink(in: content)
+        // A new browser tab whose page follows the key's frame (a stand-in, `TabContentCache.browser(for:)`) in a pane
+        // that shows its one browser chrome: the chrome stays, toolbar row and all, with an empty address and no page,
+        // until the page binds a frame later (Chrome's model: the toolbar is the window's). Showing no content there made
+        // a burst of new tabs show the pane bare (in-tree sweep D8: 28-34 frames without the omnibar row).
+        let awaitsPage = content == nil && key.map { services.cache.pendingBrowsers.contains($0) } == true
+            && view.hostsContent && view.browserChrome.chrome.map { view.content === $0 } == true
+        if awaitsPage {
+            view.browserChrome.chrome?.awaitNewTab()
+        } else {
+            BenchSpans.measure("switch.view") { _ = view.show(content?.view) }
+        }
+        morph?.run(in: view); showTerminalHistoryLink(in: content) // the morph once the next row is in the pane
         dropGuestTerminal(keeping: key) // after its view left the pane
         syncGuestTerminal()
         if shownBefore != key { stoppedDrawing(shownBefore) }

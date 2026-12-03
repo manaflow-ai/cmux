@@ -6,7 +6,7 @@ import Testing
 /// A card that waits clear (the browser's cookie import card) keeps its own opacity when the host
 /// presents it. The host set it to 1 and ordered its panel in before the caller set it back, so
 /// the card showed one frame at full opacity first (CMUX-309).
-@MainActor @Suite(.closesItsWindows, .serialized) struct OverlayKeepsContentAlphaTests {
+@MainActor @Suite(.closesItsWindows, .serialized, .inTreePagesOff) struct OverlayKeepsContentAlphaTests {
     /// Every alpha the host gives it, in order.
     private final class AlphaRecorder: NSView {
         var given: [CGFloat] = []

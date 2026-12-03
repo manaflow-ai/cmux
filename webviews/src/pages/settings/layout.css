@@ -337,15 +337,16 @@
   border-bottom-right-radius: var(--card-radius);
 }
 
-/* Search wraps each row in `.collapse > .collapse-body` (SearchResults), so the first and last
-   shown rows take the card's edges here. The last one's divider drew a second line under the
-   card's rounded edge. */
-.rows > .collapse[data-open]:not(.collapse[data-open] ~ .collapse) .row {
+/* Search wraps each row in a `.search-slot` (GroupList), which names the card's first and last
+   shown rows (`data-edge`), so they take the card's edges here. The last one's divider drew a
+   second line under the card's rounded edge. Named, not found with sibling selectors: those
+   restyled every slot of a card on each keystroke. */
+.rows > .search-slot[data-edge~="first"] .row {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .collapse[data-open]:not(:has(~ .collapse[data-open])) .row {
+.rows > .search-slot[data-edge~="last"] .row {
   box-shadow: none;
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
@@ -365,6 +366,24 @@
 .row-key {
   font-size: var(--text-detail);
   line-height: 1.35;
+}
+
+/* A search result not drawn yet (GroupList's SearchSlot `data-sketch`: its detail lines, the key
+   and the summary's): an empty slot about the row's height, with no element or text to lay out. */
+.search-slot[data-sketch] {
+  height: max(
+    var(--look-row-min-h, var(--row-min)),
+    calc(2 * var(--row-pad-y) + 1.3em + var(--sketch-lines, 1) * var(--text-detail) * 1.35)
+  );
+}
+.search-slot[data-sketch="2"] {
+  --sketch-lines: 2;
+}
+.search-slot[data-sketch="3"] {
+  --sketch-lines: 3;
+}
+.search-slot[data-sketch="4"] {
+  --sketch-lines: 4;
 }
 
 
@@ -988,8 +1007,19 @@
   animation: settings-pop var(--motion-in) var(--motion-ease) both;
 }
 
-/* Search and Show Only Changed: rows outside the filter collapse in place (their own height and
-   opacity), so the list never jumps between keystrokes. */
+/* Search results show and hide at once (SearchResults): a keystroke's results take no motion. A
+   hidden part takes no room and no layout, whatever display its look gives it. */
+.search-results [hidden] {
+  display: none !important;
+}
+
+/* The category page and the search results both stay mounted (SettingsApp); the one not shown is a
+   hidden Activity, which takes no box. The wrapper adds none either. */
+.search-swap {
+  display: contents;
+}
+
+/* More Options: the rows behind the toggle open and close in place (their own height and opacity). */
 .collapse {
   display: grid;
   grid-template-rows: 0fr;
@@ -1009,16 +1039,6 @@
 .collapse-body {
   min-height: 0;
   overflow: hidden;
-}
-
-.group.collapse:not([data-open]),
-.result-section.collapse:not([data-open]),
-.empty.collapse:not([data-open]) {
-  margin-bottom: 0;
-}
-
-.empty.collapse {
-  margin-top: 0;
 }
 
 /* The popup surfaces keep their fades (pages/shared/desktop.css). */

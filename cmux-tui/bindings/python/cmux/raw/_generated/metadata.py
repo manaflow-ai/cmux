@@ -8,7 +8,7 @@ from typing import Mapping, Optional, Tuple
 
 SCHEMA_VERSION = 2
 MUX_PROTOCOL = 12
-IR_SHA256 = '9a22d96028a31329d21f4ce8e3db7d0d22bb4746ace85b4cbf108bb731b01f07'
+IR_SHA256 = '5c08ee70b73b7355443928772373c3954daec0c32981a0a298819b93db287a4b'
 
 
 @dataclass(frozen=True)
@@ -2737,6 +2737,17 @@ COMMANDS = {
             'surface': CommandFieldMetadata(None, None),
         },
     ),
+    'program-resume-records': CommandMetadata(
+        'program-resume-records',
+        'control',
+        12,
+        None,
+        ('control', 'frontend', 'local-admin', 'provider-authority'),
+        None,
+        {
+            'terminal_id': CommandFieldMetadata(None, None),
+        },
+    ),
     'put-blob': CommandMetadata(
         'put-blob',
         'control',
@@ -4105,6 +4116,7 @@ COMMANDS = {
         ('control', 'frontend', 'local-admin', 'provider-authority'),
         None,
         {
+            'engine': CommandFieldMetadata(None, None),
             'favicon_url': CommandFieldMetadata(None, None),
             'owner': CommandFieldMetadata(None, None),
             'profile_id': CommandFieldMetadata(None, None),

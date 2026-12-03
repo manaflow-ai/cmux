@@ -80,3 +80,13 @@ pub(super) fn output_text(output: &StdMutex<Vec<u8>>) -> String {
     let bytes = output.lock().unwrap_or_else(|e| e.into_inner());
     String::from_utf8_lossy(&bytes).into_owned()
 }
+
+/// Whether a sign-in of `agent` into `store` is in progress here: started, and not yet finished,
+/// cancelled or expired. A launch with no sign-in waits on it instead of asking for a second one
+/// (`codex_device_sign_in.rs`).
+pub(crate) fn pending(agent: Agent, store: &std::path::Path) -> bool {
+    let table = super::lock_table();
+    table
+        .get(&(agent, store.to_path_buf()))
+        .is_some_and(|e| tokio::time::Instant::now() < e.expires)
+}

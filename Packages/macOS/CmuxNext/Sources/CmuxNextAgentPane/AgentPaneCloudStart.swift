@@ -50,6 +50,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var size: CloudChatSize?
     /// The bytes the folder's copy sends, as the start's preflight counted them; nil when not counted.
     public var folderBytes: Int64?
+    /// The size a projected folder's whole listing and reads want (``sized(_:local:footprintAllowed:)``), within the
+    /// plan: its machine's create asks at least its vCPUs and memory. Nil: none past the chat size.
+    public var footprint: CloudChatSize?
     /// The largest size the account's plan gives, as the page read it (`cloudMachine.list` `plan.max_size`); nil: not known.
     public var planMax: CloudChatSize?
     /// Native Send authorization reserved before waiting for the speculative lease.
@@ -147,10 +150,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
         self.planMax = (params?["planMax"] as? String).flatMap(CloudChatSize.init(rawValue:)) // a size this app does not know: none
         // The Cloud options menu's picks: all well formed, or the start is refused (never run with part of them).
         guard let options = AgentPaneCloudStartOptions(params: params), options.snapshot == nil || machine == nil else { return nil }
-        // A snapshot's machine has the snapshot's own size and disk: the size and environment picks give way to it.
-        let size = options.snapshot == nil ? options.size : nil
-        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (size, options.snapshot, options.envVars, options.mcpServers)
-        self.size = size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
+        // A snapshot brings its own disk image (environment gives way to it), while a picked size still grows the restored machine.
+        (self.requestedSize, self.snapshot, self.envVars, self.mcpServers) = (options.size, options.snapshot, options.envVars, options.mcpServers)
+        self.size = options.size // a start with no folder to size keeps it; ``sized(_:local:)`` raises it for a folder
         if options.snapshot != nil { self.environment = nil }
     }
 

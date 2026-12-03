@@ -29950,8 +29950,8 @@
       },
       "palette_suggested" : null,
       "title" : "Allow and Go to Next Waiting Agent",
-      "title_key" : "action.agent.triage.answer",
-      "title_table" : "ActionCatalog"
+      "title_key" : null,
+      "title_table" : null
     },
     {
       "args" : [
@@ -34195,6 +34195,37 @@
       },
       "palette_suggested" : null,
       "title" : "Mark Chat Unread",
+      "title_key" : null,
+      "title_table" : null
+    },
+    {
+      "args" : [
+
+      ],
+      "cli" : "offered",
+      "cli_name" : "agent toggle-session-recap",
+      "context_menu" : "offered",
+      "context_menus" : [
+        "agentChat"
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "agentPane.toggleSessionRecap",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.agents",
+        "order" : 109,
+        "title" : "Agents",
+        "title_key" : "category.agents",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Session Recap",
       "title_key" : null,
       "title_table" : null
     },
@@ -38735,6 +38766,41 @@
       "palette_suggested" : null,
       "title" : "Accounts…",
       "title_key" : "action.accounts.show",
+      "title_table" : "AccountsActions"
+    },
+    {
+      "args" : [
+        {
+          "kind" : "string",
+          "name" : "name",
+          "required" : false
+        }
+      ],
+      "cli" : "offered",
+      "cli_name" : "accounts create-team",
+      "context_menu" : "noObject",
+      "context_menus" : [
+
+      ],
+      "default_aliases" : [
+
+      ],
+      "default_chord" : null,
+      "default_shortcut" : null,
+      "id" : "accounts.createTeam",
+      "main_menu" : null,
+      "mcp" : "offered",
+      "palette" : "offered",
+      "palette_section" : {
+        "id" : "category.cloud",
+        "order" : 110,
+        "title" : "Cloud and Account",
+        "title_key" : "category.cloud",
+        "title_table" : "Localizable"
+      },
+      "palette_suggested" : null,
+      "title" : "Create Team…",
+      "title_key" : "action.accounts.createTeam",
       "title_table" : "AccountsActions"
     },
     {
@@ -56150,9 +56216,22 @@
         },
         {
           "enabled_when" : "can_perform",
-          "id" : "appearance.background.followDesktop",
+          "id" : "agentPane.toggleSessionRecap",
           "kind" : "action",
           "order" : 8,
+          "visible_when" : {
+            "debug_only" : false,
+            "feature" : null,
+            "requires" : [
+              "agentPaneFocused"
+            ]
+          }
+        },
+        {
+          "enabled_when" : "can_perform",
+          "id" : "appearance.background.followDesktop",
+          "kind" : "action",
+          "order" : 9,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56163,7 +56242,7 @@
         },
         {
           "kind" : "separator",
-          "order" : 9
+          "order" : 10
         },
         {
           "children" : [
@@ -56222,21 +56301,21 @@
           ],
           "folder" : "move",
           "kind" : "folder",
-          "order" : 10,
+          "order" : 11,
           "title" : "Move",
           "title_key" : "menu.folder.move",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 11
+          "order" : 12
         },
         {
           "enabled_when" : "can_perform",
           "id" : "agentPaneZoomIn",
           "kind" : "action",
           "label" : "Zoom In",
-          "order" : 12,
+          "order" : 13,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56250,7 +56329,7 @@
           "id" : "agentPaneZoomOut",
           "kind" : "action",
           "label" : "Zoom Out",
-          "order" : 13,
+          "order" : 14,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56264,7 +56343,7 @@
           "id" : "agentPaneZoomReset",
           "kind" : "action",
           "label" : "Actual Size",
-          "order" : 14,
+          "order" : 15,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56275,14 +56354,14 @@
         },
         {
           "kind" : "separator",
-          "order" : 15
+          "order" : 16
         },
         {
           "enabled_when" : "can_perform",
           "id" : "find",
           "kind" : "action",
           "label" : "Find in Chat…",
-          "order" : 16,
+          "order" : 17,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56293,13 +56372,13 @@
         },
         {
           "kind" : "separator",
-          "order" : 17
+          "order" : 18
         },
         {
           "enabled_when" : "can_perform",
           "id" : "agentChat.copyIdentifier",
           "kind" : "action",
-          "order" : 18,
+          "order" : 19,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -56340,20 +56419,20 @@
           ],
           "folder" : "tools",
           "kind" : "folder",
-          "order" : 19,
+          "order" : 20,
           "title" : "Tools",
           "title_key" : "menu.folder.tools",
           "title_table" : "Localizable"
         },
         {
           "kind" : "separator",
-          "order" : 20
+          "order" : 21
         },
         {
           "enabled_when" : "can_perform",
           "id" : "customize.open",
           "kind" : "action",
-          "order" : 21,
+          "order" : 22,
           "visible_when" : {
             "debug_only" : false,
             "feature" : null,
@@ -66370,10 +66449,23 @@
             },
             {
               "enabled_when" : "can_perform",
+              "id" : "notifications.dismissHighlight",
+              "kind" : "action",
+              "order" : 9,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
+              "enabled_when" : "can_perform",
               "id" : "notifications.toggleWorkspaceMute",
               "kind" : "action",
               "label" : "Mute\/Unmute Notifications",
-              "order" : 9,
+              "order" : 10,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66386,7 +66478,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.toggleKeepAwake",
               "kind" : "action",
-              "order" : 10,
+              "order" : 11,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66399,7 +66491,7 @@
               "enabled_when" : "can_perform",
               "id" : "workspace.hibernate",
               "kind" : "action",
-              "order" : 11,
+              "order" : 12,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66410,13 +66502,13 @@
             },
             {
               "kind" : "separator",
-              "order" : 12
+              "order" : 13
             },
             {
               "enabled_when" : "can_perform",
               "id" : "reconnectWorkspace",
               "kind" : "action",
-              "order" : 13,
+              "order" : 14,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
@@ -66427,24 +66519,11 @@
             },
             {
               "kind" : "separator",
-              "order" : 14
+              "order" : 15
             },
             {
               "enabled_when" : "can_perform",
               "id" : "palette.closeOtherWorkspaces",
-              "kind" : "action",
-              "order" : 15,
-              "visible_when" : {
-                "debug_only" : false,
-                "feature" : null,
-                "requires" : [
-
-                ]
-              }
-            },
-            {
-              "enabled_when" : "can_perform",
-              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 16,
               "visible_when" : {
@@ -66457,7 +66536,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "workspace.archiveOtherWorkspaces",
+              "id" : "palette.closeWorkspacesBelow",
               "kind" : "action",
               "order" : 17,
               "visible_when" : {
@@ -66470,7 +66549,7 @@
             },
             {
               "enabled_when" : "can_perform",
-              "id" : "reopenClosedWorkspace",
+              "id" : "workspace.archiveOtherWorkspaces",
               "kind" : "action",
               "order" : 18,
               "visible_when" : {
@@ -66482,14 +66561,27 @@
               }
             },
             {
+              "enabled_when" : "can_perform",
+              "id" : "reopenClosedWorkspace",
+              "kind" : "action",
+              "order" : 19,
+              "visible_when" : {
+                "debug_only" : false,
+                "feature" : null,
+                "requires" : [
+
+                ]
+              }
+            },
+            {
               "kind" : "separator",
-              "order" : 19
+              "order" : 20
             },
             {
               "enabled_when" : "can_perform",
               "id" : "customize.open",
               "kind" : "action",
-              "order" : 20,
+              "order" : 21,
               "visible_when" : {
                 "debug_only" : false,
                 "feature" : null,
