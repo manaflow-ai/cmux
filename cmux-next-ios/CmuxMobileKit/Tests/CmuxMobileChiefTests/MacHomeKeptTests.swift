@@ -204,8 +204,13 @@ import Testing
 
         #expect(feed.rows?.isEmpty == true)
         #expect(feed.isShowingKeptRows)
-        #expect(HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-empty",
-                                  macsMayExist: true, searching: false, failing: false) == .none)
+        // A Mac known to have no conversations is not warming up: Home never says "Loading" or
+        // "Connecting" for it. Its kept (empty) list is marked as being updated, as kept rows are
+        // since #66923 brought the old marks back (aRelaunchShowsTheKeptRowsUntilTheMacAnswers).
+        let note = HomeListNote.make(rows: feed.rows, showingKept: feed.isShowingKeptRows, homeMacID: "mac-empty",
+                                     macsMayExist: true, searching: false, failing: false)
+        #expect(note != .loading && note != .connecting)
+        #expect(note == .updating)
     }
 
     /// A conversation opened from Home shows its kept messages before its channel opens, under

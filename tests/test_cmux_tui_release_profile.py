@@ -298,6 +298,9 @@ class BuildProfileSourceTest(unittest.TestCase):
                  if isinstance(job, dict) and job.get("uses") == BUILD_PACKAGE}
         self.assertEqual(sorted(calls), ["build", "build-darwin-fallback", "build-linux", "build-linux-retry", "build-windows"])
         keyed = profiles()
+        # A fallback or retry builds the targets its plan found missing, under the same profile.
+        planned_targets = {"build-darwin-fallback": "${{ needs.darwin-fallback-plan.outputs.target_set }}",
+                           "build-linux-retry": "${{ needs.linux-retry-plan.outputs.target_set }}"}
         for name, inputs in calls.items():
             for key in BUILD_DEFINING:
                 if key not in inputs:
@@ -307,12 +310,8 @@ class BuildProfileSourceTest(unittest.TestCase):
                     if key == "release_profile":
                         self.assertEqual(value, "${{ needs.tree-preflight.outputs.release_profile }}")
                         continue
-                    if name == "build-linux-retry" and key == "target_set":
-                        self.assertEqual(value, "${{ needs.linux-retry-plan.outputs.target_set }}")
-                        continue
-                    if name == "build-darwin-fallback" and key == "target_set":
-                        # The targets `build` left unbuilt, under the same profile.
-                        self.assertEqual(value, "${{ needs.darwin-fallback-plan.outputs.target_set }}")
+                    if name in planned_targets and key == "target_set":
+                        self.assertEqual(value, planned_targets[name])
                         continue
                     if key == "include_windows" and inputs[key] is False:
                         continue  # no Windows leg: those are build-windows' own call
