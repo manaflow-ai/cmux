@@ -2279,7 +2279,8 @@ fi
 if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
-    link_tmp_compat_derived_data "$(cd "$DERIVED_DATA" && pwd)" "$TMP_COMPAT_DERIVED_LINK"
+    ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 
