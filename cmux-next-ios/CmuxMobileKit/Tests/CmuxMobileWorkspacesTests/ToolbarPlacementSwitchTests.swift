@@ -1,5 +1,6 @@
 #if os(iOS)
 import CmuxMobileDesign
+import CmuxMobileModel
 import CmuxMobileWorkspaces
 import CmuxTabsKit
 import Testing
@@ -15,6 +16,16 @@ import Testing
         #expect(CmuxMobilePreferences.defaultToolbarPlacement == "bottom")
         #endif
         #expect(CmuxMobilePreferences.Key.toolbarPlacement == "devswitch.shell.toolbarPlacement")
+    }
+
+    /// The catalog entry (Settings > Developer > Switches, `cmux-dev://switch`, `switch.sh`) names the
+    /// key WorkspaceScreen reads and every placement, with DEV builds' default.
+    @Test func catalogMatchesTheWorkspaceReader() throws {
+        let entry = try #require(DevSwitches.named("shell.toolbarPlacement"))
+        #expect(entry.key == CmuxMobilePreferences.Key.toolbarPlacement)
+        #expect(Set(entry.options.map(\.value)) == Set(WorkspaceToolbarPlacement.allCases.map(\.rawValue)))
+        #expect(entry.options.count == WorkspaceToolbarPlacement.allCases.count)
+        #expect(entry.defaultValue == "top")
     }
 
     @Test func eachValueMovesTheControlsToItsEdge() {

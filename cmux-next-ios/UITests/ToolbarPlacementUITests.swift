@@ -36,6 +36,24 @@ final class ToolbarPlacementUITests: XCTestCase {
     @MainActor func testK_DockBottomLight() { dock(placement: "bottom", appearance: "light") }
     @MainActor func testL_DockBottomDark() { dock(placement: "bottom", appearance: "dark") }
 
+    /// Flipped live on an open grid, no relaunch: the switch's link moves New and Done between the rows.
+    @MainActor func testM_LiveFlip() {
+        let app = open(placement: "top", appearance: "light", largest: false)
+        defer { app.terminate() }
+        openGrid(app)
+        shot(app, "flip-0-top")
+        app.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=bottom")!)
+        XCTAssertTrue(app.buttons["tabs.overview.more"].waitForExistence(timeout: 10), "bottom: More is back\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "flip-1-bottom")
+        assertGridControls(app, top: false, "after the flip to bottom")
+        app.open(URL(string: "cmux-dev://switch?name=shell.toolbarPlacement&value=top")!)
+        XCTAssertTrue(app.buttons["tabs.overview.done"].waitForExistence(timeout: 10), "top: Done in the top row\n\(app.debugDescription)")
+        pause(1.0)
+        shot(app, "flip-2-top")
+        assertGridControls(app, top: true, "after the flip back to top")
+    }
+
     // MARK: The walk
 
     @MainActor
