@@ -451,7 +451,7 @@ async fn a_digest_steered_past_the_cap_waits_for_the_next_turn() {
     });
     let (hub, session) = (f.hub.clone(), f.session.clone());
     let steered = tokio::spawn(async move {
-        hub.steer_queued(&session, run, "test", "inbox-digest-x", false).await
+        hub.steer_queued(&session, run, "test", "inbox-digest-x", false, false).await
     });
     let deadline = tokio::time::Instant::now() + WAIT;
     while !f.session.queue().iter().any(|q| q.prompt_id == "inbox-digest-x") {

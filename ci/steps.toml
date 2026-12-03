@@ -1077,6 +1077,8 @@ inputs = [
   "samples/apps/**",
   "first-party-apps/**",
   "examples/extensions/**",
+  # The SDK the example extensions bundle: build.ts packs them with it.
+  "cmux-tui/crates/cmux-extension-sdk/typescript/**",
   "Packages/macOS/CmuxNext/Sources/CmuxNextApps/Resources/AppPlatform/**",
   "scripts/cmux-next/check-app-platform.sh",
   "scripts/cmux-next/sync-app-runtime.sh",
