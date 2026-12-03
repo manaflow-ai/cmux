@@ -132,8 +132,8 @@ their middle. When the reader is as far from that middle as the rows read ahead 
 move by that much (50 rows), taking the rows read ahead from memory: the rows that leave and the rows
 that come land in one update, with no disk read and no second update between, once per 50 rows read
 (I9-4; it was two updates per 50, the trim and then the rows read back). Under a `PagedList(model)` the
-list sizes the rows read ahead into its height cache once they land, about 4 ms of main-thread time per
-frame, and a move that is due waits until they are all sized, so its update lays them out at known heights
+list sizes the rows read ahead into its height cache once they land, in each frame's spare time only (at
+most 4 ms, nothing past half a frame before the deadline, nothing in the frame after a late one), and a move that is due waits until they are all sized, so its update lays them out at known heights
 with no SwiftUI sizing inside it; a reader within a quarter of the read-ahead of the window's end (12 rows
 of 200, counted from the screen's leading row) moves it at once, sized or not, and a move never shifts by
 more than the rows read ahead. The list reports how many rows are on screen, and the window keeps the
