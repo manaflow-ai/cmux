@@ -467,6 +467,39 @@ private func waitForSleepers(_ clock: SidebarTestManualClock, count: Int) async 
         #expect(result.readyWorkspaceIds.isEmpty, "a mirror that never publishes must still be dropped")
     }
 
+    /// A login that starts and finishes inside the first barrier gets a fresh one to publish in, the
+    /// same as a login still running at the deadline. Without it, a login that reached control mode
+    /// just before the deadline left the mirror only the remainder of the window to publish.
+    @Test(.timeLimit(.minutes(1)))
+    func aLoginThatFinishedBeforeTheBarrierStillGetsAFreshBarrier() async throws {
+        let mirror = try await promptedMirror()
+        defer { mirror.tearDown() }
+        // The login window and the barrier are both running.
+        try #require(await waitForSleepers(mirror.clock, count: 2), "the barrier or the login window never started")
+
+        // The tap lands inside the first barrier.
+        try Fixture.tap(1, in: mirror.root)
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            mirror.connection.connectionState == .connected
+        }, "the tapped login never reached control mode")
+        // Control mode cancelled the login window, so only the barrier is left.
+        try #require(await waitForSleepers(mirror.clock, count: 1), "the login window outlived control mode")
+
+        mirror.clock.advance(by: Self.barrier)
+        // Either the barrier gave up, or it started over.
+        try #require(await AppKitTestEventPump().waitUntil(timeout: .seconds(20)) {
+            mirror.outcome.value != nil || mirror.clock.sleeperCount == 1
+        }, "the barrier neither gave up nor started over")
+
+        // The topology publishes after the first deadline.
+        mirror.connection.resolveInitialTopology(ready: true)
+        let result = try await mirror.result()
+        #expect(
+            result.readyWorkspaceIds == [mirror.workspaceId],
+            "a mirror that publishes after a login finished inside the first barrier must be kept"
+        )
+    }
+
     /// The multiplexed attach has no fixed barrier. It ends a login that has been quiet for
     /// `QuietLimits.loggingIn`, measured from the transport's last output, and the prompt is output.
     /// So a hold can only be cut short there if that limit is the shorter of the two.
