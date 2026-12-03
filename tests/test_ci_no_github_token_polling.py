@@ -239,8 +239,8 @@ ALLOWED: dict[str, str] = {
         "least 30 s apart), within POST_WAIT_SECONDS (14 min) and the job's deadline (#57936)",
     'cmux-next-ios-verify-auto.yml: Check the pull request':
         "retry only: one pull request read on each token in turn (github.token, the CI pool's, the cmux-bot spare), "
-        "at most IOS_VERIFY_READ_TRIES (3) rounds, 20/40/60 s apart, only while no token got an answer; then at most "
-        "one wait for the soonest reset (rate_limit reads are free), at most 15 min",
+        "at most IOS_VERIFY_READ_TRIES (3) rounds while no token got an answer, sleeping 20/40/60 s after each; then at "
+        "most one wait for the soonest reset (rate_limit reads are free), at most 15 min",
     'cmux-tui-artifacts.yml: Back off before the second attestation try':
         "retry only: gh_budget_wait.sh --backoff-probe reads the attestation's probe only while GitHub refuses it for "
         "the rate limit, waiting the reset each refusal names, within GH_BUDGET_WAIT_MAX_SECONDS and the job's "
@@ -297,8 +297,8 @@ ALLOWED: dict[str, str] = {
         "the scan reads every loop of a script the step runs; --gate reads the head's check runs and statuses once "
         "and never reaches act's waits (#71757)",
     'cmux-next-merged-before-compile.yml: Page the lane, then revert with no ack':
-        "only after the gate found a compile red or running at the merge (every other merge ends at the gate's one "
-        "read): act reads the head's check runs and statuses every 60 s while a late compile runs, at most "
+        "only when a compile was red or running at the merge (every other merge ends at one read: the gate's, or act's "
+        "own first read when the gate is off or failed): act reads the head's check runs and statuses every 60 s while a late compile runs, at most "
         "MERGED_COMPILE_WAIT_S (80 min), then the comments and open pull requests every 60 s for the 15-min ack wait; "
         "on the cmux-bot App's token; github.token only when the App is not configured or its mint fails (#70002)",
     "cmux-next-tip-compile.yml: Comment on the culprit's pull request, once":
