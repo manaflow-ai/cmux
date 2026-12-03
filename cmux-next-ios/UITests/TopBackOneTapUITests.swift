@@ -45,7 +45,7 @@ final class TopBackOneTapUITests: XCTestCase {
                 row.tap()
                 let page = app.descendants(matching: .any)["workspace.\(workspace)"]
                 XCTAssertTrue(page.waitForExistence(timeout: 15), "\(step): workspace not shown")
-                let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+                let field = composerField(app)
                 guard field.waitForExistence(timeout: 10), field.isHittable else {
                     print("CMUX_TOP_BACK \(step): SKIPPED (no composer field)")
                     attach(app, "SKIP-\(step)")
@@ -72,6 +72,17 @@ final class TopBackOneTapUITests: XCTestCase {
             }
         }
         print("CMUX_TOP_BACK summary \(taps.sorted { $0.key < $1.key })")
+    }
+
+    /// The page's composer field. An agent chat on this tree shows its composer collapsed
+    /// ("Reply to …"); a tap on the capsule opens the field.
+    @MainActor
+    func composerField(_ app: XCUIApplication) -> XCUIElement {
+        if app.textViews.firstMatch.waitForExistence(timeout: 3) { return app.textViews.firstMatch }
+        if app.textFields.firstMatch.exists { return app.textFields.firstMatch }
+        let capsule = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+        if capsule.waitForExistence(timeout: 5) { capsule.tap() }
+        return app.textViews.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
     }
 
     /// Recovery after a failed step, so the next workspace is still tested.

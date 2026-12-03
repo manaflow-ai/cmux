@@ -20,7 +20,13 @@ final class TopBarGalleryUITests: XCTestCase {
             row.tap()
             _ = app.descendants(matching: .any)["workspace.ws-cmux"].waitForExistence(timeout: 15)
             shot(app, "\(variant)-chat")
-            let field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+            var field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
+            if !field.waitForExistence(timeout: 3) {
+                // An agent chat on this tree shows its composer collapsed ("Reply to …"); a tap opens the field.
+                let capsule = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+                if capsule.waitForExistence(timeout: 5) { capsule.tap() }
+                field = app.textViews.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+            }
             if field.waitForExistence(timeout: 10), field.isHittable {
                 field.tap()
                 if app.keyboards.firstMatch.waitForExistence(timeout: 8) { shot(app, "\(variant)-keyboard") }
