@@ -4472,12 +4472,21 @@ def crash_signals(view: FailedView) -> set[str]:
     return {first or second for first, second in CRASH.findall(view_text(view))}
 
 
+RAN_STEP = re.compile(r"^(?:\S+Z )?##\[group\]Run ", re.M)
+
+
 def refused_at_setup(job: dict, log: str | None = None) -> bool:
+    """Whether JOB's runner refused it before any step of its own ran: a failed setup step, the runner hook's
+    refusal, or no steps at all. An empty step list is a refusal only while its LOG shows no `run:` step ran: a job
+    read with no steps whose log holds a test's panic is a red of its own, never "refused at setup" (cmux#73669,
+    run 47094471457: 'session move tests (transfer_cli)' failed on a test and was called a runner refusal)."""
     steps = job.get("steps") or []
-    if not steps or any(step.get("name") in SETUP_STEPS  # step-name: classify
-                        and step.get("conclusion") == "failure" for step in steps):
+    if any(step.get("name") in SETUP_STEPS  # step-name: classify
+           and step.get("conclusion") == "failure" for step in steps):
         return True
-    return log is not None and HOOK_REFUSAL in log
+    if log is not None and HOOK_REFUSAL in log:
+        return True
+    return not steps and not (log is not None and RAN_STEP.search(log))
 
 
 def guard_routes_view(repo: str, guard: dict, github) -> "FailedView | Unplaced":
@@ -11296,7 +11305,8 @@ def judge(repo: str, base: str, sha: str, runs: list[int], github, *, checks: li
                 audit.append(cut)
                 continue
             raise Refused(f"'{name}' is {job.get('conclusion')}: it has no verdict to compare with the base; re-run it")
-        if refused_at_setup(job):
+        # A job read with no steps is judged on its log (read_head): no steps alone is no proof its runner refused it.
+        if job.get("steps") and refused_at_setup(job):
             raise Refused(f"'{name}' was refused at setup by its runner; it gets re-run, never excused")
         if (own := fast_gates_job_red(name, job)) is not None:
             raise Refused(own)
