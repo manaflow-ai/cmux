@@ -533,7 +533,7 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
             matches!(flag, "--settings" | "--mcp-config" | "--agents")
                 && matches!(value.trim_start().chars().next(), Some('{' | '['))
         }
-        "codex" => matches!(flag, "-c" | "--config"),
+        "codex" => matches!(flag, "-c" | "--config") && !codex_effort(value),
         "antigravity" => {
             flag == "--settings" && matches!(value.trim_start().chars().next(), Some('{' | '['))
         }
@@ -544,6 +544,16 @@ fn inline_config(harness: &str, flag: &str, value: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// Whether a Codex `-c` value only sets the reasoning effort to a plain
+/// word (`model_reasoning_effort=xhigh`, optionally in TOML quotes): the one
+/// inline setting a resume needs, as Codex takes its effort no other way.
+fn codex_effort(value: &str) -> bool {
+    let Some(effort) = value.strip_prefix("model_reasoning_effort=") else { return false };
+    let effort =
+        effort.strip_prefix('"').and_then(|effort| effort.strip_suffix('"')).unwrap_or(effort);
+    !effort.is_empty() && effort.len() <= 16 && effort.bytes().all(|byte| byte.is_ascii_lowercase())
 }
 
 /// Whether one argument may hold a credential anywhere in it: a secret word
