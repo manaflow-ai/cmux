@@ -232,29 +232,32 @@ public struct StreamedBrowserCard: View {
     /// page draws it, so the card can stand in for an opening page and the
     /// live picture replaces it in place. Nil: the picture starts at the top.
     let insets: EdgeInsets?
+    /// The tab's last-known picture, kept across launches: shown until this launch has a frame.
+    let lastKnown: CGImage?
 
     public init(model: StreamedBrowserModel, placeholder: String = "globe", fit: Bool = false,
-                insets: EdgeInsets? = nil) {
+                insets: EdgeInsets? = nil, lastKnown: CGImage? = nil) {
         self.model = model
         self.placeholder = placeholder
         self.fit = fit
         self.insets = insets
+        self.lastKnown = lastKnown
     }
 
     public var body: some View {
         ZStack(alignment: .top) {
             Color(uiColor: .systemBackground)
-            if fit, let image = model.snapshot?.image {
+            if fit, let image = model.snapshot?.image ?? lastKnown {
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
-            } else if let image = model.snapshot?.image, let insets {
+            } else if let image = model.snapshot?.image ?? lastKnown, let insets {
                 // The page's layer: the picture fitted in the area between the insets, on black.
                 Color.black
                 Image(decorative: image, scale: 1).resizable().interpolation(.medium).scaledToFit()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.top, insets.top)
                     .padding(.bottom, insets.bottom)
-            } else if let image = model.snapshot?.image {
+            } else if let image = model.snapshot?.image ?? lastKnown {
                 GeometryReader { geo in
                     Image(decorative: image, scale: 1).resizable().interpolation(.medium)
                         .frame(width: geo.size.width,
