@@ -727,7 +727,7 @@ def terminals_io_ms(ttys):
     """The last time any of these terminals was written to or read from, epoch ms.
 
     The kernel stamps a pty's device node on output (mtime) and on input
-    (atime), 8 s granular (the clock `w` shows as IDLE). A mid-turn agent CLI
+    (atime), 8 s granular (the clock w shows as IDLE). A mid-turn agent CLI
     redraws its spinner and timer every second; one at its own prompt writes
     nothing. None when a node cannot be read (unknown), or there are none.
     """
