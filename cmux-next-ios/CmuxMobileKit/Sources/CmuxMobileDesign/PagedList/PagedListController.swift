@@ -1,4 +1,5 @@
 #if os(iOS)
+import os
 import SwiftUI
 import UIKit
 
@@ -1035,7 +1036,34 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// states, as ``update(items:edge:newerEdge:)`` does for one: a section header or footer whose
     /// text or info changed is drawn again in place, and sections, headers and rows that come or go
     /// above the reader leave what they read where it was.
+    // PROBE (lib/pagedlist-live-updates-i7probe only, never merged): what each update costs and which
+    // path it takes, printed every 2 s as `PLPROBE`.
+    private var probeCounts: [String: Int] = [:]
+    private var probeMs: [String: Double] = [:]
+    private var probeLast = CACurrentMediaTime()
+
     func update(sections given: [PagedListSection<Item>], edge newEdge: PagedListEdge, newerEdge newNewerEdge: PagedListEdge = .end) {
+        let probeT0 = CACurrentMediaTime()
+        let probeMoving = isMoving
+        let probeCount = given.reduce(0) { $0 + $1.items.count }
+        let probeSame = probeCount == order.count
+        let (a0, i0, h0) = (applies, inPlaceApplies, heldReorders)
+        defer {
+            let kind: String
+            if heldReorders > h0 { kind = "held" } else if inPlaceApplies > i0 { kind = "inplace" } else if applies > a0 {
+                kind = (probeSame ? "snapSame" : "snapMembership") + (probeMoving ? "Moving" : "Rest")
+            } else { kind = "none" }
+            probeCounts[kind, default: 0] += 1
+            probeMs[kind, default: 0] += (CACurrentMediaTime() - probeT0) * 1000
+            let now = CACurrentMediaTime()
+            if now - probeLast > 2 {
+                probeLast = now
+                let line = probeCounts.keys.sorted().map { "\($0)=\(probeCounts[$0]!)/\(String(format: "%.1f", probeMs[$0]!))ms" }.joined(separator: " ")
+                let text = "FRAMELOG PLPROBE rows=\(order.count) rested=\(restedReorders) \(line)"
+                os.Logger(subsystem: "dev.cmux.mobile", category: "frames").log("\(text, privacy: .public)")
+                collectionView.accessibilityValue = text
+            }
+        }
         // Off screen (a screen pushed over the list): the latest update waits and applies as the list
         // comes back, before the first frame it draws; a hidden list is never diffed or laid out.
         if loaded, collectionView.window == nil {
