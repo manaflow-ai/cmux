@@ -53,7 +53,7 @@ import Testing
     @Test func eachWaitingTabNamesTheRealReason() throws {
         let profileInUse = CEFUnavailableReason.profileInUse.waitingNotice
         let startFailed = CEFUnavailableReason.startFailed("CefInitialize failed").waitingNotice
-        #expect(profileInUse.contains("another copy of cmux") && !startFailed.contains("another copy"))
+        #expect(profileInUse.contains("Another copy of cmux") && !startFailed.contains("another copy"))
         for (reason, notice) in [(CEFUnavailableReason.profileInUse, profileInUse), (.startFailed("CefInitialize failed"), startFailed)] {
             let cache = cache(reason)
             let tabs = [restoredChromiumTab(71), restoredChromiumTab(72), restoredChromiumTab(73)]

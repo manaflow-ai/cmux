@@ -3159,127 +3159,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "This tab isn’t loaded because another copy of cmux is using its browser profile. Quit that copy, then quit and reopen this one to load it."
+            "value": "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "لم تُحمَّل علامة التبويب هذه لأن نسخة أخرى من cmux تستخدم ملف تعريف المتصفح الخاص بها. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها لتحميلها."
+            "value": "نسخة أخرى من cmux تستخدم ملف تعريف المتصفح لعلامة التبويب هذه. أغلق تلك النسخة، ثم أغلق هذه النسخة وأعد فتحها."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ova kartica nije učitana jer druga kopija cmuxa koristi njen profil preglednika. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu da je učitate."
+            "value": "Druga kopija cmuxa koristi profil preglednika ove kartice. Zatvorite tu kopiju, zatim zatvorite i ponovo otvorite ovu."
           }
         },
         "da": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fanen er ikke indlæst, fordi en anden kopi af cmux bruger dens browserprofil. Afslut den kopi, og afslut og åbn derefter denne igen for at indlæse den."
+            "value": "En anden kopi af cmux bruger denne fanes browserprofil. Afslut den kopi, og afslut og åbn derefter denne igen."
           }
         },
         "de": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Dieser Tab wird nicht geladen, weil eine andere Kopie von cmux sein Browserprofil verwendet. Beende diese Kopie, dann beende diese hier und öffne sie erneut, um ihn zu laden."
+            "value": "Eine andere Kopie von cmux verwendet das Browserprofil dieses Tabs. Beende diese Kopie, dann beende diese hier und öffne sie erneut."
           }
         },
         "es": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta pestaña no se carga porque otra copia de cmux está usando su perfil del navegador. Sal de esa copia y luego sal de esta y vuelve a abrirla para cargarla."
+            "value": "Otra copia de cmux está usando el perfil del navegador de esta pestaña. Sal de esa copia y luego sal de esta y vuelve a abrirla."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Cet onglet n’est pas chargé, car une autre copie de cmux utilise son profil de navigateur. Quittez cette copie, puis quittez et rouvrez celle-ci pour le charger."
+            "value": "Une autre copie de cmux utilise le profil de navigateur de cet onglet. Quittez cette copie, puis quittez et rouvrez celle-ci."
           }
         },
         "it": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Questa scheda non viene caricata perché un’altra copia di cmux sta usando il suo profilo del browser. Esci da quella copia, poi esci e riapri questa per caricarla."
+            "value": "Un’altra copia di cmux sta usando il profilo del browser di questa scheda. Esci da quella copia, poi esci e riapri questa."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "別の cmux がこのタブのブラウザプロファイルを使用しているため、このタブは読み込んでいません。読み込むには、その cmux を終了してから、この cmux を終了して開き直してください。"
+            "value": "別の cmux がこのタブのブラウザプロファイルを使用しています。その cmux を終了してから、この cmux を終了して開き直してください。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "ផ្ទាំងនេះមិនត្រូវបានផ្ទុកទេ ព្រោះច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករករបស់វា។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត ដើម្បីផ្ទុកវា។"
+            "value": "ច្បាប់ចម្លងផ្សេងទៀតរបស់ cmux កំពុងប្រើកម្រងព័ត៌មានកម្មវិធីរុករករបស់ផ្ទាំងនេះ។ ចាកចេញពីច្បាប់ចម្លងនោះ បន្ទាប់មកចាកចេញ ហើយបើកច្បាប់ចម្លងនេះម្តងទៀត។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "다른 cmux 사본이 이 탭의 브라우저 프로필을 사용하고 있어 이 탭을 불러오지 않았습니다. 불러오려면 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
+            "value": "다른 cmux 사본이 이 탭의 브라우저 프로필을 사용하고 있습니다. 그 사본을 종료한 다음, 이 사본을 종료하고 다시 여세요."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Fanen er ikke lastet inn fordi en annen kopi av cmux bruker nettleserprofilen dens. Avslutt den kopien, og avslutt og åpne deretter denne igjen for å laste den inn."
+            "value": "En annen kopi av cmux bruker nettleserprofilen til denne fanen. Avslutt den kopien, og avslutt og åpne deretter denne igjen."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Ta karta nie została załadowana, bo inna kopia cmux używa jej profilu przeglądarki. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę, aby ją załadować."
+            "value": "Inna kopia cmux używa profilu przeglądarki tej karty. Zamknij tamtą kopię, a potem zamknij i ponownie otwórz tę."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Esta aba não foi carregada porque outra cópia do cmux está usando o perfil do navegador dela. Encerre essa cópia e depois encerre e abra esta de novo para carregá-la."
+            "value": "Outra cópia do cmux está usando o perfil do navegador desta aba. Encerre essa cópia e depois encerre e abra esta de novo."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Эта вкладка не загружена, потому что другая копия cmux использует её профиль браузера. Закройте ту копию, затем закройте и снова откройте эту, чтобы загрузить вкладку."
+            "value": "Другая копия cmux использует профиль браузера этой вкладки. Закройте ту копию, затем закройте и снова откройте эту."
           }
         },
         "th": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "แท็บนี้ไม่ได้โหลด เพราะ cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์ของแท็บนี้อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่เพื่อโหลดแท็บนี้"
+            "value": "cmux อีกชุดหนึ่งกำลังใช้โปรไฟล์เบราว์เซอร์ของแท็บนี้อยู่ ออกจาก cmux ชุดนั้น แล้วออกจากชุดนี้และเปิดใหม่"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "cmux'un başka bir kopyası bu sekmenin tarayıcı profilini kullandığı için sekme yüklenmedi. Yüklemek için o kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
+            "value": "cmux'un başka bir kopyası bu sekmenin tarayıcı profilini kullanıyor. O kopyadan çıkın, ardından bu kopyadan çıkıp yeniden açın."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Цю вкладку не завантажено, бо інша копія cmux використовує її профіль браузера. Закрийте ту копію, потім закрийте й знову відкрийте цю, щоб завантажити вкладку."
+            "value": "Інша копія cmux використовує профіль браузера цієї вкладки. Закрийте ту копію, потім закрийте й знову відкрийте цю."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "Thẻ này chưa được tải vì một bản cmux khác đang dùng hồ sơ trình duyệt của thẻ. Hãy thoát bản đó, rồi thoát và mở lại bản này để tải thẻ."
+            "value": "Một bản cmux khác đang dùng hồ sơ trình duyệt của thẻ này. Hãy thoát bản đó, rồi thoát và mở lại bản này."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此标签页未加载，因为另一个 cmux 副本正在使用它的浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本以加载它。"
+            "value": "另一个 cmux 副本正在使用此标签页的浏览器配置文件。请退出那个副本，然后退出并重新打开这个副本。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "needs_review",
-            "value": "此分頁未載入，因為另一個 cmux 副本正在使用它的瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本以載入它。"
+            "value": "另一個 cmux 副本正在使用此分頁的瀏覽器設定檔。請結束那個副本，然後結束並重新開啟這個副本。"
           }
         }
       }

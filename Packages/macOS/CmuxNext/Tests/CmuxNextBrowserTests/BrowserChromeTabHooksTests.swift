@@ -14,12 +14,13 @@ import Testing
         return tab
     }
 
-    static func shown(_ chrome: BrowserChromeView) -> NSWindow {
+    /// A window showing `content`: a chrome, or a pane's content host that holds one.
+    static func shown(_ content: NSView) -> NSWindow {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 900, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        chrome.frame = window.contentLayoutRect
-        window.contentView = chrome
-        chrome.layoutSubtreeIfNeeded()
+        content.frame = window.contentLayoutRect
+        window.contentView = content
+        content.layoutSubtreeIfNeeded()
         return window
     }
 

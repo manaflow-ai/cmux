@@ -207,7 +207,7 @@ nonisolated enum Strings {
     /// A Chromium tab that waits because another copy of this build holds its profile (`CEFUnavailableReason.profileInUse`).
     static var cefWaitsProfileInUse: String {
         String(localized: "browser.engine.unavailable.profileInUse",
-               defaultValue: "This tab isn’t loaded because another copy of cmux is using its browser profile. Quit that copy, then quit and reopen this one to load it.",
+               defaultValue: "Another copy of cmux is using this tab’s browser profile. Quit that copy, then quit and reopen this one.",
                bundle: .localizedModule)
     }
     /// Why a Chromium tab can't open, and a new tab's notice when it opened in the other engine, while another copy holds
