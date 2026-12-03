@@ -52,7 +52,7 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "terminal")
 /// attaches again, resetting the mirror before the replay and restoring the
 /// size.
 @MainActor
-public final class DaemonTerminalSession: TerminalSession {
+public final class DaemonTerminalSession: TerminalAttachAheadSession {
     /// The daemon surface the terminal is on. A daemon that restarted
     /// (crash, update) numbers its surfaces again; a reattach follows the
     /// terminal by ``terminalID`` (`resolve-terminal`).
@@ -68,7 +68,9 @@ public final class DaemonTerminalSession: TerminalSession {
     private var hostGridChanged = false
     /// The Mac terminal's columns (`vt-state`, `resized`); nil before the
     /// first attach. The screen renders this grid when it is not the phone's.
-    public var remoteColumns: Int? { reportedColumns }
+    /// Nil while a page that adopted an attach ahead holds the Mac's grid for
+    /// its claim (``adoptAhead``): the page lays out at its own width meanwhile.
+    public var remoteColumns: Int? { adoptedGridHeld && reclaimHold.isHolding ? nil : reportedColumns }
     /// The owner the screen was last told (``TerminalSessionEvent/hostGridOwner(_:)``).
     private var toldHostGridOwner: String??
 
@@ -357,10 +359,97 @@ public final class DaemonTerminalSession: TerminalSession {
     }
 
     public func start(_ handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
+        if let kept = ahead {
+            adoptAhead(kept, handler: handler)
+            return
+        }
         guard self.handler == nil else { return }
         self.handler = handler
         handler(.connection(connectionState))
         Task { await attach() }
+    }
+
+    // MARK: Attach ahead (`TerminalAttachAhead`)
+
+    /// Started ahead of its page (``startAhead(spoiled:)``) and not adopted yet: what the
+    /// attach brought, kept for the page's `start`.
+    private var ahead: TerminalAheadEvents?
+    private var aheadSpoiled: (@MainActor () -> Void)?
+    /// The size claim the page asked for while the session waited for it (a projection asks
+    /// for none before it starts); applied when the page adopts it. A session starts claiming,
+    /// as its page's `TerminalSizeClaimer` expects.
+    private var aheadWantsClaim = true
+    /// The page adopted an attach ahead whose grid (the Mac's) the reclaim hold keeps while
+    /// the page's claim is answered; cleared when that hold ends.
+    private var adoptedGridHeld = false
+    /// Waiting for a page (tests).
+    var isAhead: Bool { ahead != nil }
+
+    /// A finger came down on this tab's row or card: attach now, before the page exists.
+    /// No size is claimed (the page claims one when it shows; the projection claims none), so
+    /// the Mac's pane is not resized for a tab nobody opened.
+    public func startAhead(spoiled: @escaping @MainActor () -> Void) -> Bool {
+        guard handler == nil, !ended else { return false }
+        aheadWantsClaim = claimsSize
+        setClaimsSize(false)
+        ahead = TerminalAheadEvents()
+        aheadSpoiled = spoiled
+        log.notice("surface \(self.surface, privacy: .public): attaching ahead of its page")
+        // `start`'s work, not `start` itself: `start` is the page's, and adopts what waits.
+        handler = { [weak self] event in self?.keepAhead(event) }
+        Task { await attach() }
+        return true
+    }
+
+    private func keepAhead(_ event: TerminalSessionEvent) {
+        guard ahead?.append(event) == true else { return }
+        log.notice("surface \(self.surface, privacy: .public): attach ahead outgrew its bound, let go")
+        guard let spoiled = aheadSpoiled else { return }
+        aheadSpoiled = nil
+        // Not from inside the event the session is handling.
+        Task { @MainActor in spoiled() }
+    }
+
+    /// The page's `start` on a session started ahead: it gets what the attach brought, in
+    /// order, then the events live. One that outgrew its bound attaches again for the page
+    /// (one replay, with no hybrid resume from frames the page never saw).
+    private func adoptAhead(_ kept: TerminalAheadEvents, handler: @escaping @MainActor (TerminalSessionEvent) -> Void) {
+        ahead = nil
+        aheadSpoiled = nil
+        self.handler = handler
+        // The page's own claim now (its size, if it claims one, goes once it is attached).
+        setClaimsSize(aheadWantsClaim)
+        if kept.spoiled {
+            log.notice("surface \(self.surface, privacy: .public): adopted after the attach ahead outgrew its bound: attaching again")
+            hybridResume = nil
+            handler(.connection(connectionState))
+            if let client {
+                // `channelEnded` attaches again once this channel has closed.
+                resyncAfterClose = true
+                Task { await client.close() }
+            } else {
+                reconnect()
+            }
+            return
+        }
+        log.notice("surface \(self.surface, privacy: .public): page adopted the attach ahead (\(kept.events.count, privacy: .public) events, \(kept.outputBytes, privacy: .public) bytes)")
+        // The attach ahead kept its screen events as they came (``show(_:)`` holds nothing
+        // while it waits), so the page takes them now as if they arrived now: through the
+        // reclaim hold, with the page's claim on. A page that claims: the attach ahead claimed
+        // none, so its replay is at the Mac's grid; that grid is held while the claim (queued
+        // above) brings the phone's grid and its replay, so the page never lays out at the Mac's
+        // width and then reflows. A grid that already is the phone's passes straight through.
+        // The shell ended while it waited ("[Detached]" is among them): no claim will bring
+        // another grid, so its last screen goes as it is, with nothing held.
+        let final = ended
+        for event in kept.events {
+            switch event {
+            case .output, .hostGrid, .alternateScreen: if final { handler(event) } else { show(event) }
+            default: handler(event)
+            }
+        }
+        adoptedGridHeld = !final && reclaimHold.isHolding
+        handler(.connection(connectionState))
     }
 
     public func send(_ bytes: Data) {
@@ -495,6 +584,11 @@ public final class DaemonTerminalSession: TerminalSession {
     /// the Mac's pane gets its own size back; coming back claims the last
     /// size again.
     public func setClaimsSize(_ claims: Bool) {
+        // Waiting for its page: nothing is claimed; the page's wish applies when it adopts it.
+        if ahead != nil {
+            aheadWantsClaim = claims
+            return
+        }
         guard claims != claimsSize else { return }
         claimsSize = claims
         claimGeneration &+= 1
@@ -521,6 +615,9 @@ public final class DaemonTerminalSession: TerminalSession {
     }
 
     public func stop() {
+        ahead = nil
+        aheadSpoiled = nil
+        adoptedGridHeld = false
         eventTask?.cancel()
         eventTask = nil
         inbox?.close()
@@ -1132,6 +1229,12 @@ public final class DaemonTerminalSession: TerminalSession {
     /// grid again at once, and the hold shows what it has only when the Mac
     /// keeps its grid past ``reclaimWait``.
     private func show(_ event: TerminalSessionEvent) {
+        // Attached ahead of its page: kept as it came, past no hold (no page saw it). The page
+        // that adopts it takes these through here (``adoptAhead``).
+        if ahead != nil {
+            handler?(event)
+            return
+        }
         let phoneGrid = lastSize.map { TerminalReclaimHold.Grid(columns: $0.columns, rows: $0.rows) }
         var claims = claimsSize
         var unwanted = false
@@ -1151,6 +1254,7 @@ public final class DaemonTerminalSession: TerminalSession {
         if wasHolding != reclaimHold.isHolding {
             log.notice("surface \(self.surface, privacy: .public): \(wasHolding ? "reclaim hold ended" : unwanted ? "shown: holding a grid the phone did not ask for" : "hidden: holding the Mac's grid", privacy: .public)")
             if wasHolding {
+                adoptedGridHeld = false
                 reclaimDeadline?.cancel()
                 reclaimDeadline = nil
             } else if unwanted, attached {
@@ -1210,6 +1314,7 @@ public final class DaemonTerminalSession: TerminalSession {
     /// Shows what the reclaim hold has, in order (`from`: the Mac's grid
     /// now, see `TerminalReclaimHold.release(from:)`).
     private func releaseReclaimHold(from grid: TerminalReclaimHold.Grid? = nil) {
+        adoptedGridHeld = false
         reclaimDeadline?.cancel()
         reclaimDeadline = nil
         let events = reclaimHold.release(from: grid)
