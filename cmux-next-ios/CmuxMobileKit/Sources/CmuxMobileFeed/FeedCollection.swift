@@ -584,7 +584,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         // Any re-measure off the top keeps the reader's row (a refresh error, the sync state, the
         // needs-you chip change the header's height).
-        let anchor = !syncAtTop() && !jumpingToTop ? visibleAnchor() : nil
+        let anchor = !syncAtTop() && !jumpingToTop && !atOffsetTop(collectionView) ? visibleAnchor() : nil
         #if DEBUG
         FeedShiftProbe.shared.did("header \(Int(headerHeight))->\(Int(height))\(anchor == nil ? " no anchor" : "")")
         #endif
@@ -862,6 +862,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         // The reader's row is kept (``readerRow(changing:)``): a changed row the top edge cuts grows or shrinks
         // above it (keeping that row's top moved every row on screen by its change, FEED-15: 210 pt, "apply +0 re1").
         var anchor = keepsPlace ? readerRow(changing: reconfiguring) : nil
+        // At the true top while deep (the window's top is not the Feed's), a place is kept only for rows
+        // coming in above the reader's row (a newer page read back, FEED-15). Rows measured there
+        // otherwise pushed the list off its top (fleet run at 56415354: 13 pt).
+        if let kept = anchor, atOffsetTop(collectionView) {
+            let inserted = Set(plan.inserted)
+            if !keys.prefix(while: { $0.0 != kept.id }).contains(where: { inserted.contains($0.0) }) { anchor = nil }
+        }
         // Shown rows that change above the reader's row (a change that starts above the visible top: a permission
         // resolved above the screen; or a cut row's whole change) move the list first by what they gain, as in
         // ``refreshRows``, so the table's update begins where it must end.
@@ -1411,7 +1418,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         let reader = jumpingToTop ? nil : read.flatMap { present.contains($0) ? $0 : nil } ?? readerRow(changing: Set(present))?.id
         let first = jumpingToTop ? nil : present.lazy.compactMap { self.readerAnchor($0, to: keys[$0], reader: reader) }.first
         let keepsPlace = !jumpingToTop && (first != nil || !syncAtTop())
-        var anchor = first ?? (keepsPlace ? visibleAnchor(excluding: Set(present)) : nil)
+        // At the true top (deep: not the Feed's top) a re-measure keeps no place but a changed row's own.
+        var anchor = first ?? (keepsPlace && !atOffsetTop(collectionView) ? visibleAnchor(excluding: Set(present)) : nil)
         // Kept where the reader sees it: its cell's frame, which the table's row rect can be ahead of (a row above
         // measured since the last layout pass moves the rect, not yet the cells).
         if let kept = anchor, let shown = cell(kept.id) { anchor?.delta = shown.frame.minY - collectionView.contentOffset.y }
@@ -1844,6 +1852,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             // they land at the top (not above a kept row) until the return is in.
             if store.newerOnDisk > 0 {
                 jumpReturn = true
+                keptAnchor = nil
                 store.restoreWindow()
             }
         } else {
@@ -1860,7 +1869,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             let top = -view.adjustedContentInset.top
             if abs(view.contentOffset.y - top) > 0.25 {
                 trace("land \(Int(view.contentOffset.y))->\(Int(top))")
-                view.contentOffset.y = top
+                // Stops a scroll animation still running (a plain set leaves it to move the list on).
+                view.setContentOffset(CGPoint(x: view.contentOffset.x, y: top), animated: false)
             }
             view.layoutIfNeeded()
             if abs(view.contentOffset.y + view.adjustedContentInset.top) <= 0.25 { return true }
@@ -2340,8 +2350,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// Rows kept between the reader's visible rows and where a slide may drop events.
     static let edgeMargin = 5
-    /// How far above the screen the window's first row may begin with the reader still at the window's top.
-    static let windowTopSlack: CGFloat = 44
 
     /// Near the end, the next older page of spilled events; near the top while newer events wait on
     /// disk (the reader went deep, MEM-CAP), the next newer page, which lands above the reader while
@@ -2425,14 +2433,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// does. The rows the reader is on are the window's top, so no place is lost. True if it asked.
     @discardableResult
     private func returnToNewestAtTop(_ view: UITableView) -> Bool {
-        // At the window's top: its first event row on screen from its top edge, within
-        // `windowTopSlack` (the chips above it may be scrolled away, and while the window is deep the
-        // reader's row is kept in place as the rows above are measured: on the fleet a list moved to
-        // its top came to rest with the first row's top 13 pt above the screen).
+        // At the window's top: its first event row shows whole (the chips above it may be scrolled away).
         let visibleTop = view.contentOffset.y + view.adjustedContentInset.top
         let firstRowTop = view.numberOfSections > 1 && view.numberOfRows(inSection: 1) > 0
             ? view.rectForRow(at: IndexPath(row: 0, section: 1)).minY : 0
-        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + Self.windowTopSlack else { return false }
+        guard store.newerOnDisk > 0, visibleTop <= firstRowTop + 0.5 else { return false }
         guard !committing, !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
               latest.last?.id == store.visibleItems.last?.id else {
             // Behind the store: the next commit asks again.
@@ -2450,9 +2455,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         #endif
         // The newest land at the Feed's top, the chips above them shown (nothing on screen moves but
         // the chips coming back).
+        // A place kept for the deep window is not put back over the return (reviews 16, 17).
+        keptAnchor = nil
         if visibleTop > 0.5 {
-            // A place kept for the deep window is not put back over the return (review 16).
-            keptAnchor = nil
             restoringOffset = true
             view.contentOffset.y = -view.adjustedContentInset.top
             restoringOffset = false
@@ -2461,6 +2466,12 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         store.restoreWindow()
         syncAtTop()
         return true
+    }
+
+    /// Whether the list's offset is at its true top (within half a point).
+    private func atOffsetTop(_ view: UITableView?) -> Bool {
+        guard let view else { return false }
+        return view.contentOffset.y + view.adjustedContentInset.top <= 0.5
     }
 
     /// Clears the marks of a window away from the Feed's top once the rows committed were taken with
