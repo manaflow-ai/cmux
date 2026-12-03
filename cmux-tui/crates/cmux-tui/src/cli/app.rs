@@ -353,7 +353,12 @@ pub(super) fn parse(args: &[String]) -> Result<Option<AppCommand>, UsageError> {
         ("keybinding", _) => keybinding::parse(rest)?,
         ("app", Some("call")) => call::parse(rest)?,
         ("app", Some("try")) => AppCommand::Try(try_cmd::parse(rest.get(1..).unwrap_or_default())?),
-        ("app", Some(verb @ ("versions" | "use"))) => {
+        // `app versions NAME` is a published app's versions (published.rs); bare `app versions` (or with
+        // `--limit`) is the nightly builds'. #49418 put this arm before the published one for every
+        // `versions`, so `app versions web` asked the app socket for builds.
+        ("app", Some(verb @ ("versions" | "use")))
+            if verb == "use" || rest.get(1).is_none_or(|word| word.starts_with('-')) =>
+        {
             AppCommand::Nightly(nightly::parse_app(verb, rest.get(1..).unwrap_or_default())?)
         }
         ("app", Some("share")) => {

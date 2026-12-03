@@ -2403,6 +2403,13 @@ fn app_publish_versions_rollback_and_ls_run_here_not_on_the_app_socket() {
     );
     assert_eq!(parsed(&["app", "ls"]), cmux_apps::cli::Command::Ls);
     assert!(parse(&args(&["app", "publish", "--port", "x"])).is_err());
+    // With no app name, `app versions` stays the nightly builds' list.
+    for words in [&["app", "versions"][..], &["app", "versions", "--limit", "5"][..]] {
+        assert!(
+            matches!(parse(&args(words)), Ok(Some(AppCommand::Nightly(_)))),
+            "{words:?} is the nightly list"
+        );
+    }
 }
 
 #[test]
