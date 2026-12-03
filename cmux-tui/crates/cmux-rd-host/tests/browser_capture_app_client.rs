@@ -4,7 +4,8 @@
 //! `cmux-rd __browser-capture`. tests/browser_capture.rs checks the worker's side of the protocol
 //! with a Rust client; this checks the app's real client speaks it: hello and the frame port,
 //! consent tokens the worker accepts, refusals, frames as IOSurfaces, stop, a page's location
-//! session and its positions, and the worker's exit when the app's channel closes.
+//! session and its positions, a page's camera frames and its microphone's quanta on the audio
+//! port (at 44.1 kHz stereo), and the worker's exit when the app's channel closes.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture_app_client` (macOS).
 

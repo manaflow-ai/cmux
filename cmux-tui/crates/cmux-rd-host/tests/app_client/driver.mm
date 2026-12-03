@@ -1,11 +1,14 @@
 // The cmux app's capture client (Packages/macOS/CmuxNext/CEFShim/src/capture_client.mm, the code
 // the CEF shim runs) against the real `cmux-rd __browser-capture` worker: this program plays the
 // app as the shim does (it starts the worker on the client's descriptor and plays Chromium's
-// device with the frames). tests/browser_capture_app_client.rs compiles and runs it.
+// devices with the frames and the microphone's audio). tests/browser_capture_app_client.rs
+// compiles and runs it.
 //
 // Usage: driver <path to cmux-rd>. Prints one line per check; exits 0 when every check passed.
 // The worker runs with the synthetic location (CMUX_RD_SYNTHETIC_LOCATION=1, bench builds) in
-// place of CoreLocation, which needs a Location Services grant no test runner holds.
+// place of CoreLocation, which needs a Location Services grant no test runner holds, and the
+// synthetic camera and microphone (sources "camera:synthetic" and "microphone:synthetic", bench
+// builds) in place of devices, which need Camera and Microphone grants.
 
 #include <spawn.h>
 #include <sys/wait.h>
@@ -29,6 +32,12 @@ namespace {
 
 // The stream id of the person's capture (Chromium's device id in the app).
 constexpr uint64_t kStream = 7;
+// The stream ids of a page's camera and microphone (shim_devices.mm).
+constexpr uint64_t kCamera = 20;
+constexpr uint64_t kMicrophone = 21;
+// What the page's microphone asks: 44.1 kHz stereo, so 441 frames a 10 ms quantum.
+constexpr uint32_t kRate = 44100;
+constexpr uint32_t kChannels = 2;
 std::mutex mutex;
 std::condition_variable changed;
 std::vector<std::string> lines;
@@ -38,6 +47,20 @@ uint64_t last_sequence = 0;
 bool in_order = true;
 size_t frame_width = 0;
 uint64_t frames_of_other_streams = 0;
+// The page's camera: its frames and the last one's surface size.
+uint64_t camera_frames = 0;
+size_t camera_width = 0;
+size_t camera_height = 0;
+// The page's microphone: quanta the client handed on (silence for a gap included), whether each
+// was 10 ms in the stream's format, and whether each held the synthetic microphone's own samples
+// (or the client's silence) at its sequence's time.
+uint64_t quanta = 0;
+uint64_t quanta_of_other_streams = 0;
+bool quanta_in_format = true;
+bool quanta_in_order = true;
+uint64_t next_sequence = 0;
+int64_t first_timestamp_us = 0;
+uint64_t first_sequence = 0;
 int failures = 0;
 
 void Check(bool ok, const std::string& what) {
@@ -64,11 +87,45 @@ std::string WaitLine(const std::string& needle) {
   return found;
 }
 
+// Waits until `*counter` reached `count`, within 20 s.
+bool WaitCount(const uint64_t* counter, uint64_t count) {
+  std::unique_lock<std::mutex> hold(mutex);
+  return changed.wait_for(hold, std::chrono::seconds(20), [&] { return *counter >= count || gone; }) &&
+         *counter >= count;
+}
+
 // Waits until `count` frames of the person's stream arrived, within 20 s.
 bool WaitFrames(uint64_t count) {
-  std::unique_lock<std::mutex> hold(mutex);
-  return changed.wait_for(hold, std::chrono::seconds(20), [&] { return frames >= count || gone; }) &&
-         frames >= count;
+  return WaitCount(&frames, count);
+}
+
+// One microphone quantum as the client hands it on: the synthetic microphone's quantum `n` holds
+// a ramp from (n mod 4096) / 4096 in every channel, 10 ms after quantum n - 1; a quantum the worker
+// dropped comes as silence.
+void TakeQuantum(const float* samples, const cmux_capture::AudioInfo& info) {
+  if (info.stream != kMicrophone) {
+    quanta_of_other_streams++;
+    return;
+  }
+  if (info.rate != kRate || info.channels != kChannels || info.frames != kRate / 100) quanta_in_format = false;
+  if (quanta == 0) {
+    first_sequence = info.sequence;
+    first_timestamp_us = info.timestamp_us;
+  } else if (info.sequence != next_sequence ||
+             info.timestamp_us - first_timestamp_us != static_cast<int64_t>(info.sequence - first_sequence) * 10000) {
+    quanta_in_order = false;
+  }
+  next_sequence = info.sequence + 1;
+  const float ramp = static_cast<float>(info.sequence % 4096) / 4096.0f;
+  bool silent = true;
+  bool same_channels = true;
+  for (uint32_t frame = 0; frame < info.frames && quanta_in_format; frame++) {
+    const float left = samples[frame * info.channels];
+    if (left != 0.0f) silent = false;
+    if (samples[frame * info.channels + 1] != left) same_channels = false;
+  }
+  if (quanta_in_format && !silent && (samples[0] != ramp || !same_channels)) quanta_in_order = false;
+  quanta++;
 }
 
 }  // namespace
@@ -81,7 +138,11 @@ int main(int argc, char** argv) {
   cmux_capture::Client::Delegate delegate;
   delegate.frame = [](IOSurfaceRef surface, const cmux_capture::FrameInfo& info) {
     std::lock_guard<std::mutex> hold(mutex);
-    if (info.stream != kStream) {
+    if (info.stream == kCamera) {
+      camera_width = IOSurfaceGetWidth(surface);
+      camera_height = IOSurfaceGetHeight(surface);
+      camera_frames++;
+    } else if (info.stream != kStream) {
       frames_of_other_streams++;
     } else {
       if (info.sequence <= last_sequence) in_order = false;
@@ -99,6 +160,13 @@ int main(int argc, char** argv) {
   delegate.gone = [] {
     std::lock_guard<std::mutex> hold(mutex);
     gone = true;
+    changed.notify_all();
+  };
+  // As the shim does when pages' devices run in the helper: the client checks in the audio port
+  // and names it in hello.
+  delegate.audio = [](const float* samples, const cmux_capture::AudioInfo& info) {
+    std::lock_guard<std::mutex> hold(mutex);
+    TakeQuantum(samples, info);
     changed.notify_all();
   };
   setenv("CMUX_RD_SYNTHETIC_LOCATION", "1", 1);
@@ -187,7 +255,47 @@ int main(int argc, char** argv) {
   Check(WaitLine("\"location_error\"").find("\"code\":1") != std::string::npos,
         "the last page's close ends positions");
 
-  // The app closes the channel: the worker exits cleanly.
+  // A page's camera, as shim_devices.mm starts it: its own consent, the page's requested size as
+  // an upper bound, and frames on the frame port as a screen's come.
+  cmux_capture::StartOptions camera_options;
+  camera_options.fps = 30;
+  camera_options.max_width = 640;
+  camera_options.max_height = 480;
+  client->Start(kCamera, client->Mint("camera", "camera:synthetic", 3, "https://meet.example"), camera_options);
+  const std::string camera = WaitLine("\"started\"");
+  Check(camera.find("\"id\":20") != std::string::npos && camera.find("\"width\":640") != std::string::npos &&
+            camera.find("\"height\":480") != std::string::npos,
+        "the page's camera starts at the size it asked: " + camera);
+  Check(WaitCount(&camera_frames, 5), "the camera's frames arrive on the frame port");
+  {
+    std::lock_guard<std::mutex> hold(mutex);
+    Check(camera_width == 640 && camera_height == 480, "each camera frame is a 640x480 surface");
+  }
+
+  // A page's microphone at the stream's own rate and channels: started with them, then 10 ms
+  // quanta on the audio port, in order, each the microphone's own samples.
+  cmux_capture::StartOptions microphone_options;
+  microphone_options.rate = kRate;
+  microphone_options.channels = kChannels;
+  client->Start(kMicrophone, client->Mint("microphone", "microphone:synthetic", 3, "https://meet.example"),
+                microphone_options);
+  const std::string microphone = WaitLine("\"started\"");
+  Check(microphone.find("\"id\":21") != std::string::npos && microphone.find("\"rate\":44100") != std::string::npos &&
+            microphone.find("\"channels\":2") != std::string::npos,
+        "the page's microphone starts at 44.1 kHz stereo: " + microphone);
+  Check(WaitCount(&quanta, 20), "the microphone's quanta arrive on the audio port");
+  {
+    std::lock_guard<std::mutex> hold(mutex);
+    Check(quanta_in_format, "each quantum is 441 frames of 2 channels at 44.1 kHz");
+    Check(quanta_in_order, "each quantum holds the microphone's samples, in order, 10 ms apart");
+    Check(quanta_of_other_streams == 0, "no audio of another stream");
+  }
+
+  client->Stop(kCamera);
+  Check(WaitLine("\"stopped\"").find("\"id\":20") != std::string::npos, "stop ends the camera");
+
+  // The app closes the channel with the microphone still running: the worker ends it and exits
+  // cleanly.
   client.reset();
   int status = 0;
   while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {
