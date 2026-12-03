@@ -164,7 +164,8 @@ const MAX_PERMISSIONS: usize = 64;
 /// Record kinds or categories one page may ask for: the agent pane asks for all
 /// the kinds it draws (9 since prompt bookmarks, cx-kpd0v), with room to grow.
 const MAX_KINDS: usize = 32;
-/// Worker calls (pages, prompts, permission answers) per attachment.
+/// Worker calls (pages, prompts, permission answers) per attachment; a share relay keeps its own
+/// calls under it (`agent_session_share_relay.rs`).
 const MAX_CALLS: usize = 8;
 const CALL_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a prompt waits for acpmux's `prompt_accepted`. acpmux accepts before it starts the
