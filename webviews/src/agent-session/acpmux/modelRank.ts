@@ -8,7 +8,8 @@
 // that start the name's words, then words inside the name, then the id or harness name) and orders
 // versions among matches of one strength.
 //
-// A line is the name's words before its version ("Fable", "Claude Fable", "GPT"). Lines keep the
+// A line is the name's words that hold no digit ("Fable", "Claude Fable", "GPT Sol", "DeepSeek
+// Flash" of "DeepSeek V4.1 Flash"), so GPT-6.2 Astra never jumps ahead of GPT-6.1 Sol. Lines keep the
 // places they had in the list: only the models of one line trade places, so a harness's own order
 // of its lines (Opus before Fable) stands.
 
@@ -18,8 +19,7 @@ const DATE = /(?<!\d)((?:19|20)\d{2})[-./]?(0[1-9]|1[0-2])(?:[-./]?(0[1-9]|[12]\
 const VERSION = /\d+(?:\.\d+)*/u;
 
 export type VersionKey = {
-  /// The line: the name's words before its version, lowercased ("claude fable"); the whole name
-  /// when it has no version.
+  /// The line: the name's words that hold no digit, lowercased ("claude fable", "gpt sol").
   line: string;
   /// The version's numbers ("5.10" is [5, 10]); none for a name without one.
   version: number[];
@@ -45,7 +45,9 @@ export function versionKey(name: string): VersionKey {
   const undated = dated ? head.slice(0, dated.index) + " " + head.slice(dated.index + dated[0].length) : head;
   const found = VERSION.exec(undated);
   key = {
-    line: words(found ? undated.slice(0, found.index) : undated).join(" "),
+    line: words(undated)
+      .filter((word) => !/\d/u.test(word))
+      .join(" "),
     version: found ? found[0].split(".").map(Number) : [],
     date,
   };
