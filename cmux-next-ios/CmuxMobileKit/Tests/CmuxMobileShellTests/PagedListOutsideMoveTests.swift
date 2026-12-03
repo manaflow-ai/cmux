@@ -4,6 +4,9 @@ import SwiftUI
 import Testing
 import UIKit
 
+/// No newest-rows slide runs under Reduce Motion (the newest rows jump).
+private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAccessibility.isReduceMotionEnabled } }
+
 /// An offset move at rest that the list didn't make (a screen's or VoiceOver's scroll, a rig's display
 /// link) is the reader's (I8-3): the list stops following its newest row when the move leaves it, and
 /// keeps the place the move put it at.
@@ -15,8 +18,11 @@ import UIKit
 
     struct RowView: View {
         let row: Row
+        var varied = false
+        /// Varied rows are not the estimated height, so a pass sizes rows above and below the reader.
+        var height: CGFloat { varied ? 36 + CGFloat(abs(row.id) % 5) * 29 : 60 }
         var body: some View {
-            Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: 60, maxHeight: 60, alignment: .leading)
+            Text("Row \(row.id)").frame(maxWidth: .infinity, minHeight: height, maxHeight: height, alignment: .leading)
         }
     }
 
@@ -25,13 +31,13 @@ import UIKit
         let controller: PagedListController<Row, RowView>
         var list: PagedListCollectionView { controller.collectionView }
 
-        init() {
+        init(varied: Bool = false) {
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
             let root = UIViewController()
             window.rootViewController = root
             let holder = UIView(frame: CGRect(x: 0, y: 200, width: 402, height: 420))
             root.view.addSubview(holder)
-            controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
+            controller = PagedListController(direction: .down, row: { RowView(row: $0, varied: varied) }, edgeView: { _, _ in AnyView(EmptyView()) })
             controller.animatesNewest = false
             controller.collectionView.frame = holder.bounds
             holder.addSubview(controller.collectionView)
@@ -121,16 +127,55 @@ import UIKit
 
     /// A raw offset step while the newest-rows slide runs (UIKit settling a row mid-slide) is not the
     /// reader leaving the newest row.
-    @Test func aRawStepDuringTheNewestSlideIsNotTheReaders() throws {
+    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide))
+    func aRawStepDuringTheNewestSlideIsNotTheReaders() throws {
         let host = Host()
         host.controller.animatesNewest = true
         host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
-        // The slide starts with the update and runs over the next frames (none with Reduce Motion).
-        if UIAccessibility.isReduceMotionEnabled { return }
+        // The slide starts with the update and runs over the next frames.
         try #require(host.controller.isSliding, "the newest-rows slide did not start")
         host.list.contentOffset.y += 7
         #expect(host.controller.followsNewest, "a raw step during the list's own slide counted as the reader leaving")
         host.settle()
+    }
+
+    /// An outside push away from the newest row frame after frame while the slide runs (a rig's display
+    /// link, an app's auto-scroll starting a pass at the top) stops the slide, which would otherwise fold
+    /// each push in and hold the list near the top for as long as they continue (review r4 of #73462).
+    @Test(.disabled("Reduce Motion: the newest rows jump, no slide runs", noSlide))
+    func pushesAwayDuringTheNewestSlideStopItAndAreTheReaders() throws {
+        let host = Host()
+        host.controller.animatesNewest = true
+        host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
+        try #require(host.controller.isSliding, "the newest-rows slide did not start")
+        for _ in 0 ..< 20 {
+            host.list.contentOffset.y += 10
+            RunLoop.main.run(until: Date().addingTimeInterval(0.016))
+        }
+        let pushed = host.list.contentOffset.y
+        host.settle()
+        #expect(!host.controller.isSliding, "the slide kept running under the pushes")
+        #expect(!host.controller.followsNewest, "pushes away from the newest row left the list following it")
+        #expect(abs(host.list.contentOffset.y - pushed) <= 0.5,
+                "the list moved \(host.list.contentOffset.y - pushed) pt from where the pushes left it")
+        #expect(pushed > host.topEdge + 100, "the slide held the list near the top: \(pushed - host.topEdge) pt down")
+    }
+
+    /// Rows that are not their estimated height: a small move at rest is kept by the next pass (it
+    /// holds as a scroll does, `willLayout`), and moves the row being read by exactly the move.
+    @Test func aSmallMoveAtRestAmongRowsOfOtherHeightsIsKept() throws {
+        let host = Host(varied: true)
+        host.list.contentOffset.y = host.topEdge + 900
+        host.settle()
+        let reader = try #require(host.top(20))
+        let offset = host.list.contentOffset.y
+        host.list.contentOffset.y = offset + 5
+        host.list.setNeedsLayout()
+        host.settle()
+        #expect(abs(host.list.contentOffset.y - (offset + 5)) <= 0.5,
+                "a pass moved the list \(host.list.contentOffset.y - offset - 5) pt from where the move left it")
+        let after = try #require(host.top(20))
+        #expect(abs(after - (reader - 5)) <= 0.5, "the row being read moved \(after - reader) pt for a 5 pt move")
     }
 
     /// UIKit's follow-up move after an inset change above the list is not the reader's (the geometry

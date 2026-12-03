@@ -1873,6 +1873,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         var movedAtRest = false
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
             && !updating && collectionView.laying == 0 && collectionView.layingLayer == 0 && !spring.isRunning
+        // Outside steps away from the newest end while the newest-rows slide runs: the spring folds
+        // each one in and never settles while they continue (review r4 of #73462).
+        var pushedAway = false
         if corrections > 0 {
             // Putting the reader back: not part of the scroll.
             note("c", delta)
@@ -1912,10 +1915,31 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             ledger.explain(delta)
             explainedMoves += 1
             movedAtRest = true
-            note("r", delta)
+            note("R", delta)
+        } else if isPushAwayFromSlide(delta, to: y) {
+            pushedAway = true
+            // Frame after frame: a push more than a few frames after the last starts a new run.
+            let now = CACurrentMediaTime()
+            awayPushes = now - lastAwayPush > Self.pushGap ? 1 : awayPushes + 1
+            lastAwayPush = now
+            if awayPushes >= Self.pushesThatStopTheSlide {
+                // Pushed away frame after frame (a rig's display link, an app's own auto-scroll): the
+                // slide gives way and the move is the reader's. One stray step (UIKit's own, mid-slide)
+                // is not.
+                stopSlideForOutsideMoves()
+                ledger.explain(delta)
+                explainedMoves += 1
+                movedAtRest = true
+                note("P", delta)
+            } else {
+                note("n", delta)
+            }
         } else {
             note("n", delta)
         }
+        // The pushes count only while nothing else moves the list between them: the slide's own steps
+        // ("o") come between every two and do not break the run.
+        if !pushedAway, ownMoves == 0 || corrections > 0 { awayPushes = 0 }
         let moved = movedAtRest
         // The place kept is where the reader moved the list: the next pass takes it, not puts back the
         // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
@@ -1945,6 +1969,32 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             && querying == 0 && !scrollingToTop
             && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
     }
+    /// A move by no one in the list, while the newest-rows slide runs, that takes the offset further
+    /// from where the slide is headed (with the geometry as the last pass left it).
+    private func isPushAwayFromSlide(_ delta: CGFloat, to y: CGFloat) -> Bool {
+        guard abs(delta) > 0.01, spring.isRunning, loaded, collectionView.window != nil, seek == nil,
+              querying == 0, !scrollingToTop, !collectionView.isTracking,
+              collectionView.bounds.size == geometryAtPass.size,
+              collectionView.adjustedContentInset == geometryAtPass.insets else { return false }
+        let goal = newestOffset
+        return abs(y - goal) > abs(y - delta - goal)
+    }
+    /// Outside steps in a row that pushed the offset away from the running slide's goal.
+    private var awayPushes = 0
+    private var lastAwayPush: CFTimeInterval = 0
+    private static let pushesThatStopTheSlide = 3
+    /// Longer than a few display frames at 60 Hz.
+    private static let pushGap: CFTimeInterval = 0.05
+    /// Ends the newest-rows slide where an outside move left it: rows it held count as new.
+    private func stopSlideForOutsideMoves() {
+        spring.stop()
+        awayPushes = 0
+        if heldArrivals > 0 {
+            newest.arrived += heldArrivals
+            heldArrivals = 0
+        }
+    }
+
     /// The place kept is from before the reader's move at rest: the next pass takes it again.
     private var placeStale = false
     /// The list's size and insets as its last layout pass (from `layoutSubviews`) left them.
