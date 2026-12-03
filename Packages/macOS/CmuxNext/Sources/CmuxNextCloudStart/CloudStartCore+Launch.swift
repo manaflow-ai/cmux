@@ -48,22 +48,19 @@ extension CloudStartCore {
         return call("cloud_launch_create_params", asked, as: Reply.self).map { ($0.op, $0.args, $0.options) }
     }
 
-    /// The op to ask instead when `op` was refused as unknown (`cloud.machine.place` on an older catalog, Cloud app
-    /// server or API: `cloud.machine.create`, same args and key); nil for any other refusal or when the FFI does not answer.
-    public func fallbackOp(for op: String, code: String, message: String) -> String? {
-        struct Request: Encodable { var op, code, message: String }
-        struct Reply: Decodable { var op: String? }
-        return call("cloud_launch_fallback_op", Request(op: op, code: code, message: message), as: Reply.self)?.op
+    /// The op and key to ask instead when `op` (sent with `key`) was refused as unknown (`cloud.machine.place` on an older
+    /// catalog, Cloud app server or API: `cloud.machine.create`, same args, Rust's `fallback_key`); nil otherwise.
+    public func fallbackOp(for op: String, key: String, code: String, message: String) -> (op: String, key: String)? {
+        struct Request: Encodable { var op, code, message, key: String }; struct Reply: Decodable { var op, key: String }
+        return call("cloud_launch_fallback_op", Request(op: op, code: code, message: message, key: key), as: Reply.self).map { ($0.op, $0.key) }
     }
 
-    /// Runs `attempt(op)`; when `op` is refused as unknown (`CloudAppOpFailure`), retries once with ``fallbackOp(for:code:message:)``.
+    /// Runs `attempt(op, key, false)`; on an unknown-op refusal, once more with ``fallbackOp(for:key:code:message:)``'s op and key.
     @MainActor
-    public func withFallbackOp<T>(_ op: String, attempt: @MainActor (String) async throws -> T) async throws -> T {
-        do {
-            return try await attempt(op)
-        } catch let failure as CloudAppOpFailure {
-            guard let fallback = fallbackOp(for: op, code: failure.code, message: failure.message) else { throw failure }
-            return try await attempt(fallback)
+    public func withFallbackOp<T>(_ op: String, key: String, attempt: @MainActor (_ op: String, _ key: String, _ isFallback: Bool) async throws -> T) async throws -> T {
+        do { return try await attempt(op, key, false) } catch let failure as CloudAppOpFailure {
+            guard let fallback = fallbackOp(for: op, key: key, code: failure.code, message: failure.message) else { throw failure }
+            return try await attempt(fallback.op, fallback.key, true)
         }
     }
 
