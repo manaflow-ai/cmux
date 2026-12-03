@@ -32,6 +32,10 @@ public enum CmuxMobilePreferences {
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
+        /// Developer switch `shell.toolbarPlacement`: where a workspace's chrome sits around its top
+        /// bar. `top`: one toolbar at the top (the page's ‹ › dock under Back, the grid's New and
+        /// Done in its top row). `bottom`: the thumb row at the bottom edge, as before.
+        public static let toolbarPlacement = "devswitch.shell.toolbarPlacement"
     }
 
     /// The terminal's font size in points when the person never changed it.
@@ -44,6 +48,14 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
+    /// The toolbar placement a build starts with: one toolbar at the top in DEV builds (Aziz,
+    /// 2026-12-03: "move the toolbar to the top since a lot of tasks like the horizontal tabs rely
+    /// on it"), the bottom thumb row in release builds until it is picked.
+    #if DEBUG
+    public static let defaultToolbarPlacement = "top"
+    #else
+    public static let defaultToolbarPlacement = "bottom"
+    #endif
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"
