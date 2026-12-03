@@ -16,7 +16,7 @@ is `-cmux-mobile-paged-lab DIRECTION:SCENARIO` (`CmuxMobileShell/PagedListLabRoo
 | No blank edge on a fling | The next page is asked for 2 screens before the edge (`UIScrollView.pagedScreensToEdge`), on every scroll step and after every update | `test*FlingsMeetRowsWithoutHitches`: >90 rows read during flings |
 | `.up` opens at, and stays on, the newest row | Each layout pass of a following list re-pins to the bottom (keyboard, rotation, a sent row, a row that grew). A short list sits at the bottom (top inset). A reader in the middle keeps the bottom edge's distance when the height changes | `testUpStaysOnNewestThroughKeyboardAndSend`, `testUpLiveRowsKeepAReaderAboveInPlace` |
 | Every state | First page: loading, failed (read again on its own, `AutoRetry`; past the quiet bound it says why, with no button), empty. Edge: more/loading (spinner), failed + Try Again, end (optional label). The spinner and the end are one height (52 pt); the failed state is taller (its message, then Try Again). An edge that changes state on screen moves no row being read: in an `.up` list read at its oldest end the edge grows upward, its Try Again stays in view | `testLoadingFirstPage`, `testFirstPageFailureRetriesOnItsOwn`, `testEmpty`, `testEdgeFailureThenTryAgain`, `testEndOfList`, `PagedListEdgeStateTests` |
-| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height, so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
+| Bounded memory | Cells are reused (O(rows on screen) views). Row heights are kept per text size (three sizes) in an LRU table bounded by `heightCap(rows:)` (four times the rows held, at least 1000); a row that leaves keeps its height (and the value it was measured for) up to `absentHeightCap(rows:)` (as many as the rows held, at least 250), so a cleared filter measures nothing again ("Heights per text size"). With `memory: .window(N)` the model keeps about N row values in memory and the rest on disk ("Memory") | `testWindowedHugeListKeepsMemoryBounded`, `PagedListModelGuardTests` |
 | No layout shift in any frame, under load | The per-frame shift measure ("Stress bench") fails a frame where the row being read moved for a reason other than the scroll | `PagedListStressUITests` (direction × speed × load), the `ios-pagedlist` bench |
 | New rows at the newest end slide in | A critically damped spring on the display link ("New rows at the newest end") | `testUpStaysOnNewestThroughKeyboardAndSend`, `testDownNewRowSlidesInAtTheTop` (slide frames > 5) |
 | The rows ride a composer and the keyboard | `pagedBottomAccessory` pins any view to `keyboardLayoutGuide`; the list's bottom edge is its top ("Bottom edge", "Bottom accessory") | `testUpComposerRidesTheKeyboardMidList` |
@@ -181,7 +181,9 @@ its list: `scrollTo(id, at: .top | .center | .visible, animated:, completion:)` 
 the bars: the visible area starts at the list's top content inset, so a row under the bars can have a
 positive `minY`). The completion runs once with
 `.arrived`, `.interrupted` (a finger, the status bar's scroll to top, the newest-rows jump, another
-scroll) or `.notHeld` (the list doesn't show that row, or was released mid-scroll). `scrollTo` never
+scroll; a scroll asked while a finger is on the list, the newest-rows slide runs, or from the completion
+of a scroll a finger or the jump interrupted is refused this way) or `.notHeld` (the list doesn't show
+that row, or was released mid-scroll). `scrollTo` never
 loads a row and never retries: on `.notHeld` the screen brings the row in first (a windowed model's
 reader) and calls `scrollTo` again once the list shows it.
 An animated scroll rides a spring whose target is read each frame, so rows that land or size themselves on the way retarget it; Reduce Motion makes it a jump. The move is the list's own:
@@ -203,14 +205,20 @@ the shift measure counts it as explained, and the place it ends at is kept.
 Each row's measured height is kept per text size (the cell's own trait), for the value and width it was
 measured at: a text size change and back measures nothing again. The three sizes shown last are kept.
 A row the list stops showing keeps its height, so a search or filter that is cleared measures no row
-again; each size's table is bounded by `heightCap(rows:)` (four times the rows held, at least 1000),
-dropping the heights used longest ago.
+again. Such a row's entry keeps the value it was measured for, so rows the list no longer holds are
+capped separately at `absentHeightCap(rows:)` (as many as it holds, at least 250) per size: a windowed
+model's spilled values are not kept in memory here beyond that. Each size's table as a whole is bounded
+by `heightCap(rows:)` (four times the rows held, at least 1000); the heights used longest ago go first.
+A row showing its delete control (edit mode) is narrower: its height is kept apart from the full-width
+one, and entering or leaving edit mode sizes rows again with the reader kept in place.
 
 ## Context menu and edit mode
 
 `.pagedContextMenu { item in UIMenu? }` builds a row's long-press menu from its value as the menu
 opens (nil: no menu for that row). `.pagedEditable { item in Bool }` makes the screen's `EditButton`
-show the delete control on the rows it accepts, which reveals their trailing swipe actions.
+show the delete control on the rows it accepts, which reveals their trailing swipe actions. While a
+row's menu is open, a reorder waits as it does under a finger (`.pagedHoldsReorders()`) and lands when
+the menu closes.
 
 ## Stress bench
 
