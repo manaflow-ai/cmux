@@ -417,7 +417,9 @@ final class BrowserPageRequests: BrowserTabDelegate {
         guard let services else { child?.close(); return }
         // `browser.enabled` off: no same-pane reuse (a cmux tab must not swallow a web link); the pane's opener routes it.
         let enabled = BrowserAvailability(enabled: services.cache.browserTabs.browserEnabled()).allows(url?.absoluteString)
-        if enabled, let url, reuseExistingTab(url, in: pane, engine: engine, profile: profile, background: background) {
+        // A page the engine already made (`child`: a popup or target=_blank with its opener) is never swapped for
+        // another tab: closing it would cut `window.opener`, and an OAuth popup could not post its code back.
+        if enabled, child == nil, let url, reuseExistingTab(url, in: pane, engine: engine, profile: profile, background: background) {
             child?.close() // the engine's duplicate of the page the pane already shows
             return
         }
