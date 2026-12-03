@@ -2,6 +2,7 @@ import AppKit
 import CmuxNextCompat
 import Darwin
 public import Foundation
+import os
 
 /// One copy of a cmux bundle per user (field log, 2026-10-26: a NIGHTLY started by direct exec from an ssh session
 /// while the first copy ran; its Chromium could not start, since the first copy holds the profile in
@@ -17,17 +18,30 @@ public import Foundation
 /// NIGHTLY with no guard, whose Chromium could not start).
 /// `LSMultipleInstancesProhibited` is not used: it does nothing for a direct exec (the copy above).
 ///
-/// Not guarded: DEV and staging bundles (harnesses run a tagged bundle beside another copy of it; their own bundle
-/// ids keep their data apart) and a launch with `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`. DEV, NIGHTLY and stable have
-/// different bundle ids, so different locks. Sparkle's relaunch starts the new build only after the old process
-/// exited (its installer waits on the old pid), so the lock is free by then.
+/// DEV and staging bundles are guarded too (field log, 2026-12-02: an agent's `open -g -n` of a tagged DEV build that
+/// was already running started a second copy; its Chromium could not start, and its restored Chromium panes stayed
+/// blank). Their second copy hands nothing on and activates nothing (``Decision/handOff(activates:)`` false): it is
+/// an agent's or a harness's launch, and the running copy must not come forward. The lock lives in the folder that
+/// holds the build's Chromium profile (``stateFolder``, `BuildIdentity.stateFolderName(for:)`), so two DEV copies of
+/// one bundle id with their own tags (their own folders) never hold one lock. DEV, NIGHTLY and stable have different
+/// bundle ids, so different locks. Sparkle's relaunch, Restart to Update and a rollback start the new copy only after
+/// the old process exited (each waits on the old pid), so the lock is free by then.
+///
+/// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` (test harnesses) starts anyway. It still takes the claim when it is free; when
+/// another copy holds it, this launch is a second copy (``Decision/launchBeside``; `main` tells the app): that copy holds
+/// the Chromium profile and owns the acpmux daemon, so this one starts no Chromium (its Chromium tabs say why) and
+/// attaches to that daemon without a person key of its own.
 public nonisolated struct SingleInstanceGuard: Equatable, Sendable {
     public enum Decision: Equatable, Sendable {
         /// Start normally (this process owns the claim, or is not guarded).
         case launch
         /// Another copy owns the claim: hand off to it and exit, never start. `activates` is false for an agent
-        /// launch (`CMUX_NEXT_NO_ACTIVATE=1`), which then forwards nothing (an open would bring the owner forward).
+        /// launch (`CMUX_NEXT_NO_ACTIVATE=1`) and for every DEV or staging copy, which then forward nothing (an open
+        /// would bring the owner forward).
         case handOff(activates: Bool)
+        /// Another copy owns the claim and this launch has `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`: start as a second
+        /// copy, with no Chromium (`CEFSecondCopy`) and no acpmux daemon of its own (`AcpmuxEnvironment.forSecondCopy`).
+        case launchBeside
     }
 
     /// What proves a pid is still the copy that wrote a record: its executable and its start time. A reused pid
@@ -84,35 +98,51 @@ public nonisolated struct SingleInstanceGuard: Equatable, Sendable {
 
     public var bundleIdentifier: String?
     public var environment: [String: String]
+    /// The folder under Application Support that holds the build's Chromium profile, and so its lock: the build's
+    /// `BuildIdentity.stateFolderName(for:)`; nil for the bundle id's own folder.
+    public var stateFolder: String?
 
-    public init(bundleIdentifier: String?, environment: [String: String]) {
+    public init(bundleIdentifier: String?, environment: [String: String], stateFolder: String? = nil) {
         self.bundleIdentifier = bundleIdentifier
         self.environment = environment
+        self.stateFolder = stateFolder
     }
 
-    /// Whether this launch takes part in the claim at all.
+    /// Whether this launch takes part in the claim at all: every bundle, DEV and staging included.
     public var isGuarded: Bool {
         guard let bundleIdentifier, !bundleIdentifier.isEmpty else { return false }
-        return !UpdateTrack.isDevelopmentBundle(bundleIdentifier) && environment[Self.allowKey] != "1"
+        return true
     }
 
-    /// The decision for this launch given the claim's outcome: a taken claim never starts a second copy.
+    /// Whether a second copy of this launch's bundle hands its URLs to the running copy (which comes forward), and
+    /// this copy hears of second copies (`AppCopyGuide`): a release build (not DEV or staging) with no
+    /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1`.
+    public var forwardsToRunningCopy: Bool {
+        isGuarded && !UpdateTrack.isDevelopmentBundle(bundleIdentifier) && environment[Self.allowKey] != "1"
+    }
+
+    /// The decision for this launch given the claim's outcome: a taken claim never starts a second copy, unless
+    /// `CMUX_NEXT_ALLOW_SECOND_INSTANCE=1` asks for one (``Decision/launchBeside``).
     public func decide(_ claim: Claim) -> Decision {
         guard isGuarded, claim == .taken else { return .launch }
-        return .handOff(activates: environment["CMUX_NEXT_NO_ACTIVATE"] != "1")
+        if environment[Self.allowKey] == "1" { return .launchBeside }
+        return .handOff(activates: forwardsToRunningCopy && environment["CMUX_NEXT_NO_ACTIVATE"] != "1")
     }
 }
 
 public nonisolated extension SingleInstanceGuard {
     /// This process.
     static var current: SingleInstanceGuard {
-        SingleInstanceGuard(bundleIdentifier: Bundle.main.bundleIdentifier, environment: ProcessInfo.processInfo.environment)
+        let bundleIdentifier = Bundle.main.bundleIdentifier
+        return SingleInstanceGuard(bundleIdentifier: bundleIdentifier, environment: ProcessInfo.processInfo.environment,
+                                   stateFolder: BuildStatePaths.current.build.stateFolderName(for: bundleIdentifier))
     }
 
-    /// The lock file of `bundleIdentifier`.
-    static func lockURL(bundleIdentifier: String,
+    /// The lock file in `folder` (a bundle id, or a DEV build's state folder), beside the Chromium profile
+    /// `CEFProfileStorage.forApplication` keeps there.
+    static func lockURL(folder: String,
                         applicationSupport: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first) -> URL? {
-        applicationSupport?.appending(path: bundleIdentifier).appending(path: "instance.lock")
+        applicationSupport?.appending(path: folder).appending(path: "instance.lock")
     }
 
     /// The owner record beside the lock file at `lockURL` (`instance.owner`).
@@ -184,11 +214,12 @@ public nonisolated extension SingleInstanceGuard {
     /// This launch's lock file, nil when it is not guarded.
     var lockURL: URL? {
         guard isGuarded, let bundleIdentifier else { return nil }
-        return Self.lockURL(bundleIdentifier: bundleIdentifier)
+        return Self.lockURL(folder: stateFolder ?? bundleIdentifier)
     }
 
     /// The decision for this launch; takes the claim when this launch is guarded. The owner then records itself
-    /// off the main thread for a later second copy's hand-off (``writeOwner(_:at:)``).
+    /// off the main thread for a later second copy's hand-off (``writeOwner(_:at:)``). A second copy the opt-out
+    /// starts says so in the log.
     func resolve() -> Decision {
         guard let lockURL else { return .launch }
         let claim = Self.claim(at: lockURL)
@@ -199,6 +230,12 @@ public nonisolated extension SingleInstanceGuard {
                 if let owner = Self.currentOwner { Self.writeOwner(owner, at: ownerURL) }
             }
         }
-        return decide(claim)
+        let decision = decide(claim)
+        if decision == .launchBeside {
+            Self.logger.notice("launch: another copy holds \(lockURL.path, privacy: .public); \(Self.allowKey, privacy: .public)=1 starts this one beside it, with no Chromium and no acpmux daemon of its own")
+        }
+        return decision
     }
+
+    private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "launch")
 }

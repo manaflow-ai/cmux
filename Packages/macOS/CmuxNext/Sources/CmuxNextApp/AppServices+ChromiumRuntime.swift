@@ -10,7 +10,8 @@ extension AppServices {
         runtime.start()
         let browserTabs = cache.browserTabs
         let engineReason = browserTabs.cefUnavailable
-        browserTabs.cefUnavailable = { [weak runtime] in
+        browserTabs.cefUnavailable = { [weak runtime, secondCopy = environment.secondCopy] in
+            if secondCopy { return .profileInUse }  // another copy holds the profile (CEFSecondCopy)
             let reason = engineReason()
             if reason?.isAwaitingDownload == true { runtime?.wanted() }
             return reason
