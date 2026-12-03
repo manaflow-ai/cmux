@@ -6,7 +6,7 @@ import * as TestClock from "effect/TestClock";
 import * as TestContext from "effect/TestContext";
 import type { Freestyle } from "freestyle";
 
-import { FreestyleProvider } from "../services/vms/drivers/freestyle";
+import { FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS, FreestyleProvider } from "../services/vms/drivers/freestyle";
 import type { CreateOptions, ResumeOptions, VMHandle, VMStatus } from "../services/vms/drivers/types";
 import { VmProviderOperationError } from "../services/vms/errors";
 import { enforceVmIdlePause } from "../services/vms/idlePauseJob";
@@ -242,7 +242,7 @@ describe("team-level neverSleep setting", () => {
       },
     } as unknown as Freestyle;
 
-    const driver = new FreestyleProvider({ client: () => fakeClient });
+    const driver = new FreestyleProvider({ client: () => fakeClient, environment: { VERCEL_ENV: "production" } });
     await driver.create({
       image: "sh-test",
       neverSleep: true,
@@ -260,6 +260,18 @@ describe("team-level neverSleep setting", () => {
       p.maxRunTotalSeconds === -1 &&
       p.automaticRestart === true,
     )).toBe(true);
+
+    // Outside production the provider's finite idle timer stays the backstop
+    // for leaked dev machines; the runtime caps are still removed.
+    updatePayloads.length = 0;
+    const devDriver = new FreestyleProvider({ client: () => fakeClient, environment: { VERCEL_ENV: "preview" } });
+    await devDriver.resume("vm-fs-1", { neverSleep: true } as ResumeOptions);
+    expect(updatePayloads).toContainEqual({
+      idleTimeoutSeconds: FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS,
+      maxRunSeconds: -1,
+      maxRunTotalSeconds: -1,
+      automaticRestart: true,
+    });
   });
 });
 

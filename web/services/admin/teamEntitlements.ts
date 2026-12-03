@@ -174,6 +174,9 @@ function withDealTerms(
     maxMemoryMb: limits?.maxMemoryMb ?? null,
     planLabel: terms?.planLabel ?? null,
     monthlyPriceCents: terms?.monthlyPriceCents ?? null,
+    // Keep false too: for a built-in never-sleep team, dropping it on the next
+    // save would turn never-sleep back on.
+    ...(typeof limits?.neverSleep === "boolean" ? { neverSleep: limits.neverSleep } : {}),
   };
 }
 
