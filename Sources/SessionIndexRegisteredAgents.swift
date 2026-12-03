@@ -824,13 +824,14 @@ extension SessionIndexStore {
     nonisolated static func antigravitySummaryTitles(root: String) -> [String: String] {
         let path = (root as NSString).appendingPathComponent("conversation_summaries.db")
         guard FileManager.default.fileExists(atPath: path) else { return [:] }
-        // The database is in WAL mode. While Antigravity runs, its -wal and
-        // -shm files exist and a plain read-only open sees every commit. When
-        // it is not running they are gone, a read-only connection cannot
-        // create them, and every read fails; nothing is writing then, so the
-        // file is read as immutable instead.
-        if let titles = readAntigravitySummaryTitles(filename: path, flags: SQLITE_OPEN_READONLY) {
-            return titles
+        // The database is in WAL mode. While Antigravity has it open, its
+        // -wal file exists and a plain read-only open sees every commit. When
+        // Antigravity is not running the -wal and -shm files are gone, and a
+        // read-only connection cannot create -shm, so every read fails. Only
+        // then, with no writer, is the file opened as immutable. A failed read
+        // while a writer is around (busy, recovery) falls back to the prompts.
+        if FileManager.default.fileExists(atPath: path + "-wal") {
+            return readAntigravitySummaryTitles(filename: path, flags: SQLITE_OPEN_READONLY) ?? [:]
         }
         guard let encoded = path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) else { return [:] }
         return readAntigravitySummaryTitles(

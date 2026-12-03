@@ -217,6 +217,16 @@ final class PiVaultAgentPersistenceTests: XCTestCase {
             limit: 10
         )
         XCTAssertEqual(filtered.map(\.sessionId), ["conversation-a"])
+
+        let byPrompt = await SessionIndexStore.loadRegisteredAgentEntries(
+            registration: registration,
+            needle: "/usage",
+            cwdFilter: nil,
+            offset: 0,
+            limit: 10
+        )
+        XCTAssertEqual(byPrompt.map(\.sessionId), ["conversation-a"])
+        XCTAssertEqual(byPrompt.map(\.title), ["Router upload investigation"])
     }
 
     private func writeAntigravitySummaries(at url: URL, titles: [String: String]) throws {
