@@ -126,7 +126,7 @@ const irohMinterUrl = z.string().url().superRefine((value, context) => {
     });
   }
 });
-const bareHttpsOrigin = (name: string) => z.string().url().superRefine((value, context) => {
+const publicationAuthOrigin = z.string().url().superRefine((value, context) => {
   let parsed: URL | null = null;
   try {
     parsed = new URL(value);
@@ -146,15 +146,10 @@ const bareHttpsOrigin = (name: string) => z.string().url().superRefine((value, c
     context.addIssue({
       code: z.ZodIssueCode.custom,
       message:
-        `${name} must be a bare https:// origin with no path, query, or credentials`,
+        "CMUX_VM_PUBLICATION_AUTH_ORIGIN must be a bare https:// origin with no path, query, or credentials",
     });
   }
 });
-const publicationAuthOrigin = bareHttpsOrigin("CMUX_VM_PUBLICATION_AUTH_ORIGIN");
-const publicationForwardAuthOrigin = z.preprocess(
-  (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
-  bareHttpsOrigin("CMUX_VM_PUBLICATION_FORWARD_AUTH_ORIGIN").optional(),
-);
 const irohBindingLimit = z.string().regex(/^[1-9][0-9]{0,3}$/).superRefine((value, context) => {
   if (Number(value) > 4_096) {
     context.addIssue({
@@ -218,11 +213,6 @@ export const env = createEnv({
     RESEND_API_KEY: z.string().min(1),
     CMUX_FEEDBACK_FROM_EMAIL: z.string().email(),
     CMUX_TEAM_INVITE_FROM_EMAIL: z.string().email().optional(),
-    // Sign in with ChatGPT (OpenAI's OIDC client registration). Unset hides the
-    // button and the /handler/chatgpt routes answer 404. The secret is set
-    // only when OpenAI registered a confidential client.
-    CMUX_CHATGPT_SIGNIN_CLIENT_ID: z.string().min(1).optional(),
-    CMUX_CHATGPT_SIGNIN_CLIENT_SECRET: z.string().min(1).optional(),
     // Rate-limit rule ids are all optional: an unset id means that route runs
     // without rate limiting (the operator removed the limits deliberately).
     CMUX_BILLING_RECOVERY_RATE_LIMIT_ID: z.string().min(1).optional(),
@@ -233,6 +223,9 @@ export const env = createEnv({
     CMUX_TEAM_INVITE_RATE_LIMIT_ID: z.string().min(1).optional(),
     // Cloud VM firewall rule create and delete, per signed-in user.
     CMUX_VM_FIREWALL_RATE_LIMIT_ID: z.string().min(1).optional(),
+    // Provider-costing Cloud VM creates, forks, restores, Base operations,
+    // and snapshots. Deployed routes fail closed when this rule is absent.
+    CMUX_VM_ALLOCATION_RATE_LIMIT_ID: z.string().min(1).optional(),
     // Native ingress gates run before Stack verification, so provider outages
     // cannot turn reconnect/readiness fan-out into an auth-request storm.
     CMUX_PUSH_RATE_LIMIT_ID: z.string().min(1).optional(),
@@ -304,18 +297,13 @@ export const env = createEnv({
     STRIPE_PRO_YEARLY_480_PRICE_ID: z.string().min(1).optional(),
     STRIPE_MAX_MONTHLY_200_PRICE_ID: z.string().min(1).optional(),
     STRIPE_MAX_YEARLY_1920_PRICE_ID: z.string().min(1).optional(),
-    STRIPE_STARTER_MONTHLY_20_PRICE_ID: retiredEnvValue(
-      "STRIPE_STARTER_MONTHLY_20_PRICE_ID",
-      "STRIPE_STARTER_MONTHLY_15_PRICE_ID",
-    ),
-    STRIPE_STARTER_MONTHLY_15_PRICE_ID: z.string().min(1).optional(),
-    // cmux NEXT Cloud plans. Unset means that plan is not for sale yet.
-    STRIPE_PRICE_NEXT_PLUS_MONTHLY: z.string().min(1).optional(),
-    STRIPE_PRICE_NEXT_PRO_MONTHLY: z.string().min(1).optional(),
-    STRIPE_PRICE_NEXT_MAX_MONTHLY: z.string().min(1).optional(),
+    STRIPE_GO_MONTHLY_10_PRICE_ID: z.string().min(1).optional(),
     // Optional pin for the Pro <-> Max portal configuration; otherwise the
     // configuration is found by its metadata (see services/billing/stripe.ts).
     STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID: z.string().min(1).optional(),
+    // Dedicated Team portal: cancellation/invoices/payment methods are enabled,
+    // but subscription quantity updates are disabled.
+    STRIPE_TEAM_PORTAL_CONFIGURATION_ID: z.string().min(1).optional(),
     STRIPE_TEAM_MONTHLY_PRICE_ID: retiredEnvValue(
       "STRIPE_TEAM_MONTHLY_PRICE_ID",
       "STRIPE_TEAM_MONTHLY_60_PRICE_ID",
@@ -353,10 +341,6 @@ export const env = createEnv({
     // pushed to Freestyle as the account-wide forward-auth target. It is never
     // derived from a request; protected publications fail closed without it.
     CMUX_VM_PUBLICATION_AUTH_ORIGIN: publicationAuthOrigin.optional(),
-    // Optional origin Freestyle calls for forward-auth when it differs from
-    // the sign-in origin, e.g. a tunnel to a development stack the edge can't
-    // reach. Unset in production: the auth origin serves both.
-    CMUX_VM_PUBLICATION_FORWARD_AUTH_ORIGIN: publicationForwardAuthOrigin.optional(),
     // Zone generated Cloud VM publication hostnames are minted under
     // (<random>.<zone>). The CMUX Freestyle account must own it: verify the
     // zone, CNAME `*` to the Freestyle edge, delegate `_acme-challenge`, and
@@ -377,8 +361,6 @@ export const env = createEnv({
     // Hosted coderouter and Subrouter have no plan, permission, or team
     // allow-list gate: team membership is the only access requirement.
     CRON_SECRET: z.string().min(1).optional(),
-    // Bearer token for the Billing nightly's read of /api/cron/apple-notifications/health.
-    APPLE_NOTIFICATIONS_HEALTH_TOKEN: z.string().min(1).optional(),
     CMUX_ALERTS_SLACK_WEBHOOK_URL: z.string().url().optional(),
     // Preserve the legacy VM alert range. The VM consumers already apply
     // their compatibility fallback for zero and unsafe values.
@@ -502,12 +484,12 @@ export const env = createEnv({
   },
   client: {
     NEXT_PUBLIC_STACK_PROJECT_ID: z.string().min(1),
-    NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: z.string().min(1),
+    // Optional: the production project does not require publishable keys,
+    // and Stack rejects a revoked key, so an unset key is sent as no key.
+    NEXT_PUBLIC_STACK_PUBLISHABLE_CLIENT_KEY: z.string().min(1).optional(),
   },
   runtimeEnv: {
     RESEND_API_KEY: trimEnv(process.env.RESEND_API_KEY),
-    CMUX_CHATGPT_SIGNIN_CLIENT_ID: trimEnv(process.env.CMUX_CHATGPT_SIGNIN_CLIENT_ID) || undefined,
-    CMUX_CHATGPT_SIGNIN_CLIENT_SECRET: trimEnv(process.env.CMUX_CHATGPT_SIGNIN_CLIENT_SECRET) || undefined,
     CMUX_BILLING_RECOVERY_RATE_LIMIT_ID: trimEnv(
       process.env.CMUX_BILLING_RECOVERY_RATE_LIMIT_ID,
     ),
@@ -518,6 +500,7 @@ export const env = createEnv({
     CMUX_ANALYTICS_RATE_LIMIT_ID: trimEnv(process.env.CMUX_ANALYTICS_RATE_LIMIT_ID),
     CMUX_TEAM_INVITE_RATE_LIMIT_ID: trimEnv(process.env.CMUX_TEAM_INVITE_RATE_LIMIT_ID),
     CMUX_VM_FIREWALL_RATE_LIMIT_ID: trimEnv(process.env.CMUX_VM_FIREWALL_RATE_LIMIT_ID),
+    CMUX_VM_ALLOCATION_RATE_LIMIT_ID: trimEnv(process.env.CMUX_VM_ALLOCATION_RATE_LIMIT_ID),
     CMUX_PUSH_RATE_LIMIT_ID: trimEnv(process.env.CMUX_PUSH_RATE_LIMIT_ID),
     CMUX_DEVICE_REGISTRY_RATE_LIMIT_ID: trimEnv(
       process.env.CMUX_DEVICE_REGISTRY_RATE_LIMIT_ID,
@@ -556,13 +539,12 @@ export const env = createEnv({
     STRIPE_PRO_YEARLY_480_PRICE_ID: trimEnv(process.env.STRIPE_PRO_YEARLY_480_PRICE_ID),
     STRIPE_MAX_MONTHLY_200_PRICE_ID: trimEnv(process.env.STRIPE_MAX_MONTHLY_200_PRICE_ID),
     STRIPE_MAX_YEARLY_1920_PRICE_ID: trimEnv(process.env.STRIPE_MAX_YEARLY_1920_PRICE_ID),
-    STRIPE_STARTER_MONTHLY_20_PRICE_ID: trimEnv(process.env.STRIPE_STARTER_MONTHLY_20_PRICE_ID),
-    STRIPE_STARTER_MONTHLY_15_PRICE_ID: trimEnv(process.env.STRIPE_STARTER_MONTHLY_15_PRICE_ID),
-    STRIPE_PRICE_NEXT_PLUS_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PLUS_MONTHLY) || undefined,
-    STRIPE_PRICE_NEXT_PRO_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_PRO_MONTHLY) || undefined,
-    STRIPE_PRICE_NEXT_MAX_MONTHLY: trimEnv(process.env.STRIPE_PRICE_NEXT_MAX_MONTHLY) || undefined,
+    STRIPE_GO_MONTHLY_10_PRICE_ID: trimEnv(process.env.STRIPE_GO_MONTHLY_10_PRICE_ID),
     STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID: trimEnv(
       process.env.STRIPE_PERSONAL_PLAN_SWITCH_PORTAL_CONFIGURATION_ID,
+    ),
+    STRIPE_TEAM_PORTAL_CONFIGURATION_ID: trimEnv(
+      process.env.STRIPE_TEAM_PORTAL_CONFIGURATION_ID,
     ),
     STRIPE_TEAM_MONTHLY_PRICE_ID: trimEnv(process.env.STRIPE_TEAM_MONTHLY_PRICE_ID),
     STRIPE_TEAM_MONTHLY_60_PRICE_ID: trimEnv(process.env.STRIPE_TEAM_MONTHLY_60_PRICE_ID),
@@ -590,10 +572,6 @@ export const env = createEnv({
     CMUX_VM_PUBLICATION_AUTH_ORIGIN: trimEnv(
       process.env.CMUX_VM_PUBLICATION_AUTH_ORIGIN,
     ),
-    // Blank (as in .env.example) means unset, not an invalid origin.
-    CMUX_VM_PUBLICATION_FORWARD_AUTH_ORIGIN: trimEnv(
-      process.env.CMUX_VM_PUBLICATION_FORWARD_AUTH_ORIGIN,
-    ) || undefined,
     CMUX_VM_PUBLICATION_GENERATED_DOMAIN: trimEnv(
       process.env.CMUX_VM_PUBLICATION_GENERATED_DOMAIN,
     ),
@@ -601,7 +579,6 @@ export const env = createEnv({
       process.env.CMUX_VM_PUBLICATION_SIGN_IN_RATE_LIMIT_ID,
     ),
     CRON_SECRET: trimEnv(process.env.CRON_SECRET),
-    APPLE_NOTIFICATIONS_HEALTH_TOKEN: trimEnv(process.env.APPLE_NOTIFICATIONS_HEALTH_TOKEN),
     CMUX_ALERTS_SLACK_WEBHOOK_URL: trimEnv(process.env.CMUX_ALERTS_SLACK_WEBHOOK_URL),
     CMUX_VM_ALERT_CREATE_FAILURES_15M: trimEnv(process.env.CMUX_VM_ALERT_CREATE_FAILURES_15M),
     CMUX_VM_ALERT_EXPIRED_LEASES: trimEnv(process.env.CMUX_VM_ALERT_EXPIRED_LEASES),

@@ -12,11 +12,29 @@ Read the matching skill before changing an area, then only the references needed
   Start with `python3 scripts/verify-local.py`; docs and portable tooling need no app build.
   Run repository commands only in a [trusted checkout](docs/contributor-verification.md#trust-boundary),
   including `verify-local.py --help`, `--list` and `--repo`. Push does not run checks for you.
-- Use [CONTRIBUTING.md](CONTRIBUTING.md#getting-started) for setup. Outside cmuxterm-hq-created
-  checkouts, set `CMUX_DEV_BACKEND_MODE=local` for dev builds. Follow [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md)
+- **Web lints before every commit and push.** If the change touches `webviews/` or `web/`, run
+  that area's lints from its folder first (`bun install --frozen-lockfile` once per checkout) and
+  fix every error.
+  Never push with a lint failure; a base lint red skips the CI tests after it. These are the
+  checks CI runs on every `feat-cmux-next` push:
+  - `webviews/`: `bun run check` (Oxlint, Oxfmt, type check, layer and protocol checks).
+    `bun run check:fix` repairs formatting.
+  - `web/`: `bun run typecheck`, `bun run lint:complexity` and
+    `bun tools/generate-managed-iroh-relay-catalog.ts --check`. Also run
+    `bunx eslint <changed files>` and add no new ESLint errors (the full `bun run lint` has old errors).
+- Use [CONTRIBUTING.md](CONTRIBUTING.md#getting-started) for setup. Tagged reloads default to
+  `CMUX_DEV_BACKEND_MODE=local`; cmux-next needs no shared backend. Follow [tagged builds](skills/cmux-dev-workflow/references/tagged-builds.md)
   for commands and cache reuse; team fleet tasks start at
   [Fleet and CI: start here](https://github.com/manaflow-ai/cmuxterm-hq/blob/main/build-fleet/FLEET-AND-CI.md).
   Never use bare `xcodebuild` or an untagged `cmux DEV.app`. Clean up only your own tags.
+- **Agents never compile or test on the person's Mac.** No local `swift build`/`swift test`,
+  `xcodebuild build|test`, `cargo build|test|clippy` or `scripts/reload.sh`: run them as a
+  fleet step (`cmux-ci run --class isolated --script ... --ref SHA`, `cmux-ci build cmux --ref SHA`).
+  Several agents' local SwiftPM test runs pegged the Mac at 100% CPU (2026-10-20). The PATH
+  guards (`~/.local/lib/cmux-local-build-guards`) queue or refuse these; never bypass them.
+- **Scope every search.** `rg`/`find`/`fd` only inside your worktree or a named subfolder, never
+  `..`, `~`, `~/fun`, `/`, `$TMPDIR` or `/var/folders` (worktrees and caches there hold millions of
+  files). Prefer `git grep` or `rg` with a path; prefix long scans with `nice -n 10`.
 - A same-repo app PR gets a fleet dogfood build and link comment only while it has the
   `dev-build` label. Add it when someone will dogfood the PR, not by default; under load
   the fleet builds the newest push, and the comment says how to build a skipped commit.
@@ -26,8 +44,85 @@ Read the matching skill before changing an area, then only the references needed
   user may. Reproduce in a tagged build and attach profiling to its PID.
 - Dogfood through `CMUX_TAG=<tag> scripts/cmux-debug-cli.sh`, never `/tmp/cmux-cli`.
   Never report raw `.app` paths or `file://` URLs.
-- App-linked code (`Sources/`, `CLI/`, `TunnelExtension/` and their packages) must
-  remain [Swift 6.0 compatible](skills/cmux-architecture/references/swift-6-0-compatibility.md).
+- The app package needs Swift tools 6.2 and deploys to macOS 14; the classic Swift 6.0 rule
+  does not apply here. Check Release compiles and macOS 14 limits with
+  [toolchain compatibility](skills/cmux-architecture/references/swift-6-0-compatibility.md).
+
+## Web lint before push
+
+Run `scripts/web-lint.sh` before you push web or webviews changes; the pre-push
+hook enforces it. It runs, on what you changed against `origin/feat-cmux-next`,
+the `bun run check` that CI runs for `webviews/` and `cmux-tui/frontends/web/`
+(Oxfmt, Oxlint with the type check, browser-lane and style checks) and ESLint on
+changed `web/` files. `scripts/web-lint.sh --fix` autofixes what the tools can;
+commit the result. The hook comes with `scripts/install-git-hooks.sh` (run by
+`scripts/setup.sh`; one run covers every worktree of the clone). Skip it only with
+`CMUX_WEB_LINT_SKIP_REASON="<failing check> is red on base <sha>"`; the
+`web lint (fast)` job of cmux-next-web.yml still checks every feat-cmux-next push.
+
+## cmux-next checks before every push
+
+Before every push, run `python3 scripts/cmux-next/prepush-gate.py` (the pre-push hook
+runs it too; install once with `scripts/install-git-hooks.sh`). In a few seconds and
+with no build, it runs the static checks of the `cmux-next checks` CI job, pinned
+ast-grep rules, SwiftFormat `--lint` and syntax-only SwiftLint on the files you
+changed, and refuses only violations your commits add; base debt does not block you.
+Swift/Rust builds and tests stay on the fleet.
+
+- Never `--no-verify` and never `CMUX_NEXT_CHECKS_SKIP_REASON`, unless the failure is
+  in files you did not touch. Then say so in your report, naming the check and the base sha.
+  CI step "Pushed commits add no violations" names every commit that adds one.
+- No blocking calls on the main thread: use the async or background API
+  (`openInBackground`/`revealInBackground`, async reads, an injected `Clock`), not
+  `Thread.sleep`, `.wait()`, `readDataToEndOfFile()`, `waitUntilExit()` or `NSWorkspace.shared.open`.
+- No `try!`: throw or handle a typed error.
+- Fonts come from `TypeScale` or `Typography`, never a literal size.
+- Every animation goes through a motion gate with a category: `Motion.<category>.animate(...)`,
+  `.set(...)`, `.duration(...)`, `.animation(...)` (`sidebar`, `tabs`, `panes`, `overlays`,
+  `hoverCards`, `home`, `cursor`, `indicators`, `feedback`, `web`; for a new area, add a
+  `MotionCategory` case with its setting, action and strings). The gate obeys the master switch
+  `ui.animations.enabled`, the category's `ui.animations.<category>`, `ui.animationSpeed` and
+  Reduce Motion, so a person can turn all animation or one area off. Code must work with no
+  animation at all: the change applies in one frame and completions still run. No raw
+  `NSAnimationContext`, `withAnimation`, `.animation(...)`, `CABasicAnimation`, `animator()` outside
+  a gate group, window `animationBehavior` or SwiftUI transition; a reviewed exception says
+  `// motion: allow <how it still obeys the switches>`. App web pages get this from the shared
+  `WebTheme` bootstrap (`data-cmux-motion`); do not bypass it. `check-motion.sh` enforces this;
+  see [motion-DESIGN.md](plans/cmux-next/motion-DESIGN.md).
+- Dialogs use the standard key-hint components (`CmuxDialogSpec`, `CmuxDialogActionButton`,
+  `ThemedBezelButton.keyHint`, web `ui/DialogButton`), never `NSAlert`, `.alert` or `.confirmationDialog`.
+- An escape comment (`// concurrency-allow:`, `// crash-allow:`, `dialog-keys-exempt:`)
+  needs a reason that proves the code is safe; it is not a way to pass the gate.
+- Never change a Ghostty-default shortcut without the user's explicit OK. Ghostty's split keys
+  (Cmd-Opt-arrows focus a pane, Cmd-D / Cmd-Shift-D split, Ctrl-Cmd-arrows resize,
+  Cmd-Shift-Return zoom) are reserved in `schemas/keybindings/ghostty-reserved-keys.json`;
+  no other action may take one, in any pane. `GhosttyReservedKeysTests` and the gate's
+  "Ghostty-default keys" check enforce it, and `CMUX_NEXT_CHECKS_SKIP_REASON` does not skip
+  it: only a `Ghostty-defaults-OK: <the user's words>` commit trailer does. (2f3e1f95983 made
+  Cmd-Opt-Left / Right sidebar keys; Lawrence 2026-10-20: "ensure this never happens again".)
+
+## Swift namespace convention
+
+Public and package types in package source must expose an instance surface or
+be scoped onto the owning type; caseless namespace enums and all-static public
+or package types are lint violations. Run
+`./scripts/lint-ios-package-conventions.sh --namespace-fix` before committing.
+When installed with `scripts/install-git-hooks.sh --namespace-fix`, the
+pre-push hook runs the fixer and stops so changed files can be reviewed,
+staged, and committed. CI keeps the non-mutating lint as the backstop.
+
+Claude Code and Codex post-edit hooks (`.claude/settings.json`, `.codex/hooks.json`)
+run the same fixer on edited `Packages/**/*.swift` files; they print repairs and never fail an edit.
+They also warn, for the edited files only, about workflow YAML that does not parse or that
+actionlint rejects, a new `tests/test_*.py` missing from `tests/test-execution.toml`, and a
+CmuxNext Swift or cmux-tui Rust file grown past its god-file cap (`scripts/ci/check-post-edit.sh`).
+
+`scripts/ci/format-post-edit.sh` formats each edited file the way CI checks it:
+`webviews/` and `cmux-tui/frontends/web/` with that package's own `vp fmt`
+(reinstalled from its lockfile when stale), Rust with the pinned toolchain's
+rustfmt. The pre-commit hook does the same for staged files and restages them.
+Both touch only those files, so agents sharing a checkout never reformat each
+other's work. `CMUX_SKIP_FORMAT_HOOKS=1` skips both in an emergency.
 
 ## Area instructions
 
@@ -48,7 +143,7 @@ close it; never close an outside PR without a human-written explanation.
 
 The server directories listed in [LICENSE](LICENSE) (`web/`, `workers/ci-artifacts/`,
 `workers/iroh-v2/`, `workers/presence/`, `services/iroh-relay-minter/`,
-`cmux-tui/relays/cloudflare-do/`) use the Business Source License, which needs
+`cmux-tui/relays/cloudflare-do/`, `backend/`) use the Business Source License, which needs
 every outside author's CLA grant. Do not merge a PR that changes those
 directories while CLA Assistant is red, and do not copy an outside
 contributor's work there under a `Co-authored-by` trailer unless that person
@@ -66,24 +161,77 @@ Do not edit `CHANGELOG.md` in feature PRs; release tooling owns it.
   focused command's red and green results ([testing policy](skills/cmux-testing/SKILL.md#reproduce-and-repair)).
   A bug-fix PR body names that command, its failure on the base and its pass on the head,
   then an `### Observed / Not run` section: what you ran and saw, then what you only read
-  or didn't run. `gh-merge-green` warns when a fix PR lacks it; it does not block.
+  or didn't run.
 - Check executed tests on the current SHA; green skipped jobs do not establish coverage.
-  Add `full-ci` only for a user-requested or agreed broad validation plan,
-  naming the extra lanes and why ([CI coverage](skills/cmux-testing/references/pr-ci-coverage.md)).
+  Add `full-ci` only for an agreed broad validation plan, naming the extra lanes and why
+  ([CI coverage](skills/cmux-testing/references/pr-ci-coverage.md)); never for a rerun or extra confidence.
 - Keep branches current locally with `scripts/merge-main.sh`; follow
   [the merge-main guide](docs/ci/merge-main.md) and never force-push over its merge.
 - `gh pr merge` saying "base branch policy prohibits the merge" means the token lacks the `workflow`
   scope or GitHub timed out, not a rule: run `gh auth refresh -h github.com -s workflow`, or merge with
   `gh api -X PUT repos/OWNER/REPO/pulls/N/merge -f merge_method=squash -f sha=SHA`, which names the cause. Never `--admin`.
+- A first implementation pass ends with passed scoped verification and an open PR;
+  do not watch CI or run speculative reviews by default.
+- Never hand-edit or hand-merge generated files (`settings-schema.json`, `settings-schema.sources.sha256`,
+  `docs/mdm/*`). On a conflict take either side; the PR or base autofix regenerates them (#21946, #21985).
+- Webview UI screenshots come from the gallery advisory run: add a gallery entry with fixture states.
+  For a before/after in a minute or two, push and run `scripts/gallery-compare.sh [--open]`: it prints a
+  tailnet URL that shows each gallery state your change reaches at the merge-base and at your branch, side
+  by side (no Swift build).
+  Mac captures (the `cmux-next media` tours) are only for native/AppKit UI or real end-to-end flows.
+- A native UI change shows a real capture in its description (`pr-capture-check` fails it otherwise):
+  `cmux-ci capture <head sha> --state scene:NAME|tour:NAME --pr N [--video]` builds that commit, drives the
+  real app on a capture mini, takes light and dark stills, refuses any that show private text, and prints
+  the Markdown to paste. Or add the `media-tour` label, or write `No capture: <why>`. Never mock stills.
+- Every `feat-cmux-next` PR gets a `risk:low|normal|high` label ([risk tiers](docs/ci/risk-tiers.md)).
+  Low (docs, copy, generated, tests) and normal (most UI and logic) never wait for a person:
+  agent review and the relevant checks, then merge. High (auth, socket and relay policy,
+  migrations, release/signing/updater, the risk gate and its enforcers (`gh-merge-green`,
+  `next_batch.py`), a new delete of user data, a new
+  `pull_request_target` or `workflow_run` trigger) lands on an independent review receipt
+  `Review (<reviewer>): SHIP at <full head sha>` on the exact head plus a green compile; agents
+  never need a label. A collaborator's approval of the head, or `risk:human-ok` from a maintainer,
+  also counts. Any tier is held while it takes back a change
+  merged in the last week, until the description has `Takes back #N: <why>`. Ship
+  user-visible high-tier behavior behind a default-off setting; revert with
+  `gh-merge-green --revert` if it breaks nightly-next and the fix misses the next cut. Agents never
+  add `risk:human-ok` or `risk:waived`.
 - Before opening a PR and before merging, check it against [REVIEW.md](REVIEW.md) (draft),
   the mistakes our review history keeps catching.
-- A PR merges when an independent [review subagent](skills/cmux-review/SKILL.md) passes its
-  head and it causes no red of its own; base reds, flakes and pending checks don't hold it, and
-  no person approves it. Merge with `gh-merge-green`; [merge freezes](docs/ci/merge-freeze.md)
-  still hold. A stuck, irrelevant or known red check is not a reason to stop: waive it with
-  `--override "<reason>"`, which posts the reason on the PR ([exact-head merging](docs/ci-runners.md#exact-head-merging)).
-  First pass, dogfood, red base and receipts: [dogfood and merge](skills/cmux-review/references/dogfood-and-merge.md).
+- Before merging, use a [review subagent](skills/cmux-review/SKILL.md), correctness
+  first; a second model is not a review gate. Disclose skipped verification on the PR.
+  `main` is nightly: fix forward, do not revert.
+- On either branch, a PR merges when an independent review subagent passes it and it causes no
+  red of its own; base reds, flakes and pending checks don't hold it. Don't wait for a person.
+  Ship risky user-visible behavior behind a setting or Debug toggle and fix a bad default in the
+  next nightly. Only the `risk:high` tier, the take-back hold (above) and merge freezes hold a
+  reviewed PR. On `main`, `gh-merge-green` still waits for the checks it requires; never get around it
+  with `--override` or the API merge path. Into `feat-cmux-next`, the `ready-to-land`
+  label after your review is the hand-off (below). Follow
+  [dogfood, re-dogfood and merge receipts](skills/cmux-review/SKILL.md#dogfood-and-merge).
   Notify with `cmux notify` when a socket is available.
+- A red base (it doesn't compile, or CI is red on every PR) is priority zero: fix it directly in
+  its own PR, which lands at once; don't note it and leave it for an owner. Two fixes that are
+  each red on the other's red get combined into one PR. A base lint red also skips the tests
+  after it in the same job (#22197), which is why it goes first.
+- Classify each non-green check on the current head before changing source: a changed-file
+  defect (fix it), a base finding (the same check red at the base tip or on several unrelated PRs
+  at once: link it in a PR comment; it does not block), a wrapper such as `Web status` (follow its root check), or a
+  cancelled or infrastructure run (rerun the same SHA). A push supersedes earlier CI and review
+  results. Gallery captures and full webview sweeps are advisory
+  ([check progression](docs/contributor-verification.md#pr-check-progression)).
+- **Into `feat-cmux-next`, a PR lands when it is reviewed and causes no red of its own.** Base
+  findings (above), flakes and pending checks never hold it; fixes found later go in follow-ups.
+  When your review subagent passes (and the risk tier's evidence is in the description), add the
+  `ready-to-land` label. A label older than the head's last push doesn't count: after any later
+  push, remove and add it again. `next-autoland` on Huge Blue then merges that exact head
+  (leo-workspace `tools/next_autoland.py`). It also requires `ci-status` to have run, a red
+  `risk evidence` or `merge freeze` keeps the PR out, and it reads the merge freezes again right
+  before merging. Don't wait for, rerun or fix base reds in your PR; a red it causes keeps it out
+  until you fix it. Don't merge with `gh-merge-green` here (`--revert` still works).
+- **Into `main`, the normal merge path is `gh-merge-green`** and main's rulesets. It refuses a PR
+  that touches a path an open `merge-freeze` issue freezes, or when the freeze state can't be read;
+  only the freeze owner's `freeze-ok` label lets that PR through ([merge freezes](docs/ci/merge-freeze.md)).
 
 ## Implementation rules by task
 
@@ -95,16 +243,18 @@ Use these existing owners instead of duplicating their checklists here:
 | Packages, workspace groups, lockfiles or feature flags | [cmux-architecture](skills/cmux-architecture/SKILL.md) |
 | Submodules or GhosttyKit | [cmux-ghostty](skills/cmux-ghostty/SKILL.md) |
 | User-facing strings, docs or help | [cmux-localization](skills/cmux-localization/SKILL.md); report the localization audit |
+| A change people will notice (What's New, update card) | [release-notes/next/WRITING.md](release-notes/next/WRITING.md); add one curated highlight file in the same commit, never a commit subject |
 | New cmux shortcuts | [cmux-keyboard-shortcuts](skills/cmux-keyboard-shortcuts/SKILL.md) |
-| Tests or target wiring | [cmux-testing](skills/cmux-testing/SKILL.md); run `scripts/sync-test-wiring` after adding, renaming or deleting a `cmuxTests/` file |
+| Tests or target wiring | [cmux-testing](skills/cmux-testing/SKILL.md); CmuxNext tests need no wiring; the `cmux` CLI is cmux-tui Rust (tests run with cargo on a Testbox or CI) |
 | Multiple entrypoints or a bug that tests previously missed | [cmux-shared-behavior](skills/cmux-shared-behavior/SKILL.md); share action/mutation paths, verify every entrypoint, and cover the missed repro |
 
 ## Remote CLI relay
 
 For v2 socket methods and remote CLI changes, read [relay authorization](skills/cmux-socket-policy/references/remote-relay-authorization.md).
-`RemoteRelayCommandPolicy` defaults to deny. Allowlist only for a needed remote
+The legacy `RemoteRelayCommandPolicy` was deleted with `CmuxRemoteWorkspace`; any
+remote relay cmux-next adds must default to deny the same way. Allowlist only for a needed remote
 flow, scoped to the session's objects; command-bearing params stay denied on
-every method. The PR must analyze local command/content
+every method, with no exceptions. The PR must analyze local command/content
 execution, access to unowned objects and local-state exposure, and include the
 required policy tests and ID scoping. Unsafe local effects must be redesigned.
 Never allowlist terminal spawn/respawn without live verification that it executes

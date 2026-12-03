@@ -17,15 +17,11 @@ import argparse
 import json
 import os
 import sys
-import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
-
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-import job_deadline  # noqa: E402  (the job's end, JOB_END_EPOCH: a wait never runs into the runner's kill)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -33,113 +29,21 @@ MANIFEST = ROOT / ".github" / "labels.json"
 API = "https://api.github.com"
 
 
-# How long one call may wait for the token's rate limit to refill before the
-# sync fails. The repository token's hourly budget is shared by every workflow
-# and is often spent minutes into the hour, so a refusal says when it refills
-# and the sync waits for that instead of leaving main red on a label change
-# nobody will push again. One hour plus slack covers a whole window.
-RATE_WAIT_MAX_S = 3700
-# A dropped connection or a 5xx is sent again after these pauses.
-TRANSIENT_PAUSES_S = (5, 20, 60)
-
-
-def rate_limit_wait_s(code: int, headers: Any, detail: str, now: float) -> float | None:
-    """Seconds until a rate-limited call may be sent again, or None if it was not rate limited.
-
-    A 403 is also what a missing permission returns, and that must fail at
-    once: only a refusal that says it is a rate limit (a Retry-After header, a
-    spent x-ratelimit-remaining, or GitHub's rate limit message) waits.
-    """
-    if code not in (403, 429):
-        return None
-    retry_after = headers.get("Retry-After") if headers is not None else None
-    remaining = headers.get("x-ratelimit-remaining") if headers is not None else None
-    reset = headers.get("x-ratelimit-reset") if headers is not None else None
-    limited = code == 429 or retry_after is not None or remaining == "0" or "rate limit" in detail.lower()
-    if not limited:
-        return None
-    if retry_after is not None:
-        try:
-            return max(1.0, float(retry_after))
-        except ValueError:
-            pass
-    if remaining == "0" and reset is not None:
-        try:
-            # A few seconds past the reset, so the next send lands in the new window.
-            return max(1.0, float(reset) - now + 5)
-        except ValueError:
-            pass
-    # A secondary limit with no header: GitHub asks for at least a minute.
-    return 60.0
-
-
-def send(method: str, url: str, token: str, body: bytes | None) -> Any:
+def request(method: str, url: str, token: str, payload: dict[str, Any] | None = None) -> Any:
+    body = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(url, data=body, method=method)
     req.add_header("Accept", "application/vnd.github+json")
     req.add_header("Authorization", f"Bearer {token}")
     req.add_header("X-GitHub-Api-Version", "2022-11-28")
     if body is not None:
         req.add_header("Content-Type", "application/json")
-    with urllib.request.urlopen(req, timeout=30) as response:
-        text = response.read().decode()
-        return json.loads(text) if text else None
-
-
-def request(
-    method: str,
-    url: str,
-    token: str,
-    payload: dict[str, Any] | None = None,
-    *,
-    pause: Any = time.sleep,
-    clock: Any = time.time,
-    fits: Any = job_deadline.fits,
-) -> Any:
-    body = json.dumps(payload).encode() if payload is not None else None
-    waited = 0.0
-    transient = 0
-    # Bounded: each pass either returns, raises, spends one of the transient
-    # pauses, or adds a rate wait to a total capped at RATE_WAIT_MAX_S.
-    for _ in range(64):
-        try:
-            return send(method, url, token, body)
-        except urllib.error.HTTPError as error:
-            detail = error.read().decode(errors="replace")
-            wait = rate_limit_wait_s(error.code, error.headers, detail, clock())
-            if wait is not None and waited + wait <= RATE_WAIT_MAX_S:
-                # The job's deadline (JOB_END_EPOCH, set by the workflow) decides
-                # whether the wait fits; fits() prints the named error when not.
-                if not fits(wait, f"{method} {url}", reset_at=clock() + wait):
-                    raise SystemExit(
-                        f"{method} {url} failed: rate limited ({error.code}) and the {wait:.0f} s refill "
-                        "does not fit before this job ends"
-                    ) from error
-                print(
-                    f"{method} {url}: rate limited ({error.code}); waiting {wait:.0f} s for the limit to refill",
-                    flush=True,
-                )
-                pause(wait)
-                waited += wait
-                continue
-            if error.code >= 500 and transient < len(TRANSIENT_PAUSES_S):
-                delay = TRANSIENT_PAUSES_S[transient]
-                transient += 1
-                print(f"{method} {url}: {error.code}; sending again in {delay} s", flush=True)
-                pause(delay)
-                continue
-            raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error
-        except (urllib.error.URLError, TimeoutError, ConnectionError) as error:
-            # A dropped POST may have created the label, and sending it again
-            # would then fail on 422 "already_exists"; only a read or an update
-            # (both idempotent) is sent again.
-            if method != "POST" and transient < len(TRANSIENT_PAUSES_S):
-                delay = TRANSIENT_PAUSES_S[transient]
-                transient += 1
-                print(f"{method} {url}: {error}; sending again in {delay} s", flush=True)
-                pause(delay)
-                continue
-            raise SystemExit(f"{method} {url} failed: {error}") from error
-    raise SystemExit(f"{method} {url} failed: still refused after {waited:.0f} s of rate-limit waits")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as response:
+            text = response.read().decode()
+            return json.loads(text) if text else None
+    except urllib.error.HTTPError as error:
+        detail = error.read().decode(errors="replace")
+        raise SystemExit(f"{method} {url} failed: {error.code} {detail}") from error
 
 
 def load_manifest(path: Path) -> list[dict[str, str]]:

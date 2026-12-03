@@ -15,9 +15,18 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cache="${XDG_CACHE_HOME:-$HOME/.cache}/cmux-guards"
 packages=(PyYAML==6.0.3 bashlex==0.18)
+# ci-guards.yml lints shell with the runner image's shellcheck (and actionlint
+# calls it too). A host without one gets a pinned copy in the venv, so the
+# shellcheck steps run here instead of failing on a missing command.
+if ! command -v shellcheck >/dev/null 2>&1; then
+  packages+=(shellcheck-py==0.10.0.1)
+fi
 venv="${CMUX_GUARDS_VENV:-$cache/venv-$(printf '%s ' "${packages[@]}" | shasum | cut -c1-12)}"
 
-python3 "$root/scripts/ci/ensure_guard_venv.py" "$venv" "${packages[@]}"
+if [[ ! -x "$venv/bin/python3" ]]; then
+  python3 -m venv "$venv"
+  "$venv/bin/python3" -m pip install --quiet --disable-pip-version-check --no-input "${packages[@]}"
+fi
 
 export PATH="$venv/bin:$PATH"
-exec "$venv/bin/python3" "$root/scripts/ci/run_ci_guards.py" "$@"
+exec python3 "$root/scripts/ci/run_ci_guards.py" "$@"

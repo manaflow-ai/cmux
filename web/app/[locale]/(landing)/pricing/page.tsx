@@ -29,7 +29,6 @@ import {
   type PersonalBillingSource,
 } from "../../../../services/billing/pro";
 import { APPLE_MANAGE_SUBSCRIPTIONS_URL } from "../../../../services/billing/apple/config";
-import { hasAppStoreSubscriptionThatMayBill } from "../../../../services/billing/doubleBilling";
 import {
   buildAlternates,
   openGraphDefaults,
@@ -69,7 +68,7 @@ import {
   TEAM_PRICING_USD,
 } from "../../../../services/billing/plans";
 import { isVaultEnabled } from "../../../../services/vault/config";
-import { isWebPlusPlanEnabled as isGoPlanEnabled } from "../../../../services/billing/goPlanFlag";
+import { isGoPlanEnabled } from "../../../../services/billing/goPlanFlag";
 
 const ENTERPRISE_CTA_URL = "/enterprise";
 const ANONYMOUS_IF_EXISTS = "anonymous-if-exists[deprecated]" as const;
@@ -128,14 +127,11 @@ export default async function PricingPage({
 }) {
   const { locale } = await params;
   const t = await getTranslations({ locale, namespace: "pricing" });
-  // The streamed shell must lay out the same cards as the personalized page
-  // that replaces it, or every load reflows the grid. Plus is offered to every
-  // visitor, so the shell shows it too.
   const fallback = {
     t,
     query: {},
     snapshot: unknownPlan,
-    goPlanEnabled: await isGoPlanEnabled(),
+    goPlanEnabled: false,
     pending: true,
   };
   const personalize = (section: "individual" | "team" | "comparison") => (
@@ -166,8 +162,9 @@ const pricingState = cache(async (searchParams?: Promise<PricingQuery>) => {
     currentPlanSnapshot(),
     searchParams ?? Promise.resolve({}),
   ]);
-  // Plus is offered to every visitor, paid subscribers included.
-  const goPlanEnabled = await isGoPlanEnabled(snapshot.userId);
+  // Paid subscribers cannot buy Go. Do not call PostHog for their page view.
+  const goPlanEnabled =
+    !snapshot.isPro && (await isGoPlanEnabled(snapshot.userId));
   return { snapshot, query, goPlanEnabled };
 });
 
@@ -225,7 +222,7 @@ function PricingContent({
   // An App Store subscriber never gets Stripe checkout for a personal plan:
   // every personal action becomes "Manage in the App Store", plus Stripe's
   // "Manage billing" while a Stripe subscription still bills them.
-  const appStoreAction = snapshot.billingSource === "apple" || snapshot.appStoreSubscription
+  const appStoreAction = snapshot.billingSource === "apple"
     ? (size?: "compact") => (
         <div className="space-y-2">
           <SecondaryLink href={APPLE_MANAGE_SUBSCRIPTIONS_URL} size={size}>
@@ -243,7 +240,7 @@ function PricingContent({
   // subscriber's plan current; only the Max card does.
   const isMax = snapshot.planId === MAX_PLAN_ID;
   const isGo = snapshot.planId === GO_PLAN_ID;
-  const showGo = isGo || goPlanEnabled;
+  const showGo = isGo || (goPlanEnabled && !snapshot.isPro);
   const isProCurrent = snapshot.isPro && !isMax && !isGo;
   // A link into /pricing may name its own origin (the CLI trial notice, a
   // campaign with utm_* tags); that beats the page default so the checkout
@@ -335,7 +332,7 @@ function PricingContent({
 
       {showGo ? (
         <>
-          {/* Plus: one saved Cloud VM with Pro sizes and no monthly hour cap. */}
+          {/* Go: one small, capped Cloud VM for focused work. */}
           <PlanCard
             name={t("go.name")}
             price={`$${GO_PRICING_USD.month.billedAmount}`}
@@ -373,7 +370,7 @@ function PricingContent({
         name={t("pro.name")}
         surface="public_pricing"
         monthlyOnly={isGo}
-        initialInterval={query.interval === "year" ? "year" : "month"}
+        initialInterval={query.interval === "month" ? "month" : "year"}
         labels={proAnnualLabelSet}
         checkoutHrefs={proCheckoutHrefs}
         requiresSignIn={!pending && !snapshot.authenticated}
@@ -402,7 +399,7 @@ function PricingContent({
         pricing={MAX_PRICING_USD}
         surface="public_pricing"
         monthlyOnly={false}
-        initialInterval={query.interval === "year" ? "year" : "month"}
+        initialInterval={query.interval === "month" ? "month" : "year"}
         labels={proAnnualLabelSet}
         checkoutHrefs={{
           month: withCheckoutInterval(maxCheckoutHref, "month"),
@@ -451,25 +448,6 @@ function PricingContent({
           <PrimaryLink href={DOWNLOAD_CONFIRMATION_HREF} size="compact">
             {t("free.cta")}
           </PrimaryLink>
-        ),
-        go: appStoreAction ? appStoreAction("compact") : isGo ? (
-          canManageBilling ? (
-            <SecondaryLink href="/api/billing/portal" size="compact">
-              {t("manageBilling")}
-            </SecondaryLink>
-          ) : (
-            <DisabledButton size="compact">{t("currentPlan")}</DisabledButton>
-          )
-        ) : (
-          <PricingCheckoutButton
-            href={withCheckoutAttribution(GO_CHECKOUT_URL, attribution)}
-            requiresSignIn={!pending && !snapshot.authenticated}
-            location="pricing_compare_header"
-            plan="go"
-            size="compact"
-          >
-            {t("go.cta")}
-          </PricingCheckoutButton>
         ),
         pro: appStoreAction ? appStoreAction("compact") : isProCurrent ? (
           <DisabledButton size="compact">{t("currentPlan")}</DisabledButton>
@@ -662,8 +640,6 @@ type PlanSnapshot = {
   billingManagement: BillingManagementKind;
   /** An App Store subscriber manages personal plans in the App Store. */
   billingSource?: PersonalBillingSource;
-  /** An App Store subscription that can still charge, even if it grants nothing now; checkout refuses it. */
-  appStoreSubscription?: boolean;
   /** The Stripe subscription ends at period end; pricing offers Resume. */
   cancelScheduled?: boolean;
   /** The Stripe subscription has a failed payment to fix before a switch. */
@@ -715,7 +691,6 @@ async function readPlanSnapshot(): Promise<PlanSnapshot> {
     isPro: status.isPro,
     billingManagement: status.billingManagement,
     billingSource: status.billingSource,
-    appStoreSubscription: user.isAnonymous ? false : await hasAppStoreSubscriptionThatMayBill(user.id),
     cancelScheduled: status.cancelScheduled ?? false,
     paymentPastDue: status.paymentPastDue ?? false,
   };

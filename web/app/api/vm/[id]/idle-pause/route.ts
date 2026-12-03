@@ -1,10 +1,8 @@
 import {
   jsonResponse,
   resolveVmRouteAccountScope,
-  vmErrorResponse,
   withAuthedVmApiRoute,
 } from "../../../../../services/vms/routeHelpers";
-import { setSpanAttributes } from "../../../../../services/telemetry";
 import { runVmRoute } from "../../../../../services/vms/routeWorkflow";
 import { setVmIdlePause } from "../../../../../services/vms/workflows";
 import { parseIdlePauseBody } from "../../../../../services/vms/idlePauseRoute";
@@ -12,8 +10,7 @@ import { parseIdlePauseBody } from "../../../../../services/vms/idlePauseRoute";
 /**
  * Set how long a machine may sit idle before it pauses by itself
  * (services/vms/idlePause.ts): `{ "minutes": 15 | 30 | 60 | 120 }`, or `0` /
- * `"off"` to never auto-pause it. The `vm-idle-pause` cron reads it on its next
- * run. Answers `{ id, idlePauseMinutes }`.
+ * `"off"` to never auto-pause it. Answers `{ id, idlePauseMinutes }`.
  */
 export async function PUT(
   request: Request,
@@ -32,16 +29,12 @@ export async function PUT(
       try {
         body = await request.json();
       } catch {
-        return vmErrorResponse({
-          error: "vm_invalid_json",
-          status: 400,
-          message: "The idle pause setting expected a JSON object body.",
-          action: "Send `{ \"minutes\": \"off\" }`.",
-        });
+        return jsonResponse({ error: "invalid JSON body" }, 400);
       }
       const parsed = parseIdlePauseBody(body);
       if (!parsed.ok) return parsed.response;
-      setSpanAttributes(span, { "cmux.vm.id": id, "cmux.vm.idle_pause_minutes": parsed.minutes });
+      span.setAttribute("cmux.vm.id", id);
+      span.setAttribute("cmux.vm.idle_pause_minutes", parsed.minutes);
       const run = await runVmRoute(setVmIdlePause({
         userId: user.id,
         billingTeamId: account.entitlements.billingTeamId,

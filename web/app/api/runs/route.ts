@@ -1,46 +1,139 @@
-import { after } from "next/server";
-import { jsonResponse } from "../../../services/vms/routeHelpers";
-import { withRunRoute, RunHttpError } from "../../../services/runs/legacy/http";
-import { createRunRecord, listRunSnapshots, RunAdmissionError, RunIdempotencyConflictError } from "../../../services/runs/legacy/repository";
-import { normalizeRunSpec, RunSpecValidationError, runSpecDigest } from "../../../services/runs/legacy/spec";
-import { assertFreestyleSource } from "../../../services/runs/legacy/sourceVerification";
-import { runReceipt } from "../../../services/runs/legacy/view";
-import { processRunQueue } from "../../../services/runs/legacy/runner";
+import { resolveVmProvisioningAccountScope, runAfterResponse, withAuthedVmApiRoute } from "../../../services/vms/routeHelpers";
+import { runError, runJson, jsonBodyObject } from "../../../services/runs/http";
+import { requestDigest } from "../../../services/runs/repository";
+import { launchQueuedCloudVmAttempts } from "../../../services/runs/dogfood";
+import { ALLOWED_RUN_RECIPES, type RunRoutingRequest } from "../../../services/runs/model";
+import { runAdmissionFor, runRoutingFor } from "../../../services/runs/view";
+import { createRunWithAllocationAdmission } from "../../../services/runs/allocationAdmission";
 
-function validateSupportedSpec(spec: ReturnType<typeof normalizeRunSpec>) {
-      assertFreestyleSource(spec);
-      if (spec.routing.backend === "huge-blue") throw new Error("Huge Blue is unavailable");
-      if (spec.capabilities.secretRefs.length || spec.capabilities.networkProfile || spec.source.imageDigest) throw new Error("This recipe does not support custom capabilities or image digests");
-      if (spec.resources.spendCap !== null || spec.resources.cpuClass !== "standard" || spec.resources.memoryClass !== "standard") throw new Error("Custom resource classes and spend caps require a matching provider admission policy");
-      if (spec.recipe.id !== "cloud-vm-dogfood" && spec.variants.some((variant) => !variant.instruction)) throw new Error("Each agent variant requires an instruction and its digest");
-}
 export const maxDuration = 960;
-export function POST(request: Request): Promise<Response> {
-  return withRunRoute(request, "/api/runs", async (scope) => {
-    const key = request.headers.get("idempotency-key")?.trim();
-    if (!key || key.length > 128) throw new RunHttpError(400, "invalid_idempotency_key", "Idempotency-Key must contain 1-128 characters");
-    const body = await request.json().catch(() => { throw new RunHttpError(400, "invalid_json", "Expected JSON"); });
-    let spec;
-    try {
-      spec = normalizeRunSpec(body.spec ?? body);
-      validateSupportedSpec(spec);
-    } catch (error) {
-      throw new RunHttpError(400, "run_invalid_spec", error instanceof Error ? error.message : "Invalid RunSpec");
-    }
-    try {
-      const created = await createRunRecord({ ...scope, billingTeamId: scope.ownerTeamId, idempotencyKey: key, requestDigest: runSpecDigest(spec), spec });
-      // This is an acceleration only. The durable queue and protected cron own
-      // recovery if the request/process disappears after the 202 response.
-      after(() => processRunQueue({ runId: created.snapshot.run.id, ownerTeamId: scope.ownerTeamId }));
-      return jsonResponse(runReceipt(created.snapshot), created.reused ? 200 : 202);
-    } catch (error) {
-      if (error instanceof RunIdempotencyConflictError) throw new RunHttpError(409, "run_idempotency_conflict", error.message);
-      if (error instanceof RunAdmissionError) throw new RunHttpError(429, "run_admission_full", error.message);
-      if (error instanceof RunSpecValidationError) throw new RunHttpError(400, "run_invalid_spec", error.message);
-      throw error;
-    }
-  });
+
+type ParsedRunBody = {
+  readonly source: { readonly repository?: string; readonly ref?: string; readonly commit: string };
+  readonly recipe: string;
+  readonly desiredAttempts: number;
+  readonly provider: "cloud-vm";
+  readonly routing: RunRoutingRequest;
+};
+
+type ParsedProviderRouting = {
+  readonly provider: "cloud-vm";
+  readonly routing: RunRoutingRequest;
+};
+
+function parseProviderRouting(body: Record<string, unknown>): ParsedProviderRouting | Response {
+  if (body.provider !== undefined && body.provider !== "cloud-vm") return runJson({ error: "run_provider_invalid", message: "The MVP provider is cloud-vm." }, 400);
+  const routingBody = jsonBodyObject(body.routing);
+  const requestedProvider = routingBody?.requestedProvider;
+  if (requestedProvider !== undefined && requestedProvider !== "freestyle" && requestedProvider !== "huge-blue" && requestedProvider !== "unknown") {
+    return runJson({ error: "run_provider_invalid", message: "routing.requestedProvider must be freestyle, huge-blue, or unknown." }, 400);
+  }
+  return {
+    provider: "cloud-vm",
+    routing: { ...(requestedProvider !== undefined ? { requestedProvider } : {}) },
+  };
 }
-export function GET(request: Request): Promise<Response> {
-  return withRunRoute(request, "/api/runs", async (scope) => jsonResponse({ runs: (await listRunSnapshots(scope)).map(runReceipt) }));
+
+function parseCreateRunBody(body: Record<string, unknown>): ParsedRunBody | Response {
+  const source = jsonBodyObject(body.source);
+  const repository = typeof source?.repository === "string" ? source.repository.trim() : "";
+  const commit = typeof source?.commit === "string" ? source.commit.trim() : "";
+  const recipe = typeof body.recipe === "string" ? body.recipe.trim() : "";
+  const desiredAttempts = typeof body.desiredAttempts === "number" && Number.isSafeInteger(body.desiredAttempts)
+    ? body.desiredAttempts : 1;
+  if (!/^[0-9a-f]{40}$/i.test(commit)) return runJson({ error: "run_source_required", message: "source.commit must be a 40-character immutable commit SHA." }, 400);
+  if (!repository || repository.length > 512) return runJson({ error: "run_source_required", message: "source.repository is required." }, 400);
+  if (!ALLOWED_RUN_RECIPES.includes(recipe as (typeof ALLOWED_RUN_RECIPES)[number])) return runJson({ error: "run_recipe_required", message: "recipe must be an allowlisted internal recipe." }, 400);
+  if (desiredAttempts < 1 || desiredAttempts > 32) return runJson({ error: "run_attempts_invalid", message: "desiredAttempts must be between 1 and 32." }, 400);
+  const providerRouting = parseProviderRouting(body);
+  if (providerRouting instanceof Response) return providerRouting;
+  return {
+    source: { repository, ref: typeof source?.ref === "string" ? source.ref.trim() : undefined, commit },
+    recipe,
+    desiredAttempts,
+    provider: providerRouting.provider,
+    routing: providerRouting.routing,
+  };
 }
+
+export async function POST(request: Request): Promise<Response> {
+  return withAuthedVmApiRoute(
+    request,
+    "/api/runs",
+    { "cmux.vm.operation": "run_create" },
+    "/api/runs POST failed",
+    async ({ user }) => {
+      let body: Record<string, unknown> | null;
+      try {
+        body = jsonBodyObject(await request.json());
+      } catch {
+        body = null;
+      }
+      if (!body) return runJson({ error: "run_invalid_request", message: "Run body must be a JSON object." }, 400);
+      const parsed = parseCreateRunBody(body);
+      if (parsed instanceof Response) return parsed;
+      const idempotencyKey = request.headers.get("idempotency-key")?.trim() || request.headers.get("x-cmux-idempotency-key")?.trim() || "";
+      if (!idempotencyKey || idempotencyKey.length > 128) return runJson({ error: "run_idempotency_required", message: "Idempotency-Key is required for Run creation." }, 400);
+      const scope = await resolveVmProvisioningAccountScope(user, request);
+      if (!scope.ok) return scope.response;
+      if (parsed.routing.requestedProvider === "huge-blue") {
+        return runJson({
+          error: "run_provider_unavailable",
+          reasonCode: "adapter_not_configured",
+          message: "The Huge Blue Run adapter is not configured for this deployment.",
+          retryable: false,
+        }, 409);
+      }
+      if (parsed.routing.requestedProvider === "unknown") {
+        return runJson({
+          error: "run_provider_invalid",
+          reasonCode: "provider_unknown",
+          message: "The requested Run provider is not recognized.",
+          retryable: false,
+        }, 400);
+      }
+      try {
+        const admitted = await createRunWithAllocationAdmission({
+          request,
+          billingTeamId: scope.entitlements.billingTeamId,
+          run: {
+            userId: user.id,
+            billingTeamId: scope.entitlements.billingTeamId,
+            idempotencyKey,
+            requestDigest: requestDigest(parsed),
+            source: parsed.source,
+            recipe: parsed.recipe,
+            provider: parsed.provider,
+            desiredAttempts: parsed.desiredAttempts,
+          },
+        });
+        if (admitted.kind === "limited") return admitted.response;
+        const run = admitted.run;
+        runAfterResponse(async () => {
+          await launchQueuedCloudVmAttempts({
+            user,
+            entitlements: scope.entitlements,
+            runId: run.run.id,
+            attempts: run.attempts.map((attempt) => ({ id: attempt.id, ordinal: attempt.ordinal, status: attempt.status })),
+            source: run.run.source,
+            recipe: run.run.recipe,
+          });
+        });
+        const accountClass = scope.entitlements.billingCustomerType === "team" ? "team" : "personal";
+        return runJson({
+          id: run.run.id,
+          status: run.run.status,
+          attempts: run.attempts.map((attempt) => ({ id: attempt.id, ordinal: attempt.ordinal, status: attempt.status })),
+          createdAt: run.run.createdAt,
+          executionProvider: "cloud-vm",
+          backendProvider: "freestyle",
+          routing: runRoutingFor({ routing: parsed.routing, backendProvider: "freestyle", accountClass }),
+          admission: runAdmissionFor({ backendProvider: "freestyle", accountEligible: true, limits: { maxActiveSessions: scope.entitlements.maxActiveVms } }),
+        }, 202);
+      } catch (error) {
+        return runError(error);
+      }
+    },
+  );
+}
+

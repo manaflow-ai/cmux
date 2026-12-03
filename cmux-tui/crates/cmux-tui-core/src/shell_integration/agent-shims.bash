@@ -19,7 +19,10 @@ _cmux_tui_agent_shims_first() {
   fi
   builtin return "$ret"
 }
-if [[ -n "${CMUX_TUI_AGENT_SHIMS-}" ]]; then
+# The app's cmux-cli-path layer carries the same block over Ghostty's script;
+# whichever runs first registers the hook.
+if [[ -n "${CMUX_TUI_AGENT_SHIMS-}" && -z "${_cmux_tui_agent_shims_registered-}" ]]; then
+  _cmux_tui_agent_shims_registered=1
   _cmux_tui_agent_shims_first || builtin true
   # Not a bash-preexec preexec hook: a non-zero return there (the previous
   # command's status, kept for the prompt) skips the command under extdebug.

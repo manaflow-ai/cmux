@@ -117,6 +117,45 @@ def _build_signed_request(
     return urllib.request.Request(url, data=request_body, headers=request_headers, method=method)
 
 
+class ImmutableConflict(RuntimeError):
+    """An immutable object exists with other bytes. Never retry: report it."""
+
+
+class ReplaceConflict(RuntimeError):
+    """--replace-sha256: the object no longer has the bytes the caller planned from."""
+
+
+def _etag_of_planned_object(
+    args: argparse.Namespace,
+    *,
+    amz_date: str,
+) -> str:
+    """The ETag of the current object when its bytes are the ones the caller
+    planned from (--replace-sha256), for an If-Match write."""
+
+    get = _build_signed_request(args, b"", amz_date, method="GET")
+    with _open_signed_request(get, timeout=120) as response:
+        existing = response.read()
+        etag = response.headers.get("ETag")
+    actual_digest = hashlib.sha256(existing).hexdigest()
+    if actual_digest != args.replace_sha256.lower():
+        raise ReplaceConflict(
+            f"{args.key} changed since it was read: expected SHA-256 {args.replace_sha256.lower()}, "
+            f"found {actual_digest}"
+        )
+    if not etag:
+        raise RuntimeError(f"R2 returned no ETag for {args.key}")
+    return etag
+
+
+def _report_immutable_conflict(error: ImmutableConflict) -> None:
+    # The GitHub annotation title is the contract with the cmux-tui artifacts
+    # retry workflow (scripts/ci/cmux_tui_artifacts_retry.py): it never reruns
+    # a run that has it, because a rebuild is not byte-identical.
+    print(f"::error title=immutable-r2-conflict::{error} (a retry cannot fix this; "
+          "publish from a new commit, or repair the object deliberately)", flush=True)
+
+
 def _read_existing_object(
     args: argparse.Namespace,
     *,
@@ -138,16 +177,8 @@ def _read_existing_object(
     with _open_signed_request(get, timeout=120) as response:
         existing = response.read()
     actual_digest = hashlib.sha256(existing).hexdigest()
-    if actual_digest != expected_digest and args.keep_existing:
-        # Several valid encodings exist for one subject (a Sigstore bundle is
-        # signed afresh on every run): the first published bytes stay.
-        print(
-            f"Kept the published object: s3://{args.bucket}/{args.key} "
-            f"(published={actual_digest}, this run={expected_digest})"
-        )
-        return True
     if actual_digest != expected_digest:
-        raise RuntimeError(
+        raise ImmutableConflict(
             f"immutable R2 object already exists with a different SHA-256: "
             f"{args.key} expected={expected_digest} actual={actual_digest}"
         )
@@ -171,17 +202,23 @@ def main() -> int:
         help="Refuse to overwrite an immutable object; accept an identical existing object",
     )
     parser.add_argument(
-        "--keep-existing",
-        action="store_true",
-        help=(
-            "With --write-once, keep an existing object even when its bytes differ, and never write over it "
-            "(for an object any of several byte strings satisfies, such as a re-signed attestation bundle)"
-        ),
+        "--conflict-exit-code",
+        type=int,
+        help="With --write-once: exit with this code, with no immutable-r2-conflict annotation, when the "
+             "object exists with other bytes. For a caller that then waits for the other publisher's "
+             "upload and keeps it (two runs of one commit or tree key at once).",
+    )
+    parser.add_argument(
+        "--replace-sha256",
+        metavar="HEX",
+        help="Overwrite the object only while its bytes have this SHA-256 (the copy the caller planned "
+             "from), with If-Match on its ETag. A changed object is not written: exit "
+             "--conflict-exit-code (default 1).",
     )
     parser.add_argument("--dry-run-json", action="store_true", help="Print the signed request instead of uploading")
     args = parser.parse_args()
-    if args.keep_existing and not args.write_once:
-        parser.error("--keep-existing needs --write-once")
+    if args.replace_sha256 and args.write_once:
+        parser.error("--replace-sha256 and --write-once are exclusive")
     if not args.content_type:
         content_type, encoding = mimetypes.guess_type(args.file)
         # A compressed file is not the unencoded type returned by guess_type.
@@ -217,6 +254,28 @@ def main() -> int:
         )
         return 0
 
+    if args.replace_sha256:
+        conflict_code = args.conflict_exit_code if args.conflict_exit_code is not None else 1
+        try:
+            etag = _etag_of_planned_object(args, amz_date=amz_date)
+            request = _build_signed_request(args, body, amz_date, extra_headers={"if-match": etag})
+            with _open_signed_request(request, timeout=30) as response:
+                response.read()
+                print(f"Replaced s3://{args.bucket}/{args.key} (ETag {etag}, {response.status})")
+                return 0
+        except ReplaceConflict as error:
+            sys.stderr.write(f"not written: {error}\n")
+            return conflict_code
+        except urllib.error.HTTPError as error:
+            if error.code == 412:
+                sys.stderr.write(f"not written: s3://{args.bucket}/{args.key} changed before the write (HTTP 412)\n")
+                return conflict_code
+            sys.stderr.write(f"R2 upload failed: HTTP {error.code} {error.reason}\n")
+            return 1
+        except (OSError, RuntimeError) as error:
+            sys.stderr.write(f"R2 upload failed: {error}\n")
+            return 1
+
     try:
         if args.write_once and _read_existing_object(
             args,
@@ -237,9 +296,7 @@ def main() -> int:
             print(f"Uploaded {args.file} to s3://{args.bucket}/{args.key} ({response.status})")
             return 0
     except urllib.error.HTTPError as error:
-        # 412: the object exists; 409: R2 refused a concurrent write to the key.
-        # Either way the bytes now there decide, as for an existing object.
-        if args.write_once and error.code in (409, 412):
+        if args.write_once and error.code == 412:
             try:
                 if _read_existing_object(
                     args,
@@ -249,12 +306,22 @@ def main() -> int:
                     print(f"Already present with matching digest: s3://{args.bucket}/{args.key}")
                     return 0
             except (urllib.error.HTTPError, RuntimeError) as retry_error:
+                if isinstance(retry_error, ImmutableConflict):
+                    if args.conflict_exit_code is not None:
+                        sys.stderr.write(f"another publisher wrote it first: {retry_error}\n")
+                        return args.conflict_exit_code
+                    _report_immutable_conflict(retry_error)
                 sys.stderr.write(f"R2 immutable-object check failed: {retry_error}\n")
                 return 1
         sys.stderr.write(f"R2 upload failed: HTTP {error.code} {error.reason}\n")
         sys.stderr.write(error.read().decode("utf-8", errors="replace"))
         return 1
     except (OSError, RuntimeError) as error:
+        if isinstance(error, ImmutableConflict):
+            if args.conflict_exit_code is not None:
+                sys.stderr.write(f"another publisher wrote it first: {error}\n")
+                return args.conflict_exit_code
+            _report_immutable_conflict(error)
         sys.stderr.write(f"R2 upload failed: {error}\n")
         return 1
 

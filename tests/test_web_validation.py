@@ -16,6 +16,33 @@ import web_validation as gate
 import git_fixture_env  # noqa: F401  (disables git auto maintenance)
 
 
+class CmuxNextBaseWebVerdict(unittest.TestCase):
+    """feat-cmux-next pushes run ci-web's checks under the same `web / ...` names as PRs.
+
+    ci.yml runs only on pull requests, so on 2026-10-07 react-apps-check was red on feat-cmux-next
+    unseen, and gh-merge-green's base-aware excusal had no base verdict for any web check.
+    """
+
+    def setUp(self):
+        # Text, not YAML: this file runs on a bare runner Python without PyYAML.
+        self.text = (ROOT / ".github/workflows/cmux-next-web.yml").read_text()
+
+    def test_every_feat_cmux_next_push_runs_it(self):
+        self.assertRegex(self.text, r"\non:\n  push:\n    branches: \[feat-cmux-next\]\n")
+        self.assertNotIn("pull_request", self.text)
+        self.assertNotIn("paths:", self.text)
+
+    def test_it_calls_ci_web_as_the_web_job_with_every_web_lane(self):
+        self.assertIn(
+            "jobs:\n  web:\n    uses: ./.github/workflows/ci-web.yml\n    with:\n"
+            "      web: ${{ 'true' }}\n      macos: ${{ 'false' }}\n      agent_session_web: ${{ 'true' }}\n",
+            self.text,
+        )
+
+    def test_a_later_push_never_cancels_a_verdict(self):
+        self.assertIn("group: cmux-next-web-${{ github.sha }}\n  cancel-in-progress: false\n", self.text)
+
+
 class WebValidationTests(unittest.TestCase):
     def test_web_inputs_and_mixed_changes_are_selected(self):
         for path in (
@@ -34,13 +61,11 @@ class WebValidationTests(unittest.TestCase):
         paths = [
             ".github/workflows/ci-artifact-transport.yml",
             ".github/workflows/ci-macos.yml",
-            "scripts/ci/app_host_layer_transport.py",
             "scripts/ci/parallel_artifact_download.py",
             "scripts/ci/restore-app-host-test-product.sh",
             "tests/test-execution.toml",
             "tests/test_ci_change_areas.py",
             "tests/test_ci_parallel_artifact_transport.py",
-            "tests/test_ci_selective_layer_wiring.py",
         ]
         self.assertFalse(gate.requires_web(paths))
         self.assertTrue(gate.requires_web(paths + ["web/app/page.tsx"]))
@@ -167,7 +192,6 @@ class WebValidationTests(unittest.TestCase):
             "web-instant-navigation": "web/bun.lock",
             "diff-sidecar-check": "webviews/bun.lock",
             "web-db-migrations": "web/bun.lock",
-            "agent-session-web-resources": "bun.lock",
         }
         for job, lockfile in expected.items():
             with self.subTest(job=job):
@@ -178,6 +202,42 @@ class WebValidationTests(unittest.TestCase):
                 self.assertIn("uses: actions/cache@", block)
                 self.assertIn("path: ~/.bun/install/cache", block)
                 self.assertIn(f"hashFiles('{lockfile}')", block)
+
+    def test_webviews_tests_run_on_a_runner_with_room_for_the_suite(self):
+        """`bun test` in webviews grows memory across the suite: on the 4 vCPU runner
+        (vars.LINUX_RUNNER) it was SIGKILLed, exit 137, twice in run 37666132324."""
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        start = workflow.index("  react-apps-check-shard:")
+        match = re.search(r"\n  [A-Za-z0-9_-]+:", workflow[start + 3 :])
+        block = workflow[start:] if match is None else workflow[start : start + 3 + match.start()]
+        runs_on = re.search(r"^    runs-on: (.+)$", block, re.MULTILINE).group(1)
+        self.assertIn("scripts/ci/run-webviews-tests.sh", block)
+        self.assertNotIn("vars.LINUX_RUNNER", runs_on)
+        self.assertNotIn("4vcpu", runs_on)
+        self.assertIn("'blacksmith-32vcpu-ubuntu-2404'", runs_on)
+
+    def test_webviews_tests_shard_on_wide_runners(self):
+        """Two 8 vCPU shards each ran about 65 dev-server files two at a time for 12 of
+        their 14-16 minutes. Twelve 8 vCPU shards took 14.3 min: each paid a cold Vite
+        warm-up. Four 32 vCPU shards run eight dev-server files at once on a shared warm
+        cache; Blacksmith runners are free and ran 256 jobs at 32 vCPU without queueing."""
+        workflow = (ROOT / ".github/workflows/ci-web.yml").read_text()
+        start = workflow.index("  react-apps-check-shard:")
+        match = re.search(r"\n  [A-Za-z0-9_-]+:", workflow[start + 3 :])
+        block = workflow[start:] if match is None else workflow[start : start + 3 + match.start()]
+        shards = [int(n) for n in re.findall(r"^          - shard: (\d+)$", block, re.MULTILINE)]
+        counts = set(re.findall(r"^            shard_count: (\d+)$", block, re.MULTILINE))
+        self.assertEqual(len(shards), 4)
+        self.assertIn("'blacksmith-32vcpu-ubuntu-2404'", block)
+        self.assertEqual(shards, list(range(1, len(shards) + 1)))
+        self.assertEqual(counts, {str(len(shards))})
+        for step in ("Generated bundle merge driver", "Check diff viewer eager JS budget",
+                     "Verify React Compiler for webviews", "Check webviews (Oxlint, Oxfmt, type check)",
+                     "Check PR-scoped webview rules"):
+            with self.subTest(step=step):
+                body = block[block.index(f"- name: {step}"):]
+                body = body[: body.index("\n      - name:", 1)] if "\n      - name:" in body[1:] else body
+                self.assertIn("if: matrix.shard == 1", body)
 
     def test_pr_and_merge_group_checks_belong_to_ci(self):
         delegated = {"changes": {"result": "success", "outputs": {"required": "true"}},

@@ -1983,9 +1983,6 @@ func TestWebSocketPTYReattachWritesAcceptedOldInputBeforeNew(t *testing.T) {
 	defer close(done)
 	defer readFile.Close()
 	defer writeFile.Close()
-	oldCtx, oldCancel := context.WithCancel(context.Background())
-	attachment.cancel = oldCancel
-	defer oldCancel()
 
 	go hub.writeInputLoop(session)
 	session.ptyWriteMu.Lock()
@@ -1994,13 +1991,9 @@ func TestWebSocketPTYReattachWritesAcceptedOldInputBeforeNew(t *testing.T) {
 		t.Fatalf("old write status = %v, want ok", status)
 	}
 
-	type replacementResult struct {
-		attachment *wsPTYAttachment
-		ctx        context.Context
-	}
-	attachDone := make(chan replacementResult, 1)
+	attachDone := make(chan *wsPTYAttachment, 1)
 	go func() {
-		newAttachment, newCtx, _, err := hub.prepareAttachment(
+		newAttachment, _, _, err := hub.prepareAttachment(
 			context.Background(),
 			nil,
 			session.id,
@@ -2015,31 +2008,24 @@ func TestWebSocketPTYReattachWritesAcceptedOldInputBeforeNew(t *testing.T) {
 		)
 		if err != nil {
 			t.Errorf("prepare replacement attachment: %v", err)
-			attachDone <- replacementResult{}
+			attachDone <- nil
 			return
 		}
-		attachDone <- replacementResult{attachment: newAttachment, ctx: newCtx}
+		attachDone <- newAttachment
 	}()
 
 	// Reattach must complete while the PTY writer is still stalled — a
 	// wedged reader must never turn reattach into an indefinite hang.
-	var result replacementResult
+	var newAttachment *wsPTYAttachment
 	select {
-	case result = <-attachDone:
+	case newAttachment = <-attachDone:
 	case <-time.After(5 * time.Second):
 		session.ptyWriteMu.Unlock()
 		t.Fatal("reattach blocked behind a stalled PTY writer")
 	}
-	newAttachment := result.attachment
 	if newAttachment == nil {
 		session.ptyWriteMu.Unlock()
 		t.Fatal("replacement attachment was not created")
-	}
-	select {
-	case <-oldCtx.Done():
-	default:
-		session.ptyWriteMu.Unlock()
-		t.Fatal("replacement did not cancel the old attachment")
 	}
 	if status := hub.writeInputByID(session.id, newAttachment.id, newAttachment.clientToken, []byte("NEW")); status != wsPTYInputWriteOK {
 		session.ptyWriteMu.Unlock()
@@ -2048,14 +2034,6 @@ func TestWebSocketPTYReattachWritesAcceptedOldInputBeforeNew(t *testing.T) {
 	session.ptyWriteMu.Unlock()
 	if got := readExactlyFromFile(t, readFile, 6, 5*time.Second); string(got) != "OLDNEW" {
 		t.Fatalf("PTY input = %q, want OLDNEW", string(got))
-	}
-	if !hub.detach(newAttachment) {
-		t.Fatal("detach replacement attachment = false, want true")
-	}
-	select {
-	case <-result.ctx.Done():
-	default:
-		t.Fatal("detach did not cancel the replacement attachment")
 	}
 }
 
@@ -2328,7 +2306,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	if err := b.Write(ctx, websocket.MessageText, invalidResizePayload); err != nil {
 		t.Fatalf("write invalid resize: %v", err)
 	}
-	if err := b.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'BADSIZE:%s\\n' \"$s\"\r")); err != nil {
+	if err := b.Write(ctx, websocket.MessageBinary, []byte("printf 'BADSIZE:'; stty size\r")); err != nil {
 		t.Fatalf("write bad resize stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "BADSIZE:30 90", 5*time.Second)
@@ -2349,7 +2327,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	}
 	waitForHubSessionSize(t, hub, "sess-resize", 2, 100, 35, 5*time.Second)
 	waitForHubPTYSize(t, hub, "sess-resize", 100, 35, 5*time.Second)
-	if err := a.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE2:%s\\n' \"$s\"\r")); err != nil {
+	if err := a.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE2:'; stty size\r")); err != nil {
 		t.Fatalf("write second stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "SIZE2:35 100", 5*time.Second)
@@ -2357,7 +2335,7 @@ func TestWebSocketPTYMultiAttachUsesSmallestResize(t *testing.T) {
 	_ = b.Close(websocket.StatusNormalClosure, "detach b")
 	waitForHubSessionSize(t, hub, "sess-resize", 1, 120, 40, 5*time.Second)
 	waitForHubPTYSize(t, hub, "sess-resize", 120, 40, 5*time.Second)
-	if err := a.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE3:%s\\n' \"$s\"\r")); err != nil {
+	if err := a.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE3:'; stty size\r")); err != nil {
 		t.Fatalf("write third stty size: %v", err)
 	}
 	waitForBinaryContains(t, ctx, a, "SIZE3:40 120", 5*time.Second)

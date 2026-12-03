@@ -38,10 +38,10 @@ const applySubscriptionUpdate = mock(async () => {
   if (applySubscriptionUpdateError) throw applySubscriptionUpdateError;
   return applySubscriptionUpdateResult;
 });
+const markTeamSeatsDirty = mock(async () => {});
 const revokeCoderouterRouteTokens = mock(async () => {});
 const revokeCoderouterTeamRouteTokens = mock(async () => {});
 const captureStripeBillingEvent = mock(async () => {});
-const reportDoubleBilling = mock(async (_userId: string, _detectedBy: string) => {});
 const deferredTasks: Array<() => Promise<void>> = [];
 const sendProSignupWelcome = mock(async () => {
   if (proWelcomeShouldFail) throw new Error("email provider unavailable");
@@ -122,13 +122,13 @@ const POST = makeStripeWebhookHandler({
   recordCheckoutCompletion: recordCheckoutCompletion as never,
   recordFoundersCheckoutCompletion: recordFoundersCheckoutCompletion as never,
   applySubscriptionUpdate: applySubscriptionUpdate as never,
+  markTeamSeatsDirty,
   sendProSignupWelcome,
   isPersonalWelcomeConfigured: () => personalWelcomeConfigured,
   revokeCoderouterRouteTokens,
   revokeCoderouterTeamRouteTokens,
   captureStripeBillingEvent,
   defer: (task) => deferredTasks.push(task),
-  reportDoubleBilling,
 });
 
 describe("Stripe billing webhook route", () => {
@@ -180,6 +180,7 @@ describe("Stripe billing webhook route", () => {
     recordCheckoutCompletion.mockClear();
     recordFoundersCheckoutCompletion.mockClear();
     applySubscriptionUpdate.mockClear();
+    markTeamSeatsDirty.mockClear();
     revokeCoderouterRouteTokens.mockClear();
     revokeCoderouterTeamRouteTokens.mockClear();
     captureStripeBillingEvent.mockClear();
@@ -188,51 +189,6 @@ describe("Stripe billing webhook route", () => {
     retrieveSession.mockClear();
     retrieveSubscription.mockClear();
     retrieveInvoice.mockClear();
-    reportDoubleBilling.mockClear();
-  });
-
-  test("a completed personal checkout runs the double billing check for the buyer", async () => {
-    const response = await POST(webhookRequest());
-
-    expect(response.status).toBe(200);
-    expect(recordCheckoutCompletion).toHaveBeenCalledTimes(1);
-    expect(reportDoubleBilling.mock.calls).toEqual([["user_1", "stripe_checkout"]]);
-  });
-
-  test("a completed team checkout does not run the personal double billing check", async () => {
-    recordCheckoutCompletionResult = { scope: "team", stackTeamId: "team_1", subscriptionId: "sub_team" };
-
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling).not.toHaveBeenCalled();
-  });
-
-  test("an unsettled checkout records nothing and runs no check", async () => {
-    retrievedCheckoutSession = { ...paidCheckoutSession, payment_status: "unpaid" };
-
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling).not.toHaveBeenCalled();
-  });
-
-  test("customer.subscription.created and .updated run the check for an active personal subscription only", async () => {
-    currentEvent = { id: "evt_created", type: "customer.subscription.created", data: { object: { id: "sub_1" } } };
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling.mock.calls).toEqual([["user_1", "stripe_subscription"]]);
-
-    reportDoubleBilling.mockClear();
-    applySubscriptionUpdateResult = { scope: "user", stackUserId: "user_1", isActive: false };
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling).not.toHaveBeenCalled();
-
-    // A lapsed subscription paid again in the portal comes back as an update.
-    applySubscriptionUpdateResult = { scope: "user", stackUserId: "user_1", isActive: true };
-    currentEvent = { id: "evt_updated", type: "customer.subscription.updated", data: { object: { id: "sub_1" } } };
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling.mock.calls).toEqual([["user_1", "stripe_subscription"]]);
-
-    reportDoubleBilling.mockClear();
-    applySubscriptionUpdateResult = { scope: "team", stackTeamId: "team_1", isActive: true };
-    expect((await POST(webhookRequest())).status).toBe(200);
-    expect(reportDoubleBilling).not.toHaveBeenCalled();
   });
 
   test("rejects invalid Stripe signatures", async () => {
@@ -342,8 +298,6 @@ describe("Stripe billing webhook route", () => {
     expect(recordFoundersCheckoutCompletion).toHaveBeenCalledTimes(1);
     expect(recordCheckoutCompletion).not.toHaveBeenCalled();
     expect(sendProSignupWelcome).not.toHaveBeenCalled();
-    // Founder's Edition is a one-time purchase, not a second subscription.
-    expect(reportDoubleBilling).not.toHaveBeenCalled();
   });
 
   test("routes a Founder checkout when the marker exists only on the subscription", async () => {
@@ -654,6 +608,7 @@ describe("Stripe billing webhook route", () => {
     expect(response.status).toBe(200);
     expect(applySubscriptionUpdate).toHaveBeenCalledWith(
       retrievedSubscription,
+      { markTeamSeatsDirty: false },
     );
     expect(revokeCoderouterRouteTokens).toHaveBeenCalledWith("user_1");
     expect(captureStripeBillingEvent).not.toHaveBeenCalled();
@@ -668,39 +623,6 @@ describe("Stripe billing webhook route", () => {
         status: "canceled",
       },
     );
-  });
-
-  test("keeps route tokens and API keys when the lapsed subscription leaves the person entitled", async () => {
-    // A cmux NEXT subscription ended, or a classic entitlement remains.
-    applySubscriptionUpdateResult = {
-      scope: "user",
-      stackUserId: "user_1",
-      isActive: false,
-      retainsAccess: true,
-    };
-    currentEvent = {
-      id: "evt_next_deleted",
-      type: "customer.subscription.deleted",
-      data: {
-        object: {
-          id: "sub_next",
-          customer: "cus_1",
-          status: "canceled",
-          metadata: { stackUserId: "user_1", app: "cmux", plan: "next_pro" },
-        },
-      },
-    };
-    retrievedSubscription = {
-      ...(currentEvent.data as { object: Record<string, unknown> }).object,
-      cancel_at_period_end: false,
-      items: { data: [] },
-    };
-
-    const response = await POST(webhookRequest());
-
-    expect(response.status).toBe(200);
-    expect(applySubscriptionUpdate).toHaveBeenCalledWith(retrievedSubscription);
-    expect(revokeCoderouterRouteTokens).not.toHaveBeenCalled();
   });
 
   test("revokes every selected-team route after Team cancellation", async () => {
@@ -764,7 +686,7 @@ describe("Stripe billing webhook route", () => {
 
     expect(response.status).toBe(200);
     expect(retrieveSubscription).toHaveBeenCalledWith("sub_1");
-    expect(applySubscriptionUpdate).toHaveBeenCalledWith(retrievedSubscription);
+    expect(applySubscriptionUpdate).toHaveBeenCalledWith(retrievedSubscription, { markTeamSeatsDirty: false });
     expect(revokeCoderouterRouteTokens).not.toHaveBeenCalled();
     await deferredTasks[0]();
     expect(captureStripeBillingEvent).toHaveBeenCalledWith(currentEvent, {
@@ -908,6 +830,29 @@ describe("Stripe billing webhook route", () => {
     expect(updates.at(-1)).toMatchObject({
       error: "retryable: Another account mutation is still in progress.",
     });
+  });
+
+  test("queues Team seat reconciliation for subscription create and update events", async () => {
+    for (const type of ["customer.subscription.created", "customer.subscription.updated"]) {
+      applySubscriptionUpdate.mockClear();
+      currentEvent = {
+        id: `evt_${type}`,
+        type,
+        data: { object: { id: "sub_team" } },
+      };
+      retrievedSubscription = {
+        id: "sub_team",
+        customer: "cus_team",
+        status: "active",
+        metadata: { stackTeamId: "team_1", app: "cmux", plan: "team" },
+        cancel_at_period_end: false,
+        items: { data: [{ quantity: 2, price: { id: "price_team" } }] },
+      };
+      applySubscriptionUpdateResult = { scope: "team", stackTeamId: "team_1", isActive: true };
+
+      expect((await POST(webhookRequest())).status).toBe(200);
+      expect(applySubscriptionUpdate).toHaveBeenCalledWith(retrievedSubscription, { markTeamSeatsDirty });
+    }
   });
 });
 

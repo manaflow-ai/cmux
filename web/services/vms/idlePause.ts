@@ -1,11 +1,9 @@
-import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./drivers/cmuxTuiDaemon";
+import { cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./drivers/cmuxTuiDaemon";
 
 /**
  * Idle auto-pause for Cloud machines (pilot blocker 1a). A 4 vCPU / 8 GB
  * machine costs about $0.26/h until someone pauses it, and Freestyle's own
- * idle timer is off on every production and staging machine
- * (FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS; dev and preview machines keep a
- * 12 h provider timer as a backstop, FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS):
+ * idle timer is off on every machine (FREESTYLE_PERSISTENT_IDLE_TIMEOUT_SECONDS):
  * it counts only network and exec traffic, so it would pause a machine whose
  * agent is mid-turn and quiet. The server decides instead, from what the
  * machine itself runs:
@@ -14,15 +12,12 @@ import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./dri
  *   on each running machine through the provider's exec, the same exec the
  *   resource sampler uses (read-only; nothing is installed or started);
  * - {@link decideVmIdlePause} calls the machine idle only when the probe shows
- *   no person's input through an attached client for the whole timeout (an
- *   attached app by itself is not activity: the Mac app stays attached for
- *   days and re-attaches after every daemon restart), no ssh login, no agent
- *   turn or sub-session running (the
+ *   no attached session (an app, terminal or agent client of the session
+ *   daemon, or an ssh login), no agent turn or sub-session running (the
  *   daemon's live agents and every acpmux session with a turn or a pending
  *   permission), no terminal running a foreground command (a build, a server
  *   started by hand, vim, an agent CLI), and no inbound connection on the
- *   machine's private address (a forwarded port in use; the app's own link
- *   to the daemon port does not count), no CPU use above
+ *   machine's private address (a forwarded port in use), no CPU use above
  *   {@link VM_IDLE_CPU_BUSY_CORES} since the previous probe (a `nohup make`,
  *   a container, a systemd unit), and no exec, files or attach call through
  *   the API within the timeout ({@link VM_LAST_API_ACTIVITY_KEY});
@@ -30,18 +25,9 @@ import { CMUX_TUI_PORT, cmuxTuiAsDaemonUser, cmuxTuiLayoutSelector } from "./dri
  *   pause, through the same pause path the Pause Machine action uses
  *   (workflows.ts pauseVm), with pause reason `idle`.
  *
- * Anything the probe cannot read (a daemon that does not answer, a failed
- * exec, a row without a private address) is unknown, and unknown never pauses.
- *
- * Legacy daemons: machines baked before the daemon served `subscribe-activity`
- * (every production image up to cmux-tui a9b104f3) answer it with serde's
- * unknown-variant error, and their CLI has no `acp` subcommand. Those two
- * answers, and only those, are not unknown: the daemon reads as `legacy` and
- * acpmux as none. A legacy machine is decided from what /proc and the API show
- * (busy terminals, which include an agent CLI in a terminal, ssh, inbound
- * connections other than the daemon port, CPU, API calls); it has no input or
- * agent times, so a person at an idle shell prompt counts as idle. Its reasons
- * end in `;legacy_daemon`.
+ * Anything the probe cannot read (an old image, a daemon that does not
+ * answer, a failed exec, a row without a private address) is unknown, and
+ * unknown never pauses.
  */
 
 /**
@@ -63,55 +49,6 @@ export const VM_PAUSE_REASON_KEY = "cmuxPauseReason";
 export const VM_LAST_API_ACTIVITY_KEY = "cmuxLastApiActivityAt";
 /** When the idle cron last checked the machine, epoch ms; the cron checks the least recent first. */
 export const VM_IDLE_PROBED_AT_KEY = "cmuxIdleProbedAt";
-/** Last cron verdict, independent of lifecycle/activity fences. */
-export const VM_IDLE_LAST_DECISION_KEY = "cmuxIdleLastDecision";
-export type VmIdleOutcome = "paused" | "idle" | "active" | "unknown" | "off" | "aborted" | "error" | "claim_refused";
-export type VmIdleLastDecision = {
-  readonly at: number;
-  readonly outcome: VmIdleOutcome;
-  readonly reason: string;
-  readonly run: { readonly checked: number; readonly elapsedMs: number };
-};
-export type VmIdlePauseDiagnostics = {
-  readonly minutes: VmIdlePauseMinutes;
-  readonly lastCheckedAt: number | null;
-  readonly idleSince: number | null;
-  readonly lastApiActivityAt: number | null;
-  readonly privateAddressKnown: boolean;
-  readonly lastDecision: VmIdleLastDecision | null;
-};
-
-/**
- * The idle fence: a counter every write that can change the idle verdict
- * moves (an observation, API activity, the setting, any status write, a
- * resume, the cron's pause claim). The cron's observation write, its pause
- * claim and its pause record each require the value it read, so a probe that
- * overlapped any of those writes loses instead of restoring a stale stretch or
- * pausing a machine someone just used.
- */
-export const VM_IDLE_EPOCH_KEY = "cmuxIdleEpoch";
-/**
- * The fence the idle cron claimed for a provider pause it has not settled yet.
- * Set by the claim; removed by any status write and by the cron's observation
- * write. Still there on a later run means the pause's answer was lost: that
- * run reads the provider back and records or undoes it.
- */
-export const VM_IDLE_PAUSE_CLAIM_KEY = "cmuxIdlePauseClaim";
-/**
- * The fence a pause that said why (a person's Pause Machine, or the cron's own
- * idle pause) set when it recorded. The status reconciler's paused write says
- * nothing and stamps nothing, so a row it paused is nobody's decision.
- */
-export const VM_PAUSE_INTENT_EPOCH_KEY = "cmuxPauseIntentEpoch";
-
-/**
- * A deliberate pause under way: a person's Pause Machine or the allowance
- * enforcer writes `{ cause, epoch }` with a fence bump before any provider
- * effect (a zero runtime cap, the provider pause), so an idle recovery that
- * read the row earlier loses its fence, and one that already holds a fence
- * sees the pause as newer than it. Kept until the pause's own paused write.
- */
-export const VM_PENDING_PAUSE_KEY = "cmuxPendingPause";
 
 /** API activity is written at most this often per machine. */
 export const VM_API_ACTIVITY_MIN_INTERVAL_MS = 60_000;
@@ -125,11 +62,6 @@ export const VM_IDLE_CPU_BUSY_CORES = 0.05;
 
 /** Why the control plane paused a machine: the idle timer, or a person or client asking. */
 export type VmPauseReason = "idle" | "user";
-/**
- * What a paused write may store as its cause: a reason, or the allowance
- * enforcer (goPause.ts), whose pause is deliberate but shows no reason.
- */
-export type VmPauseCause = VmPauseReason | "allowance";
 
 /** The cron's period (vercel.json `/api/cron/vm-idle-pause`). */
 export const VM_IDLE_PROBE_INTERVAL_MS = 5 * 60_000;
@@ -148,72 +80,10 @@ export function isVmIdlePauseMinutes(value: unknown): value is VmIdlePauseMinute
 
 type MetadataRow = { readonly providerMetadata?: Record<string, unknown> | null };
 
-/** The row's idle fence (VM_IDLE_EPOCH_KEY); 0 when never written. */
-export function vmIdleEpochFromRow(row: MetadataRow): number {
-  const stored = row.providerMetadata?.[VM_IDLE_EPOCH_KEY];
-  return typeof stored === "number" && Number.isSafeInteger(stored) && stored >= 0 ? stored : 0;
-}
-
-/** The fence of an idle pause the cron claimed but has not settled (VM_IDLE_PAUSE_CLAIM_KEY), or null. */
-export function vmIdlePauseClaimFromRow(row: MetadataRow): number | null {
-  const stored = row.providerMetadata?.[VM_IDLE_PAUSE_CLAIM_KEY];
-  return typeof stored === "number" && Number.isSafeInteger(stored) && stored >= 0 ? stored : null;
-}
-
-/** The fence a paused row's stated pause set (VM_PAUSE_INTENT_EPOCH_KEY), or null for nobody's decision. */
-export function vmPauseIntentEpochFromRow(row: MetadataRow): number | null {
-  const stored = row.providerMetadata?.[VM_PAUSE_INTENT_EPOCH_KEY];
-  return typeof stored === "number" && Number.isSafeInteger(stored) && stored >= 0 ? stored : null;
-}
-
 /** The machine's own choice, else the default. A stored value outside the choices is ignored. */
 export function vmIdlePauseMinutesFromRow(row: MetadataRow): VmIdlePauseMinutes {
   const stored = row.providerMetadata?.[VM_IDLE_PAUSE_MINUTES_KEY];
   return isVmIdlePauseMinutes(stored) ? stored : VM_IDLE_PAUSE_DEFAULT_MINUTES;
-}
-
-/** The fence a deliberate pause under way set (VM_PENDING_PAUSE_KEY), or null. */
-export function vmPendingPauseEpochFromRow(row: MetadataRow): number | null {
-  const epoch = pendingPauseField(row, "epoch");
-  return epoch !== null && epoch >= 0 ? epoch : null;
-}
-
-function pendingPauseField(row: MetadataRow, field: "epoch" | "requestedAt"): number | null {
-  const stored = row.providerMetadata?.[VM_PENDING_PAUSE_KEY];
-  if (!stored || typeof stored !== "object") return null;
-  const value = (stored as Record<string, unknown>)[field];
-  return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
-}
-
-/**
- * How long a pending pause (VM_PENDING_PAUSE_KEY) holds the idle cron back.
- * A pause clears its own intent when it fails, so only a process that died
- * mid-pause leaves one behind. The pause callers run inside the pause route
- * (maxDuration 300 s) and the runtime-limits cron (60 s), and every route in
- * web/app is capped at 960 s; the provider pause itself times out at 30 s.
- * Twenty minutes is past all of them.
- */
-export const VM_PAUSE_INTENT_TTL_MS = 20 * 60_000;
-
-/**
- * The one check every idle claim, recovery and compensation consults: a
- * person's or the allowance enforcer's pause is under way (its intent is
- * written; its zero cap and provider pause may still be in flight), whatever
- * its fence relative to the cron's. While it holds, the cron takes no claim,
- * clears no cap and resumes nothing; leaving a zero cap is the safe side.
- * An intent older than VM_PAUSE_INTENT_TTL_MS is abandoned. The repository's
- * claims check the same thing in SQL (noOutstandingPauseIntent).
- */
-export function hasOutstandingPauseIntent(row: MetadataRow, now: number): boolean {
-  const requestedAt = pendingPauseField(row, "requestedAt");
-  return requestedAt !== null && now - requestedAt < VM_PAUSE_INTENT_TTL_MS;
-}
-
-/** The stored cause of a paused machine's pause, including the allowance enforcer's; null otherwise. */
-export function vmPauseCauseFromRow(row: MetadataRow & { readonly status: string }): VmPauseCause | null {
-  if (row.status !== "paused") return null;
-  const stored = row.providerMetadata?.[VM_PAUSE_REASON_KEY];
-  return stored === "idle" || stored === "user" || stored === "allowance" ? stored : null;
 }
 
 /** Why a paused machine is paused, when the control plane paused it; null otherwise. */
@@ -259,45 +129,15 @@ export function vmIdlePrivateAddressesFromRow(row: MetadataRow): string[] {
   return [metadata["networkIpv4"], metadata["networkIpv6"]].filter((a): a is string => typeof a === "string" && a !== "");
 }
 
-/** Only the diagnostic fields leave the row; never expose arbitrary provider metadata. */
-export function vmIdlePauseDiagnosticsFromRow(row: MetadataRow & { readonly providerVmId: string | null }): VmIdlePauseDiagnostics {
-  const checked = row.providerMetadata?.[VM_IDLE_PROBED_AT_KEY];
-  return {
-    minutes: vmIdlePauseMinutesFromRow(row),
-    lastCheckedAt: isTime(checked) ? checked : null,
-    idleSince: vmIdleObservationFromRow(row)?.idleSince ?? null,
-    lastApiActivityAt: vmLastApiActivityFromRow(row),
-    privateAddressKnown: vmIdlePrivateAddressesFromRow(row).length > 0,
-    lastDecision: lastDecisionFromMetadata(row.providerMetadata?.[VM_IDLE_LAST_DECISION_KEY]),
-  };
-}
-
-function lastDecisionFromMetadata(raw: unknown): VmIdleLastDecision | null {
-  if (!raw || typeof raw !== "object") return null;
-  const { at, outcome, reason, run } = raw as Record<string, unknown>;
-  if (!isTime(at) || typeof outcome !== "string" || typeof reason !== "string" || !run || typeof run !== "object") return null;
-  if (!["paused", "idle", "active", "unknown", "off", "aborted", "error", "claim_refused"].includes(outcome)) return null;
-  const { checked, elapsedMs } = run as Record<string, unknown>;
-  if (count(checked) === null || count(elapsedMs) === null) return null;
-  return { at, outcome: outcome as VmIdleOutcome, reason, run: { checked: checked as number, elapsedMs: elapsedMs as number } };
-}
-
-/** The daemon's `subscribe-activity` snapshot. */
-export type VmIdleDaemonActivity = {
-  readonly attachedClients: number;
-  readonly liveAgents: number;
-  readonly lastUserInputAt: number | null;
-  readonly lastAgentActionAt: number | null;
-};
-
 /** What {@link vmIdleProbeCommand} saw on the machine. */
 export type VmIdleProbe = {
-  /**
-   * The session daemon's activity snapshot; `legacy` when the daemon refused
-   * `subscribe-activity` as an unknown command (a build from before it); null
-   * when it did not answer or answered anything else.
-   */
-  readonly daemon: VmIdleDaemonActivity | "legacy" | null;
+  /** The session daemon's activity snapshot; null when it did not answer. */
+  readonly daemon: {
+    readonly attachedClients: number;
+    readonly liveAgents: number;
+    readonly lastUserInputAt: number | null;
+    readonly lastAgentActionAt: number | null;
+  } | null;
   /** acpmux sessions; null when they could not be read (a stopped acpmux reads as none). */
   readonly acpmux: { readonly busySessions: number; readonly lastUpdatedAt: number | null } | null;
   /** Terminals whose foreground process group is not just a shell at its prompt. */
@@ -340,7 +180,6 @@ export function parseVmIdleProbe(stdout: string): VmIdleProbe | null {
 function parseDaemon(value: unknown): VmIdleProbe["daemon"] {
   if (!value || typeof value !== "object") return null;
   const d = value as Record<string, unknown>;
-  if (d.legacy === true) return "legacy";
   const attachedClients = count(d.attached_clients);
   const liveAgents = count(d.live_agents);
   if (attachedClients === null || liveAgents === null) return null;
@@ -395,13 +234,11 @@ export function decideVmIdlePause(input: {
   if (typeof probe === "string") return { pause: false, reason: `unknown:${probe}`, observation: null };
   const previous = carriedObservation(input.previous, input.providerVmId, now);
   const cpu = cpuCoresSince(previous, probe, now);
-  const legacy = probe.daemon === "legacy" ? ";legacy_daemon" : "";
   const active = activeReasons(probe, cpu);
-  if (active.length > 0) return { pause: false, reason: `active:${active.join(",")}${legacy}`, observation: null };
+  if (active.length > 0) return { pause: false, reason: `active:${active.join(",")}`, observation: null };
   // A counter that went back (a reboot) vouches for nothing before it.
   const idleSince = previous !== null && cpu !== "reset" ? previous.idleSince : now;
-  const daemon = probe.daemon === "legacy" ? null : probe.daemon;
-  const reported = [daemon?.lastUserInputAt, daemon?.lastAgentActionAt, probe.acpmux.lastUpdatedAt, input.lastApiActivityAt]
+  const reported = [probe.daemon.lastUserInputAt, probe.daemon.lastAgentActionAt, probe.acpmux.lastUpdatedAt, input.lastApiActivityAt]
     .filter((at): at is number => typeof at === "number")
     .map((at) => Math.min(at, now));
   const lastActivity = Math.max(idleSince, ...reported);
@@ -411,8 +248,8 @@ export function decideVmIdlePause(input: {
     observedAt: now,
     ...(isCpuMs(probe.cpuBusyMs) ? { cpuBusyMs: probe.cpuBusyMs } : {}),
   };
-  if (now - lastActivity >= input.minutes * 60_000) return { pause: true, reason: `idle_timeout${legacy}`, observation };
-  return { pause: false, reason: `idle${legacy}`, observation };
+  if (now - lastActivity >= input.minutes * 60_000) return { pause: true, reason: "idle_timeout", observation };
+  return { pause: false, reason: "idle", observation };
 }
 
 type KnownVmIdleProbe = VmIdleProbe & {
@@ -426,16 +263,12 @@ function knownProbe(probe: VmIdleProbe | null): KnownVmIdleProbe | string {
   const { daemon, acpmux } = probe;
   if (!daemon) return "daemon";
   if (!acpmux) return "acpmux";
-  // Without a CPU sample a background job could be working unseen.
-  if (!isCpuMs(probe.cpuBusyMs)) return "cpu";
   return { ...probe, daemon, acpmux };
 }
 
 /** The previous observation when it is this machine's and recent enough to vouch for the time since. */
 function carriedObservation(previous: VmIdleObservation | null, providerVmId: string, now: number): VmIdleObservation | null {
   if (previous === null || previous.providerVmId !== providerVmId || previous.observedAt > now) return null;
-  // Without its CPU sample nothing measured the CPU since it, so it vouches for nothing.
-  if (!isCpuMs(previous.cpuBusyMs)) return null;
   return now - previous.observedAt <= VM_IDLE_OBSERVATION_MAX_GAP_MS ? previous : null;
 }
 
@@ -456,7 +289,8 @@ function cpuCoresSince(previous: VmIdleObservation | null, probe: VmIdleProbe, n
 
 function activeReasons(probe: KnownVmIdleProbe, cpuCores: number | "reset" | null): string[] {
   return [
-    probe.daemon !== "legacy" && probe.daemon.liveAgents > 0 && "live_agents",
+    probe.daemon.attachedClients > 0 && "attached_clients",
+    probe.daemon.liveAgents > 0 && "live_agents",
     probe.acpmux.busySessions > 0 && "agent_turns",
     probe.busyTerminals > 0 && "busy_terminals",
     probe.sshSessions > 0 && "ssh_sessions",
@@ -468,71 +302,26 @@ function activeReasons(probe: KnownVmIdleProbe, cpuCores: number | "reset" | nul
 /**
  * The guest half of the probe, run by python3 as root. It reads only:
  * - the session daemon's `subscribe-activity` snapshot (cmux-tui
- *   server/activity.rs), over the socket named in /etc/cmux/daemon-socket,
- *   else (images baked before that file) the `cloud` session's own socket
- *   under the daemon user's runtime roots ($CMUX_IDLE_DAEMON_UID);
+ *   server/activity.rs), over the socket named in /etc/cmux/daemon-socket;
  * - the acpmux session list the shell part wrote to $CMUX_IDLE_ACPMUX
  *   (`NONE` when acpmux is not running, `ERR` when it could not be read);
  * - /proc: each pseudo-terminal's foreground process group (a group with
  *   anything but a shell in it is a running command), sshd session processes,
  *   and established TCP connections into a listening port, counted when they
  *   reach the machine's private address ($CMUX_IDLE_PRIVATE_ADDRESSES) or sshd,
- *   except the daemon's own port ($CMUX_IDLE_DAEMON_PORT: the app's link, whose
- *   input the daemon already reports; the link alone is not activity), plus
- *   each stream the daemon (a `cmux-tui` process, by its socket inodes) holds to
- *   a listening loopback port: a port the app forwards over that link,
  *   and the aggregate `cpu` line of /proc/stat (busy CPU time since boot).
- * $CMUX_IDLE_PROC_ROOT, $CMUX_IDLE_DAEMON_SOCKET_FILE and
- * $CMUX_IDLE_DAEMON_SOCKET_ROOTS exist for tests.
+ * $CMUX_IDLE_PROC_ROOT and $CMUX_IDLE_DAEMON_SOCKET_FILE exist for tests.
  * Times and counts only leave the machine.
  */
 export const VM_IDLE_PROBE_SCRIPT = String.raw`
-import ipaddress, json, os, re, socket
+import ipaddress, json, os, socket
 proc = os.environ.get("CMUX_IDLE_PROC_ROOT", "/proc")
 SHELLS = {"bash", "zsh", "fish", "sh", "dash", "ksh", "mksh", "tcsh", "csh", "nu", "xonsh", "elvish"}
 
-def daemon_sockets():
-    out = []
+def daemon():
     try:
         with open(os.environ.get("CMUX_IDLE_DAEMON_SOCKET_FILE", "/etc/cmux/daemon-socket")) as f:
-            out.append(f.read().strip())
-    except Exception:
-        pass
-    # The supervisor starts "cmux-tui server start --session cloud"; cmux-tui puts the
-    # session socket in cmux-tui-<uid> under the runtime dir, else /tmp.
-    uid = os.environ.get("CMUX_IDLE_DAEMON_UID", "")
-    if uid.isdigit():
-        roots = os.environ.get("CMUX_IDLE_DAEMON_SOCKET_ROOTS", "/run/user/" + uid + ":/tmp")
-        out += [os.path.join(r, "cmux-tui-" + uid, "cloud.sock") for r in roots.split(":") if r]
-    return [p for p in out if p]
-
-def daemon():
-    legacy = None
-    for path in daemon_sockets():
-        a = daemon_at(path)
-        if a is not None and not a.get("legacy"):
-            return a
-        legacy = legacy or a
-    return legacy
-
-# a9b104f3's daemon answers a request it cannot parse with "bad request: " and serde's
-# message, which for an unknown tag is: unknown variant <tick>name<tick>, expected ...
-# (\x60 is the backtick; the script lives in a template literal and may not contain one).
-# serde's unknown-variant message for one, two or many expected variants, then
-# serde_json's position, as a9b104f3's server.rs sends it: format!("bad request: {error}").
-VARIANT = r"\x60[a-z][a-z0-9_-]*\x60"
-LEGACY_DAEMON_REFUSAL = re.compile(
-    r"bad request: unknown variant \x60subscribe-activity\x60, expected (?:"
-    + VARIANT + r"|" + VARIANT + r" or " + VARIANT + r"|one of " + VARIANT + r"(?:, " + VARIANT + r")+"
-    + r")(?: at line [0-9]+ column [0-9]+)?")
-
-def refused_as_unknown(msg):
-    # A build from before subscribe-activity refuses exactly this command, and nothing else.
-    err = msg.get("error") if msg.get("ok") is False else None
-    return isinstance(err, str) and LEGACY_DAEMON_REFUSAL.fullmatch(err.strip()) is not None
-
-def daemon_at(path):
-    try:
+            path = f.read().strip()
         s = socket.socket(socket.AF_UNIX)
         s.settimeout(3)
         s.connect(path)
@@ -545,10 +334,6 @@ def daemon_at(path):
             buf += chunk
         s.close()
         msg = json.loads(buf.split(b"\n", 1)[0])
-        if not isinstance(msg, dict):
-            return None
-        if refused_as_unknown(msg):
-            return {"legacy": True}
         a = msg.get("data", {}).get("activity") if msg.get("ok") is True else None
         if not isinstance(a, dict):
             return None
@@ -562,7 +347,7 @@ def acpmux():
             text = f.read()
     except Exception:
         return None
-    if text.strip() == "NONE" or (text.strip() == "ERR" and acp_missing()):
+    if text.strip() == "NONE":
         return {"busy_sessions": 0, "last_updated_at_ms": None}
     try:
         sessions = json.loads(text).get("sessions")
@@ -582,129 +367,40 @@ def acpmux():
             latest = u
     return {"busy_sessions": busy, "last_updated_at_ms": latest}
 
-# a9b104f3's CLI refuses an unknown first word with exactly this message, optionally
-# followed by a suggestion; with --json it prints one usage.invalid object, else one
-# "cmux: " line. Its stderr is that line and nothing else.
-ACP_REFUSAL = re.compile(r'unknown resource scope "acp"\.( Did you mean \x60[a-z][a-z-]*\x60\?)?')
-
-def acp_missing():
-    try:
-        with open(os.environ["CMUX_IDLE_ACPMUX_ERR"]) as f:
-            err = f.read().strip()
-    except Exception:
-        return False
-    if "\n" in err:
-        return False
-    if err.startswith("{"):
-        try:
-            e = json.loads(err)
-        except Exception:
-            return False
-        message = e.get("message") if isinstance(e, dict) and e.get("code") == "usage.invalid" else None
-        return isinstance(message, str) and ACP_REFUSAL.fullmatch(message) is not None
-    return err.startswith("cmux: ") and ACP_REFUSAL.fullmatch(err[len("cmux: "):]) is not None
-
-# A process that exited between the listing and the read. Anything else that
-# cannot be read could hide work, so it makes the answer unknown (None).
-VANISHED = (FileNotFoundError, ProcessLookupError)
-
 def processes():
     out = {}
-    try:
-        names = os.listdir(proc)
-    except Exception:
-        return None
-    for name in names:
+    for name in os.listdir(proc):
         if not name.isdigit():
             continue
         try:
             with open(os.path.join(proc, name, "stat"), "rb") as f:
                 data = f.read().decode("utf-8", "replace")
-        except VANISHED:
-            continue
-        except Exception:
-            return None
-        try:
             comm = data[data.index("(") + 1:data.rindex(")")]
             fields = data[data.rindex(")") + 2:].split()
             out[int(name)] = (comm, int(fields[2]), int(fields[4]), int(fields[5]))
         except Exception:
-            return None
+            pass
     return out
 
-def cmdline(pid):
-    """The process's arguments; None when it exited. Other read failures raise."""
-    try:
-        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
-            raw = f.read()
-    except VANISHED:
-        return None
-    # Keep empty arguments (--rcfile '' takes one); only the final NUL ends the list.
-    parts = raw.split(b"\0")
-    if parts and parts[-1] == b"":
-        parts.pop()
-    return [a.decode("utf-8", "replace") for a in parts]
-
-SHELL_LONG_OPTION_OPERANDS = {"--rcfile", "--init-file"}
-
-def shell_runs_command(pid):
-    # A shell that is itself the command: -c anywhere in its options (alone or
-    # in a cluster like -lc), or a script (the first operand after its options).
-    # An option's own operand is not one: --rcfile FILE, and one argument per
-    # o or O in a cluster (-o emacs, -io emacs, +O extglob). "--" and a bare "-"
-    # end the options. A login or interactive shell (-bash, bash, zsh -l,
-    # bash -i), or one reading commands from stdin (-s), is a prompt.
-    args = cmdline(pid) or []
-    rest = args[1:]
-    i, runs_c, reads_stdin = 0, False, False
-    while i < len(rest):
-        arg = rest[i]
-        if arg in SHELL_LONG_OPTION_OPERANDS:
-            i += 2
-        elif arg in ("--", "-"):
-            i += 1
-            break
-        elif arg.startswith("--"):
-            i += 1
-        elif len(arg) > 1 and arg[0] in "-+":
-            flags = arg[1:]
-            runs_c = runs_c or "c" in flags
-            reads_stdin = reads_stdin or "s" in flags
-            i += 1 + flags.count("o") + flags.count("O")
-        else:
-            break
-    return runs_c or (i < len(rest) and not reads_stdin)
-
 def busy_terminals(procs):
-    if procs is None:
-        return None
     groups, foreground = {}, {}
-    for pid, (comm, pgrp, tty, tpgid) in procs.items():
-        groups.setdefault(pgrp, []).append((pid, comm))
+    for comm, pgrp, tty, tpgid in procs.values():
+        groups.setdefault(pgrp, []).append(comm)
         major = (tty >> 8) & 0xfff
         if 136 <= major <= 143 and tpgid > 0:
             foreground[tty] = tpgid
-    n = 0
-    try:
-        for pgrp in foreground.values():
-            members = groups.get(pgrp, [])
-            if any(c not in SHELLS for _, c in members) or any(shell_runs_command(pid) for pid, _ in members):
-                n += 1
-    except Exception:
-        return None
-    return n
+    return sum(1 for pgrp in foreground.values() if any(c not in SHELLS for c in groups.get(pgrp, [])))
 
 def ssh_sessions(procs):
-    if procs is None:
-        return None
     n = 0
-    try:
-        for pid in procs:
-            args = cmdline(pid)
-            if args and args[0].startswith("sshd") and "@" in args[0]:
-                n += 1
-    except Exception:
-        return None
+    for pid in procs:
+        try:
+            with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
+                cmd = f.read().split(b"\0")[0].decode("utf-8", "replace")
+        except Exception:
+            continue
+        if cmd.startswith("sshd") and "@" in cmd:
+            n += 1
     return n
 
 def address(hexaddr):
@@ -713,32 +409,7 @@ def address(hexaddr):
         return ipaddress.ip_address(raw[::-1])
     return ipaddress.ip_address(b"".join(raw[i:i + 4][::-1] for i in range(0, 16, 4)))
 
-def daemon_socket_inodes(procs):
-    if procs is None:
-        return None
-    inodes = set()
-    for pid, (comm, _, _, _) in procs.items():
-        if comm != "cmux-tui":
-            continue
-        fd_dir = os.path.join(proc, str(pid), "fd")
-        try:
-            names = os.listdir(fd_dir)
-        except VANISHED:
-            continue
-        except Exception:
-            return None
-        for fd in names:
-            try:
-                target = os.readlink(os.path.join(fd_dir, fd))
-            except VANISHED:
-                continue
-            except Exception:
-                return None
-            if target.startswith("socket:[") and target.endswith("]"):
-                inodes.add(target[8:-1])
-    return inodes
-
-def inbound_connections(procs):
+def inbound_connections():
     private = set()
     for a in os.environ.get("CMUX_IDLE_PRIVATE_ADDRESSES", "").split(","):
         try:
@@ -750,37 +421,19 @@ def inbound_connections(procs):
         try:
             with open(os.path.join(proc, "net", table)) as f:
                 lines = f.read().splitlines()[1:]
-        except FileNotFoundError:
-            # No tcp6 table is a kernel without IPv6: no IPv6 connections. No tcp table is unreadable.
-            if table == "tcp6":
-                continue
-            return None
         except Exception:
-            # A table that exists but cannot be read could hide a connection in use.
-            return None
+            continue
         for line in lines:
             p = line.split()
             try:
                 lhex, lport = p[1].split(":")
-                rport = int(p[2].split(":")[1], 16)
-                rows.append((address(lhex), int(lport, 16), p[3], rport, p[9]))
+                rows.append((address(lhex), int(lport, 16), p[3]))
             except Exception:
                 pass
-    listening = {port for _, port, state, _, _ in rows if state == "0A"}
-    daemon_port = os.environ.get("CMUX_IDLE_DAEMON_PORT", "")
-    daemon_inodes = daemon_socket_inodes(procs)
-    if daemon_inodes is None:
-        # A daemon whose open sockets cannot be listed could be carrying a forwarded port.
-        return None
+    listening = {port for _, port, state in rows if state == "0A"}
     n = 0
-    for local, port, state, rport, inode in rows:
-        if state != "01":
-            continue
-        # A stream the daemon opened to a local service for the app (loopback-forward-v1 over its link).
-        if inode in daemon_inodes and local.is_loopback and rport in listening and str(rport) != daemon_port:
-            n += 1
-            continue
-        if port not in listening or str(port) == daemon_port:
+    for local, port, state in rows:
+        if state != "01" or port not in listening:
             continue
         mapped = local.ipv4_mapped if local.version == 6 else None
         if port == 22 or local in private or (mapped is not None and mapped in private):
@@ -811,7 +464,7 @@ print(json.dumps({
     "acpmux": acpmux(),
     "busy_terminals": busy_terminals(procs),
     "ssh_sessions": ssh_sessions(procs),
-    "inbound_connections": inbound_connections(procs),
+    "inbound_connections": inbound_connections(),
     "cpu_busy_ms": cpu_busy_ms(),
 }))
 `;
@@ -829,11 +482,10 @@ export function vmIdleProbeCommand(privateAddresses: readonly string[]): string 
   return [
     cmuxTuiLayoutSelector(),
     `t=$(mktemp) || exit 1`,
-    // LC_ALL=C keeps an unknown-subcommand refusal in English for acp_missing().
-    `s=$(${cmuxTuiAsDaemonUser(`LC_ALL=C "$CMUX_TUI_BIN" acp --json daemon status`)} </dev/null 2>"$t.err")`,
+    `s=$(${acp("daemon status")} </dev/null 2>/dev/null)`,
     `case "$s" in *'"pid":'[0-9]*|*'"pid": '[0-9]*) ${acp("ls")} </dev/null >"$t" 2>/dev/null || printf ERR >"$t" ;; *'"running":false'*|*'"running": false'*) printf NONE >"$t" ;; *) printf ERR >"$t" ;; esac`,
-    `CMUX_IDLE_ACPMUX="$t" CMUX_IDLE_ACPMUX_ERR="$t.err" CMUX_IDLE_DAEMON_UID="$(id -u "$CMUX_TUI_USER")" CMUX_IDLE_DAEMON_PORT=${CMUX_TUI_PORT} CMUX_IDLE_PRIVATE_ADDRESSES='${addresses}' python3 -I - <<'CMUX_IDLE_PY'\n${VM_IDLE_PROBE_SCRIPT}\nCMUX_IDLE_PY`,
-    `rc=$?; rm -f "$t" "$t.err"; exit $rc`,
+    `CMUX_IDLE_ACPMUX="$t" CMUX_IDLE_PRIVATE_ADDRESSES='${addresses}' python3 - <<'CMUX_IDLE_PY'\n${VM_IDLE_PROBE_SCRIPT}\nCMUX_IDLE_PY`,
+    `rc=$?; rm -f "$t"; exit $rc`,
   ].join("\n");
 }
 

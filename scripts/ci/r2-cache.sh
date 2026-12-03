@@ -33,7 +33,15 @@ if [[ "$dir" == *$'\n'* ]]; then
   exit 2
 fi
 
-namespace="v1/${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}"
+# CI_CACHE_R2_NAMESPACE names a platform-independent cache (for example
+# `any` for built web bundles that a Linux job saves and a Mac restores);
+# otherwise the namespace is the runner's OS and architecture.
+platform="${CI_CACHE_R2_NAMESPACE:-${RUNNER_OS:-$(uname -s)}-${RUNNER_ARCH:-$(uname -m)}}"
+if ! valid_name "$platform"; then
+  echo "r2-cache: namespace has characters outside [A-Za-z0-9._-]: $platform" >&2
+  exit 2
+fi
+namespace="v1/$platform"
 set_output() { if [[ -n "${GITHUB_OUTPUT:-}" ]]; then echo "$1=$2" >> "$GITHUB_OUTPUT"; fi; }
 
 fetch() { # <relative object path> <destination file>
@@ -185,18 +193,8 @@ save() {
   url="${CI_CACHE_R2_ENDPOINT%/}/$CI_CACHE_R2_BUCKET/$namespace/objects/$key.$extension"
   status="$(request --head --dump-header "$work/headers" "$url")" || status=000
   if [[ "$status" == 404 ]]; then
-    if [[ -n "${CI_CACHE_R2_PREBUILT_ARCHIVE:-}" ]]; then
-      # An archive a fleet step already packed in this layout
-      # (scripts/ci/seed-derived-data-step.sh): upload its bytes as they are.
-      [[ "$extension" == "tar.zst" && -f "$CI_CACHE_R2_PREBUILT_ARCHIVE" ]] \
-        || { echo "::warning::r2-cache: prebuilt archive needs zstd and a file; nothing saved"; rm -rf "$work"; return 0; }
-      cp "$CI_CACHE_R2_PREBUILT_ARCHIVE" "$work/archive"
-    elif [[ "$extension" == "tar.zst" ]]; then
-      # --long=27: a 128 MiB match window. Seeds and compilation caches repeat
-      # content far apart; on real archives this cut seeds 27%, the compilation
-      # cache 33% and SwiftPM 12% for about 5 s more on 11 GB. 2^27 is zstd's
-      # default decompression limit, so restores need no flag.
-      tar -cf - -C "$dir" . | zstd -T0 -3 --long=27 -q -o "$work/archive"
+    if [[ "$extension" == "tar.zst" ]]; then
+      tar -cf - -C "$dir" . | zstd -T0 -3 -q -o "$work/archive"
     else
       tar -cf - -C "$dir" . | gzip -1 > "$work/archive"
     fi

@@ -12,10 +12,8 @@ waiting on the child's copy of the output pipe.
 from __future__ import annotations
 
 import concurrent.futures
-import json
-import os
+import copy
 import re
-import signal
 import subprocess
 import sys
 import tempfile
@@ -92,10 +90,9 @@ class PlanFollowsTheWorkflow(unittest.TestCase):
         for unit in self.units:
             for step in unit.steps:
                 self.assertNotIn("${{ matrix.group }}", step.run, step.name)
-        ios = next(u for u in self.units if u.group == "release-ios")
-        env = next(s.env for s in ios.steps if "BASE_SHA" in s.env)
-        self.assertEqual(env["BASE_SHA"], "base")
         preflight = next(u for u in self.units if u.group == "preflight")
+        conventions = next(s for s in preflight.steps if s.name == "Validate iOS package conventions for this change")
+        self.assertEqual(conventions.env["BASE_SHA"], "base")
         registry = next(
             s for s in preflight.steps if s.name == "Validate Python test execution registry"
         )
@@ -119,6 +116,33 @@ class PlanFollowsTheWorkflow(unittest.TestCase):
         # The fast group's steps are independent, which is what makes it fast.
         self.assertFalse(run_ci_guards.is_stateful(by_group["ci"]))
 
+    def test_fast_guard_skip_gate_is_a_supported_group_condition(self) -> None:
+        step = {
+            "name": "gated",
+            "if": "${{ matrix.group == 'ci' && steps.fast-guard.outputs.skip != 'true' }}",
+            "run": "true",
+        }
+        workflow = copy.deepcopy(self.workflow)
+        workflow["jobs"]["workflow-guard-tests"]["steps"].append(step)
+        units = run_ci_guards.plan(workflow, "base", "head")
+        ci = next(unit for unit in units if unit.group == "ci")
+        self.assertIn("gated", {step.name for step in ci.steps})
+
+    def test_or_group_condition_runs_each_named_group_only(self) -> None:
+        workflow = copy.deepcopy(self.workflow)
+        workflow["jobs"]["workflow-guard-tests"]["steps"].append(
+            {
+                "name": "or-gated",
+                "if": "${{ matrix.group == 'preflight-agent-chat' || matrix.group == 'release-ios' }}",
+                "run": "true",
+            }
+        )
+        units = run_ci_guards.plan(workflow, "base", "head")
+        by_group = {unit.group: {step.name for step in unit.steps} for unit in units}
+        self.assertIn("or-gated", by_group["preflight-agent-chat"])
+        self.assertIn("or-gated", by_group["release-ios"])
+        self.assertNotIn("or-gated", by_group["preflight"])
+
 
 class PlanRefusesWhatItCannotRun(unittest.TestCase):
     def workflow(self, step: dict) -> dict:
@@ -131,6 +155,11 @@ class PlanRefusesWhatItCannotRun(unittest.TestCase):
 
     def test_an_unknown_condition_fails_instead_of_dropping_the_step(self) -> None:
         step = {"name": "b", "if": "${{ matrix.group == 'ci' && !cancelled() }}", "run": "true"}
+        with self.assertRaises(run_ci_guards.PlanError):
+            run_ci_guards.plan(self.workflow(step), "base", "head")
+
+    def test_an_unknown_or_condition_fails_instead_of_selecting_one_group(self) -> None:
+        step = {"name": "b", "if": "${{ matrix.group == 'ci' || always() }}", "run": "true"}
         with self.assertRaises(run_ci_guards.PlanError):
             run_ci_guards.plan(self.workflow(step), "base", "head")
 
@@ -148,6 +177,24 @@ class PlanRefusesWhatItCannotRun(unittest.TestCase):
             run_ci_guards.Step("use", "python3 lint.py", {}, None),
         ])
         self.assertTrue(run_ci_guards.is_stateful(unit))
+
+    def test_the_submodule_init_script_makes_its_group_sequential(self) -> None:
+        """release-tooling initializes ghostty with scripts/ci/init-submodule.sh before the Zig version
+        sync reads ghostty/build.zig.zon; run in parallel, the sync ran first and failed (#23534)."""
+        unit = run_ci_guards.Unit("j", "g", [
+            run_ci_guards.Step("init", "bash scripts/ci/init-submodule.sh ghostty", {}, None),
+            run_ci_guards.Step("use", "./tests/test_ghostty_zig_version_sync.sh", {}, None),
+        ])
+        self.assertTrue(run_ci_guards.is_stateful(unit))
+
+    def test_the_zig_installer_test_keeps_its_github_env_to_itself(self) -> None:
+        """Run in order, release-tooling's Zig download test published its fake zig through the job's
+        GITHUB_ENV, and the next step (the Zig package fetch test) ran that deleted zig (#23534)."""
+        text = (ROOT / "tests/test_install_zig_ci_download_resume.sh").read_text(encoding="utf-8")
+        body = text[text.index("run_install() {"):]
+        body = body[:body.index('"$SCRIPT"')]
+        self.assertIn('GITHUB_ENV="$TMP_DIR/', body)
+        self.assertIn('GITHUB_PATH="$TMP_DIR/', body)
 
 
 class StepsFinish(unittest.TestCase):
@@ -171,6 +218,153 @@ class StepsFinish(unittest.TestCase):
             code, output = run_ci_guards.run_step(step, Path(temp), {"PATH": "/usr/bin:/bin"}, Path(temp) / "log")
         self.assertEqual(code, 3)
         self.assertIn("nope", output)
+
+
+class CleanTreeStepsRunAlone(unittest.TestCase):
+    """The canonical guard profile (cmux_workload_profile.py run) refuses a checkout with source
+    changes. Run in the pool, it raced release-tooling's `init-submodule.sh ghostty` in the same
+    checkout and failed with "checkout has tracked source changes" (run 39702173417). It must
+    finish before any other guard step starts."""
+
+    PROFILE = "python3 scripts/ci/cmux_workload_profile.py run cmux.ci.guard --generation 1"
+
+    def test_the_workload_profile_finishes_before_any_other_step_starts(self) -> None:
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
+        import threading  # noqa: PLC0415
+        import time  # noqa: PLC0415
+
+        Step, Unit = run_ci_guards.Step, run_ci_guards.Unit
+        units = [
+            Unit("workflow-guard-tests", "ci", [
+                Step("lint a", "python3 tests/a.py", {}, None),
+                Step("Run canonical CMUX CI guard profile", self.PROFILE, {}, None),
+                Step("lint b", "python3 tests/b.py", {}, None),
+            ]),
+            Unit("workflow-guard-tests", "ci", [
+                Step("Initialize Ghostty", "bash scripts/ci/init-submodule.sh ghostty", {}, None),
+                Step("Zig sync", "./tests/test_ghostty_zig_version_sync.sh", {}, None),
+            ]),
+        ]
+        events: list[tuple[str, str]] = []
+        lock = threading.Lock()
+
+        def fake_run_steps(unit, steps, base_env, base_sha, keep_going):
+            results = []
+            for step in steps:
+                with lock:
+                    events.append(("start", step.name))
+                time.sleep(0.3 if "cmux_workload_profile.py run" in step.run else 0.05)
+                with lock:
+                    events.append(("end", step.name))
+                results.append(run_ci_guards.StepResult(unit, step, True, 0.0, ""))
+            return results
+
+        saved = run_ci_guards.plan, run_ci_guards.run_steps
+        run_ci_guards.plan = lambda workflow, base_sha, head_sha: units
+        run_ci_guards.run_steps = fake_run_steps
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                code = run_ci_guards.main(["--group", "ci", "--jobs", "4", "--no-stamp"])
+        finally:
+            run_ci_guards.plan, run_ci_guards.run_steps = saved
+
+        self.assertEqual(code, 0)
+        names = [name for kind, name in events if kind == "start"]
+        self.assertEqual(sorted(names), sorted(step.name for unit in units for step in unit.steps))
+        profile_end = events.index(("end", "Run canonical CMUX CI guard profile"))
+        started_before = [name for kind, name in events[:profile_end]
+                          if kind == "start" and name != "Run canonical CMUX CI guard profile"]
+        self.assertEqual(started_before, [], f"steps started while the workload profile ran: {events}")
+
+
+class AptStepsTakeTurns(unittest.TestCase):
+    """Two guard steps that install packages with apt-get (tesseract, zsh) ran at once in the pool
+    and one failed on the dpkg lock (pane-toolbar, after #24005). The runner runs apt-get steps one
+    at a time, host-wide, and every apt-get in ci-guards.yml waits for the lock instead of failing
+    when another job on the same host holds it."""
+
+    WORKFLOW = ROOT / ".github/workflows/ci-guards.yml"
+
+    def test_every_apt_get_in_the_guard_workflow_waits_for_the_lock(self) -> None:
+        unguarded = []
+        for number, line in enumerate(self.WORKFLOW.read_text(encoding="utf-8").splitlines(), 1):
+            # One command per apt-get, up to the next command separator.
+            for command in re.findall(r"\bapt-get\b[^;|&]*", line):
+                if re.search(r"\s(update|install|upgrade|dist-upgrade|remove|purge)\b", command) \
+                        and "DPkg::Lock::Timeout=" not in command:
+                    unguarded.append(f"ci-guards.yml:{number}: {command.strip()}")
+        self.assertEqual(unguarded, [], "pass -o DPkg::Lock::Timeout=300 to apt-get")
+
+    def test_the_lock_check_sees_options_before_the_subcommand(self) -> None:
+        self.assertEqual(re.findall(r"\bapt-get\b[^;|&]*", "sudo apt-get -qq update || sudo apt-get -o DPkg::Lock::Timeout=300 install -y zsh"),
+                         ["apt-get -qq update ", "apt-get -o DPkg::Lock::Timeout=300 install -y zsh"])
+
+    def test_an_interrupted_run_stops_waiting_for_another_runners_turn(self) -> None:
+        # Another guard run on the host holds the apt turn (a hung test after its install). This run is
+        # interrupted while its apt-get step waits for the turn: it must skip the step and exit.
+        with tempfile.TemporaryDirectory() as temp:
+            lock = Path(temp) / "apt.lock"
+            holder = subprocess.Popen(
+                [sys.executable, "-c",
+                 "import fcntl, sys, time\n"
+                 "handle = open(sys.argv[1], 'a')\n"
+                 "fcntl.flock(handle, fcntl.LOCK_EX)\n"
+                 "print('held', flush=True)\n"
+                 "time.sleep(120)\n", str(lock)],
+                stdout=subprocess.PIPE, text=True)
+            try:
+                self.assertEqual(holder.stdout.readline().strip(), "held")
+                runner = (
+                    "import sys, threading, time\n"
+                    "from pathlib import Path\n"
+                    f"sys.path.insert(0, {str(ROOT / 'scripts' / 'ci')!r})\n"
+                    "import run_ci_guards as r\n"
+                    f"r.APT_LOCK = Path({str(lock)!r})\n"
+                    "step = r.Step('apt', 'sudo apt-get install -y zsh', {}, None)\n"
+                    "result = []\n"
+                    f"worker = threading.Thread(target=lambda: result.append(r.run_step(step, Path({temp!r}), {{}}, Path({temp!r}) / 'log')))\n"
+                    "worker.start()\n"
+                    "time.sleep(0.5)\n"
+                    "r.stop_running()\n"
+                    "worker.join()\n"
+                    "print(result[0][0])\n"
+                )
+                try:
+                    done = subprocess.run([sys.executable, "-c", runner], capture_output=True, text=True, timeout=20)
+                except subprocess.TimeoutExpired:
+                    self.fail("the interrupted run kept waiting for the other runner's apt turn")
+                self.assertEqual(done.stdout.strip(), "130", done.stderr)
+            finally:
+                holder.kill()
+                holder.wait()
+
+    def test_two_apt_get_steps_never_overlap(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            # Each step holds a directory while it runs; a second step running at the same time
+            # finds it taken and exits 9.
+            run = f'# apt-get install stand-in\nmkdir "{temp}/held" || exit 9\nsleep 0.5\nrmdir "{temp}/held"\n'
+            steps = [run_ci_guards.Step(f"apt {n}", run, {}, None) for n in range(2)]
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                futures = [
+                    pool.submit(run_ci_guards.run_step, step, Path(temp), {"PATH": "/usr/bin:/bin"},
+                                Path(temp) / f"log{n}")
+                    for n, step in enumerate(steps)
+                ]
+                codes = [future.result(timeout=60)[0] for future in futures]
+        self.assertEqual(codes, [0, 0])
+
+    def test_steps_without_apt_get_still_run_together(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run = f'touch "{temp}/$STEP"\nfor _ in $(seq 50); do [ -e "{temp}/a" ] && [ -e "{temp}/b" ] && exit 0; sleep 0.1; done\nexit 9\n'
+            with concurrent.futures.ThreadPoolExecutor(2) as pool:
+                futures = [
+                    pool.submit(run_ci_guards.run_step, run_ci_guards.Step(name, run, {}, None), Path(temp),
+                                {"PATH": "/usr/bin:/bin", "STEP": name}, Path(temp) / f"log-{name}")
+                    for name in ("a", "b")
+                ]
+                codes = [future.result(timeout=60)[0] for future in futures]
+        self.assertEqual(codes, [0, 0])
 
 
 class PortableSubstitutes(unittest.TestCase):
@@ -208,177 +402,6 @@ class PortableSubstitutes(unittest.TestCase):
         self.assertIn("unrecognized line", result.stderr)
 
 
-GUARD_FIXTURE = """jobs:
-  workflow-guard-tests:
-    strategy:
-      matrix:
-        group: [ci]
-    steps:
-      - name: Quick step
-        run: while [ ! -e hung-started ]; do sleep 0.05; done; sleep 0.2; echo quick
-      - name: Hung step
-        run: touch hung-started; sleep 120
-"""
-# Quick step finishes only once Hung step runs, so a signal sent when Quick
-# step prints always finds Hung step still running (a fleet run raced it).
-
-
-class RunReportsTiming(unittest.TestCase):
-    """A run prints each step as it finishes, and a run stopped by a signal
-    (the job timeout) names the steps still running and how long they ran."""
-
-    def start_run(self, root: Path, preexec_fn=None) -> subprocess.Popen[str]:
-        (root / ".github/workflows").mkdir(parents=True)
-        (root / ".github/workflows/ci-guards.yml").write_text(GUARD_FIXTURE)
-        for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t",
-                                                    "commit", "-qm", "fixture"]):
-            subprocess.run(["git", *args], cwd=root, check=True)
-        return subprocess.Popen(
-            [sys.executable, str(ROOT / "scripts/ci/run_ci_guards.py"), "--root", str(root), "--jobs", "2"],
-            cwd=root, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, "CMUX_GUARDS_BASE_SHA": "none"}, preexec_fn=preexec_fn,
-        )
-
-    def test_sigint_stops_a_run_started_with_sigint_ignored(self) -> None:
-        """A runner started in the background (Freestyle's cmux-linux VMs) hands
-        its jobs SIGINT ignored; the guard runner still stops on Ctrl-C."""
-        with tempfile.TemporaryDirectory() as temp:
-            proc = self.start_run(Path(temp), preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_IGN))
-            try:
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    if "Quick step" in line:
-                        break
-                proc.send_signal(signal.SIGINT)
-                output, _ = proc.communicate(timeout=20)
-            finally:
-                proc.kill()
-            self.assertEqual(proc.returncode, 130, output)
-            self.assertIn("1 still running:", output)
-
-    def test_steps_get_default_sighup_when_started_with_it_ignored(self) -> None:
-        """nohup leaves SIGHUP ignored; a step that tests its hangup handling
-        (verify-cmux-tui-hosted.sh) needs it back at its default."""
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / ".github/workflows/ci-guards.yml").write_text("""jobs:
-  workflow-guard-tests:
-    strategy:
-      matrix:
-        group: [ci]
-    steps:
-      - name: Reads its dispositions
-        run: grep -E '^Sig(Ign)' /proc/self/status > dispositions
-""")
-            for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t",
-                                                        "commit", "-qm", "fixture"]):
-                subprocess.run(["git", *args], cwd=root, check=True)
-            def ignore() -> None:
-                for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
-                    signal.signal(signum, signal.SIG_IGN)
-            done = subprocess.run(
-                [sys.executable, str(ROOT / "scripts/ci/run_ci_guards.py"), "--root", str(root), "--jobs", "1"],
-                cwd=root, capture_output=True, text=True, timeout=60, preexec_fn=ignore,
-                env={**os.environ, "CMUX_GUARDS_BASE_SHA": "none"},
-            )
-            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-            ignored = int((root / "dispositions").read_text().split()[1], 16)
-            for signum in (signal.SIGINT, signal.SIGHUP, signal.SIGQUIT):
-                self.assertFalse(ignored & (1 << (signum - 1)), f"{signum.name} still ignored: {ignored:#x}")
-
-    def test_sigterm_names_the_steps_still_running(self) -> None:
-        for signum in (signal.SIGTERM, signal.SIGINT):
-            with self.subTest(signal=signum.name), tempfile.TemporaryDirectory() as temp:
-                proc = self.start_run(Path(temp))
-                lines = []
-                try:
-                    assert proc.stdout is not None
-                    for line in proc.stdout:
-                        lines.append(line)
-                        if "Quick step" in line:
-                            break
-                    # The finished step was printed before the run ended.
-                    self.assertRegex(lines[-1], r"^  ok +[0-9.]+s  at +[0-9]+s  workflow-guard-tests / ci: Quick step")
-                    proc.send_signal(signum)
-                    output, _ = proc.communicate(timeout=60)
-                finally:
-                    proc.kill()
-                self.assertEqual(proc.returncode, 130, output)
-                self.assertIn("1 still running:", output)
-                self.assertRegex(output, r"still running +[0-9.]+s  workflow-guard-tests / ci: Hung step")
-
-
-PARALLEL_FIXTURE = """import sys, unittest
-sys.path.insert(0, {tests!r})
-import parallel_unittest
-
-class Fixture(unittest.TestCase):
-    def test_passes(self):
-        pass
-
-    def test_fails(self):
-        self.fail("fixture failure")
-
-if __name__ == "__main__":
-    sys.exit(parallel_unittest.main())
-"""
-
-
-class ParallelUnittest(unittest.TestCase):
-    def run_fixture(self, workers: str) -> subprocess.CompletedProcess[str]:
-        with tempfile.TemporaryDirectory() as temp:
-            path = Path(temp) / "test_fixture.py"
-            path.write_text(PARALLEL_FIXTURE.format(tests=str(ROOT / "tests")))
-            return subprocess.run([sys.executable, str(path)], capture_output=True, text=True, timeout=60,
-                                  env={**os.environ, "CMUX_TEST_WORKERS": workers})
-
-    def test_a_failing_test_fails_the_file_in_parallel_and_in_order(self) -> None:
-        for workers in ("1", "2"):
-            with self.subTest(workers=workers):
-                result = self.run_fixture(workers)
-                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                self.assertIn("fixture failure", result.stderr)
-        self.assertIn("1 passed, 1 failed", self.run_fixture("2").stdout)
-
-
-ALONE_FIXTURE = """jobs:
-  workflow-guard-tests:
-    strategy:
-      matrix:
-        group: [ci]
-    steps:
-      - name: Scratch writer
-        run: touch scratch.txt && sleep 3 && rm scratch.txt
-      - name: Run canonical CMUX CI guard profile
-        run: sleep 1 && test -z "$(git status --porcelain --untracked-files=all)"
-"""
-
-
-@unittest.skipUnless(sys.platform == "linux", "off Linux the profile step runs its portable substitute")
-class CleanTreeStepRunsAlone(unittest.TestCase):
-    """The workload profile refuses a checkout with untracked files, so it must
-    not run beside a step that writes scratch files there (run 45122790288,
-    "checkout has non-ignored source changes")."""
-
-    def test_the_profile_step_waits_for_the_parallel_steps(self) -> None:
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            (root / ".github/workflows").mkdir(parents=True)
-            (root / ".github/workflows/ci-guards.yml").write_text(ALONE_FIXTURE)
-            for args in (["init", "-q"], ["add", "-A"], ["-c", "user.name=t", "-c", "user.email=t@t",
-                                                        "commit", "-qm", "fixture"]):
-                subprocess.run(["git", *args], cwd=root, check=True)
-            completed = subprocess.run(
-                [sys.executable, str(ROOT / "scripts/ci/run_ci_guards.py"), "--root", str(root), "--jobs", "4"],
-                cwd=root, capture_output=True, text=True, timeout=120,
-                env={**os.environ, "CMUX_GUARDS_BASE_SHA": "none"},
-            )
-            output = completed.stdout + completed.stderr
-            self.assertRegex(output, r"  ok .*: Run canonical CMUX CI guard profile", output)
-            self.assertLess(output.index("Scratch writer"), output.index("Run canonical CMUX CI guard profile"), output)
-
-
 class FastWorkflowReportsOnMainPush(unittest.TestCase):
     def test_main_push_keeps_the_standalone_last_green_guard(self) -> None:
         workflow = run_ci_guards.load_yaml(FAST_WORKFLOW)
@@ -392,41 +415,40 @@ class FastWorkflowReportsOnMainPush(unittest.TestCase):
         self.assertTrue(any(r.startswith("scripts/ci/guards-local.sh") for r in runs))
 
 
-class StepTimesOrderTheNextRun(unittest.TestCase):
-    """CI fast guards hit its 5-minute timeout when its longest step started late: the pool now
-    starts the steps that took longest on this machine first, from the times the last run kept."""
+class FeatRoutesSelectTheGroups(unittest.TestCase):
+    """`--feat-routes FILE` runs the `ci` group plus the groups the changed files in FILE route to
+    for a feat-cmux-next pull request (detect_linux_guard_changes.classify_feat)."""
 
-    def test_times_are_kept_per_step_and_merged_with_earlier_runs(self) -> None:
-        unit = run_ci_guards.Unit(job="workflow-guard-tests", group="ci", steps=[])
-        step = lambda name: run_ci_guards.Step(name=name, run="true", env={}, working_directory=None)
-        with tempfile.TemporaryDirectory() as directory:
-            saved = run_ci_guards.TIMES, run_ci_guards.SEED_TIMES
-            run_ci_guards.TIMES = Path(directory) / "times/step-seconds.json"
-            run_ci_guards.SEED_TIMES = Path(directory) / "seed.json"
-            try:
-                self.assertEqual(run_ci_guards.read_times(), {})
-                run_ci_guards.write_times([run_ci_guards.StepResult(unit, step("slow"), True, 90.04, ""),
-                                           run_ci_guards.StepResult(unit, step("skipped"), None, 0.0, "")])
-                run_ci_guards.write_times([run_ci_guards.StepResult(unit, step("fast"), False, 1.0, "")])
-                self.assertEqual(run_ci_guards.read_times(),
-                                 {"workflow-guard-tests / ci: slow": 90.0, "workflow-guard-tests / ci: fast": 1.0})
-                # A fresh runner has only the checked-in seed; a machine's own time wins over it, and
-                # writing keeps only the machine's own times.
-                run_ci_guards.SEED_TIMES.write_text('{"workflow-guard-tests / ci: slow": 300, "workflow-guard-tests / ci: seeded": 50}')
-                self.assertEqual(run_ci_guards.read_times(),
-                                 {"workflow-guard-tests / ci: slow": 90.0, "workflow-guard-tests / ci: fast": 1.0,
-                                  "workflow-guard-tests / ci: seeded": 50.0})
-                run_ci_guards.write_times([])
-                self.assertNotIn("seeded", run_ci_guards.TIMES.read_text())
-                run_ci_guards.TIMES.write_text("not json")
-                self.assertEqual(run_ci_guards.read_times(), {"workflow-guard-tests / ci: slow": 300.0,
-                                                              "workflow-guard-tests / ci: seeded": 50.0})
-            finally:
-                run_ci_guards.TIMES, run_ci_guards.SEED_TIMES = saved
+    def listed(self, changed: list[str] | None) -> str:
+        import contextlib  # noqa: PLC0415
+        import io  # noqa: PLC0415
 
-    def test_the_checked_in_seed_puts_the_long_steps_first(self) -> None:
-        seed = json.loads(run_ci_guards.SEED_TIMES.read_text())
-        self.assertGreaterEqual(seed["workflow-guard-tests / ci: Validate main-fix merge evidence (merged-head checks)"], 60)
+        with tempfile.TemporaryDirectory(prefix="guard-routes-") as temp:
+            path = Path(temp) / "changed.txt"
+            if changed is not None:
+                path.write_text("\n".join(changed) + "\n", encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = run_ci_guards.main(["--list", "--feat-routes", str(path)])
+        self.assertEqual(code, 0)
+        return "\n".join(line for line in out.getvalue().splitlines() if not line.startswith(" "))
+
+    def test_a_watchdog_change_runs_the_ci_and_watchdog_groups(self) -> None:
+        listed = self.listed(["scripts/ci/hung_test_watchdog.py"])
+        self.assertIn("workflow-guard-tests / ci:", listed)
+        self.assertIn("workflow-guard-tests / app-host-watchdog:", listed)
+        self.assertNotIn("workflow-guard-tests / preflight:", listed)
+        self.assertNotIn("release-ios", listed)
+
+    def test_a_missing_file_runs_every_feat_group_but_release_ios(self) -> None:
+        listed = self.listed(None)
+        for label in ("workflow-guard-tests / ci:", "workflow-guard-tests / preflight:",
+                      "workflow-guard-tests / release-tooling:", "workflow-guard-history:",
+                      "workflow-guard-source-lints / dispatch-ownership:"):
+            with self.subTest(label=label):
+                self.assertIn(label, listed)
+        self.assertNotIn("release-ios", listed)
+        self.assertNotIn("release-notary", listed)
 
 
 if __name__ == "__main__":

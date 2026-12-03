@@ -8,8 +8,6 @@ use crate::resource::{
 };
 use crate::{PaneId, ScreenId, SurfaceId, WorkspaceId};
 
-mod tab_scope;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ResourceTarget {
@@ -263,28 +261,7 @@ pub(crate) fn resolve_resource_selectors(
         supplied_pane = Some(resolve_pane(state, raw, supplied_screen)?);
     }
     if let Some(raw) = selectors.tab.as_deref() {
-        let tab = match resolve_tab(state, raw, supplied_pane) {
-            Err(error) if error.code == "selector.not_found" => {
-                let beyond = tab_scope::tab_beyond_current_pane(
-                    state,
-                    selectors,
-                    raw,
-                    supplied_screen,
-                    supplied_workspace,
-                )?;
-                let tab = beyond.ok_or(error)?;
-                // The tab's own pane, screen and workspace scope what follows.
-                supplied_pane = state.resource_indexes.tab_pane.get(&tab).copied();
-                supplied_screen = supplied_pane
-                    .and_then(|pane| state.resource_indexes.pane_screen.get(&pane).copied());
-                supplied_workspace = supplied_screen.and_then(|screen| {
-                    state.resource_indexes.screen_workspace.get(&screen).copied()
-                });
-                tab
-            }
-            resolved => resolved?,
-        };
-        supplied_tab = Some(tab);
+        supplied_tab = Some(resolve_tab(state, raw, supplied_pane)?);
     }
 
     let mut target_terminal = None;
@@ -1110,53 +1087,4 @@ fn public_tab_id(state: &State, slot: SurfaceId) -> Result<&TabPublicId, Resourc
         .tab_ids
         .get(&slot)
         .ok_or_else(|| ResourceError::not_found("tab", "<resolved>"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn rejects_selectors_below_target_depth() {
-        let selectors = ResourceSelectors {
-            machine: Some("machine-1".into()),
-            session: Some("session-1".into()),
-            workspace: Some("workspace-1".into()),
-            pane: Some("pane-1".into()),
-            ..Default::default()
-        };
-
-        let error = selectors.unexpected_below(ResourceTarget::Workspace);
-        assert_eq!(error, Some("pane"));
-    }
-
-    #[test]
-    fn requires_target_selector_at_target_depth() {
-        let selectors = ResourceSelectors {
-            machine: Some("machine-1".into()),
-            session: Some("session-1".into()),
-            ..Default::default()
-        };
-
-        let error = require_target_selector(&selectors, ResourceTarget::Workspace)
-            .expect_err("workspace target without workspace selector must fail");
-        assert!(error.to_string().contains("missing required workspace selector"));
-    }
-
-    #[test]
-    fn singleton_name_matches_only_expected_name_and_id_matches_public_id() {
-        let public_id = String::from("session_0123456789abcdef0123456789abcdef");
-        let by_name = resolve_singleton("session", "name:dev", &public_id, Some("dev"), Ok)
-            .expect("matching name resolves");
-        assert_eq!(by_name, public_id);
-
-        let by_id = resolve_singleton("session", &public_id, &public_id, Some("other"), Ok)
-            .expect("matching public id resolves");
-        assert_eq!(by_id, public_id);
-
-        let mismatch =
-            resolve_singleton("session", &format!("name:{public_id}"), &public_id, Some("dev"), Ok)
-                .expect_err("public id must not match as a name");
-        assert_eq!(mismatch.code, "selector.not_found");
-    }
 }

@@ -1,11 +1,23 @@
+import { PIERRE_DIFFS_SCROLLER_CSS, PIERRE_TREES_SCROLLER_CSS } from "./scrollers";
+import { DIFF_NUMBER_TINT, DIFF_WEIGHT_CSS, diffModeTint } from "./diffWeight";
 import type { CodeViewOptions } from "@pierre/diffs";
 import type { WorkerInitializationRenderOptions } from "@pierre/diffs/worker";
-import { appearanceBackgroundColor, readableColor, type DiffViewerAppearance } from "./appearance";
+import {
+  appearanceBackgroundColor,
+  readableColor,
+  type DiffChangeColors,
+  type DiffViewerAppearance,
+} from "./appearance";
+import { pageSyntaxVariable, syntaxRoleColors, syntaxTokenRules, type SyntaxRoleName } from "./syntax-theme";
 
 export type DiffViewerOptions = {
   collapsed: boolean;
+  /** Diff Colors, the Settings-only add/remove palette (appearance.ts `setDiffChangeColors`). */
+  colors: DiffChangeColors;
   diffIndicators: "bars" | "classic" | "none";
   expandUnchanged: boolean;
+  /** The delineated diff: files in kind order, code first (diff-kind-groups.ts). */
+  groupByKind: boolean;
   layout: "split" | "unified";
   lineNumbers: boolean;
   showBackgrounds: boolean;
@@ -13,12 +25,13 @@ export type DiffViewerOptions = {
   wordWrap: boolean;
 };
 
-export function codeViewOptions(
-  options: DiffViewerOptions,
-  appearance: DiffViewerAppearance,
-): CodeViewOptions<any> {
+/** Height of a file header row; also the virtualizer's header metric. */
+export const DIFF_FILE_HEADER_HEIGHT = 38;
+
+export function codeViewOptions(options: DiffViewerOptions, appearance: DiffViewerAppearance): CodeViewOptions<any> {
   return {
     layout: { paddingTop: 0, gap: 1, paddingBottom: 0 },
+    itemMetrics: { diffHeaderHeight: DIFF_FILE_HEADER_HEIGHT },
     diffStyle: options.layout,
     diffIndicators: options.diffIndicators,
     overflow: options.wordWrap ? "wrap" : "scroll",
@@ -28,12 +41,20 @@ export function codeViewOptions(
     lineHoverHighlight: "number",
     enableLineSelection: true,
     enableGutterUtility: true,
-    lineDiffType: options.wordDiffs ? "word" : "none",
+    lineDiffType: lineDiffType(options),
     stickyHeaders: true,
     unsafeCSS: codeViewUnsafeCSS(),
     theme: appearance.theme as any,
     themeType: "system",
   };
+}
+
+/**
+ * Word changes: `word-alt`, which joins changed words split only by a space into one mark, so a
+ * renamed call reads as one change rather than a row of fragments (GitHub's look); `none` when off.
+ */
+function lineDiffType(options: Pick<DiffViewerOptions, "wordDiffs">): "word-alt" | "none" {
+  return options.wordDiffs ? "word-alt" : "none";
 }
 
 export function workerHighlighterOptions(
@@ -45,7 +66,7 @@ export function workerHighlighterOptions(
     langs: langs as WorkerInitializationRenderOptions["langs"],
     theme: appearance.theme as any,
     preferredHighlighter: "shiki-wasm",
-    lineDiffType: options.wordDiffs ? "word" : "none",
+    lineDiffType: lineDiffType(options),
     maxLineDiffLength: 1000,
     tokenizeMaxLineLength: 1000,
     useTokenTransformer: false,
@@ -55,41 +76,60 @@ export function workerHighlighterOptions(
 export function codeViewUnsafeCSS(): string {
   return `
     :host {
+      /* Code rows and separators are clear over the page's one backdrop
+         (only html paints it, so a translucent backdrop never stacks). */
       --diffs-light-bg: transparent;
       --diffs-dark-bg: transparent;
       --diffs-bg-buffer-override: color-mix(in srgb, var(--cmux-diff-fg) 12%, transparent);
       --diffs-bg-context-override: transparent;
       --diffs-bg-context-gutter-override: transparent;
-      --cmux-diff-surface-bg: transparent;
-      --cmux-diff-header-bg: color-mix(in srgb, var(--cmux-diff-bg) 42%, transparent);
-      --diffs-bg-separator-override: var(--cmux-diff-surface-bg);
+      --diffs-bg-separator-override: transparent;
+      background-color: transparent;
       --diffs-addition-color-override: light-dark(var(--cmux-diff-addition-fg-light), var(--cmux-diff-addition-fg-dark));
       --diffs-deletion-color-override: light-dark(var(--cmux-diff-deletion-fg-light), var(--cmux-diff-deletion-fg-dark));
-      --diffs-fg-number-addition-override: var(--diffs-addition-base);
-      --diffs-fg-number-deletion-override: var(--diffs-deletion-base);
-      --diffs-bg-addition-override: color-mix(in srgb, var(--diffs-addition-base) 34%, transparent);
-      --diffs-bg-deletion-override: color-mix(in srgb, var(--diffs-deletion-base) 34%, transparent);
-      --diffs-bg-addition-emphasis-override: color-mix(in srgb, var(--diffs-addition-base) 30%, transparent);
-      --diffs-bg-deletion-emphasis-override: color-mix(in srgb, var(--diffs-deletion-base) 30%, transparent);
+      /* Calm tints and regular weight (diffWeight.ts), the same as the agent pane's diffs. */
+      --cmux-diff-number-addition: color-mix(in srgb, var(--diffs-addition-base) ${DIFF_NUMBER_TINT}%, var(--diffs-fg-number));
+      --cmux-diff-number-deletion: color-mix(in srgb, var(--diffs-deletion-base) ${DIFF_NUMBER_TINT}%, var(--diffs-fg-number));
+      --diffs-fg-number-addition-override: var(--cmux-diff-number-addition);
+      --diffs-fg-number-deletion-override: var(--cmux-diff-number-deletion);
+      --diffs-bg-addition-override: ${diffModeTint("var(--diffs-addition-base)", "line")};
+      --diffs-bg-deletion-override: ${diffModeTint("var(--diffs-deletion-base)", "line")};
+      --diffs-bg-addition-number-override: ${diffModeTint("var(--diffs-addition-base)", "gutter")};
+      --diffs-bg-deletion-number-override: ${diffModeTint("var(--diffs-deletion-base)", "gutter")};
+      --diffs-bg-addition-emphasis-override: ${diffModeTint("var(--diffs-addition-base)", "word")};
+      --diffs-bg-deletion-emphasis-override: ${diffModeTint("var(--diffs-deletion-base)", "word")};
     }
-    :host,
+    ${DIFF_WEIGHT_CSS}
     pre,
     code {
       background-color: transparent;
     }
+    /* R139: the page selects nothing by default (pages/shared/desktop.css) and the shadow
+       root inherits that; the code text of each line is content, so it opts back in. Line
+       numbers, separators and buffers stay chrome (Pierre keeps them user-select: none). */
+    [data-line] {
+      -webkit-user-select: text;
+      user-select: text;
+      cursor: text;
+    }
+    /* The file header is never transparent (Lawrence): it paints the
+       backdrop composited onto the theme color at full alpha, so scrolled
+       code never shows through it, even over a see-through window. Its
+       content is the slotted FileHeader (renderCustomHeader), so the row's
+       height is fixed to the virtualizer's diffHeaderHeight metric. */
     [data-diffs-header] {
-      container-type: scroll-state;
-      container-name: sticky-header;
-      min-height: 30px;
-      background-color: var(--cmux-diff-header-bg) !important;
-      -webkit-backdrop-filter: blur(8px) saturate(1.08);
-      backdrop-filter: blur(8px) saturate(1.08);
+      height: var(--cmux-diff-file-header-height, ${DIFF_FILE_HEADER_HEIGHT}px);
+      min-height: 0;
+      display: flex;
+      align-items: stretch;
+      background-color: var(--cmux-diff-solid-bg);
+      border-bottom: 1px solid var(--cmux-diff-border);
     }
     [data-line-type='change-addition']:where([data-column-number], [data-gutter-buffer]) {
-      color: var(--diffs-addition-base);
+      color: var(--cmux-diff-number-addition);
     }
     [data-line-type='change-deletion']:where([data-column-number], [data-gutter-buffer]) {
-      color: var(--diffs-deletion-base);
+      color: var(--cmux-diff-number-deletion);
     }
     [data-gutter-buffer='buffer'] {
       background-position: 5px 0;
@@ -133,68 +173,98 @@ export function codeViewUnsafeCSS(): string {
     [data-separator='line-info'] [data-expand-button] {
       background-color: transparent;
     }
-    [data-diffs-header=default],
-    [data-diffs-header=default] [data-additions-count],
-    [data-diffs-header=default] [data-deletions-count],
+    [data-diffs-header],
     [data-separator-wrapper],
     [data-separator-content],
     [data-unmodified-lines],
     [data-expand-button] {
       font-family: var(--diffs-header-font-family, var(--diffs-header-font-fallback));
     }
+    ${PIERRE_DIFFS_SCROLLER_CSS}
   `;
 }
 
+/**
+ * Narrow tree overrides the CSS-variable surface cannot express (see the
+ * `#file-list` host variables in styles.css for colors, weights and spacing).
+ */
 export function fileTreeUnsafeCSS(): string {
   return `
     :host {
       display: block;
       height: 100%;
       min-height: 0;
-      --cmux-diff-tree-sticky-bg: var(--cmux-diff-bg);
-      background-color: var(--cmux-diff-sidebar-bg);
-    }
-    [data-file-tree-search-container][data-open='false'] {
-      display: none;
-    }
-    [data-file-tree-search-container] {
-      margin: 0 4px 8px 0;
-      padding: 0 5px 8px 1px;
-      border-bottom: 1px solid var(--trees-border-color);
+      background-color: var(--cmux-diff-files-bg, var(--cmux-diff-solid-bg));
+      /* Icon hues from the terminal theme (styles.css \`--cmux-file-icon-*\`), as in file headers. */
+      --trees-icon-gray: var(--cmux-file-icon-gray);
+      --trees-icon-red: var(--cmux-file-icon-red);
+      --trees-icon-vermilion: var(--cmux-file-icon-vermilion);
+      --trees-icon-orange: var(--cmux-file-icon-orange);
+      --trees-icon-yellow: var(--cmux-file-icon-yellow);
+      --trees-icon-green: var(--cmux-file-icon-green);
+      --trees-icon-teal: var(--cmux-file-icon-teal);
+      --trees-icon-cyan: var(--cmux-file-icon-cyan);
+      --trees-icon-blue: var(--cmux-file-icon-blue);
+      --trees-icon-indigo: var(--cmux-file-icon-indigo);
+      --trees-icon-purple: var(--cmux-file-icon-purple);
+      --trees-icon-pink: var(--cmux-file-icon-pink);
+      --trees-icon-mauve: var(--cmux-file-icon-mauve);
     }
     [data-file-tree-virtualized-scroll='true'] {
       height: 100%;
       min-height: 0;
       overflow: auto;
-      background-color: var(--cmux-diff-sidebar-bg);
+      background-color: var(--cmux-diff-files-bg, var(--cmux-diff-solid-bg));
       padding-inline-start: 0;
-      padding-inline-end: 2px;
-      margin-inline-end: 2px;
+      padding-inline-end: 0;
       scrollbar-gutter: stable;
     }
     [data-item-section='content'] {
       flex: 1 1 auto;
       min-width: 0;
     }
-    [data-item-section='git'] {
-      opacity: 0.75;
+    /* R139: rows are chrome, an arrow cursor like a native source list. */
+    [data-type='item'] {
+      cursor: default;
     }
-    [data-item-type='folder'] {
-      color: color-mix(in lab, var(--trees-fg) 85%, var(--trees-bg));
-      font-weight: 500;
+    /* Folder names are bright, file names dim (the selected row is bright
+       through --trees-selected-fg). The tree has no folder color variable. */
+    [data-item-type='folder'] > [data-item-section='content'] {
+      color: var(--trees-selected-fg);
+    }
+    /* "+N -N" (the row decoration, file-tree-stats.ts), right-aligned. */
+    [data-item-section='decoration'] {
+      flex: 0 0 auto;
+      padding-inline-end: 1.5px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    [data-item-section='decoration'] svg {
+      display: block;
     }
     [data-file-tree-sticky-overlay-content] {
-      background-color: var(--cmux-diff-tree-sticky-bg) !important;
+      background-color: var(--cmux-diff-files-bg, var(--cmux-diff-solid-bg)) !important;
       box-shadow: 0 1px 0 var(--trees-border-color);
     }
+    ${PIERRE_TREES_SCROLLER_CSS}
   `;
 }
 
-export function shikiThemeFromGhostty(theme: any, appearance: DiffViewerAppearance) {
+/// A Shiki theme from a terminal theme. Token colors are page variables (`syntaxTokenColors`)
+/// unless `variables` is false, for a renderer that needs literal colors (Monaco).
+export function shikiThemeFromGhostty(
+  theme: any,
+  appearance: DiffViewerAppearance,
+  { variables = true }: { variables?: boolean } = {},
+) {
   const palette = theme.palette ?? {};
   const renderedBackground = appearanceBackgroundColor(theme.background, appearance);
   const contrastBackground = themeBackgroundForContrast(theme);
-  const foreground = readableColor(theme.foreground, contrastBackground, theme.type === "light" ? "#000000" : "#ffffff");
+  const foreground = readableColor(
+    theme.foreground,
+    contrastBackground,
+    theme.type === "light" ? "#000000" : "#ffffff",
+  );
   const tokenColor = (value: unknown, fallback = foreground) => readableColor(value, contrastBackground, fallback);
   return {
     name: theme.name,
@@ -227,46 +297,27 @@ export function shikiThemeFromGhostty(theme: any, appearance: DiffViewerAppearan
       "editor.selectionBackground": theme.selectionBackground,
       "editor.selectionForeground": theme.selectionForeground,
     },
-    tokenColors: [
-      { settings: { foreground, background: renderedBackground } },
-      { scope: ["comment", "punctuation.definition.comment"], settings: { foreground: tokenColor(palette["8"]), fontStyle: "italic" } },
-      { scope: ["string", "constant.other.symbol"], settings: { foreground: tokenColor(palette["2"]) } },
-      { scope: ["constant.numeric", "constant.language", "support.constant"], settings: { foreground: tokenColor(palette["3"]) } },
-      { scope: ["keyword", "storage", "storage.type"], settings: { foreground: tokenColor(palette["5"]) } },
-      { scope: ["entity.name.function", "support.function"], settings: { foreground: tokenColor(palette["4"]) } },
-      { scope: ["entity.name.type", "entity.name.class", "support.type"], settings: { foreground: tokenColor(palette["6"]) } },
-      {
-        scope: ["markup.heading", "punctuation.definition.heading"],
-        settings: { foreground: tokenColor(palette["12"], tokenColor(palette["4"])), fontStyle: "bold" },
-      },
-      {
-        scope: ["markup.bold", "punctuation.definition.bold"],
-        settings: { foreground: tokenColor(palette["11"], tokenColor(palette["3"])), fontStyle: "bold" },
-      },
-      {
-        scope: ["markup.italic", "punctuation.definition.italic"],
-        settings: { foreground: tokenColor(palette["13"], tokenColor(palette["5"])), fontStyle: "italic" },
-      },
-      {
-        scope: ["markup.inline.raw", "markup.raw", "markup.fenced_code", "markup.raw.block"],
-        settings: { foreground: tokenColor(palette["10"], tokenColor(palette["2"])) },
-      },
-      {
-        scope: ["markup.underline.link", "string.other.link", "markup.link"],
-        settings: { foreground: tokenColor(palette["14"], tokenColor(palette["6"])) },
-      },
-      {
-        scope: ["markup.quote", "punctuation.definition.quote"],
-        settings: { foreground: tokenColor(palette["8"]), fontStyle: "italic" },
-      },
-      {
-        scope: ["markup.list", "punctuation.definition.list", "markup.table"],
-        settings: { foreground: tokenColor(palette["9"], tokenColor(palette["1"])) },
-      },
-      { scope: ["variable", "meta.definition.variable"], settings: { foreground } },
-      { scope: ["invalid", "message.error"], settings: { foreground: tokenColor(palette["9"], tokenColor(palette["1"])) } },
-    ],
+    tokenColors: syntaxTokenColors(theme, foreground, renderedBackground, contrastBackground, variables),
   };
+}
+
+/// Shiki token rules colored from the terminal's ANSI palette (syntax-theme.ts): each rule reads
+/// its role's page variable (`--cmux-syntax-{light,dark}-<role>`, set by applyDiffViewerAppearance
+/// with every host theme change), with this theme's color behind it, so a palette change recolors
+/// code without registering a new theme.
+function syntaxTokenColors(
+  theme: any,
+  foreground: string,
+  renderedBackground: string,
+  contrastBackground: string,
+  variables: boolean,
+) {
+  const type = theme.type === "light" ? "light" : "dark";
+  const colors = syntaxRoleColors(theme.palette ?? {}, type, contrastBackground, foreground);
+  const color = (role: SyntaxRoleName) =>
+    variables ? `var(${pageSyntaxVariable(type, role)}, ${colors[role]})` : colors[role];
+  // Plain text reads the `variable` role (the foreground), so it follows a theme change too.
+  return syntaxTokenRules({ foreground: color("variable"), background: renderedBackground }, color);
 }
 
 function themeBackgroundForContrast(theme: any): string {

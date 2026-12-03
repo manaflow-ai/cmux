@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 
@@ -10,9 +9,11 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui.yml"
+FOCUSED_SCRIPT = ROOT / "scripts" / "ci" / "cmux-tui-focused-test.sh"
 
 FOCUSED_SENTINEL_STEPS = (
     "focused Linux journal process-fence test",
+    "focused macOS journal process-fence tests",
     "focused journal writer shutdown test",
     "focused final journal ownership tests",
 )
@@ -34,10 +35,84 @@ def test_ignored_only_listing_has_no_runnable_test_names() -> None:
 
 
 def test_workflow_rejects_ignored_only_filter_from_name_difference() -> None:
-    workflow = WORKFLOW.read_text(encoding="utf-8")
+    script = FOCUSED_SCRIPT.read_text(encoding="utf-8")
 
-    assert 'comm -23 "$normal_names" "$ignored_names"' in workflow
-    assert 'if [[ ! -s "$runnable_names" && -s "$ignored_names" ]]; then' in workflow
+    assert 'comm -23 "$normal_names" "$ignored_names"' in script
+    assert 'if [[ ! -s "$runnable_names" && -s "$ignored_names" ]]; then' in script
+
+
+def test_macos_job_runs_the_focused_filter() -> None:
+    """cx-jcfoz: a filtered dispatch ran the filter on Linux only and reported macOS green."""
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    for job_name in ("test", "macos"):
+        steps = workflow["jobs"][job_name]["steps"]
+        runs = [step for step in steps if "cmux-tui-focused-test.sh" in str(step.get("run", ""))]
+        assert len(runs) == 1, job_name
+        step = runs[0]
+        assert step["working-directory"] == "cmux-tui"
+        assert '"$TEST_FILTER"' in step["run"]
+        assert step["env"]["TEST_FILTER"] == "${{ inputs.test_filter }}"
+    macos_step = next(step for step in workflow["jobs"]["macos"]["steps"] if "cmux-tui-focused-test.sh" in str(step.get("run", "")))
+    assert macos_step["if"] == "inputs.mode == 'focused'"
+
+
+def _run_focused(listing: str, ignored: str, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
+    """Run the focused script against a fake cargo that prints LISTING / IGNORED for --list."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        log = root / "cargo.log"
+        cargo = root / "cargo"
+        cargo.write_text(
+            "#!/usr/bin/env bash\n"
+            f'echo "$*" >> "{log}"\n'
+            'case "$*" in\n'
+            f'  *"--list --ignored"*) printf "%b" "{ignored}" ;;\n'
+            f'  *"--list"*) printf "%b" "{listing}" ;;\n'
+            "esac\n",
+            encoding="utf-8",
+        )
+        cargo.chmod(0o755)
+        result = subprocess.run(
+            ["bash", str(FOCUSED_SCRIPT), "some_filter", "--test-threads=2"],
+            check=False,
+            capture_output=True,
+            text=True,
+            env={"PATH": f"{root}:/usr/bin:/bin", "RUNNER_TEMP": str(root), **(extra_env or {})},
+        )
+        calls = log.read_text(encoding="utf-8") if log.exists() else ""
+    return result.returncode, calls
+
+
+def test_focused_script_fails_when_the_filter_selects_nothing() -> None:
+    code, calls = _run_focused("", "")
+    assert code == 1
+    assert "some_filter -- --test-threads=2" not in calls
+
+
+def test_a_host_that_compiles_none_of_the_filtered_tests_passes_when_allowed() -> None:
+    """Linux-only test files (#![cfg(target_os = "linux")]) compile to nothing on macOS.
+
+    A focused dispatch for bring_back_journey or cloud_move_journey ran them on Linux
+    and then failed macOS with "selected no Rust tests". The macOS job allows a host
+    with no matching test; Linux stays strict, so a typo still fails the dispatch.
+    """
+    code, calls = _run_focused("", "", {"CMUX_TUI_FOCUSED_ALLOW_NONE_ON_HOST": "1"})
+    assert code == 0
+    assert "some_filter -- --test-threads=2" not in calls
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    for job_name, allowed in (("macos", "1"), ("test", None)):
+        step = next(
+            step
+            for step in workflow["jobs"][job_name]["steps"]
+            if "cmux-tui-focused-test.sh" in str(step.get("run", ""))
+        )
+        assert step["env"].get("CMUX_TUI_FOCUSED_ALLOW_NONE_ON_HOST") == allowed, job_name
+
+
+def test_focused_script_runs_the_selected_tests_with_extra_args() -> None:
+    code, calls = _run_focused("tui::a_test: test\\n", "")
+    assert code == 0
+    assert "test --workspace --locked some_filter -- --test-threads=2" in calls
 
 
 def test_ignored_only_guard_returns_failure() -> None:
@@ -76,18 +151,22 @@ def test_journal_sentinels_are_focused_only_and_full_uses_isolated_core_runner()
     job = _test_job()
     steps = {step.get("name"): step for step in job["steps"]}
 
-    # The sentinels run in focused mode on Linux only: a focused run holds a Mac
-    # only for setup, clippy and the filtered tests (2026-11-09 Mac queue).
-    for name in FOCUSED_SENTINEL_STEPS:
+    linux_condition = str(steps[FOCUSED_SENTINEL_STEPS[0]]["if"])
+    assert "inputs.mode == 'focused'" in linux_condition
+    assert "runner.os == 'Linux'" in linux_condition
+
+    macos_condition = str(steps[FOCUSED_SENTINEL_STEPS[1]]["if"])
+    assert "inputs.mode == 'focused'" in macos_condition
+    assert "runner.os == 'macOS'" in macos_condition
+
+    for name in FOCUSED_SENTINEL_STEPS[2:]:
         condition = str(steps[name]["if"])
         assert "inputs.mode == 'focused'" in condition
-        assert "runner.os == 'Linux'" in condition
         assert "full" not in condition
-    focused_only = [step.get("name") for step in job["steps"] if "inputs.mode == 'focused'" in str(step.get("if", ""))]
-    assert sorted(focused_only) == sorted(FOCUSED_SENTINEL_STEPS)
 
-    final_sentinels = steps[FOCUSED_SENTINEL_STEPS[2]]["run"]
-    assert "cargo-test-deadline.sh -p cmux-tui-core --test browser_runtime" in final_sentinels
+    final_sentinels = steps[FOCUSED_SENTINEL_STEPS[3]]["run"]
+    # fc36c16ddea8: hand-picked selections go through cargo-test-selected.sh (fails on zero tests).
+    assert "cargo-test-selected.sh -p cmux-tui-core --test browser_runtime" in final_sentinels
     assert "socket_browser_attach_streams_frames_input_and_cell_pixels" in final_sentinels
 
     cargo_test = steps["cargo test"]["run"]
@@ -108,6 +187,7 @@ def test_tui_status_names_remain_stable() -> None:
 def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> None:
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     lint = workflow["jobs"]["lint"]
+    macos = workflow["jobs"]["macos"]
     test = workflow["jobs"]["test"]
     gate = workflow["jobs"]["hosted-verification"]
 
@@ -118,21 +198,34 @@ def test_lint_is_one_required_job_and_os_matrix_only_runs_behavior_tests() -> No
     assert lint["needs"] == "validate-inputs"
     assert lint["name"] == "lint (${{ matrix.os }})"
     assert lint["strategy"]["fail-fast"] is False
-    # The runners are expressions: the macOS row takes the owned side lane on
-    # attempt 1 and Blacksmith macOS 15 otherwise; the Linux row is the owned Linux pool (#66668 dropped Blacksmith).
-    rows = lint["strategy"]["matrix"]["include"]
-    assert [row["os"] for row in rows] == ["macos", "linux"]
-    assert all(set(row) == {"os", "runner"} for row in rows), rows
-    assert "vars.CI_SIDE_LANE_RUNNER" in rows[0]["runner"], rows[0]
-    assert rows[0]["runner"].endswith("'blacksmith-6vcpu-macos-15' }}"), rows[0]
-    assert rows[1]["runner"].endswith("'cmux-linux' }}"), rows[1]
+    assert lint["strategy"]["matrix"]["include"] == [
+        {
+            "os": "linux",
+            "runner": "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || contains(vars.LINUX_RUNNER, '32vcpu') && vars.LINUX_RUNNER || 'blacksmith-32vcpu-ubuntu-2404' }}",
+        },
+    ]
+    # Same OS matrix; only lint honors a LINUX_RUNNER override.
+    oses = lambda job: [row["os"] for row in job["strategy"]["matrix"]["include"]]
+    assert oses(test) == oses(lint) == ["linux"]
     assert "cargo fmt --check" in lint_commands
     assert "cargo clippy --workspace --all-targets --locked -- -D warnings" in lint_commands
+    # Formatting is gated once, by lint; a format diff must not stop the tests.
     assert "cargo fmt --check" not in test_commands
     assert "cargo clippy --workspace --all-targets --locked -- -D warnings" not in test_commands
+    macos_commands = "\n".join(str(step.get("run", "")) for step in macos["steps"])
+    assert macos["name"] == "macOS lint and tests"
+    # Formatting is host-independent and runs once, on Linux (#17095).
+    assert "cargo fmt --check" not in macos_commands
+    assert "cargo clippy --workspace --all-targets --locked -- -D warnings" in macos_commands
+    assert "platform::tests::" in macos_commands
+    # mac_process_scope / macos_pty_ unit tests were deleted with the unit suites (c38b54db5a6e, cx-034r).
+    assert "a_daemon_integrated_zsh_titles_a_long_command_with_every_argument" in macos_commands
     assert "lint" in gate["needs"]
+    assert "macos" in gate["needs"]
     assert gate["env"]["LINT_RESULT"] == "${{ needs.lint.result }}"
+    assert gate["env"]["MACOS_RESULT"] == "${{ needs.macos.result }}"
     assert 'require_success "lint" "$LINT_RESULT"' in gate_commands
+    assert 'require_success "macOS lint and tests" "$MACOS_RESULT"' in gate_commands
 
 
 def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
@@ -142,9 +235,9 @@ def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
     steps = lint["steps"]
     matrix = lint["strategy"]["matrix"]["include"]
 
-    assert {entry["os"] for entry in matrix} == {"linux", "macos"}
+    assert {entry["os"] for entry in matrix} == {"linux"}
     for entry in matrix:
-        runner_os = "Linux" if entry["os"] == "linux" else "macOS"
+        runner_os = "Linux"
         linux_dependency_steps = [
             step
             for step in steps
@@ -153,9 +246,7 @@ def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
         assert len(linux_dependency_steps) == 1
         assert linux_dependency_steps[0]["if"] == "runner.os == 'Linux'"
         if runner_os == "Linux":
-            assert "'cmux-linux'" in entry["runner"]
-        else:
-            assert "macos-15" in entry["runner"]
+            assert "ubuntu-2404" in entry["runner"]
 
         clippy_steps = [step for step in steps if step.get("name") == "cargo clippy"]
         assert len(clippy_steps) == 1
@@ -163,289 +254,133 @@ def test_lint_matrix_runs_clippy_with_each_host_cfg() -> None:
         assert "cargo clippy --workspace --all-targets --locked -- -D warnings" in clippy_steps[0]["run"]
 
 
-def _cargo_test_step() -> dict:
-    [step] = [step for step in _test_job()["steps"] if step.get("name") == "cargo test"]
-    return step
+MACOS_RELAY_RUNNER = (
+    "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+    "vars.CI_PR_POOL_OWNED == '1' && "
+    "contains(fromJSON('[\"pull_request\",\"push\",\"schedule\",\"workflow_dispatch\"]'), github.event_name) && "
+    "github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || "
+    "vars.MACOS_RUNNER_BACKGROUND || 'blacksmith-6vcpu-macos-15' }}"
+)
 
 
-def _run_cargo_test_step(host_os: str, listing: str, ignored: str) -> tuple[int, str, str]:
-    """Run the test job's `cargo test` step in focused mode against a fake cargo.
+def test_macos_runs_the_chatmux_relay_tests() -> None:
+    """The relay crate's tests run on macOS again.
 
-    The fake prints LISTING for `--list` and IGNORED for `--list --ignored`.
-    Returns the exit code, the cargo calls and what the step wrote to $GITHUB_OUTPUT.
+    9f4acf5b2787 (#17051) dropped the `test (macos)` matrix entry, and with it
+    the only macOS run of `cargo test -p chatmux-relay` (full mode, and focused
+    mode with the chatmux_relay selector). The relay job takes the owned minis
+    through CI_SIDE_LANE_RUNNER on attempt 1, and a rerun returns to the
+    background lane.
     """
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        log = root / "cargo.log"
-        github_output = root / "github-output"
-        github_output.write_text("", encoding="utf-8")
-        cargo = root / "cargo"
-        cargo.write_text(
-            "#!/usr/bin/env bash\n"
-            f'echo "$*" >> "{log}"\n'
-            'case "$*" in\n'
-            f'  *"--list --ignored"*) printf "%b" "{ignored}" ;;\n'
-            f'  *"--list"*) printf "%b" "{listing}" ;;\n'
-            "esac\n",
-            encoding="utf-8",
-        )
-        cargo.chmod(0o755)
-        script = root / "step.sh"
-        script.write_text(_cargo_test_step()["run"], encoding="utf-8")
-        # The step runs in cmux-tui/ and calls ../scripts/ci/cargo-test-deadline.sh, as in the checkout.
-        work = root / "cmux-tui"
-        work.mkdir()
-        (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
-        result = subprocess.run(
-            ["bash", "-e", "-o", "pipefail", str(script)],
-            check=False,
-            capture_output=True,
-            text=True,
-            cwd=work,
-            env={
-                "PATH": f"{root}:/usr/bin:/bin",
-                "RUNNER_TEMP": str(root),
-                "GITHUB_OUTPUT": str(github_output),
-                "MODE": "focused",
-                "TEST_FILTER": "some_filter",
-                "HOST_OS": host_os,
-            },
-        )
-        calls = log.read_text(encoding="utf-8") if log.exists() else ""
-        outputs = github_output.read_text(encoding="utf-8")
-    return result.returncode, calls, outputs
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["macos-relay"]
+    gate = workflow["jobs"]["hosted-verification"]
+
+    assert job["name"] == "chatmux-relay tests (macOS)"
+    assert job["needs"] == "validate-inputs"
+    assert job["runs-on"] == MACOS_RELAY_RUNNER
+    condition = str(job["if"])
+    assert "inputs.mode == 'full'" in condition
+    assert "inputs.test_filter == 'chatmux_relay'" in condition
+    assert "inputs.test_filter == 'chatmux-relay'" in condition
+
+    steps = {step.get("name"): step for step in job["steps"]}
+    assert steps["Require exact checkout"]["run"] == 'test "$(git rev-parse HEAD)" = "$EXACT_COMMIT"'
+    relay = steps["cargo test -p chatmux-relay"]
+    assert relay["working-directory"] == "cmux-tui"
+    assert "cargo test -p chatmux-relay --locked" in relay["run"]
+
+    gate_commands = "\n".join(str(step.get("run", "")) for step in gate["steps"])
+    assert "macos-relay" in gate["needs"]
+    assert gate["env"]["MACOS_RELAY_RESULT"] == "${{ needs.macos-relay.result }}"
+    assert gate["env"]["TEST_FILTER"] == "${{ inputs.test_filter }}"
+    assert 'require_success "macOS chatmux-relay tests" "$MACOS_RELAY_RESULT"' in gate_commands
 
 
-def test_a_host_with_no_matching_test_passes_and_reports_its_count() -> None:
-    """Host-only tests (Linux-only files, macOS-only tests) compile to nothing on the other host.
+ARTIFACTS_WORKFLOW = ROOT / ".github" / "workflows" / "cmux-tui-artifacts.yml"
 
-    A macOS-only filter (macos_app_support_loads_after_xdg, feat run 42626993043)
-    failed the Linux leg with "selected no Rust tests". Each leg now passes a host
-    with no matching test and writes selected_<os>=N; hosted verification fails the
-    run only when both hosts selected 0 (port of #39706).
+
+def test_artifacts_macos_legs_take_the_side_lane_on_attempt_one() -> None:
+    """Attempt 1 takes the owned minis' side lane; a rerun goes to Blacksmith macOS 15.
+
+    Never vars.MACOS_RUNNER_PR, the nightly build's 12 vCPU macOS 26 label,
+    and neither names the retired glaeda-aws pools.
     """
-    two = "tui::a: test\\ntui::b: test\\n"
-    code, calls, outputs = _run_cargo_test_step("linux", two, "")
-    assert code == 0 and "selected_linux=2" in outputs.splitlines(), (code, outputs)
-    assert "test --workspace --locked --no-fail-fast some_filter\n" in calls, calls
-    code, _, outputs = _run_cargo_test_step("macos", two, "tui::b: test\\n")
-    assert code == 0 and "selected_macos=1" in outputs.splitlines(), (code, outputs)
-    code, calls, outputs = _run_cargo_test_step("macos", "", "")
-    assert code == 0 and "selected_macos=0" in outputs.splitlines(), (code, outputs)
-    assert "test --workspace --locked --no-fail-fast some_filter\n" not in calls, calls
-    # A filter that matches only ignored tests still fails on its host.
-    code, _, _ = _run_cargo_test_step("linux", "tui::a: test\\n", "tui::a: test\\n")
-    assert code == 1
+    workflow = yaml.safe_load(ARTIFACTS_WORKFLOW.read_text(encoding="utf-8"))
+    builds = [
+        job for job in workflow["jobs"].values()
+        if isinstance(job, dict) and "macos_runner" in (job.get("with") or {})
+    ]
+    assert builds
+    for job in builds:
+        assert job["with"]["macos_runner"] == (
+            "${{ inputs.macos_runner || github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+            "vars.CI_PR_POOL_OWNED == '1' && "
+            "contains(fromJSON('[\"pull_request\",\"push\",\"schedule\",\"workflow_dispatch\"]'), github.event_name) && "
+            "github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || "
+            "'blacksmith-6vcpu-macos-15' }}"
+        )
+        assert job["with"]["macos_retry_runner"] == (
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+            "'blacksmith-6vcpu-macos-15' }}"
+        )
 
 
-def _run_full_step(workspace_red: bool, core_red: bool) -> tuple[int, str]:
-    """Run the test job's full-mode `cargo test` step with a fake cargo and a fake core binary.
+def test_dogfood_artifacts_never_wait_for_the_side_lane() -> None:
+    """The release-path dogfood build goes straight to Blacksmith macOS 15.
 
-    The real wrapper, deadline runner and isolated core runner run (python3 is real). The
-    fake cargo fails the workspace call when WORKSPACE_RED, and reports one fake
-    cmux-tui-core test binary for `--no-run`; that binary fails `a_core_test` when
-    CORE_RED. Returns the exit code and the log of cargo calls and core tests run.
+    On the owned side lane, focused runs' dogfood builds sat queued until the
+    run was cancelled (up to 120 min; one success waited 92 min for a 25 min
+    build) while the fast tier queued behind them (#20612). They no longer take
+    the PR pool either: vars.MACOS_RUNNER_PR names the 12 vCPU macOS 26 label
+    the nightly app build needs.
     """
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        log = root / "calls.log"
-        work = root / "cmux-tui"
-        core_src = work / "crates" / "cmux-tui-core" / "src"
-        core_src.mkdir(parents=True)
-        core = root / "cmux_tui_core-fake"
-        core.write_text(
-            "#!/usr/bin/env bash\n"
-            'if [ "$1" = --list ]; then [ "$2" = --ignored ] && exit 0; '
-            "printf 'a_core_test: test\\nb_core_test: test\\n'; exit 0; fi\n"
-            f'echo "core $1" >> "{log}"\n'
-            + ('[ "$1" = a_core_test ] && { echo "test $1 ... FAILED"; exit 101; }\n' if core_red else "")
-            + 'echo "test $1 ... ok"\n',
-            encoding="utf-8",
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    build = workflow["jobs"]["build-artifacts"]["with"]
+
+    for route in (build["macos_runner"], build["macos_retry_runner"]):
+        assert "CI_SIDE_LANE_RUNNER" not in route
+        assert "glaeda-" not in route
+        assert "MACOS_RUNNER_PR" not in route
+        assert route == (
+            "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || "
+            "'blacksmith-6vcpu-macos-15' }}"
         )
-        artifact = (
-            '{"reason":"compiler-artifact","profile":{"test":true},'
-            f'"target":{{"kind":["lib"],"src_path":"{core_src}/lib.rs"}},"executable":"{core}"}}'
-        )
-        cargo = root / "cargo"
-        cargo.write_text(
-            "#!/usr/bin/env bash\n"
-            f'echo "cargo $*" >> "{log}"\n'
-            'case "$*" in\n'
-            + ('  *"--workspace --exclude cmux-tui-core"*) exit 101 ;;\n' if workspace_red else "")
-            + f"  *--no-run*) echo '{artifact}' ;;\n"
-            "esac\n",
-            encoding="utf-8",
-        )
-        for fake in (core, cargo):
-            fake.chmod(0o755)
-        script = root / "step.sh"
-        script.write_text(_cargo_test_step()["run"], encoding="utf-8")
-        # The step runs in cmux-tui/ and calls ../scripts and ../.github, as in the checkout.
-        (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
-        (root / ".github").symlink_to(ROOT / ".github", target_is_directory=True)
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            check=False,
-            capture_output=True,
-            text=True,
-            cwd=work,
-            env={
-                "PATH": f"{root}:/usr/bin:/bin",
-                "RUNNER_TEMP": str(root),
-                "MODE": "full",
-                "TEST_FILTER": "",
-                "CMUX_TEST_DEADLINE_SECONDS": "60",
-            },
-        )
-        calls = log.read_text(encoding="utf-8") if log.exists() else ""
-    return result.returncode, calls + result.stdout + result.stderr
 
 
-def test_full_mode_runs_every_test_group_and_fails_with_the_first_red() -> None:
-    """A red workspace or a red core test must not skip the tests after it.
+def test_focused_dogfood_builds_the_macos_target_on_linux() -> None:
+    """Focused runs cross-compile the macOS target on a Linux runner.
 
-    Under `bash -e` a red workspace ended the step before the cmux-tui-core tests (port
-    of feat #41233), and a red core test ended it before the core doc tests. Every group
-    must run, and the step must fail with the first red status.
+    The Mac leg queued 23-84 min and ran 17-20 min on 2026-10-20 and was the
+    focused run's critical path. Full runs keep the Mac build: the Linux path
+    packages neither npm nor PyPI, and cmux-tui-build-package.yml refuses
+    build_agent_plugin with it (the Linux path builds the plugin into its tree).
     """
-    doc = "cargo test -p cmux-tui-core --doc --locked"
+    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+    build = workflow["jobs"]["build-artifacts"]["with"]
 
-    code, log = _run_full_step(workspace_red=True, core_red=False)
-    assert code == 101, (code, log)
-    assert "core a_core_test" in log and "core b_core_test" in log, log
-    assert doc in log, log
-
-    code, log = _run_full_step(workspace_red=False, core_red=True)
-    assert code != 0, (code, log)
-    assert "core b_core_test" in log, log
-    assert doc in log, log
-
-    code, log = _run_full_step(workspace_red=False, core_red=False)
-    assert code == 0, (code, log)
-    assert doc in log, log
+    assert build["darwin_builder"] == "${{ inputs.mode == 'full' && 'mac' || 'linux' }}"
+    assert build["build_agent_plugin"] == "${{ inputs.mode == 'full' }}"
+    assert build["package_npm"] == "${{ inputs.mode == 'full' }}"
+    assert build["package_pypi"] == "${{ inputs.mode == 'full' }}"
 
 
-def test_the_relay_filter_runs_every_relay_test_binary() -> None:
-    """The chatmux_relay focused path must not stop at its first red test binary."""
-    with tempfile.TemporaryDirectory() as directory:
-        root = Path(directory)
-        log = root / "cargo.log"
-        cargo = root / "cargo"
-        cargo.write_text(f'#!/usr/bin/env bash\necho "$*" >> "{log}"\n', encoding="utf-8")
-        cargo.chmod(0o755)
-        script = root / "step.sh"
-        script.write_text(_cargo_test_step()["run"], encoding="utf-8")
-        work = root / "cmux-tui"
-        work.mkdir()
-        (root / "scripts").symlink_to(ROOT / "scripts", target_is_directory=True)
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
-            check=False,
-            capture_output=True,
-            text=True,
-            cwd=work,
-            env={"PATH": f"{root}:/usr/bin:/bin", "RUNNER_TEMP": str(root), "MODE": "focused",
-                 "TEST_FILTER": "chatmux_relay", "HOST_OS": "linux"},
-        )
-        calls = log.read_text(encoding="utf-8") if log.exists() else ""
-    assert result.returncode == 0, (result.returncode, calls, result.stderr)
-    assert "test -p chatmux-relay --locked --no-fail-fast" in calls, calls
-
-
-def _run_gate(**env_overrides: str) -> tuple[int, str]:
-    """Run hosted verification's gate step with every selected job green, then ENV_OVERRIDES."""
+def test_hosted_verification_gate_reports_every_selected_job_before_failing() -> None:
+    """A red lint (often a base clippy red) must not hide whether the
+    filtered Rust tests passed: the gate lists each selected job's result
+    and fails once, at the end."""
     workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
     gate = workflow["jobs"]["hosted-verification"]
     step = next(s for s in gate["steps"] if s.get("name") == "Require selected verification jobs")
     env = {key: "success" for key, value in gate["env"].items() if key.endswith("_RESULT")}
-    env.update({"MODE": "focused", "TEST_FILTER": "some_test", "PATH": "/usr/bin:/bin", **env_overrides})
+    env.update({"MODE": "focused", "TEST_FILTER": "some_test", "LINT_RESULT": "failure",
+                "MACOS_RESULT": "failure", "PATH": "/usr/bin:/bin"})
     with tempfile.TemporaryDirectory() as tmp:
         script = Path(tmp) / "gate.sh"
         script.write_text(step["run"], encoding="utf-8")
-        run = subprocess.run(["bash", "-e", str(script)], env=env, capture_output=True, text=True)
-    return run.returncode, run.stdout + run.stderr
-
-
-def test_a_filter_that_one_host_runs_passes_and_one_that_no_host_runs_fails() -> None:
-    """The run fails only when both hosts selected 0 tests.
-
-    The two matrix legs run in parallel. Each sets only its own output key
-    (selected_linux or selected_macos), so neither leg overwrites the other's
-    count in the job's combined outputs; hosted verification gives the verdict.
-    """
-    for linux, macos, want in (("0", "3", 0), ("2", "0", 0), ("1", "1", 0), ("0", "0", 1)):
-        code, output = _run_gate(LINUX_FOCUSED_SELECTED=linux, MACOS_FOCUSED_SELECTED=macos)
-        assert code == want, (linux, macos, output)
-        # The gate prints both counts, so a run log shows what each host ran.
-        assert f"focused tests selected: linux={linux} macos={macos}" in output, output
-        if want:
-            assert "selected no Rust tests on Linux or macOS" in output, output
-        else:
-            for host, name, count in (("linux", "Linux", linux), ("macos", "macOS", macos)):
-                warned = f"::warning::test_filter 'some_test' selected no Rust test on {name}" in output
-                assert warned == (count == "0"), (host, output)
-    code, output = _run_gate(MODE="full", TEST_FILTER="", LINUX_FOCUSED_SELECTED="0", MACOS_FOCUSED_SELECTED="0")
-    assert code == 0, output
-
-
-def test_a_green_test_job_must_report_both_counts_unless_the_filter_is_reserved() -> None:
-    """Broken output wiring must not let a typo filter pass.
-
-    When the matrix outputs do not arrive (an overwritten or renamed key), both
-    counts are empty, and an empty count is never read as 0. So in focused mode a
-    successful test job must report a count for each host, unless the filter is a
-    reserved selector that runs a package instead of a listing (chatmux_relay).
-    """
-    for linux, macos in (("", "3"), ("2", ""), ("", "")):
-        code, output = _run_gate(LINUX_FOCUSED_SELECTED=linux, MACOS_FOCUSED_SELECTED=macos)
-        assert code == 1, (linux, macos, output)
-        assert "reported no focused test count" in output, output
-    for reserved in ("chatmux_relay", "chatmux-relay"):
-        code, output = _run_gate(TEST_FILTER=reserved, LINUX_FOCUSED_SELECTED="", MACOS_FOCUSED_SELECTED="")
-        assert code == 0, (reserved, output)
-
-
-def test_each_test_matrix_leg_owns_one_count_key() -> None:
-    """The test matrix keeps exactly one linux and one macos row, each with its own output key."""
-    workflow = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
-    job = workflow["jobs"]["test"]
-    rows = job["strategy"]["matrix"]["include"]
-    assert sorted(row["os"] for row in rows) == ["linux", "macos"], rows
-    step = _cargo_test_step()
-    assert step["env"]["HOST_OS"] == "${{ matrix.os }}"
-    gate_env = workflow["jobs"]["hosted-verification"]["env"]
-    for host, variable in (("linux", "LINUX_FOCUSED_SELECTED"), ("macos", "MACOS_FOCUSED_SELECTED")):
-        assert job["outputs"][f"focused_selected_{host}"] == (
-            "${{ steps.%s.outputs.selected_%s }}" % (step["id"], host)
-        ), host
-        assert gate_env[variable] == "${{ needs.test.outputs.focused_selected_%s }}" % host, variable
-
-
-def main() -> int:
-    """Run every test_ function in this file; CI calls the file with plain python3 (no pytest).
-
-    Before this, the file had no entry point, so `python3 tests/test_tui_focused_filter_guard.py`
-    (ci-guards.yml) defined the tests, ran none of them, and passed.
-    """
-    import traceback
-
-    tests = [(name, value) for name, value in globals().items() if name.startswith("test_") and callable(value)]
-    failed: list[str] = []
-    for name, test in tests:
-        try:
-            test()
-        except Exception:  # noqa: BLE001 - report every failure, then exit non-zero once
-            failed.append(name)
-            print(f"FAIL: {name}", file=sys.stderr)
-            traceback.print_exc()
-        else:
-            print(f"ok: {name}")
-    print(f"{len(tests) - len(failed)} of {len(tests)} tests passed")
-    if not tests:
-        print("error: no tests found", file=sys.stderr)
-        return 1
-    return 1 if failed else 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+        run = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True)
+    output = run.stdout + run.stderr
+    assert run.returncode == 1, output
+    assert "lint finished with result 'failure'" in output, output
+    assert "macOS lint and tests finished with result 'failure'" in output, output
+    assert "Rust tests: success" in output, output

@@ -22,6 +22,56 @@ WORKFLOWS = ROOT / ".github/workflows"
 # error, so a synced workflow cannot keep a stale exemption.
 EXEMPTIONS: dict[str, str] = {
     "web-complexity.yml": "pull requests must not self-queue the contributor-side candidate job",
+    # Pushes run only on codex/vm-api-cloud-* work branches and take backend/**
+    # whole, which contains each backend path the pull_request list names.
+    "cmux-vm-cloud.yml": "push covers backend/** on codex/vm-api-cloud-* branches; pull requests "
+    "name the cloud-VM API files inside it",
+}
+
+# name -> (filter, push-only patterns, why). A narrower exemption: only these
+# patterns may appear on push without pull_request. Any other difference in the
+# workflow, including any path guarded only on pull requests, still fails.
+PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
+    # A nightly repair must earn this commit's Release compile before promotion
+    # carries it to nightly-next, so feat-cmux-next and main pushes also start
+    # cmux-next.yml for the nightly release inputs (#21144).
+    "cmux-next.yml": (
+        "paths",
+        frozenset({
+            ".github/workflows/nightly.yml",
+            "scripts/apple-developer-id-certs/**",
+            "scripts/ci/*nightly*",
+            "scripts/ci/download-run-artifact.py",
+            "scripts/ci/finalize-release.py",
+            "scripts/ci/publish-release-assets.py",
+            "scripts/ci/signing-keychain.sh",
+            "scripts/ci/update-release-tag.py",
+            "scripts/ci/upload-r2-object.py",
+            "scripts/cmux-next/check-cef-objc-contract.py",
+            "scripts/cmux-next/chromium-objc-contract.json",
+            "scripts/import-apple-developer-id-intermediates.sh",
+            "scripts/prune_nightly_release_assets.py",
+        }),
+        "base pushes also compile for the nightly release inputs, so a nightly repair "
+        "earns its Release compile before promotion",
+    ),
+}
+
+# name -> (filter, pull-request-only patterns, why). The mirror allowance: only
+# these broad patterns may appear on pull requests without push.
+PULL_REQUEST_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
+    # #21504 starts cmux-next.yml for every product and CI input on pull
+    # requests and lets the router pick the tier; base pushes keep the product
+    # list, so a push of these alone does not start the workflow.
+    "cmux-next.yml": (
+        "paths",
+        frozenset({
+            ".github/actions/**", ".github/workflows/**", "Assets.xcassets/**", "Native/**",
+            "Resources/**", "TunnelExtension/**", "cmuxTests/**", "cmuxUITests/**", "daemon/**",
+            "scripts/cmux-next/**", "scripts/whats-new/**", "tests/**",
+        }),
+        "pull requests admit every product and CI input (#21504); the router picks the tier",
+    ),
 }
 
 FILTERS = ("paths", "paths-ignore")
@@ -57,6 +107,10 @@ def divergence(path):
 
     differences = {}
     for name in FILTERS:
+        # A push with no such filter runs for every file, so it guards all the
+        # pull request does (test-ios.yml builds on every feat-cmux-next push).
+        if name not in push:
+            continue
         push_patterns = push.get(name) or []
         pull_request_patterns = pull_request.get(name) or []
         on_push = set(push_patterns)
@@ -77,6 +131,45 @@ def divergence(path):
                 sorted(on_pull_request - on_push),
             )
     return differences
+
+
+def unapproved(path, name=None):
+    """Return divergence(path) minus the push-only patterns allowed for `name`."""
+    name = name or path.name
+    differences = divergence(path)
+    if name in PULL_REQUEST_ONLY_PATTERNS:
+        pr_filter, pr_allowed, _ = PULL_REQUEST_ONLY_PATTERNS[name]
+        push_only, pull_request_only = differences.get(pr_filter, ([], []))
+        if pull_request_only:
+            # Only membership is allowed; a pure order difference ([], []) stays.
+            narrowed = sorted(set(pull_request_only) - pr_allowed)
+            if push_only or narrowed:
+                differences[pr_filter] = (push_only, narrowed)
+            else:
+                del differences[pr_filter]
+    if name not in PUSH_ONLY_PATTERNS:
+        return differences
+    allowed_filter, allowed, _ = PUSH_ONLY_PATTERNS[name]
+    remaining = {}
+    for filter_name, (push_only, pull_request_only) in differences.items():
+        if filter_name == allowed_filter and (push_only or pull_request_only):
+            # A pure order difference ([], []) is never allowed; only
+            # membership of the named push-only patterns is.
+            narrowed = sorted(set(push_only) - allowed)
+            if not narrowed and not pull_request_only:
+                events = triggers(path)
+                push_patterns = events["push"].get(filter_name) or []
+                pull_request_patterns = events["pull_request"].get(filter_name) or []
+                # With a negated pattern the order matters, so the push list
+                # without the allowed patterns must equal the pull_request list.
+                if not any(pattern.startswith("!") for pattern in (*push_patterns, *pull_request_patterns)):
+                    continue
+                if [pattern for pattern in push_patterns if pattern not in allowed] == pull_request_patterns:
+                    continue
+                narrowed = []
+            push_only = narrowed
+        remaining[filter_name] = (push_only, pull_request_only)
+    return remaining
 
 
 def describe(name, differences):
@@ -104,12 +197,12 @@ def test_push_and_pull_request_filter_the_same_files():
     for path in workflow_files():
         if path.name in EXEMPTIONS:
             continue
-        differences = divergence(path)
+        differences = unapproved(path)
         if differences:
             drifted.append(describe(path.name, differences))
     assert not drifted, (
         "Every workflow that filters both events must filter them identically, "
-        "or declare the difference in EXEMPTIONS with a reason.\n"
+        "or declare the difference in EXEMPTIONS or PUSH_ONLY_PATTERNS with a reason.\n"
         + "\n".join(drifted)
     )
 
@@ -126,6 +219,76 @@ def test_every_exemption_is_still_needed():
         )
 
 
+def test_every_push_only_pattern_is_still_needed():
+    """Reject obsolete or unexplained push-only pattern allowances."""
+    for name, (filter_name, allowed, reason) in sorted(PUSH_ONLY_PATTERNS.items()):
+        assert name not in EXEMPTIONS, f"{name}: use EXEMPTIONS or PUSH_ONLY_PATTERNS, not both"
+        assert (WORKFLOWS / name).exists(), f"PUSH_ONLY_PATTERNS names {name}, which no longer exists"
+        assert reason.strip(), f"{name}: push-only allowance needs a reason"
+        push_only, _ = divergence(WORKFLOWS / name).get(filter_name, ([], []))
+        stale = sorted(allowed - set(push_only))
+        assert not stale, (
+            f"{name}: {', '.join(stale)} is no longer push-only. "
+            "Remove it from PUSH_ONLY_PATTERNS."
+        )
+
+
+def test_every_pull_request_only_pattern_is_still_needed():
+    """Reject obsolete or unexplained pull-request-only pattern allowances."""
+    for name, (filter_name, allowed, reason) in sorted(PULL_REQUEST_ONLY_PATTERNS.items()):
+        assert name not in EXEMPTIONS, f"{name}: use EXEMPTIONS or the pattern allowances, not both"
+        assert (WORKFLOWS / name).exists(), f"PULL_REQUEST_ONLY_PATTERNS names {name}, which no longer exists"
+        assert reason.strip(), f"{name}: pull-request-only allowance needs a reason"
+        _, pull_request_only = divergence(WORKFLOWS / name).get(filter_name, ([], []))
+        stale = sorted(allowed - set(pull_request_only))
+        assert not stale, (
+            f"{name}: {', '.join(stale)} is no longer pull-request-only. "
+            "Remove it from PULL_REQUEST_ONLY_PATTERNS."
+        )
+
+
+def test_push_only_allowance_still_catches_pull_request_only_paths():
+    """An allowed push-only pattern hides nothing else in the same workflow."""
+    _, allowed, _ = PUSH_ONLY_PATTERNS["cmux-next.yml"]
+    check_push_only_allowance(allowed)
+
+
+def check_push_only_allowance(allowed):
+    shared = ["App/**", "Packages/macOS/CmuxNext/**"]
+    with TemporaryDirectory() as directory:
+        path = Path(directory) / "workflow.yml"
+
+        def write(push, pull_request):
+            path.write_text(yaml.safe_dump({"on": {
+                "push": {"paths": push},
+                "pull_request": {"paths": pull_request},
+            }}), encoding="utf-8")
+
+        write([*shared, *sorted(allowed)], shared)
+        assert unapproved(path, "cmux-next.yml") == {}
+        # A path guarded only on pull requests still fails.
+        write([*shared, *sorted(allowed)], [*shared, "scripts/new-input.sh"])
+        assert unapproved(path, "cmux-next.yml") == {
+            "paths": ([], ["scripts/new-input.sh"])
+        }
+        # A push-only path outside the allowance still fails.
+        write([*shared, *sorted(allowed), "web/**"], shared)
+        assert unapproved(path, "cmux-next.yml") == {"paths": (["web/**"], [])}
+        # With a negated pattern, the allowance does not hide a reorder.
+        write([*shared, *sorted(allowed), "!docs/**"], [*shared, "!docs/**"])
+        assert unapproved(path, "cmux-next.yml") == {}
+        write([*sorted(allowed), "!docs/**", *shared], [*shared, "!docs/**"])
+        assert unapproved(path, "cmux-next.yml") == {"paths": ([], [])}
+        # An allowed pull-request-only pattern passes; others still fail.
+        write(shared, [*shared, "tests/**"])
+        assert unapproved(path, "cmux-next.yml") == {}
+        write(shared, [*shared, "tests/**", "docs/**"])
+        assert unapproved(path, "cmux-next.yml") == {"paths": ([], ["docs/**"])}
+        # The allowance belongs to its workflow only.
+        write([*shared, *sorted(allowed)], shared)
+        assert unapproved(path, "other.yml") == {"paths": (sorted(allowed), [])}
+
+
 def test_filter_pattern_order():
     """Catch negation reordering without making paths-ignore order-sensitive."""
     with TemporaryDirectory() as directory:
@@ -136,10 +299,12 @@ def test_filter_pattern_order():
             ("paths", ["docs/**", "tests/**"], ["tests/**", "docs/**"], {}),
             ("paths-ignore", ["docs/**", "tests/**"], ["tests/**", "docs/**"], {}),
             ("paths", ["src/**"], ["tests/**"], {"paths": (["src/**"], ["tests/**"])}),
+            ("paths", None, ["tests/**"], {}),
+            ("paths", ["src/**"], None, {"paths": (["src/**"], [])}),
         ):
             path.write_text(yaml.safe_dump({"on": {
-                "push": {filter_name: push},
-                "pull_request": {filter_name: pull_request},
+                "push": {"branches": ["main"]} if push is None else {filter_name: push},
+                "pull_request": {"branches": ["main"]} if pull_request is None else {filter_name: pull_request},
             }}), encoding="utf-8")
             assert divergence(path) == expected, (filter_name, push, pull_request)
     assert "patterns differ in order or repetition" in describe(
@@ -151,4 +316,7 @@ if __name__ == "__main__":
     test_filter_pattern_order()
     test_push_and_pull_request_filter_the_same_files()
     test_every_exemption_is_still_needed()
+    test_every_push_only_pattern_is_still_needed()
+    test_every_pull_request_only_pattern_is_still_needed()
+    test_push_only_allowance_still_catches_pull_request_only_paths()
     print("ok")

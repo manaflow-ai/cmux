@@ -55,8 +55,8 @@ class Prune(unittest.TestCase):
         bucket = FakeBucket([
             archive("admission-derived-data-v1-macOS-ARM64-fp-a", 2),
             archive("admission-derived-data-v1-macOS-ARM64-fp-b", 0.5),
-            archive("xcode-compilation-release-macOS-ARM64-fp-a", 2),
-            archive("xcode-compilation-release-macOS-ARM64-fp-b", 0.5),
+            archive("xcode-compilation-test-macOS-ARM64-fp-a", 2),
+            archive("xcode-compilation-test-macOS-ARM64-fp-b", 0.5),
             archive("git-seed-v1-" + "a" * 40, 2),
             archive("git-seed-v1-" + "b" * 40, 0.5),
             archive("spm-a", 31),
@@ -66,7 +66,7 @@ class Prune(unittest.TestCase):
         prune.prune(bucket, NOW, delete=True)
         self.assertEqual(sorted(bucket.deleted), sorted([
             f"{NS}/objects/admission-derived-data-v1-macOS-ARM64-fp-a.tar.zst",
-            f"{NS}/objects/xcode-compilation-release-macOS-ARM64-fp-a.tar.zst",
+            f"{NS}/objects/xcode-compilation-test-macOS-ARM64-fp-a.tar.zst",
             f"{NS}/objects/git-seed-v1-{'a' * 40}.tar.zst",
             f"{NS}/objects/spm-a.tar.zst",
         ]))
@@ -127,11 +127,11 @@ class Prune(unittest.TestCase):
 
 class Workflow(unittest.TestCase):
     def test_only_main_prunes_and_only_on_an_explicit_opt_in(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
+        workflow = yaml.safe_load((ROOT / ".github/workflows/r2-cache-prune.yml").read_text())
         triggers = workflow.get("on", workflow.get(True))
         self.assertEqual(set(triggers), {"schedule", "workflow_dispatch"})
         self.assertEqual(workflow["permissions"], {})
-        job = workflow["jobs"]["r2-cache"]
+        job = workflow["jobs"]["prune"]
         self.assertIn("github.ref == 'refs/heads/main'", job["if"])
         self.assertEqual(job["permissions"], {"contents": "read"})
         self.assertNotIn("macos", str(job["runs-on"]).lower())

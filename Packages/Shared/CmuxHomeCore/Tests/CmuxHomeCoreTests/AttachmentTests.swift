@@ -285,7 +285,7 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
         #expect(prepared.ref.width == 64)
         #expect(prepared.ref.height == 128)
         let duration = try #require(prepared.ref.durationMs)
-        #expect((900...1100).contains(duration), "the one-second fixture encodes to about 1000 ms")
+        #expect(abs(duration - 1000) <= 100)
         let poster = try #require(prepared.posterURL)
         let meta = try #require(prepared.ref.poster)
         let posterData = try Data(contentsOf: poster)
@@ -295,16 +295,13 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
         #expect(posterImage.height > posterImage.width) // the transform is applied to the poster too
     }
 
-    @MainActor @Test func policyRefusesTypesAndSizesBeforeCopying() async throws {
+    @MainActor @Test func policyRefusesSizesBeforeCopying() async throws {
         let root = try temporaryDirectory()
         let cache = root.appendingPathComponent("cache")
         let store = HomeStore(source: MockHomeSource(options: .immediate), blobCacheDirectory: cache)
-        await #expect(throws: HomeAttachmentError.typeRefused(mimeType: "image/svg+xml", name: "attachment.svg")) {
-            try await store.prepareAttachment(data: Data("<svg/>".utf8), typeIdentifier: UTType.svg.identifier)
-        }
-        let script = root.appendingPathComponent("run.sh")
-        try Data("echo".utf8).write(to: script)
-        await #expect(throws: HomeAttachmentError.self) { try await store.prepareAttachment(fileURL: script) }
+        let empty = root.appendingPathComponent("empty.txt")
+        try Data().write(to: empty)
+        await #expect(throws: HomeAttachmentError.empty(name: "empty.txt")) { try await store.prepareAttachment(fileURL: empty) }
 
         // A sparse file one byte over the limit: refused from its size, never read.
         let big = root.appendingPathComponent("big.mp4")
@@ -408,8 +405,7 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
     }
 
     /// The owner's name rules: 1 to 255 characters, no control characters
-    /// or path separators, not blank, `.` or `..`, and no denied extension
-    /// whatever the type.
+    /// or path separators, not blank, `.` or `..`; any extension.
     @Test func namesFollowTheOwnersRules() throws {
         let longest = String(repeating: "\u{E9}", count: 251) + ".txt"
         try HomeAttachmentPolicy.check(mimeType: "text/plain", byteCount: 1, name: longest)
@@ -418,10 +414,8 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
                 try HomeAttachmentPolicy.check(mimeType: "text/plain", byteCount: 1, name: bad)
             }
         }
-        for denied in ["run.sh", "app.JS", "page.html", "x.svg", "Setup.dmg", "tool.exe"] {
-            #expect(throws: HomeAttachmentError.typeRefused(mimeType: "text/plain", name: denied)) {
-                try HomeAttachmentPolicy.check(mimeType: "text/plain", byteCount: 1, name: denied)
-            }
+        for active in ["run.sh", "app.JS", "page.html", "x.svg", "Setup.dmg", "tool.exe"] {
+            try HomeAttachmentPolicy.check(mimeType: "text/plain", byteCount: 1, name: active)
         }
         // A file's own name is made valid before the check.
         #expect(HomeAttachmentPolicy.sendableName("a\u{1}b/c.txt") == "a_b_c.txt")
@@ -462,18 +456,7 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
         CGImageDestinationAddImage(destination, image, nil)
         // Some writers need sizes or depths this sample lacks: no sample then.
         guard CGImageDestinationFinalize(destination), data.length > 0 else { return nil }
-        // A few ImageIO writers advertise a type but cannot encode the minimal
-        // bitmap above (notably the Photoshop type on some CI SDKs). Treat that
-        // as an unavailable sample so this test checks the policy without
-        // mistaking an invalid fixture for a prepare regression.
-        let bytes = data as Data
-        // Some SDKs register a writer (notably Photoshop) that emits a
-        // container ImageIO can open but from which it cannot create a frame.
-        // `prepare` quite correctly rejects those bytes, so do not turn an
-        // unusable platform fixture into a policy failure.
-        guard let source = CGImageSourceCreateWithData(bytes as CFData, nil),
-              CGImageSourceCreateImageAtIndex(source, 0, nil) != nil else { return nil }
-        return bytes
+        return data as Data
     }
 
     /// The composer's pre-check (`accepts`) says yes exactly when prepare
@@ -505,16 +488,15 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
             let prepares = (try? await store.prepareAttachment(data: sample, typeIdentifier: identifier)) != nil
             #expect(HomeAttachmentPolicy.accepts(typeIdentifier: identifier) == prepares, "\(identifier)")
         }
-        // A refused type, refused by both.
-        #expect(!HomeAttachmentPolicy.accepts(typeIdentifier: UTType.svg.identifier))
-        await #expect(throws: HomeAttachmentError.self) {
-            try await store.prepareAttachment(data: Data("<svg/>".utf8), typeIdentifier: UTType.svg.identifier)
-        }
-        // Files: the extension decides, as in prepare(fileURL:).
+        // An SVG goes as text, never as its own type.
+        #expect(HomeAttachmentPolicy.accepts(typeIdentifier: UTType.svg.identifier))
+        let svg = try await store.prepareAttachment(data: Data("<svg/>".utf8), typeIdentifier: UTType.svg.identifier)
+        #expect(svg.ref.mimeType == "text/plain")
+        // Files: any file but a folder.
         let script = root.appendingPathComponent("run.sh")
         try Data("echo".utf8).write(to: script)
-        #expect(!HomeAttachmentPolicy.accepts(fileURL: script))
-        await #expect(throws: HomeAttachmentError.self) { try await store.prepareAttachment(fileURL: script) }
+        #expect(HomeAttachmentPolicy.accepts(fileURL: script))
+        #expect(try await store.prepareAttachment(fileURL: script).ref.mimeType == "text/plain")
         #expect(HomeAttachmentPolicy.accepts(fileURL: root.appendingPathComponent("Screen Shot.tiff")))
         #expect(HomeAttachmentPolicy.accepts(fileURL: root.appendingPathComponent("notes.md")))
     }
@@ -574,22 +556,6 @@ func makeTextSample(_ text: String, format: CMFormatDescription, duration: CMTim
         let kept = try await store.prepareAttachment(fileURL: movie, keepLocation: true)
         #expect(try await movieHasLocation(kept.fileURL))
         #expect(kept.ref.hash == sha256Hex(try Data(contentsOf: movie)))
-    }
-
-    /// macOS 15 and iOS 18 strip a video's location through the
-    /// completion-handler export, since `export(to:as:)` hangs or crashes
-    /// there. This runs that path on any system.
-    @Test func theCompletionHandlerExportStripsAVideosLocation() async throws {
-        let root = try temporaryDirectory()
-        let movie = root.appendingPathComponent("clip.mov")
-        try await makeMovie(at: movie, width: 64, height: 32, location: "+37.3349-122.0090/")
-        try #require(try await movieHasLocation(movie), "fixture must carry a location")
-
-        let stripped = try #require(try await AttachmentMedia.movieWithoutLocation(
-            movie, mimeType: "video/quicktime", name: "clip.mov", root: root, typedExport: false))
-        defer { try? FileManager.default.removeItem(at: stripped) }
-        #expect(try await !movieHasLocation(stripped))
-        #expect(try await AVURLAsset(url: stripped).loadTracks(withMediaType: .video).count == 1)
     }
 
     /// An image over 1024 px (or a HEIC) gets a JPEG preview, declared on

@@ -1,18 +1,21 @@
-import { and, asc, eq, gt } from "drizzle-orm";
-import { cloudDb } from "../../../../../db/client";
-import { runEvents } from "../../../../../db/schema";
-import { jsonResponse } from "../../../../../services/vms/routeHelpers";
-import { withRunRoute, validRunId, runNotFound, RunHttpError } from "../../../../../services/runs/legacy/http";
-import { readRunSnapshot } from "../../../../../services/runs/legacy/repository";
+import { withAuthedVmApiRoute } from "../../../../../services/vms/routeHelpers";
+import { nextCursor, parseCursor, runError, runJson } from "../../../../../services/runs/http";
+import { listRunEvents } from "../../../../../services/runs/repository";
+import { toRunEventView } from "../../../../../services/runs/view";
 
-export function GET(request: Request, context: { params: Promise<{ id: string }> }): Promise<Response> {
-  return withRunRoute(request, "/api/runs/:id/events", async (scope) => {
-    const { id } = await context.params;
-    const snapshot = await readRunSnapshot(validRunId(id), scope);
-    if (!snapshot) runNotFound();
-    const raw = new URL(request.url).searchParams.get("after") ?? "-1";
-    if (!/^-?\d{1,10}$/.test(raw) || Number(raw) < -1) throw new RunHttpError(400, "run_invalid_cursor", "Invalid Run event cursor");
-    const events = await cloudDb().select().from(runEvents).where(and(eq(runEvents.runId, id), gt(runEvents.sequence, Number(raw)))).orderBy(asc(runEvents.sequence)).limit(200);
-    return jsonResponse({ events, nextCursor: String(events.at(-1)?.sequence ?? Number(raw)) });
+export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }): Promise<Response> {
+  return withAuthedVmApiRoute(request, "/api/runs/[id]/events", { "cmux.vm.operation": "run_events" }, "/api/runs events GET failed", async ({ user }) => {
+    try {
+      const { id } = await params;
+      const url = new URL(request.url);
+      const cursor = parseCursor(url.searchParams.get("after"));
+      if (url.searchParams.has("after") && !cursor) return runJson({ error: "run_cursor_invalid", message: "The event cursor is invalid." }, 400);
+      const parsedLimit = Number(url.searchParams.get("limit") ?? "100");
+      const result = await listRunEvents({ runId: id, userId: user.id, afterSequence: cursor?.sequence, limit: Number.isSafeInteger(parsedLimit) ? parsedLimit : 100 });
+      return runJson({ events: result.events.map(toRunEventView), nextCursor: nextCursor(result.nextSequence) });
+    } catch (error) {
+      return runError(error);
+    }
   });
 }
+

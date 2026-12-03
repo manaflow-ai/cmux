@@ -407,12 +407,7 @@ _cmux_private_path_chain() {
         current="${current%/*}"
         [[ -n "$current" ]] || current="/"
     done
-    # ${start:A} is realpath(3) in this shell, not a forked /usr/bin/realpath:
-    # this check runs at startup, and a login shell whose tty is revoked can
-    # spin forever reaping a command substitution's child (a build Mac, 11-29:
-    # an orphaned -zsh at 99% CPU for 6 days in hasprocs, its realpath a zombie).
-    canonical="${start:A}"
-    [[ -n "$canonical" && -e "$canonical" ]] || return 1
+    canonical="$(_cmux_resolve_path "$start")" || return 1
     [[ "$canonical" == "$start" ]] || _cmux_private_path_chain_resolved "$canonical"
 }
 
@@ -427,28 +422,38 @@ _cmux_private_path_chain_resolved() {
     done
 }
 
-# Glob qualifiers lstat the path itself (as find -P did) without forking:
-# U owned by this euid, u0 by root, f:go-w: no group or other write bit,
-# t sticky, / a directory, @ a symlink.
 _cmux_private_path_node() {
     builtin emulate -L zsh
     local current="$1"
-    local -a hit
+    local owner=""
     if [[ -d "$current" && ! -L "$current" ]]; then
-        hit=( "$current"(N/U) "$current"(N/u0) )
-        (( ${#hit} )) || return 1
-        hit=( "$current"(N/f:go-w:) "$current"(N/t) )
-        (( ${#hit} ))
-        return $?
+        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
+        [[ "$owner" == "$current" ]] || return 1
+        if [[ "$(/usr/bin/find -P "$current" -prune -type d ! -perm -020 ! -perm -002 -print 2>/dev/null)" == "$current" ]]; then
+            return 0
+        fi
+        [[ "$(/usr/bin/find -P "$current" -prune -type d -perm -1000 -print 2>/dev/null)" == "$current" ]] || return 1
+        return 0
     fi
     if [[ -L "$current" ]]; then
-        hit=( "$current"(N@U) "$current"(N@u0) )
-        (( ${#hit} ))
+        owner="$(/usr/bin/find -P "$current" -prune \( -uid "$EUID" -o -uid 0 \) -print 2>/dev/null)"
+        [[ "$owner" == "$current" ]]
         return $?
     fi
     return 1
 }
 
+_cmux_resolve_path() {
+    if [[ -x /usr/bin/realpath ]]; then
+        /usr/bin/realpath -- "$1"
+    elif [[ -x /bin/realpath ]]; then
+        /bin/realpath -- "$1"
+    elif [[ -x /usr/bin/readlink ]]; then
+        /usr/bin/readlink -f -- "$1"
+    else
+        return 1
+    fi
+}
 typeset -g _CMUX_CLAUDE_WRAPPER_SHIM_VERIFIED=""
 _cmux_install_cli_command_shim() {
     local command_name="$1"
@@ -1577,7 +1582,7 @@ _cmux_pr_debug_log() {
     local now="${EPOCHSECONDS:-$SECONDS}"
     local REPLY
     _cmux_pr_state_dir 1 || return 0
-    printf '%s\tbranch=%s\tevent=%s\n' "$now" "$branch" "$event" >>| "$REPLY/debug.log"
+    printf '%s\tbranch=%s\tevent=%s\n' "$now" "$branch" "$event" >> "$REPLY/debug.log"
 }
 
 _cmux_pr_cache_clear() {
@@ -2143,7 +2148,6 @@ _cmux_command_runs_claude() {
 }
 
 _cmux_preexec() {
-    _cmux_exit_if_terminal_gone
     local cmd="${1## }"
     # $3 is the alias-expanded command line.
     if _cmux_command_runs_claude "$cmd" || _cmux_command_runs_claude "${3:-}"; then
@@ -2222,27 +2226,11 @@ _cmux_terminal_history_precmd() {
     # command; it was never meant to be kept, so it is not recorded either.
     local line="$(builtin fc -ln -1 2>/dev/null)"
     [[ -o hist_ignore_space && "$line" == ' '* ]] && return 0
-    # `>>|` appends even under noclobber, which refuses to create the file
-    # with a plain `>>` and prints an error after every command (#26514).
-    print -r -- "$line" >>| "$CMUX_HISTORY_FILE"
-}
-
-# A shell that had a terminal ($TTY) and whose stdin is no longer one has lost
-# it: the pane closed or the app that held the pty master died, and the tty was
-# revoked. Nothing can read this shell again, so end it rather than run the
-# prompt hooks forever: on build Macs, 2026-11-29, 9 such -zsh shells (a fuzz
-# harness's DEV app's panes, PPID 1) spun at 99% CPU in precmd's command
-# substitutions. [[ -t 0 ]] is isatty(3), with no fork. zshexit still runs, so
-# the git and PR watchers stop with the shell.
-_cmux_exit_if_terminal_gone() {
-    [[ -n "${TTY:-}" && ! -t 0 ]] || return 0
-    builtin setopt no_check_jobs no_check_running_jobs 2>/dev/null
-    builtin exit 129
+    print -r -- "$line" >> "$CMUX_HISTORY_FILE"
 }
 
 _cmux_precmd() {
     local last_status=$?
-    _cmux_exit_if_terminal_gone
     _cmux_terminal_history_precmd
     # Ghostty integration can initialize after this file, so retry its job-table
     # guards when each prompt begins.

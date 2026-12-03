@@ -4,7 +4,12 @@ export type BranchChangeRequest = { groupId: string, repoRoot: string, baseRef: 
 
 export type BranchListRequest = { repoRoot: string, capabilityToken: string, selectedBase: string | null, };
 
-export type BranchListResult = { groups: Array<BranchPickerGroup>, };
+export type BranchListResult = { groups: Array<BranchPickerGroup>, 
+/**
+ * Present and true when the repository has more branches than the
+ * picker lists.
+ */
+truncated?: boolean, };
 
 export type BranchPickerConfidence = "high" | "low";
 
@@ -30,7 +35,7 @@ export type DiffSource = { "kind": "patch", path: string, } | { "kind": "unstage
 
 export type DiffTransportConfig = { kind: DiffTransportKind, endpoint: string, protocolVersion: number, };
 
-export type DiffTransportKind = "fetch" | "webSocket" | "webKit";
+export type DiffTransportKind = "fetch" | "webSocket" | "webKit" | "page";
 
 export type HandshakeResult = { protocolVersion: number, capabilities: Array<string>, };
 

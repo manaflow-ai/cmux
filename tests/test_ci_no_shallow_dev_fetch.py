@@ -41,12 +41,14 @@ SHALLOW_CHECK = re.compile(r"is-shallow-repository|is_shallow|isShallow|shallow_
 # Scripts whose depth-limited fetches target a repository the script created
 # itself (git init into a temp or cache directory), never the caller's clone.
 OWN_REPOSITORY = {
-    "scripts/build-cmux-cua.sh":
-        "fetches only into its managed cmux-cua source cache: a temp directory it just ran `git init` in, "
-        "then the cache it owns (validate_managed_source_cache), never the caller's checkout",
-    "web/services/runs/legacy/sourceVerification.ts": "builds a command that fetches into a fresh `git init` workspace",
-    "scripts/ci/swiftpm_prefetch_binary_artifacts.py": "reads a dependency's manifests at one pinned revision "
-    "with a one-commit fetch into a fresh `git init` temp directory",
+    "cmux-tui/build-support/notices/fetch_crates.py": "fetches into a fresh `git init` cache directory",
+    "scripts/ci/macos-cross.sh": "fetches into a directory it just ran `git init` in",
+    "scripts/cmux-next/base-autofix-changed.sh": "fetches into a scratch `git init --bare` repository it just made",
+    "scripts/cmux-next/build-cua-driver-sdk.sh": "fetches into its own `git init` work directory",
+    "scripts/cmux-next/generate-third-party-notices.sh": "fetches into fresh `git init` cache directories",
+    "scripts/cmux-next/notices/ghosttykit_repin.py": "fetches into a fresh `git init` cache directory",
+    "scripts/cmux-next/notices/vt_link_graph.py": "fetches into a fresh `git init` temp directory",
+    "scripts/cmux_agent_cursor_vendor.py": "fetches into a fresh `git init` temp directory",
 }
 
 

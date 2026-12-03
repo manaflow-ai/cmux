@@ -112,7 +112,6 @@ class WorkloadProfileTests(unittest.TestCase):
             {
                 ("cmux.macos.compile-admission", 1),
                 ("cmux.macos.dev-check", 1),
-                ("cmux.macos.app-host-test-shard", 1),
                 ("cmux.ci.guard", 1),
             },
         )
@@ -166,10 +165,6 @@ class WorkloadProfileTests(unittest.TestCase):
         by_id = {item["id"]: item for item in registry["profiles"]}
         self.assertEqual(by_id["cmux.ci.guard"]["environment_class"], "isolated-portable")
         self.assertEqual(by_id["cmux.macos.dev-check"]["environment_class"], "isolated-build")
-        self.assertEqual(
-            by_id["cmux.macos.app-host-test-shard"]["environment_class"],
-            "isolated-console-test",
-        )
 
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
             profile.os.environ,
@@ -198,9 +193,31 @@ class WorkloadProfileTests(unittest.TestCase):
         self.assertEqual(environment["TMPDIR"], str(state / "tmp"))
         self.assertEqual(environment["CMUX_CI_SKIP_XCODE_SELECT"], "1")
 
-    def test_declared_runtime_input_is_the_only_parent_value_admitted(self) -> None:
+    @staticmethod
+    def shard_profile() -> dict:
+        """A console-test profile with a parameter and a runtime input.
+
+        No registered profile declares either since the app-host shard
+        profile went away, so the contract is exercised on this one.
+        """
         registry = profile.load_registry()
-        app_host = profile.profile_by_id(registry, "cmux.macos.app-host-test-shard")
+        base = profile.profile_by_id(registry, "cmux.macos.compile-admission")
+        return {
+            **json.loads(json.dumps(base)),
+            "id": "cmux.macos.example-test-shard",
+            "environment_class": "isolated-console-test",
+            "parameters": {"shard": {"type": "integer", "minimum": 1, "maximum": 6, "required": True}},
+            "runtime_inputs": [{
+                "name": "app_host_xctestrun",
+                "env": "CMUX_APP_HOST_XCTESTRUN",
+                "class": "cmux.app-host-product-tree/v1",
+                "identity": "parent-tree-sha256",
+                "required": True,
+            }],
+        }
+
+    def test_declared_runtime_input_is_the_only_parent_value_admitted(self) -> None:
+        app_host = self.shard_profile()
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(
             profile.os.environ,
             {
@@ -282,8 +299,7 @@ class WorkloadProfileTests(unittest.TestCase):
                 pass
 
     def test_parameters_are_bounded_by_profile_contract(self) -> None:
-        registry = profile.load_registry()
-        shard = profile.profile_by_id(registry, "cmux.macos.app-host-test-shard")
+        shard = self.shard_profile()
         self.assertEqual(profile.parse_parameters(shard, ["shard=1"]), {"shard": 1})
         with self.assertRaisesRegex(profile.ProfileError, "between 1 and 6"):
             profile.parse_parameters(shard, ["shard=7"])
@@ -426,7 +442,7 @@ class WorkloadProfileTests(unittest.TestCase):
             mock.patch.object(profile.subprocess, "run", return_value=clean_diff),
         ):
             with self.assertRaisesRegex(
-                profile.ProfileError, r"non-ignored source changes: \?\? stray-source\.swift"
+                profile.ProfileError, "non-ignored source changes"
             ):
                 profile.source_identity(None, None)
 
@@ -526,66 +542,6 @@ class WorkloadProfileTests(unittest.TestCase):
                 value = profile.source_identity(None, None)
 
         self.assertEqual(value["repository"], "manaflow-ai/cmux")
-
-    def drifted_submodule_checkout(self, base: Path) -> Path:
-        """A parent whose materialized submodule sits at a newer commit than its gitlink:
-        what a persistent or warm checkout leaves (main, 2026-12-02: `M ghostty`)."""
-        def git(cwd: Path, *arguments: str) -> None:
-            subprocess.run(
-                [
-                    "/usr/bin/git",
-                    "-c", "user.name=cmux",
-                    "-c", "user.email=cmux@example.invalid",
-                    "-c", "protocol.file.allow=always",
-                    "-c", "init.defaultBranch=main",
-                    *arguments,
-                ],
-                cwd=cwd,
-                check=True,
-                capture_output=True,
-                env={**profile.git_environment(), "GIT_CONFIG_NOSYSTEM": "1"},
-            )
-
-        child = base / "child"
-        parent = base / "parent"
-        child.mkdir()
-        parent.mkdir()
-        git(child, "init", "-q")
-        (child / "file.txt").write_text("child\n", encoding="utf-8")
-        git(child, "add", "file.txt")
-        git(child, "commit", "-q", "-m", "child")
-        git(parent, "init", "-q")
-        git(parent, "submodule", "add", "-q", str(child), "vendor/child")
-        git(parent, "commit", "-q", "-m", "parent")
-        checkout = parent / "vendor" / "child"
-        (checkout / "file.txt").write_text("newer\n", encoding="utf-8")
-        git(checkout, "commit", "-q", "-am", "newer")
-        return parent
-
-    def test_frozen_profile_refuses_a_drifted_submodule(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            parent = self.drifted_submodule_checkout(Path(directory).resolve())
-            with mock.patch.object(profile, "ROOT", parent):
-                with self.assertRaisesRegex(profile.ProfileError, "tracked source changes: M\tvendor/child"):
-                    profile.source_identity(None, None, "frozen")
-
-    def test_unread_profile_accepts_a_drifted_submodule(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            parent = self.drifted_submodule_checkout(Path(directory).resolve())
-            with mock.patch.object(profile, "ROOT", parent):
-                value = profile.source_identity(None, None, "unread")
-                (parent / "tracked.txt").write_text("x\n", encoding="utf-8")
-                with self.assertRaisesRegex(profile.ProfileError, "non-ignored source changes"):
-                    profile.source_identity(None, None, "unread")
-        self.assertEqual(value["repository"], "manaflow-ai/cmux")
-
-    def test_only_the_guard_profile_leaves_submodules_unread(self) -> None:
-        registry = profile.load_registry()
-        policies = {item["id"]: item["submodules"] for item in registry["profiles"]}
-        self.assertEqual(policies.pop("cmux.ci.guard"), "unread")
-        self.assertEqual(set(policies.values()), {"frozen"})
-        with self.assertRaisesRegex(profile.ProfileError, "submodule policy is invalid"):
-            profile.source_identity(None, None, "loose")
 
     def test_comparison_rejects_toolchain_identity_observation_mismatch(self) -> None:
         value = valid_result()
@@ -813,24 +769,6 @@ class WorkloadProfileTests(unittest.TestCase):
         self.assertEqual(result["result"], "ambiguous")
         self.assertEqual(result["cleanup"]["state"], "forced")
         self.assertFalse(result["cleanup"]["process_group_settled"])
-
-    def test_app_host_workload_fails_closed_on_planner_errors_and_empty_filters(self) -> None:
-        script = (
-            ROOT / "scripts/ci/workloads/macos-app-host-test-shard.sh"
-        ).read_text(encoding="utf-8")
-        self.assertIn('|| plan_status=$?', script)
-        self.assertIn('if [[ "$plan_status" -ne 0 ]]', script)
-        self.assertIn('return "$plan_status"', script)
-        self.assertIn('if [[ "${#only_testing_args[@]}" -eq 0 ]]', script)
-        self.assertIn('shard planner produced no test arguments', script)
-        syntax = subprocess.run(
-            ["bash", "-n", "scripts/ci/workloads/macos-app-host-test-shard.sh"],
-            cwd=ROOT,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            check=False,
-        )
-        self.assertEqual(syntax.returncode, 0, syntax.stderr.decode())
 
     def test_runtime_product_tree_rejects_external_or_dangling_symlinks(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

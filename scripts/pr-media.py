@@ -27,11 +27,12 @@ Every file goes through the shared privacy check (scripts/ci/pr_media_privacy.py
 before the first upload, the gif made from an mp4 included: a capture that
 shows a private machine or account name is refused, in any pull request, and
 nothing is uploaded; the message names the name's category and how to fix it.
-`put_file()` runs the same check on each file for the tools that import it.
-In GitHub Actions the check refuses unless the step runs inside
-.github/actions/pr-media-publish, the one publishing step: it brings the
-pr-media environment's private-terms list and an OCR tool, so a CI writer
-never falls back to the built-in patterns with its images unread.
+`put_file()` runs the same check on each file for the tools that import it
+(scripts/cmux-next/media/publish.py and reel.py check their whole batch first).
+A refusal is never retried. In GitHub Actions the check refuses unless the
+step runs inside .github/actions/pr-media-publish, the one publishing step: it
+brings the pr-media environment's private-terms list and an OCR tool, so a CI
+writer never falls back to the built-in patterns with its images unread.
 
 Conversion needs ffmpeg. Everything else needs `gh` with push access to the
 repository. `--dry-run` resolves the whole plan and prints it without running
@@ -45,16 +46,21 @@ import base64
 import importlib.util
 import json
 import os
+import random
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
 
 REPO = "manaflow-ai/cmux"
 BRANCH = "pr-media"
+# One write plus retries of a lost race or a GitHub 5xx (put_file).
+PUT_ATTEMPTS = 5
 RAW_HOST = "https://raw.githubusercontent.com"
 
 VIDEO_SUFFIXES = (".mp4", ".mov")
@@ -123,7 +129,7 @@ def privacy_module():
 
 # In GitHub Actions every pr-media write goes through this composite action. It
 # gives the check the pr-media environment's private-terms list and an OCR tool
-# (tesseract on Linux, Vision on macOS) and sets PUBLISH_GATE for its publisher.
+# (tesseract on Linux, Vision on macOS) and sets PUBLISH_GATE for its command.
 PUBLISH_ACTION = ".github/actions/pr-media-publish"
 PUBLISH_GATE = "PR_MEDIA_PUBLISH_GATE"
 
@@ -375,6 +381,11 @@ def looks_like_a_conflict(text: str) -> bool:
     return "409" in text or "but expected" in text or "wasn't supplied" in text
 
 
+def looks_like_a_server_error(text: str) -> bool:
+    """GitHub's own failure (500, 502, 503, 504): the same write can land on a retry."""
+    return re.search(r"HTTP 50[0234]\b", text) is not None
+
+
 def gh_read(args: list[str], runner=None, absent_ok: bool = False) -> dict | None:
     """A `gh api` read.
 
@@ -414,20 +425,22 @@ def put_file(repo: str, branch: str, path: str, local: Path, message: str,
     """Write one file to the branch through the contents API.
 
     The file goes through the privacy check first unless the caller already
-    checked it (`checked=True`, as main() does for its whole batch).
+    checked it (`checked=True`, as main() does for its whole batch). A refusal
+    raises PrivacyError before the first write and is never retried.
 
     The body goes in on stdin: a base64 megabyte does not fit in an argument
     list, and `gh api -f` would put it there.
 
-    A rejected write is retried once with a freshly read sha, because two
-    sessions uploading to this branch at the same time is normal and the loser
-    of that race should not lose its clip.
+    A write that lost a race, or that GitHub failed with a 5xx, is retried with
+    a freshly read sha and a short backoff, a bounded number of times: many
+    sessions and gallery jobs upload to this branch at once, so losing twice
+    in a row is normal and the loser should not lose its clip.
     """
     if not checked:
         check_privacy([(path, local)], repo)
     content = base64.b64encode(local.read_bytes()).decode("ascii")
     sha = existing_sha(repo, branch, path, runner=runner)
-    for attempt in (1, 2):
+    for attempt in range(1, PUT_ATTEMPTS + 1):
         body: dict[str, str] = {"message": message, "branch": branch, "content": content}
         if sha:
             body["sha"] = sha
@@ -438,7 +451,8 @@ def put_file(repo: str, branch: str, path: str, local: Path, message: str,
         if done.returncode == 0:
             return
         said = (done.stderr or done.stdout).strip()
-        if attempt == 1 and looks_like_a_conflict(said):
+        if attempt < PUT_ATTEMPTS and (looks_like_a_conflict(said) or looks_like_a_server_error(said)):
+            time.sleep(0.5 * attempt + random.random())
             sha = existing_sha(repo, branch, path, runner=runner)
             continue
         raise MediaError(f"upload of {path} failed: {said}")
@@ -458,12 +472,23 @@ def require_pull_request(pr: int, repo: str, runner=None) -> None:
         raise MediaError(f"no pull request {pr} on {repo}; check --pr and --repo")
 
 
+# ffmpeg parses media a PR made, so it runs without the publish step's environment (the private terms list,
+# GH_TOKEN): only what it needs to find itself, its temp dir, a locale and (for the reel's drawtext cards)
+# fontconfig.
+TOOL_ENV_KEYS = ("PATH", "HOME", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE",
+                 "FONTCONFIG_FILE", "FONTCONFIG_PATH", "XDG_CACHE_HOME")
+
+
+def tool_env() -> dict[str, str]:
+    return {key: os.environ[key] for key in TOOL_ENV_KEYS if key in os.environ}
+
+
 def convert(upload: Upload, into: Path, fps: int, width: int, runner=None) -> Path:
     if shutil.which("ffmpeg") is None:
         raise MediaError("ffmpeg is needed to turn an mp4 into a gif; pass --no-gif to skip it")
     destination = into / upload.name
     done = (runner or subprocess.run)(gif_argv(upload.local, destination, fps, width),
-                                      capture_output=True, text=True)
+                                      capture_output=True, text=True, env=tool_env())
     if done.returncode != 0:
         raise MediaError(f"ffmpeg failed on {upload.local.name}: {(done.stderr or done.stdout).strip()}")
     if not destination.exists() or destination.stat().st_size == 0:

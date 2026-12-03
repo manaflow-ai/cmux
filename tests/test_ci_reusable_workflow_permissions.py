@@ -471,24 +471,12 @@ MANUAL_REF_RESOLVER = WORKFLOWS_DIR / "resolve-dispatch-ref.yml"
 MANUAL_REF_TARGETS = {
     "ios-screenshots.yml": {
         "screenshots": "ref: ${{ needs.resolve-ref.outputs.sha }}",
-        # The App Store Connect upload uses the Fastfile of the revision captured.
-        "app-store-upload": "ref: ${{ needs.resolve-ref.outputs.sha }}",
     },
     "iroh-release-gate.yml": {
         "tailscale-version-skew": "ref: ${{ needs.resolve-ref.outputs.sha }}",
-        "simulator-e2e": "ref: ${{ needs.resolve-ref.outputs.sha }}",
     },
     "reload-build.yml": {
         "build": "ref: ${{ needs.resolve-ref.outputs.sha }}",
-    },
-    "test-macos-suite.yml": {
-        "tests": "ref: ${{ needs.resolve-ref.outputs.sha }}",
-    },
-    "test-e2e.yml": {
-        # Both halves of the split check out the revision the dispatcher
-        # resolved, so the product is built from and tested at one revision.
-        "build": "ref: ${{ needs.resolve-ref.outputs.sha }}",
-        "test": "ref: ${{ needs.resolve-ref.outputs.sha }}",
     },
 }
 
@@ -507,8 +495,7 @@ def test_shared_manual_ref_resolver_normalizes_to_full_sha() -> None:
 
     assert "workflow_call:" in resolver
     assert "contents: read" in resolver
-    # A Linux runner: the persistent pool label same-repository jobs name (#47956), or Blacksmith.
-    assert "'cmux-linux'" in resolver or "blacksmith-4vcpu-ubuntu-2404" in resolver
+    assert "blacksmith-4vcpu-ubuntu-2404" in resolver
     assert "REQUESTED_REF: ${{ inputs.ref }}" in resolver
     assert "DEFAULT_SHA: ${{ github.sha }}" in resolver
     assert 'urllib.parse.quote(requested_ref, safe="")' in resolver
@@ -530,16 +517,6 @@ def test_manual_macos_workflows_resolve_before_checkout() -> None:
             assert "resolve-ref" in block, (filename, job)
             assert resolved_ref in block, (filename, job)
         assert "ref: ${{ inputs.ref || github.ref }}" not in workflow, filename
-
-    perf = (WORKFLOWS_DIR / "perf-activation.yml").read_text(encoding="utf-8")
-    activation_changes = _workflow_job_block(perf, "activation_changes")
-    benchmark = _workflow_job_block(perf, "activation-session-benchmark")
-    assert resolver_call in perf
-    assert "needs: resolve-ref" in activation_changes
-    assert "target_sha: ${{ needs.resolve-ref.outputs.sha }}" in activation_changes
-    assert "needs: activation_changes" in benchmark
-    assert "ref: ${{ needs.activation_changes.outputs.target_sha }}" in benchmark
-    assert "ref: ${{ inputs.ref || github.ref }}" not in perf
 
 
 def test_repository_workflows_stay_within_their_callers_grants() -> None:

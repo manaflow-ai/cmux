@@ -46,9 +46,7 @@ touch -d '5 days ago' "$target/release"
 [[ -f "$target/debug/deps/libdep.rlib" ]] || fail "a newer profile was removed while an older one was enough"
 "$prune" "$target" 1 3 >/dev/null
 [[ -d "$target" ]] || fail "the target dir (a mount point) was removed"
-# Filesystems such as tmpfs can leave empty profiles that use zero blocks.
-remaining_artifact="$(find "$target" -mindepth 1 ! -type d -print -quit)"
-[[ -z "$remaining_artifact" ]] || fail "a build artifact survived under a tiny bound: $remaining_artifact"
+[[ -z "$(ls -A "$target")" ]] || fail "the target dir is not empty under a tiny bound"
 
 # An absent dir is not an error.
 "$prune" "$work/absent" >/dev/null

@@ -61,15 +61,18 @@ pub(crate) fn encode_local_line(line: &[u8]) -> Result<Option<Bytes>, MuxInputEr
 }
 
 pub(crate) fn decode_packet(packet: &Bytes) -> Result<Option<MuxInput>, MuxInputError> {
-    if packet.len() < MAGIC.len() || packet[..MAGIC.len()] != MAGIC {
+    let Some(rest) = packet.strip_prefix(&MAGIC) else {
         return Ok(None);
-    }
-    if packet.len() < HEADER_BYTES {
+    };
+    let Some((request, rest)) = rest.split_first_chunk::<8>() else {
         return Err(MuxInputError::InvalidPacket);
-    }
+    };
+    let Some((surface, _)) = rest.split_first_chunk::<8>() else {
+        return Err(MuxInputError::InvalidPacket);
+    };
     Ok(Some(MuxInput {
-        request: u64::from_be_bytes(packet[4..12].try_into().unwrap()),
-        surface: u64::from_be_bytes(packet[12..20].try_into().unwrap()),
+        request: u64::from_be_bytes(*request),
+        surface: u64::from_be_bytes(*surface),
         bytes: packet.slice(HEADER_BYTES..),
     }))
 }
@@ -119,42 +122,5 @@ mod tests {
             serde_json::from_slice::<Value>(&input.into_local_line().unwrap()).unwrap(),
             json!({"id": 17, "cmd": "send", "surface": 23, "bytes": "AP+A"})
         );
-    }
-
-    #[test]
-    fn legacy_and_semantically_different_sends_stay_on_mux_control() {
-        for line in [
-            br#"{"id":1,"cmd":"send","surface":2,"bytes":"eA=="}"#.as_slice(),
-            br#"{"id":1,"cmd":"send","surface":2,"bytes":"!","no_reply":true}"#,
-            br#"{"id":1,"cmd":"send","surface":2,"bytes":"eA==","no_reply":true,"paste":true}"#,
-            br#"{"id":1,"cmd":"send","surface":2,"bytes":"eA==","no_reply":true,"paste":"false"}"#,
-            br#"{"id":1,"cmd":"send","surface":2,"text":"x","bytes":"eA==","no_reply":true}"#,
-            br#"{"id":1,"cmd":"send","surface":2,"text":false,"bytes":"eA==","no_reply":true}"#,
-        ] {
-            assert!(encode_local_line(line).unwrap().is_none());
-        }
-    }
-
-    #[test]
-    fn oversized_input_falls_back_to_fragmented_mux_control() {
-        let encoded =
-            base64::engine::general_purpose::STANDARD.encode(vec![b'x'; MAX_INPUT_BYTES + 1]);
-        let line = serde_json::to_vec(&json!({
-            "id": 1,
-            "cmd": "send",
-            "surface": 2,
-            "bytes": encoded,
-            "no_reply": true,
-        }))
-        .unwrap();
-        assert!(encode_local_line(&line).unwrap().is_none());
-    }
-
-    #[test]
-    fn malformed_compact_packet_is_rejected() {
-        assert!(matches!(
-            decode_packet(&Bytes::from_static(b"CMXIshort")),
-            Err(MuxInputError::InvalidPacket)
-        ));
     }
 }

@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, tes
 import manifestJson from "../services/vms/images/manifest.json";
 import { pickVmImageSizeForMemory } from "../services/vms/images/sizes";
 import { vmCapabilitiesFor } from "../services/vms/drivers";
+import { installVercelFirewallMock } from "./vercel-firewall-mock";
 
 // The manifest is the only source of truth for images: the desktop default at
 // the plan's memory is what a create with no image (and no kind) resolves to,
@@ -37,8 +38,6 @@ const enrollVmTunnel = mock(() => ({ workflow: "enroll-tunnel" }));
 const readVmTunnel = mock(() => ({ workflow: "read-tunnel" }));
 const openBaseVm = mock(() => ({ workflow: "base.open" }));
 const resetBaseVm = mock(() => ({ workflow: "base.reset" }));
-let savedVmCountFixture = 0;
-const savedCountWorkflow = Symbol("savedCount");
 const listUserVms = mock(() => ({ workflow: "list" }));
 const getVm = mock(() => ({ workflow: "get" }));
 const destroyVm = mock(() => ({ workflow: "destroy" }));
@@ -56,6 +55,7 @@ const deleteVmPublicationsForVmDeletion = mock(async () => ({
 }));
 const VM_ENV_KEYS = [
   "CMUX_VM_CREATE_ENABLED",
+  "CMUX_VM_ALLOCATION_RATE_LIMIT_ID",
   "CMUX_VM_FREESTYLE_ENABLED",
   "CMUX_VM_PRIVATE_NETWORK_ENABLED",
   "CMUX_VM_ALLOWED_ORIGINS",
@@ -112,9 +112,14 @@ const dbClientModule = await import("../db/client");
 const realCloudDb = dbClientModule.cloudDb;
 const realCloseCloudDbForTests = dbClientModule.closeCloudDbForTests;
 const realCreateAwsRdsIamPool = dbClientModule.createAwsRdsIamPool;
+const identitySnapshotModule = await import("../services/auth/identitySnapshot");
+const realReadIdentitySnapshot = identitySnapshotModule.readIdentitySnapshot;
+const realWriteIdentitySnapshot = identitySnapshotModule.writeIdentitySnapshot;
+const realDeleteIdentitySnapshot = identitySnapshotModule.deleteIdentitySnapshot;
 
 let useWorkflowStubs = false;
 let useStubDb = false;
+let useIdentitySnapshotStub = false;
 let authTombstoneRows: Array<{ userIdHash: string; status: string; updatedAt: Date | null }> = [];
 
 function callMock(fn: unknown, args: unknown[]) {
@@ -134,10 +139,10 @@ mock.module("../app/lib/stack", () => ({
   stackServerApp: { getUser },
 }));
 
+installVercelFirewallMock();
+
 mock.module("../services/vms/workflows", () => ({
   ...workflowsModule,
-  countSavedUserVms: (...args: Parameters<typeof workflowsModule.countSavedUserVms>) =>
-    useWorkflowStubs ? savedCountWorkflow : workflowsModule.countSavedUserVms(...args),
   enrollVmTunnel: ((...args: Parameters<typeof realEnrollVmTunnel>) =>
     useWorkflowStubs ? callMock(enrollVmTunnel, args) : realEnrollVmTunnel(...args)) as typeof realEnrollVmTunnel,
   readVmTunnel: ((...args: Parameters<typeof realReadVmTunnel>) =>
@@ -174,7 +179,6 @@ mock.module("../services/vms/workflows", () => ({
   runVmWorkflowExit: (async (...args: Parameters<typeof realRunVmWorkflowExit>) => {
     if (!useWorkflowStubs) return realRunVmWorkflowExit(...args);
     try {
-      if (useWorkflowStubs && args[0] === (savedCountWorkflow as unknown)) return Exit.succeed(savedVmCountFixture);
       return Exit.succeed(await callMock(runVmWorkflow, args));
     } catch (error) {
       return isVmWorkflowError(error) ? Exit.fail(error) : Exit.die(error);
@@ -221,6 +225,23 @@ mock.module("../db/client", () => ({
   },
 }));
 
+// VM routes deliberately fail closed when the shared membership fence cannot
+// be written. This route suite stubs the fence itself so its existing auth
+// fixtures can exercise Stack membership without needing Postgres, while the
+// inactive wrappers preserve isolation for other test files in the shard.
+mock.module("../services/auth/identitySnapshot", () => ({
+  ...identitySnapshotModule,
+  readIdentitySnapshot: ((...args: Parameters<typeof realReadIdentitySnapshot>) => useIdentitySnapshotStub
+    ? Promise.resolve(null)
+    : realReadIdentitySnapshot(...args)) as typeof realReadIdentitySnapshot,
+  writeIdentitySnapshot: ((...args: Parameters<typeof realWriteIdentitySnapshot>) => useIdentitySnapshotStub
+    ? Promise.resolve("stored" as const)
+    : realWriteIdentitySnapshot(...args)) as typeof realWriteIdentitySnapshot,
+  deleteIdentitySnapshot: ((...args: Parameters<typeof realDeleteIdentitySnapshot>) => useIdentitySnapshotStub
+    ? Promise.resolve()
+    : realDeleteIdentitySnapshot(...args)) as typeof realDeleteIdentitySnapshot,
+}));
+
 const { VmAttachTransportUnsupportedError, isVmWorkflowError } = await import("../services/vms/errors");
 const { GET, POST, withBillingReconcileDeadline } = await import("../app/api/vm/route");
 const baseOpenRoute = await import("../app/api/vm/base/open/route");
@@ -231,7 +252,7 @@ const attachRoute = await import("../app/api/vm/[id]/attach-endpoint/route");
 const cmuxRemoteApproveRoute = await import("../app/api/vm/[id]/cmux-remote/approve/route");
 const execRoute = await import("../app/api/vm/[id]/exec/route");
 const forkRoute = await import("../app/api/vm/[id]/fork/route");
-const _snapshotRoute = await import("../app/api/vm/[id]/snapshot/route");
+const snapshotRoute = await import("../app/api/vm/[id]/snapshot/route");
 const restoreRoute = await import("../app/api/vm/restore/route");
 const { POST: tunnelPOST, GET: tunnelGET } = await import("../app/api/vm/tunnel/route");
 const revokeAccessRoute = await import("../app/api/vm/leases/revoke/route");
@@ -244,7 +265,7 @@ const {
   VmProviderOperationError,
 } = await import("../services/vms/errors");
 const { verifyRequest, clearNativeAuthCacheForTests } = await import("../services/vms/auth");
-const { vmWorkflowErrorResponse, withAuthedVmApiRoute } = await import("../services/vms/routeHelpers");
+const { withAuthedVmApiRoute } = await import("../services/vms/routeHelpers");
 const { accountDeletionUserHash } = await import("../services/account/deletionLock");
 const { VmPublicationProviderError } = await import(
   "../services/vm-publications/provider"
@@ -253,6 +274,7 @@ const { VmPublicationProviderError } = await import(
 beforeAll(() => {
   useWorkflowStubs = true;
   useStubDb = true;
+  useIdentitySnapshotStub = true;
   // POST /api/vm now awaits the provider connection probe. Keep this route
   // suite deterministic and local while still exercising that await.
   globalThis.fetch = (async () => new Response(null, { status: 204 })) as typeof globalThis.fetch;
@@ -261,6 +283,7 @@ beforeAll(() => {
 afterAll(() => {
   useWorkflowStubs = false;
   useStubDb = false;
+  useIdentitySnapshotStub = false;
   globalThis.fetch = originalFetch;
 });
 
@@ -271,7 +294,6 @@ beforeEach(() => {
   getUser.mockClear();
   getUser.mockResolvedValue(null);
   authTombstoneRows = [];
-  savedVmCountFixture = 0;
   runVmWorkflow.mockClear();
   (runVmWorkflow as unknown as { mockImplementation(next: () => Promise<never>): void }).mockImplementation(
     async () => {
@@ -416,6 +438,72 @@ describe("VM REST auth", () => {
     expect(getUser).toHaveBeenCalledTimes(2);
   });
 
+  test("VM routes stop authorizing a removed team member even when native auth was cached", async () => {
+    const team = { id: "team-revoked", displayName: "Revoked Team", clientReadOnlyMetadata: { cmuxPlan: "pro" } };
+    let isMember = true;
+    getUser.mockResolvedValue({
+      id: "user-revoked",
+      displayName: null,
+      primaryEmail: "revoked@example.com",
+      clientReadOnlyMetadata: {},
+      selectedTeam: null,
+      listTeams: async () => isMember ? [team] : [],
+    });
+    runVmWorkflow.mockResolvedValue([]);
+    const request = () => new Request("https://cmux.test/api/vm?teamId=team-revoked", {
+      headers: {
+        authorization: "Bearer access-revoked",
+        "x-stack-refresh-token": "refresh-revoked",
+      },
+    });
+
+    expect((await GET(request())).status).toBe(200);
+    isMember = false;
+    runVmWorkflow.mockClear();
+
+    const removed = await GET(request());
+    expect(removed.status).toBe(403);
+    expect(await removed.json()).toMatchObject({ error: "vm_billing_team_not_found" });
+    expect(getUser).toHaveBeenCalledTimes(2);
+    expect(runVmWorkflow).not.toHaveBeenCalled();
+  });
+
+  test("a body-supplied team cannot reuse membership cached before removal", async () => {
+    const team = { id: "team-body-revoked", displayName: "Body Revoked", clientReadOnlyMetadata: { cmuxPlan: "pro" } };
+    let isMember = true;
+    getUser.mockResolvedValue({
+      id: "user-body-revoked",
+      displayName: null,
+      primaryEmail: "body-revoked@example.com",
+      clientReadOnlyMetadata: {},
+      selectedTeam: null,
+      listTeams: async () => isMember ? [team] : [],
+    });
+    runVmWorkflow.mockResolvedValue([]);
+    const headers = {
+      authorization: "Bearer access-body-revoked",
+      "x-stack-refresh-token": "refresh-body-revoked",
+    };
+
+    const seeded = await GET(new Request("https://cmux.test/api/vm?teamId=team-body-revoked", { headers }));
+    expect(seeded.status).toBe(200);
+    isMember = false;
+    runVmWorkflow.mockClear();
+
+    const removed = await POST(new Request("https://cmux.test/api/vm", {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        provider: "freestyle",
+        image: "snapshot-test",
+        teamId: "team-body-revoked",
+      }),
+    }));
+    expect(removed.status).toBe(403);
+    expect(await removed.json()).toMatchObject({ error: "vm_billing_team_not_found" });
+    expect(runVmWorkflow).not.toHaveBeenCalled();
+  });
+
   test("allows stale account-deleting metadata after tombstone lease expires", async () => {
     authTombstoneRows = [accountDeletionAuthTombstone("user-1", "pending", new Date(0))];
     getUser.mockResolvedValue({
@@ -554,37 +642,10 @@ describe("VM REST auth", () => {
       idempotencyKey: "idem-1",
       memoryMb: 8192,
     }));
-    expect(listTeams).not.toHaveBeenCalled();
+    // VM mutations always enumerate current memberships so a deleted shared
+    // snapshot cannot fall back to an instance-local team list.
+    expect(listTeams).toHaveBeenCalledTimes(1);
     expect(runVmWorkflow).toHaveBeenCalled();
-  });
-
-  test("publishes Plus's one-machine allowance without an hourly cap in VM list limits", async () => {
-    getUser.mockResolvedValue({
-      ...authedStackUser(),
-      selectedTeam: null,
-      clientReadOnlyMetadata: { cmuxPlan: "go" },
-      listTeams: async () => [],
-    });
-    savedVmCountFixture = 1;
-    runVmWorkflow.mockResolvedValue([]);
-
-    const response = await GET(new Request("https://cmux.test/api/vm"));
-
-    expect(response.status).toBe(200);
-    const { limits } = await response.json();
-    expect(limits).not.toHaveProperty("vmHoursIncluded");
-    expect(limits).not.toHaveProperty("vmHoursUsed");
-    expect(limits).toMatchObject({
-      planId: "go",
-      maxActiveVms: 1,
-      savedVmLimit: 1,
-      activeVmCount: 1,
-      savedVmCount: 1,
-      memoryOptionsMb: [4096, 8192, 16384],
-      maxVcpus: 8,
-      maxMemoryMb: 16384,
-      maxDiskMb: 131072,
-    });
   });
 
   test.each(["cookie", "native"])("hydrates an ID-only selected team for paid VM list limits (%s)", async (auth) => {
@@ -598,7 +659,6 @@ describe("VM REST auth", () => {
       selectedTeam: { id: "team-1" },
       listTeams,
     });
-    savedVmCountFixture = 3;
     runVmWorkflow.mockResolvedValue([{
       providerVmId: "provider-vm-team-1", provider: "freestyle",
       image: "snapshot-test", status: "running", createdAt: 1_777_000_000_000,
@@ -626,7 +686,7 @@ describe("VM REST auth", () => {
       // the paused machine does not count. That fallback is pool accounting,
       // not a current-size marker for clients.
       limits: {
-        planId: "team", maxActiveVms: 20, activeVmCount: 3, freeAccessWindowDays: 0, freeAccessExpiresAt: null,
+        planId: "team", maxActiveVms: 20, activeVmCount: 2, freeAccessWindowDays: 0, freeAccessExpiresAt: null,
         poolVcpus: 80, poolMemoryMb: 163840, usedVcpus: 48, usedMemoryMb: 98304,
         maxDiskMb: 131072, maxMemoryMb: 16384, maxVcpus: 8,
       },
@@ -760,7 +820,7 @@ describe("VM REST auth", () => {
     expect(readInput.teamIdsComplete).toBe(true);
   });
 
-  test("tunnel POST marks the team list incomplete when the fresh membership listing fails", async () => {
+  test("tunnel POST fails closed when the fresh membership listing fails", async () => {
     let listCalls = 0;
     getUser.mockResolvedValue({
       ...authedStackUser(),
@@ -780,11 +840,9 @@ describe("VM REST auth", () => {
       method: "POST", headers,
       body: JSON.stringify({ deviceId: "device-test", deviceFingerprint: "device-test", tunnelPurpose: "browser", clientPublicKey: Buffer.alloc(32, 1).toString("base64") }),
     }));
-    expect(posted.status).toBe(200);
+    expect(posted.status).toBe(503);
     expect(listCalls).toBeGreaterThan(0);
-    const enrollInput = (enrollVmTunnel as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]?.[0] as { teamIds?: readonly string[]; teamIdsComplete?: boolean };
-    expect(enrollInput.teamIds).toEqual(["team-1"]);
-    expect(enrollInput.teamIdsComplete).toBe(false);
+    expect(enrollVmTunnel).not.toHaveBeenCalled();
   });
 
   test("tunnel POST and GET forward authenticated team membership", async () => {
@@ -1543,12 +1601,9 @@ describe("VM REST auth", () => {
         expect(route.constructor).toHaveBeenCalledTimes(1);
         const provisionInput = (route.constructor.mock.calls as unknown[][])[0]?.[0] as {
           modelPlane?: { provision?: unknown; revoke?: unknown };
-          deferAfterResponse?: unknown;
         };
         expect(typeof provisionInput.modelPlane?.provision).toBe("function");
         expect(typeof provisionInput.modelPlane?.revoke).toBe("function");
-        // Guest work after the answer (the vm-kind record) is kept alive by the platform, never detached.
-        expect(typeof provisionInput.deferAfterResponse).toBe("function");
       }
     }
   });
@@ -1694,6 +1749,9 @@ describe("VM REST auth", () => {
       amount: 1,
       details: { amount: 1 },
       message: "This team has no Cloud VM create credits left.",
+      upgradeRequired: true,
+      upgradePlanId: "max",
+      upgradeUrl: "https://cmux.com/api/billing/checkout?plan=max&cmux_source=vm_create_credits",
     });
   });
 
@@ -1755,6 +1813,9 @@ describe("VM REST auth", () => {
       error: "vm_create_credits_insufficient",
       amount: 1,
       message: "Your account has no Cloud VM create credits left.",
+      upgradeRequired: true,
+      upgradePlanId: "max",
+      upgradeUrl: "https://cmux.com/api/billing/checkout?plan=max&cmux_source=vm_create_credits",
     });
     expect(payload.message).not.toContain("team");
     expect(payload.action).not.toContain("team");
@@ -1858,8 +1919,9 @@ describe("VM REST auth", () => {
     );
 
     expect(response.status).toBe(200);
-    // initial auth + team-mismatch re-verify + pro-plan reconcile user fetch
-    expect(getUser).toHaveBeenCalledTimes(3);
+    // Fresh complete membership auth resolves the body team in one pass; the
+    // plan reconciliation performs the second user fetch.
+    expect(getUser).toHaveBeenCalledTimes(2);
     expect(listTeams).toHaveBeenCalledTimes(1);
     expect(createVm).toHaveBeenCalledWith(expect.objectContaining({
       billingCustomerType: "team",
@@ -2237,14 +2299,8 @@ describe("VM REST auth", () => {
       clientCapabilities: ["direct-ws-user-agent"],
       callerPlanId: "pro",
       maxActiveVms: 5,
-      entitlementOverride: null,
       modelPlane: expect.objectContaining({}),
-      // The owner team's member list for the caller's vmKind.
-      teamDirectory: expect.objectContaining({}),
-      // A teammate's chat grant counts toward vmKind on this route only.
-      readChatGrants: true,
     });
-    expect(typeof (attachInput.teamDirectory as { listMemberIds?: unknown }).listMemberIds).toBe("function");
     // An opted-in machine's agent-update exec runs after the response.
     expect(typeof deferAfterResponse).toBe("function");
     expect(openAttachEndpoint).not.toHaveBeenCalled();
@@ -2499,7 +2555,6 @@ describe("VM REST auth", () => {
       callerPlanId: "pro",
       command: "true",
       maxActiveVms: 5,
-      entitlementOverride: null,
       timeoutMs: 30_000,
       answerWithinMs: execInput?.answerWithinMs,
       modelPlane: expect.objectContaining({}),
@@ -2733,30 +2788,6 @@ describe("VM REST auth", () => {
     }
   });
 
-  test("does not expose unknown provider diagnostics in a retryable VM error", async () => {
-    const response = await vmWorkflowErrorResponse(new VmProviderOperationError({
-      provider: "freestyle",
-      operation: "getStatus",
-      cause: Object.assign(new Error("upstream https://internal.example/tenant/private-id?token=sentinel"), {
-        status: 404,
-        code: "UNKNOWN_ERROR",
-      }),
-    }), { locale: "en" });
-
-    expect(response).not.toBeNull();
-    const payload = await response!.json();
-    expect(payload).toMatchObject({
-      error: "vm_cloud_service_unavailable",
-      retryable: true,
-      details: { providerCode: "provider_error" },
-    });
-    expect(payload.details.providerMessage).toBeUndefined();
-    const serialized = JSON.stringify(payload);
-    expect(serialized).not.toContain("internal.example");
-    expect(serialized).not.toContain("sentinel");
-    expect(serialized).not.toContain("UNKNOWN_ERROR");
-  });
-
   test("requires an Origin header for cookie-authenticated mutations", async () => {
     getUser.mockResolvedValue(authedStackUser());
 
@@ -2847,74 +2878,6 @@ describe("VM REST auth", () => {
     expect(runVmWorkflow).not.toHaveBeenCalled();
   });
 
-  test("ssh-endpoint answers a typed unsupported error, not a bare 404", async () => {
-    // `cmux vm ssh-info` and `vm ssh --ssh` call POST /api/vm/:id/ssh-endpoint.
-    // With no route there, every machine answered the Next.js 404 page, which
-    // the CLI shows as an unreadable "HTTP 404" and never falls back from.
-    getUser.mockResolvedValue(authedStackUser());
-    const sshEndpointRoute = await import("../app/api/vm/[id]/ssh-endpoint/route");
-    const response = await sshEndpointRoute.POST(
-      new Request("https://cmux.test/api/vm/provider-vm-1/ssh-endpoint", {
-        method: "POST",
-        headers: { origin: "https://cmux.test" },
-        body: "{}",
-      }),
-      { params: Promise.resolve({ id: "provider-vm-1" }) },
-    );
-
-    expect(response.status).toBe(501);
-    const payload = await response.json();
-    expect(payload).toMatchObject({
-      error: "vm_attach_transport_unsupported",
-      retryable: false,
-      details: { requestedTransport: "ssh", supportedTransports: ["cmux-remote"] },
-    });
-    expect(payload.action).toContain("cmux vm ssh provider-vm-1");
-    expect(runVmWorkflow).not.toHaveBeenCalled();
-  });
-
-  test("ssh-endpoint still requires a signed-in caller", async () => {
-    getUser.mockResolvedValue(null);
-    const sshEndpointRoute = await import("../app/api/vm/[id]/ssh-endpoint/route");
-    const response = await sshEndpointRoute.POST(
-      new Request("https://cmux.test/api/vm/provider-vm-1/ssh-endpoint", {
-        method: "POST",
-        headers: { origin: "https://cmux.test" },
-        body: "{}",
-      }),
-      { params: Promise.resolve({ id: "provider-vm-1" }) },
-    );
-    expect(response.status).toBe(401);
-  });
-
-  test("measures the command as Freestyle receives it, after quoting", async () => {
-    // A 20 KB command of single quotes grows to about 80 KB once the driver
-    // quotes it into its home-normalizing wrapper. Freestyle refuses that with
-    // BAD_REQUEST "command cannot exceed 64 KiB", which used to come back as a
-    // retryable 502 vm_cloud_service_unavailable the client kept retrying.
-    getUser.mockResolvedValue(authedStackUser());
-    const context = { params: Promise.resolve({ id: "provider-vm-1" }) };
-    const response = await execRoute.POST(
-      new Request("https://cmux.test/api/vm/provider-vm-1/exec", {
-        method: "POST",
-        headers: { origin: "https://cmux.test" },
-        body: JSON.stringify({ command: `printf %s ${"'".repeat(20_000)}` }),
-      }),
-      context,
-    );
-
-    expect(response.status).toBe(413);
-    const payload = await response.json();
-    expect(payload).toMatchObject({
-      error: "vm_command_too_large",
-      retryable: false,
-      details: { maxCommandBytes: 64 * 1024 },
-    });
-    expect(payload.details.providerCommandBytes).toBeGreaterThan(64 * 1024);
-    expect(payload.details.commandBytes).toBeLessThan(64 * 1024);
-    expect(runVmWorkflow).not.toHaveBeenCalled();
-  });
-
   test("does not echo unsupported VM service override values", async () => {
     getUser.mockResolvedValue(authedStackUser());
 
@@ -2936,6 +2899,48 @@ describe("VM REST auth", () => {
     expect(payload.message).toContain("Cloud VM service");
     expect(payload.action).toContain("default Cloud VM service");
     expect(runVmWorkflow).not.toHaveBeenCalled();
+  });
+
+  test("rejects overlong idempotency keys before every provider allocation workflow", async () => {
+    getUser.mockResolvedValue(authedStackUser());
+    const headers = {
+      "idempotency-key": "x".repeat(129),
+      origin: "https://cmux.test",
+    };
+    const context = { params: Promise.resolve({ id: "provider-vm-1" }) };
+    const routes = [
+      () => POST(new Request("https://cmux.test/api/vm", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ provider: "freestyle", image: "snapshot-test" }),
+      })),
+      () => forkRoute.POST(new Request("https://cmux.test/api/vm/provider-vm-1/fork", {
+        method: "POST",
+        headers,
+        body: "{}",
+      }), context),
+      () => snapshotRoute.POST(new Request("https://cmux.test/api/vm/provider-vm-1/snapshot", {
+        method: "POST",
+        headers,
+        body: "{}",
+      }), context),
+      () => restoreRoute.POST(new Request("https://cmux.test/api/vm/restore", {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ snapshotId: "snapshot-1" }),
+      })),
+    ];
+
+    for (const invoke of routes) {
+      runVmWorkflow.mockClear();
+      const response = await invoke();
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: "vm_idempotency_key_too_long",
+        details: { maxLength: 128 },
+      });
+      expect(runVmWorkflow).not.toHaveBeenCalled();
+    }
   });
 
   test("returns client errors for invalid restore request bodies", async () => {
@@ -3228,6 +3233,7 @@ describe("VM REST auth", () => {
   test("requires manifest images in deployed environments before workflow", async () => {
     process.env.VERCEL = "1";
     process.env.VERCEL_ENV = "preview";
+    process.env.CMUX_VM_ALLOCATION_RATE_LIMIT_ID = "test-vm-allocation";
     getUser.mockResolvedValue(authedStackUser());
 
     const response = await POST(
@@ -3256,6 +3262,7 @@ describe("VM REST auth", () => {
     // resolves; the error must not name an image.
     process.env.VERCEL = "1";
     process.env.VERCEL_ENV = "preview";
+    process.env.CMUX_VM_ALLOCATION_RATE_LIMIT_ID = "test-vm-allocation";
     manifestJson.images = originalManifestImages.map((entry) => entry.kind === "desktop" ? { ...entry, defaultForKind: false } : entry);
     getUser.mockResolvedValue(authedStackUser());
 
@@ -3286,6 +3293,7 @@ describe("VM REST auth", () => {
     // machine with a screen (#12239), never the shell-only ladder.
     process.env.VERCEL = "1";
     process.env.VERCEL_ENV = "preview";
+    process.env.CMUX_VM_ALLOCATION_RATE_LIMIT_ID = "test-vm-allocation";
     getUser.mockResolvedValue(authedStackUser());
     runVmWorkflow.mockResolvedValue({
       providerVmId: "provider-vm-manifest",
@@ -3315,6 +3323,7 @@ describe("VM REST auth", () => {
   test("the shell-only base image the CLI sends for `vm new --base` is manifest-listed", async () => {
     process.env.VERCEL = "1";
     process.env.VERCEL_ENV = "preview";
+    process.env.CMUX_VM_ALLOCATION_RATE_LIMIT_ID = "test-vm-allocation";
     process.env.CMUX_VM_DEFAULT_PROVIDER = "freestyle";
     getUser.mockResolvedValue(authedStackUser());
     runVmWorkflow.mockResolvedValue({

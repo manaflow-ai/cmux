@@ -58,7 +58,7 @@ enum PollStyle {
     static let stampFont = UIFont.systemFont(ofSize: 13, weight: .semibold)
 
     static func color(_ pair: (light: PollCardColors.RGBA, dark: PollCardColors.RGBA)) -> UIColor {
-        UIColor { traits in
+        UIColor.resolving { traits in
             let c = traits.userInterfaceStyle == .dark ? pair.dark : pair.light
             return UIColor(red: c.r, green: c.g, blue: c.b, alpha: c.a)
         }
@@ -415,7 +415,6 @@ extension ConversationViewController {
         guard pollLayout.cardFrame.contains(shifted) else { return false }
         guard pollModel.interactive,
               let optionID = cell.pollCard.optionID(at: cell.pollCard.convert(shifted, from: cell.shiftable)) else { return true }
-        if onPollTapped?(model.message.id, optionID) == true { return true }
         UISelectionFeedbackGenerator().selectionChanged()
         store.togglePollVote(messageID: model.message.id, optionID: optionID)
         return true

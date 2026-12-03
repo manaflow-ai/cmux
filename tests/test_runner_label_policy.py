@@ -108,12 +108,10 @@ class ApprovedLabelsPass(unittest.TestCase):
             "blacksmith-4vcpu-ubuntu-2404",
             "warp-macos-15-arm64-6x",
             "ubuntu-24.04-arm",
+            "macos-15",
         ):
             with self.subTest(label=label):
                 self.assertIsNone(forbidden_reason(label))
-        # A GitHub-hosted Mac is never a runner variable's value
-        # (tests/test_ci_no_github_hosted_macos.py).
-        self.assertIsNotNone(forbidden_reason("macos-15"))
 
     def test_an_unset_variable_is_not_drift(self) -> None:
         self.assertIsNone(forbidden_reason(""))
@@ -192,19 +190,7 @@ class DriftReportingOverVariables(unittest.TestCase):
 
 
 HEALTH_REPORT_WORKFLOW = ROOT / ".github" / "workflows" / "ci-health-report.yml"
-# RUNNER_POOLS is a JSON map of pool -> label, read as fromJSON(vars.RUNNER_POOLS).<pool>; its labels are
-# checked by scripts/ci/runner_pools.py --check (ci-repo-variables.yml), not by the label policy.
-# CI_RUNNER_STATE is compressed discovery metadata, not a runs-on label.
-# RUNNER_ADMISSION_CONTROLLER is the build controller's URL that expected_wait.py reads, not a runs-on label.
-NON_LABEL_RUNNER_VARIABLES = {
-    # A 1/0 switch (merge-freeze.yml runs its own job on feat-cmux-next), not a label.
-    "MERGE_FREEZE_OWN_RUNNER",
-    "CI_RUNNER_STATE",
-    "CI_SEED_KEEP_LOCAL_RUNNERS",
-    "MERGE_FREEZE_OWN_RUNNER",  # Opts into the standalone merge-freeze job.
-    "RUNNER_ADMISSION_CONTROLLER",
-    "RUNNER_POOLS",
-}
+NON_LABEL_RUNNER_VARIABLES = {"CI_SEED_KEEP_LOCAL_RUNNERS"}
 
 
 def reported_runner_variables() -> set[str]:
@@ -221,12 +207,9 @@ class TheReportSeesEveryRunnerVariable(unittest.TestCase):
         # label, so the label policy does not apply to them.
         read = set()
         for path in (ROOT / ".github" / "workflows").glob("*.y*ml"):
-            text = path.read_text(encoding="utf-8")
-            # runs_on_values.py's input in ci-repo-variables.yml also names other branches' runs-on variables.
-            text = re.sub(r"^( +)CMUX_CI_RUNS_ON_VARIABLES: \|\n(?:\1 +.*\n)+", "", text, flags=re.M)
             read |= {
                 name
-                for name in re.findall(r"vars\.([A-Z0-9_]*RUNNER[A-Z0-9_]*)", text)
+                for name in re.findall(r"vars\.([A-Z0-9_]*RUNNER[A-Z0-9_]*)", path.read_text(encoding="utf-8"))
                 if name not in NON_LABEL_RUNNER_VARIABLES
             }
         self.assertTrue(read)
@@ -245,13 +228,10 @@ class SideLaneVariable(unittest.TestCase):
         for name in ("CI_SIDE_LANE_RUNNER", "CI_LIGHT_LANE_RUNNER"):
             self.assertEqual(drifted_runner_variables({name: "glaeda-side-std-xcode-26.6"}), [])
             self.assertEqual(drifted_runner_variables({name: "glaeda-side-light-xcode-26.6"}), [])
-            self.assertEqual(
-                [found for found, _, _ in drifted_runner_variables({name: "glaeda-aws-side-std-xcode-26.3"})],
-                [name],
-            )
             self.assertEqual(drifted_runner_variables({name: "blacksmith-6vcpu-macos-26"}), [])
+            # The glaeda-aws pools have no runners; their Macs now serve cmux-next only.
             for label in ("glaeda-std-xcode-26.6", "glaeda-root-light-xcode-26.6", "glaeda-side-nonsense",
-                          "warp-macos-26-arm64-12x"):
+                          "warp-macos-26-arm64-12x", "glaeda-aws-side-std-xcode-26.3"):
                 with self.subTest(name=name, label=label):
                     self.assertEqual(
                         [found for found, _, _ in drifted_runner_variables({name: label})],
@@ -259,6 +239,61 @@ class SideLaneVariable(unittest.TestCase):
                     )
         # Other runner variables still may not name one.
         self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_PR": "glaeda-side-std-xcode-26.6"}))
+
+
+class FastLaneVariable(unittest.TestCase):
+    def test_only_an_owned_fast_label_is_allowed_beyond_the_policy(self) -> None:
+        # CI_FAST_LANE_RUNNER is the cmux-next fast tier's own reserved runner label.
+        name = "CI_FAST_LANE_RUNNER"
+        for label in ("", "glaeda-fast-std-xcode-26.6", "blacksmith-6vcpu-macos-26"):
+            with self.subTest(label=label):
+                self.assertEqual(drifted_runner_variables({name: label}), [])
+        for label in ("glaeda-std-xcode-26.6", "glaeda-side-std-xcode-26.6", "glaeda-fast-nonsense",
+                      "warp-macos-26-arm64-12x"):
+            with self.subTest(label=label):
+                self.assertEqual([found for found, _, _ in drifted_runner_variables({name: label})], [name])
+        # Other runner variables still may not name one.
+        self.assertTrue(drifted_runner_variables({"CI_SIDE_LANE_RUNNER": "glaeda-fast-std-xcode-26.6"}))
+
+
+class SessionLaneVariable(unittest.TestCase):
+    def test_only_an_owned_session_label_is_allowed_beyond_the_policy(self) -> None:
+        # CI_SESSION_LANE_RUNNER is cmux-next generated files' own owned session runner label.
+        name = "CI_SESSION_LANE_RUNNER"
+        for label in ("", "glaeda-session-light-xcode-26.6", "blacksmith-6vcpu-macos-26"):
+            with self.subTest(label=label):
+                self.assertEqual(drifted_runner_variables({name: label}), [])
+        for label in ("glaeda-light-xcode-26.6", "glaeda-fast-light-xcode-26.6", "glaeda-session-nonsense",
+                      "warp-macos-26-arm64-12x"):
+            with self.subTest(label=label):
+                self.assertEqual([found for found, _, _ in drifted_runner_variables({name: label})], [name])
+        # Other runner variables still may not name one.
+        self.assertTrue(drifted_runner_variables({"CI_SIDE_LANE_RUNNER": "glaeda-session-light-xcode-26.6"}))
+
+
+class AwsSideRunnerVariable(unittest.TestCase):
+    def test_the_retired_aws_side_runner_must_stay_empty(self) -> None:
+        # CI_AWS_SIDE_RUNNER named the glaeda-aws pools, which no longer have
+        # runners: a job routed there would queue forever. Only empty is fine.
+        name = "CI_AWS_SIDE_RUNNER"
+        self.assertEqual(drifted_runner_variables({name: ""}), [])
+        for label in ("glaeda-aws-std-xcode-26.6", "glaeda-aws-light-xcode-26.3", "glaeda-std-xcode-26.6",
+                      "glaeda-side-std-xcode-26.6", "blacksmith-6vcpu-macos-15", "warp-macos-26-arm64-12x"):
+            with self.subTest(label=label):
+                self.assertEqual(
+                    [found for found, _, _ in drifted_runner_variables({name: label})],
+                    [name],
+                )
+        self.assertTrue(drifted_runner_variables({"MACOS_RUNNER_BACKGROUND": "glaeda-aws-std-xcode-26.6"}))
+
+    def test_no_workflow_routes_through_it(self) -> None:
+        # A runs-on that reads the variable would route there again the day
+        # someone sets it; attempt 1 takes CI_SIDE_LANE_RUNNER (the minis).
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if "vars.CI_AWS_SIDE_RUNNER" in line and not line.strip().startswith("CI_AWS_SIDE_RUNNER="):
+                    with self.subTest(path=path.name, line=number):
+                        self.fail(f"{path.name}:{number} routes through CI_AWS_SIDE_RUNNER")
 
 
 class TrustedPoolVariable(unittest.TestCase):
@@ -306,35 +341,6 @@ class NightlyRunnerVariable(unittest.TestCase):
         self.assertIn("vars.CI_SEED_TRUSTED_POOL != '' && vars.CI_NIGHTLY_TRUSTED_RUNNER != ''", text)
 
 
-class NightlySlotVariable(unittest.TestCase):
-    def test_only_a_nightly_slot_label_is_allowed(self) -> None:
-        # The scheduled nightly-next canary and launch smoke's Mac jobs take
-        # CI_NIGHTLY_NEXT_BUILD_RUNNER whole as runs-on.
-        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_NEXT_BUILD_RUNNER": "glaeda-nightly-std-xcode-26.6"}), [])
-        self.assertEqual(drifted_runner_variables({"CI_NIGHTLY_NEXT_BUILD_RUNNER": ""}), [])
-        for label in ("self-hosted-nightly-prod", "glaeda-nightly-", "glaeda-nightly-only-m4pro", "glaeda-std-xcode-26.6",
-                      "glaeda-side-std-xcode-26.6", "glaeda-trusted-std-xcode-26.6", "blacksmith-6vcpu-macos-26"):
-            with self.subTest(label=label):
-                self.assertEqual(
-                    [name for name, _, _ in drifted_runner_variables({"CI_NIGHTLY_NEXT_BUILD_RUNNER": label})],
-                    ["CI_NIGHTLY_NEXT_BUILD_RUNNER"],
-                )
-
-    def test_the_scheduled_gate_bounds_it_to_the_slot_prefix(self) -> None:
-        # Every runs-on that reads the variable checks the prefix first (the variable check runs on a schedule).
-        for workflow in ("nightly-next-canary.yml", "nightly-next-launch-smoke.yml"):
-            text = (ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
-            reads = [line for line in text.splitlines()
-                     if "runs-on:" in line and "vars.CI_NIGHTLY_NEXT_BUILD_RUNNER" in line]
-            # Only the Mac job (the canary, the smoke) reads it: pick and the Linux tail jobs take the one-job
-            # cmux-gcp-nightly-jit-x64 VM on a schedule, off the nightly minis.
-            self.assertEqual(len(reads), 1, workflow)
-            for line in reads:
-                self.assertEqual(line.count("vars.CI_NIGHTLY_NEXT_BUILD_RUNNER"), 2, line)
-                self.assertIn("github.event_name == 'schedule' && startsWith(vars.CI_NIGHTLY_NEXT_BUILD_RUNNER, "
-                              "'glaeda-nightly-') && vars.CI_NIGHTLY_NEXT_BUILD_RUNNER", line)
-
-
 class NextNightlyTrustedLabels(unittest.TestCase):
     def test_next_has_a_separate_trusted_pool_and_runner(self):
         self.assertEqual(drifted_runner_variables({
@@ -348,128 +354,33 @@ class NextNightlyTrustedLabels(unittest.TestCase):
                     "CI_NIGHTLY_NEXT_TRUSTED_POOL": label})], ["CI_NIGHTLY_NEXT_TRUSTED_POOL"])
 
 
-class NextNightlyCapabilityGuard(unittest.TestCase):
-    def test_only_complete_tuple_in_nightly_is_exempt(self):
-        import subprocess
-        import tempfile
-        selector = "fromJSON(format('[\"{0}\", \"{1}\", \"glaeda-trusted-next-nightly\"]', vars.CI_NIGHTLY_NEXT_TRUSTED_POOL, vars.CI_NIGHTLY_NEXT_TRUSTED_RUNNER))"
-        script = 'ROOT_DIR="$1"\ncheck_no_self_hosted_fleet_runners() {\n' + _guard_function(GUARD_SCRIPT.read_text()) + '\n}\ncheck_no_self_hosted_fleet_runners'
-        with tempfile.TemporaryDirectory() as directory:
-            workflows = Path(directory) / '.github/workflows'
-            workflows.mkdir(parents=True)
-            nightly = workflows / 'nightly.yml'
-            nightly.write_text('runs-on: ${{ ' + selector + ' }}\n')
-            def check():
-                return subprocess.run(['bash', '-c', script, 'guard', directory], capture_output=True, text=True)
-            self.assertEqual(check().returncode, 0)
-            other = workflows / 'another.yml'
-            nightly.rename(other)
-            self.assertNotEqual(check().returncode, 0)
-            other.unlink()
-            nightly.write_text('runs-on: glaeda-trusted-next-nightly\n')
-            self.assertNotEqual(check().returncode, 0)
-
-
-class MainNightlyBootstrapGuard(unittest.TestCase):
-    SELECTOR = ("${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
-                "github.ref == 'refs/heads/main' && "
-                "'glaeda-nightly-std-xcode-26.6' || "
-                "github.ref == 'refs/heads/nightly-next' && github.event_name == 'push' && github.run_attempt == 1 && "
-                "'glaeda-nightly-std-xcode-26.6' || "
-                "'blacksmith-2vcpu-ubuntu-2404' }}")
-
-    def check(self, *, selector=SELECTOR, job="decide", workflow="nightly.yml",
-              trigger="on: [push, schedule, workflow_dispatch]", extra="", shared=""):
-        return self.run_guard(
-            f"{trigger}\n{shared}jobs:\n  {job}:\n    runs-on: {selector}\n"
-            f"{extra}    steps:\n      - run: echo metadata\n", workflow)
-
-    def run_guard(self, text, workflow="nightly.yml"):
-        import subprocess
-        import tempfile
-
-        script = ('set -euo pipefail\nROOT_DIR="$1"\nE2E_FILE="$1/.github/workflows/test-e2e.yml"\n'
-                  'check_no_self_hosted_fleet_runners() {\n'
-                  + _guard_function(GUARD_SCRIPT.read_text())
-                  + '\n}\ncheck_no_self_hosted_fleet_runners')
-        with tempfile.TemporaryDirectory() as directory:
-            workflows = Path(directory) / ".github/workflows"
-            workflows.mkdir(parents=True)
-            (workflows / "test-e2e.yml").write_text("on: workflow_dispatch\n")
-            (workflows / workflow).write_text(text)
-            return subprocess.run(["bash", "-c", script, "guard", directory],
-                                  capture_output=True, text=True)
-
-    def test_approved_main_bootstrap_passes_the_real_guard(self):
-        result = self.check()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_real_main_workflow_accepts_only_its_bootstrap_line(self):
-        text = (ROOT / ".github/workflows/nightly.yml").read_text()
-        text, count = re.subn(r"(\n  decide:\n[\s\S]*?\n    runs-on: )[^\n]+",
-                              lambda match: match[1] + self.SELECTOR, text, count=1)
-        self.assertEqual(count, 1)
-        result = self.run_guard(text)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        text += "\n  other:\n    runs-on: " + self.SELECTOR + "\n"
-        result = self.run_guard(text)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_other_routes_and_jobs_stay_forbidden(self):
-        cases = {
-            "RC instead of main": {"selector": self.SELECTOR.replace("refs/heads/main", "refs/heads/rc/1.0")},
-            "no ref gate": {"selector": self.SELECTOR.replace("github.ref == 'refs/heads/main' && ", "")},
-            "no owner gate": {"selector": self.SELECTOR.replace("github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || ", "")},
-            "other job": {"job": "build"},
-            "other workflow": {"workflow": "another.yml"},
-            "untrusted trigger": {"trigger": "on: [push, pull_request_target]"},
-            "job secret": {"extra": "    env:\n      TOKEN: ${{ secrets.API_KEY }}\n"},
-            "shared secret": {"shared": "env:\n  TOKEN: ${{ secrets.API_KEY }}\n"},
-            "bracket secret": {"extra": "    env:\n      TOKEN: ${{ secrets['API_KEY'] }}\n"},
-            "whole secret context": {"extra": "    env:\n      TOKEN: ${{ toJSON(SECRETS) }}\n"},
-            "environment": {"extra": "    environment: release\n"},
-            "extra fleet fallback": {"selector": self.SELECTOR.replace(" }}", " || 'glaeda-side-std-xcode-26.6' }}")},
-        }
-        for name, kwargs in cases.items():
-            with self.subTest(case=name):
-                result = self.check(**kwargs)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn("FAIL: workflow references a self-hosted", result.stdout)
-
-    def test_alias_cannot_exempt_another_jobs_runner(self):
-        text = ("on: push\njobs:\n  other:\n    runs-on: &route " + self.SELECTOR
-                + "\n  decide:\n    runs-on: *route\n")
-        result = self.run_guard(text)
-        self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("FAIL: workflow references a self-hosted", result.stdout)
-
-
 class OwnedPoolLabels(unittest.TestCase):
     OWNED = ("glaeda-std-xcode-26.6", "glaeda-light-xcode-26.6", "glaeda-xl-xcode-26")
 
-    def test_a_macos_runner_variable_may_hold_an_owned_pull_request_pool(self) -> None:
-        # Owned Macs first is the settled routing; every pull request job reading one keeps forks off it with its
-        # own guard. The workflow guard still refuses the label in a workflow file.
-        for label in (*self.OWNED, "glaeda-gui-std-xcode-26.6", "glaeda-ios-sim"):
+    def test_no_runner_variable_may_hold_an_owned_label(self) -> None:
+        # MACOS_RUNNER_PR would send every lane, forks' fallbacks included, to
+        # the fleet; only the picker may hand one out.
+        for label in self.OWNED:
             with self.subTest(label=label):
                 self.assertIsNotNone(forbidden_reason(label))
-                self.assertEqual(drifted_runner_variables({"MACOS_RUNNER_PR": label}), [])
-
-    def test_other_runner_variables_and_other_owned_labels_still_drift(self) -> None:
-        for name, label in (("WINDOWS_RUNNER", "glaeda-std-xcode-26.6"), ("CI_TRUSTED_RUNNER", "glaeda-std-xcode-26.6"),
-                            ("MACOS_RUNNER_PR", "glaeda-runner-cmux15-glaeda"),
-                            ("MACOS_RUNNER_PR", "glaeda-side-std-xcode-26.6"),
-                            ("MACOS_RUNNER_PR", "glaeda-trusted-std-xcode-26.6"),
-                            ("MACOS_RUNNER_PR", "glaeda-mini-xcode-26.6"),
-                            ("MACOS_RUNNER_PR", "Glaeda-std-xcode-26.6")):
-            with self.subTest(name=name, label=label):
-                self.assertEqual([found for found, _, _ in drifted_runner_variables({name: label})], [name])
+                self.assertEqual(
+                    [name for name, _, _ in drifted_runner_variables({"MACOS_RUNNER_PR": label})],
+                    ["MACOS_RUNNER_PR"],
+                )
 
     def test_the_pool_order_may_name_owned_and_cloud_pools(self) -> None:
-        order = "glaeda-std-xcode-26.6, glaeda-aws-std-xcode-26.3, glaeda-light-xcode-26.6,blacksmith-12vcpu-macos-26,blacksmith-6vcpu-macos-15"
+        order = "glaeda-std-xcode-26.6, glaeda-light-xcode-26.6,blacksmith-12vcpu-macos-26,blacksmith-6vcpu-macos-15"
         self.assertIsNone(pool_order_reason(order))
         self.assertIsNone(pool_order_reason(""))
         self.assertEqual(drifted_runner_variables({"CI_PR_POOL_ORDER": order}), [])
+
+    def test_the_pool_order_cannot_name_an_aws_pool(self) -> None:
+        # The glaeda-aws pools have no runners; minis first, Blacksmith overflow.
+        for label in ("glaeda-aws-std-xcode-26.6", "glaeda-aws-std-xcode-26.3", "glaeda-aws-root-std-xcode-26.6"):
+            with self.subTest(label=label):
+                reason = pool_order_reason(f"glaeda-std-xcode-26.6,{label}")
+                self.assertIsNotNone(reason)
+                self.assertIn(label, reason)
 
     def test_the_pool_order_cannot_smuggle_in_other_fleet_labels(self) -> None:
         for bad in ("tart-canary", "warp-macos-26-arm64-12x", "self-hosted", "glaeda-mini-xcode-26.6", "cmux-macos-26"):

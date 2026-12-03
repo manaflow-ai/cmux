@@ -43,7 +43,9 @@ a smaller viewing Mac therefore shrinks the grid, as a phone does.
 Both hosts run the same reducer:
 
 - Swift: `Packages/Shared/CmuxTerminalSizing` (`TerminalSizingEngine`).
-- Rust: `cmux-tui/crates/cmux-tui-core/src/sizing_policy.rs`.
+- Rust: `cmux-tui/crates/cmux-terminal-sizing` (the daemon uses it as
+  `cmux_tui_core::sizing_policy`; the iOS and Android core bind it through
+  `cmux-mobile-ffi`).
 
 `schemas/terminal-sizing/fixtures.json` is the conformance corpus. Both test suites
 replay every case. A behavior change starts with a new fixture.
@@ -53,7 +55,7 @@ replay every case. A behavior change starts with a new fixture.
 A participant is one attached view: `id` (host-scoped, unique while attached),
 `user_id` (verified Stack user id, set by the host or relay, never by the leaf),
 `display_name`, `device_kind` (`mac`, `iphone`, `ipad`, `tui`, `browser`,
-`unknown`), `device_name`, `device_id`, `via` (relay participant id, if any),
+`linux`, `windows`, `unknown`), `device_name`, `device_id`, `via` (relay participant id, if any),
 `viewport` (`cols`, `rows`, absent until reported) and `counts_override`
 (`true`, `false` or absent).
 
@@ -66,12 +68,13 @@ Older clients send none.
 A participant **counts toward size** when it is attached, has a viewport, and:
 
 - `counts_override` is set: use it (tmux `attach -f ignore-size` is `false`).
-- otherwise, in `smallest` and `largest`, every attached participant counts.
-- otherwise, in `latest`, `priority` and `fixed`, a phone or tablet does not count
-  while a `mac` or `tui` participant of the same `user_id` is attached and
-  itself counts (it has a viewport and is not viewer-only). With two Macs of
-  one user, the phone defers while either counts. Every other participant
-  counts.
+- otherwise, in `smallest`, `largest`, `latest` and `fixed`, every attached
+  participant counts.
+- otherwise, in `priority`, a phone or tablet does not count while a desktop
+  participant (`mac`, `tui`, `linux` or `windows`) of the same `user_id` is
+  attached and itself counts (it has a viewport and is not viewer-only). With
+  two Macs of one user, the phone defers while either counts. Every other
+  participant counts.
 
 The priority key is `<user_id or "anon:" + id>/<device_kind>/<device_id>`, or
 `<user_id or "anon:" + id>/<device_kind>` for a device without an id, so a
@@ -87,11 +90,15 @@ keys.
 
 `mode` is one of:
 
-- `smallest` (default, "Fit everyone"): component-wise min over counting
+- `latest` (default, "Last active"; tmux 3.1+ `window-size latest`): the
+  counting participant with the newest activity. Activity is a desktop's
+  attach, explicit focus-click, Take over, and keyboard, paste or mouse input.
+  A phone's or tablet's attach is not activity, so a glance never takes the
+  grid; its input does. Hover, scroll, window resizes and background tabs are
+  not activity. Ties between handhelds that only attached go to the later
+  attach. Why this default: plans/cmux-next/sync-ux/DESIGN.md part 2.
+- `smallest` ("Fit everyone"): component-wise min over counting
   participants, so every attached device sees the whole grid.
-- `latest` (tmux 3.1+ `window-size latest`): the counting participant with
-  the newest activity. Activity is attach, explicit focus-click, and keyboard,
-  paste or mouse input. Hover and background tabs are not activity.
 - `largest`: component-wise max over counting participants.
 - `priority`: the first key in `priority` that matches a counting participant
   (newest activity breaks ties inside one key). No match falls back to `latest`
@@ -108,6 +115,77 @@ waiting for a departed owner.
 Policy scope is a workspace default plus an optional per-terminal override. Any
 workspace member with write access can change it. Every host emits the change to
 all participants.
+
+## Creation size
+
+A new terminal's PTY starts at the grid of the view that asked for it, so its
+first frame is already final: no shell prompt printed at the wrong width, no
+snap when the view's first report arrives.
+
+- The creating client sends `cols`/`rows` with the create (`new-tab`, and the
+  other creates that take them). The cmux-next Mac app works the grid out
+  before it asks (`NewTerminalGrid`): the fitted grid of the terminal its pane
+  shows (Ghostty's own fit of the same content area), else the pane's content
+  size, backing scale, a live terminal's cell size and the configured padding
+  through Ghostty's formula (`TerminalGridEstimate`). A zoomed terminal's fit
+  does not count: a new terminal starts at the configured font size.
+- At creation the creating view is the only participant, so its grid is what
+  `smallest`, `latest`, `largest` and `priority` choose anyway; under `fixed`
+  the host's fixed grid still applies.
+- A create without a size gets the latest explicit or reported grid of any
+  terminal (`creation_size`), the old behavior. It is a fallback for clients
+  that cannot know their size yet (a CLI spawn, the app's first terminal).
+- A view renders only grids the host announced (`TerminalGridPolicy`). A view
+  that attaches later never makes the others draw a wrong frame: under
+  `smallest` its smaller viewport shrinks the grid for everyone in one
+  announced step (each view reflows on the same output), under `latest` it
+  takes the grid on attach and later activity (also one announced step), and a larger view shows the hatch
+  around the grid. A view that is not an owner pins to the host grid.
+
+## Phone viewers
+
+Phones and tablets follow three rules so that no policy resizes a Mac user's
+grid without reason (plans/cmux-next/ghostty-next.md section 6):
+
+- A phone view reports its viewport only while the terminal is on screen in
+  the foreground app. When the app goes to the background, the device locks,
+  or another tab covers the terminal, the phone clears its viewport (engine
+  `clear_viewport`, fixture op `clear_viewport`) and stops counting until its
+  next report.
+- The software keyboard never changes the reported viewport. The phone
+  computes the viewport from its full view height and pans so the cursor
+  row stays visible above the keyboard.
+- A preview (a Home list thumbnail, a tab switcher) attaches with
+  `counts_override: false`.
+
+Rotation, split view and pinch report once, at the end of the transition or
+gesture. The fixtures "phone grid walkthrough", "a preview attach with counts
+off never shrinks the grid" and "a hidden phone stops counting and counts
+again on its next report" check these rules in both engines.
+
+When a phone or tablet view leaves without being disconnected by someone (its
+link dropped, its connection closed), the cmux-tui daemon keeps the PTY grid
+from growing for 30 seconds; it may still shrink. A reattach inside that
+window finds the grid it left, so the PTY is not resized away and back: an
+inline TUI such as Codex, which rebuilds its scrollback (capped) on every width
+change, would otherwise lose history on each link drop. After 30 seconds the
+grid follows the remaining views. A disconnect by another participant
+(`detach-client`, a view detach, `detach-attached-view`) ends the hold at once.
+This is the daemon applying the engine's decision late, not an engine rule, so
+the fixtures do not change. A Mac, TUI or desktop view that leaves never holds
+the grid.
+
+- The hold covers only the terminals the departed view showed; a disconnect
+  ends the holds of the terminals it touched, not every hold.
+- A phone or tablet view that arrives with a size (the same phone back, or
+  another) ends the hold at once: its own size counts, larger or not.
+- During a hold the published size state is the engine's decision, so a Mac
+  can read a wider size than the PTY has for up to 30 seconds.
+- A phone that closes its attach stream to show another terminal also
+  holds the first terminal's grid; the daemon cannot tell that from a drop.
+- A relay that retires a leaf (`detach-attached-view {view}`) ends the hold,
+  because the relay does not say whether the leaf's link dropped. Relayed
+  phones therefore get no hold yet.
 
 ## Size state (wire format)
 
@@ -350,6 +428,12 @@ keeps the legacy claim and resize path, and phones behind it are not forwarded.
 
 - `set-client-info` gains optional `user_id`, `display_name`, `device_kind`,
   `device_name`, `device_id`. Relay identities take the same fields.
+- `device_kind` `linux` and `windows` name the GPUI desktop app on Linux and
+  Windows. They reach only connections that send `open-device-kinds-v1` (they
+  read a kind they do not know as `unknown`); other connections get `unknown`.
+  A phone defers to them as to a Mac or TUI of the same user (Rust and Swift
+  reducers, fixture "phone defers to a counting linux or windows desktop of
+  the same user").
 - `attach-surface` responses gain `participant` (the host id of this view).
 - A relay sub-view (a phone behind a Mac) has no byte stream:
   `resize-attached-view {surface, view: "mobile:<client_id>", identity:

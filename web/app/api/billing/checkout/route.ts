@@ -29,10 +29,8 @@ import {
 } from "../../../../services/billing/pro";
 import { captureBillingError } from "../../../../services/errors";
 import {
-  NextPlanUnavailableError,
   isStripeBillingConfigured,
   resolveMaxPrice,
-  resolveNextPlanPrice,
   resolveGoPrice,
   resolveProPrice,
   resolveTeamPrice,
@@ -56,7 +54,7 @@ import {
 } from "../../../../services/analytics/checkoutAttribution";
 import { parseNativeStackTokens, verifyRequest } from "../../../../services/vms/auth";
 import { personalPortalSession } from "../../../../services/billing/personalPortal";
-import { isWebPlusPlanEnabled as isGoPlanEnabled } from "../../../../services/billing/goPlanFlag";
+import { isGoPlanEnabled } from "../../../../services/billing/goPlanFlag";
 import { vaultSignInHref } from "../../../lib/vault-auth";
 import { captureServerEvent } from "../../../../services/analytics/serverEvents";
 import { checkoutAttributionProperties } from "../../../../services/analytics/checkoutAttribution";
@@ -69,16 +67,6 @@ import {
   type TeamBillingAccessUser,
 } from "../../../../services/billing/teamBillingAccess";
 import { teamPortalSession } from "../../../../services/billing/teamPortal";
-import {
-  isNextPlanId,
-  nextPlanPriceId,
-  nextPlanRank,
-  type NextPlanId,
-} from "../../../../services/billing/nextPlans";
-import { activeNextPlanForUser, activeNextSubscriptionForUser } from "../../../../services/billing/nextPlanBilling";
-import { nextPlanSwitchPortalSession } from "../../../../services/billing/nextPlanSwitch";
-import { appleSubscriptionBlockingStripeCheckout } from "../../../../services/billing/doubleBilling";
-import { APPLE_MANAGE_SUBSCRIPTIONS_URL } from "../../../../services/billing/apple/config";
 
 
 type CheckoutStackServerApp = StackServerApp<true>;
@@ -94,7 +82,6 @@ type CheckoutStackServerApp = StackServerApp<true>;
 // URL otherwise — so the client just navigates to it either way.
 export async function GET(request: NextRequest): Promise<NextResponse> {
   const response = await resolveCheckout(request);
-  response.headers.delete(TEAM_APP_STORE_WARNING_HEADER);
   const location = response.headers.get("location");
   const isRefusal = !location && response.status >= 400;
   if (request.nextUrl.searchParams.get("format") !== "json") {
@@ -232,10 +219,7 @@ async function nativeTeamCheckout(
     return NextResponse.json({ url: portal.url, plan: "team", teamId, flow: "portal" });
   }
   if (url.searchParams.has("billing")) return nativeCheckoutError("billing_unavailable");
-  const warning = response.headers.get(TEAM_APP_STORE_WARNING_HEADER)
-    ? { warning: "app_store_subscription_active", warningAction: APPLE_MANAGE_SUBSCRIPTIONS_URL }
-    : {};
-  return NextResponse.json({ url: destination, plan: "team", teamId, flow: "checkout", ...warning });
+  return NextResponse.json({ url: destination, plan: "team", teamId, flow: "checkout" });
 }
 
 async function resolveCheckout(request: NextRequest): Promise<NextResponse> {
@@ -314,9 +298,6 @@ async function resolveCheckout(request: NextRequest): Promise<NextResponse> {
       attribution,
     );
   }
-  if (isNextPlanId(plan)) {
-    return stripeNextPlanCheckout(request, stackServerApp, plan, callbackScheme, attribution);
-  }
   if (plan === "team") {
     return stripeTeamCheckout(
       request,
@@ -327,7 +308,7 @@ async function resolveCheckout(request: NextRequest): Promise<NextResponse> {
       { teamId: requestedTeamId },
     );
   }
-  // checkoutPlan only yields a known plan or null (null handled above);
+  // checkoutPlan only yields "go" | "pro" | "max" | "team" | null (null handled above);
   // this is unreachable but keeps GET returning a NextResponse.
   return NextResponse.redirect(new URL("/pricing?billing=invalid_plan", requestOrigin(request)));
 }
@@ -363,19 +344,6 @@ async function stripePersonalCheckout(
     const stackUserId = checkoutPrincipalId(user.id, "user");
     captureCheckoutAuthenticated(request, user.id, plan, attribution);
 
-    // An App Store subscriber changes plans in the App Store; a Stripe
-    // subscription on top would bill them twice for one entitlement. That
-    // includes an App Store subscription that grants nothing right now but
-    // can still charge (billing retry past grace, auto-renew on): if Apple
-    // recovers it, both would bill. Checked before the portal route too: the
-    // portal would let a lapsed (unpaid, cancelling) Stripe subscription be
-    // paid or renewed next to the App Store one. A failed read throws: fail
-    // closed.
-    const appStoreSubscription = await appleSubscriptionBlockingStripeCheckout(user.id);
-    if (appStoreSubscription) {
-      captureCheckoutDecision(user.id, plan, appStoreSubscription.planId, "app_store_managed", attribution, interval);
-      return NextResponse.redirect(new URL("/dashboard/billing", requestOrigin(request)));
-    }
     const stripeBillingStatus = await stripeBillingStatusForUser(stackUserId);
     // Keep stale Upgrade links from opening a second subscription. Any
     // currently active row (even behind a newer canceled one) means the portal
@@ -387,7 +355,8 @@ async function stripePersonalCheckout(
       return existingSubscriptionRedirect(request, user.id, plan, interval, stripeBillingStatus, attribution);
     }
     const status = await resolveProPlanStatus(user, { stripeBillingStatus });
-    // A granting Sandbox plan (an allowlisted tester) is App Store managed too.
+    // An App Store subscriber changes plans in the App Store; a Stripe
+    // subscription on top would bill them twice for one entitlement.
     if (status.billingSource === "apple") {
       captureCheckoutDecision(user.id, plan, status.planId, "app_store_managed", attribution, interval);
       return NextResponse.redirect(new URL("/dashboard/billing", requestOrigin(request)));
@@ -466,104 +435,6 @@ async function stripePersonalCheckout(
   }
 }
 
-function nextPlanUnavailableRedirect(request: NextRequest): NextResponse {
-  return NextResponse.redirect(new URL("/dashboard/billing?billing=plan_unavailable", requestOrigin(request)));
-}
-
-/**
- * Checkout for a cmux NEXT Cloud plan: a monthly subscription of its own on
- * the person's billing customer, next to any classic plan they hold. A NEXT
- * subscriber is never sold a second NEXT subscription: the same or a lower
- * plan returns to the dashboard, and an upgrade goes to the payment portal,
- * where the existing subscription is managed.
- */
-async function stripeNextPlanCheckout(
-  request: NextRequest,
-  stackServerApp: CheckoutStackServerApp,
-  plan: NextPlanId,
-  callbackScheme: string,
-  attribution: CheckoutAttribution,
-): Promise<NextResponse> {
-  const interval = CHECKOUT_BILLING_INTERVAL;
-  // A cmux NEXT plan without its Price id configured is not for sale yet.
-  if (!nextPlanPriceId(plan)) return nextPlanUnavailableRedirect(request);
-  try {
-    const user = await stackServerApp.getUser({ or: "return-null" });
-    if (!user || user.isAnonymous) return checkoutSignInRedirect(request);
-    if (isAccountDeletionInProgress(user)) return accountDeletionCheckoutRedirect(request);
-    const stackUserId = checkoutPrincipalId(user.id, "user");
-    captureCheckoutAuthenticated(request, user.id, plan, attribution);
-
-    const activeNextPlan = await activeNextPlanForUser(cloudDb(), stackUserId);
-    if (activeNextPlan && nextPlanRank(activeNextPlan) >= nextPlanRank(plan)) {
-      captureCheckoutDecision(user.id, plan, activeNextPlan, "already_active", attribution, interval);
-      return NextResponse.redirect(new URL("/dashboard/billing?welcome=active", requestOrigin(request)));
-    }
-    if (activeNextPlan) {
-      // An upgrade switches the one NEXT subscription in the portal's plan-switch flow.
-      const upgrade = await nextPlanUpgradeSession(stackUserId, requestOrigin(request)).catch((error: unknown) => {
-        captureBillingError(error, { route: "/api/billing/checkout", stackUserId, plan });
-        return null;
-      });
-      if (upgrade?.url) {
-        captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-        return NextResponse.redirect(upgrade.url);
-      }
-      const portalURL = new URL("/api/billing/portal", requestOrigin(request));
-      forwardCheckoutAttribution(request.nextUrl.searchParams, portalURL);
-      captureCheckoutDecision(user.id, plan, activeNextPlan, "manage_billing", attribution, interval);
-      return NextResponse.redirect(portalURL);
-    }
-
-    const price = await resolveNextPlanPrice(plan);
-    const stripeBillingStatus = await stripeBillingStatusForUser(stackUserId);
-    const successUrl =
-      `${requestOrigin(request)}/api/billing/complete` +
-      `?session_id={CHECKOUT_SESSION_ID}&cmux_scheme=${encodeURIComponent(callbackScheme)}`;
-    const returnTo = dashboardReturnPath(request.nextUrl.searchParams.get("returnTo"));
-    const cancelUrl = new URL(returnTo ?? "/dashboard/billing", requestOrigin(request));
-    const metadata = {
-      stackUserId,
-      plan,
-      app: "cmux",
-      billingInterval: interval,
-      nativeCallbackScheme: callbackScheme,
-      ...(returnTo ? { returnTo } : {}),
-      ...checkoutAttributionMetadata(attribution),
-    };
-    const session = await stripe().checkout.sessions.create({
-      mode: "subscription",
-      line_items: [{ price, quantity: 1 }],
-      client_reference_id: stackUserId,
-      metadata,
-      subscription_data: { metadata },
-      customer: stripeBillingStatus.customerId ?? undefined,
-      customer_email: stripeBillingStatus.customerId ? undefined : user.primaryEmail ?? undefined,
-      allow_promotion_codes: true,
-      success_url: successUrl,
-      cancel_url: cancelUrl.toString(),
-    });
-    if (!usableCheckoutSession(session)) {
-      throw new Error("Stripe Checkout Session did not include an id and URL");
-    }
-    deferCheckoutAnalytics(() => captureBillingCheckoutStarted({
-      sessionId: session.id,
-      subject: { scope: "user", stackUserId },
-      plan,
-      billingInterval: interval,
-      attribution,
-      signedIn: true,
-      existingStripeCustomer: Boolean(stripeBillingStatus.customerId),
-      ...checkoutLivemode(session),
-    }));
-    return NextResponse.redirect(session.url);
-  } catch (error) {
-    if (error instanceof NextPlanUnavailableError) return nextPlanUnavailableRedirect(request);
-    captureBillingError(error, { route: "/api/billing/checkout", plan, interval });
-    return NextResponse.redirect(new URL("/pricing?billing=error", requestOrigin(request)));
-  }
-}
-
 /**
  * An account that already pays for a personal plan never gets a second
  * subscription. existingSubscriptionRoute picks the hosted portal's switch
@@ -593,13 +464,6 @@ function existingSubscriptionRedirect(
     route === "portal_switch" ? "switch_plan" : "manage_billing", attribution, interval);
   return NextResponse.redirect(portalURL);
 }
-
-/** Shown on the Team payment page to a buyer whose personal plan is billed by the App Store. */
-const TEAM_APP_STORE_WARNING =
-  "You also pay for a personal cmux plan through the App Store. A Team plan does not cancel it. " +
-  "To stop paying for both, cancel it in your App Store subscriptions.";
-/** Internal: tells the native POST to add its warning; never leaves the server. */
-const TEAM_APP_STORE_WARNING_HEADER = "x-cmux-checkout-warning";
 
 type TeamCheckoutTarget = {
   /** Explicit team from `?teamId=` or the POST body; null keeps legacy resolution. */
@@ -661,29 +525,21 @@ async function stripeTeamCheckout(
       ...checkoutAttributionMetadata(attribution),
     };
 
-    // A Team plan is billed to the team and is a different product, so a
-    // personal App Store plan does not block it. The buyer still sees, on the
-    // payment page, that the Team plan does not end the App Store one.
-    // A failed read only drops the warning; it must not block an allowed purchase.
-    const appStoreSubscription = await appleSubscriptionBlockingStripeCheckout(user.id).catch((error: unknown) => {
-      captureBillingError(error, { route: "/api/billing/checkout", plan: "team", operation: "app_store_warning" });
-      return null;
-    });
-    if (appStoreSubscription) {
-      captureCheckoutDecision(user.id, "team", appStoreSubscription.planId, "app_store_warning", attribution, interval);
-    }
-
     const customerId =
       stripeBillingStatus.customerId ?? await stripeCustomerForTeam(team, stackUserId);
+    const memberCount = await checkoutTeamSeatCount(team);
     const session = await stripe().checkout.sessions.create({
       mode: "subscription",
       line_items: [
         {
           price: await resolveTeamPrice(interval),
-          quantity: await checkoutTeamSeatCount(team),
+          quantity: memberCount,
           adjustable_quantity: {
             enabled: true,
-            minimum: 1,
+            minimum: memberCount,
+            // Stripe otherwise defaults this to 99, below a legitimate large
+            // Team's initial quantity. It accepts values through 999,999.
+            maximum: Math.max(99, memberCount),
           },
         },
       ],
@@ -691,7 +547,6 @@ async function stripeTeamCheckout(
       client_reference_id: resolvedTeamId,
       metadata,
       subscription_data: { metadata },
-      ...(appStoreSubscription ? { custom_text: { submit: { message: TEAM_APP_STORE_WARNING } } } : {}),
       allow_promotion_codes: true,
       success_url: successUrl,
       cancel_url: cancelUrl.toString(),
@@ -710,9 +565,7 @@ async function stripeTeamCheckout(
       existingStripeCustomer: Boolean(stripeBillingStatus.customerId),
       ...checkoutLivemode(session),
     }));
-    const redirect = NextResponse.redirect(session.url);
-    if (appStoreSubscription) redirect.headers.set(TEAM_APP_STORE_WARNING_HEADER, "app_store_subscription_active");
-    return redirect;
+    return NextResponse.redirect(session.url);
   } catch (error) {
     captureBillingError(error, {
       route: "/api/billing/checkout",
@@ -748,7 +601,7 @@ function captureCheckoutDecision(
   userId: string,
   plan: string,
   currentPlan: string | null,
-  decision: "switch_plan" | "manage_billing" | "already_active" | "app_store_managed" | "app_store_warning",
+  decision: "switch_plan" | "manage_billing" | "already_active" | "app_store_managed",
   attribution: CheckoutAttribution,
   interval: BillingInterval = "month",
 ): void {
@@ -931,11 +784,10 @@ async function checkoutTeamSeatCount(team: CheckoutTeamCustomer): Promise<number
   return Math.max(1, users.length);
 }
 
-function checkoutPlan(raw: string | null): "go" | "pro" | "max" | "team" | NextPlanId | null {
+function checkoutPlan(raw: string | null): "go" | "pro" | "max" | "team" | null {
   if (!raw) return "pro";
   const plan = raw.trim().toLowerCase();
   if (plan === "go" || plan === "pro" || plan === "max" || plan === "team") return plan;
-  if (isNextPlanId(plan)) return plan;
   return null;
 }
 
@@ -977,11 +829,4 @@ function isStackTeamUniqueConflict(error: unknown): boolean {
   }
   const text = error instanceof Error ? error.message : String(error);
   return /stripe_customers_stack_team_id_unique/.test(text);
-}
-
-/** The portal's plan switch on the user's NEXT subscription, or null when its Stripe ids are not known. */
-async function nextPlanUpgradeSession(stackUserId: string, origin: string): Promise<{ url: string | null } | null> {
-  const active = await activeNextSubscriptionForUser(cloudDb(), stackUserId);
-  if (!active?.id || !active.customerId) return null;
-  return await nextPlanSwitchPortalSession({ customerId: active.customerId, subscriptionId: active.id, origin });
 }

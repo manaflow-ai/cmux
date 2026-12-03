@@ -1,12 +1,27 @@
 #!/usr/bin/env bash
 # Point this clone's git at scripts/git-hooks/ for tracked, reviewed hooks.
-# Installs tracked pre-commit checks, the post-merge merge-driver refresh and a
-# prepare-commit-msg that runs the contributor's global one, without hiding
-# custom hooks.
+# Installs tracked pre-commit checks and the post-merge merge-driver refresh
+# without hiding custom hooks.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 REPO_ROOT="$(dirname "$SCRIPT_DIR")"
+
+NAMESPACE_FIX=0
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        --namespace-fix) NAMESPACE_FIX=1 ;;
+        -h|--help)
+            echo "usage: $0 [--namespace-fix]"
+            exit 0
+            ;;
+        *)
+            echo "error: unknown option: $1" >&2
+            exit 2
+            ;;
+    esac
+    shift
+done
 
 cd "$REPO_ROOT"
 
@@ -31,8 +46,30 @@ case "$PYTHON3_BIN" in
 esac
 install -m 0755 scripts/git-hooks/pre-commit "$TRUSTED_HOOK_DIR/pre-commit"
 install -m 0755 scripts/git-hooks/post-merge "$TRUSTED_HOOK_DIR/post-merge"
-install -m 0755 scripts/git-hooks/prepare-commit-msg "$TRUSTED_HOOK_DIR/prepare-commit-msg"
-install -m 0755 scripts/git-hooks/check-git-remotes.sh "$TRUSTED_HOOK_DIR/check-git-remotes.sh"
+# pre-push always runs the web lint and the cmux-next checks gate; its namespace autofix part runs only when
+# the --namespace-fix helpers below are installed.
+install -m 0755 scripts/git-hooks/pre-push "$TRUSTED_HOOK_DIR/pre-push"
+install -m 0644 scripts/web_lint_prepush.py "$TRUSTED_HOOK_DIR/web_lint_prepush.py"
+install -m 0644 scripts/cmux-next/prepush-gate.py "$TRUSTED_HOOK_DIR/cmux_next_prepush_gate.py"
+install -m 0644 scripts/ci/base_merge_warning.py "$TRUSTED_HOOK_DIR/base_merge_warning.py"
+TRUSTED_CHECKS_DIR="$TRUSTED_HOOK_DIR/cmux-next-checks"
+TRUSTED_CHECKS_STAGE="$TRUSTED_HOOK_DIR/cmux-next-checks.new.$$"
+rm -rf "$TRUSTED_CHECKS_STAGE"
+mkdir -p "$TRUSTED_CHECKS_STAGE"
+while IFS= read -r -d '' checker; do
+    relative="${checker#scripts/cmux-next/}"
+    case "$relative" in
+        */*) [[ "$relative" == lint/* ]] || continue ;;
+    esac
+    mkdir -p "$TRUSTED_CHECKS_STAGE/$(dirname "$relative")"
+    cp -p "$checker" "$TRUSTED_CHECKS_STAGE/$relative"
+done < <(git ls-files -z scripts/cmux-next)
+rm -rf "$TRUSTED_CHECKS_DIR"
+mv "$TRUSTED_CHECKS_STAGE" "$TRUSTED_CHECKS_DIR"
+if (( NAMESPACE_FIX )); then
+    install -m 0755 scripts/lint_swift_namespaces.py "$TRUSTED_HOOK_DIR/lint_swift_namespaces.py"
+    install -m 0644 scripts/swift_source_mask.py "$TRUSTED_HOOK_DIR/swift_source_mask.py"
+fi
 install -m 0644 scripts/ci/validate_test_execution_registry.py "$TRUSTED_HOOK_DIR/validate_test_execution_registry.py"
 install -m 0644 scripts/ci/test_execution_registry.py "$TRUSTED_HOOK_DIR/test_execution_registry.py"
 install -m 0644 scripts/ci/workload_entrypoints.py "$TRUSTED_HOOK_DIR/workload_entrypoints.py"
@@ -47,12 +84,13 @@ chmod 0644 "$TRUSTED_HOOK_DIR/python3-path"
 # shellcheck disable=SC2016 # printed literally, for the contributor's hook to expand
 printf -v TRUSTED_PRE_COMMIT '%q "$@" || exit $?' "$TRUSTED_HOOK_DIR/pre-commit"
 printf -v TRUSTED_POST_MERGE '%q "$@" || exit $?' "$TRUSTED_HOOK_DIR/post-merge"
+printf -v TRUSTED_PRE_PUSH '%q "$@" || exit $?' "$TRUSTED_HOOK_DIR/pre-push"
 printf -v TRUSTED_HOOKS_CONFIG 'git config core.hooksPath %q' "$TRUSTED_HOOK_DIR"
 warn_manual_wiring() {
     local hooks_dir="$1"
     {
-        echo "To run cmux's tracked pre-commit checks (pbxproj normalization, test"
-        echo "registration) alongside your hooks, add this line to $hooks_dir/pre-commit"
+        echo "To run cmux's tracked pre-commit checks (formatting, pbxproj normalization,"
+        echo "test registration) alongside your hooks, add this line to $hooks_dir/pre-commit"
         echo "(create it with a #!/bin/sh line and chmod +x if it does not exist):"
         echo ""
         echo "    $TRUSTED_PRE_COMMIT"
@@ -61,6 +99,11 @@ warn_manual_wiring() {
         echo "this line to $hooks_dir/post-merge as well:"
         echo ""
         echo "    $TRUSTED_POST_MERGE"
+        echo ""
+        echo "To run the web lint before each push (the checks CI runs on feat-cmux-next),"
+        echo "add this line to $hooks_dir/pre-push:"
+        echo ""
+        echo "    $TRUSTED_PRE_PUSH"
         echo ""
         echo "Or use only the trusted clone-local hooks in this clone (your existing"
         echo "hooks then stop running here): $TRUSTED_HOOKS_CONFIG"
@@ -107,12 +150,18 @@ MERGE_DRIVER_DIR="$GIT_COMMON_DIR/cmux-merge-drivers"
 mkdir -p "$MERGE_DRIVER_DIR/ci"
 install -m 0755 scripts/merge-xcstrings.py "$MERGE_DRIVER_DIR/merge-xcstrings.py"
 install -m 0755 scripts/merge-pbxproj.py "$MERGE_DRIVER_DIR/merge-pbxproj.py"
+install -m 0755 scripts/merge-baseline.py "$MERGE_DRIVER_DIR/merge-baseline.py"
+install -m 0755 scripts/merge-daemon-capabilities.py "$MERGE_DRIVER_DIR/merge-daemon-capabilities.py"
 install -m 0644 scripts/ci/merge_main_resolver.py "$MERGE_DRIVER_DIR/ci/merge_main_resolver.py"
 install -m 0755 scripts/normalize-pbxproj.py "$MERGE_DRIVER_DIR/normalize-pbxproj.py"
 printf -v XCSTRINGS_DRIVER '%q -I %q %%O %%A %%B %%P %%L' \
     "$PYTHON3_BIN" "$MERGE_DRIVER_DIR/merge-xcstrings.py"
 printf -v PBXPROJ_DRIVER '%q -I %q %%O %%A %%B %%P' \
     "$PYTHON3_BIN" "$MERGE_DRIVER_DIR/merge-pbxproj.py"
+printf -v BASELINE_DRIVER '%q -I %q %%O %%A %%B %%P' \
+    "$PYTHON3_BIN" "$MERGE_DRIVER_DIR/merge-baseline.py"
+printf -v CAPABILITIES_DRIVER '%q -I %q %%O %%A %%B %%P' \
+    "$PYTHON3_BIN" "$MERGE_DRIVER_DIR/merge-daemon-capabilities.py"
 git config merge.xcstrings-v2.name "Xcode string catalog (trusted key-wise three-way merge)"
 git config merge.xcstrings-v2.driver "$XCSTRINGS_DRIVER"
 # Neutralize the checkout-relative command installed by older setup versions.
@@ -126,6 +175,15 @@ git config merge.pbxproj-v1.driver "$PBXPROJ_DRIVER"
 git config merge.pbxproj.name "Xcode project file (trusted compatibility driver)"
 git config merge.pbxproj.driver "$PBXPROJ_DRIVER"
 echo "==> project.pbxproj merge driver installed (merge.pbxproj-v1.driver)."
-
-# Warn now, too, if a remote fetches from a local mirror but pushes to GitHub.
-bash scripts/git-hooks/check-git-remotes.sh || true
+git config merge.cmux-baseline-v1.name "Ratchet baseline (trusted entry-wise three-way merge)"
+git config merge.cmux-baseline-v1.driver "$BASELINE_DRIVER"
+echo "==> ratchet baseline merge driver installed (merge.cmux-baseline-v1.driver)."
+git config merge.cmux-capabilities-v1.name "Daemon capability export (trusted per-list set merge)"
+git config merge.cmux-capabilities-v1.driver "$CAPABILITIES_DRIVER"
+echo "==> daemon capability merge driver installed (merge.cmux-capabilities-v1.driver)."
+# Generated web bundles keep the current branch's copy and are rebuilt by
+# scripts/cmux-next/regenerate-web-bundles.sh. `true` is a git no-op, not a
+# checkout path, so this driver needs no trusted copy.
+git config merge.cmux-generated-v1.name "Generated web bundle (keep ours, then regenerate)"
+git config merge.cmux-generated-v1.driver true
+echo "==> generated web bundle merge driver installed (merge.cmux-generated-v1.driver)."

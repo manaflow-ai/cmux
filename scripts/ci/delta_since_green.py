@@ -20,8 +20,7 @@ API error) prints why and leaves
 also never drops a file the pull request's own diff needs: every file the
 pull request changes against main must either differ since H1 or have been
 part of the pull request's diff at H1, which H1's green run covered. And
-it never routes more than the pull request's own diff, nor main's
-cmuxUITests/ edits, which would fail the pull request's suite-coverage check.
+it never routes more than the pull request's own diff.
 
 Stdlib only: ci.yml runs the copy on the base revision, like the trusted
 router, so a pull request cannot change how its own diff is chosen.
@@ -54,10 +53,6 @@ CI_WORKFLOW_PATH = ".github/workflows/ci.yml"
 CI_POLICY_PREFIXES = (".github/", "scripts/ci/")
 CI_POLICY_TEST_PREFIXES = ("tests/test_ci_",)
 CI_POLICY_FILES = frozenset({"tests/test-execution.toml"})
-# choose_ci_suite.py fails a pull request run whose routed diff touches these
-# (UNJUDGED_BY_ANY_PR_JOB_PREFIXES): no pull request job executes them. Main's
-# edits there, carried in by the delta, would fail the pull request for them.
-UNJUDGED_PREFIXES = ("cmuxUITests/",)
 # The GitHub Actions app, which owns every workflow check suite.
 ACTIONS_APP_ID = 15368
 CONCLUSIVE = frozenset({"success", "failure", "timed_out", "action_required", "startup_failure"})
@@ -114,21 +109,15 @@ class Git:
         with their contents, which is slower but routes the same. When both
         fail the delta does not apply, and the reason carries git's stderr.
         """
-        # git 2.56's "repack local links" step aborts (pack-objects BUG: should_include_obj ...) when a
-        # --filter=tree:0 fetch deepens a shallow checkout's own commit, and the crash leaves the remote a
-        # promisor, so a plain retry aborts the same way. --filter=blob:none (trees, no blobs) passes there.
-        filters = [object_filter] + (["--filter=blob:none"] if object_filter != "--filter=blob:none" else [])
-        attempts = [(name, (name, *args)) for name in filters] + [(None, args)]
-        for index, (used, attempt) in enumerate(attempts):
+        attempts = ((object_filter, *args), args)
+        for index, attempt in enumerate(attempts):
             try:
                 self.run("fetch", "--quiet", "--no-tags", "--no-write-fetch-head", *attempt)
                 return
             except subprocess.CalledProcessError as error:
                 stderr = " ".join((error.stderr or "").split())[-300:] or f"exit {error.returncode}"
                 if index + 1 < len(attempts):
-                    following = attempts[index + 1][0]
-                    self.notes.append(f"fetch {' '.join(args[:1])} with {used} failed ({stderr}); retried without it"
-                                      + (f", with {following}" if following else ""))
+                    self.notes.append(f"fetch {' '.join(args[:1])} with {object_filter} failed ({stderr}); retried without it")
                 else:
                     raise Skip(f"git fetch {' '.join(args[:1])} failed: {stderr}") from error
 
@@ -265,15 +254,10 @@ def decide(git: Git, merge_sha: str, head_sha: str, verdicts: Verdicts) -> Decis
                    f"{short(green.oid)} and did not change since: {listed}")
     # The delta exists to route less than the pull request diff. It carries
     # everything main gained since H1, which main's own runs judge, so when
-    # main moved further than the pull request it routes more, and main's
-    # cmuxUITests/ edits would read as this pull request's coverage gap.
+    # main moved further than the pull request it routes more.
     if len(delta) > len(own_now):
         raise Skip(f"the delta since {short(green.oid)} ({len(delta)} files) is larger than "
                    f"the pull request diff ({len(own_now)} files)")
-    unjudged = sorted(path for path in delta - own_now if path.startswith(UNJUDGED_PREFIXES))
-    if unjudged:
-        listed = ", ".join(unjudged[:3]) + (", ..." if len(unjudged) > 3 else "")
-        raise Skip(f"main's edits since {short(green.oid)} touch files no pull request job runs: {listed}")
     return Decision(
         green.oid,
         f"delta since green head {short(green.oid)}: {len(delta)} files "

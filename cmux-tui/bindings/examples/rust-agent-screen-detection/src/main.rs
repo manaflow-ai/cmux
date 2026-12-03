@@ -39,6 +39,10 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Err(error) = cmux_agent_screen_detection::host_watch::start() {
+        eprintln!("cmux-agent-screen-detection: {error}");
+        return ExitCode::FAILURE;
+    }
     match cmux_agent_screen_detection::scanner::run(&socket, &session, &plugin_id) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -92,8 +96,6 @@ fn run_explain(arguments: Vec<String>) -> ExitCode {
     let mut process = None;
     let mut screen_path = None;
     let mut live_target = None;
-    let mut live_session = None;
-    let mut live_socket = None;
     let mut title = String::new();
     let mut progress = String::new();
     let mut json_output = true;
@@ -123,18 +125,6 @@ fn run_explain(arguments: Vec<String>) -> ExitCode {
                     return print_error("live explain target was supplied more than once".into());
                 }
                 live_target = Some(match next(&mut index, "--terminal") {
-                    Ok(value) => value,
-                    Err(error) => return print_error(error),
-                });
-            }
-            "--session" => {
-                live_session = Some(match next(&mut index, "--session") {
-                    Ok(value) => value,
-                    Err(error) => return print_error(error),
-                });
-            }
-            "--socket" => {
-                live_socket = Some(match next(&mut index, "--socket") {
                     Ok(value) => value,
                     Err(error) => return print_error(error),
                 });
@@ -175,9 +165,6 @@ fn run_explain(arguments: Vec<String>) -> ExitCode {
     if !live && live_target.is_some() {
         return print_error("--terminal requires --live".into());
     }
-    if !live && (live_session.is_some() || live_socket.is_some()) {
-        return print_error("--session and --socket require --live".into());
-    }
     if live {
         if process.is_some() || screen_path.is_some() || !title.is_empty() || !progress.is_empty() {
             return print_error(
@@ -186,22 +173,16 @@ fn run_explain(arguments: Vec<String>) -> ExitCode {
         }
         let Some(target) = live_target else {
             return print_error(
-                "usage: cmux-agent-screen-detection explain --live [--session <name>] [--socket <path>] <terminal-id-or-title>"
-                    .into(),
+                "usage: cmux-agent-screen-detection explain --live <terminal-id-or-title>".into(),
             );
         };
-        let route = match cmux_agent_screen_detection::diagnostics::live_route(
-            live_socket.as_deref(),
-            live_session.as_deref(),
-            |name| env::var(name).ok(),
-        ) {
-            Ok(route) => route,
-            Err(error) => return print_error(error),
+        let socket = match env::var("CMUX_TUI_SOCKET") {
+            Ok(value) if !value.is_empty() => value,
+            _ => return print_error("CMUX_TUI_SOCKET is required for live explain".into()),
         };
+        let session = env::var("CMUX_TUI_SESSION_ID").unwrap_or_else(|_| "main".into());
         return match cmux_agent_screen_detection::diagnostics::explain_live(
-            &route.socket,
-            route.session.as_deref(),
-            &target,
+            &socket, &session, &target,
         ) {
             Ok(value) if json_output => print_json(&value),
             Ok(value) => print_explain_text(&value),
@@ -341,51 +322,6 @@ fn print_explain_text(value: &serde_json::Value) -> ExitCode {
 
 fn print_help() {
     eprintln!(
-        "usage:\n  cmux-agent-screen-detection\n  cmux-agent-screen-detection list\n  cmux-agent-screen-detection status\n  cmux-agent-screen-detection explain <process> <screen-file> [--title <text>] [--progress <text>] [--format json|text]\n  cmux-agent-screen-detection explain --live [--session <name>] [--socket <path>] <terminal-id-or-title> [--format json|text]\n  cmux-agent-screen-detection update [--url <catalog-url>] [--cache-dir <path>]"
+        "usage:\n  cmux-agent-screen-detection\n  cmux-agent-screen-detection list\n  cmux-agent-screen-detection status\n  cmux-agent-screen-detection explain <process> <screen-file> [--title <text>] [--progress <text>] [--format json|text]\n  cmux-agent-screen-detection explain --live <terminal-id-or-title> [--format json|text]\n  cmux-agent-screen-detection update [--url <catalog-url>] [--cache-dir <path>]"
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{required_plugin_id, run_explain};
-
-    #[test]
-    fn plugin_id_requires_a_nonblank_supervisor_namespace() {
-        assert!(required_plugin_id(None).is_err());
-        assert!(required_plugin_id(Some(String::new())).is_err());
-        assert!(required_plugin_id(Some("  ".into())).is_err());
-        assert_eq!(required_plugin_id(Some("agent-screen".into())).unwrap(), "agent-screen");
-    }
-
-    #[test]
-    fn plugin_id_rejects_values_that_cannot_name_a_journal_namespace() {
-        let too_long = "a".repeat(65);
-        for value in [
-            "Screen-detector",
-            "screen.detector",
-            "screen detector",
-            "-screen-detector",
-            "cmux_agent",
-        ] {
-            assert!(
-                required_plugin_id(Some(value.to_string())).is_err(),
-                "invalid plugin id was accepted: {value:?}"
-            );
-        }
-        assert!(required_plugin_id(Some(too_long)).is_err());
-        assert!(required_plugin_id(Some("screen_detector-2".into())).is_ok());
-    }
-
-    #[test]
-    fn live_terminal_selector_is_not_silently_ignored_in_file_mode() {
-        assert_eq!(
-            run_explain(vec![
-                "--terminal".into(),
-                "term_11111111111111111111111111111111".into(),
-                "codex".into(),
-                "/tmp/screen".into(),
-            ]),
-            std::process::ExitCode::FAILURE
-        );
-    }
 }

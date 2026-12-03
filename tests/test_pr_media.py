@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 import urllib.parse
+from unittest import mock
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -23,7 +24,7 @@ SPEC.loader.exec_module(MODULE)
 
 # The real privacy check reads this machine's names and may compile the OCR
 # tool; tests that do not exercise it get a no-op, and PrivacyTests a stubbed one.
-REAL_CHECK_PRIVACY = MODULE.check_privacy
+REAL_CHECK_PRIVACY = getattr(MODULE, "check_privacy", None)
 MODULE.check_privacy = lambda items, repo, **options: None
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
@@ -49,7 +50,7 @@ class FakeGh:
     """
 
     def __init__(self, existing=(), fail=(), missing_branch=False, missing_pr=False,
-                 read_error=None, conflict_once=(), comment_fails=False):
+                 read_error=None, conflict_once=(), comment_fails=False, put_errors=None):
         self.existing = {path: "abc123" for path in existing}
         self.fail = set(fail)
         self.missing_branch = missing_branch
@@ -57,6 +58,8 @@ class FakeGh:
         self.read_error = read_error
         self.conflict_once = set(conflict_once)
         self.comment_fails = comment_fails
+        # target -> replies the next PUTs get before one succeeds (a busy media branch)
+        self.put_errors = {target: list(errors) for target, errors in (put_errors or {}).items()}
         self.calls = []
         self.puts = {}
         self.comments = []
@@ -90,6 +93,8 @@ class FakeGh:
         body = json.loads(kwargs["input"])
         if target in self.fail:
             return self.reply(1, "", "422 could not write")
+        if self.put_errors.get(target):
+            return self.reply(1, "", self.put_errors[target].pop(0))
         if target in self.conflict_once:
             self.conflict_once.discard(target)
             return self.reply(1, "", "gh: Conflict (HTTP 409) is at 9f9f9f but expected abc123")
@@ -291,6 +296,23 @@ class ConvertTests(unittest.TestCase):
             self.assertEqual(made, into / "clip.gif")
             self.assertEqual(made.read_bytes(), GIF)
 
+    def test_ffmpeg_runs_without_the_publish_steps_secrets(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            source = written(scratch, "clip.mp4", MP4)
+            seen = {}
+
+            def runner(argv, **kwargs):
+                seen.update(kwargs["env"])
+                Path(argv[-1]).write_bytes(GIF)
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            secrets = {"PR_MEDIA_PRIVATE_TERMS": "secret-host", "GH_TOKEN": "t", "PATH": "/usr/bin"}
+            with self.ffmpeg(runner), mock.patch.dict(MODULE.os.environ, secrets):
+                MODULE.convert(self.upload(source), Path(scratch), 10, 900, runner=runner)
+            self.assertEqual(seen.get("PATH"), "/usr/bin")
+            self.assertFalse({"PR_MEDIA_PRIVATE_TERMS", "GH_TOKEN"} & set(seen))
+            self.assertLessEqual(set(seen), set(MODULE.TOOL_ENV_KEYS))
+
     def test_a_failed_conversion_says_what_ffmpeg_said(self):
         with tempfile.TemporaryDirectory() as scratch:
             source = written(scratch, "clip.mp4", MP4)
@@ -435,6 +457,29 @@ class UploadTests(unittest.TestCase):
             MODULE.put_file("o/r", "pr-media", "1/shot.png", shot, "msg", runner=gh)
             self.assertEqual(len([argv for argv in gh.calls if "PUT" in argv]), 2)
             self.assertEqual(base64.b64decode(gh.puts["1/shot.png"]["content"]), PNG)
+
+    def test_a_busy_branch_and_a_github_5xx_are_retried_until_the_write_lands(self):
+        # The gallery publish job uploads many thumbnails while other PRs do the
+        # same: two lost races in a row, or a 502, failed the whole job.
+        conflict = "gh: Conflict (HTTP 409) is at 9f9f9f but expected abc123"
+        for errors in ([conflict, conflict], ["gh: Server Error (HTTP 502)"],
+                       ["gh: Something went wrong on our side (HTTP 500)", conflict]):
+            with self.subTest(errors=errors), tempfile.TemporaryDirectory() as scratch, \
+                 mock.patch("time.sleep"):
+                shot = written(scratch, "shot.png", PNG)
+                gh = FakeGh(put_errors={"1/shot.png": errors})
+                MODULE.put_file("o/r", "pr-media", "1/shot.png", shot, "msg", runner=gh)
+                self.assertEqual(len([argv for argv in gh.calls if "PUT" in argv]), len(errors) + 1)
+                self.assertEqual(base64.b64decode(gh.puts["1/shot.png"]["content"]), PNG)
+
+    def test_a_branch_that_stays_busy_still_fails_after_a_bounded_number_of_writes(self):
+        conflict = "gh: Conflict (HTTP 409) is at 9f9f9f but expected abc123"
+        with tempfile.TemporaryDirectory() as scratch:
+            shot = written(scratch, "shot.png", PNG)
+            gh = FakeGh(put_errors={"1/shot.png": [conflict] * 50})
+            with self.assertRaises(MODULE.MediaError), mock.patch("time.sleep"):
+                MODULE.put_file("o/r", "pr-media", "1/shot.png", shot, "msg", runner=gh)
+            self.assertLessEqual(len([argv for argv in gh.calls if "PUT" in argv]), 6)
 
     def test_a_conflict_that_keeps_happening_still_fails_rather_than_looping(self):
         with tempfile.TemporaryDirectory() as scratch:
@@ -756,6 +801,17 @@ class PrivacyTests(unittest.TestCase):
         self.assertFalse(gh.puts)
         MODULE.put_file("o/r", "pr-media", "nightly-next/reel/shot.png", leak, "msg", runner=gh, checked=True)
         self.assertEqual(list(gh.puts), ["nightly-next/reel/shot.png"])
+
+    def test_a_refusal_is_never_retried_like_a_busy_branch(self):
+        # put_file retries a lost race and a GitHub 5xx; a refusal gets the same
+        # answer every time, so it must stop before the first write.
+        leak = written(self.scratch, "shot.png", PNG + b"LEAK")
+        gh = FakeGh(put_errors={"7/shot.png": ["gh: Server Error (HTTP 502)"]})
+        with contextlib.redirect_stderr(io.StringIO()), mock.patch("time.sleep") as slept, \
+                self.assertRaises(MODULE.PrivacyError):
+            MODULE.put_file("o/r", "pr-media", "7/shot.png", leak, "msg", runner=gh)
+        self.assertEqual(gh.calls, [])
+        slept.assert_not_called()
 
     def test_a_checkout_without_the_privacy_check_refuses_to_upload(self):
         shot = written(self.scratch, "shot.png", PNG)

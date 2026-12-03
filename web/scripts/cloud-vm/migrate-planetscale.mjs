@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-import { applyPendingMigrations } from "./apply-migrations.mjs";
+import { createRequire } from "node:module";
+import path from "node:path";
 import { loadTargetEnv, parseWebDirAndTarget } from "./projects.mjs";
 import { createPlanetScaleOperatorPool, PlanetScaleOperatorConfigError } from "./planetscale-operator.mjs";
 
@@ -10,7 +11,6 @@ if (rest.some((arg) => arg !== "--check")) {
   process.exit(2);
 }
 const checkOnly = rest.includes("--check");
-let appliedCount = 0;
 try {
   const pool = createPlanetScaleOperatorPool(webDir, loadTargetEnv(project), project.projectName);
   try {
@@ -22,14 +22,15 @@ try {
         await pool.query("rollback");
       }
     } else {
-      // Not drizzle's migrate(): it runs every pending migration in one
-      // transaction, where CREATE INDEX CONCURRENTLY fails (see apply-migrations.mjs).
-      appliedCount = await applyPendingMigrations(pool, webDir);
+      const requireFromWeb = createRequire(path.join(webDir, "package.json"));
+      const { drizzle } = requireFromWeb("drizzle-orm/node-postgres");
+      const { migrate } = requireFromWeb("drizzle-orm/node-postgres/migrator");
+      await migrate(drizzle({ client: pool }), { migrationsFolder: path.join(webDir, "db/migrations") });
     }
   } finally {
     await pool.end();
   }
-  console.log(`${project.label} PlanetScale ${checkOnly ? "connection verified (read only)" : `migration applied (${appliedCount} pending)`}`);
+  console.log(`${project.label} PlanetScale ${checkOnly ? "connection verified (read only)" : "migration applied"}`);
 } catch (error) {
   // Keep credentials, SQL text, and customer rows out of logs while exposing
   // the stable driver fields needed to repair a failed managed migration.

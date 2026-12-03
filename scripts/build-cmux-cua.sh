@@ -2,7 +2,9 @@
 set -euo pipefail
 
 CMUX_CUA_REPO_URL="${CMUX_CUA_REPO_URL:-https://github.com/manaflow-ai/cmux-cua.git}"
-CMUX_CUA_PINNED_SHA="e0f738807dbff2f35fe67d7fbcc99c7082cffc23"
+CMUX_CUA_PINNED_SHA="e8a8dbfd45a5d050058e7340f97ffe6f157c3128"
+CMUX_CUA_RELEASE_TAG="cmux-cua-v0.8.12"
+CMUX_CUA_DARWIN_UNIVERSAL_UNSIGNED_SHA256="7f140fe2f75dcb43649297440b7902fd21b938851984de9b018bc29583d72ba4"
 CMUX_CUA_PATCH_RELATIVE_PATH="scripts/cmux-cua-codex-delivery-mode.patch"
 CMUX_CUA_SOURCE_OWNER_FILE=".cmux-cua-managed-source"
 CMUX_CUA_SOURCE_OWNER_VALUE="cmux-cua-cache-v2 $CMUX_CUA_PINNED_SHA"
@@ -26,7 +28,11 @@ OUTPUT=""
 HELPER_APP_OPTION=""
 ARCHS_RAW=""
 PRINT_HELPER_ID=""
-SOURCE_ONLY=""
+# The nested "cmux Computer Use.app" is assembled only on request, by release
+# packaging that signs it with the Developer ID right after. A dev build never
+# gets one: an ad-hoc com.cmuxterm.cua copy cannot satisfy the release TCC row,
+# and a grant to it replaces that row (scripts/cmux-cua-helper-trust.sh).
+ASSEMBLE_HELPER_APP=0
 CACHE_DIR="${CMUX_CUA_CACHE_DIR:-${HOME:-/tmp}/Library/Caches/cmux/cmux-cua}"
 
 helper_bundle_id_for_host() {
@@ -34,43 +40,6 @@ helper_bundle_id_for_host() {
   # installed path, socket, credential, and state scope—not from minting a new
   # permission row for every host bundle.
   echo "com.cmuxterm.cua"
-}
-
-# The pinned-commit fetch is the only network call. CI hands its token in
-# CMUX_CUA_GIT_TOKEN because GitHub answers anonymous fetches from the owned
-# Macs' shared address with 403 and 429 under load (main's run 45760337662:
-# `git clone .../cmux-cua.git` 403 failed compile admission). The header goes
-# through GIT_CONFIG_* for these two commands only, so it is never written to
-# the cache's git config.
-remote_git() {
-  if [[ -z "${CMUX_CUA_GIT_TOKEN:-}" ]]; then
-    git "$@"
-    return
-  fi
-  local n="${GIT_CONFIG_COUNT:-0}" auth
-  auth="$(printf 'x-access-token:%s' "$CMUX_CUA_GIT_TOKEN" | base64 | tr -d '\n')"
-  env GIT_CONFIG_COUNT="$((n + 1))" \
-    "GIT_CONFIG_KEY_$n=http.https://github.com/.extraheader" \
-    "GIT_CONFIG_VALUE_$n=AUTHORIZATION: basic $auth" \
-    git "$@"
-}
-
-# Fetch exactly the pinned commit, depth 1, with bounded retries. A full clone
-# pulls all of cmux-cua's history (about 270 MB) to use one tree; main's run
-# 45883792920 spent ten minutes in that clone on an owned Mac and lost it to
-# `curl 18 Transferred a partial file`, failing compile admission. Nothing here
-# reads history: rev-parse, checkout, clean, status and apply need one commit.
-fetch_pinned_commit() {
-  local dir="$1" attempt=1 max="${CMUX_CUA_GIT_ATTEMPTS:-3}" delay="${CMUX_CUA_FETCH_RETRY_DELAY_SECONDS:-5}"
-  while ! remote_git -C "$dir" fetch --quiet --depth 1 origin "$CMUX_CUA_PINNED_SHA"; do
-    if (( attempt >= max )); then
-      echo "error: cmux-cua fetch of $CMUX_CUA_PINNED_SHA failed after $attempt attempts" >&2
-      return 1
-    fi
-    echo "warning: cmux-cua fetch failed (attempt $attempt of $max); retrying in $((delay * attempt))s" >&2
-    sleep "$((delay * attempt))"
-    attempt=$((attempt + 1))
-  done
 }
 
 validate_replaceable_helper_bundle() {
@@ -123,21 +92,20 @@ usage: scripts/build-cmux-cua.sh --output <path> [options]
 
 Options:
   --archs "<archs>"     architectures to build (default: "arm64 x86_64")
-  --helper-app <path>   package the engine as this cmux Computer Use.app
-                         (default: Contents/Library/cmux Computer Use.app when
-                         --output is <app>/Contents/Resources/bin/cmux-cua)
   --cache-dir <path>    clone/build cache dir (default: ~/Library/Caches/cmux/cmux-cua)
   --print-helper-id <host-bundle-id>
                          Print the TCC-facing helper identity and exit
-  --source-only         fetch and verify the pinned source into the cache,
-                         then exit (no --output, no cargo)
+  --helper-app [<path>] also assemble the cmux Computer Use.app: at <path>
+                         when given, else at Contents/Library/cmux Computer
+                         Use.app when --output is <app>/Contents/Resources/bin/
+                         cmux-cua (release packaging only; it must be Developer
+                         ID signed afterwards, see scripts/sign-cmux-bundle.sh)
   -h, --help            show this help
 
 Environment:
   CMUX_CUA_SRC          existing cmux-cua checkout to read instead of cloning/fetching
   CMUX_CUA_CACHE_DIR    default cache dir override
   CMUX_CUA_REPO_URL     repo URL override, defaults to manaflow-ai/cmux-cua
-  CMUX_CUA_GIT_TOKEN    GitHub token sent with the clone and fetch only
 USAGE
 }
 
@@ -153,11 +121,6 @@ while (($#)); do
       ARCHS_RAW="$2"
       shift 2
       ;;
-    --helper-app)
-      [[ $# -ge 2 ]] || { usage; exit 2; }
-      HELPER_APP_OPTION="$2"
-      shift 2
-      ;;
     --cache-dir)
       [[ $# -ge 2 ]] || { usage; exit 2; }
       CACHE_DIR="$2"
@@ -168,9 +131,15 @@ while (($#)); do
       PRINT_HELPER_ID="$2"
       shift 2
       ;;
-    --source-only)
-      SOURCE_ONLY=1
-      shift
+    --helper-app)
+      # Optional path: the next word is the helper app unless it is an option.
+      ASSEMBLE_HELPER_APP=1
+      if [[ $# -ge 2 && "$2" != -* ]]; then
+        HELPER_APP_OPTION="$2"
+        shift 2
+      else
+        shift
+      fi
       ;;
     -h|--help)
       usage
@@ -189,7 +158,7 @@ if [[ -n "$PRINT_HELPER_ID" ]]; then
   exit 0
 fi
 
-if [[ -z "$OUTPUT" && -z "$SOURCE_ONLY" ]]; then
+if [[ -z "$OUTPUT" ]]; then
   echo "error: --output is required" >&2
   usage
   exit 2
@@ -206,7 +175,7 @@ if ((${#ARCHS[@]} == 0)); then
 fi
 
 command -v git >/dev/null 2>&1 || { echo "error: git is required" >&2; exit 1; }
-[[ -n "$SOURCE_ONLY" ]] || command -v cargo >/dev/null 2>&1 || {
+command -v cargo >/dev/null 2>&1 || {
   echo "error: cargo is required to build the bundled cmux-cua" >&2
   echo "  local dev: install Rust via rustup (https://rustup.rs or \`brew install rustup && rustup-init\`)" >&2
   echo "  CI: run scripts/install-rust-ci.sh" >&2
@@ -382,9 +351,7 @@ else
       exit 1
     fi
     TMPDIR_CLONE="$(mktemp -d "$CACHE_DIR/.cmux-cua-clone.XXXXXX")"
-    git init --quiet "$TMPDIR_CLONE"
-    git -C "$TMPDIR_CLONE" remote add origin "$CMUX_CUA_REPO_URL"
-    fetch_pinned_commit "$TMPDIR_CLONE"
+    git clone "$CMUX_CUA_REPO_URL" "$TMPDIR_CLONE"
     printf '%s\n' "$CMUX_CUA_SOURCE_OWNER_VALUE" > "$TMPDIR_CLONE/$CMUX_CUA_SOURCE_OWNER_FILE"
     /bin/mv "$TMPDIR_CLONE" "$SRC_ROOT"
     TMPDIR_CLONE=""
@@ -400,7 +367,7 @@ else
   # builds keep working offline (or through GitHub outages) after the first
   # successful build.
   if ! git -C "$SRC_ROOT" cat-file -e "$CMUX_CUA_PINNED_SHA^{commit}" 2>/dev/null; then
-    fetch_pinned_commit "$SRC_ROOT"
+    git -C "$SRC_ROOT" fetch --quiet origin "$CMUX_CUA_PINNED_SHA"
   fi
   # Materialize the exact pinned tree. A plain `checkout --detach` at the
   # already-checked-out commit silently keeps modified tracked files, so a
@@ -422,12 +389,6 @@ ACTUAL_SHA="$(git -C "$SRC_ROOT" rev-parse HEAD)"
 if [[ "$ACTUAL_SHA" != "$CMUX_CUA_PINNED_SHA" ]]; then
   echo "error: cmux-cua checkout is at $ACTUAL_SHA, expected $CMUX_CUA_PINNED_SHA" >&2
   exit 1
-fi
-
-if [[ -n "$SOURCE_ONLY" ]]; then
-  release_src_lock
-  echo "cmux-cua source at $CMUX_CUA_PINNED_SHA: $SRC_ROOT"
-  exit 0
 fi
 
 TMPDIR_BUILD="$(mktemp -d "${TMPDIR:-/tmp}/cmux-cua-build.XXXXXX")"
@@ -465,6 +426,30 @@ fi
 
 mkdir -p "$(dirname "$OUTPUT")"
 
+# Cargo keeps build-script output and compiled C objects in its target dir,
+# and the cmux-cua build scripts emit absolute SDK paths
+# (rustc-link-search=<SDK>/usr/lib/system) without rerun-if-env-changed. A
+# shared target dir therefore replays the first Xcode's SDK into every later
+# build: an Xcode 26.6 link then reads Xcode 27's libdispatch.tbd and ld fails
+# with "unknown architecture" (arm64e.x1). Pin SDKROOT to the selected Xcode's
+# own SDK and give every Xcode/SDK pair its own target dir.
+CUA_DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p 2>/dev/null || true)}"
+if [[ -z "${SDKROOT:-}" ]]; then
+  SDKROOT="$(xcrun --sdk macosx --show-sdk-path 2>/dev/null || true)"
+fi
+if [[ -z "$SDKROOT" ]]; then
+  echo "error: cannot resolve the macOS SDK of ${CUA_DEVELOPER_DIR:-the selected Xcode}" >&2
+  exit 1
+fi
+export SDKROOT
+CUA_TOOLCHAIN_KEY="$(
+  {
+    printf 'developer=%s\n' "$(cd "$CUA_DEVELOPER_DIR" 2>/dev/null && pwd -P || printf '%s' "$CUA_DEVELOPER_DIR")"
+    printf 'sdk=%s\n' "$(cd "$SDKROOT" 2>/dev/null && pwd -P || printf '%s' "$SDKROOT")"
+    cat "$CUA_DEVELOPER_DIR/../version.plist" "$SDKROOT/SDKSettings.json" 2>/dev/null || true
+  } | shasum -a 256 | cut -c1-16
+)"
+
 ensure_rust_target() {
   local target="$1"
   if command -v rustup >/dev/null 2>&1; then
@@ -494,8 +479,9 @@ for arch in "${ARCHS[@]}"; do
   ensure_rust_target "$target"
   # Keep Cargo's target dir inside this immutable source snapshot. The managed
   # pinned snapshot is stable across builds, so it retains Cargo's incremental
-  # artifacts without exposing the mutable checkout to Cargo.
-  target_dir="$BUILD_SOURCE/.cmux-cargo-target"
+  # artifacts without exposing the mutable checkout to Cargo. One subdir per
+  # Xcode/SDK pair (CUA_TOOLCHAIN_KEY above).
+  target_dir="$BUILD_SOURCE/.cmux-cargo-target/xcode-$CUA_TOOLCHAIN_KEY"
   cargo_status=0
   for cargo_attempt in 1 2 3; do
     if CARGO_TARGET_DIR="$target_dir" \
@@ -555,12 +541,12 @@ cp "$CUA_LICENSE_SRC" "$(dirname "$OUTPUT")/cmux-cua-LICENSE.md"
 # TCC identity. The helper is copied out of the host bundle before launch; that
 # top-level copy is what macOS shows in Accessibility and Screen Recording.
 HELPER_APP=""
-if [[ -n "$HELPER_APP_OPTION" ]]; then
+if [[ "$ASSEMBLE_HELPER_APP" = 1 && -n "$HELPER_APP_OPTION" ]]; then
   mkdir -p "$(dirname "$HELPER_APP_OPTION")"
   HELPER_APP="$(cd "$(dirname "$HELPER_APP_OPTION")" && pwd -P)/$(basename "$HELPER_APP_OPTION")"
   # <app>/Contents/Library/<helper>.app: the host's Contents directory.
   _cua_contents="$(cd "$(dirname "$HELPER_APP")/.." && pwd -P)"
-else
+elif [[ "$ASSEMBLE_HELPER_APP" = 1 ]]; then
   _cua_bin_dir="$(cd "$(dirname "$OUTPUT")" && pwd -P)"
   _cua_contents="$(cd "$_cua_bin_dir/../.." 2>/dev/null && pwd -P || true)"
   if [ -n "${_cua_contents:-}" ] && [ "$(basename "$_cua_contents")" = "Contents" ]; then

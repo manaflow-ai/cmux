@@ -6,7 +6,7 @@
 //! response queued behind an output backlog used to reach its waiter only
 //! after that backlog. A receipted input write or termination request then
 //! timed out after `CONTROL_RESPONSE_TIMEOUT` although the host had answered
-//! at once (issue #39510).
+//! at once.
 //!
 //! A reader thread now owns the socket. `InputAck`, `TerminateAck` and
 //! `Capability` carry no state the output path needs, so the thread resolves
@@ -16,9 +16,9 @@
 //! too. On a smart-renderer connection it also resolves
 //! `KittyGraphicsLimitsAck`: a smart host answers a Kitty limits update with
 //! `ResyncRequired` and then the acknowledgement, and the surface's reader
-//! stops reading the stream at `ResyncRequired`, so only this thread can
-//! still deliver it. Older hosts send the replacement replay before the
-//! acknowledgement and keep it in output order.
+//! stops reading the stream at a `ResyncRequired` that needs a reopen, so
+//! only this thread can still deliver it. Older hosts send the replacement
+//! replay before the acknowledgement and keep it in output order.
 //!
 //! Every other frame (including `ClearHistoryAck`, whose replay must stay
 //! ordered with output, and resize and cell-pixel responses) goes to the
@@ -26,7 +26,13 @@
 //! bytes. When the queue is full the thread stops reading, which keeps the
 //! host's backpressure. Once the surface's reader abandons the stream
 //! (`abandon`), the thread discards ordered frames instead of queueing them,
-//! so a backlog can never delay an acknowledgement it still owes.
+//! so a backlog can never delay an acknowledgement it still owes; it still
+//! resolves `ClearHistoryAck` (status only, see `resolves_after_abandon`).
+//!
+//! A `ClipboardReadRequest` from a host that negotiated clipboard reads
+//! becomes the connection's pending read and a `ClipboardReadCancel`
+//! withdraws it (see `ControlResponses`); from any other host either ends
+//! the connection. The end of the stream withdraws a pending read too.
 //!
 //! Failure ownership: at the end of the stream the thread fails only the
 //! waiters it resolves itself; the surface's reader drains the queued frames
@@ -38,11 +44,10 @@
 
 use std::collections::VecDeque;
 use std::io::Read;
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
 
 use crate::terminal_host_protocol::{Frame, MAX_FRAME_PAYLOAD, MessageKind, read_frame};
+use crate::terminal_host_runtime::HostStream as UnixStream;
 use crate::terminal_host_runtime::{CONTROL_RESPONSE_TIMEOUT, ControlResponses};
 
 /// Output bytes the reader thread may queue ahead of the surface's reader.
@@ -59,14 +64,14 @@ pub(super) enum HostFrame {
 
 #[derive(Default)]
 struct QueueState {
-    frames: VecDeque<Frame>,
+    frames: VecDeque<HostFrame>,
     queued_payload: usize,
     ended: bool,
     /// The surface's reader no longer reads this queue (`abandon` or drop).
     abandoned: bool,
     /// The demultiplexer was dropped with replies still owed: the thread
     /// ends once no waiter it resolves is left, or at this deadline.
-    draining: Option<Instant>,
+    draining: Option<std::time::Instant>,
 }
 
 struct Queue {
@@ -76,18 +81,34 @@ struct Queue {
 
 /// Which responses the reader thread resolves itself for one connection.
 #[derive(Clone, Copy)]
-struct EarlyResponses {
+pub(super) struct EarlyResponses {
     smart_renderer: bool,
 }
 
 impl EarlyResponses {
+    pub(super) fn new(smart_renderer: bool) -> Self {
+        Self { smart_renderer }
+    }
+
     /// Whether the reader thread resolves responses of `kind`.
-    fn resolves(self, kind: MessageKind) -> bool {
+    pub(super) fn resolves(self, kind: MessageKind) -> bool {
         match kind {
             MessageKind::InputAck | MessageKind::TerminateAck | MessageKind::Capability => true,
             MessageKind::KittyGraphicsLimitsAck => self.smart_renderer,
             _ => false,
         }
+    }
+
+    /// Whether the reader thread resolves responses of `kind` once the
+    /// surface's reader abandoned the stream. A clear-history acknowledgement
+    /// is ordered with output while the stream is read; after the abandon
+    /// its replay is moot, because the next connection carries the cleared
+    /// screen (its snapshot; or, after it, the ResyncRequired a smart host
+    /// publishes with the clear, or the Output a legacy host broadcasts), so
+    /// only its status still matters to the requester. The mirror may show
+    /// the cleared screen a moment after the requester's success.
+    fn resolves_after_abandon(self, kind: MessageKind) -> bool {
+        self.resolves(kind) || kind == MessageKind::ClearHistoryAck
     }
 }
 
@@ -112,7 +133,7 @@ impl HostFrames {
         protocol_version: u16,
         smart_renderer: bool,
     ) -> std::io::Result<Self> {
-        let early = EarlyResponses { smart_renderer };
+        let early = EarlyResponses::new(smart_renderer);
         let shutdown = stream.try_clone()?;
         let queue =
             Arc::new(Queue { state: Mutex::new(QueueState::default()), changed: Condvar::new() });
@@ -129,9 +150,11 @@ impl HostFrames {
         let mut state = self.queue.state.lock().unwrap();
         loop {
             if let Some(frame) = state.frames.pop_front() {
-                state.queued_payload -= frame.payload.len();
+                if let HostFrame::Frame(frame) = &frame {
+                    state.queued_payload -= frame.payload.len();
+                }
                 self.queue.changed.notify_all();
-                return HostFrame::Frame(frame);
+                return frame;
             }
             if state.ended {
                 return HostFrame::End;
@@ -142,16 +165,27 @@ impl HostFrames {
 
     /// The surface's reader stops reading this stream (for example at
     /// `ResyncRequired`) but the connection may stay open while it
-    /// reconnects. Ordered waiters fail now. The thread keeps resolving
-    /// early acknowledgements (a Kitty limits acknowledgement follows
-    /// ResyncRequired), discards ordered frames, and fails every waiter when
-    /// the stream ends.
+    /// reconnects. Ordered waiters fail now, except clear-history ones. The
+    /// thread keeps resolving early acknowledgements (a Kitty limits
+    /// acknowledgement follows ResyncRequired) and clear-history
+    /// acknowledgements, discards other ordered frames, and fails every
+    /// waiter when the stream ends.
     pub(super) fn abandon(&self) {
         let ended = {
             let mut state = self.queue.state.lock().unwrap();
             state.abandoned = true;
-            state.frames.clear();
             state.queued_payload = 0;
+            // A clear-history acknowledgement already queued behind the frame
+            // that ended the read still answers its requester. It is resolved
+            // under the queue lock, before the thread can see `abandoned` at
+            // the end of the stream and fail every waiter.
+            for frame in std::mem::take(&mut state.frames) {
+                if let HostFrame::Frame(frame) = frame
+                    && frame.kind == MessageKind::ClearHistoryAck
+                {
+                    self.control_responses.resolve_after(&frame, || {});
+                }
+            }
             self.queue.changed.notify_all();
             state.ended
         };
@@ -161,7 +195,7 @@ impl HostFrames {
             return;
         }
         let early = self.early;
-        self.control_responses.fail_all_except(|kind| early.resolves(kind));
+        self.control_responses.fail_all_except(|kind| early.resolves_after_abandon(kind));
     }
 }
 
@@ -178,9 +212,11 @@ impl Drop for HostFrames {
         let owed = {
             let mut state = self.queue.state.lock().unwrap();
             let owed = !state.ended
-                && self.control_responses.has_waiter_where(|kind| early.resolves(kind));
+                && self
+                    .control_responses
+                    .has_waiter_where(|kind| early.resolves_after_abandon(kind));
             if owed {
-                state.draining = Some(Instant::now() + CONTROL_RESPONSE_TIMEOUT);
+                state.draining = Some(std::time::Instant::now() + CONTROL_RESPONSE_TIMEOUT);
             }
             owed
         };
@@ -189,6 +225,22 @@ impl Drop for HostFrames {
         }
         let _ = self.shutdown.shutdown(std::net::Shutdown::Read);
     }
+}
+
+/// Responses to a request this connection sent, matched by request id; the
+/// surface's reader consumes them before live staging.
+pub(super) fn is_targeted_host_response(kind: MessageKind) -> bool {
+    matches!(
+        kind,
+        MessageKind::Capability
+            | MessageKind::ResizeAck
+            | MessageKind::CellPixelSizeAck
+            | MessageKind::KittyGraphicsLimitsAck
+            | MessageKind::ClearHistoryAck
+            | MessageKind::TerminateAck
+            | MessageKind::DetachAck
+            | MessageKind::InputAck
+    )
 }
 
 fn resolves_early(frame: &Frame, protocol_version: u16, early: EarlyResponses) -> bool {
@@ -209,12 +261,26 @@ fn read_stream(
     loop {
         let draining = queue.state.lock().unwrap().draining;
         if draining.is_some_and(|deadline| {
-            Instant::now() >= deadline
-                || !control_responses.has_waiter_where(|kind| early.resolves(kind))
+            std::time::Instant::now() >= deadline
+                || !control_responses.has_waiter_where(|kind| early.resolves_after_abandon(kind))
         }) {
             break;
         }
         let Ok(Some(frame)) = read_frame(&mut stream, MAX_FRAME_PAYLOAD) else { break };
+        // A host-originated clipboard read is outside the live sequence and
+        // waits for the user, so it never enters the ordered queue.
+        if frame.kind == MessageKind::ClipboardReadRequest {
+            if control_responses.accept_clipboard_read_request(&frame, protocol_version) {
+                continue;
+            }
+            break;
+        }
+        if frame.kind == MessageKind::ClipboardReadCancel {
+            if control_responses.accept_clipboard_read_cancel(&frame, protocol_version) {
+                continue;
+            }
+            break;
+        }
         if resolves_early(&frame, protocol_version, early) {
             // A Kitty limits acknowledgement that arrives after its
             // requester's deadline is advisory: the requester already
@@ -240,12 +306,17 @@ fn read_stream(
             state = queue.changed.wait(state).unwrap();
         }
         if state.abandoned {
+            if frame.kind == MessageKind::ClearHistoryAck {
+                drop(state);
+                control_responses.resolve_after(&frame, || {});
+            }
             continue;
         }
         state.queued_payload += frame.payload.len();
-        state.frames.push_back(frame);
+        state.frames.push_back(HostFrame::Frame(frame));
         queue.changed.notify_all();
     }
+    control_responses.end_clipboard_reads();
     let mut state = queue.state.lock().unwrap();
     if state.abandoned {
         drop(state);
@@ -266,7 +337,6 @@ mod tests {
     use std::time::Duration;
 
     const SMART: EarlyResponses = EarlyResponses { smart_renderer: true };
-    const LEGACY: EarlyResponses = EarlyResponses { smart_renderer: false };
 
     fn frame(kind: MessageKind, request_id: u64, version: u16) -> Frame {
         let mut frame = Frame::new(kind, Vec::new());
@@ -291,18 +361,13 @@ mod tests {
         Queue { state: Mutex::new(QueueState::default()), changed: Condvar::new() }
     }
 
-    fn output(payload: impl Into<Vec<u8>>, version: u16) -> Frame {
-        let mut output = Frame::new(MessageKind::Output, payload.into());
-        output.version = version;
-        output
-    }
-
     #[test]
     fn early_responses_depend_on_kind_and_renderer() {
         let version = version();
+        let legacy = EarlyResponses::new(false);
         assert!(resolves_early(&frame(MessageKind::InputAck, 7, version), version, SMART));
-        assert!(resolves_early(&frame(MessageKind::TerminateAck, 7, version), version, LEGACY));
-        assert!(resolves_early(&frame(MessageKind::Capability, 7, version), version, LEGACY));
+        assert!(resolves_early(&frame(MessageKind::TerminateAck, 7, version), version, legacy));
+        assert!(resolves_early(&frame(MessageKind::Capability, 7, version), version, legacy));
         assert!(resolves_early(
             &frame(MessageKind::KittyGraphicsLimitsAck, 7, version),
             version,
@@ -311,7 +376,7 @@ mod tests {
         assert!(!resolves_early(
             &frame(MessageKind::KittyGraphicsLimitsAck, 7, version),
             version,
-            LEGACY
+            legacy
         ));
         assert!(!resolves_early(&frame(MessageKind::InputAck, 0, version), version, SMART));
         assert!(!resolves_early(&frame(MessageKind::ClearHistoryAck, 7, version), version, SMART));
@@ -321,27 +386,6 @@ mod tests {
             version,
             SMART
         ));
-    }
-
-    /// An InputAck behind queued output reaches its waiter while the output
-    /// stays queued, in order, for the surface's reader.
-    #[test]
-    fn input_ack_behind_output_resolves_on_arrival() {
-        let version = version();
-        let responses = ControlResponses::new_for_test();
-        let input = responses.wait_for_test(4, MessageKind::InputAck);
-        let queue = queue();
-        let stream = stream_of(&[
-            output(b"first", version),
-            output(b"second", version),
-            frame(MessageKind::InputAck, 4, version),
-        ]);
-        read_stream(stream, &responses, version, LEGACY, &queue);
-        assert_eq!(input.recv_timeout(Duration::from_secs(1)).unwrap().kind, MessageKind::InputAck);
-        let state = queue.state.lock().unwrap();
-        let payloads = state.frames.iter().map(|frame| frame.payload.clone()).collect::<Vec<_>>();
-        assert_eq!(payloads, vec![b"first".to_vec(), b"second".to_vec()]);
-        assert!(state.ended);
     }
 
     /// A smart host answers a Kitty limits update with ResyncRequired and
@@ -367,11 +411,12 @@ mod tests {
     /// `set-default-colors` makes a smart host publish ResyncRequired, and a
     /// renderer mint sent right after it is answered behind that marker. The
     /// surface's reader abandons the stream at ResyncRequired and fails its
-    /// ordered waiters; the mint's Capability must still reach its requester.
+    /// ordered waiters; the mint's Capability must still reach its requester,
+    /// whether the requester registered before or after the abandon.
     #[test]
     fn capability_after_resync_reaches_its_waiter() {
         let version = version();
-        for early in [SMART, LEGACY] {
+        for early in [SMART, EarlyResponses::new(false)] {
             let responses = ControlResponses::new_for_test();
             let mint = responses.wait_for_test(11, MessageKind::Capability);
             // The surface's reader abandons the stream (`HostFrames::abandon`).
@@ -407,34 +452,11 @@ mod tests {
         assert!(input.recv_timeout(Duration::from_millis(10)).is_err());
         let state = queue.state.lock().unwrap();
         assert!(state.ended);
-        let queued = state.frames.front().expect("the ClearHistoryAck frame was not queued");
+        let Some(HostFrame::Frame(queued)) = state.frames.front() else {
+            panic!("the ClearHistoryAck frame was not queued");
+        };
         assert!(responses.resolve(queued));
         assert_eq!(clear.recv().unwrap().kind, MessageKind::ClearHistoryAck);
-    }
-
-    /// A cell-pixel request whose caller stopped waiting (a deferred waiter)
-    /// still owns its acknowledgement when that acknowledgement is queued at
-    /// the end of the stream: the surface's reader resolves it in order.
-    #[test]
-    fn end_of_stream_keeps_a_deferred_cell_pixel_waiter_whose_ack_is_queued() {
-        let version = version();
-        let responses = ControlResponses::new_for_test();
-        let _deferred = responses.wait_for_test(7, MessageKind::CellPixelSizeAck);
-        assert!(responses.defer_cell_pixel(7, (9, 18)));
-        let queue = queue();
-        let stream = stream_of(&[
-            frame(MessageKind::CellPixelSizeAck, 7, version),
-            frame(MessageKind::Exit, 0, version),
-        ]);
-        read_stream(stream, &responses, version, SMART, &queue);
-        assert!(
-            responses.has_waiter(7),
-            "the deferred cell-pixel waiter was failed before its queued acknowledgement"
-        );
-        let state = queue.state.lock().unwrap();
-        assert!(state.ended);
-        let queued = state.frames.front().expect("the CellPixelSizeAck frame was not queued");
-        assert!(responses.resolve(queued), "the queued acknowledgement found no waiter");
     }
 
     /// After `abandon`, ordered frames are discarded instead of queued, so a
@@ -446,7 +468,9 @@ mod tests {
         let kitty = responses.wait_for_test(3, MessageKind::KittyGraphicsLimitsAck);
         let queue = queue();
         queue.state.lock().unwrap().abandoned = true;
-        let mut frames = vec![output(vec![b'x'; 1024 * 1024], version); 12];
+        let mut output = Frame::new(MessageKind::Output, vec![b'x'; 1024 * 1024]);
+        output.version = version;
+        let mut frames = vec![output; 12];
         frames.push(frame(MessageKind::KittyGraphicsLimitsAck, 3, version));
         read_stream(stream_of(&frames), &responses, version, SMART, &queue);
         assert!(kitty.recv_timeout(Duration::from_secs(1)).is_ok());
@@ -461,26 +485,170 @@ mod tests {
         let version = version();
         let responses = ControlResponses::new_for_test();
         let queue = queue();
-        let stream = stream_of(&[
-            frame(MessageKind::KittyGraphicsLimitsAck, 4, version),
-            output(b"after", version),
-        ]);
+        let mut output = Frame::new(MessageKind::Output, b"after".to_vec());
+        output.version = version;
+        let stream = stream_of(&[frame(MessageKind::KittyGraphicsLimitsAck, 4, version), output]);
         read_stream(stream, &responses, version, SMART, &queue);
         let state = queue.state.lock().unwrap();
         assert_eq!(state.frames.len(), 1, "the frame after the late ack was not read");
     }
 
-    /// An InputAck nobody waits for ends the connection, as it did when the
-    /// surface's reader resolved it inline.
+    fn clipboard_request(token: u64, location: u8, version: u16) -> Frame {
+        let mut payload = token.to_le_bytes().to_vec();
+        payload.push(location);
+        let mut frame = Frame::new(MessageKind::ClipboardReadRequest, payload);
+        frame.version = version;
+        frame
+    }
+
+    /// A host-originated clipboard read is outside the live sequence: the
+    /// reader thread hands it to the connection's inbox and broker handler
+    /// and keeps reading.
     #[test]
-    fn unknown_input_ack_ends_the_stream() {
+    fn negotiated_clipboard_read_requests_reach_the_inbox_outside_the_stream() {
         let version = version();
         let responses = ControlResponses::new_for_test();
+        responses.negotiate_clipboard_reads_for_test();
+        let signals = recording_handler(&responses);
         let queue = queue();
-        let stream =
-            stream_of(&[frame(MessageKind::InputAck, 8, version), output(b"after", version)]);
-        read_stream(stream, &responses, version, LEGACY, &queue);
+        let mut output = Frame::new(MessageKind::Output, b"after".to_vec());
+        output.version = version;
+        let stream = stream_of(&[clipboard_request(7, 1, version), output]);
+        read_stream(stream, &responses, version, SMART, &queue);
+        assert_eq!(
+            signals.lock().unwrap().first(),
+            Some(&crate::terminal_host_runtime::ClipboardReadSignal::Request(
+                ghostty_vt::ClipboardReadRequest {
+                    token: 7,
+                    location: ghostty_vt::ClipboardLocation::Selection,
+                }
+            ))
+        );
         let state = queue.state.lock().unwrap();
-        assert!(state.ended && state.frames.is_empty(), "the connection must end there");
+        assert_eq!(state.frames.len(), 1, "only the Output frame is ordered");
+    }
+
+    fn clipboard_cancel(token: u64, version: u16) -> Frame {
+        let mut frame = Frame::new(MessageKind::ClipboardReadCancel, token.to_le_bytes().to_vec());
+        frame.version = version;
+        frame
+    }
+
+    fn recording_handler(
+        responses: &ControlResponses,
+    ) -> Arc<Mutex<Vec<crate::terminal_host_runtime::ClipboardReadSignal>>> {
+        let signals = Arc::new(Mutex::new(Vec::new()));
+        let recorded = signals.clone();
+        responses.set_clipboard_read_handler(Arc::new(move |signal| {
+            recorded.lock().unwrap().push(signal);
+        }));
+        signals
+    }
+
+    /// The host's cancel drops exactly the pending read it names and tells
+    /// the broker; a cancel for another token is stale and ignored.
+    #[test]
+    fn clipboard_signals_reach_the_handler_and_a_cancel_drops_its_read() {
+        use crate::terminal_host_runtime::ClipboardReadSignal;
+        let version = version();
+        let responses = ControlResponses::new_for_test();
+        responses.negotiate_clipboard_reads_for_test();
+        let signals = recording_handler(&responses);
+        let queue = queue();
+        let mut output = Frame::new(MessageKind::Output, b"after".to_vec());
+        output.version = version;
+        let stream = stream_of(&[
+            clipboard_request(7, 0, version),
+            clipboard_cancel(8, version),
+            clipboard_cancel(7, version),
+            output,
+        ]);
+        read_stream(stream, &responses, version, SMART, &queue);
+        assert_eq!(responses.pending_clipboard_read(), None);
+        let request = ghostty_vt::ClipboardReadRequest {
+            token: 7,
+            location: ghostty_vt::ClipboardLocation::Standard,
+        };
+        assert_eq!(
+            *signals.lock().unwrap(),
+            vec![ClipboardReadSignal::Request(request), ClipboardReadSignal::Cancel(7)]
+        );
+        assert_eq!(queue.state.lock().unwrap().frames.len(), 1, "only the Output is ordered");
+    }
+
+    /// The host refuses the open read of a connection that ends, so the end
+    /// of the stream cancels the pending read too.
+    #[test]
+    fn the_end_of_the_stream_cancels_a_pending_clipboard_read() {
+        use crate::terminal_host_runtime::ClipboardReadSignal;
+        let version = version();
+        let responses = ControlResponses::new_for_test();
+        responses.negotiate_clipboard_reads_for_test();
+        let signals = recording_handler(&responses);
+        read_stream(
+            stream_of(&[clipboard_request(9, 2, version)]),
+            &responses,
+            version,
+            SMART,
+            &queue(),
+        );
+        assert_eq!(responses.pending_clipboard_read(), None);
+        assert_eq!(signals.lock().unwrap().last(), Some(&ClipboardReadSignal::Cancel(9)));
+    }
+
+    #[test]
+    fn unnegotiated_or_malformed_clipboard_cancels_end_the_stream() {
+        let version = version();
+        let mut with_request_id = clipboard_cancel(7, version);
+        with_request_id.request_id = 3;
+        let mut long = clipboard_cancel(7, version);
+        long.payload.push(0);
+        for (negotiated, cancel) in [
+            (false, clipboard_cancel(7, version)),
+            (true, clipboard_cancel(0, version)),
+            (true, with_request_id),
+            (true, long),
+        ] {
+            let responses = ControlResponses::new_for_test();
+            if negotiated {
+                responses.negotiate_clipboard_reads_for_test();
+            }
+            let queue = queue();
+            let mut output = Frame::new(MessageKind::Output, b"after".to_vec());
+            output.version = version;
+            read_stream(stream_of(&[cancel, output]), &responses, version, SMART, &queue);
+            let state = queue.state.lock().unwrap();
+            assert!(state.ended && state.frames.is_empty(), "the connection must end there");
+        }
+    }
+
+    /// A clipboard read on a connection that did not negotiate the right,
+    /// or a malformed one, ends the connection.
+    #[test]
+    fn unnegotiated_or_malformed_clipboard_read_requests_end_the_stream() {
+        let version = version();
+        let mut with_request_id = clipboard_request(7, 0, version);
+        with_request_id.request_id = 3;
+        let mut sequenced = clipboard_request(7, 0, version);
+        sequenced.sequence = 9;
+        for (negotiated, request) in [
+            (false, clipboard_request(7, 0, version)),
+            (true, clipboard_request(0, 0, version)),
+            (true, clipboard_request(7, 3, version)),
+            (true, with_request_id),
+            (true, sequenced),
+        ] {
+            let responses = ControlResponses::new_for_test();
+            if negotiated {
+                responses.negotiate_clipboard_reads_for_test();
+            }
+            let queue = queue();
+            let mut output = Frame::new(MessageKind::Output, b"after".to_vec());
+            output.version = version;
+            read_stream(stream_of(&[request, output]), &responses, version, SMART, &queue);
+            assert_eq!(responses.pending_clipboard_read(), None);
+            let state = queue.state.lock().unwrap();
+            assert!(state.ended && state.frames.is_empty(), "the connection must end there");
+        }
     }
 }

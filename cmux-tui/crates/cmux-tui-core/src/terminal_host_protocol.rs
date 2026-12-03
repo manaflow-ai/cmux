@@ -60,6 +60,25 @@ pub const FLAG_TERMINAL_METADATA: u32 = 1 << 4;
 /// Hosts that predate the bit reject the whole hello, so peers send it only
 /// when the host record advertises support.
 pub const FLAG_VIEWER_SIZE_PRIORITY: u32 = 1 << 5;
+/// Protocol-v4 ClientHello opt-in and HostHello acknowledgement for PTY
+/// custody. Only the durable owner (role admin, rights exactly
+/// `ADMIN | CLIPBOARD_READ`) may set it, and only toward a host whose record
+/// advertises `supports_pty_custody`. The host then sends one `PtyCustody`
+/// frame carrying a duplicate of its PTY master descriptor and closes the
+/// connection; the owner keeps the PTY open if the host dies.
+pub const FLAG_PTY_CUSTODY: u32 = 1 << 6;
+/// ClientHello opt-in and HostHello acknowledgement for the OSC 7501 program
+/// status records after the terminal metadata tail of a Snapshot payload
+/// (cx-6so.36.6). Only with `FLAG_TERMINAL_METADATA`, and only toward a host
+/// whose record advertises `supports_program_status`; older hosts reject the
+/// unknown bit.
+pub const FLAG_PROGRAM_STATUS: u32 = 1 << 7;
+/// ClientHello opt-in and HostHello acknowledgement for the OSC 133 shell
+/// state (prompt, running command) in the Snapshot payload, right after the
+/// terminal metadata tail (cx-6so.59). Only with `FLAG_TERMINAL_METADATA`,
+/// and only toward a host whose record advertises `supports_shell_activity`;
+/// older hosts reject the unknown bit.
+pub const FLAG_SHELL_ACTIVITY: u32 = 1 << 8;
 /// ResizeAck payload flag: this request changed the canonical grid and its
 /// sequenced Resized+Colors transition was enqueued immediately before the
 /// targeted acknowledgement.
@@ -156,18 +175,6 @@ impl TerminalExit {
     }
 }
 
-/// Wait for the native child hidden behind cmux-pty without collapsing Unix
-/// signal/core information into its display-only fallback status.
-///
-/// cmux-pty's Unix backend returns `std::process::Child`, so failure to downcast
-/// is an alternate backend and becomes an explicit unknown outcome.
-#[cfg(test)]
-pub(crate) fn wait_for_native_child_status(
-    child: &mut (dyn cmux_pty::Child + Send + Sync),
-) -> TerminalExit {
-    wait_for_native_child_status_with_reap_result(child).0
-}
-
 /// Wait for a PTY child and report whether the wait reaped it successfully.
 ///
 /// Callers that retain an owning guard can use the boolean to avoid issuing a
@@ -205,10 +212,7 @@ fn truncate_utf8(value: &mut String, max_bytes: usize) {
     if value.len() <= max_bytes {
         return;
     }
-    let mut boundary = max_bytes;
-    while !value.is_char_boundary(boundary) {
-        boundary -= 1;
-    }
+    let boundary = (0..=max_bytes).rev().find(|&index| value.is_char_boundary(index)).unwrap_or(0);
     value.truncate(boundary);
 }
 
@@ -245,29 +249,27 @@ pub fn encode_terminal_exit(exit: &TerminalExit) -> Vec<u8> {
 }
 
 pub fn decode_terminal_exit(payload: &[u8]) -> Result<TerminalExit, ProtocolError> {
+    const MALFORMED: ProtocolError = ProtocolError::MalformedExitPayload;
     if payload.len() < EXIT_PAYLOAD_HEADER_LEN {
-        return Err(ProtocolError::MalformedExitPayload);
+        return Err(MALFORMED);
     }
-    let version = u16::from_le_bytes(payload[0..2].try_into().expect("fixed exit-version slice"));
+    let version = wire_u16(payload, 0).ok_or(MALFORMED)?;
     if version != EXIT_PAYLOAD_VERSION {
-        return Err(ProtocolError::MalformedExitPayload);
+        return Err(MALFORMED);
     }
-    let kind = payload[2];
-    let flags = payload[3];
-    let exited_at_ms =
-        u64::from_le_bytes(payload[4..12].try_into().expect("fixed exit-timestamp slice"));
+    let kind = wire_u8(payload, 2).ok_or(MALFORMED)?;
+    let flags = wire_u8(payload, 3).ok_or(MALFORMED)?;
+    let exited_at_ms = wire_u64(payload, 4).ok_or(MALFORMED)?;
     let outcome = match kind {
         1 if flags == 0 && payload.len() == EXIT_PAYLOAD_STATUS_LEN => {
-            let code =
-                i32::from_le_bytes(payload[12..16].try_into().expect("fixed exit-code slice"));
+            let code = wire_i32(payload, 12).ok_or(MALFORMED)?;
             if code < 0 {
                 return Err(ProtocolError::MalformedExitPayload);
             }
             TerminalExitOutcome::Exit { code }
         }
         2 if flags & !1 == 0 && payload.len() == EXIT_PAYLOAD_STATUS_LEN => {
-            let signal =
-                i32::from_le_bytes(payload[12..16].try_into().expect("fixed exit-signal slice"));
+            let signal = wire_i32(payload, 12).ok_or(MALFORMED)?;
             if signal <= 0 {
                 return Err(ProtocolError::MalformedExitPayload);
             }
@@ -277,9 +279,10 @@ pub fn decode_terminal_exit(payload: &[u8]) -> Result<TerminalExit, ProtocolErro
             && payload.len() > EXIT_PAYLOAD_HEADER_LEN
             && payload.len() <= EXIT_PAYLOAD_HEADER_LEN + MAX_EXIT_REASON_BYTES =>
         {
-            let reason = std::str::from_utf8(&payload[12..])
-                .map_err(|_| ProtocolError::MalformedExitPayload)?
-                .to_string();
+            let reason =
+                std::str::from_utf8(payload.get(EXIT_PAYLOAD_HEADER_LEN..).ok_or(MALFORMED)?)
+                    .map_err(|_| ProtocolError::MalformedExitPayload)?
+                    .to_string();
             TerminalExitOutcome::Unknown { reason }
         }
         _ => return Err(ProtocolError::MalformedExitPayload),
@@ -364,16 +367,16 @@ pub fn decode_host_launch_failure(payload: &[u8]) -> Result<HostLaunchFailure, P
     {
         return Err(ProtocolError::MalformedLaunchFailurePayload);
     }
-    let version = u16::from_le_bytes(payload[0..2].try_into().expect("fixed version slice"));
+    const MALFORMED: ProtocolError = ProtocolError::MalformedLaunchFailurePayload;
+    let version = wire_u16(payload, 0).ok_or(MALFORMED)?;
     if version != LAUNCH_FAILURE_PAYLOAD_VERSION {
-        return Err(ProtocolError::MalformedLaunchFailurePayload);
+        return Err(MALFORMED);
     }
-    let kind = HostLaunchFailureKind::try_from(u16::from_le_bytes(
-        payload[2..4].try_into().expect("fixed kind slice"),
-    ))?;
-    let message = std::str::from_utf8(&payload[LAUNCH_FAILURE_PAYLOAD_HEADER_LEN..])
-        .map_err(|_| ProtocolError::MalformedLaunchFailurePayload)?
-        .to_string();
+    let kind = HostLaunchFailureKind::try_from(wire_u16(payload, 2).ok_or(MALFORMED)?)?;
+    let message =
+        std::str::from_utf8(payload.get(LAUNCH_FAILURE_PAYLOAD_HEADER_LEN..).ok_or(MALFORMED)?)
+            .map_err(|_| ProtocolError::MalformedLaunchFailurePayload)?
+            .to_string();
     Ok(HostLaunchFailure { kind, message })
 }
 
@@ -420,6 +423,20 @@ pub enum MessageKind {
     DetachAck = 22,
     /// Targeted confirmation that `Input` reached the authoritative PTY writer.
     InputAck = 23,
+    /// Host-originated read of the owner's clipboard (OSC 52) on a
+    /// `CLIPBOARD_READ` connection: token:u64 + location:u8. Request id and
+    /// sequence are zero; the token names the read.
+    ClipboardReadRequest = 24,
+    /// The host refused the open read itself (timeout or terminal end):
+    /// token:u64, request id and sequence zero. Never sent after a reply.
+    ClipboardReadCancel = 25,
+    /// Answer to a `FLAG_PTY_CUSTODY` hello: version:u16=1, child_pid:u32,
+    /// session_id:u32, with the PTY master descriptor attached as
+    /// `SCM_RIGHTS`. The host closes the connection after it.
+    PtyCustody = 26,
+    /// Private-pipe launch of a replacement host that adopts an inherited
+    /// PTY master and its running session instead of spawning a child.
+    LaunchAdopt = 27,
     Input = 100,
     Paste = 101,
     ViewerSize = 102,
@@ -447,6 +464,9 @@ pub enum MessageKind {
     /// Admin request for a final source-ordered receipt before a daemon closes
     /// its persistent-host connection.
     Detach = 111,
+    /// `CLIPBOARD_READ` answer: token:u64 + outcome:u8 (0 refused, 1
+    /// granted) + text blob, ignored when refused.
+    ClipboardReadReply = 112,
 }
 
 impl TryFrom<u16> for MessageKind {
@@ -477,6 +497,10 @@ impl TryFrom<u16> for MessageKind {
             21 => Ok(Self::TerminateAck),
             22 => Ok(Self::DetachAck),
             23 => Ok(Self::InputAck),
+            24 => Ok(Self::ClipboardReadRequest),
+            25 => Ok(Self::ClipboardReadCancel),
+            26 => Ok(Self::PtyCustody),
+            27 => Ok(Self::LaunchAdopt),
             100 => Ok(Self::Input),
             101 => Ok(Self::Paste),
             102 => Ok(Self::ViewerSize),
@@ -489,12 +513,13 @@ impl TryFrom<u16> for MessageKind {
             109 => Ok(Self::SetKittyGraphicsLimits),
             110 => Ok(Self::Activate),
             111 => Ok(Self::Detach),
+            112 => Ok(Self::ClipboardReadReply),
             other => Err(ProtocolError::UnknownMessageKind(other)),
         }
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Frame {
     pub version: u16,
     pub kind: MessageKind,
@@ -525,6 +550,21 @@ pub struct Frame {
     /// a flagged live frame not followed by Colors are protocol errors.
     pub sequence: u64,
     pub payload: Vec<u8>,
+}
+
+/// Payloads carry clipboard text, input and screen contents, so the Debug
+/// form names the frame and its size and never prints payload bytes.
+impl fmt::Debug for Frame {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Frame")
+            .field("version", &self.version)
+            .field("kind", &self.kind)
+            .field("flags", &self.flags)
+            .field("request_id", &self.request_id)
+            .field("sequence", &self.sequence)
+            .field("len", &self.payload.len())
+            .finish_non_exhaustive()
+    }
 }
 
 impl Frame {
@@ -589,6 +629,33 @@ impl From<io::Error> for ProtocolError {
     }
 }
 
+/// Copy the `N` bytes at `offset` out of `bytes`, or `None` when `bytes` is
+/// too short. Every fixed-layout decoder reads through this so a short or
+/// lying payload is an error, never an out-of-bounds panic.
+pub(crate) fn wire_array<const N: usize>(bytes: &[u8], offset: usize) -> Option<[u8; N]> {
+    bytes.get(offset..offset.checked_add(N)?)?.try_into().ok()
+}
+
+pub(crate) fn wire_u8(bytes: &[u8], offset: usize) -> Option<u8> {
+    bytes.get(offset).copied()
+}
+
+pub(crate) fn wire_u16(bytes: &[u8], offset: usize) -> Option<u16> {
+    wire_array(bytes, offset).map(u16::from_le_bytes)
+}
+
+pub(crate) fn wire_u32(bytes: &[u8], offset: usize) -> Option<u32> {
+    wire_array(bytes, offset).map(u32::from_le_bytes)
+}
+
+pub(crate) fn wire_u64(bytes: &[u8], offset: usize) -> Option<u64> {
+    wire_array(bytes, offset).map(u64::from_le_bytes)
+}
+
+pub(crate) fn wire_i32(bytes: &[u8], offset: usize) -> Option<i32> {
+    wire_array(bytes, offset).map(i32::from_le_bytes)
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Header {
     version: u16,
@@ -600,24 +667,25 @@ struct Header {
 }
 
 fn parse_header(bytes: &[u8], max_payload: usize) -> Result<Header, ProtocolError> {
-    debug_assert_eq!(bytes.len(), HEADER_LEN);
-    let magic = <[u8; 4]>::try_from(&bytes[0..4]).expect("fixed header magic slice");
+    let truncated = || ProtocolError::Truncated { expected: HEADER_LEN, actual: bytes.len() };
+    let header: [u8; HEADER_LEN] = wire_array(bytes, 0).ok_or_else(truncated)?;
+    let magic = wire_array::<4>(&header, 0).ok_or_else(truncated)?;
     if magic != MAGIC {
         return Err(ProtocolError::InvalidMagic(magic));
     }
-    let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+    let version = wire_u16(&header, 4).ok_or_else(truncated)?;
     if version == 0 {
         return Err(ProtocolError::InvalidVersion(version));
     }
-    let kind = MessageKind::try_from(u16::from_le_bytes([bytes[6], bytes[7]]))?;
-    let flags = u32::from_le_bytes(bytes[8..12].try_into().expect("fixed flags slice"));
+    let kind = MessageKind::try_from(wire_u16(&header, 6).ok_or_else(truncated)?)?;
+    let flags = wire_u32(&header, 8).ok_or_else(truncated)?;
     let payload_len =
-        u32::from_le_bytes(bytes[12..16].try_into().expect("fixed payload-length slice")) as usize;
+        usize::try_from(wire_u32(&header, 12).ok_or_else(truncated)?).unwrap_or(usize::MAX);
     if payload_len > max_payload {
         return Err(ProtocolError::PayloadTooLarge { len: payload_len, max: max_payload });
     }
-    let request_id = u64::from_le_bytes(bytes[16..24].try_into().expect("fixed request-id slice"));
-    let sequence = u64::from_le_bytes(bytes[24..32].try_into().expect("fixed sequence slice"));
+    let request_id = wire_u64(&header, 16).ok_or_else(truncated)?;
+    let sequence = wire_u64(&header, 24).ok_or_else(truncated)?;
     Ok(Header { version, kind, flags, payload_len, request_id, sequence })
 }
 
@@ -683,12 +751,15 @@ pub fn read_frame(
     let mut header_bytes = [0u8; HEADER_LEN];
     let mut header_read = 0;
     while header_read < HEADER_LEN {
-        match reader.read(&mut header_bytes[header_read..]) {
+        let Some(unread) = header_bytes.get_mut(header_read..) else {
+            break;
+        };
+        match reader.read(unread) {
             Ok(0) if header_read == 0 => return Ok(None),
             Ok(0) => {
                 return Err(ProtocolError::Truncated { expected: HEADER_LEN, actual: header_read });
             }
-            Ok(count) => header_read += count,
+            Ok(count) => header_read = header_read.saturating_add(count),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error.into()),
         }
@@ -697,14 +768,17 @@ pub fn read_frame(
     let mut payload = vec![0u8; header.payload_len];
     let mut payload_read = 0;
     while payload_read < payload.len() {
-        match reader.read(&mut payload[payload_read..]) {
+        let Some(unread) = payload.get_mut(payload_read..) else {
+            break;
+        };
+        match reader.read(unread) {
             Ok(0) => {
                 return Err(ProtocolError::Truncated {
                     expected: HEADER_LEN + payload.len(),
                     actual: HEADER_LEN + payload_read,
                 });
             }
-            Ok(count) => payload_read += count,
+            Ok(count) => payload_read = payload_read.saturating_add(count),
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(error) => return Err(error.into()),
         }
@@ -759,35 +833,33 @@ impl FrameDecoder {
                     if input.is_empty() {
                         break;
                     }
-                    let count = (HEADER_LEN - self.buffer.len()).min(input.len());
-                    self.buffer.extend_from_slice(&input[..count]);
-                    *input = &input[count..];
+                    let count = HEADER_LEN.saturating_sub(self.buffer.len());
+                    self.take_input(input, count);
                     if self.buffer.len() < HEADER_LEN {
                         break;
                     }
                 }
-                let header = parse_header(&self.buffer[..HEADER_LEN], self.max_payload)?;
-                self.expected_total = Some(HEADER_LEN + header.payload_len);
+                let header = parse_header(&self.buffer, self.max_payload)?;
+                let expected_total = HEADER_LEN.saturating_add(header.payload_len);
+                self.expected_total = Some(expected_total);
                 self.buffer.reserve(header.payload_len);
             }
 
-            let expected_total = self.expected_total.expect("set after a valid header");
+            let expected_total = self.expected_total.unwrap_or(HEADER_LEN);
             if self.buffer.len() < expected_total {
                 if input.is_empty() {
                     break;
                 }
-                let count = (expected_total - self.buffer.len()).min(input.len());
-                self.buffer.extend_from_slice(&input[..count]);
-                *input = &input[count..];
+                let count = expected_total.saturating_sub(self.buffer.len());
+                self.take_input(input, count);
                 if self.buffer.len() < expected_total {
                     break;
                 }
             }
 
-            let header = parse_header(&self.buffer[..HEADER_LEN], self.max_payload)?;
-            self.buffer.drain(..HEADER_LEN);
-            let payload = std::mem::take(&mut self.buffer);
-            self.buffer = Vec::with_capacity(HEADER_LEN);
+            let header = parse_header(&self.buffer, self.max_payload)?;
+            let mut payload = std::mem::replace(&mut self.buffer, Vec::with_capacity(HEADER_LEN));
+            payload.drain(..HEADER_LEN.min(payload.len()));
             self.expected_total = None;
             frames.push(Frame {
                 version: header.version,
@@ -799,6 +871,13 @@ impl FrameDecoder {
             });
         }
         Ok(frames)
+    }
+
+    /// Move up to `count` bytes from the front of `input` into the buffer.
+    fn take_input(&mut self, input: &mut &[u8], count: usize) {
+        let (taken, rest) = input.split_at(count.min(input.len()));
+        self.buffer.extend_from_slice(taken);
+        *input = rest;
     }
 
     pub fn finish(&self) -> Result<(), ProtocolError> {
@@ -820,422 +899,4 @@ impl FrameDecoder {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::{Arc, Mutex, mpsc};
-
-    /// Test-only stand-in for a direct pipe reader. The bounded queue models
-    /// the byte pump, while the mutex is the single parser owner.
-    struct PipeBytePump {
-        tx: Option<mpsc::SyncSender<Vec<u8>>>,
-        rx: mpsc::Receiver<Vec<u8>>,
-        decoder: Arc<Mutex<FrameDecoder>>,
-    }
-
-    impl PipeBytePump {
-        fn new(capacity: usize) -> Self {
-            let (tx, rx) = mpsc::sync_channel(capacity);
-            Self {
-                tx: Some(tx),
-                rx,
-                decoder: Arc::new(Mutex::new(FrameDecoder::new(MAX_FRAME_PAYLOAD))),
-            }
-        }
-
-        fn close(&mut self) {
-            self.tx.take();
-        }
-
-        fn parse_next(&self) -> Result<Option<Vec<Frame>>, ProtocolError> {
-            match self.rx.recv() {
-                Ok(bytes) => self.decoder.lock().unwrap().push(&bytes).map(Some),
-                Err(_) => self.decoder.lock().unwrap().finish().map(|()| None),
-            }
-        }
-    }
-
-    fn sample_frame() -> Frame {
-        Frame {
-            version: PROTOCOL_VERSION,
-            kind: MessageKind::Output,
-            flags: 0x1122_3344,
-            request_id: 0x0102_0304_0506_0708,
-            sequence: 0x1112_1314_1516_1718,
-            payload: vec![0xaa, 0xbb, 0xcc],
-        }
-    }
-
-    #[test]
-    fn golden_frame_is_explicit_little_endian() {
-        let encoded = encode_frame(&sample_frame()).unwrap();
-        assert_eq!(
-            encoded,
-            vec![
-                b'C', b'M', b'T', b'H', // magic
-                0x04, 0x00, // version
-                0x06, 0x00, // output
-                0x44, 0x33, 0x22, 0x11, // flags
-                0x03, 0x00, 0x00, 0x00, // payload length
-                0x08, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, // request id
-                0x18, 0x17, 0x16, 0x15, 0x14, 0x13, 0x12, 0x11, // sequence
-                0xaa, 0xbb, 0xcc,
-            ]
-        );
-        let decoded = read_frame(&mut encoded.as_slice(), MAX_FRAME_PAYLOAD).unwrap().unwrap();
-        assert_eq!(decoded, sample_frame());
-    }
-
-    #[test]
-    fn fragmented_and_coalesced_frames_decode_without_boundary_assumptions() {
-        let first = sample_frame();
-        let mut second = Frame::new(MessageKind::ViewerSize, vec![80, 0, 24, 0]);
-        second.request_id = 9;
-        let mut stream = encode_frame(&first).unwrap();
-        stream.extend_from_slice(&encode_frame(&second).unwrap());
-
-        let mut decoder = FrameDecoder::new(1024);
-        let mut decoded = Vec::new();
-        for byte in &stream {
-            decoded.extend(decoder.push(std::slice::from_ref(byte)).unwrap());
-        }
-        decoder.finish().unwrap();
-        assert_eq!(decoded, vec![first.clone(), second.clone()]);
-
-        let mut decoder = FrameDecoder::new(1024);
-        assert_eq!(decoder.push(&stream).unwrap(), vec![first, second]);
-        decoder.finish().unwrap();
-    }
-
-    #[test]
-    fn direct_pipe_pump_handles_split_ansi_and_utf8_then_eof() {
-        let mut frame = Frame::new(MessageKind::Output, b"\x1b[31mCafe ".to_vec());
-        frame.payload.extend_from_slice("é\x1b[0m".as_bytes());
-        let encoded = encode_frame(&frame).unwrap();
-        let mut pump = PipeBytePump::new(3);
-        let tx = pump.tx.as_ref().unwrap();
-        tx.send(encoded[..3].to_vec()).unwrap();
-        tx.send(encoded[3..HEADER_LEN + 1].to_vec()).unwrap();
-        tx.send(encoded[HEADER_LEN + 1..].to_vec()).unwrap();
-
-        assert!(pump.parse_next().unwrap().unwrap().is_empty());
-        assert!(pump.parse_next().unwrap().unwrap().is_empty());
-        assert_eq!(pump.parse_next().unwrap().unwrap(), vec![frame]);
-        pump.close();
-        assert_eq!(pump.parse_next().unwrap(), None);
-    }
-
-    #[test]
-    fn direct_pipe_pump_queue_is_bounded_and_parser_access_is_serialized() {
-        let pump = PipeBytePump::new(1);
-        pump.tx.as_ref().unwrap().try_send(vec![1]).unwrap();
-        assert!(pump.tx.as_ref().unwrap().try_send(vec![2]).is_err());
-
-        let decoder = Arc::clone(&pump.decoder);
-        let first = std::thread::spawn(move || decoder.lock().unwrap().buffered_len());
-        let decoder = Arc::clone(&pump.decoder);
-        let second = std::thread::spawn(move || decoder.lock().unwrap().buffered_len());
-        assert_eq!(first.join().unwrap(), 0);
-        assert_eq!(second.join().unwrap(), 0);
-    }
-
-    #[test]
-    fn clear_history_has_a_stable_additive_message_kind() {
-        assert_eq!(MessageKind::ClearHistoryAck as u16, 17);
-        assert_eq!(MessageKind::try_from(17).unwrap(), MessageKind::ClearHistoryAck);
-        assert_eq!(MessageKind::ClearHistory as u16, 107);
-        assert_eq!(MessageKind::try_from(107).unwrap(), MessageKind::ClearHistory);
-    }
-
-    #[test]
-    fn kitty_graphics_limits_have_stable_additive_message_kinds() {
-        assert_eq!(MessageKind::KittyGraphicsLimitsAck as u16, 19);
-        assert_eq!(MessageKind::try_from(19).unwrap(), MessageKind::KittyGraphicsLimitsAck);
-        assert_eq!(MessageKind::SetKittyGraphicsLimits as u16, 109);
-        assert_eq!(MessageKind::try_from(109).unwrap(), MessageKind::SetKittyGraphicsLimits);
-    }
-
-    #[test]
-    fn terminate_receipt_has_a_stable_additive_message_kind() {
-        assert_eq!(MessageKind::TerminateAck as u16, 21);
-        assert_eq!(MessageKind::try_from(21).unwrap(), MessageKind::TerminateAck);
-        assert_eq!(MessageKind::DetachAck as u16, 22);
-        assert_eq!(MessageKind::try_from(22).unwrap(), MessageKind::DetachAck);
-        assert_eq!(MessageKind::InputAck as u16, 23);
-        assert_eq!(MessageKind::try_from(23).unwrap(), MessageKind::InputAck);
-        assert_eq!(MessageKind::Terminate as u16, 104);
-        assert_eq!(MessageKind::try_from(104).unwrap(), MessageKind::Terminate);
-    }
-
-    #[test]
-    fn launch_failure_has_a_stable_bounded_wire_format() {
-        assert_eq!(MessageKind::LaunchFailed as u16, 20);
-        assert_eq!(MessageKind::try_from(20).unwrap(), MessageKind::LaunchFailed);
-
-        let failure = HostLaunchFailure::bounded(
-            HostLaunchFailureKind::PtyCapacityExhausted,
-            "terminal launch failed: PTY capacity exhausted".into(),
-        );
-        let payload = encode_host_launch_failure(&failure).unwrap();
-        assert_eq!(decode_host_launch_failure(&payload).unwrap(), failure);
-        assert_eq!(failure.kind.reason_code(), "pty_capacity_exhausted");
-        let error = anyhow::Error::new(failure);
-        assert_eq!(
-            error.downcast_ref::<HostLaunchFailure>().map(|failure| failure.kind),
-            Some(HostLaunchFailureKind::PtyCapacityExhausted)
-        );
-
-        let oversized = format!("{}é", "x".repeat(MAX_LAUNCH_FAILURE_MESSAGE_BYTES));
-        let bounded = HostLaunchFailure::bounded(HostLaunchFailureKind::LaunchFailed, oversized);
-        assert!(bounded.message.len() <= MAX_LAUNCH_FAILURE_MESSAGE_BYTES);
-        assert!(bounded.message.is_char_boundary(bounded.message.len()));
-        assert_eq!(
-            decode_host_launch_failure(&encode_host_launch_failure(&bounded).unwrap()).unwrap(),
-            bounded
-        );
-
-        let mut wrong_version = payload.clone();
-        wrong_version[..2].copy_from_slice(&(LAUNCH_FAILURE_PAYLOAD_VERSION + 1).to_le_bytes());
-        assert!(matches!(
-            decode_host_launch_failure(&wrong_version),
-            Err(ProtocolError::MalformedLaunchFailurePayload)
-        ));
-
-        let mut unknown_kind = payload.clone();
-        unknown_kind[2..4].copy_from_slice(&u16::MAX.to_le_bytes());
-        assert!(matches!(
-            decode_host_launch_failure(&unknown_kind),
-            Err(ProtocolError::MalformedLaunchFailurePayload)
-        ));
-
-        let mut invalid_utf8 = payload;
-        *invalid_utf8.last_mut().unwrap() = 0xff;
-        assert!(matches!(
-            decode_host_launch_failure(&invalid_utf8),
-            Err(ProtocolError::MalformedLaunchFailurePayload)
-        ));
-        assert!(matches!(
-            decode_host_launch_failure(&[0; LAUNCH_FAILURE_PAYLOAD_HEADER_LEN]),
-            Err(ProtocolError::MalformedLaunchFailurePayload)
-        ));
-        assert!(matches!(
-            decode_host_launch_failure(&vec![
-                0;
-                LAUNCH_FAILURE_PAYLOAD_HEADER_LEN
-                    + MAX_LAUNCH_FAILURE_MESSAGE_BYTES
-                    + 1
-            ]),
-            Err(ProtocolError::MalformedLaunchFailurePayload)
-        ));
-    }
-
-    #[test]
-    fn launch_activation_has_a_stable_additive_message_kind() {
-        assert_eq!(MessageKind::Activate as u16, 110);
-        assert_eq!(MessageKind::try_from(110).unwrap(), MessageKind::Activate);
-        assert_eq!(MessageKind::Detach as u16, 111);
-        assert_eq!(MessageKind::try_from(111).unwrap(), MessageKind::Detach);
-    }
-
-    #[test]
-    fn clear_history_ack_statuses_are_stable() {
-        assert_eq!(CLEAR_HISTORY_ACK_OK, 0);
-        assert_eq!(CLEAR_HISTORY_ACK_PRESERVATION_FAILED, 1);
-        assert_eq!(CLEAR_HISTORY_ACK_FAILED, CLEAR_HISTORY_ACK_PRESERVATION_FAILED);
-        assert_eq!(CLEAR_HISTORY_ACK_STREAM_TIMEOUT, 2);
-        assert_eq!(CLEAR_HISTORY_ACK_FALLBACK_UNREPRESENTABLE, 3);
-        assert_eq!(CLEAR_HISTORY_ACK_KNOWN_NOT_DELIVERED, 4);
-        assert_eq!(CLEAR_HISTORY_ACK_AMBIGUOUS, 5);
-        assert_eq!(CLEAR_HISTORY_ACK_FALLBACK_WRITE_TIMEOUT, 6);
-    }
-
-    #[test]
-    fn exit_payload_round_trips_strict_outcomes() {
-        for exit in [
-            TerminalExit { outcome: TerminalExitOutcome::Exit { code: 23 }, exited_at_ms: 1234 },
-            TerminalExit {
-                outcome: TerminalExitOutcome::Signal { signal: 9, core_dumped: true },
-                exited_at_ms: 5678,
-            },
-            TerminalExit {
-                outcome: TerminalExitOutcome::Unknown { reason: "wait failed".to_string() },
-                exited_at_ms: 9012,
-            },
-        ] {
-            assert_eq!(decode_terminal_exit(&encode_terminal_exit(&exit)).unwrap(), exit);
-        }
-
-        let mut unknown_kind = encode_terminal_exit(&TerminalExit::unknown("unknown"));
-        unknown_kind[2] = 99;
-        assert!(matches!(
-            decode_terminal_exit(&unknown_kind),
-            Err(ProtocolError::MalformedExitPayload)
-        ));
-        let invalid_code = encode_terminal_exit(&TerminalExit {
-            outcome: TerminalExitOutcome::Exit { code: -1 },
-            exited_at_ms: 1,
-        });
-        assert!(matches!(
-            decode_terminal_exit(&invalid_code),
-            Err(ProtocolError::MalformedExitPayload)
-        ));
-        assert!(matches!(
-            decode_terminal_exit(&[1, 0, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
-            Err(ProtocolError::MalformedExitPayload)
-        ));
-        assert!(
-            serde_json::from_value::<TerminalExitOutcome>(serde_json::json!({
-                "kind":"exit",
-                "code":0,
-                "signal":9,
-            }))
-            .is_err(),
-            "outcome variants reject fields belonging to another variant"
-        );
-        assert!(
-            serde_json::from_value::<TerminalExit>(serde_json::json!({
-                "outcome":{"kind":"exit","code":0},
-                "exited_at_ms":1,
-                "incarnation":"private",
-            }))
-            .is_err(),
-            "durable exit records reject unknown private/public fields"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn native_exit_status_retains_exit_code_signal_and_core_flag() {
-        use std::os::unix::process::ExitStatusExt;
-
-        let exited = TerminalExit::from_exit_status(&std::process::ExitStatus::from_raw(37 << 8));
-        assert_eq!(exited.outcome, TerminalExitOutcome::Exit { code: 37 });
-
-        let signaled = TerminalExit::from_exit_status(&std::process::ExitStatus::from_raw(
-            libc::SIGABRT | 0x80,
-        ));
-        assert_eq!(
-            signaled.outcome,
-            TerminalExitOutcome::Signal { signal: libc::SIGABRT, core_dumped: true }
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cmux_pty_native_child_retains_real_exit_and_signal_status() {
-        fn run(script: &str) -> TerminalExitOutcome {
-            let pty = cmux_pty::open(cmux_pty::PtySize {
-                rows: 24,
-                cols: 80,
-                pixel_width: 0,
-                pixel_height: 0,
-            })
-            .unwrap();
-            let mut command = cmux_pty::PtyCommand::new("/bin/sh");
-            command.args(["-c", script]);
-            let mut spawned = pty.spawn(command).unwrap();
-            wait_for_native_child_status(spawned.child.as_mut()).outcome
-        }
-
-        assert_eq!(run("exit 17"), TerminalExitOutcome::Exit { code: 17 });
-        assert_eq!(
-            run("kill -TERM $$"),
-            TerminalExitOutcome::Signal { signal: libc::SIGTERM, core_dumped: false }
-        );
-    }
-
-    #[test]
-    fn malformed_headers_poison_the_incremental_decoder() {
-        let mut bad_magic = encode_frame(&sample_frame()).unwrap();
-        bad_magic[0] = b'X';
-        let mut decoder = FrameDecoder::new(1024);
-        assert!(matches!(decoder.push(&bad_magic), Err(ProtocolError::InvalidMagic(_))));
-        assert!(matches!(decoder.push(&[]), Err(ProtocolError::DecoderFailed)));
-
-        let mut unknown_kind = encode_frame(&sample_frame()).unwrap();
-        unknown_kind[6..8].copy_from_slice(&999u16.to_le_bytes());
-        let mut decoder = FrameDecoder::new(1024);
-        assert!(matches!(decoder.push(&unknown_kind), Err(ProtocolError::UnknownMessageKind(999))));
-
-        let mut zero_version = encode_frame(&sample_frame()).unwrap();
-        zero_version[4..6].copy_from_slice(&0u16.to_le_bytes());
-        let mut decoder = FrameDecoder::new(1024);
-        assert!(matches!(decoder.push(&zero_version), Err(ProtocolError::InvalidVersion(0))));
-    }
-
-    #[test]
-    fn oversized_length_is_rejected_before_payload_is_buffered() {
-        let mut encoded = encode_frame(&sample_frame()).unwrap();
-        encoded[12..16].copy_from_slice(&65u32.to_le_bytes());
-        encoded.truncate(HEADER_LEN);
-        let mut decoder = FrameDecoder::new(64);
-        assert!(matches!(
-            decoder.push(&encoded),
-            Err(ProtocolError::PayloadTooLarge { len: 65, max: 64 })
-        ));
-        assert_eq!(decoder.buffered_len(), HEADER_LEN);
-    }
-
-    #[test]
-    fn async_header_helper_owns_payload_length_validation() {
-        let encoded = encode_frame(&sample_frame()).unwrap();
-        assert_eq!(frame_payload_len(&encoded[..HEADER_LEN], 64).unwrap(), 3);
-        assert!(matches!(
-            frame_payload_len(&encoded[..HEADER_LEN - 1], 64),
-            Err(ProtocolError::Truncated { expected: HEADER_LEN, actual })
-                if actual == HEADER_LEN - 1
-        ));
-
-        let mut oversized = encoded[..HEADER_LEN].to_vec();
-        oversized[12..16].copy_from_slice(&65u32.to_le_bytes());
-        assert!(matches!(
-            frame_payload_len(&oversized, 64),
-            Err(ProtocolError::PayloadTooLarge { len: 65, max: 64 })
-        ));
-
-        oversized[12..16]
-            .copy_from_slice(&u32::try_from(MAX_FRAME_PAYLOAD + 1).unwrap().to_le_bytes());
-        assert!(matches!(
-            frame_payload_len(&oversized, usize::MAX),
-            Err(ProtocolError::PayloadTooLarge {
-                len,
-                max: MAX_FRAME_PAYLOAD,
-            }) if len == MAX_FRAME_PAYLOAD + 1
-        ));
-    }
-
-    #[test]
-    fn incomplete_header_and_payload_are_reported_as_truncated() {
-        let encoded = encode_frame(&sample_frame()).unwrap();
-        let mut decoder = FrameDecoder::new(1024);
-        decoder.push(&encoded[..8]).unwrap();
-        assert!(matches!(
-            decoder.finish(),
-            Err(ProtocolError::Truncated { expected: HEADER_LEN, actual: 8 })
-        ));
-
-        let mut decoder = FrameDecoder::new(1024);
-        decoder.push(&encoded[..HEADER_LEN + 1]).unwrap();
-        assert!(matches!(
-            decoder.finish(),
-            Err(ProtocolError::Truncated { expected, actual })
-                if expected == HEADER_LEN + 3 && actual == HEADER_LEN + 1
-        ));
-
-        let error = read_frame(&mut &encoded[..HEADER_LEN + 2], 1024).unwrap_err();
-        assert!(matches!(
-            error,
-            ProtocolError::Truncated { expected, actual }
-                if expected == HEADER_LEN + 3 && actual == HEADER_LEN + 2
-        ));
-    }
-
-    #[test]
-    fn encoder_enforces_the_global_payload_budget() {
-        let frame = Frame::new(MessageKind::Input, vec![0; MAX_FRAME_PAYLOAD + 1]);
-        assert!(matches!(
-            encode_frame(&frame),
-            Err(ProtocolError::PayloadTooLarge { len, max })
-                if len == MAX_FRAME_PAYLOAD + 1 && max == MAX_FRAME_PAYLOAD
-        ));
-    }
-}
+mod tests;

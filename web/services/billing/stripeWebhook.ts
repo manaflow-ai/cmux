@@ -28,9 +28,9 @@ import {
 import { isStripeBillingConfigured, stripe } from "./stripe";
 import { personalProWelcomeOwnsDelivery } from "./personalProWelcome";
 import { isPersonalPlanId } from "./pro";
+import { databaseTeamSeatQueue } from "./teamSeatQueue";
 import { AccountDeletionUserMutationInProgressError } from "../account/deletionLock";
 import { STRIPE_WEBHOOK_RETRYABLE_ERROR_PREFIX } from "./stripeWebhookErrors";
-import { reportDoubleBillingForUser, type DoubleBillingDetector } from "./doubleBilling";
 import {
   recordSpanError,
   setSpanAttributes,
@@ -46,17 +46,13 @@ type StripeWebhookDependencies = {
   recordCheckoutCompletion: typeof recordCheckoutCompletionDefault;
   recordFoundersCheckoutCompletion?: typeof recordFoundersCheckoutCompletionDefault;
   applySubscriptionUpdate: typeof applySubscriptionUpdateDefault;
+  markTeamSeatsDirty?: (stackTeamId: string) => Promise<void>;
   sendProSignupWelcome: typeof sendProSignupWelcomeDefault;
   isPersonalWelcomeConfigured?: () => boolean;
   revokeCoderouterRouteTokens: typeof revokeRouteTokensForUserDefault;
   revokeCoderouterTeamRouteTokens: typeof revokeRouteTokensForTeamDefault;
   captureStripeBillingEvent: typeof captureStripeBillingEventDefault;
   defer: (task: () => Promise<void>) => void;
-  /**
-   * Records a double billing incident when the user also holds an App Store
-   * subscription that may bill. Never throws; omitted, no check runs.
-   */
-  reportDoubleBilling?: (userId: string, detectedBy: DoubleBillingDetector) => Promise<void>;
 };
 
 const defaultDependencies: StripeWebhookDependencies = {
@@ -67,13 +63,13 @@ const defaultDependencies: StripeWebhookDependencies = {
   recordCheckoutCompletion: recordCheckoutCompletionDefault,
   recordFoundersCheckoutCompletion: recordFoundersCheckoutCompletionDefault,
   applySubscriptionUpdate: applySubscriptionUpdateDefault,
+  markTeamSeatsDirty: (stackTeamId) => databaseTeamSeatQueue.markDirty(stackTeamId),
   sendProSignupWelcome: sendProSignupWelcomeDefault,
   isPersonalWelcomeConfigured,
   revokeCoderouterRouteTokens: revokeRouteTokensForUserDefault,
   revokeCoderouterTeamRouteTokens: revokeRouteTokensForTeamDefault,
   captureStripeBillingEvent: captureStripeBillingEventDefault,
   defer: (task) => after(task),
-  reportDoubleBilling: (userId, detectedBy) => reportDoubleBillingForUser(userId, detectedBy),
 };
 
 export function makeStripeWebhookHandler(
@@ -322,12 +318,6 @@ async function processCheckoutCompleted(
     ? await (dependencies.recordFoundersCheckoutCompletion ?? recordFoundersCheckoutCompletionDefault)(completion)
     : await dependencies.recordCheckoutCompletion(completion);
   if (result && "skipped" in result) return { skipped: result.skipped };
-  // A Checkout session stays open for hours, so it can complete after the
-  // user bought the same plan in the App Store. Fulfillment stands (the user
-  // paid); the overlap becomes an incident for support, never a refund.
-  if (!isFounderCheckout && "scope" in result && result.scope === "user") {
-    await dependencies.reportDoubleBilling?.(result.stackUserId, "stripe_checkout");
-  }
   await sendLegacyProWelcomeIfNeeded(result, expanded, subscription, dependencies);
   const subscriptionStatus = isFounderCheckout
     ? "active"
@@ -376,17 +366,9 @@ async function reconcileSubscriptionEvent(
   dependencies: StripeWebhookDependencies,
 ): Promise<StripeEventOutcome> {
   const subscription = await dependencies.stripe().subscriptions.retrieve(subscriptionId);
-  const result = await applySubscriptionEntitlementUpdate(subscription, dependencies);
-  // A personal subscription can start outside Checkout (an operator, an
-  // invoice) or come back from unpaid or a scheduled cancellation through
-  // the portal; the same incident check covers both. Repeats only update
-  // the incident, so checking every active update is safe.
-  if (
-    (event.type === "customer.subscription.created" || event.type === "customer.subscription.updated") &&
-    !("skipped" in result) && result.scope === "user" && result.isActive
-  ) {
-    await dependencies.reportDoubleBilling?.(result.stackUserId, "stripe_subscription");
-  }
+  const marksTeamSeats = event.type === "customer.subscription.created" ||
+    event.type === "customer.subscription.updated";
+  const result = await applySubscriptionEntitlementUpdate(subscription, dependencies, marksTeamSeats);
   return "skipped" in result
     ? { skipped: unmappedSkip }
     : {
@@ -471,12 +453,14 @@ function analyticsSubject(
 async function applySubscriptionEntitlementUpdate(
   subscription: Stripe.Subscription,
   dependencies: StripeWebhookDependencies,
+  marksTeamSeats: boolean,
 ) {
-  const result = await dependencies.applySubscriptionUpdate(subscription);
+  const result = await dependencies.applySubscriptionUpdate(subscription, {
+    markTeamSeatsDirty: marksTeamSeats ? dependencies.markTeamSeatsDirty ?? false : false,
+  });
   if (
     !("skipped" in result)
     && !result.isActive
-    && !("retainsAccess" in result && result.retainsAccess)
   ) {
     if (result.scope === "user") {
       await dependencies.revokeCoderouterRouteTokens(result.stackUserId);

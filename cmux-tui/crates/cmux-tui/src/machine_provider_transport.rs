@@ -742,6 +742,8 @@ fn validate_ssh_user(user: &str) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use crate::test_exec::write_executable;
     use std::io::{BufRead, BufReader};
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -774,8 +776,7 @@ mod tests {
 
         fn script(&self, name: &str, body: &str) -> PathBuf {
             let path = self.path.join(name);
-            cmux_test_exec::write_executable(&path, format!("#!/bin/sh\nset -eu\n{body}\n"))
-                .expect("write provider test script");
+            write_executable(&path, format!("#!/bin/sh\nset -eu\n{body}\n"));
             path
         }
     }
@@ -1213,11 +1214,8 @@ mod tests {
                 .windows(2)
                 .any(|pair| { pair[0] == "-i" && pair[1] == identity.to_string_lossy().as_ref() })
         );
-        assert!(
-            arguments.windows(5).any(|tail| {
-                tail == ["--", "dev@edge.example.com", "cmux", "provider", "control"]
-            })
-        );
+        let tail = ["--", "dev@edge.example.com", "cmux", "provider", "control"];
+        assert!(arguments.windows(5).any(|window| window == tail));
         assert!(!arguments.iter().any(|argument| argument.contains(token.expose())));
         drop(control);
     }

@@ -43,6 +43,11 @@ DECLARATION = "SOURCE_WORKFLOW_PATHS"
 # (consumer, producer, job id); the expected display name is derived from the
 # producer's job rather than written out a second time here.
 PINNED_JOB_NAMES = (
+    (
+        ".github/workflows/ios-testflight.yml",
+        ".github/workflows/ios-testflight.yml",
+        "upload",
+    ),
     # The nightly signing admission takes each variant's digest from this job.
     (
         "scripts/ci/nightly_sign_admit.py",
@@ -54,12 +59,6 @@ PINNED_JOB_NAMES = (
         "scripts/ci/owned_pool_rescue.py",
         ".github/workflows/ci.yml",
         "changes",
-    ),
-    # ... and, for an E2E run, the job that runs e2e_runner_pool.py.
-    (
-        "scripts/ci/owned_pool_rescue.py",
-        ".github/workflows/test-e2e.yml",
-        "runner",
     ),
     # ... and, for an iOS dispatch, the job that runs ios_runner_pool.py.
     (
@@ -223,9 +222,6 @@ def test_ci_failfast_keeps_failure_rollups_and_bounds_observed_tails() -> None:
     )
     assert "timeout-minutes: 60" in job_block(
         ".github/workflows/ci-macos.yml", "swift-package-tests"
-    )
-    assert "timeout-minutes: 25" in job_block(
-        ".github/workflows/test-ios.yml", "ios-simulator"
     )
 
 

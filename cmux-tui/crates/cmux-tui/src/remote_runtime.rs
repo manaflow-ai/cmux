@@ -16,7 +16,7 @@ use std::time::Duration;
 use anyhow::{Context, anyhow};
 use async_trait::async_trait;
 use base64::Engine;
-use cmux_remote::admin::serve_admin_with_shutdown;
+use cmux_remote::admin::{MuxBinding, serve_admin_with_mux_binding};
 use cmux_remote::bridge::serve_mux_bridge;
 use cmux_remote::connection::{
     ClientConnection, ClientConnectionConfig, ConnectionError, ReconnectGroupSource,
@@ -58,11 +58,6 @@ use tokio::sync::watch;
 use url::Url;
 
 use crate::localization::catalog;
-
-#[cfg(unix)]
-mod startup_recovery;
-#[cfg(unix)]
-pub use startup_recovery::recover_inactive_daemon_state;
 
 pub const MAX_CARRIER_FRAME_BYTES: usize = 65_535;
 const MIN_REMOTE_RUNTIME_WORKERS: usize = 2;
@@ -818,12 +813,18 @@ async fn run_client(
         let daemon_public_key = connection.daemon_public_key();
         let multiplexer = ServiceMultiplexer::new(connection.clone(), EndpointRole::Client);
         let socket = socket_preparation.bind()?;
+        // The SSH route behind this socket, so a CLI at a version-skew dead
+        // end can name the exact upgrade command (cli/skew.rs, cx-ytw1).
+        let route_record = write_tunnel_route(&local_socket, &route);
         let (bridge_shutdown_tx, bridge_shutdown_rx) = tokio::sync::oneshot::channel();
         let bridge_multiplexer = multiplexer.clone();
         let mut bridge = tokio::spawn(async move {
             let mut socket = socket;
             serve_mux_bridge(bridge_multiplexer, socket.listener(), bridge_shutdown_rx).await;
             let _ = socket.unlink();
+            if let Some(record) = route_record {
+                let _ = fs::remove_file(record);
+            }
         });
         let mut fatal = multiplexer.subscribe_fatal();
         ready
@@ -1153,13 +1154,14 @@ async fn bootstrap_initial_ssh_route(
     shutdown: Option<watch::Receiver<bool>>,
 ) -> anyhow::Result<()> {
     let (destination, port) = ssh_bootstrap_destination(endpoint)?;
-    let mut config = SshBootstrapConfig::defaults(destination);
+    let mut config = SshBootstrapConfig::defaults(destination, cmux_build_identity::BUILD_IDENTITY);
     config.ssh_binary = ssh.ssh_binary.clone();
     config.port = port;
     config.remote_binary = ssh.remote_binary.clone();
     config.extra_args = ssh.extra_args.clone();
     config.auto_install = options.auto_install;
     config.timeout = options.attempt_timeout;
+    config.required_capabilities = ssh.required_remote_capabilities();
     let bootstrap = SshBootstrapper::new(config)?;
     tokio::select! {
         result = tokio::time::timeout(options.attempt_timeout, async {
@@ -1492,6 +1494,34 @@ async fn wait_for_shutdown(shutdown: &mut watch::Receiver<bool>) {
     while !*shutdown.borrow() && shutdown.changed().await.is_ok() {}
 }
 
+/// `<socket>.route`: the SSH route a client runtime's local socket tunnels
+/// to. Only SSH routes are recorded (no credential is in them); the CLI only
+/// prints it, never runs it.
+pub(crate) fn tunnel_route_record(socket: &Path) -> PathBuf {
+    let mut path = socket.as_os_str().to_owned();
+    path.push(".route");
+    PathBuf::from(path)
+}
+
+fn write_tunnel_route(socket: &Path, route: &str) -> Option<PathBuf> {
+    if !route.starts_with("ssh://") {
+        return None;
+    }
+    let record = tunnel_route_record(socket);
+    let _ = fs::remove_file(&record);
+    #[cfg(unix)]
+    {
+        use std::io::Write as _;
+        use std::os::unix::fs::OpenOptionsExt;
+        let mut file =
+            OpenOptions::new().write(true).create_new(true).mode(0o600).open(&record).ok()?;
+        file.write_all(route.as_bytes()).ok()?;
+    }
+    #[cfg(not(unix))]
+    fs::write(&record, route).ok()?;
+    Some(record)
+}
+
 async fn wait_for_fatal(fatal: &mut watch::Receiver<Option<String>>) -> String {
     loop {
         if let Some(message) = fatal.borrow().clone() {
@@ -1707,7 +1737,7 @@ fn validate_client_socket_directory(
 }
 
 #[cfg(unix)]
-fn unix_socket_path_fits(path: &Path) -> bool {
+pub(crate) fn unix_socket_path_fits(path: &Path) -> bool {
     use std::os::unix::ffi::OsStrExt;
 
     let capacity = unsafe { std::mem::zeroed::<libc::sockaddr_un>() }.sun_path.len();
@@ -1948,7 +1978,7 @@ pub fn daemon_paths(
 }
 
 #[cfg(unix)]
-fn daemon_runtime_socket_paths(state: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
+pub(crate) fn daemon_runtime_socket_paths(state: &Path) -> anyhow::Result<(PathBuf, PathBuf)> {
     let runtime = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from);
     daemon_runtime_socket_paths_in(state, runtime.as_deref(), Path::new("/tmp"))
 }
@@ -2123,6 +2153,10 @@ async fn run_daemon(
             DaemonSessionPolicy { resume_lease: options.resume_lease },
         )?;
         let workspace = WorkspaceService::new();
+        // The admin proof and service forwarding must use the same resolved
+        // destination, including when the configured path is a symlink.
+        let mux_binding = MuxBinding::new(&mux_socket, &link_socket)?;
+        let mux_socket = mux_binding.mux_socket.clone();
 
         let lifecycle_id = uuid::Uuid::new_v4().to_string();
         let preliminary_runtime = persist_runtime_info(
@@ -2163,10 +2197,10 @@ async fn run_daemon(
                         daemon.clone(),
                         address,
                         MAX_CARRIER_FRAME_BYTES,
-                        DirectWebSocketOptions {
-                            allow_insecure_non_loopback: options.allow_insecure_non_loopback,
-                            trusted_carrier: options.trusted_carrier_websocket,
-                        },
+                        DirectWebSocketOptions::new(
+                            options.allow_insecure_non_loopback,
+                            options.trusted_carrier_websocket,
+                        ),
                     )
                     .await?,
                 ),
@@ -2182,7 +2216,7 @@ async fn run_daemon(
                     .await?;
                     crate::client_log::stderr_log!(
                         "remote",
-                        "cmux-tui: authenticated workspace HTTP at http://{}; bearer token file {}",
+                        "{BIN}: authenticated workspace HTTP at http://{}; bearer token file {}",
                         server.local_addr(),
                         server.token_file().display()
                     );
@@ -2298,12 +2332,13 @@ async fn run_daemon(
             // host's filesystem path as the default route for mobile clients.
             push_unique_route(&mut routes, unix_route);
 
-            let admin = serve_admin_with_shutdown(
+            let admin = serve_admin_with_mux_binding(
                 daemon,
                 &admin_socket,
                 routes.clone(),
                 Some(lifecycle_id.clone()),
                 Some(owner_shutdown),
+                Some(mux_binding.clone()),
             )
             .await?;
             let info = DaemonRuntimeInfo {
@@ -3168,52 +3203,14 @@ fn remove_shutdown_recovery_evidence(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    use crate::test_exec::write_executable;
     use cmux_remote::daemon::RemoteDaemon;
 
     use super::*;
 
     #[cfg(unix)]
     mod initial_route_budget;
-
-    /// Binds a stream socket at `path` that never listens, as a crashed
-    /// client leaves it. A connect to it is refused even while the returned
-    /// descriptor, or a copy that a concurrent fork inherited, is open.
-    /// (A dropped listener is not stale until every copy is closed.)
-    #[cfg(unix)]
-    fn bind_stale_client_socket(path: &Path) -> std::os::fd::OwnedFd {
-        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-        use std::os::unix::ffi::OsStrExt;
-
-        // SAFETY: socket(2) has no memory arguments; a valid result is a new
-        // descriptor that the OwnedFd takes.
-        let raw = unsafe { libc::socket(libc::AF_UNIX, libc::SOCK_STREAM, 0) };
-        assert!(raw >= 0, "socket: {}", std::io::Error::last_os_error());
-        // SAFETY: `raw` is a new descriptor that nothing else owns.
-        let socket = unsafe { OwnedFd::from_raw_fd(raw) };
-        // SAFETY: F_SETFD with an int flag on a descriptor this test owns.
-        let cloexec = unsafe { libc::fcntl(socket.as_raw_fd(), libc::F_SETFD, libc::FD_CLOEXEC) };
-        assert_eq!(cloexec, 0, "fcntl: {}", std::io::Error::last_os_error());
-
-        // SAFETY: sockaddr_un is plain data; all-zero bytes are a valid value.
-        let mut address: libc::sockaddr_un = unsafe { std::mem::zeroed() };
-        address.sun_family = libc::sa_family_t::try_from(libc::AF_UNIX).unwrap();
-        let bytes = path.as_os_str().as_bytes();
-        assert!(bytes.len() < address.sun_path.len(), "socket path too long");
-        for (slot, byte) in address.sun_path.iter_mut().zip(bytes) {
-            *slot = libc::c_char::from_ne_bytes([*byte]);
-        }
-        let length = libc::socklen_t::try_from(size_of::<libc::sockaddr_un>()).unwrap();
-        // SAFETY: `address` is an initialized sockaddr_un of `length` bytes.
-        let bound = unsafe {
-            libc::bind(
-                socket.as_raw_fd(),
-                std::ptr::from_ref(&address).cast::<libc::sockaddr>(),
-                length,
-            )
-        };
-        assert_eq!(bound, 0, "bind {}: {}", path.display(), std::io::Error::last_os_error());
-        socket
-    }
 
     fn instrumented_test_timeout(timeout: Duration) -> Duration {
         let scale = std::env::var("CMUX_TEST_TIMEOUT_SCALE")
@@ -4376,75 +4373,6 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn daemon_startup_preserves_failed_finalization_ack_fence() {
-        let directory = tempfile::tempdir_in("/tmp").unwrap();
-        let state_root = directory.path().join("state");
-        let session = "failed-modern-predecessor";
-        let (state_dir, link_socket, admin_socket) =
-            daemon_paths(session, Some(&state_root)).unwrap();
-        fs::create_dir_all(&state_dir).unwrap();
-        drop(
-            AuthDatabase::load_or_create(state_dir.join("auth"), session, true)
-                .expect("could not seed authorization state"),
-        );
-        persist_daemon_lifecycle_fence(&state_dir).unwrap();
-        persist_runtime_info(
-            &state_dir,
-            &DaemonRuntimeInfo {
-                session: session.into(),
-                state_dir: state_dir.clone(),
-                link_socket,
-                admin_socket,
-                daemon_fingerprint: "failed-predecessor".into(),
-                routes: Vec::new(),
-                direct_websocket: None,
-                iroh_node_id: None,
-                lifecycle_id: Some("failed-lifecycle".into()),
-                replaceable_sidecar: true,
-            },
-        )
-        .unwrap();
-        persist_shutdown_outcome(
-            &state_dir,
-            &DaemonShutdownOutcome {
-                version: DAEMON_SHUTDOWN_OUTCOME_VERSION,
-                lifecycle_id: "failed-lifecycle".into(),
-                status: DaemonShutdownStatus::Failed,
-            },
-        )
-        .unwrap();
-
-        let error = match start_daemon_runtime(
-            directory.path().join("missing-mux.sock"),
-            DaemonRuntimeOptions {
-                session: session.into(),
-                state_dir: Some(state_root),
-                link_socket: None,
-                admin_socket: None,
-                direct_websocket: None,
-                allow_insecure_non_loopback: false,
-                trusted_carrier_websocket: false,
-                workspace_http: None,
-                relays: Vec::new(),
-                iroh: false,
-                advertised_routes: Vec::new(),
-                resume_lease: Duration::from_secs(2),
-                replaceable_sidecar: true,
-            },
-        ) {
-            Err(error) => error,
-            Ok(runtime) => {
-                runtime.shutdown().unwrap();
-                panic!("failed finalization bypassed its explicit acknowledgement fence");
-            }
-        };
-        assert!(error.to_string().contains("acknowledge-failed-finalization"), "{error:#}");
-        assert!(state_dir.join("runtime.json").exists());
-        assert!(state_dir.join("shutdown.json").exists());
-    }
-
-    #[cfg(unix)]
-    #[test]
     fn daemon_persists_active_lifecycle_before_opening_listener() {
         let directory = tempfile::tempdir_in("/tmp").unwrap();
         let state_root = directory.path().join("state");
@@ -5433,14 +5361,13 @@ mod tests {
 
         let script = directory.path().join("ssh");
         let pid_file = directory.path().join("ssh.pid");
-        cmux_test_exec::write_executable(
+        write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s' \"$$\" > '{}'\nexec /bin/sleep 30\n",
                 pid_file.display()
             ),
-        )
-        .unwrap();
+        );
         let ssh = SshProviderConfig {
             ssh_binary: script.to_string_lossy().into_owned(),
             ..SshProviderConfig::default()
@@ -5912,20 +5839,20 @@ mod tests {
             distribution_version: Some(cmux_remote::ssh_bootstrap::DISTRIBUTION_VERSION.into()),
             npm_bootstrap_version: cmux_remote::ssh_bootstrap::NPM_BOOTSTRAP_VERSION
                 .map(str::to_owned),
-            build_identity: Some(cmux_remote::ssh_bootstrap::BUILD_IDENTITY.into()),
+            build_identity: Some(cmux_build_identity::BUILD_IDENTITY.into()),
             remote_protocol: cmux_remote_protocol::REMOTE_PROTOCOL_VERSION,
             os: "test".into(),
             arch: "test".into(),
+            capabilities: Vec::new(),
         };
-        cmux_test_exec::write_executable(
+        write_executable(
             &script,
             format!(
                 "#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{}'\nprintf '%s\\n' '{}'\n",
                 log.display(),
                 serde_json::to_string(&probe).unwrap()
             ),
-        )
-        .unwrap();
+        );
         let ssh = SshProviderConfig {
             ssh_binary: script.to_string_lossy().into_owned(),
             ..SshProviderConfig::default()
@@ -6160,7 +6087,7 @@ mod tests {
     async fn connection_timeout_bounds_initial_ssh_bootstrap() {
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("ssh");
-        cmux_test_exec::write_executable(&script, "#!/bin/sh\nexec /bin/sleep 30\n").unwrap();
+        write_executable(&script, "#!/bin/sh\nexec /bin/sleep 30\n");
         let ssh = SshProviderConfig {
             ssh_binary: script.to_string_lossy().into_owned(),
             ..SshProviderConfig::default()
@@ -6511,10 +6438,7 @@ mod tests {
 
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("mux.sock");
-        let stale = bind_stale_client_socket(&path);
-        // Another thread of the test process can fork while the stale socket
-        // is open; the child keeps a copy of its descriptor until exec.
-        let _forked_copy = stale.try_clone().unwrap();
+        let stale = tokio::net::UnixListener::bind(&path).unwrap();
         drop(stale);
 
         let lock_path = directory.path().join("mux.sock.lock");
@@ -6551,10 +6475,7 @@ mod tests {
     async fn concurrent_stale_client_socket_takeover_has_one_owner() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("mux.sock");
-        let stale = bind_stale_client_socket(&path);
-        // Another thread of the test process can fork while the stale socket
-        // is open; the child keeps a copy of its descriptor until exec.
-        let _forked_copy = stale.try_clone().unwrap();
+        let stale = tokio::net::UnixListener::bind(&path).unwrap();
         drop(stale);
 
         let start = Arc::new(tokio::sync::Barrier::new(2));

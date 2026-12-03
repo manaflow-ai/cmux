@@ -8,17 +8,31 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 
-use crate::Mux;
 use crate::resource::{
     ContentPublicId, FrontendProjectionPublicId, PanePublicId, ScreenPublicId, TabPublicId,
     TerminalPublicId, WorkspacePublicId,
 };
+use crate::workspace_registry::registry_connection::JournalWriterCommitScope;
+use crate::{Mux, panic_free::RecoverPoison};
+
+// Output coalescing only ever held terminal output, which shipped builds no
+// longer journal (output_store.rs); the ingress tests still exercise it.
+#[cfg(test)]
+mod coalesce;
+mod completion;
+pub(crate) mod contention;
+mod effect_intents;
+pub(crate) use completion::JournalBatchReceipt;
+use completion::{complete_batch_error, complete_batch_success};
+pub(crate) use effect_intents::{EffectSend, PendingRegistryReceipt};
 
 const JOURNAL_TERMINAL_QUEUE_CAPACITY: usize = 1024;
 const JOURNAL_DURABLE_QUEUE_CAPACITY: usize = 256;
 const JOURNAL_TERMINAL_BATCH_CHUNKS: usize = 64;
 const JOURNAL_DURABLE_BATCH_BYTES: usize = 8 * 1024 * 1024;
+#[cfg(test)]
 pub(crate) const TERMINAL_OUTPUT_INGRESS_BYTES: usize = 64 * 1024;
+#[cfg(test)]
 const TERMINAL_OUTPUT_BATCH_BYTES: usize = 256 * 1024;
 const JOURNAL_TERMINAL_FAILURE_RETRY_ATTEMPTS: usize = 6;
 /// A guest can be descheduled for several seconds while its state disk is
@@ -166,6 +180,10 @@ pub(crate) enum JournalIngressEvent {
     /// completion proves every earlier terminal output or resize committed
     /// before an exit transaction can remove that terminal's topology.
     TerminalBarrier,
+    /// Test-only: shipped builds cannot construct terminal output for the
+    /// journal (output_store.rs owns output). Kept for the ingress tests and
+    /// for writer code that still reads older registries' records.
+    #[cfg(test)]
     TerminalOutput {
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -181,9 +199,9 @@ pub(crate) enum JournalIngressEvent {
         cell_width: u16,
         cell_height: u16,
     },
-    /// Durable evidence that the terminal host could not prove a complete
-    /// source drain before daemon handoff. This record stays in the terminal
-    /// lane after all bytes accepted by the old reader and before its barrier.
+    /// A structural marker (no output): a terminal-host reconnect or respawn
+    /// (surface/journal_reconnect.rs). Terminal lane, after the terminal's
+    /// earlier resizes.
     TerminalOutputGap {
         terminal_id: Arc<TerminalPublicId>,
         generation: Arc<str>,
@@ -201,6 +219,9 @@ pub(crate) enum JournalIngressEvent {
         origin: String,
         idempotency_key: String,
     },
+    /// A registry commit (effect receipt, terminal record, workspace
+    /// registry revision) applied in the batch under its own SAVEPOINT.
+    Effect(Box<crate::workspace_registry::RegistryIntent>),
 }
 
 /// Which bounded ingress lane an event travels on. Terminal bytes and their
@@ -216,19 +237,22 @@ impl JournalIngressEvent {
     pub(crate) fn lane(&self) -> JournalLane {
         match self {
             Self::TerminalBarrier
-            | Self::TerminalOutput { .. }
             | Self::TerminalResize { .. }
             | Self::TerminalOutputGap { .. } => JournalLane::Terminal,
-            Self::Frontend { .. } | Self::Producer { .. } => JournalLane::Durable,
+            #[cfg(test)]
+            Self::TerminalOutput { .. } => JournalLane::Terminal,
+            Self::Frontend { .. } | Self::Producer { .. } | Self::Effect(_) => JournalLane::Durable,
         }
     }
 
     fn estimated_bytes(&self) -> usize {
         match self {
             Self::TerminalBarrier => 0,
+            #[cfg(test)]
             Self::TerminalOutput { bytes, .. } => bytes.len(),
             Self::TerminalResize { .. } => 64,
             Self::TerminalOutputGap { .. } => 128,
+            Self::Effect(intent) => intent.estimated_bytes(),
             Self::Frontend { event, .. } => match event {
                 FrontendJournalEvent::Focus { .. } => 512,
                 FrontendJournalEvent::Resize { .. } => 256,
@@ -254,6 +278,7 @@ impl JournalIngressEvent {
         }
     }
 
+    #[cfg(test)]
     fn merge_output(&mut self, next: Self) -> Option<Self> {
         match self {
             Self::TerminalOutput { terminal_id, generation, bytes, .. } => match next {
@@ -311,20 +336,27 @@ enum JournalIngressCompletion {
         deadline: Instant,
         commit_fence: Arc<AtomicU8>,
     },
+    Effect {
+        sender: SyncSender<Result<crate::workspace_registry::RegistryReceipt, String>>,
+        deadline: Instant,
+        commit_fence: Arc<AtomicU8>,
+    },
 }
 
 impl JournalIngressCompletion {
     fn deadline(&self) -> Instant {
         match self {
-            Self::Durable { deadline, .. } | Self::Producer { deadline, .. } => *deadline,
+            Self::Durable { deadline, .. }
+            | Self::Producer { deadline, .. }
+            | Self::Effect { deadline, .. } => *deadline,
         }
     }
 
     fn commit_fence(&self) -> &AtomicU8 {
         match self {
-            Self::Durable { commit_fence, .. } | Self::Producer { commit_fence, .. } => {
-                commit_fence
-            }
+            Self::Durable { commit_fence, .. }
+            | Self::Producer { commit_fence, .. }
+            | Self::Effect { commit_fence, .. } => commit_fence,
         }
     }
 }
@@ -332,6 +364,11 @@ impl JournalIngressCompletion {
 pub(crate) struct QueuedJournalEvent {
     event: JournalIngressEvent,
     completion: Option<JournalIngressCompletion>,
+    /// Sent from a create whose commits defer their disk flush
+    /// ([`crate::workspace_registry::registry_connection::DeferredDurability`]):
+    /// a batch of only such events commits without one; the create's own
+    /// fully synced commit makes them durable before it answers.
+    deferred: bool,
 }
 
 impl QueuedJournalEvent {
@@ -339,11 +376,16 @@ impl QueuedJournalEvent {
         self.completion.as_ref().map(JournalIngressCompletion::deadline)
     }
 
+    #[cfg(test)]
     fn merge_output(&mut self, next: Self) -> Option<Self> {
         if self.completion.is_some() || next.completion.is_some() {
             return Some(next);
         }
-        self.event.merge_output(next.event).map(|event| Self { event, completion: None })
+        self.event.merge_output(next.event).map(|event| Self {
+            event,
+            completion: None,
+            deferred: false,
+        })
     }
 }
 
@@ -371,24 +413,25 @@ struct JournalWriterCompletion {
 
 impl JournalWriterCompletion {
     fn finish(&self, result: Result<(), String>) {
-        *self.result.lock().unwrap() = Some(result);
+        *self.result.lock().recover_poison() = Some(result);
         self.changed.notify_all();
     }
 
     fn wait_until(&self, deadline: Instant) -> anyhow::Result<()> {
-        let mut result = self.result.lock().unwrap();
+        let mut result = self.result.lock().recover_poison();
         while result.is_none() {
             let wait = deadline.saturating_duration_since(Instant::now());
             if wait.is_zero() {
                 anyhow::bail!("session journal writer did not stop before the shutdown deadline");
             }
-            let (next, timeout) = self.changed.wait_timeout(result, wait).unwrap();
+            let (next, timeout) = self.changed.wait_timeout(result, wait).recover_poison();
             result = next;
             if timeout.timed_out() && result.is_none() {
                 anyhow::bail!("session journal writer did not stop before the shutdown deadline");
             }
         }
-        result.clone().unwrap().map_err(anyhow::Error::msg)
+        let Some(result) = result.clone() else { anyhow::bail!("no journal writer result") };
+        result.map_err(anyhow::Error::msg)
     }
 }
 
@@ -457,6 +500,7 @@ pub(crate) struct JournalIngressReceivers {
     state: Arc<JournalIngressState>,
 }
 
+#[cfg(test)]
 pub(crate) enum JournalIngressTrySendError {
     Full { event: Box<JournalIngressEvent>, space_epoch: u64 },
     Failed { event: Box<JournalIngressEvent>, error: String },
@@ -481,11 +525,11 @@ struct JournalIngressState {
 
 impl JournalIngressState {
     fn failure(&self) -> Option<String> {
-        self.failure.lock().unwrap().clone()
+        self.failure.lock().recover_poison().clone()
     }
 
     fn fail(&self, error: String) -> String {
-        let mut stored_failure = self.failure.lock().unwrap();
+        let mut stored_failure = self.failure.lock().recover_poison();
         let failure = stored_failure.get_or_insert(error).clone();
         drop(stored_failure);
         self.publish_queue_space();
@@ -501,21 +545,21 @@ impl JournalIngressState {
     }
 
     fn close_admission(&self) {
-        let _admission = self.enqueue_admission.lock().unwrap();
+        let _admission = self.enqueue_admission.lock().recover_poison();
         self.closed.store(true, Ordering::Release);
         self.publish_queue_space();
     }
 
     #[cfg(test)]
     fn notify_failure_for_test(&self, failure: &str) {
-        if let Some(notifier) = self.failure_notifier.lock().unwrap().take() {
+        if let Some(notifier) = self.failure_notifier.lock().recover_poison().take() {
             let _ = notifier.send(failure.to_string());
         }
     }
 
     #[cfg(test)]
     fn pause_nonretryable_failure_for_test(&self) -> bool {
-        let hook = self.nonretryable_failure_hook.lock().unwrap().take();
+        let hook = self.nonretryable_failure_hook.lock().recover_poison().take();
         let Some((entered, release)) = hook else { return false };
         entered.send(()).expect("nonretryable journal failure observer closed");
         release.recv().expect("nonretryable journal failure release closed");
@@ -523,17 +567,17 @@ impl JournalIngressState {
     }
 
     fn queue_space_epoch(&self) -> u64 {
-        *self.queue_space_epoch.lock().unwrap()
+        *self.queue_space_epoch.lock().recover_poison()
     }
 
     fn publish_queue_space(&self) {
-        let mut epoch = self.queue_space_epoch.lock().unwrap();
+        let mut epoch = self.queue_space_epoch.lock().recover_poison();
         *epoch = epoch.wrapping_add(1);
         self.queue_space_changed.notify_all();
     }
 
     fn wait_for_queue_space_until(&self, observed: u64, deadline: Instant) -> Result<(), String> {
-        let mut epoch = self.queue_space_epoch.lock().unwrap();
+        let mut epoch = self.queue_space_epoch.lock().recover_poison();
         while *epoch == observed {
             if let Some(error) = self.admission_error() {
                 return Err(error);
@@ -545,7 +589,8 @@ impl JournalIngressState {
                     journal_durable_wait().as_millis()
                 ));
             }
-            let (next, result) = self.queue_space_changed.wait_timeout(epoch, remaining).unwrap();
+            let (next, result) =
+                self.queue_space_changed.wait_timeout(epoch, remaining).recover_poison();
             epoch = next;
             if result.timed_out() && *epoch == observed {
                 return Err(format!(
@@ -558,19 +603,19 @@ impl JournalIngressState {
     }
 
     fn wait_for_queue_space_change(&self, observed: u64) -> Result<(), String> {
-        let mut epoch = self.queue_space_epoch.lock().unwrap();
+        let mut epoch = self.queue_space_epoch.lock().recover_poison();
         while *epoch == observed {
             if let Some(error) = self.admission_error() {
                 return Err(error);
             }
-            epoch = self.queue_space_changed.wait(epoch).unwrap();
+            epoch = self.queue_space_changed.wait(epoch).recover_poison();
         }
         Ok(())
     }
 
     #[cfg(test)]
     fn notify_enqueue_full_for_test(&self) {
-        if let Some(notifier) = self.enqueue_full_notifier.lock().unwrap().take() {
+        if let Some(notifier) = self.enqueue_full_notifier.lock().recover_poison().take() {
             let _ = notifier.send(());
         }
     }
@@ -607,14 +652,10 @@ impl JournalIngressSender {
     }
 
     pub(crate) fn send(&self, event: JournalIngressEvent) {
-        debug_assert!(matches!(
-            &event,
-            JournalIngressEvent::TerminalOutput { .. }
-                | JournalIngressEvent::TerminalResize { .. }
-                | JournalIngressEvent::TerminalOutputGap { .. }
-        ));
+        debug_assert!(event.lane() == JournalLane::Terminal);
         let Some(sender) = &self.terminal_sender else { return };
         match event {
+            #[cfg(test)]
             JournalIngressEvent::TerminalOutput {
                 terminal_id,
                 generation,
@@ -628,36 +669,40 @@ impl JournalIngressSender {
                         occurred_at_ms,
                         bytes: bytes.to_vec(),
                     };
-                    if self.enqueue(sender, QueuedJournalEvent { event, completion: None }).is_err()
+                    if self
+                        .enqueue(
+                            sender,
+                            QueuedJournalEvent { event, completion: None, deferred: false },
+                        )
+                        .is_err()
                     {
                         return;
                     }
                 }
             }
             event => {
-                let _ = self.enqueue(sender, QueuedJournalEvent { event, completion: None });
+                let _ = self.enqueue(
+                    sender,
+                    QueuedJournalEvent { event, completion: None, deferred: false },
+                );
             }
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn try_send(
         &self,
         event: JournalIngressEvent,
     ) -> Result<(), JournalIngressTrySendError> {
-        debug_assert!(matches!(
-            &event,
-            JournalIngressEvent::TerminalOutput { .. }
-                | JournalIngressEvent::TerminalResize { .. }
-                | JournalIngressEvent::TerminalOutputGap { .. }
-        ));
+        debug_assert!(event.lane() == JournalLane::Terminal);
         let Some(sender) = &self.terminal_sender else { return Ok(()) };
-        let _admission = self.state.enqueue_admission.lock().unwrap();
+        let _admission = self.state.enqueue_admission.lock().recover_poison();
         if let Some(error) = self.state.admission_error() {
             return Err(JournalIngressTrySendError::Failed { event: Box::new(event), error });
         }
         let space_epoch = self.state.queue_space_epoch();
         self.state.stats.enqueued(JournalLane::Terminal);
-        match sender.try_send(QueuedJournalEvent { event, completion: None }) {
+        match sender.try_send(QueuedJournalEvent { event, completion: None, deferred: false }) {
             Ok(()) => {
                 if let Some(wake) = &self.wake_sender {
                     match wake.try_send(()) {
@@ -697,10 +742,7 @@ impl JournalIngressSender {
         if let Some(error) = self.state.admission_error() {
             anyhow::bail!(error);
         }
-        let sender = if matches!(
-            &event,
-            JournalIngressEvent::TerminalBarrier | JournalIngressEvent::TerminalOutputGap { .. }
-        ) {
+        let sender = if event.lane() == JournalLane::Terminal {
             &self.terminal_sender
         } else {
             &self.durable_sender
@@ -717,51 +759,20 @@ impl JournalIngressSender {
                     deadline,
                     commit_fence: commit_fence.clone(),
                 }),
+                deferred: false,
             },
             deadline,
         )
         .map_err(anyhow::Error::msg)?;
         let waited = Instant::now();
         let outcome = self.wait_for_commit_result(
-            result,
+            &result,
             deadline,
             &commit_fence,
             "waiting for session journal durability",
         );
         self.state.stats.receipt_waited(waited.elapsed());
         outcome
-    }
-
-    /// Queue a terminal output gap without waiting for queue space or a
-    /// durability receipt: the hosted reader records gaps and must never wait
-    /// for a stalled writer. Fails when the terminal lane is full.
-    pub(crate) fn try_send_terminal_gap(&self, event: JournalIngressEvent) -> anyhow::Result<()> {
-        debug_assert!(matches!(&event, JournalIngressEvent::TerminalOutputGap { .. }));
-        let Some(sender) = &self.terminal_sender else { return Ok(()) };
-        let _admission = self.state.enqueue_admission.lock().unwrap();
-        if let Some(error) = self.state.admission_error() {
-            anyhow::bail!(error);
-        }
-        self.state.stats.enqueued(JournalLane::Terminal);
-        match sender.try_send(QueuedJournalEvent { event, completion: None }) {
-            Ok(()) => {
-                if let Some(wake) = &self.wake_sender {
-                    match wake.try_send(()) {
-                        Ok(()) | Err(TrySendError::Full(())) => {}
-                        Err(TrySendError::Disconnected(())) => {}
-                    }
-                }
-                Ok(())
-            }
-            Err(TrySendError::Full(_)) => {
-                self.state.stats.enqueue_failed(JournalLane::Terminal);
-                anyhow::bail!("session journal terminal queue is full")
-            }
-            Err(TrySendError::Disconnected(_)) => {
-                self.state.stats.enqueue_failed(JournalLane::Terminal);
-                anyhow::bail!(self.writer_error())
-            }
-        }
     }
 
     pub(crate) fn flush_terminal(&self) -> anyhow::Result<()> {
@@ -798,13 +809,14 @@ impl JournalIngressSender {
                     deadline,
                     commit_fence: commit_fence.clone(),
                 }),
+                deferred: false,
             },
             deadline,
         )
         .map_err(anyhow::Error::msg)?;
         let waited = Instant::now();
         let outcome = self.wait_for_commit_result(
-            result,
+            &result,
             deadline,
             &commit_fence,
             "waiting for a session journal producer receipt",
@@ -849,7 +861,7 @@ impl JournalIngressSender {
             Done,
         }
         let action = {
-            let mut owner = self.writer.lock().unwrap();
+            let mut owner = self.writer.lock().recover_poison();
             match std::mem::replace(&mut *owner, JournalWriterOwner::Closed) {
                 JournalWriterOwner::Running(writer) => {
                     let completion = Arc::new(JournalWriterCompletion::default());
@@ -861,9 +873,7 @@ impl JournalIngressSender {
                     CloseAction::Wait(completion)
                 }
                 JournalWriterOwner::Vacant | JournalWriterOwner::Closed => CloseAction::Done,
-                JournalWriterOwner::Reserved => {
-                    unreachable!("journal writer reservation escaped its owner lock")
-                }
+                JournalWriterOwner::Reserved => CloseAction::Done, // never escapes the lock
             }
         };
         match action {
@@ -878,7 +888,7 @@ impl JournalIngressSender {
         name: &str,
         task: impl FnOnce() + Send + 'static,
     ) -> anyhow::Result<()> {
-        let mut owner = self.writer.lock().unwrap();
+        let mut owner = self.writer.lock().recover_poison();
         anyhow::ensure!(
             matches!(*owner, JournalWriterOwner::Vacant),
             "session journal writer is already installed"
@@ -898,7 +908,7 @@ impl JournalIngressSender {
 
     #[cfg(test)]
     pub(crate) fn install_failure_notifier_for_test(&self, notifier: SyncSender<String>) {
-        *self.state.failure_notifier.lock().unwrap() = Some(notifier);
+        *self.state.failure_notifier.lock().recover_poison() = Some(notifier);
     }
 
     #[cfg(test)]
@@ -907,12 +917,12 @@ impl JournalIngressSender {
         entered: SyncSender<()>,
         release: Receiver<()>,
     ) {
-        *self.state.nonretryable_failure_hook.lock().unwrap() = Some((entered, release));
+        *self.state.nonretryable_failure_hook.lock().recover_poison() = Some((entered, release));
     }
 
     #[cfg(test)]
     fn install_enqueue_full_notifier_for_test(&self, notifier: SyncSender<()>) {
-        *self.state.enqueue_full_notifier.lock().unwrap() = Some(notifier);
+        *self.state.enqueue_full_notifier.lock().recover_poison() = Some(notifier);
     }
 
     pub(crate) fn stats(&self) -> &crate::diagnostics::JournalWriterStats {
@@ -929,7 +939,7 @@ impl JournalIngressSender {
         loop {
             let space_epoch = self.state.queue_space_epoch();
             let result = {
-                let _admission = self.state.enqueue_admission.lock().unwrap();
+                let _admission = self.state.enqueue_admission.lock().recover_poison();
                 if let Some(error) = self.state.admission_error() {
                     return Err(error);
                 }
@@ -969,26 +979,44 @@ impl JournalIngressSender {
         event: QueuedJournalEvent,
         deadline: Instant,
     ) -> Result<(), String> {
+        self.enqueue_until_or_return(sender, event, deadline).map_err(|(error, _)| error)
+    }
+
+    /// [`Self::enqueue_until`] that hands the event back when it was not
+    /// queued (deadline, admission closed, writer gone).
+    fn enqueue_until_or_return(
+        &self,
+        sender: &SyncSender<QueuedJournalEvent>,
+        event: QueuedJournalEvent,
+        deadline: Instant,
+    ) -> Result<(), (String, Box<QueuedJournalEvent>)> {
         let lane = event.event.lane();
         let mut pending = event;
         loop {
             if Instant::now() >= deadline {
-                return Err(format!(
-                    "timed out after {} ms waiting to queue a durable session journal event",
-                    journal_durable_wait().as_millis()
+                return Err((
+                    format!(
+                        "timed out after {} ms waiting to queue a durable session journal event",
+                        journal_durable_wait().as_millis()
+                    ),
+                    Box::new(pending),
                 ));
             }
             let space_epoch = self.state.queue_space_epoch();
             let result = {
-                let _admission = self.state.enqueue_admission.lock().unwrap();
+                let _admission = self.state.enqueue_admission.lock().recover_poison();
                 if Instant::now() >= deadline {
-                    return Err(format!(
-                        "timed out after {} ms waiting to queue a durable session journal event",
-                        journal_durable_wait().as_millis()
+                    return Err((
+                        format!(
+                            "timed out after {} ms waiting to queue a durable session journal \
+                             event",
+                            journal_durable_wait().as_millis()
+                        ),
+                        Box::new(pending),
                     ));
                 }
                 if let Some(error) = self.state.admission_error() {
-                    return Err(error);
+                    return Err((error, Box::new(pending)));
                 }
                 // Count before the event is visible to the writer, which may
                 // drain it before `try_send` returns.
@@ -1009,12 +1037,14 @@ impl JournalIngressSender {
                     self.state.stats.enqueue_failed(lane);
                     pending = event;
                 }
-                Err(TrySendError::Disconnected(_)) => {
+                Err(TrySendError::Disconnected(event)) => {
                     self.state.stats.enqueue_failed(lane);
-                    return Err(self.writer_error());
+                    return Err((self.writer_error(), Box::new(event)));
                 }
             }
-            self.state.wait_for_queue_space_until(space_epoch, deadline)?;
+            if let Err(error) = self.state.wait_for_queue_space_until(space_epoch, deadline) {
+                return Err((error, Box::new(pending)));
+            }
         }
     }
 
@@ -1024,7 +1054,7 @@ impl JournalIngressSender {
 
     fn wait_for_commit_result<T>(
         &self,
-        result: Receiver<Result<T, String>>,
+        result: &Receiver<Result<T, String>>,
         deadline: Instant,
         commit_fence: &AtomicU8,
         operation: &str,
@@ -1035,7 +1065,7 @@ impl JournalIngressSender {
                 Err(anyhow::Error::msg(self.writer_error()))
             }
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                let admission = self.state.commit_admission.lock().unwrap();
+                let admission = self.state.commit_admission.lock().recover_poison();
                 match commit_fence.load(Ordering::Acquire) {
                     COMMIT_PENDING => {
                         commit_fence.store(COMMIT_CANCELED, Ordering::Release);
@@ -1078,42 +1108,23 @@ pub(crate) fn start(
 ) -> anyhow::Result<()> {
     let Some(receivers) = receivers else { return Ok(()) };
     let weak = Arc::downgrade(mux);
-    mux.spawn_journal_writer("mux-session-journal-writer", move || run(weak, receivers))
-}
-
-/// Debug builds: the first batch that holds a terminal-lane record (a resize
-/// or a gap marker; output is not journaled, and a flush barrier does not
-/// count) waits until a test opens the FIFO named by
-/// `CMUX_TUI_TEST_HOLD_TERMINAL_JOURNAL`, as a writer stuck behind a slow
-/// disk would.
-#[cfg(debug_assertions)]
-fn hold_terminal_journal_for_test(batch: &[QueuedJournalEvent]) {
-    static HELD: AtomicBool = AtomicBool::new(false);
-    if !batch.iter().any(|queued| {
-        queued.event.lane() == JournalLane::Terminal
-            && !matches!(queued.event, JournalIngressEvent::TerminalBarrier)
-    }) {
-        return;
-    }
-    if let Some(path) = std::env::var_os("CMUX_TUI_TEST_HOLD_TERMINAL_JOURNAL")
-        && !HELD.swap(true, Ordering::AcqRel)
-    {
-        let _ = std::fs::read(path);
-    }
+    mux.spawn_journal_writer("mux-session-journal-writer", move || run(weak, receivers))?;
+    // Registry commits (effect receipts, terminal records, workspace
+    // revisions) ride the writer batch from now on.
+    mux.install_registry_intent_sink();
+    Ok(())
 }
 
 fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
     loop {
         let Some(batch) = receive_batch(&receivers) else { return };
-        #[cfg(debug_assertions)]
-        hold_terminal_journal_for_test(&batch);
         let mut pending = VecDeque::from([batch]);
         while let Some(mut batch) = pending.pop_front() {
             let mut delay = JOURNAL_RETRY_INITIAL_DELAY;
             let mut nonretryable_delay = JOURNAL_NONRETRYABLE_RETRY_DELAY;
             let mut reported_error = None;
             let mut uncompleted_nonretryable_failures = 0_usize;
-            let retry_deadline = batch
+            let mut retry_deadline = batch
                 .iter()
                 .filter_map(QueuedJournalEvent::deadline)
                 .min()
@@ -1129,26 +1140,39 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                     // in a retry wait. Drain both ingress lanes so receipts
                     // for events that never entered the active batch cannot
                     // remain unresolved forever.
-                    let _admission = receivers.state.enqueue_admission.lock().unwrap();
+                    let _admission = receivers.state.enqueue_admission.lock().recover_poison();
                     complete_queued_error(&receivers, &error);
                     return;
                 };
+                // The whole iteration runs as the journal writer: any registry
+                // lock taken here is counted and asserted (a request thread
+                // holds the registry while it waits for this batch). It ends
+                // before `mux` drops: the last owner's drop may lock it.
+                let writer = JournalWriterCommitScope::enter();
                 if Instant::now() >= retry_deadline {
-                    stop_writer_after_retry_deadline(
-                        &receivers,
-                        &batch,
-                        pending,
-                        "the batch deadline expired before commit",
-                    );
-                    return;
+                    let detail = "the batch deadline expired before commit";
+                    let (deadline, rest) = (&mut retry_deadline, &mut pending);
+                    if !contention::expire(&receivers, &mut batch, rest, deadline, detail) {
+                        return;
+                    }
+                    if batch.is_empty() {
+                        break;
+                    }
                 }
                 let events = batch.iter().map(|queued| &queued.event).collect::<Vec<_>>();
-                match mux.commit_session_journal_events(
+                // A batch of only deferred creates' commits needs no disk
+                // flush of its own (`registry_connection::DeferredDurability`).
+                let deferred = batch.iter().all(|queued| queued.deferred).then(
+                    crate::workspace_registry::registry_connection::DeferredDurability::enter,
+                );
+                let committed = mux.commit_session_journal_events(
                     &events,
                     retry_deadline,
                     JOURNAL_SQLITE_RETRY_SLICE,
                     || admit_batch_commit(&receivers.state, &batch, retry_deadline),
-                ) {
+                );
+                drop(deferred);
+                match committed {
                     Ok(commits) => {
                         let terminal_events =
                             events.iter().filter(|e| e.lane() == JournalLane::Terminal).count();
@@ -1156,6 +1180,11 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                             .state
                             .stats
                             .batch_committed(terminal_events, events.len() - terminal_events);
+                        // Release the mux before the receipts: a request that
+                        // drops the last other owner after its receipt must not
+                        // leave the final drop (and its session lease) to this
+                        // thread.
+                        drop((writer, mux));
                         complete_batch_success(&batch, commits);
                         break;
                     }
@@ -1166,17 +1195,27 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                             eprintln!("cmux-tui: append session journal batch: {summary}");
                             reported_error = Some(summary.clone());
                         }
-                        let remaining = retry_deadline.saturating_duration_since(Instant::now());
-                        if remaining.is_zero() {
-                            stop_writer_after_retry_deadline(
-                                &receivers,
-                                &batch,
-                                pending,
-                                &format!("journal commit: {summary}"),
-                            );
-                            return;
+                        let transient = contention::is_transient(&error, retry_deadline);
+                        if Instant::now() >= retry_deadline {
+                            let detail = format!("journal commit: {summary}");
+                            if !transient {
+                                stop_writer_after_retry_deadline(
+                                    &receivers, &batch, pending, &detail,
+                                );
+                                return;
+                            }
+                            let (deadline, rest) = (&mut retry_deadline, &mut pending);
+                            let (batch, detail) = (&mut batch, detail.as_str());
+                            if !contention::expire(&receivers, batch, rest, deadline, detail) {
+                                return;
+                            }
+                            if batch.is_empty() {
+                                break;
+                            }
                         }
-                        if retryable_sqlite_error(&error) {
+                        let remaining = retry_deadline.saturating_duration_since(Instant::now());
+                        if transient {
+                            drop(writer);
                             wait_for_journal_retry(mux, delay.min(remaining));
                             delay = next_journal_retry_delay(delay);
                             continue;
@@ -1185,7 +1224,7 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                             let later = batch.split_off(batch.len() / 2);
                             pending.push_front(later);
                             pending.push_front(batch);
-                        } else if batch[0].completion.is_none()
+                        } else if batch.first().is_some_and(|event| event.completion.is_none())
                             && uncompleted_nonretryable_failures
                                 < JOURNAL_TERMINAL_FAILURE_RETRY_ATTEMPTS
                         {
@@ -1194,11 +1233,12 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                             if receivers.state.pause_nonretryable_failure_for_test() {
                                 continue;
                             }
+                            drop(writer);
                             wait_for_journal_retry(mux, nonretryable_delay.min(remaining));
                             nonretryable_delay = next_nonretryable_retry_delay(nonretryable_delay);
                             continue;
-                        } else if batch[0].completion.is_none() {
-                            let _admission = receivers.state.enqueue_admission.lock().unwrap();
+                        } else if batch.first().is_some_and(|event| event.completion.is_none()) {
+                            let _admit = receivers.state.enqueue_admission.lock().recover_poison();
                             let failure = receivers.state.fail(format!(
                                 "session journal writer failed permanently: {summary}"
                             ));
@@ -1216,6 +1256,7 @@ fn run(mux: Weak<Mux>, receivers: JournalIngressReceivers) {
                             complete_queued_error(&receivers, &failure);
                             return;
                         } else {
+                            drop((writer, mux));
                             complete_batch_error(&batch, summary);
                         }
                         break;
@@ -1257,8 +1298,10 @@ fn admit_batch_commit(
     batch: &[QueuedJournalEvent],
     deadline: Instant,
 ) -> anyhow::Result<()> {
-    let _admission = state.commit_admission.lock().unwrap();
-    anyhow::ensure!(Instant::now() < deadline, "session journal commit deadline expired");
+    let _admission = state.commit_admission.lock().recover_poison();
+    if Instant::now() >= deadline {
+        return Err(contention::JournalContention::COMMIT_DEADLINE.into());
+    }
     anyhow::ensure!(
         batch.iter().filter_map(|queued| queued.completion.as_ref()).all(|completion| {
             completion.commit_fence().load(Ordering::Acquire) != COMMIT_CANCELED
@@ -1277,7 +1320,7 @@ fn stop_writer_after_retry_deadline(
     pending: VecDeque<Vec<QueuedJournalEvent>>,
     detail: &str,
 ) {
-    let _admission = receivers.state.enqueue_admission.lock().unwrap();
+    let _admission = receivers.state.enqueue_admission.lock().recover_poison();
     receivers.state.stats.deadline_expired();
     let failure = receivers.state.fail(format!(
         "session journal writer timed out after {} ms: {detail}",
@@ -1326,9 +1369,10 @@ fn receive_batch(receivers: &JournalIngressReceivers) -> Option<Vec<QueuedJourna
             Vec::with_capacity(JOURNAL_TERMINAL_BATCH_CHUNKS + JOURNAL_DURABLE_QUEUE_CAPACITY);
         let terminal_drained =
             drain_lane(&receivers.terminal, &mut batch, JOURNAL_TERMINAL_BATCH_CHUNKS, usize::MAX);
+        let mut durable = Vec::new();
         let durable_drained = drain_lane(
             &receivers.durable,
-            &mut batch,
+            &mut durable,
             JOURNAL_DURABLE_QUEUE_CAPACITY,
             JOURNAL_DURABLE_BATCH_BYTES,
         );
@@ -1337,6 +1381,11 @@ fn receive_batch(receivers: &JournalIngressReceivers) -> Option<Vec<QueuedJourna
         if terminal_drained + durable_drained != 0 {
             receivers.state.publish_queue_space();
         }
+        // Test builds: plain terminal output waits a bounded window for more
+        // output (coalesce.rs). Shipped builds journal no output.
+        #[cfg(test)]
+        coalesce::hold_terminal_output(receivers, &mut batch, &mut durable, terminal_drained);
+        batch.append(&mut durable);
         if !batch.is_empty() {
             return Some(batch);
         }
@@ -1364,67 +1413,12 @@ fn drain_lane(
         };
         drained += 1;
         drained_bytes = drained_bytes.saturating_add(next.event.estimated_bytes());
-        if let Some(last) = batch.last_mut() {
-            if let Some(next) = last.merge_output(next) {
-                batch.push(next);
-            }
-        } else {
-            batch.push(next);
-        }
+        #[cfg(test)]
+        coalesce::push_coalesced(batch, next);
+        #[cfg(not(test))]
+        batch.push(next);
     }
     drained
-}
-
-fn retryable_sqlite_error(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        matches!(
-            cause.downcast_ref::<rusqlite::Error>(),
-            Some(rusqlite::Error::SqliteFailure(
-                rusqlite::ffi::Error {
-                    code: rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked,
-                    ..
-                },
-                _
-            ))
-        )
-    })
-}
-
-fn complete_batch_success(
-    batch: &[QueuedJournalEvent],
-    commits: Vec<Option<crate::JournalAppendCommit>>,
-) {
-    if commits.len() != batch.len() {
-        complete_batch_error(batch, "session journal returned an incomplete batch".into());
-        return;
-    }
-    for (queued, commit) in batch.iter().zip(commits) {
-        match &queued.completion {
-            Some(JournalIngressCompletion::Durable { sender, .. }) => {
-                let _ = sender.send(Ok(()));
-            }
-            Some(JournalIngressCompletion::Producer { sender, .. }) => {
-                let result = commit
-                    .ok_or_else(|| "session journal omitted a producer append receipt".into());
-                let _ = sender.send(result);
-            }
-            None => {}
-        }
-    }
-}
-
-fn complete_batch_error(batch: &[QueuedJournalEvent], error: String) {
-    for queued in batch {
-        match &queued.completion {
-            Some(JournalIngressCompletion::Durable { sender, .. }) => {
-                let _ = sender.send(Err(error.clone()));
-            }
-            Some(JournalIngressCompletion::Producer { sender, .. }) => {
-                let _ = sender.send(Err(error.clone()));
-            }
-            None => {}
-        }
-    }
 }
 
 #[cfg(test)]
@@ -1768,8 +1762,8 @@ mod tests {
         );
         blocker.execute_batch("ROLLBACK;").unwrap();
         assert!(
-            mux.flush_terminal_journal().unwrap_err().to_string().contains("timed out"),
-            "later writes must observe the terminal journal failure"
+            mux.flush_terminal_journal().is_err(),
+            "later writes must fail after the explicit shutdown closed the journal"
         );
         drop(blocker);
         drop(mux);
@@ -1823,7 +1817,7 @@ mod tests {
             started.elapsed() < JOURNAL_DURABLE_WAIT + Duration::from_secs(2),
             "a producer receipt must not wait without a limit"
         );
-        failed_receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(failed_receiver.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(
             !mux.daemon_shutdown_requested(),
             "a producer database lock must not stop live terminal hosts"
@@ -1835,7 +1829,7 @@ mod tests {
     }
 
     #[test]
-    fn producer_deadline_includes_workspace_registry_mutex_admission() {
+    fn producer_deadline_includes_registry_connection_admission() {
         let root = std::env::temp_dir().join(format!(
             "cmux-journal-producer-registry-lock-{}-{}",
             std::process::id(),
@@ -1851,7 +1845,7 @@ mod tests {
         let (entered, entered_receiver) = sync_channel(1);
         let (release, release_receiver) = sync_channel(1);
         let blocker = std::thread::spawn(move || {
-            locked_mux.hold_workspace_registry_for_test(entered, release_receiver);
+            locked_mux.hold_registry_connection_for_test(entered, release_receiver);
         });
         entered_receiver.recv().unwrap();
         let ingress = crate::agent_hook_journal_ingress(
@@ -1878,9 +1872,9 @@ mod tests {
         assert!(error.to_string().contains("timed out"));
         assert!(
             started.elapsed() < JOURNAL_DURABLE_WAIT + Duration::from_secs(2),
-            "registry mutex admission must not outlive the producer deadline"
+            "registry connection admission must not outlive the producer deadline"
         );
-        failed_receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(failed_receiver.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(!mux.daemon_shutdown_requested());
         release.send(()).unwrap();
         blocker.join().unwrap();
@@ -1946,7 +1940,7 @@ mod tests {
         assert!(error.to_string().contains("timed out"));
         release.send(()).unwrap();
         producer.join().unwrap();
-        failed_receiver.recv_timeout(Duration::from_secs(1)).unwrap();
+        assert!(failed_receiver.recv_timeout(Duration::from_millis(200)).is_err());
         assert!(!mux.daemon_shutdown_requested());
         let records = mux.session_journal_after(0, 1024).unwrap().records;
         assert!(
@@ -2727,7 +2721,7 @@ mod tests {
             completed.send(()).unwrap();
         })
         .unwrap();
-        *sender.writer.lock().unwrap() = JournalWriterOwner::Running(writer);
+        *sender.writer.lock().recover_poison() = JournalWriterOwner::Running(writer);
         entered_receiver.recv_timeout(Duration::from_secs(1)).unwrap();
 
         let deadline = Instant::now() + Duration::from_millis(100);
@@ -2865,6 +2859,7 @@ mod tests {
                 deadline,
                 commit_fence: Arc::new(AtomicU8::new(COMMIT_PENDING)),
             }),
+            deferred: false,
         };
         receivers.state.stats.enqueued(JournalLane::Terminal);
         sender.terminal_sender.as_ref().unwrap().try_send(queued).unwrap();
@@ -2876,6 +2871,7 @@ mod tests {
             .try_send(QueuedJournalEvent {
                 event: JournalIngressEvent::TerminalBarrier,
                 completion: None,
+                deferred: false,
             })
             .unwrap();
 
@@ -2891,7 +2887,7 @@ mod tests {
     fn failed_admission_fence_blocks_enqueue_after_shutdown_drain() {
         let (sender, receivers) = JournalIngressSender::new(true);
         let receivers = receivers.expect("journal receivers");
-        let _admission = receivers.state.enqueue_admission.lock().unwrap();
+        let _admission = receivers.state.enqueue_admission.lock().recover_poison();
         let terminal_id = Arc::new(public_id("term", 13, TerminalPublicId::parse));
         let enqueue = std::thread::spawn(move || {
             sender.try_send(JournalIngressEvent::TerminalOutput {
@@ -2921,6 +2917,7 @@ mod tests {
                 .try_send(QueuedJournalEvent {
                     event: JournalIngressEvent::TerminalBarrier,
                     completion: None,
+                    deferred: false,
                 })
                 .unwrap();
         }
@@ -2976,6 +2973,7 @@ mod tests {
                         idempotency_key: format!("batch_probe_{index}"),
                     },
                     completion: None,
+                    deferred: false,
                 })
                 .unwrap();
         }

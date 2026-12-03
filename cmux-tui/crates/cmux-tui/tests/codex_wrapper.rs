@@ -4,6 +4,7 @@
 
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt as _;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -38,8 +39,8 @@ impl Launch {
         listener.set_nonblocking(true).unwrap();
         let bin = root.path().join("bin");
         fs::create_dir(&bin).unwrap();
-        cmux_test_exec::write_executable(&bin.join("codex"), "#!/bin/sh\nprintf '%s\\0' \"$@\"\n")
-            .unwrap();
+        fs::write(bin.join("codex"), "#!/bin/sh\nprintf '%s\\0' \"$@\"\n").unwrap();
+        fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
         Self { root, socket, listener }
     }
 
@@ -67,42 +68,73 @@ impl Launch {
             .collect()
     }
 
+    /// The next journal event a hook appends. A message-delivery event
+    /// (UserPromptSubmit, Stop) first asks for queued agent messages; the
+    /// session answers that it has none.
     fn event(&self) -> serde_json::Value {
-        let deadline = Instant::now() + Duration::from_secs(5);
         loop {
-            let mut stream = match self.listener.accept() {
-                Ok((stream, _)) => stream,
-                Err(error)
-                    if error.kind() == std::io::ErrorKind::WouldBlock
-                        && Instant::now() < deadline =>
-                {
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut stream = loop {
+                match self.listener.accept() {
+                    Ok((stream, _)) => break stream,
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::WouldBlock
+                            && Instant::now() < deadline =>
+                    {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                    result => panic!("hook must reach this session: {result:?}"),
                 }
-                result => panic!("hook must reach this session: {result:?}"),
             };
             // run_hook waits for the hook before this reads its requests, so
-            // the Codex SessionStart context read (session_context.rs, 1.5 s)
-            // has given up and closed its connection: macOS refuses
-            // SO_RCVTIMEO there, but its request is still buffered.
-            let _ = stream.set_nonblocking(false);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+            // the hook's bounded agent message lookup (1.5 s) may have closed
+            // its connection already: skip a connection that is gone.
+            if stream.set_read_timeout(Some(Duration::from_secs(3))).is_err() {
+                continue;
+            }
             let mut line = String::new();
             if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
                 continue;
             }
             let request: serde_json::Value = serde_json::from_str(&line).unwrap();
-            if request["operation"] != "session.journal.append" {
-                let operation = request["operation"].as_str().unwrap_or_default();
-                assert!(operation.ends_with(".get"), "unexpected hook request {request}");
+            if request["operation"] == "agent.message.list" {
+                let response = serde_json::json!({
+                    "protocol":"cmux.protocol/2", "type":"response", "id":request["id"],
+                    "ok":true, "result":[]
+                });
+                let _ = writeln!(stream, "{response}");
                 continue;
             }
+            assert_eq!(request["operation"], "session.journal.append");
             let response = serde_json::json!({
                 "protocol":"cmux.protocol/2", "type":"response", "id":request["id"],
                 "ok":true, "result":{"value":{"sequence":"1"}}
             });
             writeln!(stream, "{response}").unwrap();
             return request["params"]["event"].clone();
+        }
+    }
+}
+
+impl Launch {
+    /// Answers the agent message lookups a finished hook left queued: a Stop
+    /// hook asks for queued messages again after its journal event, so a
+    /// later "nothing arrived" check must not count that lookup. Panics on any
+    /// other request.
+    fn drain_message_lookups(&self) {
+        while let Ok((stream, _)) = self.listener.accept() {
+            // A lookup whose hook already gave up (its bounded wait) has
+            // closed its end, and macOS refuses SO_RCVTIMEO on such a socket
+            // with EINVAL. Its request is still buffered and the read below
+            // cannot block on a closed peer, so read and check it anyway.
+            let _ = stream.set_nonblocking(false);
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut line = String::new();
+            if BufReader::new(&stream).read_line(&mut line).unwrap_or(0) == 0 {
+                continue;
+            }
+            let request: serde_json::Value = serde_json::from_str(&line).unwrap();
+            assert_eq!(request["operation"], "agent.message.list", "{request}");
         }
     }
 }
@@ -165,20 +197,7 @@ fn run_hook(command: &str, stale_socket: Option<&Path>, session: &str) {
     writeln!(child.stdin.take().unwrap(), "{{\"session_id\":\"{session}\"}}").unwrap();
     let output = child.wait_with_output().unwrap();
     assert!(output.status.success(), "{output:?}");
-    // Codex reads one JSON object: the launch SessionStart hook's session
-    // context (cmux-tui-hook session_context.rs), `{}` for every other event.
-    let value: serde_json::Value = serde_json::from_slice(&output.stdout)
-        .unwrap_or_else(|error| panic!("{error}: {:?}", String::from_utf8_lossy(&output.stdout)));
-    if command.contains("codex 'SessionStart'") {
-        assert_eq!(value["hookSpecificOutput"]["hookEventName"], "SessionStart", "{value}");
-        let context = value["hookSpecificOutput"]["additionalContext"].as_str().unwrap();
-        // It names this build's CLI, the launcher the shim's hooks run.
-        let cli = fs::canonicalize(env!("CARGO_BIN_EXE_cmux-tui")).unwrap();
-        assert!(context.contains(&*cli.to_string_lossy()), "{context}");
-        assert!(context.contains(" skill show`"), "{context}");
-    } else {
-        assert_eq!(value, serde_json::json!({}));
-    }
+    assert_eq!(output.stdout, b"{}\n");
 }
 
 #[test]
@@ -209,284 +228,6 @@ fn codex_wrapper_remote_hooks_keep_each_terminal_under_a_shared_daemon_environme
     assert_eq!(stale.listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
 }
 
-/// A headless session whose terminals start `shell` with cmux-tui's shell
-/// integration, in an isolated HOME whose startup files prepend `~/bin`
-/// (holding a fake `codex`) to PATH, the way `export
-/// PATH="$HOME/.local/bin:$PATH"` in a user's rc file does.
-struct ShellSession {
-    root: tempfile::TempDir,
-    socket: PathBuf,
-    server: std::process::Child,
-}
-
-impl ShellSession {
-    fn start(shell: &Path) -> Self {
-        let root = tempfile::tempdir_in("/tmp").unwrap();
-        let home = root.path().join("home");
-        let bin = home.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        fs::create_dir_all(home.join(".config/fish")).unwrap();
-        // The fake Codex records the argv it was started with, then exits.
-        cmux_test_exec::write_executable(
-            &bin.join("codex"),
-            "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$HOME/codex-argv.tmp\" && mv \"$HOME/codex-argv.tmp\" \"$HOME/codex-argv\"\n",
-        )
-        .unwrap();
-        // The startup files prepend ~/bin, and a prompt hook prepends it
-        // again at every prompt, as tool managers do.
-        fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
-        let rc = "export PATH=\"$HOME/bin:$PATH\"\nPS1='ready> '\n";
-        fs::write(
-            home.join(".zshrc"),
-            format!(
-                "{rc}_reprepend() {{ path=($HOME/bin $path) }}\nprecmd_functions+=(_reprepend)\n"
-            ),
-        )
-        .unwrap();
-        fs::write(home.join(".bashrc"), format!("{rc}PROMPT_COMMAND='PATH=\"$HOME/bin:$PATH\"'\n"))
-            .unwrap();
-        fs::write(
-            home.join(".config/fish/config.fish"),
-            "set -gx PATH $HOME/bin $PATH\nfunction fish_prompt; echo -n 'ready> '; end\nfunction _reprepend --on-event fish_prompt; set -gx PATH $HOME/bin $PATH; end\n",
-        )
-        .unwrap();
-        let socket = root.path().join("mux.sock");
-        let server = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
-            .args(["--headless", "--ephemeral", "--socket"])
-            .arg(&socket)
-            .env_clear()
-            .env("HOME", &home)
-            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
-            .env("SHELL", shell)
-            .env("XDG_DATA_HOME", root.path().join("data"))
-            .env("XDG_STATE_HOME", root.path().join("state"))
-            .env("XDG_CONFIG_HOME", home.join(".config"))
-            .env("CMUX_TUI_CONFIG", root.path().join("config.json"))
-            .env("TMPDIR", root.path())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while cmux_tui_core::platform::transport::connect(&socket).is_err() {
-            assert!(
-                Instant::now() < deadline,
-                "the session never listened at {}",
-                socket.display()
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        Self { root, socket, server }
-    }
-
-    fn cli(&self, args: &[&str]) -> String {
-        let output = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
-            .arg("--socket")
-            .arg(&self.socket)
-            .args(args)
-            .env_remove("CMUX_TUI_SOCKET")
-            .env_remove("CMUX_TUI_TERMINAL_ID")
-            .output()
-            .unwrap();
-        assert!(output.status.success(), "cmux-tui {args:?} failed: {output:?}");
-        String::from_utf8(output.stdout).unwrap()
-    }
-
-    fn home(&self) -> PathBuf {
-        self.root.path().join("home")
-    }
-}
-
-impl Drop for ShellSession {
-    fn drop(&mut self) {
-        let _ = self.server.kill();
-        let _ = self.server.wait();
-    }
-}
-
-fn integrated_shells() -> Vec<PathBuf> {
-    ["zsh", "bash", "fish"]
-        .into_iter()
-        .filter_map(|name| {
-            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
-                .chain(["/bin", "/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from))
-                .map(|dir| dir.join(name))
-                // Apple's /bin/bash 3.2 runs without shell integration.
-                .filter(|path| !(cfg!(target_os = "macos") && path == Path::new("/bin/bash")))
-                .find(|path| path.is_file())
-        })
-        .collect()
-}
-
-/// The reported failure: Codex 0.162 runs hooks in its shared app-server
-/// daemon, which has none of the terminal's `CMUX_TUI_*` variables, so the
-/// installed hooks route nowhere. Only the `codex` shim carries the terminal's
-/// route into the hook command, and a shell startup file that prepends its own
-/// directory to PATH hid the shim. `codex` typed at the prompt must still
-/// reach the wrapper, and the hooks it passes must reach this terminal from an
-/// empty environment.
-#[test]
-fn codex_typed_in_a_terminal_reports_to_that_terminal_after_startup_files_reorder_path() {
-    let shells = integrated_shells();
-    assert!(!shells.is_empty(), "no zsh, bash, or fish to test with");
-    for shell in shells {
-        let session = ShellSession::start(&shell);
-        let created: serde_json::Value = serde_json::from_str(&session.cli(&[
-            "--json",
-            "workspace",
-            "create",
-            "--name",
-            "codex",
-        ]))
-        .unwrap();
-        let terminal = created["value"]["terminal_id"].as_str().unwrap().to_owned();
-        session.cli(&[
-            "terminal",
-            &terminal,
-            "screen",
-            "wait",
-            "--pattern",
-            "ready>",
-            "--timeout-ms",
-            "15000",
-        ]);
-        session.cli(&["terminal", &terminal, "write", "--text", "codex exec hello\r"]);
-        let argv_file = session.home().join("codex-argv");
-        let deadline = Instant::now() + Duration::from_secs(15);
-        while !argv_file.exists() {
-            assert!(
-                Instant::now() < deadline,
-                "{}: codex never started; screen: {}",
-                shell.display(),
-                session.cli(&["terminal", &terminal, "screen", "read"])
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
-        let argv: Vec<String> = fs::read(&argv_file)
-            .unwrap()
-            .strip_suffix(&[0])
-            .unwrap()
-            .split(|byte| *byte == 0)
-            .map(|part| String::from_utf8(part.to_vec()).unwrap())
-            .collect();
-        assert!(
-            argv.iter().any(|arg| arg.starts_with("hooks.Stop=")),
-            "{}: `codex` bypassed the cmux-tui shim and started without the terminal's hooks: {argv:?}",
-            shell.display()
-        );
-        let config = settings(&argv);
-        let mut hook = Command::new("/bin/sh");
-        hook.args(["-c", &hook_command(&config, "Stop")]).env_clear();
-        let mut child = hook.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-        writeln!(
-            child.stdin.take().unwrap(),
-            "{{\"session_id\":\"s1\",\"turn_id\":\"t1\",\"hook_event_name\":\"Stop\"}}"
-        )
-        .unwrap();
-        assert!(child.wait_with_output().unwrap().status.success());
-        let deadline = Instant::now() + Duration::from_secs(10);
-        loop {
-            let notifications: serde_json::Value =
-                serde_json::from_str(&session.cli(&["--json", "notification", "list"])).unwrap();
-            if notifications.as_array().unwrap().iter().any(|notification| {
-                notification["title"] == "Codex finished" && notification["terminal_id"] == terminal
-            }) {
-                break;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "{}: the hook never reached terminal {terminal}: {notifications}",
-                shell.display()
-            );
-            std::thread::sleep(Duration::from_millis(25));
-        }
-    }
-}
-
-/// Runs `command` the way Codex's shared app-server daemon
-/// (`codex app-server --listen unix:// --managed-daemon`) runs a hook: a
-/// process with the daemon's argv starts `$SHELL -lc <command>`, and the
-/// shell forks the compound hook command. `extra_shells` adds shells between
-/// them (a tool command of a daemon-hosted session that runs its own hooks
-/// further down). `env` is the environment the daemon inherited.
-fn run_under_codex_daemon(
-    command: &str,
-    env: &[(&str, &std::ffi::OsStr)],
-    daemon: bool,
-    extra_shells: usize,
-) {
-    // Each layer forks the next (`; :` keeps sh from exec'ing it).
-    let mut layers = vec![format!("{command}; :")];
-    for _ in 0..=extra_shells {
-        let index = layers.len() - 1;
-        layers.push(format!("/bin/sh -c \"$CDH_LAYER_{index}\"; :"));
-    }
-    let mut process = Command::new("/bin/sh");
-    process.arg("-c").arg(layers.last().unwrap()).env_clear();
-    if daemon {
-        process.args(["app-server", "--listen", "unix://", "--managed-daemon"]);
-    }
-    for (index, layer) in layers.iter().enumerate().take(layers.len() - 1) {
-        process.env(format!("CDH_LAYER_{index}"), layer);
-    }
-    for (name, value) in env {
-        process.env(name, value);
-    }
-    let mut child = process.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    writeln!(child.stdin.take().unwrap(), "{{\"session_id\":\"s1\",\"hook_event_name\":\"Stop\"}}")
-        .unwrap();
-    assert!(child.wait_with_output().unwrap().status.success());
-}
-
-/// The shared daemon keeps the environment of the shell that started it. An
-/// installed hook it runs (daemon, `$SHELL -lc`, hook) must not post to that
-/// shell's terminal: the event may come from any Codex session, in another
-/// terminal or outside cmux. A hook one shell further down belongs to
-/// something a daemon tool started (a cmux-tui server, a test run) and still
-/// posts. The wrapper's hooks name their own terminal and always route.
-#[test]
-fn codex_daemon_hooks_never_post_to_the_terminal_whose_environment_the_daemon_inherited() {
-    let launch = Launch::new();
-    let helper = std::ffi::OsString::from(env!("CARGO_BIN_EXE_cmux-tui-hook"));
-    let inherited: [(&str, &std::ffi::OsStr); 3] = [
-        ("CMUX_TUI_HOOK", &helper),
-        ("CMUX_TUI_SOCKET", launch.socket.as_os_str()),
-        ("CMUX_TUI_TERMINAL_ID", std::ffi::OsStr::new(TERMINAL_ONE)),
-    ];
-    let installed = "\"$CMUX_TUI_HOOK\" codex Stop";
-
-    run_under_codex_daemon(installed, &inherited, false, 0);
-    let received = launch.event();
-    assert_eq!(received["payload"]["native_event"], "Stop", "the control run must post");
-
-    run_under_codex_daemon(installed, &inherited, true, 0);
-    assert_eq!(
-        launch.listener.accept().unwrap_err().kind(),
-        std::io::ErrorKind::WouldBlock,
-        "a hook in Codex's daemon posted to the terminal that started the daemon"
-    );
-
-    run_under_codex_daemon(installed, &inherited, true, 1);
-    let received = launch.event();
-    assert_eq!(
-        received["payload"]["native_event"], "Stop",
-        "a hook below a daemon tool's own shell must still post"
-    );
-
-    let argv = launch.argv(launch.command().env("CMUX_TUI_TERMINAL_ID", TERMINAL_TWO));
-    run_under_codex_daemon(&hook_command(&settings(&argv), "Stop"), &inherited, true, 0);
-    let received = launch.event();
-    assert!(
-        received["subjects"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|subject| subject["kind"] == "terminal" && subject["id"] == TERMINAL_TWO),
-        "{received}"
-    );
-}
-
 #[cfg(target_os = "linux")]
 #[test]
 fn codex_wrapper_resolves_the_attached_tmux_terminal_when_launch_environment_is_missing() {
@@ -508,7 +249,7 @@ fn codex_wrapper_resolves_the_attached_tmux_terminal_when_launch_environment_is_
     let tmux_dir = launch.root.path().join("tmux-bin");
     fs::create_dir(&tmux_dir).unwrap();
     let tmux = tmux_dir.join("tmux");
-    cmux_test_exec::write_executable(
+    fs::write(
         &tmux,
         format!(
             "#!/bin/sh\ncase \"$1\" in\ndisplay-message) printf '%b\\n' '$1\\t\\t@1';;\nlist-clients) printf '%b\\n' '{}\\t999\\t$1\\t\\t@1';;\nesac\n",
@@ -516,6 +257,7 @@ fn codex_wrapper_resolves_the_attached_tmux_terminal_when_launch_environment_is_
         ),
     )
     .unwrap();
+    fs::set_permissions(&tmux, fs::Permissions::from_mode(0o700)).unwrap();
 
     let mut command = launch.command();
     command
@@ -608,4 +350,350 @@ fn codex_wrapper_scopes_trust_and_suppresses_only_installed_cmux_hooks() {
     assert_eq!(&argv[resume..], ["resume", "--last"]);
     assert_eq!(fs::read_to_string(hooks_path).unwrap(), contents);
     assert!(!home.join("config.toml").exists(), "per-launch trust must not edit persistent config");
+}
+
+/// A headless session whose terminals start `shell` with cmux-tui's shell
+/// integration, in an isolated HOME whose startup files prepend `~/bin`
+/// (holding a fake `codex`) to PATH, the way `export
+/// PATH="$HOME/.local/bin:$PATH"` in a user's rc file does.
+struct ShellSession {
+    root: tempfile::TempDir,
+    socket: PathBuf,
+    server: std::process::Child,
+}
+
+impl ShellSession {
+    fn start(shell: &Path) -> Self {
+        let root = tempfile::tempdir_in("/tmp").unwrap();
+        let home = root.path().join("home");
+        let bin = home.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        fs::create_dir_all(home.join(".config/fish")).unwrap();
+        // The fake Codex records the argv it was started with, then exits.
+        fs::write(
+            bin.join("codex"),
+            "#!/bin/sh\nprintf '%s\\0' \"$@\" > \"$HOME/codex-argv.tmp\" && mv \"$HOME/codex-argv.tmp\" \"$HOME/codex-argv\"\n",
+        )
+        .unwrap();
+        fs::set_permissions(bin.join("codex"), fs::Permissions::from_mode(0o700)).unwrap();
+        // The startup files prepend ~/bin, and a prompt hook prepends it
+        // again at every prompt, as tool managers do.
+        fs::write(home.join(".zshenv"), "setopt NO_GLOBAL_RCS\n").unwrap();
+        let rc = "export PATH=\"$HOME/bin:$PATH\"\nPS1='ready> '\n";
+        fs::write(
+            home.join(".zshrc"),
+            format!(
+                "{rc}_reprepend() {{ path=($HOME/bin $path) }}\nprecmd_functions+=(_reprepend)\n"
+            ),
+        )
+        .unwrap();
+        fs::write(home.join(".bashrc"), format!("{rc}PROMPT_COMMAND='PATH=\"$HOME/bin:$PATH\"'\n"))
+            .unwrap();
+        fs::write(
+            home.join(".config/fish/config.fish"),
+            "set -gx PATH $HOME/bin $PATH\nfunction fish_prompt; echo -n 'ready> '; end\nfunction _reprepend --on-event fish_prompt; set -gx PATH $HOME/bin $PATH; end\n",
+        )
+        .unwrap();
+        fs::write(root.path().join("config.json"), "{}").unwrap();
+        let socket = root.path().join("mux.sock");
+        let server = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+            .args(["--headless", "--ephemeral", "--socket"])
+            .arg(&socket)
+            .env_clear()
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
+            .env("SHELL", shell)
+            .env("XDG_DATA_HOME", root.path().join("data"))
+            .env("XDG_STATE_HOME", root.path().join("state"))
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("CMUX_TUI_CONFIG", root.path().join("config.json"))
+            .env("TMPDIR", root.path())
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let session = Self { root, socket, server };
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !session.socket.exists()
+            || session.try_cli(&["--json", "workspace", "list"]).is_none()
+        {
+            assert!(
+                Instant::now() < deadline,
+                "the session never listened at {}",
+                session.socket.display()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        session
+    }
+
+    fn try_cli(&self, args: &[&str]) -> Option<String> {
+        let (flags, rest): (Vec<&str>, Vec<&str>) =
+            args.iter().partition(|arg| matches!(**arg, "--json" | "--quiet"));
+        let output = Command::new(env!("CARGO_BIN_EXE_cmux-tui"))
+            .args(flags)
+            .arg("--socket")
+            .arg(&self.socket)
+            .args(rest)
+            .env_remove("CMUX_TUI_SOCKET")
+            .env_remove("CMUX_TUI_TERMINAL_ID")
+            .output()
+            .unwrap();
+        output.status.success().then(|| String::from_utf8(output.stdout).unwrap())
+    }
+
+    fn cli(&self, args: &[&str]) -> String {
+        self.try_cli(args).unwrap_or_else(|| panic!("cmux-tui {args:?} failed"))
+    }
+
+    fn home(&self) -> PathBuf {
+        self.root.path().join("home")
+    }
+}
+
+impl Drop for ShellSession {
+    fn drop(&mut self) {
+        let _ = self.server.kill();
+        let _ = self.server.wait();
+    }
+}
+
+fn integrated_shells() -> Vec<PathBuf> {
+    ["zsh", "bash", "fish"]
+        .into_iter()
+        .filter_map(|name| {
+            std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+                .chain(["/bin", "/usr/bin", "/opt/homebrew/bin"].map(PathBuf::from))
+                .map(|dir| dir.join(name))
+                // Apple's /bin/bash 3.2 runs without shell integration.
+                .filter(|path| !(cfg!(target_os = "macos") && path == Path::new("/bin/bash")))
+                .find(|path| path.is_file())
+        })
+        .collect()
+}
+
+/// The reported failure: Codex 0.162 runs hooks in its shared app-server
+/// daemon, which has none of the terminal's `CMUX_TUI_*` variables, so the
+/// installed hooks route nowhere. Only the `codex` shim carries the terminal's
+/// route into the hook command, and a shell startup file that prepends its own
+/// directory to PATH hid the shim. `codex` typed at the prompt must still
+/// reach the wrapper, and the hooks it passes must reach this terminal from an
+/// empty environment.
+#[test]
+fn codex_typed_in_a_terminal_reports_to_that_terminal_after_startup_files_reorder_path() {
+    let shells = integrated_shells();
+    assert!(!shells.is_empty(), "no zsh, bash, or fish to test with");
+    for shell in shells {
+        let session = ShellSession::start(&shell);
+        let created: serde_json::Value = serde_json::from_str(&session.cli(&[
+            "--json",
+            "workspace",
+            "create",
+            "--name",
+            "codex",
+        ]))
+        .unwrap();
+        let terminal = created["value"]["terminal_id"]
+            .as_str()
+            .unwrap_or_else(|| panic!("no terminal in {created}"))
+            .to_owned();
+        session.cli(&[
+            "terminal",
+            &terminal,
+            "screen",
+            "wait",
+            "--pattern",
+            "ready>",
+            "--timeout-ms",
+            "15000",
+        ]);
+        session.cli(&["terminal", &terminal, "write", "--text", "codex exec hello\r"]);
+        let argv_file = session.home().join("codex-argv");
+        let deadline = Instant::now() + Duration::from_secs(15);
+        while !argv_file.exists() {
+            assert!(
+                Instant::now() < deadline,
+                "{}: codex never started; screen: {}",
+                shell.display(),
+                session.cli(&["terminal", &terminal, "screen", "read"])
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        let argv: Vec<String> = fs::read(&argv_file)
+            .unwrap()
+            .strip_suffix(&[0])
+            .unwrap()
+            .split(|byte| *byte == 0)
+            .map(|part| String::from_utf8(part.to_vec()).unwrap())
+            .collect();
+        assert!(
+            argv.iter().any(|arg| arg.starts_with("hooks.Stop=")),
+            "{}: `codex` bypassed the cmux-tui shim and started without the terminal's hooks: {argv:?}",
+            shell.display()
+        );
+        let config = settings(&argv);
+        let mut hook = Command::new("/bin/sh");
+        hook.args(["-c", &hook_command(&config, "Stop")]).env_clear();
+        let mut child = hook.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        writeln!(
+            child.stdin.take().unwrap(),
+            "{{\"session_id\":\"s1\",\"turn_id\":\"t1\",\"hook_event_name\":\"Stop\"}}"
+        )
+        .unwrap();
+        assert!(child.wait_with_output().unwrap().status.success());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let notifications: serde_json::Value =
+                serde_json::from_str(&session.cli(&["--json", "notification", "list"])).unwrap();
+            let rows = notifications
+                .as_array()
+                .or_else(|| notifications["value"].as_array())
+                .cloned()
+                .unwrap_or_default();
+            if rows.iter().any(|notification| {
+                notification["title"] == "Codex finished" && notification["terminal_id"] == terminal
+            }) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "{}: the hook never reached terminal {terminal}: {notifications}",
+                shell.display()
+            );
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+}
+
+/// Runs `command` the way Codex's shared app-server daemon
+/// (`codex app-server --listen unix:// --managed-daemon`) runs a hook: a
+/// process with the daemon's argv starts `$SHELL -lc <command>`, and the
+/// shell forks the compound hook command. `extra_shells` adds shells between
+/// them (a tool command of a daemon-hosted session that runs its own hooks
+/// further down). `env` is the environment the daemon inherited.
+fn run_under_codex_daemon(
+    command: &str,
+    env: &[(&str, &std::ffi::OsStr)],
+    daemon: bool,
+    extra_shells: usize,
+) {
+    // Each layer forks the next (`; :` keeps sh from exec'ing it).
+    let mut layers = vec![format!("{command}; :")];
+    for _ in 0..=extra_shells {
+        let index = layers.len() - 1;
+        layers.push(format!("/bin/sh -c \"$CDH_LAYER_{index}\"; :"));
+    }
+    let mut process = Command::new("/bin/sh");
+    process.arg("-c").arg(layers.last().unwrap()).env_clear();
+    if daemon {
+        process.args(["app-server", "--listen", "unix://", "--managed-daemon"]);
+    }
+    for (index, layer) in layers.iter().enumerate().take(layers.len() - 1) {
+        process.env(format!("CDH_LAYER_{index}"), layer);
+    }
+    for (name, value) in env {
+        process.env(name, value);
+    }
+    let mut child = process.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    writeln!(child.stdin.take().unwrap(), "{{\"session_id\":\"s1\",\"hook_event_name\":\"Stop\"}}")
+        .unwrap();
+    assert!(child.wait_with_output().unwrap().status.success());
+}
+
+/// The shared daemon keeps the environment of the shell that started it. An
+/// installed hook it runs (daemon, `$SHELL -lc`, hook) must not post to that
+/// shell's terminal: the event may come from any Codex session, in another
+/// terminal or outside cmux. A hook one shell further down belongs to
+/// something a daemon tool started (a cmux-tui server, a test run) and still
+/// posts. The wrapper's hooks name their own terminal and always route.
+#[test]
+fn codex_daemon_hooks_never_post_to_the_terminal_whose_environment_the_daemon_inherited() {
+    let launch = Launch::new();
+    let helper = std::ffi::OsString::from(env!("CARGO_BIN_EXE_cmux-tui-hook"));
+    let inherited: [(&str, &std::ffi::OsStr); 3] = [
+        ("CMUX_TUI_HOOK", &helper),
+        ("CMUX_TUI_SOCKET", launch.socket.as_os_str()),
+        ("CMUX_TUI_TERMINAL_ID", std::ffi::OsStr::new(TERMINAL_ONE)),
+    ];
+    let installed = "\"$CMUX_TUI_HOOK\" codex Stop";
+
+    run_under_codex_daemon(installed, &inherited, false, 0);
+    let received = launch.event();
+    assert_eq!(received["payload"]["native_event"], "Stop", "the control run must post");
+    launch.drain_message_lookups();
+
+    run_under_codex_daemon(installed, &inherited, true, 0);
+    assert_eq!(
+        launch.listener.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "a hook in Codex's daemon posted to the terminal that started the daemon"
+    );
+
+    run_under_codex_daemon(installed, &inherited, true, 1);
+    let received = launch.event();
+    assert_eq!(
+        received["payload"]["native_event"], "Stop",
+        "a hook below a daemon tool's own shell must still post"
+    );
+    launch.drain_message_lookups();
+
+    let argv = launch.argv(launch.command().env("CMUX_TUI_TERMINAL_ID", TERMINAL_TWO));
+    run_under_codex_daemon(&hook_command(&settings(&argv), "Stop"), &inherited, true, 0);
+    let received = launch.event();
+    assert!(
+        received["subjects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|subject| subject["kind"] == "terminal" && subject["id"] == TERMINAL_TWO),
+        "{received}"
+    );
+}
+
+/// Codex reads `-c key=value` by splitting the key on every `.` (it does not
+/// parse TOML quoting there), so a quoted key such as
+/// `hooks.state."/<session-flags>/config.toml:stop:0:0".trusted_hash` lands
+/// on the wrong path: the launch's hooks stay untrusted (Codex asks to review
+/// 11 hooks at every start and skips them) and the installed cmux hooks stay
+/// enabled. Every override key must be a path of bare segments; quoted keys
+/// belong inside the TOML value.
+#[test]
+fn codex_wrapper_overrides_use_key_paths_that_codex_splits_on_dots() {
+    let launch = Launch::new();
+    let home = launch.root.path().join("codex home");
+    fs::create_dir(&home).unwrap();
+    fs::write(
+        home.join("hooks.json"),
+        serde_json::json!({"hooks":{"Stop":[{"hooks":[
+            {"type":"command","command":"echo {};#cmux-tui-journal-hook"}
+        ]}]}})
+        .to_string(),
+    )
+    .unwrap();
+    let argv = launch.argv(launch.command().env("CODEX_HOME", &home).args(["exec", "hello"]));
+    let overrides: Vec<&str> =
+        argv.windows(2).filter(|pair| pair[0] == "-c").map(|pair| pair[1].as_str()).collect();
+    assert!(!overrides.is_empty(), "{argv:?}");
+    for setting in overrides {
+        let (key, _) = setting.split_once('=').unwrap();
+        assert!(
+            key.split('.').all(|segment| {
+                !segment.is_empty()
+                    && segment
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+            }),
+            "Codex splits this override key on dots and misplaces it: {key}"
+        );
+    }
+    // The values still carry both the trust and the disabled installed copy.
+    let config = settings(&argv);
+    let state = config["hooks"]["state"].as_table().unwrap();
+    assert!(state.contains_key("/<session-flags>/config.toml:stop:0:0"), "{state:?}");
+    assert!(
+        state.iter().any(|(key, value)| key.ends_with("hooks.json:stop:0:0")
+            && value["enabled"].as_bool() == Some(false)),
+        "{state:?}"
+    );
 }

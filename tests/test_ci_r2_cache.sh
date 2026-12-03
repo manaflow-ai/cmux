@@ -115,26 +115,6 @@ if command -v zstd >/dev/null 2>&1; then
   echo "PASS: padded archives restore without decompressor SIGPIPE"
 fi
 
-# DerivedData seeds and compilation caches repeat content far apart (module
-# copies, duplicated objects). Saves use a 128 MiB window (--long=27), which
-# shrank real seeds by 27% and the compilation cache by 33%, and which a plain
-# `zstd -d` still reads without --long or --memory.
-if command -v zstd >/dev/null 2>&1; then
-  mkdir -p "$WORK/far/x"
-  head -c 6000000 /dev/urandom > "$WORK/far/a.bin"
-  head -c 4000000 /dev/urandom > "$WORK/far/x/gap.bin"
-  cp "$WORK/far/a.bin" "$WORK/far/x/z.bin"
-  output_of save "$WORK/far" far-one >/dev/null
-  size="$(wc -c < "$NS/objects/far-one.tar.zst")"
-  (( size < 11000000 )) || fail "repeats 10 MB apart must compress once, archive is $size bytes"
-  zstd -q -t "$NS/objects/far-one.tar.zst" || fail "a plain zstd must read the long-window archive"
-  rm -rf "$WORK/dst"
-  out="$(output_of restore "$WORK/dst" far-one)"
-  grep -q '^cache-hit=true$' <<<"$out" || fail "a long-window archive must restore, got: $out"
-  diff -r "$WORK/far" "$WORK/dst" >/dev/null || fail "long-window archive contents differ"
-  echo "PASS: saves find repeats beyond the default window and restore with plain zstd"
-fi
-
 before="$(ls -l "$NS/objects/")"
 output_of save "$WORK/src" family-tool-one >/dev/null
 grep -q "already exists" "$WORK/log" || fail "saving an existing key must be skipped"
@@ -189,6 +169,18 @@ echo "PASS: a corrupt archive is a miss and leaves no partial directory"
 
 if output_of restore "$WORK/dst" 'bad/key' >/dev/null; then fail "a key with a slash must be rejected"; fi
 echo "PASS: keys outside [A-Za-z0-9._-] are rejected"
+
+# A platform-independent cache (web bundles a Linux job saves and a Mac
+# restores) lives under one shared namespace, whatever runner wrote it.
+rm -rf "$WORK/src" "$WORK/dst"; mkdir -p "$WORK/src"; echo shared > "$WORK/src/bundle.js"
+CI_CACHE_R2_NAMESPACE=any output_of save "$WORK/src" shared-bundle-one >/dev/null || fail "a namespaced save must succeed"
+ls "$WORK/store/bucket/v1/any/objects/shared-bundle-one.tar."* >/dev/null 2>&1 || fail "a namespaced save must land under v1/any"
+out="$(RUNNER_OS=OtherOS RUNNER_ARCH=OtherArch CI_CACHE_R2_NAMESPACE=any output_of restore "$WORK/dst" shared-bundle-one)"
+[[ "$out" == *"cache-hit=true"* && "$(cat "$WORK/dst/bundle.js")" == shared ]] || fail "another OS must restore the shared namespace, got: $out"
+out="$(output_of restore "$WORK/dst2" shared-bundle-one)"
+[[ "$out" == *"cache-hit=false"* ]] || fail "the runner namespace must not see the shared one, got: $out"
+if CI_CACHE_R2_NAMESPACE='../x' output_of restore "$WORK/dst" shared-bundle-one >/dev/null; then fail "a namespace with a slash must be rejected"; fi
+echo "PASS: CI_CACHE_R2_NAMESPACE shares one cache across runner platforms"
 
 unset AWS_SECRET_ACCESS_KEY
 output_of save "$WORK/src" family-tool-four >/dev/null || fail "a save without credentials must not fail the job"

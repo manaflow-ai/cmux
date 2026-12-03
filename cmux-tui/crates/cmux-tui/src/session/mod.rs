@@ -9,12 +9,14 @@
 
 mod cursor_provenance;
 mod remote;
+pub(crate) mod sidebar_doc;
 pub(crate) mod tree;
 
 use std::collections::HashSet;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::local_actor::me;
 use cmux_tui_core::resource::ResourceOperation;
 use cmux_tui_core::server::{
     CLIENT_FOCUS_CAPABILITY, CREATION_RECEIPTS_CAPABILITY, CREATION_SELECTOR_FALLBACKS_CAPABILITY,
@@ -36,6 +38,7 @@ use ghostty_vt::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
+pub(crate) use remote::sidebar_doc::SidebarDropAnchors;
 pub use remote::{
     RemoteMessageReader, RemoteMessageWriter, RemoteSession, RemoteSurface, RemoteTransport,
     RemoteTransportAbort,
@@ -95,12 +98,10 @@ pub enum Session {
     Remote(Arc<RemoteSession>),
 }
 
-/// Stable frontend boundary for session reads.
-///
-/// This is deliberately small: mutations and transport recovery remain on
-/// `Session` until their command and acknowledgement semantics are migrated.
-/// Agent metadata is exposed through this boundary while the normal tree read
-/// remains on `Session::tree`.
+/// Stable frontend boundary for session reads. It is deliberately small:
+/// mutations and transport recovery remain on `Session` until their command
+/// and acknowledgement semantics are migrated. Agent metadata is exposed
+/// through this boundary while the normal tree read remains on `Session::tree`.
 pub(crate) trait SessionPort: Send + Sync {
     fn agents(&self) -> Vec<AgentInfo>;
 }
@@ -218,6 +219,7 @@ fn localized_layout_ratio_error(error: LayoutRatioError) -> anyhow::Error {
         LayoutRatioError::UnrepresentableViewportWidth { split, ratio, width } => {
             messages.unrepresentable_viewport_width(split, ratio, width)
         }
+        LayoutRatioError::RowSplitCompatReadonly { .. } => messages.row_split_readonly.into(),
     };
     anyhow::anyhow!(message)
 }
@@ -281,39 +283,11 @@ fn normalize_remote_viewport_width_error(error: anyhow::Error, pane: PaneId) -> 
 }
 
 #[cfg(test)]
-pub(crate) fn test_remote_timeout_error() -> anyhow::Error {
-    remote::RemoteRequestError::Timeout.into()
-}
-
+mod local_actor_tests;
 #[cfg(test)]
-pub(crate) fn test_remote_transport_error() -> anyhow::Error {
-    remote::RemoteRequestError::Transport(std::io::Error::new(
-        std::io::ErrorKind::BrokenPipe,
-        "socket closed",
-    ))
-    .into()
-}
-
+mod test_errors;
 #[cfg(test)]
-pub(crate) fn test_remote_rejected_error() -> anyhow::Error {
-    test_remote_rejected_error_with_message("unknown surface")
-}
-
-#[cfg(test)]
-pub(crate) fn test_remote_rejected_error_with_message(message: &str) -> anyhow::Error {
-    remote::RemoteRequestError::Rejected { error: message.to_string(), code: None, delivery: None }
-        .into()
-}
-
-#[cfg(test)]
-fn test_remote_rejected_error_with_code(message: &str, code: &str) -> anyhow::Error {
-    remote::RemoteRequestError::Rejected {
-        error: message.to_string(),
-        code: Some(code.to_string()),
-        delivery: None,
-    }
-    .into()
-}
+pub(crate) use test_errors::*;
 
 pub struct SidebarPluginSurface {
     pub surface_id: Option<SurfaceId>,
@@ -428,7 +402,7 @@ fn creation_fields(size: Option<(u16, u16)>) -> Map<String, Value> {
 }
 
 fn creation_mutation(receipt: &CreationReceipt) -> anyhow::Result<WorkspaceMutation> {
-    WorkspaceMutation::new(receipt.id.clone(), receipt.origin.clone())
+    WorkspaceMutation::by_local_user(receipt.id.clone(), receipt.origin.clone())
 }
 
 fn creation_selector_fallbacks(
@@ -821,14 +795,20 @@ impl Session {
     pub fn refresh_tree(&self) -> anyhow::Result<TreeView> {
         match self {
             Session::Local(_) => Ok(self.tree()),
-            Session::Remote(remote) => remote.refresh_tree(),
+            Session::Remote(remote) => {
+                remote.ensure_sidebar_doc();
+                remote.refresh_tree()
+            }
         }
     }
 
     pub fn refresh_tree_background(&self) -> anyhow::Result<TreeView> {
         match self {
             Session::Local(_) => Ok(self.tree()),
-            Session::Remote(remote) => remote.refresh_tree_background(),
+            Session::Remote(remote) => {
+                remote.ensure_sidebar_doc();
+                remote.refresh_tree_background()
+            }
         }
     }
 
@@ -848,7 +828,7 @@ impl Session {
                 let tree = self.tree();
                 match initial_bootstrap(&tree) {
                     InitialBootstrap::FirstWorkspace => {
-                        mux.new_workspace(None, size)?;
+                        mux.new_workspace_as(me(), None, size)?;
                     }
                     InitialBootstrap::ShellInActiveWorkspace => {
                         let workspace = tree
@@ -857,7 +837,14 @@ impl Session {
                             .or_else(|| tree.workspaces().first())
                             .expect("bare-session bootstrap requires at least one workspace")
                             .id;
-                        mux.create_terminal_in_workspace(workspace, None, None, None, size)?;
+                        mux.create_terminal_in_workspace_as(
+                            me(),
+                            workspace,
+                            None,
+                            None,
+                            None,
+                            size,
+                        )?;
                     }
                     InitialBootstrap::LayoutIntact => {}
                 }
@@ -1060,21 +1047,6 @@ impl Session {
 
     pub fn agents(&self) -> Vec<AgentInfo> {
         <Self as SessionPort>::agents(self)
-    }
-
-    /// Clear one tab's unread marker without selecting or focusing it, as the
-    /// person has seen the tab (`ack-tab-notifications`). A remote daemon
-    /// without the command answers with an error, which only leaves the
-    /// marker in place.
-    pub fn acknowledge_tab_notifications(&self, surface: SurfaceId) {
-        match self {
-            Session::Local(mux) => {
-                mux.clear_surface_notification(surface);
-            }
-            Session::Remote(remote) => {
-                let _ = remote.notify(json!({"cmd": "ack-tab-notifications", "surface": surface}));
-            }
-        }
     }
 
     fn agents_impl(&self) -> Vec<AgentInfo> {
@@ -1598,7 +1570,7 @@ impl Session {
     pub fn close_screen(&self, screen: ScreenId) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                if mux.close_screen(screen)? {
+                if mux.close_screen_as(me(), screen)? {
                     Ok(())
                 } else {
                     anyhow::bail!("unknown screen {screen}")
@@ -1613,7 +1585,7 @@ impl Session {
     pub fn rename_screen(&self, screen: ScreenId, name: String) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                mux.rename_screen(screen, name);
+                mux.rename_screen_as(me(), screen, name);
                 Ok(())
             }
             Session::Remote(remote) => remote
@@ -1625,7 +1597,7 @@ impl Session {
     pub fn zoom_pane(&self, pane: Option<PaneId>, mode: ZoomMode) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                let _ = mux.zoom_pane(pane, mode);
+                let _ = mux.zoom_pane_as(me(), pane, mode);
                 Ok(())
             }
             Session::Remote(remote) => {
@@ -1655,7 +1627,7 @@ impl Session {
         };
         match self {
             Session::Local(mux) => {
-                let mutation = WorkspaceMutation::new(receipt.id.clone(), receipt.origin.clone())?;
+                let mutation = creation_mutation(receipt)?;
                 let mut fields = Map::new();
                 fields.insert("direction".to_string(), json!(direction));
                 if let Some((cols, rows)) = size {
@@ -1836,9 +1808,10 @@ impl Session {
         match self {
             Session::Local(mux) => transaction
                 .map_or_else(
-                    || mux.set_split_ratio_checked(split, ratio),
+                    || mux.set_split_ratio_checked_as(me(), split, ratio),
                     |(owner, transaction)| {
-                        mux.set_split_ratio_in_process_transaction_checked(
+                        mux.set_split_ratio_in_process_transaction_checked_as(
+                            me(),
                             split,
                             ratio,
                             owner,
@@ -1879,9 +1852,10 @@ impl Session {
         match self {
             Session::Local(mux) => transaction
                 .map_or_else(
-                    || mux.set_viewport_pane_width_checked(pane, width),
+                    || mux.set_viewport_pane_width_checked_as(me(), pane, width),
                     |(owner, transaction)| {
-                        mux.set_viewport_pane_width_in_process_transaction_checked(
+                        mux.set_viewport_pane_width_in_process_transaction_checked_as(
+                            me(),
                             pane,
                             width,
                             owner,
@@ -1916,7 +1890,7 @@ impl Session {
         confirm_close: bool,
     ) -> anyhow::Result<LayoutUndoResult> {
         match self {
-            Session::Local(mux) => mux.undo_layout(pane, revision, confirm_close),
+            Session::Local(mux) => mux.undo_layout_as(me(), pane, revision, confirm_close),
             Session::Remote(remote) => {
                 if !remote.supports_capability(LAYOUT_UNDO_CAPABILITY) {
                     anyhow::bail!(
@@ -1942,7 +1916,7 @@ impl Session {
     pub fn close_surface(&self, surface: SurfaceId) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                if mux.close_surface(surface)? {
+                if mux.close_surface_as(me(), surface)? {
                     Ok(())
                 } else {
                     anyhow::bail!("unknown surface {surface}")
@@ -2000,7 +1974,7 @@ impl Session {
     pub fn close_pane(&self, pane: PaneId) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                if mux.close_pane(pane)? {
+                if mux.close_pane_as(me(), pane)? {
                     Ok(())
                 } else {
                     anyhow::bail!("unknown pane {pane}")
@@ -2015,7 +1989,7 @@ impl Session {
     pub fn swap_pane(&self, pane: PaneId, target: PaneId) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                mux.swap_panes(pane, target);
+                mux.swap_panes_as(me(), pane, target);
                 Ok(())
             }
             Session::Remote(remote) => remote
@@ -2027,7 +2001,7 @@ impl Session {
     pub fn close_workspace(&self, workspace: WorkspaceId) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => mux
-                .close_workspace_at_revision(workspace, None)?
+                .close_workspace_at_revision_as(me(), workspace, None)?
                 .map(|_| ())
                 .ok_or_else(|| anyhow::anyhow!("unknown workspace {workspace}")),
             Session::Remote(remote) => remote
@@ -2076,7 +2050,7 @@ impl Session {
     ) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => mux
-                .close_provider_managed_workspace(workspace, &key)?
+                .close_provider_managed_workspace_as(me(), workspace, &key)?
                 .map(|_| ())
                 .ok_or_else(|| anyhow::anyhow!("unknown provider-managed workspace {key}")),
             Session::Remote(remote) => {
@@ -2098,7 +2072,7 @@ impl Session {
     pub fn rename_surface(&self, surface: SurfaceId, name: String) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                mux.rename_surface(surface, name);
+                mux.rename_surface_as(me(), surface, name);
                 Ok(())
             }
             Session::Remote(remote) => remote
@@ -2110,7 +2084,7 @@ impl Session {
     pub fn rename_workspace(&self, workspace: WorkspaceId, name: String) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => mux
-                .rename_workspace_at_revision(workspace, name, None)?
+                .rename_workspace_at_revision_as(me(), workspace, name, None)?
                 .map(|_| ())
                 .ok_or_else(|| anyhow::anyhow!("unknown workspace {workspace}")),
             Session::Remote(remote) => remote
@@ -2131,7 +2105,7 @@ impl Session {
     ) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => mux
-                .rename_provider_managed_workspace(workspace, &key, name)?
+                .rename_provider_managed_workspace_as(me(), workspace, &key, name)?
                 .map(|_| ())
                 .ok_or_else(|| anyhow::anyhow!("unknown provider-managed workspace {key}")),
             Session::Remote(remote) => {
@@ -2162,7 +2136,7 @@ impl Session {
     pub fn move_tab(&self, surface: SurfaceId, pane: PaneId, index: usize) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                mux.move_tab(surface, pane, index);
+                mux.move_tab_as(me(), surface, pane, index);
                 Ok(())
             }
             Session::Remote(remote) => remote
@@ -2196,7 +2170,7 @@ impl Session {
             crate::localization::catalog().menu.move_tab_workspace_unsupported
         );
         match self {
-            Session::Local(mux) => mux.move_tab_to_workspace(surface, workspace),
+            Session::Local(mux) => mux.move_tab_to_workspace_as(me(), surface, workspace),
             Session::Remote(remote) => remote
                 .request(json!({
                     "cmd":"move-tab-to-workspace", "surface":surface, "workspace":workspace
@@ -2205,10 +2179,72 @@ impl Session {
         }
     }
 
+    /// Whether the daemon's sidebar document is Pinned for `workspace` (a
+    /// workspace public id). `None`: no document (an older daemon or an
+    /// in-process mux) or the document does not place the workspace yet.
+    pub(crate) fn sidebar_workspace_pinned(&self, workspace: &str) -> Option<bool> {
+        match self {
+            Session::Local(_) => None,
+            Session::Remote(remote) => remote.sidebar_workspace_pinned(workspace),
+        }
+    }
+
+    /// The section and group that hold `workspace` in the daemon's sidebar
+    /// document (`None` without one).
+    pub(crate) fn sidebar_workspace_container(
+        &self,
+        workspace: &str,
+    ) -> Option<(String, Option<String>)> {
+        match self {
+            Session::Local(_) => None,
+            Session::Remote(remote) => remote.sidebar_workspace_container(workspace),
+        }
+    }
+
+    /// The app loop tick: the sidebar document's fallback read.
+    pub(crate) fn tick_sidebar_doc(&self) {
+        if let Session::Remote(remote) = self {
+            remote.tick_sidebar_doc();
+        }
+    }
+
+    /// `sidebar.pin` / `sidebar.unpin` one workspace (by public id).
+    pub(crate) fn set_sidebar_workspace_pinned(
+        &self,
+        workspace: &str,
+        pinned: bool,
+    ) -> anyhow::Result<()> {
+        match self {
+            Session::Local(_) => anyhow::bail!("the sidebar document is not available"),
+            Session::Remote(remote) => remote.sidebar_set_workspace_pinned(workspace, pinned),
+        }
+    }
+
+    /// Move a workspace to a drop slot of the drawn list. With the sidebar
+    /// document it is one `sidebar.move` next to the slot's neighbor
+    /// (`resource` is the workspace's public id); an older daemon gets the
+    /// control protocol's `move-workspace` to `index`.
+    pub(crate) fn move_workspace_to_slot(
+        &self,
+        workspace: WorkspaceId,
+        index: usize,
+        resource: Option<&str>,
+        anchors: &SidebarDropAnchors,
+    ) -> anyhow::Result<()> {
+        if let Session::Remote(remote) = self
+            && remote.sidebar_doc_active()
+        {
+            let resource = resource
+                .ok_or_else(|| anyhow::anyhow!("workspace has no stable resource identity"))?;
+            return remote.sidebar_move_workspace(resource, anchors);
+        }
+        self.move_workspace(workspace, index)
+    }
+
     pub fn move_workspace(&self, workspace: WorkspaceId, index: usize) -> anyhow::Result<()> {
         match self {
             Session::Local(mux) => {
-                mux.move_workspace_at_revision(workspace, index, None)?;
+                mux.move_workspace_at_revision_as(me(), workspace, index, None)?;
                 Ok(())
             }
             Session::Remote(remote) => remote
@@ -3117,6 +3153,7 @@ pub(crate) fn test_remote_session_with_blocked_attach_transport_failure(
 
 #[cfg(test)]
 mod tests {
+    use crate::local_actor::TuiMuxOps;
     use cmux_tui_core::{LayoutUndoError, Mux, SurfaceOptions};
 
     use super::{

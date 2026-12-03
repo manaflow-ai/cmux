@@ -51,17 +51,30 @@ pub(super) fn prepare(
 
     let intent = make_intent()?;
     let durable_intent = durable_intent(&intent, &operation)?;
-    let preparation = mux
-        .prepare_resource_effect(
-            idempotency_key,
+    // A new intent is recorded as executing in the same commit: each commit
+    // is a full fsync, and this one runs before the reply.
+    let (preparation, executing) = mux
+        .prepare_resource_effect_executing(
+            &request.mutation().map_err(resource_operation_error)?,
             &operation,
             &fingerprint,
             &durable_intent,
-            None,
             expected_revision(&request.fields)?,
         )
         .map_err(resource_operation_error)?;
-    resolve_preparation(mux, idempotency_key, operation, fingerprint, &request.fields, preparation)
+    match preparation {
+        ResourceEffectPreparation::Execute { intent, .. } if executing => {
+            start_execution(mux, idempotency_key, operation, fingerprint, &request.fields, intent)
+        }
+        preparation => resolve_preparation(
+            mux,
+            idempotency_key,
+            operation,
+            fingerprint,
+            &request.fields,
+            preparation,
+        ),
+    }
 }
 
 fn resolve_preparation(
@@ -83,41 +96,42 @@ fn resolve_preparation(
             Ok(EffectPreparation::Complete(result))
         }
         ResourceEffectPreparation::Indeterminate => {
-            report_indeterminate_cause(
-                mux,
-                idempotency_key,
-                &operation,
-                crate::resource_api::EARLIER_ATTEMPT_CAUSE,
-            );
             Ok(EffectPreparation::Complete(Err(indeterminate_error(idempotency_key, &operation))))
         }
         ResourceEffectPreparation::Execute { .. } => {
-            let mut intent = mux
+            let intent = mux
                 .mark_resource_effect_executing(idempotency_key, &operation, &fingerprint)
                 .map_err(resource_operation_error)?;
-            if sensitive_input_operation(&operation)
-                && restore_runtime_fields(&mut intent, &operation, request_fields).is_err()
-            {
-                report_indeterminate_cause(
-                    mux,
-                    idempotency_key,
-                    &operation,
-                    "the stored input could not be restored",
-                );
-                let _ = mux.mark_resource_effect_indeterminate(idempotency_key);
-                return Ok(EffectPreparation::Complete(Err(indeterminate_error(
-                    idempotency_key,
-                    &operation,
-                ))));
-            }
-            Ok(EffectPreparation::Execute(PreparedEffect {
-                idempotency_key: idempotency_key.to_string(),
-                operation,
-                fingerprint,
-                intent,
-            }))
+            start_execution(mux, idempotency_key, operation, fingerprint, request_fields, intent)
         }
     }
+}
+
+/// The intent is durably `executing`: restore the runtime-only fields of
+/// sensitive input and hand the effect to the caller.
+fn start_execution(
+    mux: &Arc<Mux>,
+    idempotency_key: &str,
+    operation: String,
+    fingerprint: Value,
+    request_fields: &Map<String, Value>,
+    mut intent: Value,
+) -> Result<EffectPreparation, ResourceError> {
+    if sensitive_input_operation(&operation)
+        && restore_runtime_fields(&mut intent, &operation, request_fields).is_err()
+    {
+        let _ = mux.mark_resource_effect_indeterminate(idempotency_key);
+        return Ok(EffectPreparation::Complete(Err(indeterminate_error(
+            idempotency_key,
+            &operation,
+        ))));
+    }
+    Ok(EffectPreparation::Execute(PreparedEffect {
+        idempotency_key: idempotency_key.to_string(),
+        operation,
+        fingerprint,
+        intent,
+    }))
 }
 
 pub(super) fn commit_success(
@@ -156,12 +170,9 @@ fn commit_success_inner(
         changes.as_ref(),
     ) {
         Ok(revision) => revision,
-        Err(error) => {
-            return Err(mark_indeterminate(
-                mux,
-                prepared,
-                &format!("the outcome commit failed: {error:#}"),
-            ));
+        Err(_) => {
+            let _ = mux.mark_resource_effect_indeterminate(&prepared.idempotency_key);
+            return Err(indeterminate_error(&prepared.idempotency_key, &prepared.operation));
         }
     };
     mutation_result_for_operation(mux, &prepared.operation, value, revision, false)
@@ -173,46 +184,25 @@ pub(super) fn commit_known_failure(
     error: ResourceError,
 ) -> Result<Value, ResourceError> {
     let outcome = ResourceEffectOutcome::Failure(error.clone());
-    if let Err(commit_error) = mux.commit_resource_effect(
-        &prepared.idempotency_key,
-        &prepared.operation,
-        &prepared.fingerprint,
-        &outcome,
-        None,
-    ) {
-        return Err(mark_indeterminate(
-            mux,
-            prepared,
-            &format!("the failure outcome commit failed: {commit_error:#}"),
-        ));
+    if mux
+        .commit_resource_effect(
+            &prepared.idempotency_key,
+            &prepared.operation,
+            &prepared.fingerprint,
+            &outcome,
+            None,
+        )
+        .is_err()
+    {
+        let _ = mux.mark_resource_effect_indeterminate(&prepared.idempotency_key);
+        return Err(indeterminate_error(&prepared.idempotency_key, &prepared.operation));
     }
     Err(error)
 }
 
-/// Marks an executing effect indeterminate and returns the public error.
-///
-/// `cause` goes only to the daemon diagnostic log: the API error stays
-/// generic, and a caller must not pass raw transport text that can name
-/// private sockets or credentials.
-pub(super) fn mark_indeterminate(
-    mux: &Arc<Mux>,
-    prepared: PreparedEffect,
-    cause: &str,
-) -> ResourceError {
-    report_indeterminate_cause(mux, &prepared.idempotency_key, &prepared.operation, cause);
+pub(super) fn mark_indeterminate(mux: &Arc<Mux>, prepared: PreparedEffect) -> ResourceError {
     let _ = mux.mark_resource_effect_indeterminate(&prepared.idempotency_key);
     indeterminate_error(&prepared.idempotency_key, &prepared.operation)
-}
-
-/// Records why an effect's outcome is unknown. A `mutation.indeterminate`
-/// response carries no cause, so this log line is the only evidence of it.
-pub(super) fn report_indeterminate_cause(
-    mux: &Mux,
-    idempotency_key: &str,
-    operation: &str,
-    cause: &str,
-) {
-    mux.report_resource_effect_indeterminate(idempotency_key, operation, cause);
 }
 
 pub(super) fn indeterminate_error(idempotency_key: &str, operation: &str) -> ResourceError {
@@ -535,7 +525,7 @@ mod tests {
                     .unwrap();
             assert!(matches!(
                 mux.prepare_resource_effect(
-                    "persistent-input-key",
+                    &crate::WorkspaceMutation::daemon("persistent-input-key", "test").unwrap(),
                     "terminal.input.write",
                     &fingerprint,
                     &intent,

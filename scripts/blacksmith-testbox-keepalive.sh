@@ -4,7 +4,7 @@ set -euo pipefail
 # This is the trusted-main replacement for the upstream keepalive composite.
 # It deliberately reads the Testbox token only after GitHub has evaluated the
 # protected environment and the workflow's main/repository guard.
-state="${TESTBOX_STATE_DIR:-/tmp/.testbox}"
+state=/tmp/.testbox
 job_status="${JOB_STATUS:-failure}"
 
 if [[ ! -d "$state" ]]; then
@@ -122,7 +122,6 @@ done
 
 release_runner() {
   printf '%s; releasing the Testbox runner\n' "$1"
-  hold_summary "$1"
   # Bound the commit size. A prune failure must not fail the job: the
   # sticky disk would then skip the commit and keep the previous snapshot.
   # hq's testbox-run.sh links cmux-tui/target to the family disk it used
@@ -155,65 +154,22 @@ release_runner() {
   exit 0
 }
 
-# Log which source keeps the box (on each change, and every 10 min while it
-# holds): a warmup run held its runner for the whole job (run 46352962834,
-# 240 min after setup) and its log could not say whether SSH, a process in the
-# checkout or the activity marker kept it.
-held_by=""
-held_logged=0
-held_since=0
-note_hold() {
-  local now="$1" source="$2"
-  if [[ "$source" != "$held_by" ]] || (( now - held_logged >= 600 )); then
-    printf '%s keepalive: active by %s\n' "$(date -u +%H:%M:%SZ)" "$source"
-    [[ "$source" != "$held_by" ]] && held_since="$now"
-    held_by="$source"
-    held_logged="$now"
-  fi
-}
-
-# The live log of run 46431623530 stopped two minutes in, and the job was
-# cancelled at its 240-minute timeout, so neither its log nor anything else on
-# GitHub named the holder. End the hold here, well before the job timeout, so
-# the step finishes on its own: its log and step summary are kept, the warm
-# target disk commits, and the summary names the last holder.
-hold_started="$(date +%s)"
-max_hold_seconds="${TESTBOX_MAX_HOLD_SECONDS:-7200}"
-[[ "$max_hold_seconds" =~ ^[0-9]+$ ]] || max_hold_seconds=7200
-poll_seconds="${TESTBOX_POLL_SECONDS:-30}"
-[[ "$poll_seconds" =~ ^[0-9]+$ ]] || poll_seconds=30
-hold_summary() {
-  local now line
-  now="$(date +%s)"
-  line="Testbox $testbox_id held $(( (now - hold_started) / 60 )) min after ready; ended: $1; last holder: ${held_by:-none} (since $(( (now - held_since) / 60 )) min)"
-  printf '%s\n' "$line"
-  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
-    printf '%s\n' "$line" >>"$GITHUB_STEP_SUMMARY" || true
-  fi
-}
-
 while :; do
-  sleep "$poll_seconds"
+  sleep 30
   now="$(date +%s)"
-  if (( now - hold_started >= max_hold_seconds )); then
-    release_runner "held for $(( (now - hold_started) / 60 )) min, the cap is $(( max_hold_seconds / 60 )) min"
-  fi
   if [[ -e "$release_marker" ]]; then
     release_runner "release requested"
   fi
-  if peers="$(ss -tnp 2>/dev/null | grep -E ":${runner_ssh_port}([^0-9]|$)")"; then
+  if ss -tnp 2>/dev/null | grep -Eq ":${runner_ssh_port}([^0-9]|$)"; then
     last_activity="$now"
-    note_hold "$now" "ssh: $(printf '%s' "$peers" | awk '{print $5}' | sort -u | head -3 | tr '\n' ' ')"
-  elif holder="$(bash "$busy_check" "$working_directory" "$$")"; then
+  elif bash "$busy_check" "$working_directory" "$$"; then
     # A command still runs in the checkout after its SSH session ended (a
     # detached cargo test): run 37105812136 released such a box mid-test.
     last_activity="$now"
-    note_hold "$now" "process: $holder"
   elif [[ -f "$HOME/.testbox-last-activity" ]]; then
     marker_mtime="$(stat -c %Y "$HOME/.testbox-last-activity" 2>/dev/null || stat -f %m "$HOME/.testbox-last-activity")"
     if [[ "$marker_mtime" -gt "$last_activity" ]]; then
       last_activity="$marker_mtime"
-      note_hold "$now" "activity marker"
     fi
   fi
   if (( now - last_activity >= idle_timeout_seconds )); then

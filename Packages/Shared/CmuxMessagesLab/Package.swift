@@ -22,8 +22,6 @@ let package = Package(
     ],
     dependencies: [
         .package(path: "../CmuxHomeCore"),
-        // cmux-classic: approvals answer through `HomeOp.answerQuestion` (Cmux/ChiefRows.swift).
-        .package(path: "../CmuxAgentQuestion"),
         .package(path: "../CmuxHomeRender"),
     ],
     targets: [
@@ -32,7 +30,6 @@ let package = Package(
             dependencies: [
                 .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
                 .product(name: "CmuxHomeRender", package: "CmuxHomeRender"),
-                .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             ],
             resources: [
                 .process("Resources/Localizable.xcstrings"),
@@ -61,12 +58,17 @@ let package = Package(
                 "MessagesLabHome",
                 .product(name: "CmuxHomeCore", package: "CmuxHomeCore"),
                 .product(name: "CmuxHomeRender", package: "CmuxHomeRender"),
-                .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
             ],
-            // The motion golden is read from its source path by the harness;
-            // exclude the fixture directory from SwiftPM's source scan so it
-            // does not become an unhandled-file warning.
-            exclude: ["Golden"],
+            // MessagesLab's shared/conversation.json (vendor.tsv), read by path.
+            exclude: ["Fixtures"],
+            swiftSettings: [
+                .swiftLanguageMode(.v5),
+                .define("APPKIT_NATIVE"),
+            ]
+        ),
+        .testTarget(
+            name: "MessagesLabSidebarTests",
+            dependencies: ["MessagesLabSidebar"],
             swiftSettings: [
                 .swiftLanguageMode(.v5),
                 .define("APPKIT_NATIVE"),

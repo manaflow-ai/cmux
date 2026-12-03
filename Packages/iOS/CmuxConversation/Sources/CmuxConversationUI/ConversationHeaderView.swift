@@ -19,7 +19,6 @@ final class ConversationHeaderView: UIView {
     private let unreadLabel = UILabel()
     private let unreadPill = UIView()
     private var avatars: [ConversationAvatarView] = []
-    private var avatarImage: UIImage?
     /// The avatar or group cluster: the details zoom out of (and back into) it.
     let avatarContainer = UIView()
     /// Group chats seat their avatar cluster on a 60 pt glass disc.
@@ -52,7 +51,6 @@ final class ConversationHeaderView: UIView {
     var onInfo: (() -> Void)?
     var onTrailing: (() -> Void)?
     var trailingSymbol = "video"
-    var trailingAccessibilityLabel: String?
     private(set) var trailingMode: TrailingMode = .action
 
     static let contentHeight: CGFloat = 92
@@ -68,9 +66,9 @@ final class ConversationHeaderView: UIView {
         backButton.accessibilityLabel = String(localized: "conversation.header.back", defaultValue: "Back", bundle: .module)
         backButton.addAction(UIAction { [weak self] _ in self?.onBack?() }, for: .touchUpInside)
         // Dark: a near-white pill (243) under the count; light keeps the inverse.
-        unreadPill.backgroundColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(white: 243.0 / 255, alpha: 1) : UIColor(white: 0.25, alpha: 1) }
+        unreadPill.backgroundColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? UIColor(white: 243.0 / 255, alpha: 1) : UIColor(white: 0.25, alpha: 1) }
         unreadLabel.font = .systemFont(ofSize: ConversationHeaderGeometry.unreadFontSize, weight: .medium)
-        unreadLabel.textColor = UIColor { $0.userInterfaceStyle == .dark ? .black : .white }
+        unreadLabel.textColor = UIColor.resolving { $0.userInterfaceStyle == .dark ? .black : .white }
         unreadLabel.textAlignment = .center
         backGlass.contentView.addSubview(unreadPill)
         unreadPill.addSubview(unreadLabel)
@@ -138,8 +136,7 @@ final class ConversationHeaderView: UIView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func configure(info: ConversationInfo, meID: String?, unreadCount: Int, avatarImage: UIImage? = nil) {
-        self.avatarImage = avatarImage
+    func configure(info: ConversationInfo, meID: String?, unreadCount: Int) {
         nameLabel.text = info.title
         nameButton.accessibilityLabel = info.title
         let others = info.participants.filter { $0.id != meID }
@@ -147,7 +144,7 @@ final class ConversationHeaderView: UIView {
         avatars.forEach { $0.removeFromSuperview() }
         avatars = shown.map { participant in
             let view = ConversationAvatarView()
-            view.configure(initials: participant.initials, colorHex: nil, image: avatarImage)
+            view.configure(initials: participant.initials, colorHex: nil)
             view.layer.borderWidth = info.kind == .group ? ConversationHeaderGeometry.groupClusterRingWidth : 0
             avatarContainer.addSubview(view)
             return view
@@ -178,10 +175,9 @@ final class ConversationHeaderView: UIView {
                 ? String(localized: "conversation.select.cancel", defaultValue: "Cancel", bundle: .module)
                 : mode == .close
                 ? String(localized: "conversation.header.close", defaultValue: "Close", bundle: .module)
-                : (self.trailingAccessibilityLabel
-                    ?? (self.trailingSymbol.hasPrefix("video")
+                : (self.trailingSymbol.hasPrefix("video")
                     ? String(localized: "conversation.ax.facetime", defaultValue: "FaceTime", bundle: .module)
-                    : String(localized: "conversation.header.action", defaultValue: "Call", bundle: .module)))
+                    : String(localized: "conversation.header.action", defaultValue: "Call", bundle: .module))
         }
         guard animated else { apply(); return }
         guard delay > 0 else {

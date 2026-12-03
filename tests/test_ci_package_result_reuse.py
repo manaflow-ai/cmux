@@ -50,7 +50,7 @@ FILES = {
     "Packages/macOS/Other/Package.swift": "let package = Package(dependencies: [])\n",
     "Packages/macOS/Other/Sources/Other/Other.swift": "public struct Other {}\n",
     "scripts/ci/package-test-lane.sh": "lane\n",
-    "Sources/App.swift": "app\n",
+    "Resources/App.txt": "app\n",
     "docs/notes.md": "notes\n",
     "Native/Thing/lib.rs": "fn main() {}\n",
 }
@@ -101,7 +101,7 @@ class PackageKeyTests(unittest.TestCase):
         self.assertEqual(self.changed_after("Packages/macOS/Top/Sources/Top/Top.swift"), {"Top"})
 
     def test_an_unrelated_path_moves_nothing(self) -> None:
-        self.assertEqual(self.changed_after("Sources/App.swift"), set())
+        self.assertEqual(self.changed_after("Resources/App.txt"), set())
         self.assertEqual(self.changed_after("docs/notes.md"), set())
 
     def test_a_job_input_or_an_unknown_path_moves_every_package(self) -> None:

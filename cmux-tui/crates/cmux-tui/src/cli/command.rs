@@ -10,92 +10,49 @@ use cmux_tui_core::resource::{
 use serde_json::{Map, Number, Value, json};
 
 use super::{GlobalArgs, UsageError};
+use flags::{BOOLEAN_FLAGS, usage, validate_one_of};
 
-mod actions;
+mod agent_focus;
+mod agent_list;
+mod agent_message_cmd;
+mod browser;
+mod bulk_close;
+#[cfg(test)]
+pub(in crate::cli) mod cases;
+mod conversation;
+mod flags;
+pub(super) mod git;
+mod history;
+mod machine;
+mod name_flags;
+pub(super) use history::DAEMON_VERBS as HISTORY_DAEMON_VERBS;
+mod plan;
+mod screen;
+mod server_ensure;
+mod sidebar_doc;
+mod state;
+mod workspace;
+pub(super) use plan::{
+    AgentRosterView, AgentSort, RequestPlan, Resolve, ResponseView, WireOperation, ZoomStep,
+};
+use screen::{parse_screen, parse_screen_strings};
 
 pub(super) enum ParsedCommand {
     Help(Option<String>),
+    Docs(super::docs::Plan),
+    CodeMode(super::code_mode::Plan),
     Command { global: GlobalArgs, plan: CommandPlan },
 }
-
 pub(super) enum CommandPlan {
     Server(super::lifecycle::ServerPlan),
     AgentHooks(crate::agent_hook_install::Plan),
-    Protocol(RequestPlan),
+    Protocol(Box<RequestPlan>),
     SessionResetState(SessionResetStatePlan),
     Plugin(PluginPlan),
     ProviderAuthority(ProviderAuthorityPlan),
     RawCommand(super::raw::RawCommandPlan),
-    Attention(super::attention::AttentionPlan),
-    /// `cmux agent list`: `agent.list` with the shared status
-    /// (`cli/agent_list.rs`).
-    AgentList(Box<super::agent_list::AgentListPlan>),
-    /// `cmux pane <pane> move`: a composite of `tab.move` steps
-    /// (`cli/pane_move.rs`).
-    PaneMove(Box<super::pane_move::MoveRequest>),
-    /// `cmux identify`: where this process runs (`cli/pane_identify.rs`).
-    Identify,
-    /// `cmux skill show`: the agent guide (`cli/skill.rs`).
-    SkillShow,
-    /// `agent start|resume`, `terminal <t> resume` and `terminal <t> wait
-    /// --until ready` (`cli/agent_start.rs`).
-    Agent(Box<super::agent_start::Command>),
-}
-
-#[derive(Clone, Debug)]
-pub(super) struct RequestPlan {
-    pub operation: WireOperation,
-    pub params: Value,
-    pub idempotency_key: Option<String>,
-    pub stream: bool,
-    /// How a person sees the result (`--json` always prints the whole result).
-    pub view: ResponseView,
-}
-
-/// How human output shows a result.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ResponseView {
-    /// Every field of the result.
-    #[default]
-    Full,
-    /// `terminal <t> screen read` without `--details`: the screen's `text`
-    /// alone, as it shows (W3-H).
-    ScreenText,
-}
-
-impl CommandPlan {
-    /// `terminal <t> screen read`: human output prints the screen text only.
-    fn screen_text(self) -> Self {
-        match self {
-            Self::Protocol(mut plan) => {
-                plan.view = ResponseView::ScreenText;
-                Self::Protocol(plan)
-            }
-            other => other,
-        }
-    }
-}
-
-#[derive(Clone, Debug)]
-pub(super) enum WireOperation {
-    Typed(ResourceOperation),
-    Raw { name: String, class: OperationClass },
-}
-
-impl WireOperation {
-    pub fn class(&self) -> OperationClass {
-        match self {
-            Self::Typed(operation) => operation.class(),
-            Self::Raw { class, .. } => *class,
-        }
-    }
-
-    pub fn name(&self) -> Result<String, UsageError> {
-        match self {
-            Self::Typed(operation) => Ok(operation.wire_name().to_owned()),
-            Self::Raw { name, .. } => Ok(name.clone()),
-        }
-    }
+    AgentMessage(Box<super::agent_message::MessagePlan>),
+    AgentInbox(super::agent_message::InboxPlan),
 }
 
 #[derive(Clone, Debug)]
@@ -155,28 +112,11 @@ impl Selectors {
 #[derive(Default)]
 struct Flags {
     values: BTreeMap<String, Option<String>>,
-    /// The flag names in the order they were given, for flags where the
-    /// last one wins ([`Flags::last_given`]).
-    order: Vec<String>,
-    /// The resolved action, so debug builds can prove its help lists every
-    /// flag the parser reads.
-    action: Option<&'static actions::ActionSpec>,
 }
 
 impl Flags {
     fn take(&mut self, name: &str) -> Option<String> {
-        self.assert_documented(name);
         self.values.remove(name).flatten()
-    }
-
-    fn assert_documented(&self, name: &str) {
-        if let Some(action) = self.action {
-            debug_assert!(
-                action.accepts(name),
-                "`{}` reads --{name}, which its entry in cli/command/actions.rs does not list",
-                action.path,
-            );
-        }
     }
 
     fn required(&mut self, name: &str) -> Result<String, UsageError> {
@@ -184,14 +124,7 @@ impl Flags {
     }
 
     fn boolean(&mut self, name: &str) -> bool {
-        self.assert_documented(name);
         self.values.remove(name).is_some()
-    }
-
-    /// Which of `names` was given last, if any (`--focus` and `--no-focus`:
-    /// the last one wins). Read it before taking those flags.
-    fn last_given(&self, names: &[&str]) -> Option<&str> {
-        self.order.iter().rev().map(String::as_str).find(|given| names.contains(given))
     }
 
     /// Take a flag by its dashed spelling, for compatibility flags whose bare
@@ -214,32 +147,27 @@ struct Tokens {
     argv: Option<Vec<String>>,
 }
 
-pub(super) fn parse(args: &[String]) -> Result<CommandPlan, UsageError> {
-    let mut tokens = match tokenize(args) {
-        Ok(tokens) => tokens,
-        // Startup options before `server start` are not resource flags; say
-        // where they go instead of naming the first one as unknown.
-        Err(_) if starts_with_server_start(args) => {
-            return Err(UsageError::new(
-                crate::localization::catalog().local_server.start_options_after_action,
-            ));
-        }
-        Err(error) => return Err(error),
-    };
+pub(super) fn parse(args: &[String], surface: super::Surface) -> Result<CommandPlan, UsageError> {
+    let mut tokens = tokenize(args)?;
     super::shorthand::normalize_words(&mut tokens.words);
-    if let Some(action) = actions::resolve(&tokens.words) {
-        check_action_flags(action, &tokens.flags)?;
-        tokens.flags.action = Some(action);
-    }
+    flags::positional_rename(&mut tokens.words, &mut tokens.flags)?;
     let scope = tokens
         .words
         .first()
         .map(String::as_str)
         .ok_or_else(|| UsageError::new("missing resource scope"))?;
+    if tokens.argv.is_some() && !takes_argv(scope, &strs(&tokens.words[1..])) {
+        return Err(UsageError::new(format!(
+            "`{}` runs no command: drop the words after --",
+            tokens.words.join(" ")
+        )));
+    }
     let mut selectors = Selectors::default();
     let plan = match scope {
         "server" => parse_server(&tokens.words[1..], &mut tokens.flags)?,
-        "machine" => parse_machine(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
+        "machine" => {
+            machine::parse(&tokens.words[1..], &mut selectors, &mut tokens.flags, surface)?
+        }
         "session" => parse_session(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "client" => parse_client(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "workspace" => {
@@ -249,124 +177,43 @@ pub(super) fn parse(args: &[String]) -> Result<CommandPlan, UsageError> {
             parse_screen(&tokens.words[1..], &mut selectors, &mut tokens.flags, tokens.argv)?
         }
         "pane" => parse_pane(&tokens.words[1..], &mut selectors, &mut tokens.flags, tokens.argv)?,
-        "tab" => parse_tab(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
+        "tab" => parse_tab(&tokens.words[1..], &mut selectors, &mut tokens.flags, tokens.argv)?,
         "terminal" => parse_terminal(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "browser" => parse_browser(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "notification" => parse_notification(&tokens.words[1..], &mut tokens.flags)?,
+        "attention" => {
+            state::parse_attention(&strs(&tokens.words[1..]), &mut selectors, &mut tokens.flags)?
+        }
+        "room" => state::parse_room(&strs(&tokens.words[1..]), &mut tokens.flags)?,
+        "closed" => state::parse_closed(&strs(&tokens.words[1..]), &mut tokens.flags)?,
+        "git" => git::parse_git(&strs(&tokens.words[1..]), &mut tokens.flags)?,
+        "history" => history::parse_history(&strs(&tokens.words[1..]), &mut tokens.flags)?,
+        "conversation" => {
+            conversation::parse_conversation(&strs(&tokens.words[1..]), &mut tokens.flags)?
+        }
         "notify" => parse_notify(&tokens.words[1..], &mut tokens.flags)?,
-        "agent" => parse_agent(&tokens.words[1..], &mut tokens.flags)?,
-        "attention" => parse_attention(&tokens.words[1..], &mut tokens.flags)?,
+        "agent" => parse_agent(&tokens.words[1..], &mut tokens.flags, tokens.argv)?,
         "sidebar" => parse_sidebar(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "pairing" => parse_pairing(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "projection" => parse_projection(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "provider" => parse_provider(&tokens.words[1..], &mut selectors, &mut tokens.flags)?,
         "raw" => parse_raw(&tokens.words[1..], &mut tokens.flags)?,
-        value => return Err(super::unknown_scope(value)),
+        value => return Err(super::unknown_scope(value, surface)),
     };
     tokens.flags.reject_remaining()?;
     Ok(plan)
-}
-
-/// Whether the first two command words are `server start` (or `srv start`),
-/// skipping startup switches, value-bearing startup options, and resource
-/// flags with their catalog arity.
-fn starts_with_server_start(args: &[String]) -> bool {
-    let mut words = Vec::new();
-    let mut index = 0;
-    while index < args.len() && words.len() < 2 {
-        let value = args[index].as_str();
-        if value == "--" {
-            break;
-        }
-        if crate::STARTUP_SWITCH_OPTIONS.contains(&value) {
-            index += 1;
-            continue;
-        }
-        if let Some(end) = crate::startup_option_value_end(args, index) {
-            index = end;
-            continue;
-        }
-        if let Some(name) = value.strip_prefix("--") {
-            if !name.contains('=')
-                && flag_takes_value(name)
-                && args.get(index + 1).is_some_and(|next| !next.starts_with('-'))
-            {
-                index += 1;
-            }
-        } else {
-            words.push(value);
-        }
-        index += 1;
-    }
-    matches!(words[..], [scope, "start"] if super::shorthand::scope(scope) == "server")
-}
-
-/// Reject flags the action does not take and report every missing required
-/// flag at once, before any value is interpreted.
-fn check_action_flags(action: &actions::ActionSpec, flags: &Flags) -> Result<(), UsageError> {
-    let usage = || format!("usage: {}", action.usage(&super::program_name()));
-    if let Some(name) = flags.values.keys().find(|name| !action.accepts(name)) {
-        return Err(UsageError::new(format!(
-            "unknown flag --{name} for `{}`\n{}",
-            action.path,
-            usage()
-        )));
-    }
-    let missing = action
-        .all_options()
-        .into_iter()
-        .filter(|option| option.required && !flags.values.contains_key(option.name()))
-        .map(|option| format!("--{}", option.name()))
-        .collect::<Vec<_>>();
-    let message = match missing.as_slice() {
-        [] => return Ok(()),
-        [flag] => format!("{flag} is required"),
-        [first, second] => format!("{first} and {second} are required"),
-        [rest @ .., last] => format!("{}, and {last} are required", rest.join(", ")),
-    };
-    Err(UsageError::new(format!("{message}\n{}", usage())))
-}
-
-/// Words that name the help topic in a `--help` invocation: option values
-/// and forwarded argv are skipped, and shorthand is normalized the same way
-/// as for a real command.
-pub(super) fn help_words(args: &[String]) -> Vec<String> {
-    let mut words = Vec::new();
-    let mut index = 0;
-    while index < args.len() {
-        let value = args[index].as_str();
-        if value == "--" {
-            break;
-        }
-        if let Some(name) = value.strip_prefix("--") {
-            if !name.contains('=') && actions::arity(name) == Some(actions::Arity::Value) {
-                index += 1;
-            }
-        } else if !value.starts_with('-') {
-            words.push(value.to_string());
-        }
-        index += 1;
-    }
-    super::shorthand::normalize_words(&mut words);
-    words
-}
-
-/// The action a help invocation names, as a help topic.
-pub(super) fn action_help_topic(words: &[String]) -> Option<&'static str> {
-    actions::resolve(words).map(|action| action.path)
-}
-
-pub(super) fn action_help(path: &str, program: &str) -> Option<String> {
-    actions::ACTIONS.iter().find(|action| action.path == path).map(|action| action.help(program))
 }
 
 fn parse_server(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
     let action = match strs(words).as_slice() {
         ["status"] => super::lifecycle::ServerAction::Status,
         ["stats"] => super::lifecycle::ServerAction::Stats,
-        ["ensure"] => super::lifecycle::ServerAction::Ensure,
-        ["stop"] => super::lifecycle::ServerAction::Stop { force: flags.boolean("force") },
+        ["ensure"] => server_ensure::parse(flags)?,
+        ["stop"] => stop_action(flags)?,
         ["reload-config"] => super::lifecycle::ServerAction::ReloadConfig,
+        ["compact-registry"] => super::lifecycle::ServerAction::CompactRegistry {
+            state_dir: flags.take("state-dir").map(PathBuf::from),
+        },
         ["start"] => {
             return Err(UsageError::new(
                 crate::localization::catalog().local_server.start_options_after_action,
@@ -378,7 +225,15 @@ fn parse_server(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usag
                 action,
                 super::suggestion(
                     action,
-                    &["stats", "start", "ensure", "status", "stop", "reload-config"],
+                    &[
+                        "stats",
+                        "start",
+                        "ensure",
+                        "status",
+                        "stop",
+                        "reload-config",
+                        "compact-registry",
+                    ],
                 ),
             )));
         }
@@ -389,6 +244,30 @@ fn parse_server(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usag
         }
     };
     Ok(CommandPlan::Server(super::lifecycle::ServerPlan { action, session: None }))
+}
+
+/// `server stop` and `session <name> stop`: `[--force] [--end-terminals]
+/// [--restore-wait-seconds <n>]`. The wait for an owner that still restores
+/// defaults to the bound `server ensure` gives a restore
+/// (`local_owner::RESTORE_DEADLINE`), and is at most an hour.
+fn stop_action(flags: &mut Flags) -> Result<super::lifecycle::ServerAction, UsageError> {
+    const MAX_RESTORE_WAIT_SECONDS: u64 = 3600;
+    let restore_wait = match flags.take("restore-wait-seconds") {
+        None => crate::local_owner::RESTORE_DEADLINE,
+        Some(value) => match value.parse::<u64>() {
+            Ok(seconds @ 1..=MAX_RESTORE_WAIT_SECONDS) => std::time::Duration::from_secs(seconds),
+            _ => {
+                return Err(UsageError::new(
+                    crate::localization::catalog().local_server.stop_restore_wait_invalid,
+                ));
+            }
+        },
+    };
+    Ok(super::lifecycle::ServerAction::Stop {
+        force: flags.boolean("force"),
+        end_terminals: flags.boolean("end-terminals"),
+        restore_wait,
+    })
 }
 
 fn tokenize(args: &[String]) -> Result<Tokens, UsageError> {
@@ -409,10 +288,7 @@ fn tokenize(args: &[String]) -> Result<Tokens, UsageError> {
             if name.is_empty() {
                 return Err(UsageError::new("empty flag name"));
             }
-            let Some(arity) = actions::arity(name) else {
-                return Err(unknown_flag(name));
-            };
-            let flag_value = if arity == actions::Arity::Switch {
+            let flag_value = if is_boolean_flag(name) {
                 if inline.is_some() {
                     return Err(UsageError::new(format!("--{name} does not take a value")));
                 }
@@ -420,18 +296,16 @@ fn tokenize(args: &[String]) -> Result<Tokens, UsageError> {
             } else if let Some(value) = inline {
                 Some(value)
             } else {
-                let value = args
-                    .get(index + 1)
-                    .cloned()
-                    .ok_or_else(|| UsageError::new(format!("--{name} needs a value")))?;
+                let value =
+                    args.get(index + 1).cloned().ok_or_else(|| flags::missing_value(name))?;
                 index += 1;
                 Some(value)
             };
             if flags.values.insert(name.to_string(), flag_value).is_some() {
                 return Err(UsageError::new(format!("duplicate flag --{name}")));
             }
-            flags.order.push(name.to_string());
-        } else if value.starts_with('-') {
+        } else if value.starts_with('-') && value != "-" {
+            // A lone `-` is a word: standard input, for commands that read it.
             return Err(UsageError::new(format!("unknown short flag {value:?}")));
         } else {
             words.push(value.clone());
@@ -441,54 +315,66 @@ fn tokenize(args: &[String]) -> Result<Tokens, UsageError> {
     Ok(Tokens { words, flags, argv })
 }
 
-/// Whether `--name` consumes the next token. Arity comes from the action
-/// catalog, the same distinction Clap models with `ArgAction::SetTrue`.
-/// Unknown flags take no value, so they are reported as unknown instead of
-/// swallowing the next argument.
-pub(super) fn flag_takes_value(name: &str) -> bool {
-    actions::arity(name) == Some(actions::Arity::Value)
-}
-
-/// Whether `word` is a command word of some action path in the catalog
-/// (`write` in `terminal <selector> write`), not a placeholder.
-pub(super) fn is_action_word(word: &str) -> bool {
-    actions::ACTIONS.iter().any(|action| {
-        action.path.split_whitespace().any(|part| part == word && !part.starts_with('<'))
-    })
-}
-
-fn unknown_flag(name: &str) -> UsageError {
-    let known = actions::known_flag_names().into_iter().collect::<Vec<_>>();
-    match super::suggestion(name, &known) {
-        Some(suggestion) => {
-            UsageError::new(format!("unknown flag --{name}; did you mean --{suggestion}?"))
+/// Whether the command `scope words…` reads the words after `--`: workspace,
+/// screen, pane and terminal-tab create, workspace and pane run, pane split
+/// (also under a workspace, screen or pane path), the workspace
+/// status/progress/log and checklist commands (which check their own verbs),
+/// and agent messages. Every other command would drop
+/// them, so the caller is told instead.
+fn takes_argv(scope: &str, words: &[&str]) -> bool {
+    fn tab(words: &[&str]) -> bool {
+        matches!(words, ["create", "terminal"])
+    }
+    fn pane(words: &[&str]) -> bool {
+        matches!(words, ["create"] | [_, "split"] | [_, "run", ..])
+            || matches!(words, [_, "tab", tail @ ..] if tab(tail))
+    }
+    fn screen(words: &[&str]) -> bool {
+        matches!(words, ["create"]) || matches!(words, [_, "pane", tail @ ..] if pane(tail))
+    }
+    fn workspace(words: &[&str]) -> bool {
+        let area = |word: &&str| state::STATUS_AREAS.contains(word) || *word == "checklist";
+        match words {
+            ["create"] | [_, "run", ..] => true,
+            [first, ..] if area(first) => true,
+            [_, second, ..] if area(second) => true,
+            [_, "screen", tail @ ..] => screen(tail),
+            _ => false,
         }
-        None => UsageError::new(format!("unknown flag --{name}")),
+    }
+    match scope {
+        "workspace" => workspace(words),
+        "screen" => screen(words),
+        "pane" => pane(words),
+        "tab" => tab(words),
+        "agent" => matches!(words, ["message", ..]),
+        _ => false,
     }
 }
 
-fn parse_machine(
-    words: &[String],
-    selectors: &mut Selectors,
+/// `argv` (the words after `--`) or `--shell SCRIPT` for a command that
+/// creates a terminal: the new terminal runs it instead of a plain shell.
+fn insert_creation_command(
+    params: &mut Map<String, Value>,
+    argv: Option<Vec<String>>,
     flags: &mut Flags,
-) -> Result<CommandPlan, UsageError> {
-    match strs(words).as_slice() {
-        ["list"] => request(ResourceOperation::MachineList, selectors, flags, Map::new()),
-        [selector, "show"] => {
-            selectors.insert("machine", "machine", selector)?;
-            request(ResourceOperation::MachineGet, selectors, flags, Map::new())
+) -> Result<(), UsageError> {
+    match (argv, flags.take("shell")) {
+        (None, None) => Ok(()),
+        (Some(argv), None) if argv.first().is_some_and(|program| !program.is_empty()) => {
+            params.insert("argv".into(), json!(argv));
+            Ok(())
         }
-        [machine, "session", "list"] => {
-            selectors.insert("machine", "machine", machine)?;
-            request(ResourceOperation::SessionList, selectors, flags, Map::new())
+        (None, Some(script)) if !script.is_empty() => {
+            params.insert("shell".into(), Value::String(script));
+            Ok(())
         }
-        [machine, "session", session, "open"] => {
-            selectors.insert("machine", "machine", machine)?;
-            selectors.insert("session", "session", session)?;
-            request(ResourceOperation::SessionOpen, selectors, flags, Map::new())
-        }
-        _ => usage("machine action"),
+        _ => Err(UsageError::new("give exact argv after -- or one --shell script")),
     }
+}
+
+pub(super) fn is_boolean_flag(name: &str) -> bool {
+    BOOLEAN_FLAGS.contains(&name)
 }
 
 fn parse_session(
@@ -650,7 +536,7 @@ fn parse_session(
                 }
             };
             Ok(CommandPlan::Server(super::lifecycle::ServerPlan {
-                action: super::lifecycle::ServerAction::Stop { force: flags.boolean("force") },
+                action: stop_action(flags)?,
                 session,
             }))
         }
@@ -784,19 +670,21 @@ fn parse_workspace(
     flags: &mut Flags,
     argv: Option<Vec<String>>,
 ) -> Result<CommandPlan, UsageError> {
-    match strs(words).as_slice() {
-        ["list"] => request(ResourceOperation::WorkspaceList, selectors, flags, Map::new()),
-        ["create"] => {
-            let mut params = Map::new();
-            if let Some(name) = flags.take("name") {
-                params.insert("name".into(), Value::String(name));
-            }
-            params.insert(
-                "initial_content".into(),
-                Value::String(if flags.boolean("empty") { "empty" } else { "terminal" }.into()),
-            );
-            request(ResourceOperation::WorkspaceCreate, selectors, flags, params)
+    let refs = strs(words);
+    if let Some(plan) = state::parse_workspace_status(&refs, selectors, flags, argv.as_deref())? {
+        return Ok(plan);
+    }
+    if let Some(plan) = state::parse_workspace_checklist(&refs, selectors, flags, argv.as_deref())?
+    {
+        return Ok(plan);
+    }
+    match refs.as_slice() {
+        ["group", rest @ ..] => state::parse_workspace_group(rest, selectors, flags),
+        ["placement", "list"] => {
+            request(ResourceOperation::WorkspacePlacementList, selectors, flags, Map::new())
         }
+        ["list"] => state::workspace_list(selectors, flags),
+        ["create"] => workspace::workspace_create(selectors, flags, argv),
         [selector, "show"] => {
             selectors.insert("workspace", "ws", selector)?;
             request(ResourceOperation::WorkspaceGet, selectors, flags, Map::new())
@@ -804,6 +692,10 @@ fn parse_workspace(
         [selector, "rename"] => {
             selectors.insert("workspace", "ws", selector)?;
             request_with_required_name(ResourceOperation::WorkspaceRename, selectors, flags)
+        }
+        [selector, "update"] => {
+            selectors.insert("workspace", "ws", selector)?;
+            state::workspace_update(selectors, flags)
         }
         [selector, "move"] => {
             selectors.insert("workspace", "ws", selector)?;
@@ -815,10 +707,14 @@ fn parse_workspace(
             selectors.insert("workspace", "ws", selector)?;
             request(ResourceOperation::WorkspaceFocus, selectors, flags, Map::new())
         }
-        [selector, "close"] => {
+        // `workspace-open-url-v1`: a web link on the workspace's right side;
+        // with no workspace, the home workspace.
+        ["open-url"] => workspace_open_url(selectors, flags),
+        [selector, "open-url"] => {
             selectors.insert("workspace", "ws", selector)?;
-            request(ResourceOperation::WorkspaceClose, selectors, flags, Map::new())
+            workspace_open_url(selectors, flags)
         }
+        [selector, "close"] => bulk_close::close("workspace", selector, selectors, flags),
         [selector, "run", tail @ ..] => {
             selectors.insert("workspace", "ws", selector)?;
             let mut params = run_params(tail, argv, flags)?;
@@ -839,74 +735,20 @@ fn parse_workspace(
     }
 }
 
-fn parse_screen(
-    words: &[String],
+fn workspace_open_url(
     selectors: &mut Selectors,
     flags: &mut Flags,
-    argv: Option<Vec<String>>,
 ) -> Result<CommandPlan, UsageError> {
-    let refs = strs(words);
-    parse_screen_strings(&refs, selectors, flags, argv)
-}
-
-fn parse_screen_strings(
-    words: &[&str],
-    selectors: &mut Selectors,
-    flags: &mut Flags,
-    argv: Option<Vec<String>>,
-) -> Result<CommandPlan, UsageError> {
-    match words {
-        ["list"] => request(ResourceOperation::ScreenList, selectors, flags, Map::new()),
-        ["create"] => {
-            let mut params = Map::new();
-            add_optional_parent_selectors(selectors, flags, &["workspace"])?;
-            insert_optional_string(&mut params, flags, "name", "name");
-            // The new screen keeps the person's focus unless --focus
-            // (`screen.create.focus`, default false); --no-focus says so.
-            let _ = flags.boolean("no-focus");
-            if flags.boolean("focus") {
-                params.insert("focus".into(), Value::Bool(true));
-            }
-            request(ResourceOperation::ScreenCreate, selectors, flags, params)
-        }
-        [selector, "show"] => {
-            selectors.insert("screen", "screen", selector)?;
-            request(ResourceOperation::ScreenGet, selectors, flags, Map::new())
-        }
-        [selector, "rename"] => {
-            selectors.insert("screen", "screen", selector)?;
-            request_with_required_name(ResourceOperation::ScreenRename, selectors, flags)
-        }
-        [selector, "focus"] => {
-            selectors.insert("screen", "screen", selector)?;
-            request(ResourceOperation::ScreenFocus, selectors, flags, Map::new())
-        }
-        [selector, "close"] => {
-            selectors.insert("screen", "screen", selector)?;
-            request(ResourceOperation::ScreenClose, selectors, flags, Map::new())
-        }
-        [selector, "layout", "export"] => {
-            selectors.insert("screen", "screen", selector)?;
-            request(ResourceOperation::ScreenLayoutExport, selectors, flags, Map::new())
-        }
-        [selector, "layout", "undo"] => {
-            selectors.insert("screen", "screen", selector)?;
-            let mut params = Map::new();
-            if flags.boolean("confirm-close") {
-                params.insert("confirm_close".into(), Value::Bool(true));
-            }
-            if let Some(token) = flags.take("confirmation-token") {
-                validate_bounded_text("--confirmation-token", &token)?;
-                params.insert("confirmation_token".into(), Value::String(token));
-            }
-            request(ResourceOperation::ScreenLayoutUndo, selectors, flags, params)
-        }
-        [selector, "pane", tail @ ..] => {
-            selectors.insert("screen", "screen", selector)?;
-            parse_pane_strings(tail, selectors, flags, argv)
-        }
-        _ => usage("screen action"),
+    let url = flags.required("url")?;
+    if url.is_empty() {
+        return Err(UsageError::new("--url cannot be empty"));
     }
+    request(
+        ResourceOperation::WorkspaceOpenUrl,
+        selectors,
+        flags,
+        map_with("url", Value::String(url)),
+    )
 }
 
 fn parse_pane(
@@ -926,11 +768,15 @@ fn parse_pane_strings(
     argv: Option<Vec<String>>,
 ) -> Result<CommandPlan, UsageError> {
     match words {
-        ["list"] => request(ResourceOperation::PaneList, selectors, flags, Map::new()),
+        ["list"] => {
+            add_optional_parent_selectors(selectors, flags, &["workspace", "screen"])?;
+            request(ResourceOperation::PaneList, selectors, flags, Map::new())
+        }
         ["create"] => {
             let mut params = Map::new();
             add_size(&mut params, flags)?;
             insert_optional_string(&mut params, flags, "cwd", "cwd");
+            insert_creation_command(&mut params, argv, flags)?;
             request(ResourceOperation::PaneCreate, selectors, flags, params)
         }
         [selector, "show"] => {
@@ -957,6 +803,13 @@ fn parse_pane_strings(
                 )?;
             }
             insert_optional_string(&mut params, flags, "cwd", "cwd");
+            // The new pane runs this instead of a shell, so no empty shell
+            // tab is left beside the command's (agent evals, mode 3).
+            insert_creation_command(&mut params, argv, flags)?;
+            // A script's split keeps the user's focus unless it asks.
+            if flags.boolean("focus") {
+                params.insert("focus".into(), Value::Bool(true));
+            }
             add_size(&mut params, flags)?;
             request(ResourceOperation::PaneSplit, selectors, flags, params)
         }
@@ -1027,47 +880,16 @@ fn parse_pane_strings(
             insert_positive_u16(&mut params, "columns", "--columns", flags.required("columns")?)?;
             request(ResourceOperation::PaneViewportWidthSet, selectors, flags, params)
         }
-        [selector, "close"] => {
-            selectors.insert("pane", "pane", selector)?;
-            request(ResourceOperation::PaneClose, selectors, flags, Map::new())
-        }
+        [selector, "close"] => bulk_close::close("pane", selector, selectors, flags),
         [selector, "run", tail @ ..] => {
             selectors.insert("pane", "pane", selector)?;
             let mut params = run_params(tail, argv, flags)?;
             add_size(&mut params, flags)?;
             request(ResourceOperation::PaneRun, selectors, flags, params)
         }
-        [selector, "move"] => {
-            // The command resolves its own selectors from one snapshot
-            // (names, unique id prefixes, `focused`), so they stay raw here;
-            // a nested path would name parents it does not read.
-            if !selectors.values.is_empty() {
-                return Err(UsageError::new(
-                    "pane move takes the pane alone: cmux pane <pane> move ...",
-                ));
-            }
-            let new_screen = flags.boolean("new-screen");
-            let new_tab = flags.boolean("new-tab");
-            // `--focus` and `--no-focus`: the last one given wins.
-            let focus = flags.last_given(&["focus", "no-focus"]) == Some("focus");
-            let _ = flags.boolean("focus");
-            let _ = flags.boolean("no-focus");
-            let move_flags = super::pane_move::MoveFlags {
-                to_pane: flags.take("to-pane"),
-                to_tab: flags.take("to-tab"),
-                to_workspace: flags.take("to-workspace"),
-                split: flags.take("split"),
-                name: flags.take("name"),
-                new_screen: new_screen || new_tab,
-                focus,
-                idempotency_key: flags.take("idempotency-key"),
-            };
-            super::pane_move::request(selector, move_flags)
-                .map(|request| CommandPlan::PaneMove(Box::new(request)))
-        }
         [selector, "tab", tail @ ..] => {
             selectors.insert("pane", "pane", selector)?;
-            parse_tab_strings(tail, selectors, flags)
+            parse_tab_strings(tail, selectors, flags, argv)
         }
         _ => usage("pane action"),
     }
@@ -1077,18 +899,25 @@ fn parse_tab(
     words: &[String],
     selectors: &mut Selectors,
     flags: &mut Flags,
+    argv: Option<Vec<String>>,
 ) -> Result<CommandPlan, UsageError> {
     let refs = strs(words);
-    parse_tab_strings(&refs, selectors, flags)
+    parse_tab_strings(&refs, selectors, flags, argv)
 }
 
 fn parse_tab_strings(
     words: &[&str],
     selectors: &mut Selectors,
     flags: &mut Flags,
+    argv: Option<Vec<String>>,
 ) -> Result<CommandPlan, UsageError> {
     match words {
-        ["list"] => request(ResourceOperation::TabList, selectors, flags, Map::new()),
+        ["group", rest @ ..] => state::parse_tab_group(rest, flags),
+        ["list"] => {
+            add_optional_parent_selectors(selectors, flags, &["workspace", "screen", "pane"])?;
+            request(ResourceOperation::TabList, selectors, flags, Map::new())
+        }
+        ["create"] => Err(UsageError::new("tab create needs terminal or browser")),
         [selector, "show"] => {
             selectors.insert("tab", "tab", selector)?;
             request(ResourceOperation::TabGet, selectors, flags, Map::new())
@@ -1097,6 +926,7 @@ fn parse_tab_strings(
             let mut params = Map::new();
             insert_optional_string(&mut params, flags, "cwd", "cwd");
             insert_optional_string(&mut params, flags, "name", "name");
+            insert_creation_command(&mut params, argv, flags)?;
             add_optional_parent_selectors(selectors, flags, &["workspace", "screen", "pane"])?;
             add_size(&mut params, flags)?;
             request(ResourceOperation::TabCreateTerminal, selectors, flags, params)
@@ -1109,6 +939,7 @@ fn parse_tab_strings(
             }
             params.insert("url".into(), Value::String(url));
             insert_optional_string(&mut params, flags, "name", "name");
+            browser::insert_engine(&mut params, flags)?;
             add_optional_parent_selectors(selectors, flags, &["workspace", "screen", "pane"])?;
             add_pixel_size(&mut params, flags)?;
             request(ResourceOperation::TabCreateBrowser, selectors, flags, params)
@@ -1127,10 +958,37 @@ fn parse_tab_strings(
             selectors.insert("tab", "tab", selector)?;
             request(ResourceOperation::TabFocus, selectors, flags, Map::new())
         }
-        [selector, "close"] => {
+        // browser-devices-v1: emulate a device in a browser tab (the daemon
+        // keeps it; the engine that shows the tab applies extra.emulation).
+        [selector, "emulate"] => {
             selectors.insert("tab", "tab", selector)?;
-            request(ResourceOperation::TabClose, selectors, flags, Map::new())
+            let mut params = Map::new();
+            insert_optional_string(&mut params, flags, "device", "device");
+            insert_optional_string(&mut params, flags, "orientation", "orientation");
+            // --fit 16:9 | 1280: a desktop layout scaled to the tab's width, full height.
+            insert_optional_string(&mut params, flags, "fit", "fit");
+            if let Some(custom) = flags.take("custom-json") {
+                let custom = serde_json::from_str(&custom).map_err(|error| {
+                    UsageError::new(format!("invalid --custom-json JSON: {error}"))
+                })?;
+                params.insert("custom".into(), custom);
+            }
+            if params.is_empty() {
+                return Err(UsageError::new(
+                    "tab emulate needs --device, --custom-json, --orientation or --fit 16:9|1280|off; `cmux browser devices list` lists the devices",
+                ));
+            }
+            request(ResourceOperation::BrowserTabEmulate, selectors, flags, params)
         }
+        [selector, "emulate", "clear"] => {
+            selectors.insert("tab", "tab", selector)?;
+            request(ResourceOperation::BrowserTabEmulateClear, selectors, flags, Map::new())
+        }
+        [selector, action @ ("pin" | "unpin" | "update" | "zoom" | "restart"), rest @ ..] => {
+            selectors.insert("tab", "tab", selector)?;
+            state::tab_change(action, rest, selectors, flags)
+        }
+        [selector, "close"] => bulk_close::close("tab", selector, selectors, flags),
         [selector, "terminal", tail @ ..] => {
             selectors.insert("tab", "tab", selector)?;
             let tail = tail.iter().map(|value| (*value).to_string()).collect::<Vec<_>>();
@@ -1151,10 +1009,18 @@ fn parse_terminal(
     flags: &mut Flags,
 ) -> Result<CommandPlan, UsageError> {
     match strs(words).as_slice() {
-        ["list"] => request(ResourceOperation::TerminalList, selectors, flags, Map::new()),
-        [selector, "show"] => {
+        ["list"] => {
+            add_optional_parent_selectors(
+                selectors,
+                flags,
+                &["workspace", "screen", "pane", "tab"],
+            )?;
+            request(ResourceOperation::TerminalList, selectors, flags, Map::new())
+        }
+        [selector, verb @ ("show" | "status")] => {
             selectors.insert("terminal", "term", selector)?;
-            request(ResourceOperation::TerminalGet, selectors, flags, Map::new())
+            let plan = request(ResourceOperation::TerminalGet, selectors, flags, Map::new());
+            if *verb == "show" { plan } else { plan.map(CommandPlan::terminal_program_status) }
         }
         [selector, "write"] => {
             selectors.insert("terminal", "term", selector)?;
@@ -1260,19 +1126,7 @@ fn parse_terminal(
         }
         [selector, "read"] | [selector, "screen", "read"] => {
             selectors.insert("terminal", "term", selector)?;
-            let mut params = Map::new();
-            // `terminal-read-unwrap-v1`: soft wraps joined, and the last N
-            // lines of scrollback and screen.
-            if flags.boolean("unwrap") {
-                params.insert("unwrap".into(), Value::Bool(true));
-            }
-            if let Some(lines) = flags.take("lines") {
-                insert_bounded_u32(&mut params, "lines", "--lines", lines, 1, 10_000)?;
-            }
-            // Plain screen text unless --details asks for the record's fields (W3-H).
-            let details = flags.boolean("details");
-            request(ResourceOperation::TerminalScreenRead, selectors, flags, params)
-                .map(|plan| if details { plan } else { plan.screen_text() })
+            request(ResourceOperation::TerminalScreenRead, selectors, flags, Map::new())
         }
         [selector, "state", "read"] => {
             selectors.insert("terminal", "term", selector)?;
@@ -1327,11 +1181,6 @@ fn parse_terminal(
             if let Some(timeout) = flags.take("timeout-ms") {
                 insert_decimal(&mut params, "timeout_ms", "--timeout-ms", timeout)?;
             }
-            // `terminal-wait-new-v1`: only output printed below the cursor's
-            // line from now on can match, never a typed command's echo.
-            if flags.boolean("new") {
-                params.insert("new".into(), Value::Bool(true));
-            }
             request(ResourceOperation::TerminalWait, selectors, flags, params)
         }
         [selector, "copy"] => {
@@ -1340,9 +1189,6 @@ fn parse_terminal(
             if let Some(mode) = flags.take("mode") {
                 validate_one_of("--mode", &mode, &["screen", "selection", "scrollback"])?;
                 params.insert("mode".into(), Value::String(mode));
-            }
-            if flags.boolean("unwrap") {
-                params.insert("unwrap".into(), Value::Bool(true));
             }
             request(ResourceOperation::TerminalCopy, selectors, flags, params)
         }
@@ -1391,148 +1237,53 @@ fn parse_terminal(
             selectors.insert("terminal", "term", selector)?;
             request(ResourceOperation::TerminalClose, selectors, flags, Map::new())
         }
+        [selector, "keep", state] => {
+            // `set-terminal-keep` resolves only exact terminal identities, so
+            // the relative selectors other terminal verbs accept are refused.
+            if !matches!(Selector::parse(selector), Ok(Selector::Id(_))) {
+                return Err(UsageError::new("terminal keep needs a term_ terminal ID"));
+            }
+            validate_prefixed_id("terminal", "term", selector)?;
+            let keep = match *state {
+                "on" => true,
+                "off" => false,
+                _ => return Err(UsageError::new("terminal keep must be on or off")),
+            };
+            Ok(CommandPlan::RawCommand(super::raw::RawCommandPlan {
+                request: json!({
+                    "id": 1,
+                    "cmd": "set-terminal-keep",
+                    "terminal_id": selector,
+                    "keep": keep,
+                }),
+                stream: false,
+            }))
+        }
         _ => usage("terminal action"),
     }
 }
 
-fn parse_browser(
-    words: &[String],
-    selectors: &mut Selectors,
-    flags: &mut Flags,
-) -> Result<CommandPlan, UsageError> {
-    match strs(words).as_slice() {
-        ["list"] => request(ResourceOperation::BrowserList, selectors, flags, Map::new()),
-        [selector, "show"] => {
-            selectors.insert("browser", "browser", selector)?;
-            request(ResourceOperation::BrowserGet, selectors, flags, Map::new())
-        }
-        [selector, "navigate"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let url = flags.required("url")?;
-            if url.is_empty() {
-                return Err(UsageError::new("--url cannot be empty"));
-            }
-            request(
-                ResourceOperation::BrowserNavigate,
-                selectors,
-                flags,
-                map_with("url", Value::String(url)),
-            )
-        }
-        [selector, "back"] => {
-            browser_no_args(ResourceOperation::BrowserBack, selector, selectors, flags)
-        }
-        [selector, "forward"] => {
-            browser_no_args(ResourceOperation::BrowserForward, selector, selectors, flags)
-        }
-        [selector, "reload"] => {
-            browser_no_args(ResourceOperation::BrowserReload, selector, selectors, flags)
-        }
-        [selector, "activate"] => {
-            browser_no_args(ResourceOperation::BrowserActivate, selector, selectors, flags)
-        }
-        [selector, "key"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let mut params = Map::new();
-            let key = flags.required("key")?;
-            if key.is_empty() {
-                return Err(UsageError::new("--key cannot be empty"));
-            }
-            params.insert("key".into(), Value::String(key));
-            if let Some(kind) = flags.take("kind") {
-                validate_one_of("--kind", &kind, &["down", "up", "press"])?;
-                params.insert("kind".into(), Value::String(kind));
-            }
-            insert_optional_enum_list(
-                &mut params,
-                flags,
-                "modifiers",
-                &["shift", "control", "alt", "meta"],
-            )?;
-            request(ResourceOperation::BrowserInputKey, selectors, flags, params)
-        }
-        [selector, "text"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let text = flags.required("text")?;
-            request(
-                ResourceOperation::BrowserInputText,
-                selectors,
-                flags,
-                map_with("text", Value::String(text)),
-            )
-        }
-        [selector, "mouse"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let mut params = Map::new();
-            let kind = flags.required("kind")?;
-            validate_one_of("--kind", &kind, &["down", "up", "move"])?;
-            params.insert("kind".into(), Value::String(kind.clone()));
-            insert_float(&mut params, "x_px", "--x-px", flags.required("x-px")?)?;
-            insert_float(&mut params, "y_px", "--y-px", flags.required("y-px")?)?;
-            let pointer_frame_seq = flags.required("pointer-frame-seq")?;
-            validate_decimal("--pointer-frame-seq", &pointer_frame_seq)?;
-            params.insert("pointer_frame_seq".into(), Value::String(pointer_frame_seq));
-            match (kind.as_str(), flags.take("button"), flags.take("click-count")) {
-                ("down" | "up", Some(button), click_count) => {
-                    validate_one_of(
-                        "--button",
-                        &button,
-                        &["left", "middle", "right", "back", "forward"],
-                    )?;
-                    params.insert("button".into(), Value::String(button));
-                    if let Some(click_count) = click_count {
-                        insert_u32(&mut params, "click_count", "--click-count", click_count)?;
-                    }
-                }
-                ("down" | "up", None, _) => {
-                    return Err(UsageError::new("--button is required for down and up"));
-                }
-                ("move", None, None) => {}
-                ("move", Some(_), _) => {
-                    return Err(UsageError::new("--button is forbidden for move"));
-                }
-                ("move", None, Some(_)) => {
-                    return Err(UsageError::new("--click-count is forbidden for move"));
-                }
-                _ => unreachable!("kind validated above"),
-            }
-            request(ResourceOperation::BrowserInputMouse, selectors, flags, params)
-        }
-        [selector, "wheel"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let mut params = Map::new();
-            insert_float(&mut params, "delta_x", "--delta-x", flags.required("delta-x")?)?;
-            insert_float(&mut params, "delta_y", "--delta-y", flags.required("delta-y")?)?;
-            insert_float(&mut params, "x_px", "--x-px", flags.required("x-px")?)?;
-            insert_float(&mut params, "y_px", "--y-px", flags.required("y-px")?)?;
-            let pointer_frame_seq = flags.required("pointer-frame-seq")?;
-            validate_decimal("--pointer-frame-seq", &pointer_frame_seq)?;
-            params.insert("pointer_frame_seq".into(), Value::String(pointer_frame_seq));
-            request(ResourceOperation::BrowserInputWheel, selectors, flags, params)
-        }
-        [selector, "attach"] => {
-            selectors.insert("browser", "browser", selector)?;
-            let mut params = Map::new();
-            add_stream_id(&mut params, flags)?;
-            add_pixel_size(&mut params, flags)?;
-            request(ResourceOperation::BrowserAttach, selectors, flags, params)
-        }
-        [selector, "close"] => {
-            selectors.insert("browser", "browser", selector)?;
-            request(ResourceOperation::BrowserClose, selectors, flags, Map::new())
-        }
-        _ => usage("browser action"),
-    }
-}
+use browser::parse_browser;
 
-fn browser_no_args(
-    operation: ResourceOperation,
-    selector: &str,
-    selectors: &mut Selectors,
+/// `--terminal <term_id>` or `--workspace <ws_id>` of `notification create|clear`.
+fn notification_scope(
+    params: &mut Map<String, Value>,
     flags: &mut Flags,
-) -> Result<CommandPlan, UsageError> {
-    selectors.insert("browser", "browser", selector)?;
-    request(operation, selectors, flags, Map::new())
+) -> Result<(), UsageError> {
+    let terminal = flags.take("terminal");
+    let workspace = flags.take("workspace");
+    if terminal.is_some() && workspace.is_some() {
+        return Err(UsageError::new("give --terminal or --workspace, not both"));
+    }
+    if let Some(terminal) = terminal {
+        validate_prefixed_id("terminal", "term", &terminal)?;
+        params.insert("terminal_id".into(), Value::String(terminal));
+    }
+    if let Some(workspace) = workspace {
+        validate_prefixed_id("workspace", "ws", &workspace)?;
+        params.insert("workspace_id".into(), Value::String(workspace));
+    }
+    Ok(())
 }
 
 fn parse_notification(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
@@ -1557,21 +1308,15 @@ fn parse_notification(words: &[String], flags: &mut Flags) -> Result<CommandPlan
             }
             params.insert("body".into(), Value::String(flags.required("body")?));
             if let Some(level) = flags.take("level") {
-                validate_one_of("--level", &level, &["info", "success", "warning", "error"])?;
+                validate_one_of("--level", &level, &["info", "warning", "error"])?;
                 params.insert("level".into(), Value::String(level));
             }
-            if let Some(terminal) = flags.take("terminal") {
-                validate_prefixed_id("terminal", "term", &terminal)?;
-                params.insert("terminal_id".into(), Value::String(terminal));
-            }
+            notification_scope(&mut params, flags)?;
             request(ResourceOperation::NotificationCreate, &selectors, flags, params)
         }
         ["clear"] => {
             let mut params = Map::new();
-            if let Some(terminal) = flags.take("terminal") {
-                validate_prefixed_id("terminal", "term", &terminal)?;
-                params.insert("terminal_id".into(), Value::String(terminal));
-            }
+            notification_scope(&mut params, flags)?;
             request(ResourceOperation::NotificationClear, &selectors, flags, params)
         }
         ["ack", ids @ ..] => {
@@ -1611,24 +1356,19 @@ fn parse_notification(words: &[String], flags: &mut Flags) -> Result<CommandPlan
 /// agent hook written for a local terminal works unchanged inside a machine.
 /// The target is the caller's own terminal (`CMUX_TUI_TERMINAL_ID`, injected
 /// into every daemon PTY) unless `--surface` names another terminal of this
-/// session or `--workspace` asks for a session-level row; a machine cannot
-/// address anything outside its own session. `--reply` is refused: the reply
-/// channel would type into a terminal, and that channel does not cross the
-/// machine boundary. `--window`, `--id-format`, and `--desktop` are accepted
-/// for signature parity and have no meaning on a machine: the Mac decides how
-/// a machine's row is delivered. `--desktop` is still validated so a bad value
-/// fails the same way it does locally, and like the local flag it is not
-/// validated with `--clear`.
+/// session or `--workspace` names a workspace (`current`: a session-level
+/// row); a machine cannot
+/// address anything outside its own session. `--reply` asks the app for a
+/// banner that takes a typed reply for the target terminal (only it).
+/// `--window` and `--id-format` are accepted for signature
+/// parity. `--desktop false` asks the app for no banner; like the local flag
+/// it is not validated with `--clear`.
 fn parse_notify(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
     if !words.is_empty() {
         return usage("notify takes flags only");
     }
     let selectors = Selectors::default();
-    if flags.boolean("reply") {
-        return Err(UsageError::new(
-            "--reply is not available on a machine: replies would type into a terminal across the link",
-        ));
-    }
+    let reply = flags.boolean("reply");
     let _ = flags.take("window");
     let _ = flags.take("id-format");
     let desktop = flags.take("desktop");
@@ -1656,7 +1396,18 @@ fn parse_notify(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usag
     if let Some(surface) = &surface {
         validate_prefixed_id("terminal", "term", surface)?;
     }
+    // `--workspace ws_…` scopes the row (and a clear) to that workspace;
+    // `current` keeps its session-level meaning.
+    let workspace_id = workspace.as_ref().filter(|workspace| *workspace != "current").cloned();
+    if workspace_id.is_some() && surface.is_some() {
+        return Err(UsageError::new(
+            "--workspace <ws_id> and --surface are one scope or the other: a terminal's notification already belongs to its workspace",
+        ));
+    }
     let mut params = Map::new();
+    if let Some(workspace_id) = workspace_id {
+        params.insert("workspace_id".into(), Value::String(workspace_id));
+    }
     if flags.boolean("clear") {
         if flags.take("title").is_some()
             || flags.take("subtitle").is_some()
@@ -1678,9 +1429,14 @@ fn parse_notify(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usag
         return request(ResourceOperation::NotificationClear, &selectors, flags, params);
     }
     // Like the local flag, `--desktop` has no effect with `--clear` and is validated only here.
-    if let Some(desktop) = desktop {
-        parse_bool("--desktop", &desktop)
-            .map_err(|_| UsageError::new("--desktop must be true|false"))?;
+    if let Some(desktop) = desktop
+        && !parse_bool("--desktop", &desktop)
+            .map_err(|_| UsageError::new("--desktop must be true|false"))?
+    {
+        params.insert("desktop".into(), Value::Bool(false));
+    }
+    if reply {
+        params.insert("reply".into(), Value::Bool(true));
     }
     let title = flags.take("title").unwrap_or_else(|| "Notification".into());
     if title.is_empty() {
@@ -1707,9 +1463,20 @@ fn parse_notify(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usag
     request(ResourceOperation::NotificationCreate, &selectors, flags, params)
 }
 
-fn parse_agent(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
+fn parse_agent(
+    words: &[String],
+    flags: &mut Flags,
+    argv: Option<Vec<String>>,
+) -> Result<CommandPlan, UsageError> {
     let selectors = Selectors::default();
     match strs(words).as_slice() {
+        ["message", rest @ ..] => agent_message_cmd::parse(rest, flags, argv),
+        ["inbox", rest @ ..] => {
+            let state = flags.take("state");
+            let limit = flags.take("limit");
+            let ack = flags.boolean("ack");
+            Ok(CommandPlan::AgentInbox(super::agent_message::parse_inbox(rest, state, limit, ack)?))
+        }
         ["plugin", tail @ ..] => {
             parse_plugin(tail, flags, crate::plugin_manager::PluginKind::Agent)
         }
@@ -1725,37 +1492,7 @@ fn parse_agent(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usage
                 providers: providers.iter().map(|provider| (*provider).to_string()).collect(),
             }))
         }
-        ["list"] => {
-            let mut params = Map::new();
-            if let Some(terminal) = flags.take("terminal") {
-                validate_prefixed_id("terminal", "term", &terminal)?;
-                params.insert("terminal_id".into(), Value::String(terminal));
-            }
-            // `--state` takes the shared status words (`done` is a finished
-            // turn nobody has viewed; `ended` a session that ended). The
-            // daemon filters by its own state, the CLI then by status
-            // (cli/agent_list.rs).
-            let status = match flags.take("state") {
-                Some(state) => {
-                    validate_one_of("--state", &state, &super::agent_list::STATUS_WORDS)?;
-                    super::agent_list::STATUS_WORDS.iter().copied().find(|word| *word == state)
-                }
-                None => None,
-            };
-            if let Some(status) = status {
-                let state = super::agent_list::daemon_state_for_status(status);
-                params.insert("state".into(), Value::String(state.to_owned()));
-            }
-            let CommandPlan::Protocol(list) =
-                request(ResourceOperation::AgentList, &selectors, flags, params)?
-            else {
-                unreachable!("request() makes a protocol plan");
-            };
-            Ok(CommandPlan::AgentList(Box::new(super::agent_list::AgentListPlan {
-                request: list,
-                status,
-            })))
-        }
+        ["list"] => agent_list::parse(flags),
         ["hook", "emit"] => {
             const MAX_NATIVE_PAYLOAD_BYTES: u64 = 1024 * 1024;
             let source = flags.required("source")?;
@@ -1790,13 +1527,17 @@ fn parse_agent(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usage
             };
             let terminal =
                 flags.take("terminal").or_else(|| std::env::var("CMUX_TUI_TERMINAL_ID").ok());
-            let ingress = cmux_tui_core::agent_hook_journal_ingress(
+            terminal.iter().try_for_each(|id| validate_prefixed_id("terminal", "term", id))?;
+            // Read before the journal event redacts them; they travel beside it (memory only).
+            let live = cmux_tui_core::agent_hook_live_fields(&source, &native_event, &native);
+            let mut ingress = cmux_tui_core::agent_hook_journal_ingress(
                 &source,
                 &native_event,
                 terminal.as_deref(),
                 native,
             )
             .map_err(|error| UsageError::new(error.to_string()))?;
+            cmux_tui_core::stamp_agent_hook_observed_now(&mut ingress);
             if serde_json::to_vec(&ingress.payload)
                 .map_err(|error| UsageError::new(format!("encode agent hook: {error}")))?
                 .len()
@@ -1806,17 +1547,14 @@ fn parse_agent(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usage
                     "encoded agent hook payload cannot exceed 1048576 bytes",
                 ));
             }
-            request(
-                ResourceOperation::SessionJournalAppend,
-                &selectors,
-                flags,
-                map_with(
-                    "event",
-                    serde_json::to_value(ingress).map_err(|error| {
-                        UsageError::new(format!("encode agent hook request: {error}"))
-                    })?,
-                ),
-            )
+            let mut fields = map_with(
+                "event",
+                serde_json::to_value(ingress).map_err(|error| {
+                    UsageError::new(format!("encode agent hook request: {error}"))
+                })?,
+            );
+            fields.extend(live);
+            request(ResourceOperation::SessionJournalAppend, &selectors, flags, fields)
         }
         ["report"] => {
             let terminal = flags.required("terminal")?;
@@ -1836,7 +1574,7 @@ fn parse_agent(words: &[String], flags: &mut Flags) -> Result<CommandPlan, Usage
             insert_optional_string(&mut params, flags, "source-session", "source_session");
             request(ResourceOperation::AgentReport, &selectors, flags, params)
         }
-        _ => usage("agent action"),
+        other => agent_focus::parse(other, flags),
     }
 }
 
@@ -1901,6 +1639,12 @@ fn parse_sidebar(
         ["plugin", tail @ ..] => {
             parse_plugin(tail, flags, crate::plugin_manager::PluginKind::Sidebar)
         }
+        ["section-scroll", section, scroll] => {
+            sidebar_doc::section_scroll(section, scroll, selectors, flags)
+        }
+        ["section-max-rows", section, rows] => {
+            sidebar_doc::section_max_rows(section, rows, selectors, flags)
+        }
         _ => usage("sidebar action"),
     }
 }
@@ -1936,13 +1680,10 @@ fn parse_plugin(
         }
         _ => return usage("plugin action"),
     }
-    // Only install takes --name and --force; the action check rejects them
-    // anywhere else before the plugin manager runs.
-    let install = positionals.first().is_some_and(|action| action == "install");
     let plan = PluginPlan {
         positionals,
-        name: if install { flags.take("name") } else { None },
-        force: install && flags.boolean("force"),
+        name: flags.take("name"),
+        force: flags.boolean("force"),
         builtin,
         kind,
     };
@@ -2050,6 +1791,113 @@ fn parse_provider(
         }
         _ => usage("provider action"),
     }
+}
+
+/// A numeric id stays a number; anything else (such as `tab_...`) is sent
+/// as a string for the daemon to resolve.
+fn group_id_value(value: &str) -> Value {
+    value.parse::<u64>().map(Value::from).unwrap_or_else(|_| Value::String(value.to_string()))
+}
+
+fn group_number(flags: &mut Flags, name: &str) -> Result<Option<Value>, UsageError> {
+    flags
+        .take(name)
+        .map(|value| {
+            value
+                .parse::<u64>()
+                .map(Value::from)
+                .map_err(|_| UsageError::new(format!("--{name} must be a non-negative integer")))
+        })
+        .transpose()
+}
+
+fn group_float(flags: &mut Flags, name: &str) -> Result<Option<Value>, UsageError> {
+    flags
+        .take(name)
+        .map(|value| {
+            value
+                .parse::<f64>()
+                .ok()
+                .filter(|value| value.is_finite())
+                .map(Value::from)
+                .ok_or_else(|| UsageError::new(format!("--{name} must be a number")))
+        })
+        .transpose()
+}
+
+fn group_collapse(flags: &mut Flags, request: &mut Map<String, Value>) -> Result<(), UsageError> {
+    match (flags.boolean("collapse"), flags.boolean("expand")) {
+        (true, true) => Err(UsageError::new("--collapse and --expand are mutually exclusive")),
+        (true, false) => {
+            request.insert("collapsed".into(), Value::Bool(true));
+            Ok(())
+        }
+        (false, true) => {
+            request.insert("collapsed".into(), Value::Bool(false));
+            Ok(())
+        }
+        (false, false) => Ok(()),
+    }
+}
+
+/// Group commands use the private control protocol, like `raw command`, so
+/// they work against a headless daemon with no app running.
+fn group_raw_plan(command: &str, mut request: Map<String, Value>) -> CommandPlan {
+    request.insert("id".into(), Value::from(1));
+    request.insert("cmd".into(), Value::String(command.to_string()));
+    CommandPlan::RawCommand(super::raw::RawCommandPlan {
+        request: Value::Object(request),
+        stream: false,
+    })
+}
+
+/// Tab group moves with no `cmux.protocol/2` operation yet use the private
+/// control protocol, like `raw command`, so they work against a headless
+/// daemon with no app running. Every other tab group verb is a v2 operation
+/// (`state.rs`).
+fn parse_tab_group_private(
+    group: &str,
+    action: &str,
+    flags: &mut Flags,
+) -> Result<CommandPlan, UsageError> {
+    let mut request = Map::new();
+    insert_optional_string(&mut request, flags, "transaction", "transaction");
+    request.insert("group".into(), Value::String(group.to_string()));
+    let command = match action {
+        "split" => {
+            request.insert("pane".into(), group_id_value(&flags.required("pane")?));
+            request.insert("edge".into(), Value::String(flags.required("edge")?));
+            if let Some(ratio) = group_float(flags, "ratio")? {
+                request.insert("ratio".into(), ratio);
+            }
+            "move-tab-group-to-split"
+        }
+        "column" => {
+            if let Some(pane) = flags.take("pane") {
+                request.insert("pane".into(), group_id_value(&pane));
+            }
+            if let Some(screen) = group_number(flags, "screen")? {
+                request.insert("screen".into(), screen);
+            }
+            if let Some(column) = group_number(flags, "after-column")? {
+                request.insert("after_column".into(), column);
+            }
+            if let Some(width) = group_float(flags, "width")? {
+                request.insert("width".into(), width);
+            }
+            "move-tab-group-to-column"
+        }
+        "new-workspace" => {
+            insert_optional_string(&mut request, flags, "workspace-group", "workspace_group");
+            if let Some(index) = group_number(flags, "index")? {
+                request.insert("index".into(), index);
+            }
+            "move-tab-group-to-new-workspace"
+        }
+        "unsave" => "unsave-tab-group",
+        _ => return usage("tab group action"),
+    };
+    Ok(group_raw_plan(command, request))
 }
 
 fn parse_raw(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
@@ -2179,13 +2027,14 @@ fn finalize_request(
     if explicit_key.is_some() && class != OperationClass::Mutation {
         return Err(UsageError::new("--idempotency-key is accepted only for mutations"));
     }
-    Ok(CommandPlan::Protocol(RequestPlan {
+    Ok(CommandPlan::Protocol(Box::new(RequestPlan {
         stream: class == OperationClass::StreamOpen,
         operation,
         params,
         idempotency_key: explicit_key,
+        resolve: Vec::new(),
         view: ResponseView::Full,
-    }))
+    })))
 }
 
 fn structural_ancestors(scope: &str) -> &'static [&'static str] {
@@ -2226,15 +2075,8 @@ fn supports_expected_revision(operation: ResourceOperation) -> bool {
                 | ResourceOperation::SessionJournalHookPut
                 | ResourceOperation::SessionJournalProducerPut
                 | ResourceOperation::SessionJournalSegmentSeal
+                | ResourceOperation::LayoutBulk
         )
-}
-
-fn validate_one_of(flag: &str, value: &str, allowed: &[&str]) -> Result<(), UsageError> {
-    if allowed.contains(&value) {
-        Ok(())
-    } else {
-        Err(UsageError::new(format!("{flag} must be one of {}", allowed.join(", "))))
-    }
 }
 
 fn parse_bool(flag: &str, value: &str) -> Result<bool, UsageError> {
@@ -2496,19 +2338,7 @@ fn request_with_required_name(
     selectors: &Selectors,
     flags: &mut Flags,
 ) -> Result<CommandPlan, UsageError> {
-    let mut params = Map::new();
-    params.insert("name".into(), Value::String(flags.required("name")?));
-    if operation == ResourceOperation::TabRename {
-        if let Some(source) = flags.take("source") {
-            validate_one_of("--source", &source, &["user", "auto"])?;
-            params.insert("source".into(), Value::String(source));
-        }
-        insert_optional_string(&mut params, flags, "expected-generation", "expected_generation");
-        if let Some(revision) = flags.take("expected-name-revision") {
-            validate_decimal("--expected-name-revision", &revision)?;
-            params.insert("expected_name_revision".into(), Value::String(revision));
-        }
-    }
+    let params = name_flags::rename_params(operation, flags)?;
     request(operation, selectors, flags, params)
 }
 
@@ -2542,14 +2372,11 @@ fn run_params(
     }
     if let Some(policy) = flags.take("on-exit") {
         match policy.as_str() {
-            "close" | "keep" => {
+            "close" | "keep" | "shell" => {
                 params.insert("on_exit".into(), Value::String(policy));
             }
-            "shell" => {
-                return Err(UsageError::new("--on-exit shell is not supported yet"));
-            }
             _ => {
-                return Err(UsageError::new("--on-exit must be close or keep"));
+                return Err(UsageError::new("--on-exit must be close, keep or shell"));
             }
         }
     }
@@ -3042,31 +2869,6 @@ fn strs(values: &[String]) -> Vec<&str> {
     values.iter().map(String::as_str).collect()
 }
 
-/// `attention next [--after <tab_…>] [--focus]` and `attention list`
-/// (`cli/attention.rs`): a client-side read of `session.snapshot`.
-fn parse_attention(words: &[String], flags: &mut Flags) -> Result<CommandPlan, UsageError> {
-    use super::attention::AttentionPlan;
-    match strs(words).as_slice() {
-        ["next"] => {
-            let after = flags.take("after");
-            if after
-                .as_deref()
-                .is_some_and(|tab| tab.strip_prefix("tab_").is_none_or(str::is_empty))
-            {
-                return Err(UsageError::new("--after takes a tab id (tab_…)"));
-            }
-            let focus = flags.boolean("focus");
-            Ok(CommandPlan::Attention(AttentionPlan::Next { after, focus }))
-        }
-        ["list"] => Ok(CommandPlan::Attention(AttentionPlan::List)),
-        _ => usage("attention action"),
-    }
-}
-
-fn usage<T>(what: &str) -> Result<T, UsageError> {
-    Err(UsageError::new(format!("unknown or incomplete {what}; use --help")))
-}
-
 pub(super) fn run_plugin(global: GlobalArgs, plan: PluginPlan) -> i32 {
     match crate::plugin_manager::execute(
         &plan.positionals,
@@ -3077,15 +2879,6 @@ pub(super) fn run_plugin(global: GlobalArgs, plan: PluginPlan) -> i32 {
         },
         plan.kind,
     ) {
-        Ok(result)
-            if global.output == super::OutputMode::Human
-                && plan.positionals.first().map(String::as_str) == Some("list")
-                && result == json!([]) =>
-        {
-            // An empty list printed nothing at all (bench round 3).
-            println!("{}", no_plugins_line(plan.kind, crate::localization::catalog()));
-            0
-        }
         Ok(result) => super::wire::print_local_success(&result, global.output),
         Err(error) => {
             let value = json!({
@@ -3104,7 +2897,7 @@ pub(super) fn run_agent_hooks(global: GlobalArgs, plan: crate::agent_hook_instal
     if result.failed {
         let error = json!({
             "code": "local.agent_hooks",
-            "message": agent_hooks_failure_message(&result.value),
+            "message": "one or more coding-agent hook operations failed",
             "details": result.value,
             "retryable": false,
         });
@@ -3114,30 +2907,10 @@ pub(super) fn run_agent_hooks(global: GlobalArgs, plan: crate::agent_hook_instal
     }
 }
 
-/// What `cmux agent|sidebar plugin list` prints when no plugin is installed.
-fn no_plugins_line(
-    kind: crate::plugin_manager::PluginKind,
-    catalog: &crate::localization::Catalog,
-) -> String {
-    catalog.pane_cli.no_plugins_installed.replace("{command}", kind.command_prefix())
-}
-
-/// The message of a failed `agent hook install|uninstall|status`: the
-/// operations' own errors (`<provider>: <cause>`), which text output shows
-/// only in the message.
-fn agent_hooks_failure_message(value: &Value) -> String {
-    let errors: Vec<&str> =
-        value["errors"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
-    if errors.is_empty() {
-        return "one or more coding-agent hook operations failed".to_owned();
-    }
-    format!("coding-agent hook operations failed: {}", errors.join("; "))
-}
-
 pub(super) fn run_provider_authority(global: GlobalArgs, plan: ProviderAuthorityPlan) -> i32 {
     let output = global.output;
     let Some(socket) = global.socket else {
-        eprintln!("{}: provider authority install requires --socket", crate::cli::program_name());
+        eprintln!("cmux: provider authority install requires --socket");
         return 2;
     };
     #[cfg(target_os = "linux")]
@@ -3390,35 +3163,118 @@ fn reset_error_starts_with(error: &anyhow::Error, prefixes: &[&str]) -> bool {
 mod tests {
     use super::*;
 
-    /// `cmux agent hook status` text output said only "one or more
-    /// coding-agent hook operations failed" (bench round 3); the cause was
-    /// in `--json` alone.
+    fn raw_request(args: &[&str]) -> Value {
+        match parse(&strings(args), super::super::Surface::CmuxTui).unwrap() {
+            CommandPlan::RawCommand(plan) => plan.request,
+            _ => panic!("group action did not produce a raw command"),
+        }
+    }
+
     #[test]
-    fn w4j_a_hook_failure_message_names_each_cause() {
-        let value = json!({"errors": ["copilot: ~/.copilot/config.json is not valid JSON"]});
-        assert_eq!(
-            agent_hooks_failure_message(&value),
-            "coding-agent hook operations failed: copilot: ~/.copilot/config.json is not valid JSON"
+    fn tab_group_moves_without_a_v2_operation_map_to_private_group_commands() {
+        let split = raw_request(&[
+            "tab", "group", "tgrp_1", "split", "--pane", "pane_ab", "--edge", "right",
+        ]);
+        assert_eq!(split["cmd"], "move-tab-group-to-split");
+        assert_eq!(split["pane"], "pane_ab");
+        let unsave = raw_request(&["tab", "group", "tgrp_1", "unsave"]);
+        assert_eq!(unsave["cmd"], "unsave-tab-group");
+        assert_eq!(unsave["group"], "tgrp_1");
+        let created =
+            protocol(&["tab", "group", "create", "--tabs", "tab_00000000000000000000000000000001"]);
+        assert_eq!(operation(&created), "tab_group.create");
+        let group = protocol(&["workspace", "group", "create", "--name", "Work"]);
+        assert_eq!(operation(&group), "workspace_group.create");
+        assert_eq!(group.params["name"], "Work");
+        let remove = protocol(&[
+            "workspace",
+            "group",
+            "remove",
+            "--workspace",
+            "ws_0123456789abcdef0123456789abcdef",
+        ]);
+        assert_eq!(operation(&remove), "workspace.place");
+        assert!(remove.params["group"].is_null());
+        assert!(
+            parse(&strings(&["tab", "group", "tgrp_1", "explode"]), super::super::Surface::CmuxTui)
+                .is_err()
         );
-        assert_eq!(
-            agent_hooks_failure_message(&json!({"errors": []})),
-            "one or more coding-agent hook operations failed"
+        assert!(
+            parse(&strings(&["tab", "group", "create"]), super::super::Surface::CmuxTui).is_err()
         );
     }
 
-    /// An empty `plugin list` printed nothing at all (bench round 3).
     #[test]
-    fn w4j_an_empty_plugin_list_says_how_to_install_one() {
-        use crate::plugin_manager::PluginKind;
-        let english = crate::localization::catalog_for_locale("en_US.UTF-8");
-        assert_eq!(
-            no_plugins_line(PluginKind::Agent, english),
-            "No plugins are installed. cmux agent plugin install <git-url> installs one."
+    fn browser_open_alias_maps_to_tab_create_browser() {
+        let plan = protocol(&["browser", "open", "https://example.com"]);
+        assert_eq!(operation(&plan), "tab.create_browser");
+        assert_eq!(plan.params["url"], "https://example.com");
+
+        let flagged = protocol(&["browser", "open", "--url", "https://example.com/docs"]);
+        assert_eq!(operation(&flagged), "tab.create_browser");
+        assert_eq!(flagged.params["url"], "https://example.com/docs");
+    }
+
+    #[test]
+    fn browser_open_and_tab_create_browser_take_an_engine() {
+        let chromium = protocol(&["browser", "open", "https://a.test", "--engine", "chromium"]);
+        assert_eq!(chromium.params["engine"], "cef");
+        let chrome = protocol(&[
+            "tab",
+            "create",
+            "browser",
+            "--url",
+            "https://a.test",
+            "--engine",
+            "Chrome",
+        ]);
+        assert_eq!(chrome.params["engine"], "cef");
+        let webkit = protocol(&["browser", "open", "https://a.test", "--engine", "webkit"]);
+        assert_eq!(webkit.params["engine"], "webkit");
+        // No flag: no field, so `browser.defaultEngine` decides.
+        assert!(protocol(&["browser", "open", "https://a.test"]).params.get("engine").is_none());
+        let profile = protocol(&[
+            "browser",
+            "profile",
+            "open",
+            "https://a.test",
+            "--profile",
+            "p",
+            "--engine",
+            "chromium",
+        ]);
+        assert_eq!(profile.params["engine"], "cef");
+        let unknown = strings(&["browser", "open", "https://a.test", "--engine", "gecko"]);
+        assert!(parse(&unknown, super::super::Surface::CmuxTui).is_err());
+    }
+
+    #[test]
+    fn terminal_keep_maps_to_the_private_set_terminal_keep_command() {
+        const TERMINAL: &str = "term_0123456789abcdef0123456789abcdef";
+        let on = raw_request(&["terminal", TERMINAL, "keep", "on"]);
+        assert_eq!(on["cmd"], "set-terminal-keep");
+        assert_eq!(on["terminal_id"], TERMINAL);
+        assert_eq!(on["keep"], true);
+        let off = raw_request(&["terminal", TERMINAL, "keep", "off"]);
+        assert_eq!(off["keep"], false);
+        assert!(
+            parse(&strings(&["terminal", "current", "keep", "on"]), super::super::Surface::CmuxTui)
+                .is_err()
         );
-        let japanese = crate::localization::catalog_for_locale("ja_JP.UTF-8");
-        let line = no_plugins_line(PluginKind::Sidebar, japanese);
-        assert!(line.contains("cmux sidebar plugin install <git-url>"), "{line}");
-        assert_ne!(line, no_plugins_line(PluginKind::Sidebar, english));
+        assert!(
+            parse(
+                &strings(&["terminal", TERMINAL, "keep", "maybe"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                &strings(&["terminal", "term_xyz", "keep", "on"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
+        );
     }
 
     fn strings(values: &[&str]) -> Vec<String> {
@@ -3426,63 +3282,13 @@ mod tests {
     }
 
     #[test]
-    fn server_start_hint_respects_startup_option_arity() {
-        let expected = crate::localization::catalog().local_server.start_options_after_action;
-        for option in [
-            "--ephemeral",
-            "--cloud",
-            "--headless",
-            "--ws-insecure-bind",
-            "--remote",
-            "--remote-ws-insecure-bind",
-            "--remote-ws-trusted-carrier",
-            "--iroh",
-        ] {
-            let error = match parse(&strings(&[option, "server", "start"])) {
-                Err(error) => error,
-                Ok(_) => panic!("misplaced {option} must be rejected"),
-            };
-            assert_eq!(error.0, expected, "{option}");
-        }
-
-        for args in [
-            &["--term", "xterm-256color", "server", "start"][..],
-            &["--term", "server", "server", "start"][..],
-            &["--ephemeral", "--term", "xterm-256color", "server", "start"][..],
-            &["--ephemeral", "--force", "server", "start"][..],
-            &["--ephemeral", "--cwd", "/tmp", "server", "start"][..],
-            &["--ephemeral", "srv", "start"][..],
-        ] {
-            let error = match parse(&strings(args)) {
-                Err(error) => error,
-                Ok(_) => panic!("misplaced startup options must be rejected"),
-            };
-            assert_eq!(error.0, expected, "{args:?}");
-        }
-        for args in [
-            &["--term", "server", "start"][..],
-            &["--ephemeral", "tab", "server", "start"][..],
-            &["--ephemeral", "--", "server", "start"][..],
-            &["--machine-provider-command", "server", "start", "--"][..],
-        ] {
-            let error = match parse(&strings(args)) {
-                Err(error) => error,
-                Ok(_) => panic!("invalid command must be rejected"),
-            };
-            assert_ne!(error.0, expected, "{args:?}");
-        }
-    }
-
-    #[test]
     fn boolean_flag_metadata_matches_tokenizer_contract() {
-        for name in actions::known_flag_names()
-            .into_iter()
-            .filter(|name| actions::arity(name) == Some(actions::Arity::Switch))
-        {
+        for name in BOOLEAN_FLAGS {
+            assert!(is_boolean_flag(name));
             let args = vec!["workspace".into(), "create".into(), format!("--{name}")];
             let tokens = tokenize(&args).expect("metadata flag must tokenize");
-            assert!(tokens.flags.values.contains_key(name));
-            assert_eq!(tokens.flags.values[name], None);
+            assert!(tokens.flags.values.contains_key(*name));
+            assert_eq!(tokens.flags.values[*name], None);
         }
     }
 
@@ -3495,7 +3301,7 @@ mod tests {
 
     #[test]
     fn server_stats_typo_suggests_stats_action() {
-        let error = match parse(&strings(&["server", "stat"])) {
+        let error = match parse(&strings(&["server", "stat"]), super::super::Surface::CmuxTui) {
             Err(error) => error,
             Ok(_) => panic!("unknown server action must be rejected"),
         };
@@ -3511,31 +3317,19 @@ mod tests {
     }
 
     fn protocol(values: &[&str]) -> RequestPlan {
-        match parse(&strings(values)).unwrap() {
-            CommandPlan::Protocol(plan) => plan,
-            CommandPlan::AgentList(plan) => plan.request,
+        match parse(&strings(values), super::super::Surface::CmuxTui).unwrap() {
+            CommandPlan::Protocol(plan) => *plan,
             _ => panic!("expected protocol plan"),
         }
     }
 
-    /// W3-H: a person reads `screen read` as the screen's text; `--details`
-    /// keeps every field of the record. `--json` prints the record either way.
-    #[test]
-    fn w3h_screen_read_shows_text_unless_details_asks_for_the_record() {
-        let plain = protocol(&["terminal", "current", "screen", "read"]);
-        assert_eq!(plain.view, ResponseView::ScreenText);
-        let details = protocol(&["terminal", "current", "screen", "read", "--details"]);
-        assert_eq!(details.view, ResponseView::Full);
-        assert!(details.params.get("details").is_none(), "{:?}", details.params);
-        let show = protocol(&["terminal", "current", "show"]);
-        assert_eq!(show.view, ResponseView::Full);
-    }
-
     #[test]
     fn coding_agent_hook_management_stays_local() {
-        let CommandPlan::AgentHooks(plan) =
-            parse(&strings(&["agent", "hook", "install", "codex", "claude-code"])).unwrap()
-        else {
+        let CommandPlan::AgentHooks(plan) = parse(
+            &strings(&["agent", "hook", "install", "codex", "claude-code"]),
+            super::super::Surface::CmuxTui,
+        )
+        .unwrap() else {
             panic!("expected local agent hook plan");
         };
         assert_eq!(plan.action, crate::agent_hook_install::Action::Install);
@@ -3707,24 +3501,49 @@ mod tests {
         assert_eq!(empty.params["initial_content"], "empty");
     }
 
+    /// Agents pass `--no-focus` out of habit (`cmux open`, other CLIs).
+    /// Creating a workspace never moves focus, so the flag is accepted and
+    /// changes nothing.
+    #[test]
+    fn workspace_create_accepts_no_focus_as_a_no_op() {
+        let plain = protocol(&["workspace", "create", "--name", "w"]);
+        let quiet = protocol(&["workspace", "create", "--no-focus", "--name", "w"]);
+        assert_eq!(quiet.params, plain.params);
+    }
+
     #[test]
     fn creation_correlation_is_bounded_and_scoped() {
         let correlated =
             protocol(&["workspace", "create", "--correlation-key", "creation-attempt-1"]);
         assert_eq!(correlated.params["correlation_key"], "creation-attempt-1");
 
-        assert!(parse(&strings(&["workspace", "create", "--correlation-key="])).is_err());
         assert!(
-            parse(&strings(&["workspace", "create", "--correlation-key", &"x".repeat(129),]))
-                .is_err()
+            parse(
+                &strings(&["workspace", "create", "--correlation-key="]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
         assert!(
-            parse(&strings(&["workspace", "list", "--correlation-key", "creation-attempt-1",]))
-                .is_err()
+            parse(
+                &strings(&["workspace", "create", "--correlation-key", &"x".repeat(129),]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
         assert!(
-            parse(&strings(&["session", "current", "creation", &"x".repeat(129), "resolve",]))
-                .is_err()
+            parse(
+                &strings(&["workspace", "list", "--correlation-key", "creation-attempt-1",]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
+        );
+        assert!(
+            parse(
+                &strings(&["session", "current", "creation", &"x".repeat(129), "resolve",]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
     }
 
@@ -3751,20 +3570,22 @@ mod tests {
 
         for invalid in ["-1", "01", "18446744073709551616"] {
             assert!(
-                parse(&strings(&[
-                    "terminal",
-                    TERMINAL,
-                    "process",
-                    "wait",
-                    "--timeout-ms",
-                    invalid,
-                ]))
+                parse(
+                    &strings(&["terminal", TERMINAL, "process", "wait", "--timeout-ms", invalid,]),
+                    super::super::Surface::CmuxTui
+                )
                 .is_err(),
                 "accepted noncanonical timeout {invalid:?}"
             );
         }
 
-        assert!(parse(&strings(&["terminal", TERMINAL, "wait", "--pattern", "ready"])).is_err());
+        assert!(
+            parse(
+                &strings(&["terminal", TERMINAL, "wait", "--pattern", "ready"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
+        );
         for unreachable in [
             vec!["terminal", TERMINAL, "viewer", "resize", "--cols", "80", "--rows", "24"],
             vec!["terminal", TERMINAL, "viewer", "release"],
@@ -3772,7 +3593,10 @@ mod tests {
             vec!["browser", BROWSER, "viewer", "release"],
             vec!["stream", "stream_0000000000000000000000000000000a", "cancel"],
         ] {
-            assert!(parse(&strings(&unreachable)).is_err(), "{unreachable:?}");
+            assert!(
+                parse(&strings(&unreachable), super::super::Surface::CmuxTui).is_err(),
+                "{unreachable:?}"
+            );
         }
     }
 
@@ -3804,12 +3628,50 @@ mod tests {
         for invalid in ["", "01", "-1", "+1", "18446744073709551616"] {
             let args =
                 ["tab", TAB, "rename", "--name", "logs", "--expected-name-revision", invalid];
-            assert!(parse(&strings(&args)).is_err(), "accepted invalid revision {invalid:?}");
+            assert!(
+                parse(&strings(&args), super::super::Surface::CmuxTui).is_err(),
+                "accepted invalid revision {invalid:?}"
+            );
         }
 
         for invalid in ["", "process", "USER"] {
             let args = ["tab", TAB, "rename", "--name", "logs", "--source", invalid];
-            assert!(parse(&strings(&args)).is_err(), "accepted invalid source {invalid:?}");
+            assert!(
+                parse(&strings(&args), super::super::Surface::CmuxTui).is_err(),
+                "accepted invalid source {invalid:?}"
+            );
+        }
+    }
+
+    /// `notify --workspace ws_…` and `notification create|clear --workspace`
+    /// scope the row to that workspace (`workspace_id`), never the session.
+    #[test]
+    fn notify_workspace_sends_the_workspace_scope() {
+        const WS: &str = "ws_00000000000000000000000000000042";
+        const TERMINAL: &str = "term_00000000000000000000000000000041";
+        let create = protocol(&["notify", "--workspace", WS, "--title", "x"]);
+        assert_eq!(create.operation.name().unwrap(), "notification.create");
+        assert_eq!(create.params["workspace_id"], WS);
+        assert!(create.params.get("terminal_id").is_none());
+        let clear = protocol(&["notify", "--clear", "--workspace", WS]);
+        assert_eq!(clear.operation.name().unwrap(), "notification.clear");
+        assert_eq!(clear.params["workspace_id"], WS);
+        // `current` keeps its session-level meaning.
+        let session = protocol(&["notify", "--clear", "--workspace", "current"]);
+        assert!(session.params.get("workspace_id").is_none());
+        let resource =
+            protocol(&["notification", "create", "--title", "t", "--body", "", "--workspace", WS]);
+        assert_eq!(resource.params["workspace_id"], WS);
+        let resource_clear = protocol(&["notification", "clear", "--workspace", WS]);
+        assert_eq!(resource_clear.params["workspace_id"], WS);
+        for both in [
+            &["notify", "--workspace", WS, "--surface", TERMINAL][..],
+            &["notification", "clear", "--workspace", WS, "--terminal", TERMINAL],
+        ] {
+            assert!(
+                parse(&strings(both), super::super::Surface::CmuxTui).is_err(),
+                "{both:?}: a workspace and a terminal scope together"
+            );
         }
     }
 
@@ -3853,12 +3715,12 @@ mod tests {
             protocol(&["notify", "--clear", "--surface", TERMINAL, "--desktop", "maybe"]);
         assert_eq!(clear_ignores_desktop.operation.name().unwrap(), "notification.clear");
 
-        assert!(
-            parse(&strings(&["notify", "--reply", "--title", "x"])).is_err(),
-            "no reply channel across the link"
-        );
-        // The Mac owns delivery for a machine's rows, so the local banner
-        // switch parses for parity and adds nothing to the request.
+        let reply = protocol(&["notify", "--workspace", "current", "--reply", "--title", "x"]);
+        assert_eq!(reply.params["reply"], true, "a reply banner, for the caller's terminal only");
+        let no_reply = protocol(&["notify", "--workspace", "current", "--title", "x"]);
+        assert!(no_reply.params.get("reply").is_none());
+        // `--desktop false` is a plain `desktop` field (the e2e test reads it
+        // on the event), never classic's `effects` object.
         for parity in [
             &["notify", "--workspace", "current", "--desktop", "false"][..],
             &["notify", "--workspace", "current", "--desktop=true"][..],
@@ -3867,7 +3729,10 @@ mod tests {
             assert_eq!(plan.operation.name().unwrap(), "notification.create");
             assert!(plan.params.get("effects").is_none(), "{parity:?}");
         }
-        match parse(&strings(&["notify", "--workspace", "current", "--desktop", "maybe"])) {
+        match parse(
+            &strings(&["notify", "--workspace", "current", "--desktop", "maybe"]),
+            super::super::Surface::CmuxTui,
+        ) {
             Err(error) => assert_eq!(
                 error.to_string(),
                 "--desktop must be true|false",
@@ -3877,19 +3742,33 @@ mod tests {
         }
         if std::env::var_os("CMUX_TUI_TERMINAL_ID").is_none() {
             assert!(
-                parse(&strings(&["notify", "--clear"])).is_err(),
+                parse(&strings(&["notify", "--clear"]), super::super::Surface::CmuxTui).is_err(),
                 "no implicit whole-session clear"
             );
-            assert!(parse(&strings(&["notify", "--surface", "current"])).is_err());
+            assert!(
+                parse(
+                    &strings(&["notify", "--surface", "current"]),
+                    super::super::Surface::CmuxTui
+                )
+                .is_err()
+            );
         }
-        assert!(parse(&strings(&["notify", "--title", ""])).is_err());
         assert!(
-            parse(&strings(&["notify", "--surface", "not-a-terminal"])).is_err(),
+            parse(&strings(&["notify", "--title", ""]), super::super::Surface::CmuxTui).is_err()
+        );
+        assert!(
+            parse(
+                &strings(&["notify", "--surface", "not-a-terminal"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err(),
             "only this session's terminal ids"
         );
-        assert!(parse(&strings(&["notify", "extra"])).is_err());
+        assert!(parse(&strings(&["notify", "extra"]), super::super::Surface::CmuxTui).is_err());
         let long = "x".repeat(4097);
-        assert!(parse(&strings(&["notify", "--body", &long])).is_err());
+        assert!(
+            parse(&strings(&["notify", "--body", &long]), super::super::Surface::CmuxTui).is_err()
+        );
     }
 
     #[test]
@@ -3982,7 +3861,10 @@ mod tests {
         ] {
             let mut args = vec!["session", SESSION, "journal", "subscribe"];
             args.extend(invalid);
-            assert!(parse(&strings(&args)).is_err(), "accepted {args:?}");
+            assert!(
+                parse(&strings(&args), super::super::Surface::CmuxTui).is_err(),
+                "accepted {args:?}"
+            );
         }
 
         let manifest = r#"{"producer_id":"demo","namespace":"plugin.demo"}"#;
@@ -4123,17 +4005,20 @@ mod tests {
         assert_eq!(second.idempotency_key, None);
 
         assert!(
-            parse(&strings(&[
-                "agent",
-                "hook",
-                "emit",
-                "--source",
-                "Invalid Source",
-                "--event",
-                "Stop",
-                "--payload-json",
-                "{}",
-            ]))
+            parse(
+                &strings(&[
+                    "agent",
+                    "hook",
+                    "emit",
+                    "--source",
+                    "Invalid Source",
+                    "--event",
+                    "Stop",
+                    "--payload-json",
+                    "{}",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
     }
@@ -4175,8 +4060,17 @@ mod tests {
 
         let empty_argument = protocol(&["pane", "current", "run", "--", "printf", ""]);
         assert_eq!(empty_argument.params["argv"], json!(["printf", ""]));
-        assert!(parse(&strings(&["pane", "current", "run", "--", "", "argument"])).is_err());
-        assert!(parse(&strings(&["pane", "current", "run", "echo ok"])).is_err());
+        assert!(
+            parse(
+                &strings(&["pane", "current", "run", "--", "", "argument"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
+        );
+        assert!(
+            parse(&strings(&["pane", "current", "run", "echo ok"]), super::super::Surface::CmuxTui)
+                .is_err()
+        );
     }
 
     #[test]
@@ -4191,48 +4085,16 @@ mod tests {
             let default = protocol(&[scope[0], scope[1], "run", "--", "true"]);
             assert!(default.params.get("on_exit").is_none());
 
-            let shell_policy =
-                parse(&strings(&[scope[0], scope[1], "run", "--on-exit", "shell", "--", "true"]));
+            let shell = protocol(&[scope[0], scope[1], "run", "--on-exit", "shell", "--", "true"]);
+            assert_eq!(shell.params["on_exit"], "shell");
             assert!(
-                shell_policy.is_err_and(|error| error.to_string().contains("not supported yet")),
-                "--on-exit shell must be a typed not-yet-supported usage error"
-            );
-            assert!(
-                parse(&strings(&[scope[0], scope[1], "run", "--on-exit", "sh", "--", "true"]))
-                    .is_err()
-            );
-        }
-    }
-
-    #[test]
-    fn read_run_terminal_reads_take_unwrap_lines_and_new() {
-        const TERMINAL: &str = "term_00000000000000000000000000000008";
-        let plain = protocol(&["terminal", TERMINAL, "screen", "read"]);
-        assert!(plain.params.get("unwrap").is_none());
-        assert!(plain.params.get("lines").is_none());
-
-        let read = protocol(&["terminal", TERMINAL, "read", "--unwrap", "--lines", "50"]);
-        assert_eq!(operation(&read), "terminal.screen.read");
-        assert_eq!(read.params["unwrap"], true);
-        assert_eq!(read.params["lines"], 50);
-        for invalid in ["0", "10001", "-1"] {
-            assert!(
-                parse(&strings(&["terminal", TERMINAL, "screen", "read", "--lines", invalid]))
-                    .is_err(),
-                "accepted --lines {invalid}"
+                parse(
+                    &strings(&[scope[0], scope[1], "run", "--on-exit", "sh", "--", "true"]),
+                    super::super::Surface::CmuxTui
+                )
+                .is_err()
             );
         }
-
-        let copy = protocol(&["terminal", TERMINAL, "copy", "--mode", "scrollback", "--unwrap"]);
-        assert_eq!(operation(&copy), "terminal.copy");
-        assert_eq!(copy.params["unwrap"], true);
-
-        let wait =
-            protocol(&["terminal", TERMINAL, "screen", "wait", "--pattern", "ready", "--new"]);
-        assert_eq!(operation(&wait), "terminal.wait");
-        assert_eq!(wait.params["new"], true);
-        let old = protocol(&["terminal", TERMINAL, "screen", "wait", "--pattern", "ready"]);
-        assert!(old.params.get("new").is_none());
     }
 
     #[test]
@@ -4256,14 +4118,25 @@ mod tests {
         assert_eq!(resumed.params["max_bytes"], 65536);
 
         assert!(
-            parse(&strings(&["terminal", TERMINAL, "output", "read", "--after", "-1"])).is_err()
+            parse(
+                &strings(&["terminal", TERMINAL, "output", "read", "--after", "-1"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
         assert!(
-            parse(&strings(&["terminal", TERMINAL, "output", "read", "--max-bytes", "0"])).is_err()
+            parse(
+                &strings(&["terminal", TERMINAL, "output", "read", "--max-bytes", "0"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
         assert!(
-            parse(&strings(&["terminal", TERMINAL, "output", "read", "--max-bytes", "4194305"]))
-                .is_err()
+            parse(
+                &strings(&["terminal", TERMINAL, "output", "read", "--max-bytes", "4194305"]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
     }
 
@@ -4273,39 +4146,46 @@ mod tests {
         const BROWSER: &str = "browser_00000000000000000000000000000009";
 
         assert!(
-            parse(&strings(&[
-                "terminal", TERMINAL, "mouse", "down", "--row", "1", "--column", "1",
-            ]))
+            parse(
+                &strings(&["terminal", TERMINAL, "mouse", "down", "--row", "1", "--column", "1",]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         assert!(
-            parse(&strings(&[
-                "terminal",
-                TERMINAL,
-                "mouse",
-                "wheel",
-                "--row",
-                "1",
-                "--column",
-                "1",
-                "--delta-rows",
-                "0",
-            ]))
+            parse(
+                &strings(&[
+                    "terminal",
+                    TERMINAL,
+                    "mouse",
+                    "wheel",
+                    "--row",
+                    "1",
+                    "--column",
+                    "1",
+                    "--delta-rows",
+                    "0",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         assert!(
-            parse(&strings(&[
-                "terminal",
-                TERMINAL,
-                "mouse",
-                "move",
-                "--row",
-                "1",
-                "--column",
-                "1",
-                "--modifiers",
-                "super",
-            ]))
+            parse(
+                &strings(&[
+                    "terminal",
+                    TERMINAL,
+                    "mouse",
+                    "move",
+                    "--row",
+                    "1",
+                    "--column",
+                    "1",
+                    "--modifiers",
+                    "super",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         let meta = protocol(&[
@@ -4323,36 +4203,48 @@ mod tests {
         assert_eq!(meta.params["modifiers"], json!(["meta"]));
 
         assert!(
-            parse(&strings(&[
-                "browser", BROWSER, "mouse", "--kind", "down", "--x-px", "1", "--y-px", "1",
-            ]))
+            parse(
+                &strings(&[
+                    "browser", BROWSER, "mouse", "--kind", "down", "--x-px", "1", "--y-px", "1",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         assert!(
-            parse(&strings(&[
-                "browser", BROWSER, "mouse", "--kind", "move", "--x-px", "1", "--y-px", "1",
-                "--button", "left",
-            ]))
+            parse(
+                &strings(&[
+                    "browser", BROWSER, "mouse", "--kind", "move", "--x-px", "1", "--y-px", "1",
+                    "--button", "left",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         assert!(
-            parse(&strings(&[
-                "browser",
-                BROWSER,
-                "wheel",
-                "--delta-x",
-                "0",
-                "--delta-y",
-                "1",
-                "--x-px",
-                "1",
-            ]))
+            parse(
+                &strings(&[
+                    "browser",
+                    BROWSER,
+                    "wheel",
+                    "--delta-x",
+                    "0",
+                    "--delta-y",
+                    "1",
+                    "--x-px",
+                    "1",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         assert!(
-            parse(&strings(&[
-                "browser", BROWSER, "mouse", "--kind", "move", "--x-px", "1", "--y-px", "1",
-            ]))
+            parse(
+                &strings(&[
+                    "browser", BROWSER, "mouse", "--kind", "move", "--x-px", "1", "--y-px", "1",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
         let guarded = protocol(&[
@@ -4370,21 +4262,24 @@ mod tests {
         ]);
         assert_eq!(guarded.params["pointer_frame_seq"], "18446744073709551615");
         assert!(
-            parse(&strings(&[
-                "browser",
-                BROWSER,
-                "wheel",
-                "--delta-x",
-                "0",
-                "--delta-y",
-                "1",
-                "--x-px",
-                "1",
-                "--y-px",
-                "1",
-                "--pointer-frame-seq",
-                "18446744073709551616",
-            ]))
+            parse(
+                &strings(&[
+                    "browser",
+                    BROWSER,
+                    "wheel",
+                    "--delta-x",
+                    "0",
+                    "--delta-y",
+                    "1",
+                    "--x-px",
+                    "1",
+                    "--y-px",
+                    "1",
+                    "--pointer-frame-seq",
+                    "18446744073709551616",
+                ]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
     }
@@ -4393,7 +4288,10 @@ mod tests {
     fn idempotency_is_only_for_mutations() {
         let mutation = protocol(&["workspace", "create"]);
         assert_eq!(mutation.operation.class(), OperationClass::Mutation);
-        let read = parse(&strings(&["workspace", "list", "--idempotency-key", "no"]));
+        let read = parse(
+            &strings(&["workspace", "list", "--idempotency-key", "no"]),
+            super::super::Surface::CmuxTui,
+        );
         assert!(read.is_err());
     }
 
@@ -4401,7 +4299,11 @@ mod tests {
     fn explicit_idempotency_keys_match_the_durable_identifier_contract() {
         for invalid in ["", " ", "\u{00a0}\u{3000}", "key\ncontrol", &"\u{00e9}".repeat(65)] {
             assert!(
-                parse(&strings(&["workspace", "create", "--idempotency-key", invalid])).is_err(),
+                parse(
+                    &strings(&["workspace", "create", "--idempotency-key", invalid]),
+                    super::super::Surface::CmuxTui
+                )
+                .is_err(),
                 "accepted invalid idempotency key {invalid:?}"
             );
         }
@@ -4436,15 +4338,10 @@ mod tests {
         assert_eq!(defaults.params["palette"], Value::Null);
 
         assert!(
-            parse(&strings(&[
-                "client",
-                CLIENT,
-                "metadata",
-                "set",
-                "--name",
-                "cli",
-                "--clear-name",
-            ]))
+            parse(
+                &strings(&["client", CLIENT, "metadata", "set", "--name", "cli", "--clear-name",]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
     }
@@ -4461,59 +4358,20 @@ mod tests {
     #[test]
     fn wrong_resource_id_prefix_is_rejected_locally() {
         assert!(
-            parse(&strings(&["workspace", "pane_33333333333333333333333333333333", "show",]))
-                .is_err()
+            parse(
+                &strings(&["workspace", "pane_33333333333333333333333333333333", "show",]),
+                super::super::Surface::CmuxTui
+            )
+            .is_err()
         );
-    }
-
-    /// `screen create` keeps the focus unless `--focus` (bench round 3,
-    /// T8); `--workspace` places the screen in another workspace.
-    #[test]
-    fn w4j_screen_create_sends_focus_only_when_asked_and_takes_a_workspace() {
-        let plain = protocol(&["screen", "create", "--name", "build"]).params;
-        assert!(plain.get("focus").is_none(), "{plain}");
-        let quiet = protocol(&["screen", "create", "--no-focus"]).params;
-        assert!(quiet.get("focus").is_none(), "{quiet}");
-        let focused = protocol(&["screen", "create", "--focus"]).params;
-        assert_eq!(focused["focus"], true);
-        let workspace = "ws_00000000000000000000000000000004";
-        let placed = protocol(&["screen", "create", "--workspace", workspace]).params;
-        assert_eq!(placed["workspace"], workspace);
-    }
-
-    /// `--state` takes the shared status words: `done` and `idle` both ask
-    /// the daemon for `idle` (the unread marker tells them apart), `ended`
-    /// asks for the daemon's `done` (a session that ended).
-    #[test]
-    fn w4j_agent_list_state_takes_the_shared_status_words() {
-        const TERMINAL: &str = "term_55555555555555555555555555555555";
-        for (status, daemon) in [
-            ("done", "idle"),
-            ("idle", "idle"),
-            ("ended", "done"),
-            ("working", "working"),
-            ("blocked", "blocked"),
-            ("unknown", "unknown"),
-        ] {
-            let CommandPlan::AgentList(list) =
-                parse(&strings(&["agent", "list", "--terminal", TERMINAL, "--state", status]))
-                    .unwrap()
-            else {
-                panic!("agent list is an agent list plan");
-            };
-            assert_eq!(list.request.params["state"], daemon, "--state {status}");
-            assert_eq!(list.status, Some(status));
-        }
-        assert!(parse(&strings(&["agent", "list", "--state", "busy"])).is_err());
     }
 
     #[test]
     fn agent_commands_use_canonical_public_states() {
         const TERMINAL: &str = "term_55555555555555555555555555555555";
-        // agent list --state takes the shared status words and maps them
-        // (w4j_agent_list_state_takes_the_shared_status_words); agent report
-        // takes the daemon state.
         for state in ["working", "blocked", "idle", "done", "unknown"] {
+            let list = protocol(&["agent", "list", "--terminal", TERMINAL, "--state", state]);
+            assert_eq!(list.params["state"], state);
             let report = protocol(&[
                 "agent",
                 "report",
@@ -4528,16 +4386,19 @@ mod tests {
         }
         for noncanonical in ["running", "waiting", "error"] {
             assert!(
-                parse(&strings(&[
-                    "agent",
-                    "report",
-                    "--terminal",
-                    TERMINAL,
-                    "--state",
-                    noncanonical,
-                    "--source",
-                    "socket",
-                ]))
+                parse(
+                    &strings(&[
+                        "agent",
+                        "report",
+                        "--terminal",
+                        TERMINAL,
+                        "--state",
+                        noncanonical,
+                        "--source",
+                        "socket",
+                    ]),
+                    super::super::Surface::CmuxTui
+                )
                 .is_err(),
                 "accepted noncanonical agent state {noncanonical:?}"
             );
@@ -4547,11 +4408,10 @@ mod tests {
     #[test]
     fn old_hyphenated_action_is_not_a_nested_selector() {
         assert!(
-            parse(&strings(&[
-                "terminal",
-                "term_55555555555555555555555555555555",
-                "history-clear",
-            ]))
+            parse(
+                &strings(&["terminal", "term_55555555555555555555555555555555", "history-clear",]),
+                super::super::Surface::CmuxTui
+            )
             .is_err()
         );
     }
@@ -4560,7 +4420,7 @@ mod tests {
     fn sensitive_renderer_grant_has_no_public_path() {
         for scope in ["terminal", "tab", "client"] {
             let args = strings(&[scope, "renderer", "grant", "create"]);
-            assert!(parse(&args).is_err());
+            assert!(parse(&args, super::super::Surface::CmuxTui).is_err());
         }
         let raw = protocol(&[
             "raw",
@@ -4596,7 +4456,9 @@ mod tests {
         ];
         let mut seen = std::collections::BTreeSet::new();
         for (args, operation) in cases {
-            let CommandPlan::Plugin(plan) = parse(&strings(&args)).unwrap() else {
+            let CommandPlan::Plugin(plan) =
+                parse(&strings(&args), super::super::Surface::CmuxTui).unwrap()
+            else {
                 panic!("{operation} did not stay local");
             };
             assert!(!plan.positionals.is_empty());
@@ -4630,7 +4492,9 @@ mod tests {
             (vec!["agent", "plugin", "use", "--builtin"], true),
         ];
         for (args, builtin) in cases {
-            let CommandPlan::Plugin(plan) = parse(&strings(&args)).unwrap() else {
+            let CommandPlan::Plugin(plan) =
+                parse(&strings(&args), super::super::Surface::CmuxTui).unwrap()
+            else {
                 panic!("agent plugin command did not stay local: {args:?}");
             };
             assert_eq!(plan.kind, crate::plugin_manager::PluginKind::Agent);
@@ -4638,804 +4502,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn every_safe_transport_operation_has_a_noun_first_path() {
-        const MACHINE: &str = "machine_00000000000000000000000000000001";
-        const SESSION: &str = "session_00000000000000000000000000000002";
-        const CLIENT: &str = "client_00000000000000000000000000000003";
-        const WORKSPACE: &str = "ws_00000000000000000000000000000004";
-        const SCREEN: &str = "screen_00000000000000000000000000000005";
-        const PANE: &str = "pane_00000000000000000000000000000006";
-        const TAB: &str = "tab_00000000000000000000000000000007";
-        const TERMINAL: &str = "term_00000000000000000000000000000008";
-        const BROWSER: &str = "browser_00000000000000000000000000000009";
-        const PAIRING: &str = "pairing_0000000000000000000000000000000b";
-        const PROJECTION: &str = "projection_0000000000000000000000000000000c";
-        const VIEW: &str = "sidebar_view_0000000000000000000000000000000d";
-
-        let cases: Vec<(Vec<&str>, &str)> = vec![
-            (vec!["machine", "list"], "machine.list"),
-            (vec!["machine", MACHINE, "show"], "machine.get"),
-            (vec!["machine", MACHINE, "session", "list"], "session.list"),
-            (vec!["machine", MACHINE, "session", SESSION, "open"], "session.open"),
-            (vec!["session", SESSION, "show"], "session.get"),
-            (vec!["session", SESSION, "snapshot"], "session.snapshot"),
-            (
-                vec!["session", SESSION, "creation", "create-42", "resolve"],
-                "session.creation.resolve",
-            ),
-            (
-                vec!["session", SESSION, "events", "--generation", "g1", "--revision", "3"],
-                "session.events",
-            ),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "journal",
-                    "read",
-                    "--from",
-                    "beginning",
-                    "--kinds",
-                    "pane.*,tab.focus",
-                ],
-                "session.journal.subscribe",
-            ),
-            (
-                vec!["session", SESSION, "journal", "producer", "list"],
-                "session.journal.producer.list",
-            ),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "journal",
-                    "producer",
-                    "put",
-                    "--manifest-json",
-                    r#"{"producer_id":"demo","namespace":"plugin.demo"}"#,
-                ],
-                "session.journal.producer.put",
-            ),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "journal",
-                    "append",
-                    "--event-json",
-                    r#"{"producer_id":"demo","payload":{"ready":true}}"#,
-                ],
-                "session.journal.append",
-            ),
-            (vec!["session", SESSION, "journal", "hook", "list"], "session.journal.hook.list"),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "journal",
-                    "hook",
-                    "put",
-                    "--manifest-json",
-                    r#"{"hook_id":"demo_hook","manifest_version":1}"#,
-                ],
-                "session.journal.hook.put",
-            ),
-            (
-                vec!["session", SESSION, "journal", "checkpoint", "create"],
-                "session.journal.checkpoint.create",
-            ),
-            (
-                vec!["session", SESSION, "journal", "checkpoint", "list"],
-                "session.journal.checkpoint.list",
-            ),
-            (
-                vec!["session", SESSION, "journal", "restore", "preview", "--checkpoint", "latest"],
-                "session.journal.restore.preview",
-            ),
-            (
-                vec!["session", SESSION, "journal", "segment", "list"],
-                "session.journal.segment.list",
-            ),
-            (
-                vec!["session", SESSION, "journal", "segment", "seal", "--through", "42"],
-                "session.journal.segment.seal",
-            ),
-            (vec!["session", SESSION, "ping"], "session.ping"),
-            (vec!["session", SESSION, "shutdown", "--force"], "session.shutdown"),
-            (vec!["session", SESSION, "config", "reload"], "session.reload_config"),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "terminal",
-                    "defaults",
-                    "set",
-                    "--foreground",
-                    "#ffffff",
-                    "--background",
-                    "#000000",
-                    "--cursor",
-                    "#aaaaaa",
-                    "--selection-background",
-                    "#111111",
-                    "--selection-foreground",
-                    "#eeeeee",
-                    "--cursor-style",
-                    "bar",
-                    "--cursor-blink",
-                    "true",
-                    "--palette",
-                    "{\"0\":\"#000000\",\"255\":\"#ffffff\"}",
-                    "--complete",
-                ],
-                "session.terminal_defaults.update",
-            ),
-            (vec!["client", "list"], "client.list"),
-            (vec!["client", CLIENT, "show"], "client.get"),
-            (
-                vec!["client", CLIENT, "metadata", "set", "--name", "cli", "--kind", "automation"],
-                "client.metadata.update",
-            ),
-            (
-                vec![
-                    "client",
-                    CLIENT,
-                    "sizing",
-                    "set",
-                    "--terminal",
-                    TERMINAL,
-                    "--enabled",
-                    "true",
-                    "--exclusive",
-                    "true",
-                ],
-                "client.sizing.set",
-            ),
-            (
-                vec!["client", CLIENT, "sizing", "release", "--terminal", TERMINAL],
-                "client.sizing.release",
-            ),
-            (
-                vec![
-                    "client",
-                    CLIENT,
-                    "cell",
-                    "pixels",
-                    "set",
-                    "--width-px",
-                    "8",
-                    "--height-px",
-                    "16",
-                ],
-                "client.cell_pixels.set",
-            ),
-            (vec!["client", CLIENT, "detach"], "client.detach"),
-            (
-                vec!["session", SESSION, "window", "title", "set", "--title", "build"],
-                "session.window.title.set",
-            ),
-            (vec!["session", SESSION, "window", "title", "clear"], "session.window.title.clear"),
-            (vec!["pairing", "request", "list"], "pairing_request.list"),
-            (vec!["pairing", "request", PAIRING, "respond", "accept"], "pairing_request.resolve"),
-            (vec!["projection", PROJECTION, "show"], "frontend_projection.get"),
-            (
-                vec![
-                    "projection",
-                    PROJECTION,
-                    "put",
-                    "--projection",
-                    "{\"sidebar\":\"compact\"}",
-                    "--frontend-id",
-                    "cmux-cli",
-                    "--window-id",
-                    "window-1",
-                    "--generation",
-                    "launch-1",
-                    "--expected-projection-revision",
-                    "7",
-                ],
-                "frontend_projection.put",
-            ),
-            (vec!["workspace", "list"], "workspace.list"),
-            (vec!["workspace", WORKSPACE, "show"], "workspace.get"),
-            (
-                vec![
-                    "workspace",
-                    "create",
-                    "--empty",
-                    "--name",
-                    "empty",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "workspace.create",
-            ),
-            (vec!["workspace", WORKSPACE, "rename", "--name", "api"], "workspace.rename"),
-            (vec!["workspace", WORKSPACE, "move", "--index", "2"], "workspace.move"),
-            (vec!["workspace", WORKSPACE, "focus"], "workspace.focus"),
-            (vec!["workspace", WORKSPACE, "close"], "workspace.close"),
-            (
-                vec![
-                    "workspace",
-                    WORKSPACE,
-                    "run",
-                    "--cwd",
-                    "/tmp",
-                    "--name",
-                    "tests",
-                    "--cols",
-                    "100",
-                    "--rows",
-                    "40",
-                    "--on-exit",
-                    "keep",
-                    "--correlation-key",
-                    "create-42",
-                    "--",
-                    "cargo",
-                    "test",
-                ],
-                "workspace.run",
-            ),
-            (
-                vec!["workspace", WORKSPACE, "layout", "apply", "--layout", "{\"kind\":\"leaf\"}"],
-                "workspace.layout.apply",
-            ),
-            (vec!["screen", "list"], "screen.list"),
-            (vec!["screen", SCREEN, "show"], "screen.get"),
-            (
-                vec![
-                    "screen",
-                    "create",
-                    "--name",
-                    "build",
-                    "--focus",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "screen.create",
-            ),
-            (vec!["screen", SCREEN, "rename", "--name", "tests"], "screen.rename"),
-            (vec!["screen", SCREEN, "focus"], "screen.focus"),
-            (vec!["screen", SCREEN, "close"], "screen.close"),
-            (vec!["screen", SCREEN, "layout", "export"], "screen.layout.export"),
-            (
-                vec![
-                    "screen",
-                    SCREEN,
-                    "layout",
-                    "undo",
-                    "--confirm-close",
-                    "--confirmation-token",
-                    "layout-preview-token",
-                ],
-                "screen.layout.undo",
-            ),
-            (vec!["pane", "list"], "pane.list"),
-            (vec!["pane", PANE, "show"], "pane.get"),
-            (
-                vec![
-                    "pane",
-                    "create",
-                    "--cwd",
-                    "/tmp",
-                    "--cols",
-                    "80",
-                    "--rows",
-                    "24",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "pane.create",
-            ),
-            (
-                vec![
-                    "pane",
-                    PANE,
-                    "split",
-                    "--right",
-                    "--ratio",
-                    "0.5",
-                    "--viewport-width",
-                    "0.5",
-                    "--cwd",
-                    "/tmp",
-                    "--cols",
-                    "80",
-                    "--rows",
-                    "24",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "pane.split",
-            ),
-            (vec!["pane", PANE, "rename", "--name", "server"], "pane.rename"),
-            (vec!["pane", PANE, "focus"], "pane.focus"),
-            (vec!["pane", PANE, "focus", "direction", "right"], "pane.focus_direction"),
-            (vec!["pane", PANE, "neighbor", "left"], "pane.neighbor.get"),
-            (
-                vec![
-                    "pane",
-                    PANE,
-                    "swap",
-                    "--other-workspace",
-                    WORKSPACE,
-                    "--other-screen",
-                    SCREEN,
-                    "--other-pane",
-                    PANE,
-                ],
-                "pane.swap",
-            ),
-            (vec!["pane", PANE, "zoom", "--enabled", "true"], "pane.zoom"),
-            (
-                vec![
-                    "pane",
-                    PANE,
-                    "split",
-                    "ratio",
-                    "set",
-                    "--split",
-                    "split_0000000000000000000000000000000f",
-                    "--ratio",
-                    "0.5",
-                ],
-                "pane.split_ratio.set",
-            ),
-            (
-                vec!["pane", PANE, "viewport", "width", "set", "--columns", "80"],
-                "pane.viewport_width.set",
-            ),
-            (vec!["pane", PANE, "close"], "pane.close"),
-            (
-                vec![
-                    "pane",
-                    PANE,
-                    "run",
-                    "--cwd",
-                    "/tmp",
-                    "--name",
-                    "make",
-                    "--cols",
-                    "90",
-                    "--rows",
-                    "30",
-                    "--on-exit",
-                    "keep",
-                    "--correlation-key",
-                    "create-42",
-                    "--",
-                    "make",
-                    "test",
-                ],
-                "pane.run",
-            ),
-            (vec!["tab", "list"], "tab.list"),
-            (vec!["tab", TAB, "show"], "tab.get"),
-            (
-                vec![
-                    "tab",
-                    "create",
-                    "terminal",
-                    "--cwd",
-                    "/tmp",
-                    "--name",
-                    "shell",
-                    "--cols",
-                    "80",
-                    "--rows",
-                    "24",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "tab.create_terminal",
-            ),
-            (
-                vec![
-                    "tab",
-                    "create",
-                    "browser",
-                    "--url",
-                    "https://example.com",
-                    "--name",
-                    "docs",
-                    "--width-px",
-                    "1200",
-                    "--height-px",
-                    "800",
-                    "--correlation-key",
-                    "create-42",
-                ],
-                "tab.create_browser",
-            ),
-            (
-                vec![
-                    "tab",
-                    TAB,
-                    "rename",
-                    "--name",
-                    "logs",
-                    "--source",
-                    "auto",
-                    "--expected-generation",
-                    "daemon",
-                    "--expected-name-revision",
-                    "0",
-                ],
-                "tab.rename",
-            ),
-            (
-                vec![
-                    "tab",
-                    TAB,
-                    "move",
-                    "--workspace",
-                    WORKSPACE,
-                    "--screen",
-                    SCREEN,
-                    "--pane",
-                    PANE,
-                    "--index",
-                    "0",
-                ],
-                "tab.move",
-            ),
-            (vec!["tab", TAB, "focus"], "tab.focus"),
-            (vec!["tab", TAB, "close"], "tab.close"),
-            (vec!["terminal", "list"], "terminal.list"),
-            (vec!["terminal", TERMINAL, "show"], "terminal.get"),
-            (vec!["terminal", TERMINAL, "write", "--text", "hello"], "terminal.input.write"),
-            (vec!["terminal", TERMINAL, "keys", "ctrl-c"], "terminal.input.keys"),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "mouse",
-                    "down",
-                    "--row",
-                    "4",
-                    "--column",
-                    "7",
-                    "--button",
-                    "left",
-                    "--modifiers",
-                    "shift,meta",
-                ],
-                "terminal.input.mouse",
-            ),
-            (vec!["terminal", TERMINAL, "focus", "in"], "terminal.input.focus"),
-            (
-                vec!["terminal", TERMINAL, "screen", "read", "--unwrap", "--lines", "5"],
-                "terminal.screen.read",
-            ),
-            (vec!["terminal", TERMINAL, "state", "read"], "terminal.state.read"),
-            (
-                vec![
-                    "terminal", TERMINAL, "history", "read", "--before", "0", "--limit", "100",
-                    "--styled",
-                ],
-                "terminal.history.read",
-            ),
-            (vec!["terminal", TERMINAL, "history", "clear"], "terminal.history.clear"),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "output",
-                    "read",
-                    "--after",
-                    "4096",
-                    "--max-bytes",
-                    "65536",
-                ],
-                "terminal.output_read",
-            ),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "screen",
-                    "wait",
-                    "--pattern",
-                    "ready",
-                    "--timeout-ms",
-                    "5000",
-                    "--new",
-                ],
-                "terminal.wait",
-            ),
-            (vec!["terminal", TERMINAL, "copy", "--mode", "screen", "--unwrap"], "terminal.copy"),
-            (vec!["terminal", TERMINAL, "process", "show"], "terminal.process.get"),
-            (
-                vec!["terminal", TERMINAL, "process", "wait", "--timeout-ms", "5000"],
-                "terminal.wait_exit",
-            ),
-            (
-                vec!["terminal", TERMINAL, "viewport", "scroll", "--delta-rows", "-3"],
-                "terminal.viewport.scroll",
-            ),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "move",
-                    "--workspace",
-                    WORKSPACE,
-                    "--screen",
-                    SCREEN,
-                    "--pane",
-                    PANE,
-                    "--index",
-                    "1",
-                ],
-                "terminal.move",
-            ),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "project",
-                    "--workspace",
-                    WORKSPACE,
-                    "--screen",
-                    SCREEN,
-                    "--pane",
-                    PANE,
-                    "--index",
-                    "1",
-                    "--name",
-                    "mirror",
-                ],
-                "terminal.project",
-            ),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "attach",
-                    "--cols",
-                    "100",
-                    "--rows",
-                    "40",
-                    "--read-only",
-                ],
-                "terminal.attach",
-            ),
-            (vec!["terminal", TERMINAL, "close"], "terminal.close"),
-            (vec!["browser", "list"], "browser.list"),
-            (vec!["browser", BROWSER, "show"], "browser.get"),
-            (
-                vec!["browser", BROWSER, "navigate", "--url", "https://example.com"],
-                "browser.navigate",
-            ),
-            (vec!["browser", BROWSER, "back"], "browser.back"),
-            (vec!["browser", BROWSER, "forward"], "browser.forward"),
-            (vec!["browser", BROWSER, "reload"], "browser.reload"),
-            (vec!["browser", BROWSER, "activate"], "browser.activate"),
-            (
-                vec![
-                    "browser",
-                    BROWSER,
-                    "key",
-                    "--key",
-                    "Enter",
-                    "--kind",
-                    "press",
-                    "--modifiers",
-                    "shift,meta",
-                ],
-                "browser.input.key",
-            ),
-            (vec!["browser", BROWSER, "text", "--text", "hello"], "browser.input.text"),
-            (
-                vec![
-                    "browser",
-                    BROWSER,
-                    "mouse",
-                    "--kind",
-                    "down",
-                    "--x-px",
-                    "10",
-                    "--y-px",
-                    "20",
-                    "--button",
-                    "left",
-                    "--click-count",
-                    "2",
-                    "--pointer-frame-seq",
-                    "42",
-                ],
-                "browser.input.mouse",
-            ),
-            (
-                vec![
-                    "browser",
-                    BROWSER,
-                    "wheel",
-                    "--delta-x",
-                    "1",
-                    "--delta-y",
-                    "120",
-                    "--x-px",
-                    "10",
-                    "--y-px",
-                    "20",
-                    "--pointer-frame-seq",
-                    "42",
-                ],
-                "browser.input.wheel",
-            ),
-            (
-                vec!["browser", BROWSER, "attach", "--width-px", "1200", "--height-px", "800"],
-                "browser.attach",
-            ),
-            (vec!["browser", BROWSER, "close"], "browser.close"),
-            (vec!["notification", "list", "--limit", "100"], "notification.list"),
-            (
-                vec![
-                    "notification",
-                    "create",
-                    "--subtitle",
-                    "api",
-                    "--title",
-                    "done",
-                    "--body",
-                    "tests passed",
-                    "--level",
-                    "success",
-                    "--terminal",
-                    TERMINAL,
-                ],
-                "notification.create",
-            ),
-            (vec!["agent", "list", "--terminal", TERMINAL, "--state", "working"], "agent.list"),
-            (
-                vec![
-                    "agent",
-                    "report",
-                    "--terminal",
-                    TERMINAL,
-                    "--state",
-                    "working",
-                    "--source",
-                    "socket",
-                    "--source-session",
-                    "job-1",
-                ],
-                "agent.report",
-            ),
-            (vec!["sidebar", "view", "show", "--view", VIEW], "sidebar_view.get"),
-            (
-                vec!["sidebar", "view", "ensure", "--cols", "30", "--rows", "40", "--relaunch"],
-                "sidebar_view.ensure",
-            ),
-            (vec!["sidebar", "view", "attach", "--view", VIEW], "sidebar_view.attach"),
-            (vec!["sidebar", "view", "input", "--view", VIEW, "--text", "j"], "sidebar_view.input"),
-            (
-                vec!["sidebar", "view", "resize", "--view", VIEW, "--cols", "30", "--rows", "40"],
-                "sidebar_view.resize",
-            ),
-            (vec!["sidebar", "view", "reload", "--view", VIEW], "sidebar_view.reload"),
-            (
-                vec![
-                    "notification",
-                    "ack",
-                    "notification_00000000000000000000000000000041",
-                    "--client",
-                    "mac-1",
-                ],
-                "notification.ack",
-            ),
-            (
-                vec![
-                    "notification",
-                    "clear",
-                    "--terminal",
-                    "term_00000000000000000000000000000041",
-                ],
-                "notification.clear",
-            ),
-        ];
-
-        assert_eq!(cases.len(), 120);
-        let catalog = operation_catalog();
-        assert_eq!(catalog["operations"].as_object().unwrap().len(), 127);
-        let mut seen = std::collections::BTreeSet::new();
-        let mut covered_fields = BTreeMap::<&str, std::collections::BTreeSet<String>>::new();
-        for (args, expected) in &cases {
-            let plan = protocol(args);
-            assert_eq!(operation(&plan), *expected, "{args:?}");
-            assert_plan_matches_catalog(&plan, expected, &catalog);
-            assert!(seen.insert(*expected), "duplicate operation case {expected}");
-            record_covered_fields(&plan, expected, &catalog, &mut covered_fields);
-
-            if catalog["operations"][expected]["params"]["fields"]["expected_revision"].is_object()
-            {
-                let mut with_revision = args.clone();
-                let insert_at = with_revision
-                    .iter()
-                    .position(|value| *value == "--")
-                    .unwrap_or(with_revision.len());
-                with_revision.splice(insert_at..insert_at, ["--expected-revision", "7"]);
-                let revised = protocol(&with_revision);
-                assert_eq!(
-                    revised.params["expected_revision"], "7",
-                    "{expected} did not expose optimistic concurrency"
-                );
-                assert_plan_matches_catalog(&revised, expected, &catalog);
-                record_covered_fields(&revised, expected, &catalog, &mut covered_fields);
-            }
-        }
-        for (args, expected) in [
-            (vec!["workspace", WORKSPACE, "run", "shell", "printf ok"], "workspace.run"),
-            (vec!["pane", PANE, "run", "shell", "printf ok"], "pane.run"),
-            (
-                vec![
-                    "session",
-                    SESSION,
-                    "journal",
-                    "subscribe",
-                    "--cursor-session",
-                    SESSION,
-                    "--sequence",
-                    "42",
-                ],
-                "session.journal.subscribe",
-            ),
-            (vec!["terminal", TERMINAL, "write", "--bytes-base64", "AA=="], "terminal.input.write"),
-            (
-                vec![
-                    "terminal",
-                    TERMINAL,
-                    "mouse",
-                    "wheel",
-                    "--row",
-                    "4",
-                    "--column",
-                    "7",
-                    "--delta-rows",
-                    "-2",
-                ],
-                "terminal.input.mouse",
-            ),
-        ] {
-            let plan = protocol(&args);
-            record_covered_fields(&plan, expected, &catalog, &mut covered_fields);
-        }
-        let expected = catalog["operations"]
-            .as_object()
-            .unwrap()
-            .keys()
-            .filter(|name| {
-                !matches!(
-                    name.as_str(),
-                    "browser.viewer.release"
-                        | "browser.viewer.resize"
-                        | "request.cancel"
-                        | "stream.cancel"
-                        | "terminal.renderer_grant.create"
-                        | "terminal.viewer.release"
-                        | "terminal.viewer.resize"
-                )
-            })
-            .map(String::as_str)
-            .collect::<std::collections::BTreeSet<_>>();
-        assert_eq!(seen, expected, "safe CLI operation coverage drifted from the catalog");
-        for operation in &expected {
-            let catalog_fields = catalog["operations"][operation]["params"]["fields"]
-                .as_object()
-                .unwrap()
-                .keys()
-                .cloned()
-                .collect::<std::collections::BTreeSet<_>>();
-            assert_eq!(
-                covered_fields.get(operation).cloned().unwrap_or_default(),
-                catalog_fields,
-                "{operation} has catalog fields with no exercised CLI representation"
-            );
-        }
-    }
+    mod argv_tail_tests;
+    mod name_source_tests;
+    mod split_focus_tests;
+    mod transport_path_coverage_tests;
 
     fn record_covered_fields<'a>(
         plan: &RequestPlan,

@@ -37,8 +37,7 @@ pub(crate) fn invocation(args: &[OsString]) -> Option<&[OsString]> {
 pub(crate) fn run(args: &[OsString]) -> i32 {
     let messages = &crate::localization::catalog().agent_wrapper;
     let path = std::env::var_os("PATH").unwrap_or_default();
-    let shim_dir =
-        current_executable().ok().and_then(|exe| crate::own_build_helpers::wrapper_shim_dir(&exe));
+    let shim_dir = shim_directory();
     let Some(codex) = find_real_codex(&path, shim_dir.as_deref()) else {
         eprintln!("{}", messages.agent_not_found);
         return 127;
@@ -46,6 +45,9 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
 
     let mut command = Command::new(&codex);
     command.env("PATH", path_without_shims(&path, shim_dir.as_deref()));
+    // The arguments as given, before the hooks are added (see claude_wrapper).
+    command
+        .env(crate::claude_wrapper::AGENT_ARGS_ENV, crate::claude_wrapper::agent_args_json(args));
     let mut launch_args = args.to_vec();
     if should_inject(args, |name| std::env::var_os(name)) {
         match prepare_hooks(args) {
@@ -62,6 +64,20 @@ pub(crate) fn run(args: &[OsString]) -> i32 {
     126
 }
 
+/// PATH for pane processes: the Codex shim directory first, then the server's
+/// PATH. The Claude shim uses the same directory, so both are available from
+/// one environment entry.
+pub(crate) fn pane_path() -> Option<String> {
+    let dir = shim_directory()?;
+    let executable = current_executable().ok()?;
+    install_shim(&dir, &executable).ok()?;
+    path_with_shim_first(&std::env::var_os("PATH").unwrap_or_default(), &dir)?.into_string().ok()
+}
+
+pub(crate) fn shim_directory() -> Option<PathBuf> {
+    agent_hook_install::runtime_cmux_tui_data_home().map(|home| home.join("shims"))
+}
+
 fn current_executable() -> anyhow::Result<PathBuf> {
     let executable = std::env::current_exe().context("resolve the cmux-tui executable")?;
     Ok(executable.canonicalize().unwrap_or(executable))
@@ -73,7 +89,7 @@ fn prepare_hooks(args: &[OsString]) -> anyhow::Result<Option<Vec<OsString>>> {
     if cmux_tui_core::platform::descends_from_codex_app_server_daemon() {
         return Ok(None);
     }
-    let Some((socket, Some(terminal))) = crate::hook_helper::session_route() else {
+    let Some((socket, Some(terminal))) = crate::hook_helper::session_route("codex") else {
         return Ok(None);
     };
     if !fs::metadata(&socket).is_ok_and(|metadata| metadata.file_type().is_socket()) {
@@ -130,6 +146,11 @@ fn path_without_shims(path: &OsStr, shim_dir: Option<&Path>) -> OsString {
     std::env::join_paths(kept).unwrap_or_else(|_| path.to_owned())
 }
 
+fn path_with_shim_first(path: &OsStr, shim_dir: &Path) -> Option<OsString> {
+    let inherited = std::env::split_paths(path).filter(|dir| dir != shim_dir);
+    std::env::join_paths(std::iter::once(shim_dir.to_path_buf()).chain(inherited)).ok()
+}
+
 fn is_shim_directory(dir: &Path, shim_dir: Option<&Path>) -> bool {
     let Some(shim_dir) = shim_dir else { return false };
     dir == shim_dir
@@ -148,8 +169,7 @@ fn is_codex_shim(path: &Path) -> bool {
         })
 }
 
-/// Writes `<dir>/codex` (0700 in a 0700 directory) when its content changed.
-pub(crate) fn install_shim(dir: &Path, executable: &Path) -> anyhow::Result<PathBuf> {
+fn install_shim(dir: &Path, executable: &Path) -> anyhow::Result<PathBuf> {
     fs::create_dir_all(dir).context("create the shim directory")?;
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     let path = dir.join("codex");
@@ -305,75 +325,5 @@ mod launch_classification {
             return MANAGEMENT.contains(&argument.as_str());
         }
         false
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn os(args: &[&str]) -> Vec<OsString> {
-        args.iter().map(OsString::from).collect()
-    }
-
-    #[test]
-    fn codex_wrapper_injects_session_entrypoints_only() {
-        let env = |overrides: &'static [(&'static str, &'static str)]| {
-            move |name: &str| {
-                overrides.iter().find(|(key, _)| *key == name).map(|(_, value)| (*value).into())
-            }
-        };
-        assert!(!should_inject(&os(&["--version"]), env(&[])));
-        assert!(!should_inject(&os(&["mcp", "list"]), env(&[])));
-        assert!(should_inject(&os(&[]), env(&[])));
-        assert!(should_inject(&os(&["exec", "hello"]), env(&[])));
-        assert!(should_inject(&os(&["resume", "--last"]), env(&[])));
-        assert!(!should_inject(&os(&[]), env(&[(HOOKS_DISABLED_ENV, "1")])), "opt-out");
-    }
-
-    #[test]
-    fn codex_wrapper_preserves_session_config_and_prompt_arguments() {
-        assert_eq!(
-            hoist_session_global_args(&os(&[
-                "-c",
-                "model=\"root\"",
-                "exec",
-                "--image",
-                "--config=picture",
-                "--enable",
-                "foo",
-                "-cmodel=\"child\"",
-                "--",
-                "-c",
-                "prompt"
-            ])),
-            os(&[
-                "-c",
-                "model=\"root\"",
-                "--enable",
-                "foo",
-                "-cmodel=\"child\"",
-                "exec",
-                "--image",
-                "--config=picture",
-                "--",
-                "-c",
-                "prompt"
-            ]),
-        );
-        for args in [
-            os(&["a", "diff"]),
-            os(&["--", "exec", "-c", "prompt"]),
-            os(&["a prompt", "--config=x"]),
-        ] {
-            assert_eq!(hoist_session_global_args(&args), args);
-        }
-    }
-
-    #[test]
-    fn codex_wrapper_shim_selects_only_the_hidden_verb() {
-        let args = os(&["agent", "codex-wrapper", "exec"]);
-        assert_eq!(invocation(&args), Some(&args[2..]));
-        assert_eq!(invocation(&os(&["agent", "list"])), None);
     }
 }

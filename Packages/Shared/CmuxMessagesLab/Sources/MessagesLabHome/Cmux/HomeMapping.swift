@@ -1,4 +1,5 @@
 import CmuxHomeCore
+import CmuxHomeRender
 import Foundation
 
 /// CmuxHomeCore values as MessagesLab model values (catalyst Model.swift).
@@ -36,7 +37,7 @@ enum HomeMapping {
     /// parts mapped only when a reply asks for it.
     static func roots(in items: [TranscriptItem], aliases: [IdempotencyKey: ID], summary: ConversationSummary?,
                       media: @escaping Media = { _ in nil }, links: @escaping Links = { _ in nil }) -> Roots {
-        let wanted = Set(items.compactMap(\.threadRoot))
+        let wanted = indexed(items)
         guard !wanted.isEmpty else { return { _ in nil } }
         var byID: [MessageID: TranscriptItem] = [:]
         for item in items {
@@ -49,36 +50,56 @@ enum HomeMapping {
     }
 
     /// A thread reply's root as MessagesLab's `replyTo` (HomeStore `threadRoot`; the part from
-    /// `replyTo` when it names the root, else the root's first part): MessagesLab lays it out and
-    /// animates its arrival as a thread reply (connector, the root's 32 pt thread gap). nil for a
-    /// message that is no thread reply, or whose root is not among the mapped items or retracted.
+    /// `replyTo` when it names a later part of the root, else the root's last part): MessagesLab
+    /// lays it out and animates its arrival as a thread reply (connector, the root's 32 pt thread
+    /// gap). nil for a message that is no thread reply, or whose root is not among the mapped items
+    /// or retracted.
     static func replyTo(_ item: TranscriptItem, roots: Roots) -> PartRef? {
         guard let root = item.threadRoot, root != item.messageID, let r = roots(root), !r.owners.isEmpty else { return nil }
         let homePart = item.replyTo?.message == root ? (item.replyTo?.partIndex ?? 0) : 0
-        // Only a part the root shows: an index from the wire that no shown part owns is the first part.
-        return PartRef(messageId: r.id, partIndex: r.owners.firstIndex(of: homePart) ?? 0)
+        // HomeStore names a whole message as part 0 (`PartRef(message:)`): that reply answers the root's
+        // last bubble, so the connector runs only from the bubble right above it, as in Messages. From
+        // part 0 it ran past a pasted block and pictures above the root's text (refs/imessage-layout/1.png).
+        // A part index that no shown part owns is the last part too.
+        let last = r.owners.count - 1
+        return PartRef(messageId: r.id, partIndex: homePart == 0 ? last : r.owners.firstIndex(of: homePart) ?? last)
     }
 
-    /// `role`: the item's place in a run of tool calls (`ChiefRows.roles` over the shown items);
-    /// nil maps a tool message on its own (one row for its calls).
     static func message(_ item: TranscriptItem, aliases: [IdempotencyKey: ID], me: ParticipantID,
                         summary: ConversationSummary?, media: Media = { _ in nil }, links: Links = { _ in nil },
-                        roots: Roots = { _ in nil }, role: ChiefRows.ToolRole? = nil) -> Message {
-        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links, role: role)
+                        roots: Roots = { _ in nil }) -> Message {
+        let (parts, owners) = projectedParts(item, summary: summary, media: media, links: links)
         let messageID = id(item, aliases: aliases)
-        // cmux-classic: a tool row is drawn as another sender, so it ends the bubble group above it
-        // and the next bubble starts a new one (as a sender change does; ChiefRows).
-        let sender = ChiefRows.drawsAsToolSender(item) ? ChiefRows.toolSender(item.author) : item.author.rawValue
         // A person's text shows as typed, and so does a part with mentions (their offsets index
         // the text as written): only an agent's text is Markdown (MessagesLab's opt-in
         // `Message.format`; plain by default, so a local send is plain before HomeStore has it).
         let mentions = item.parts.contains { if case let .text(_, m) = $0 { return !m.isEmpty } else { return false } }
         let format: MessageFormat = isAgent(item.author, summary) && !mentions ? .markdown : .plain
-        return Message(id: messageID, senderId: sender, sentAt: Instant.format(item.createdAt),
-                parts: parts, replyTo: replyTo(item, roots: roots), status: status(item, me: me, summary: summary), edits: nil,
+        var message = Message(id: messageID, senderId: item.author.rawValue, sentAt: Instant.format(item.createdAt),
+                parts: parts, replyTo: replyTo(item, roots: roots), status: status(item, me: me, summary: summary), edits: edits(item),
                 retractedAt: item.isRetracted ? Instant.format(item.editedAt ?? item.createdAt) : nil,
-                reactions: parts.isEmpty ? [] : item.reactions.map { reaction($0, partIndex: projectedIndex($0.partIndex, owners)) },
-                format: format)
+                reactions: item.reactions.map { reaction($0, partIndex: projectedIndex($0.partIndex, owners)) }, format: format)
+        // ThreadMode.tree: the message a nested reply answers (HomeMapping+Tree.swift).
+        message.parent = parent(item, roots: roots)
+        if !item.isRetracted, !item.parts.isEmpty, parts.isEmpty {
+            // Nothing to read (a Chief turn's done marker, a work part with no preview): kept so
+            // its seq still moves the read cursor, drawn as no row and counted as no reply.
+            message.deletedAt = Instant.format(item.createdAt)
+            message.replyTo = nil
+            message.parent = nil
+        }
+        return message
+    }
+
+    /// An edited message's edit as MessagesLab's `Message.edits`, so it shows "Edited" under it when it loads
+    /// already edited (a snapshot, a rebuild, an older page), as MessagesLab does: before, only a live edit
+    /// (HomeDiff `.edit`) added the label, and the next rebuild lost it. MessagesLab's `Edit.text` is the text
+    /// before the edit; HomeStore keeps no earlier text, so the edit holds the current text (the transcript reads
+    /// only that an edit exists; ComposerHistory reads the parts).
+    static func edits(_ item: TranscriptItem) -> [Message.Edit]? {
+        guard let at = item.editedAt, !item.isRetracted else { return nil }
+        let text = item.parts.compactMap { if case .text(let t, _) = $0 { t } else { nil } }.joined(separator: "\n")
+        return [Message.Edit(text: text, at: Instant.format(at))]
     }
 
     /// The item's parts as MessagesLab shows them, and for each one the
@@ -87,63 +108,12 @@ enum HomeMapping {
     /// line that is only a URL is a link card in its place, the other lines
     /// stay one text bubble, a URL in a sentence gets no card. So the local
     /// send and the message HomeStore stores show the same bubbles.
-    ///
-    /// cmux-classic: a tool-only message is one tool row for its calls, or for its whole run when it
-    /// heads one; a later message of a run shows nothing (`ChiefRows.ToolRole`).
     static func projectedParts(_ item: TranscriptItem, summary: ConversationSummary?, media: Media = { _ in nil },
-                               links: Links = { _ in nil }, role: ChiefRows.ToolRole? = nil) -> (parts: [Part], owners: [Int]) {
+                               links: Links = { _ in nil }) -> (parts: [Part], owners: [Int]) {
         guard !item.isRetracted else { return ([], []) }
-        let calls = item.parts.compactMap { p -> ChiefRows.ToolCall? in
-            if case .work(let w) = p { return ChiefRows.ToolCall(w) }
-            return nil
-        }
-        let toolRole: ChiefRows.ToolRole = role ?? (ChiefRows.isToolOnly(item) ? .head(calls, allowed: false) : .other)
-        var retry = false
-        var machineName: String?
-        switch toolRole {
-        case .folded: return ([], [])
-        case let .head(calls, allowed):
-            return ([.custom(ChiefRows.toolPart(calls, group: rowSafe(item.key.rawValue), allowed: allowed))], [0])
-        case .failure(let r): retry = r
-        case .cloudResult(let name): machineName = name
-        case .other: break
-        }
         let markdown = isAgent(item.author, summary)
         var parts: [Part] = [], owners: [Int] = []
         for (i, p) in item.parts.enumerated() {
-            // cmux-classic: the Chief's question card and its Cloud rows (QuestionCardRow, ChiefCloudRows).
-            if case .question(let question) = p {
-                parts.append(.custom(QuestionCardRow.part(question)))
-                owners.append(i)
-                continue
-            }
-            // A completed memory write is acknowledged by the dedicated memory
-            // receipt (`ChiefNoticeRows`), even when the brain put the command
-            // next to prose in one stored message. Keeping the work part here
-            // would add a duplicate “Ran cmux chief memory add …” row beside
-            // the assistant's acknowledgement; tool-only messages take the
-            // same path in `ChiefRows.roles`.
-            if case .work(let work) = p, work.status == .done, ChiefRows.savesMemory(work) {
-                continue
-            }
-            // cmux-classic: the owner's system rows (a failed turn, a saved note; ChiefNoticeRows.swift).
-            if case .work(let work) = p, let row = ChiefRows.noticePart(work, retry: retry) {
-                parts.append(.custom(row))
-                owners.append(i)
-                continue
-            }
-            if case .work(let work) = p, let row = ChiefCloudRows.part(work, createdAt: item.createdAt, machineName: machineName) {
-                parts.append(.custom(row))
-                owners.append(i)
-                continue
-            }
-            if case .approval(let ref) = p {
-                // cmux-classic: the card names the asking agent ("Chief wants to run").
-                let agent = summary?.participants.first { $0.id == item.author }?.displayName
-                parts.append(.custom(ChiefRows.approvalPart(ref, agent: agent)))
-                owners.append(i)
-                continue
-            }
             let shown = self.parts(p, media: media, progress: item.attachmentProgress, markdown: markdown, links: links)
             parts += shown
             owners += Array(repeating: i, count: shown.count)
@@ -167,16 +137,117 @@ enum HomeMapping {
     /// Markdown per bubble); every other part is one part. Text with
     /// mentions stays one bubble (the mention offsets index the whole text),
     /// and so does an agent's text with a fenced block (a split would cut it).
+    ///
+    /// A closed ```` ```mermaid ```` fence whose source the installed diagram renderer draws
+    /// (`HomeDiagramRowProvider`) is a diagram bubble of its own, between the text before and
+    /// after it; without a renderer, or for a source it refuses, the fence stays in the text.
     static func parts(_ p: MessagePart, media: Media = { _ in nil }, progress: [String: Double] = [:], markdown: Bool = false,
                       links: Links = { _ in nil }) -> [Part] {
+        // A work part shows its preview; its session id is no text (`WorkRef.shownText`).
+        if case .work(let work) = p, work.shownText == nil { return [] }
+        // An agent's pipe tables are cards of their own (HomeTableRowProvider), between its text.
+        func text(_ piece: String) -> [Part] {
+            if markdown, let split = tableParts(piece, { textParts(.text($0), media: media, progress: progress, markdown: markdown, links: links) }) {
+                return split
+            }
+            return textParts(.text(piece), media: media, progress: progress, markdown: markdown, links: links)
+        }
+        if case .text(let whole, let mentions) = p, mentions.isEmpty, let diagrams = HomeDiagramRowProvider.installed,
+           let split = diagramParts(whole, diagrams: diagrams, text) {
+            return split
+        }
+        if case .text(let whole, let mentions) = p, mentions.isEmpty, markdown {
+            return text(whole)
+        }
+        return textParts(p, media: media, progress: progress, markdown: markdown, links: links)
+    }
+
+    /// `text` cut at its pipe tables: the text pieces by `textParts`, each table a table or plan card.
+    /// nil when it has no table, or tables are off (Debug Settings > Home > Rich tables), or no provider
+    /// is installed: the text then maps as it always did, tables as written in the bubble.
+    static func tableParts(_ text: String, _ textParts: (String) -> [Part]) -> [Part]? {
+        guard HomeTableRowProvider.isOn, HomeTableRowProvider.installed != nil else { return nil }
+        let segments = HomeTableSplitter().segments(in: text)
+        guard segments.contains(where: { if case .table = $0 { return true } else { return false } }) else { return nil }
+        var out: [Part] = []
+        var pending = ""
+        func flush() {
+            let piece = pending.trimmingCharacters(in: .newlines)
+            pending = ""
+            if !piece.trimmingCharacters(in: .whitespaces).isEmpty { out += textParts(piece) }
+        }
+        for segment in segments {
+            switch segment {
+            case .text(let piece):
+                pending += pending.isEmpty ? piece : "\n" + piece
+            case .table(let table, let raw):
+                if let card = HomeTableRowProvider.part(table, raw: raw) {
+                    flush()
+                    out.append(card)
+                } else {
+                    pending += pending.isEmpty ? raw : "\n" + raw
+                }
+            }
+        }
+        flush()
+        return out
+    }
+
+    /// `text` cut at its Mermaid fences: the text pieces by `textParts`, each fence the renderer
+    /// draws as a diagram bubble, a refused fence kept in the text around it. nil when no fence
+    /// becomes a diagram (the text then maps as it always did).
+    static func diagramParts(_ text: String, diagrams: HomeDiagramRowProvider, _ textParts: (String) -> [Part]) -> [Part]? {
+        let segments = HomeMermaidSplitter().segments(in: text)
+        guard segments.contains(where: { if case .mermaid = $0 { return true } else { return false } }) else { return nil }
+        var out: [Part] = []
+        var pending = ""
+        var drew = false
+        func flush() {
+            let piece = pending.trimmingCharacters(in: .newlines)
+            pending = ""
+            if !piece.trimmingCharacters(in: .whitespaces).isEmpty { out += textParts(piece) }
+        }
+        for segment in segments {
+            switch segment {
+            case .text(let piece):
+                pending += piece
+            case .mermaid(let source, let fenced):
+                if let diagram = diagrams.part(source) {
+                    flush()
+                    out.append(diagram)
+                    drew = true
+                } else {
+                    pending += fenced
+                }
+            }
+        }
+        flush()
+        return drew ? out : nil
+    }
+
+    /// One HomeStore part as MessagesLab parts, without diagrams (`parts`).
+    private static func textParts(_ p: MessagePart, media: Media, progress: [String: Double], markdown: Bool, links: Links) -> [Part] {
         guard case .text(let text, let mentions) = p, mentions.isEmpty,
               !(markdown && (text.contains("```") || text.contains("~~~"))) else {
             return [part(p, media: media, progress: progress, markdown: markdown, links: links)]
         }
+        // A person's reply that starts with a quote (Reply to Selection, ReplyQuote): the quote shows
+        // quietly at the top of the first text bubble, the reply below it.
+        if !markdown, let (quote, body) = ReplyQuote.split(text) {
+            let (head, run) = ReplyQuote.head(quote)
+            var shown = body.isEmpty ? [] : TextParts.parts(for: body)
+            if case let .text(t, runs)? = shown.first, !t.isEmpty {
+                let shift = (head as NSString).length + 1
+                shown[0] = .text(head + "\n" + t, runs: [run] + runs.map { var r = $0; r.start += shift; return r })
+            } else {
+                shown.insert(.text(head, runs: [run]), at: 0)
+            }
+            return shown
+        }
         return TextParts.parts(for: text).map { shown in
             switch shown {
             case let .text(t, _) where markdown:
-                let (rendered, runs) = HomeMarkdown.render(t)
+                let (rendered, runs) = HomeMarkdown.render(t, chips: HomeLinkChip.showsInTranscript)
                 return .text(rendered, runs: runs)
             case let .link(url, title, site, image, theme):
                 // A preview fetched before (this Mac's sends, taps) fills the card, as `.linkMetadata` did;
@@ -223,7 +294,7 @@ enum HomeMapping {
                      links: Links = { _ in nil }) -> Part {
         switch p {
         case .text(let text, let mentions) where markdown && mentions.isEmpty:
-            let (shown, runs) = HomeMarkdown.render(text)
+            let (shown, runs) = HomeMarkdown.render(text, chips: HomeLinkChip.showsInTranscript)
             return .text(shown, runs: runs)
         case .text(let text, let mentions):
             return .text(text, runs: mentions.map {
@@ -240,15 +311,9 @@ enum HomeMapping {
             return .attachment(attachment(ref, picture: media(ref.hash), progress: progress.value(for: ref.hash))) // // crash program: dictionary read
         case .location(let place):
             return .location(latitude: place.latitude, longitude: place.longitude, title: place.label, subtitle: nil)
-        case .work(let work):
-            // cmux-classic: a system row (ChiefNoticeRows.swift), or a tool call in a message with other parts: its own tool row.
-            if let row = ChiefRows.noticePart(work, retry: false) { return .custom(row) }
-            return .custom(ChiefRows.toolPart([ChiefRows.ToolCall(work)], group: rowSafe(work.session)))
-        case .approval(let ref):
-            // cmux-classic: the approval card (ChiefApprovalRowProvider).
-            return .custom(ChiefRows.approvalPart(ref))
-        case .question:
-            // The question card is not a MessagesLab row yet: its text.
+        case .work, .approval, .question:
+            // Agent session, approval and question cards are not MessagesLab rows
+            // yet: their text. The question card moves to the custom-row seam.
             return .text(p.plainText, runs: [])
         }
     }
@@ -299,17 +364,15 @@ enum HomeMapping {
         }
     }
 
-    static func participants(_ summary: ConversationSummary?, me: ParticipantID) -> [Participant] {
+    /// `avatars`: a chosen avatar by participant id (the host's Chief avatars); anyone else draws their initials.
+    static func participants(_ summary: ConversationSummary?, me: ParticipantID,
+                             avatars: [String: Participant.Avatar] = [:]) -> [Participant] {
         var out = (summary?.participants ?? []).map {
-            Participant(id: $0.id.rawValue, displayName: $0.displayName, isMe: $0.id == me, avatar: .monogram($0.initials))
+            // The name a person reads (never an internal id): a group transcript shows it over their bubbles.
+            Participant(id: $0.id.rawValue, displayName: $0.visibleName, isMe: $0.id == me,
+                        avatar: avatars[$0.id.rawValue] ?? .monogram($0.initials))
         }
         if !out.contains(where: \.isMe) { out.append(Participant(id: me.rawValue, displayName: "", isMe: true, avatar: nil)) }
-        // cmux-classic: each agent's tool rows are drawn as their own sender (ChiefRows.toolSender); the
-        // same name, so VoiceOver and the menus say who ran them. Last: the engine's "other
-        // participant" is the first one that is not me.
-        for p in summary?.participants ?? [] where p.kind == .agent && p.id != me {
-            out.append(Participant(id: ChiefRows.toolSender(p.id), displayName: p.displayName, isMe: false, avatar: .monogram(p.initials)))
-        }
         return out
     }
 

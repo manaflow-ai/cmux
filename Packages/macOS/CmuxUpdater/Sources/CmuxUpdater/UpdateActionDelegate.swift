@@ -14,4 +14,23 @@ public protocol UpdateActionDelegate: AnyObject {
     /// session state, stop its terminal/runtime, and invalidate restorable state so the
     /// relaunched instance starts cleanly.
     func updaterWillRelaunchApplication()
+
+    /// What relaunching right now would interrupt. The updater holds a ready update's
+    /// relaunch while this is non-empty (see ``UpdateRelaunchBlockers``).
+    func updaterRelaunchBlockers() -> UpdateRelaunchBlockers
+
+    /// Sparkle is about to install `build` over the running bundle (keep it for rollback).
+    func updaterWillInstallUpdate(build: String)
+
+    /// An idle-policy install is about to start with nobody clicking: run what a click runs
+    /// first (preflight, records). False keeps the update staged for the user.
+    func updaterPrepareAutomaticInstall() -> Bool
+}
+
+extension UpdateActionDelegate {
+    /// Hosts without rollback ignore it.
+    public func updaterWillInstallUpdate(build: String) {}
+
+    /// Hosts with nothing to prepare let the automatic install start.
+    public func updaterPrepareAutomaticInstall() -> Bool { true }
 }

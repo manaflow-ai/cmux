@@ -4,6 +4,7 @@
 //! separable security foundation used by `terminal_host_runtime`, where each
 //! PTY lives in an independently adoptable process.
 
+use crate::panic_free::RecoverPoison;
 use std::fmt;
 use std::io::{Read, Write};
 use std::ops::{BitOr, RangeInclusive};
@@ -11,7 +12,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use crate::terminal_host_protocol::{
-    Frame, MessageKind, PROTOCOL_VERSION, ProtocolError, read_frame, write_frame,
+    Frame, MessageKind, PROTOCOL_VERSION, ProtocolError, read_frame, wire_array, wire_u8, wire_u16,
+    wire_u32, write_frame,
 };
 
 pub const CAPABILITY_TOKEN_LEN: usize = 32;
@@ -44,24 +46,27 @@ impl TerminalId {
     pub fn from_hex(value: &str) -> Option<Self> {
         if value.len() != TERMINAL_ID_LEN * 2
             || !value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
-            || value.as_bytes()[12] != b'4'
-            || !matches!(value.as_bytes()[16], b'8'..=b'b')
+            || value.as_bytes().get(12) != Some(&b'4')
+            || !matches!(value.as_bytes().get(16), Some(b'8'..=b'b'))
         {
             return None;
         }
         let mut bytes = [0u8; TERMINAL_ID_LEN];
-        for (index, pair) in value.as_bytes().chunks_exact(2).enumerate() {
-            bytes[index] = (hex_nibble(pair[0])? << 4) | hex_nibble(pair[1])?;
+        for (slot, pair) in bytes.iter_mut().zip(value.as_bytes().chunks_exact(2)) {
+            let [high, low] = pair else {
+                return None;
+            };
+            *slot = (hex_nibble(*high)? << 4) | hex_nibble(*low)?;
         }
         Some(Self(bytes))
     }
 
     pub fn to_hex(self) -> String {
-        const HEX: &[u8; 16] = b"0123456789abcdef";
         let mut output = String::with_capacity(TERMINAL_ID_LEN * 2);
         for byte in self.0 {
-            output.push(HEX[(byte >> 4) as usize] as char);
-            output.push(HEX[(byte & 0x0f) as usize] as char);
+            for nibble in [byte >> 4, byte & 0x0f] {
+                output.push(char::from_digit(u32::from(nibble), 16).unwrap_or('0'));
+            }
         }
         output
     }
@@ -176,7 +181,10 @@ impl CapabilityRights {
     pub const MINT_CAPABILITY: Self = Self(1 << 4);
     pub const RENDERER: Self = Self(Self::READ.0 | Self::INPUT.0 | Self::RESIZE.0);
     pub const ADMIN: Self = Self(Self::RENDERER.0 | Self::TERMINATE.0 | Self::MINT_CAPABILITY.0);
-    const KNOWN_BITS: u32 = Self::ADMIN.0;
+    /// Owner-only, outside `ADMIN`: answer the terminal's OSC 52 clipboard
+    /// reads. Requested only from a host whose record advertises it.
+    pub const CLIPBOARD_READ: Self = Self(1 << 5);
+    const KNOWN_BITS: u32 = Self::ADMIN.0 | Self::CLIPBOARD_READ.0;
 
     pub const fn empty() -> Self {
         Self(0)
@@ -216,6 +224,7 @@ impl fmt::Debug for CapabilityRights {
             (Self::RESIZE, "resize"),
             (Self::TERMINATE, "terminate"),
             (Self::MINT_CAPABILITY, "mint-capability"),
+            (Self::CLIPBOARD_READ, "clipboard-read"),
         ] {
             if self.contains(right) {
                 names.push(name);
@@ -238,7 +247,7 @@ impl ClientRole {
         match self {
             Self::DaemonMirror => CapabilityRights::READ,
             Self::Renderer => CapabilityRights::RENDERER,
-            Self::Admin => CapabilityRights::ADMIN,
+            Self::Admin => CapabilityRights::ADMIN | CapabilityRights::CLIPBOARD_READ,
         }
     }
 }
@@ -296,26 +305,21 @@ impl ClientHello {
         if payload.len() != CLIENT_HELLO_LEN {
             return Err(HostHandshakeError::MalformedPayload("bad client hello length"));
         }
-        if payload[5..8] != [0; 3] {
+        let short = || HostHandshakeError::MalformedPayload("bad client hello length");
+        if wire_array::<3>(payload, 5).ok_or_else(short)? != [0; 3] {
             return Err(HostHandshakeError::MalformedPayload(
                 "nonzero client hello reserved bytes",
             ));
         }
-        let requested_rights = CapabilityRights::from_bits(u32::from_le_bytes(
-            payload[8..12].try_into().expect("fixed rights slice"),
-        ))
-        .ok_or(HostHandshakeError::MalformedPayload("unknown capability rights"))?;
+        let requested_rights = CapabilityRights::from_bits(wire_u32(payload, 8).ok_or_else(short)?)
+            .ok_or(HostHandshakeError::MalformedPayload("unknown capability rights"))?;
         Ok(Self {
-            min_version: u16::from_le_bytes(payload[0..2].try_into().expect("fixed min slice")),
-            max_version: u16::from_le_bytes(payload[2..4].try_into().expect("fixed max slice")),
-            role: ClientRole::try_from(payload[4])?,
+            min_version: wire_u16(payload, 0).ok_or_else(short)?,
+            max_version: wire_u16(payload, 2).ok_or_else(short)?,
+            role: ClientRole::try_from(wire_u8(payload, 4).ok_or_else(short)?)?,
             requested_rights,
-            terminal_id: TerminalId::from_bytes(
-                payload[12..28].try_into().expect("fixed terminal-id slice"),
-            ),
-            token: CapabilityToken::from_bytes(
-                payload[28..60].try_into().expect("fixed capability-token slice"),
-            ),
+            terminal_id: TerminalId::from_bytes(wire_array(payload, 12).ok_or_else(short)?),
+            token: CapabilityToken::from_bytes(wire_array(payload, 28).ok_or_else(short)?),
         })
     }
 
@@ -349,23 +353,16 @@ impl HostHello {
         if payload.len() != HOST_HELLO_LEN {
             return Err(HostHandshakeError::MalformedPayload("bad host hello length"));
         }
-        if payload[2..4] != [0; 2] {
+        let short = || HostHandshakeError::MalformedPayload("bad host hello length");
+        if wire_array::<2>(payload, 2).ok_or_else(short)? != [0; 2] {
             return Err(HostHandshakeError::MalformedPayload("nonzero host hello reserved bytes"));
         }
         Ok(Self {
-            selected_version: u16::from_le_bytes(
-                payload[0..2].try_into().expect("fixed version slice"),
-            ),
-            granted_rights: CapabilityRights::from_bits(u32::from_le_bytes(
-                payload[4..8].try_into().expect("fixed rights slice"),
-            ))
-            .ok_or(HostHandshakeError::MalformedPayload("unknown capability rights"))?,
-            terminal_id: TerminalId::from_bytes(
-                payload[8..24].try_into().expect("fixed terminal-id slice"),
-            ),
-            incarnation: HostIncarnation::from_bytes(
-                payload[24..40].try_into().expect("fixed incarnation slice"),
-            ),
+            selected_version: wire_u16(payload, 0).ok_or_else(short)?,
+            granted_rights: CapabilityRights::from_bits(wire_u32(payload, 4).ok_or_else(short)?)
+                .ok_or(HostHandshakeError::MalformedPayload("unknown capability rights"))?,
+            terminal_id: TerminalId::from_bytes(wire_array(payload, 8).ok_or_else(short)?),
+            incarnation: HostIncarnation::from_bytes(wire_array(payload, 24).ok_or_else(short)?),
         })
     }
 }
@@ -393,11 +390,13 @@ impl CapabilityStore {
         rights: CapabilityRights,
         ttl: Duration,
     ) -> Result<CapabilityToken, HostHandshakeError> {
-        if rights.is_empty() {
+        // Clipboard reads belong to the owner token only; a minted grant can
+        // never carry them.
+        if rights.is_empty() || rights.contains(CapabilityRights::CLIPBOARD_READ) {
             return Err(HostHandshakeError::CapabilityDenied);
         }
         let now = Instant::now();
-        let mut grants = self.grants.lock().unwrap();
+        let mut grants = self.grants.lock().recover_poison();
         grants.retain(|grant| grant.expires_at > now);
         if grants.len() >= self.max_grants {
             return Err(HostHandshakeError::CapabilityCapacity);
@@ -430,7 +429,7 @@ impl CapabilityStore {
             negotiate_version(hello.min_version, hello.max_version, supported_versions)?;
         let now = Instant::now();
         let grant = {
-            let mut grants = self.grants.lock().unwrap();
+            let mut grants = self.grants.lock().recover_poison();
             grants.retain(|grant| grant.expires_at > now);
             let Some(index) =
                 grants.iter().position(|grant| grant.token.constant_time_eq(&hello.token))
@@ -456,7 +455,7 @@ impl CapabilityStore {
 
     pub fn active_grants(&self) -> usize {
         let now = Instant::now();
-        let mut grants = self.grants.lock().unwrap();
+        let mut grants = self.grants.lock().recover_poison();
         grants.retain(|grant| grant.expires_at > now);
         grants.len()
     }
@@ -495,18 +494,15 @@ impl HostBootstrap {
         if payload.len() != BOOTSTRAP_LEN {
             return Err(HostHandshakeError::MalformedPayload("bad bootstrap length"));
         }
-        let owner_token = CapabilityToken::from_bytes(
-            payload[20..52].try_into().expect("fixed owner-token slice"),
-        );
+        let short = || HostHandshakeError::MalformedPayload("bad bootstrap length");
+        let owner_token = CapabilityToken::from_bytes(wire_array(payload, 20).ok_or_else(short)?);
         if owner_token.is_zero() {
             return Err(HostHandshakeError::MalformedPayload("zero owner token"));
         }
         Ok(Self {
-            min_version: u16::from_le_bytes(payload[0..2].try_into().expect("fixed min slice")),
-            max_version: u16::from_le_bytes(payload[2..4].try_into().expect("fixed max slice")),
-            terminal_id: TerminalId::from_bytes(
-                payload[4..20].try_into().expect("fixed terminal-id slice"),
-            ),
+            min_version: wire_u16(payload, 0).ok_or_else(short)?,
+            max_version: wire_u16(payload, 2).ok_or_else(short)?,
+            terminal_id: TerminalId::from_bytes(wire_array(payload, 4).ok_or_else(short)?),
             owner_token,
         })
     }
@@ -538,16 +534,11 @@ impl HostReady {
         if payload.len() != READY_LEN {
             return Err(HostHandshakeError::MalformedPayload("bad ready length"));
         }
+        let short = || HostHandshakeError::MalformedPayload("bad ready length");
         Ok(Self {
-            selected_version: u16::from_le_bytes(
-                payload[0..2].try_into().expect("fixed version slice"),
-            ),
-            terminal_id: TerminalId::from_bytes(
-                payload[2..18].try_into().expect("fixed terminal-id slice"),
-            ),
-            incarnation: HostIncarnation::from_bytes(
-                payload[18..34].try_into().expect("fixed incarnation slice"),
-            ),
+            selected_version: wire_u16(payload, 0).ok_or_else(short)?,
+            terminal_id: TerminalId::from_bytes(wire_array(payload, 2).ok_or_else(short)?),
+            incarnation: HostIncarnation::from_bytes(wire_array(payload, 18).ok_or_else(short)?),
         })
     }
 }
@@ -698,220 +689,4 @@ impl From<ProtocolError> for HostHandshakeError {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::terminal_host_protocol::{encode_frame, read_frame};
-
-    fn terminal(byte: u8) -> TerminalId {
-        TerminalId::from_bytes([byte; TERMINAL_ID_LEN])
-    }
-
-    #[test]
-    fn canonical_terminal_hex_requires_lowercase_uuid_v4() {
-        let canonical = "00000000000040008000000000000001";
-        assert_eq!(TerminalId::from_hex(canonical).unwrap().to_hex(), canonical);
-        assert!(TerminalId::from_hex("00000000000030008000000000000001").is_none());
-        assert!(TerminalId::from_hex("00000000000040007000000000000001").is_none());
-        assert!(TerminalId::from_hex("0000000000004000800000000000000A").is_none());
-        assert!(TerminalId::from_hex("short").is_none());
-    }
-
-    fn token(byte: u8) -> CapabilityToken {
-        CapabilityToken::from_bytes([byte; CAPABILITY_TOKEN_LEN])
-    }
-
-    fn hello(
-        terminal_id: TerminalId,
-        token: CapabilityToken,
-        role: ClientRole,
-        rights: CapabilityRights,
-    ) -> ClientHello {
-        ClientHello {
-            min_version: 1,
-            max_version: 3,
-            role,
-            requested_rights: rights,
-            terminal_id,
-            token,
-        }
-    }
-
-    #[test]
-    fn hello_payloads_are_fixed_width_little_endian_and_redact_tokens() {
-        let hello = ClientHello {
-            min_version: 1,
-            max_version: 0x0203,
-            role: ClientRole::Renderer,
-            requested_rights: CapabilityRights::READ | CapabilityRights::INPUT,
-            terminal_id: terminal(0x44),
-            token: token(0xa5),
-        };
-        let encoded = hello.encode();
-        assert_eq!(encoded.len(), CLIENT_HELLO_LEN);
-        assert_eq!(&encoded[0..4], &[1, 0, 3, 2]);
-        assert_eq!(ClientHello::decode(&encoded).unwrap(), hello);
-        assert!(!format!("{hello:?}").contains("a5a5"));
-        assert_eq!(format!("{:?}", hello.token), "CapabilityToken([REDACTED])");
-
-        let response = HostHello {
-            selected_version: 2,
-            granted_rights: CapabilityRights::READ,
-            terminal_id: hello.terminal_id,
-            incarnation: HostIncarnation::from_bytes([7; TERMINAL_ID_LEN]),
-        };
-        assert_eq!(HostHello::decode(&response.encode()).unwrap(), response);
-    }
-
-    #[test]
-    fn one_use_capability_is_bound_to_terminal_role_and_rights() {
-        let store = CapabilityStore::new(8);
-        let terminal_id = terminal(1);
-        let minted = store
-            .mint(
-                terminal_id,
-                CapabilityRights::READ | CapabilityRights::INPUT,
-                Duration::from_secs(60),
-            )
-            .unwrap();
-        let request = hello(
-            terminal_id,
-            minted,
-            ClientRole::Renderer,
-            CapabilityRights::READ | CapabilityRights::INPUT,
-        );
-        let incarnation = HostIncarnation::from_bytes([2; TERMINAL_ID_LEN]);
-        let accepted = store.accept(&request, 1..=2, incarnation).unwrap();
-        assert_eq!(accepted.selected_version, 2);
-        assert_eq!(accepted.granted_rights, request.requested_rights);
-        assert_eq!(store.active_grants(), 0);
-        assert!(matches!(
-            store.accept(&request, 1..=2, incarnation),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-    }
-
-    #[test]
-    fn failed_binding_check_consumes_the_matching_token() {
-        let store = CapabilityStore::new(8);
-        let minted =
-            store.mint(terminal(1), CapabilityRights::READ, Duration::from_secs(60)).unwrap();
-        let wrong_terminal =
-            hello(terminal(2), minted, ClientRole::Renderer, CapabilityRights::READ);
-        let incarnation = HostIncarnation::from_bytes([3; TERMINAL_ID_LEN]);
-        assert!(matches!(
-            store.accept(&wrong_terminal, 1..=1, incarnation),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-        let corrected = hello(terminal(1), minted, ClientRole::Renderer, CapabilityRights::READ);
-        assert!(matches!(
-            store.accept(&corrected, 1..=1, incarnation),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-    }
-
-    #[test]
-    fn role_violation_consumes_even_a_broad_matching_token() {
-        let store = CapabilityStore::new(8);
-        let minted =
-            store.mint(terminal(1), CapabilityRights::ADMIN, Duration::from_secs(60)).unwrap();
-        let request = hello(terminal(1), minted, ClientRole::Renderer, CapabilityRights::TERMINATE);
-        assert!(matches!(
-            store.accept(&request, 1..=1, HostIncarnation::from_bytes([4; 16])),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-        // Any matching token is one-use even when its role or requested
-        // rights are invalid, so rejected handshakes cannot probe and retry.
-        let admin = hello(terminal(1), minted, ClientRole::Admin, CapabilityRights::TERMINATE);
-        assert!(matches!(
-            store.accept(&admin, 1..=1, HostIncarnation::from_bytes([4; 16])),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-    }
-
-    #[test]
-    fn expired_grants_are_denied_and_do_not_consume_capacity() {
-        let store = CapabilityStore::new(1);
-        let expired = store.mint(terminal(1), CapabilityRights::READ, Duration::ZERO).unwrap();
-        assert_eq!(store.active_grants(), 0);
-        let replacement =
-            store.mint(terminal(1), CapabilityRights::READ, Duration::from_secs(60)).unwrap();
-        assert_ne!(expired, replacement);
-        assert!(matches!(
-            store.accept(
-                &hello(terminal(1), expired, ClientRole::Renderer, CapabilityRights::READ,),
-                1..=1,
-                HostIncarnation::from_bytes([5; 16]),
-            ),
-            Err(HostHandshakeError::CapabilityDenied)
-        ));
-        assert!(matches!(
-            store.mint(terminal(1), CapabilityRights::READ, Duration::from_secs(60)),
-            Err(HostHandshakeError::CapabilityCapacity)
-        ));
-    }
-
-    #[test]
-    fn malformed_reserved_and_unknown_rights_are_rejected() {
-        let mut encoded =
-            hello(terminal(1), token(2), ClientRole::Renderer, CapabilityRights::READ).encode();
-        encoded[5] = 1;
-        assert!(matches!(
-            ClientHello::decode(&encoded),
-            Err(HostHandshakeError::MalformedPayload(_))
-        ));
-        encoded[5] = 0;
-        encoded[8..12].copy_from_slice(&(1u32 << 31).to_le_bytes());
-        assert!(matches!(
-            ClientHello::decode(&encoded),
-            Err(HostHandshakeError::MalformedPayload(_))
-        ));
-    }
-
-    #[test]
-    fn version_negotiation_selects_highest_common_version() {
-        assert_eq!(negotiate_version(1, 4, 2..=3).unwrap(), 3);
-        assert!(matches!(
-            negotiate_version(4, 5, 1..=3),
-            Err(HostHandshakeError::UnsupportedVersion { .. })
-        ));
-        assert!(matches!(
-            negotiate_version(3, 2, 1..=3),
-            Err(HostHandshakeError::UnsupportedVersion { .. })
-        ));
-    }
-
-    #[test]
-    fn stdio_bootstrap_echoes_identity_not_owner_secret() {
-        let bootstrap = HostBootstrap {
-            min_version: PROTOCOL_VERSION,
-            max_version: PROTOCOL_VERSION,
-            terminal_id: terminal(0x42),
-            owner_token: token(0xa5),
-        };
-        let input = encode_frame(&bootstrap.into_frame(77)).unwrap();
-        let mut output = Vec::new();
-        let state = bootstrap_stdio_once(&mut input.as_slice(), &mut output).unwrap();
-        assert_eq!(state.terminal_id, terminal(0x42));
-        assert_eq!(state.owner_token(), token(0xa5));
-        assert!(!output.windows(CAPABILITY_TOKEN_LEN).any(|window| window == [0xa5; 32]));
-
-        let frame = read_frame(&mut output.as_slice(), MAX_HANDSHAKE_PAYLOAD).unwrap().unwrap();
-        assert_eq!(frame.kind, MessageKind::Ready);
-        assert_eq!(frame.request_id, 77);
-        let ready = HostReady::decode(&frame.payload).unwrap();
-        assert_eq!(ready.terminal_id, terminal(0x42));
-        assert_eq!(ready.incarnation, state.incarnation);
-    }
-
-    #[test]
-    fn stdio_bootstrap_requires_the_bootstrap_message_kind() {
-        let input = encode_frame(&Frame::new(MessageKind::Input, vec![])).unwrap();
-        assert!(matches!(
-            bootstrap_stdio_once(&mut input.as_slice(), &mut Vec::new()),
-            Err(HostHandshakeError::UnexpectedMessage {
-                expected: MessageKind::Bootstrap,
-                actual: MessageKind::Input,
-            })
-        ));
-    }
-}
+mod tests;

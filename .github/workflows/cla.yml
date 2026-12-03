@@ -8,17 +8,6 @@ name: "CLA Assistant"
 # later pull request. Maintainer accounts in allowlist-ids never sign. A merge
 # commit that pr-catch-up.yml verified and marked with a cmux/catch-up-merge
 # status from github-actions[bot] in this repository needs no signature.
-#
-# Reads that GITHUB_TOKEN's shared budget refuses ("API rate limit exceeded
-# for installation", #42487 on 2026-11-13) go to CLA_READ_TOKEN: CLA's own
-# read-only quota-goblin-9006 token (secret CLA_READ_TOKEN, this repository
-# only), then a read-only manaflow-glaeda-route App token (contents and
-# pull-requests read), tried in that order. Writes never use them: comments and
-# ledger commits stay github-actions[bot], the identity the action's
-# marker-comment check trusts. When every token is spent (#57196 on
-# 2026-11-25, "Could not retrieve repository contents. Status: 429"), the
-# action waits for GitHub's retry-after or x-ratelimit-reset, up to 420 s of
-# the 10 minute job, instead of failing.
 on:
   issue_comment:
     types: [created]
@@ -46,11 +35,11 @@ jobs:
       )
     # A fork pull request, or a comment on one, runs this job with a write
     # token. Neither event says whether the head is a fork, so the job must
-    # run on a VM that is destroyed after one job: the required gates'
-    # reserved one-job JIT label, which reads no repository variable and
-    # names no owned host; a fork's own copy gets GitHub-hosted.
-    # validate-cla-policy.rb pins these exact bytes.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-gate-jit-x64' }} # ephemeral-required: write token on fork pull requests
+    # run on a VM that is destroyed after one job. CI_TRUSTED_RUNNER can pick
+    # only GitHub-hosted ubuntu-24.04 or a Blacksmith Ubuntu VM, never an
+    # owned host, so either provider can carry this check while the other is
+    # down. validate-cla-policy.rb pins these exact bytes.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: write token on fork pull requests
     timeout-minutes: 10
     # One run at a time per pull request so two signature events cannot write
     # the ledger from different snapshots. Independent pull requests proceed.
@@ -69,36 +58,19 @@ jobs:
       # Read the trusted merge status on catch-up merge commits.
       statuses: read
     steps:
-      # Gate JIT VMs report self-hosted. Refuse any runner that is neither
-      # GitHub-hosted, a Blacksmith VM nor a gate JIT VM.
-      - name: Require GitHub-hosted, Blacksmith or gate JIT runner
-        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-') && !startsWith(runner.name, 'cmux-gha-runner-gt-')) || contains(runner.name, 'glaeda')
+      # Blacksmith reports itself as self-hosted. Refuse any runner that is
+      # neither GitHub-hosted nor a Blacksmith VM for the labels above.
+      - name: Require GitHub-hosted or Blacksmith runner
+        if: (runner.environment != 'github-hosted' && !startsWith(runner.name, 'blacksmith-2vcpu-ubuntu-2404-') && !startsWith(runner.name, 'blacksmith-4vcpu-ubuntu-2404-')) || contains(runner.name, 'glaeda')
         run: |
           set -euo pipefail
-          echo "::error::CLA policy requires a GitHub-hosted, Blacksmith or gate JIT runner"
+          echo "::error::CLA policy requires a GitHub-hosted or Blacksmith runner"
           exit 1
-      - name: Mint the glaeda-route read token
-        id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: read
-          permission-pull-requests: read
-          # Read-only and left to expire on this one-job VM: a revoke would
-          # spend the App's shared budget (tests/test_glaeda_route_app_budget.py).
-          skip-token-revoke: true
       - name: "CLA Assistant"
         id: cla
-        uses: manaflow-ai/cla-github-action@3b78ca23b6d5da6243e24b0b57baf5dca6ad9085
+        uses: manaflow-ai/cla-github-action@3bdedfb05157fd9c1c879dfea58455e32a770f96
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          CLA_READ_TOKEN: ${{ secrets.CLA_READ_TOKEN }},${{ steps.glaeda-token.outputs.token }}
         with:
           path-to-signatures: 'signatures/version2/cla.json'
           path-to-document: 'https://github.com/manaflow-ai/cmux/blob/main/CLA.md'

@@ -132,7 +132,6 @@ TOP_LEVEL_COMMANDS = {
     "jump-to-unread",
     "jump-to-last-prompt",
     "clear-notifications",
-    "left-sidebar",
     "right-sidebar",
     "set-status",
     "clear-status",
@@ -965,7 +964,6 @@ def build_cli_cases(ctx: StressContext) -> list[CliCase]:
         CliCase("jump-to-unread", argv("jump-to-unread"), expect_codes=any_code, covered_command="jump-to-unread"),
         CliCase("jump-to-last-prompt", argv("jump-to-last-prompt"), covered_command="jump-to-last-prompt"),
         CliCase("clear-notifications", ctx_argv(lambda c: ["clear-notifications", "--workspace", require(c.workspace_id, "workspace")]), expect_codes=any_code, covered_command="clear-notifications"),
-        CliCase("left-sidebar-mode", argv("left-sidebar", "mode"), expect_codes=any_code, covered_command="left-sidebar"),
         CliCase("right-sidebar-mode", argv("right-sidebar", "mode"), expect_codes=any_code, covered_command="right-sidebar"),
         CliCase("set-status", ctx_argv(lambda c: ["set-status", "stress", "running", "--workspace", require(c.workspace_id, "workspace"), "--icon", "hammer", "--color", "#ff9500"]), expect_codes=any_code, covered_command="set-status"),
         CliCase("list-status", ctx_argv(lambda c: ["list-status", "--workspace", require(c.workspace_id, "workspace")]), expect_codes=any_code, covered_command="list-status"),
@@ -1558,12 +1556,16 @@ def resolve_cli_path(raw: str | None, tag: str | None) -> str:
     if tag:
         candidates.append(os.path.expanduser(f"~/Library/Developer/Xcode/DerivedData/cmux-{tag}/Build/Products/Debug/cmux DEV {tag}.app/Contents/Resources/bin/cmux"))
         candidates.append(os.path.expanduser(f"~/Library/Developer/Xcode/DerivedData/cmux-{tag}/Build/Products/Debug/cmux"))
-    last_cli = pathlib.Path("/tmp/cmux-last-cli-path")
-    if last_cli.exists():
-        try:
-            candidates.append(last_cli.read_text(encoding="utf-8").strip())
-        except OSError:
-            pass
+    # The app opened last writes its CLI path; reload.sh's /tmp pointer is legacy.
+    for last_cli in (
+        pathlib.Path.home() / "Library/Application Support/cmux/last-app-cli",
+        pathlib.Path("/tmp/cmux-last-cli-path"),
+    ):
+        if last_cli.exists():
+            try:
+                candidates.append(last_cli.read_text(encoding="utf-8").strip())
+            except OSError:
+                pass
     candidates.extend(glob.glob(os.path.expanduser("~/Library/Developer/Xcode/DerivedData/**/Build/Products/Debug/cmux"), recursive=True))
     for candidate in candidates:
         if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):

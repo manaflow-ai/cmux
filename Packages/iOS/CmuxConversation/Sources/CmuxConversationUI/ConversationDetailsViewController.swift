@@ -15,7 +15,6 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
     let store: ConversationStore
     private var info: ConversationInfo
     private let meID: String?
-    private let avatarImage: UIImage?
     let infoPage: ConversationDetailsInfoPage
     private var backgroundsPage: ConversationDetailsBackgroundsPage?
 
@@ -36,12 +35,11 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
         didSet { backgroundsPage?.current = background }
     }
 
-    init?(store: ConversationStore, showsBackgrounds: Bool, avatarImage: UIImage? = nil) {
+    init?(store: ConversationStore, showsBackgrounds: Bool) {
         guard let info = store.info else { return nil }
         self.store = store
         self.info = info
         meID = store.meID
-        self.avatarImage = avatarImage
         infoPage = ConversationDetailsInfoPage(store: store)
         tabBar = showsBackgrounds ? ConversationDetailsTabBar(titles: [
             // DETAILS_INFO_TAB / DETAILS_BACKGROUNDS_TAB
@@ -65,7 +63,7 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
         view.addSubview(blur)
         wash.frame = view.bounds
         wash.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        wash.backgroundColor = UIColor {
+        wash.backgroundColor = UIColor.resolving {
             let veil = ConversationVeilBlur.details(dark: $0.userInterfaceStyle == .dark)
             return UIColor(white: veil.washWhite, alpha: veil.washAlpha)
         }
@@ -88,7 +86,7 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
             pages.addSubview(backgroundsPage.scroll)
         }
 
-        header.configure(info: info, meID: meID, avatarImage: avatarImage)
+        header.configure(info: info, meID: meID)
         view.addSubview(header)
         if let tabBar {
             tabBar.onSelect = { [weak self] index in self?.showPage(index, animated: true) }
@@ -314,7 +312,7 @@ final class ConversationDetailsViewController: UIViewController, UIScrollViewDel
     func storeDidChange(_ change: ConversationStoreChange) {
         if let info = store.info, info != self.info {
             self.info = info
-            header.configure(info: info, meID: meID, avatarImage: avatarImage)
+            header.configure(info: info, meID: meID)
         }
         infoPage.storeDidChange(change)
     }
@@ -419,14 +417,14 @@ final class ConversationDetailsHeaderView: UIView {
         return fitted > 0 ? fitted : ConversationDetailsHeaderGeometry.titleHeight
     }
 
-    func configure(info: ConversationInfo, meID: String?, avatarImage: UIImage? = nil) {
+    func configure(info: ConversationInfo, meID: String?) {
         titleLabel.text = info.title
         let others = info.participants.filter { $0.id != meID }
         let shown = info.kind == .group ? Array(others.prefix(3)) : Array(others.prefix(1))
         avatars.forEach { $0.removeFromSuperview() }
         avatars = shown.map { participant in
             let view = ConversationAvatarView()
-            view.configure(initials: participant.initials, colorHex: nil, image: avatarImage)
+            view.configure(initials: participant.initials, colorHex: nil)
             addSubview(view)
             return view
         }

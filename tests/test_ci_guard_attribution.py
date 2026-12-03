@@ -329,26 +329,29 @@ class Comments(unittest.TestCase):
 
 
 class Robustness(unittest.TestCase):
-    def test_a_rate_limited_read_token_does_not_fall_back_to_the_workflow_token(self) -> None:
-        gh = ga.GitHub("manaflow-ai/cmux", "workflow", read_token="app")
-        used = []
+    def test_commit_pull_lookup_paginates(self) -> None:
+        gh = ga.GitHub("manaflow-ai/cmux", "token")
+        first_page = [{"number": index} for index in range(ga.API_PAGE_SIZE)]
+        second_page = [{"number": ga.API_PAGE_SIZE}]
+        calls = []
 
-        def request(method, path, body, text, token):
-            used.append(token)
-            if token == "app" and "limited" in path:
-                raise RuntimeError(f"GET {path}: HTTP 403 {{\"message\":\"API rate limit exceeded for installation\"}}")
-            if token == "app":
-                raise RuntimeError(f"GET {path}: HTTP 403 {{\"message\":\"Resource not accessible by integration\"}}")
-            return {}
+        def get(path):
+            calls.append(path)
+            return first_page if path.endswith("page=1") else second_page
 
-        gh._request = request  # type: ignore[method-assign]
-        with self.assertRaises(RuntimeError):
-            gh.request("GET", "repos/manaflow-ai/cmux/limited")
-        self.assertEqual(used, ["app"])
-        used.clear()
-        # A permission refusal still falls back.
-        self.assertEqual(gh.request("GET", "repos/manaflow-ai/cmux/pulls"), {})
-        self.assertEqual(used, ["app", "workflow"])
+        gh.get = get  # type: ignore[method-assign]
+        self.assertEqual(gh.commit_pulls("a" * 40), first_page + second_page)
+        self.assertEqual(calls, [
+            "repos/manaflow-ai/cmux/commits/" + ("a" * 40) + "/pulls?per_page=100&page=1",
+            "repos/manaflow-ai/cmux/commits/" + ("a" * 40) + "/pulls?per_page=100&page=2",
+        ])
+
+    def test_commit_pull_lookup_rejects_an_unbounded_inventory(self) -> None:
+        gh = ga.GitHub("manaflow-ai/cmux", "token")
+        full_page = [{"number": index} for index in range(ga.API_PAGE_SIZE)]
+        gh.get = lambda path: full_page  # type: ignore[method-assign]
+        with self.assertRaisesRegex(RuntimeError, "more than 1000 pull requests"):
+            gh.commit_pulls("b" * 40)
 
     def test_jobs_paginate_the_exact_workflow_attempt(self) -> None:
         gh = ga.GitHub("manaflow-ai/cmux", "token")

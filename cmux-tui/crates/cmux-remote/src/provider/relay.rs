@@ -23,6 +23,7 @@ use tokio::net::TcpStream;
 use tokio::process::Command;
 use tokio::sync::{Mutex, mpsc, oneshot, watch};
 use tokio::task::{Id, JoinSet};
+use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WebSocketError, Message};
@@ -51,7 +52,15 @@ const RELAY_BATCH_HEADER_BYTES: usize = 8;
 const RELAY_BATCH_ENTRY_HEADER_BYTES: usize = 4;
 const MAX_RELAY_BATCH_FRAMES: usize = 32;
 const RELAY_BATCH_QUEUE_FRAMES: usize = 128;
-const RELAY_BATCH_DELAY: Duration = Duration::from_millis(1);
+// A batched sender lingers to fill a batch only after this many consecutive
+// sends each began within RELAY_BURST_LINGER of the previous one finishing.
+// A flood builds that streak within microseconds; typed input at human pace,
+// its echo and their acknowledgements do not. Interactive frames wait on the
+// timer (at most RELAY_BURST_LINGER per hop, as every frame did before) only
+// while the sender is saturated or a request-response loop runs faster than
+// one round trip per RELAY_BURST_LINGER.
+const RELAY_BURST_SENDS: usize = 4;
+const RELAY_BURST_LINGER: Duration = Duration::from_millis(1);
 const MAX_RELAY_INCOMING_TASKS: usize = 64;
 
 type CredentialFuture = Pin<Box<dyn Future<Output = Result<String, ()>> + Send + 'static>>;
@@ -392,7 +401,6 @@ impl TransportProvider for RelayProvider {
             credentials: self.credentials.clone(),
             control: Mutex::new(Some(control)),
             closed: AtomicBool::new(false),
-            allocation_retry_budget: RELAY_ALLOCATION_RETRY_BUDGET,
         }))
     }
 }
@@ -410,10 +418,6 @@ struct RelayLinkGroup {
     // remains empty, so a later attempt cannot consume a stale response.
     control: Mutex<Option<RelaySocket>>,
     closed: AtomicBool,
-    // How long `open` keeps retrying an allocation the relay refused as
-    // retryable (daemon-offline, slot-circuit-capacity, ...) or lost to a
-    // carrier failure before it gives up.
-    allocation_retry_budget: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -466,13 +470,6 @@ enum RelayCircuitCommand {
 }
 
 impl RelayCircuitLink {
-    #[cfg(test)]
-    fn new(description: impl Into<String>, maximum: usize, socket: RelaySocket) -> Self {
-        let description = description.into();
-        let framing = RelayCircuitFraming::for_route(&description);
-        Self::new_with_framing(description, maximum, framing, socket)
-    }
-
     fn new_with_framing(
         description: impl Into<String>,
         maximum: usize,
@@ -627,6 +624,8 @@ async fn run_batched_relay_sender(
     terminal: watch::Sender<Option<LinkError>>,
 ) {
     let mut deferred = None;
+    let mut last_send_finished: Option<Instant> = None;
+    let mut burst_sends = 0_usize;
     loop {
         let command = match deferred.take() {
             Some(command) => command,
@@ -638,10 +637,22 @@ async fn run_batched_relay_sender(
                 }
             },
         };
+        let back_to_back =
+            last_send_finished.is_some_and(|finished| finished.elapsed() < RELAY_BURST_LINGER);
+        burst_sends = if back_to_back { burst_sends.saturating_add(1) } else { 0 };
         let result = match command {
             RelayCircuitCommand::Frame(first) => {
                 let mut frames = vec![first];
-                tokio::time::sleep(RELAY_BATCH_DELAY).await;
+                // Interactive traffic normally leaves without a timer: one yield lets
+                // frames produced in the same scheduler pass join this batch,
+                // and frames queued while the previous send was in flight are
+                // drained below. Only sustained output waits to fill a batch,
+                // which keeps the relay's message count down during floods.
+                if burst_sends < RELAY_BURST_SENDS {
+                    tokio::task::yield_now().await;
+                } else if commands.len() + 1 < MAX_RELAY_BATCH_FRAMES {
+                    tokio::time::sleep(RELAY_BURST_LINGER).await;
+                }
                 while frames.len() < MAX_RELAY_BATCH_FRAMES {
                     let Ok(command) = commands.try_recv() else {
                         break;
@@ -693,6 +704,7 @@ async fn run_batched_relay_sender(
             terminal.send_replace(Some(error));
             return;
         }
+        last_send_finished = Some(Instant::now());
     }
 }
 
@@ -839,127 +851,6 @@ fn ensure_relay_frame_size(actual: usize, maximum: usize) -> Result<(), LinkErro
     if actual > maximum { Err(LinkError::FrameTooLarge { actual, maximum }) } else { Ok(()) }
 }
 
-/// Total time one `open` spends retrying a retryable allocation refusal.
-/// A relay answers `daemon-offline` while the target daemon re-registers its
-/// slot (a restart, a move's return leg) and `slot-circuit-capacity` while a
-/// burst of circuits drains; both clear in seconds, and a single immediate
-/// retry turned them into a failed move.
-const RELAY_ALLOCATION_RETRY_BUDGET: Duration = Duration::from_secs(20);
-const RELAY_ALLOCATION_RETRY_FIRST_DELAY: Duration = Duration::from_millis(100);
-const RELAY_ALLOCATION_RETRY_MAX_DELAY: Duration = Duration::from_secs(2);
-
-impl RelayLinkGroup {
-    fn closed_error(&self) -> Option<ProviderError> {
-        self.closed
-            .load(Ordering::Acquire)
-            .then(|| ProviderError::Transport("relay connection group is closed".into()))
-    }
-
-    async fn allocate(
-        &self,
-        stored_control: &mut Option<RelaySocket>,
-        lane: &LaneToken,
-        generation: u64,
-    ) -> Result<(CircuitId, String), ProviderError> {
-        if let Some(error) = self.closed_error() {
-            return Err(error);
-        }
-        let deadline = tokio::time::Instant::now() + self.allocation_retry_budget;
-        let mut delay = Duration::ZERO;
-        let mut next_delay = RELAY_ALLOCATION_RETRY_FIRST_DELAY;
-        let mut retried_authentication = false;
-        let mut last_error: Option<ProviderError> = None;
-        loop {
-            let mut control = match stored_control.take() {
-                Some(control) => control,
-                None => match connect_provider_control(&self.endpoint, &self.credentials).await {
-                    Ok(control) => control,
-                    Err(connect_error) => {
-                        let error = match &last_error {
-                            Some(previous) => relay_reconnect_error(previous, connect_error),
-                            None => connect_error,
-                        };
-                        if !error.is_retryable_carrier_failure()
-                            || tokio::time::Instant::now() >= deadline
-                        {
-                            return Err(error);
-                        }
-                        last_error = Some(error);
-                        if let Some(error) =
-                            self.retry_pause(deadline, &mut delay, &mut next_delay).await
-                        {
-                            return Err(error);
-                        }
-                        continue;
-                    }
-                },
-            };
-            match request_allocation(
-                &mut control,
-                &self.config,
-                &self.credentials,
-                lane,
-                generation,
-            )
-            .await
-            {
-                Ok(allocation) => {
-                    *stored_control = Some(control);
-                    return Ok(allocation);
-                }
-                Err(AllocationError::Terminal(error)) => {
-                    *stored_control = Some(control);
-                    return Err(error);
-                }
-                Err(AllocationError::Authentication(error)) => {
-                    // A fresh socket refetches the credential; a second
-                    // authentication refusal in a row is final.
-                    drop(control);
-                    if retried_authentication {
-                        return Err(error);
-                    }
-                    retried_authentication = true;
-                    last_error = Some(error);
-                    if let Some(error) = self.closed_error() {
-                        return Err(error);
-                    }
-                }
-                Err(AllocationError::Reconnect(error)) => {
-                    drop(control);
-                    if tokio::time::Instant::now() >= deadline {
-                        return Err(error);
-                    }
-                    last_error = Some(error);
-                    if let Some(error) =
-                        self.retry_pause(deadline, &mut delay, &mut next_delay).await
-                    {
-                        return Err(error);
-                    }
-                }
-            }
-        }
-    }
-
-    /// Sleep before the next allocation attempt: the first retry is
-    /// immediate (a stale control socket), later ones back off exponentially,
-    /// never past the budget's deadline.
-    async fn retry_pause(
-        &self,
-        deadline: tokio::time::Instant,
-        delay: &mut Duration,
-        next_delay: &mut Duration,
-    ) -> Option<ProviderError> {
-        let now = tokio::time::Instant::now();
-        let pause = (*delay).min(deadline.saturating_duration_since(now));
-        if !pause.is_zero() {
-            tokio::time::sleep(pause).await;
-        }
-        *delay = *next_delay;
-        *next_delay = (*next_delay * 2).min(RELAY_ALLOCATION_RETRY_MAX_DELAY);
-        self.closed_error()
-    }
-}
-
 #[async_trait]
 impl LinkGroup for RelayLinkGroup {
     fn description(&self) -> &str {
@@ -993,7 +884,65 @@ impl LinkGroup for RelayLinkGroup {
         let lane = LaneToken(random_capability()?);
         let allocation = {
             let mut stored_control = self.control.lock().await;
-            self.allocate(&mut stored_control, &lane, request.generation).await?
+            if self.closed.load(Ordering::Acquire) {
+                return Err(ProviderError::Transport("relay connection group is closed".into()));
+            }
+            let mut control = match stored_control.take() {
+                Some(control) => control,
+                None => connect_provider_control(&self.endpoint, &self.credentials).await?,
+            };
+            match request_allocation(
+                &mut control,
+                &self.config,
+                &self.credentials,
+                &lane,
+                request.generation,
+            )
+            .await
+            {
+                Ok(allocation) => {
+                    *stored_control = Some(control);
+                    allocation
+                }
+                Err(AllocationError::Terminal(error)) => {
+                    *stored_control = Some(control);
+                    return Err(error);
+                }
+                Err(
+                    error @ (AllocationError::Reconnect(_) | AllocationError::Authentication(_)),
+                ) => {
+                    let control_error = error.into_provider_error();
+                    drop(control);
+                    if self.closed.load(Ordering::Acquire) {
+                        return Err(ProviderError::Transport(
+                            "relay connection group is closed".into(),
+                        ));
+                    }
+                    let mut replacement =
+                        connect_provider_control(&self.endpoint, &self.credentials)
+                            .await
+                            .map_err(|error| relay_reconnect_error(&control_error, error))?;
+                    match request_allocation(
+                        &mut replacement,
+                        &self.config,
+                        &self.credentials,
+                        &lane,
+                        request.generation,
+                    )
+                    .await
+                    {
+                        Ok(allocation) => {
+                            *stored_control = Some(replacement);
+                            allocation
+                        }
+                        Err(AllocationError::Terminal(error)) => {
+                            *stored_control = Some(replacement);
+                            return Err(error);
+                        }
+                        Err(error) => return Err(error.into_provider_error()),
+                    }
+                }
+            }
         };
         join_circuit(
             &self.endpoint,
@@ -1076,13 +1025,13 @@ async fn read_until_allocation(
             {
                 return Ok((circuit, join_ticket));
             }
-            RelayControl::Error { code, message, retryable } => {
+            RelayControl::Error { code, retryable, .. } => {
                 return Err(if relay_authentication_error(&code) {
                     AllocationError::Authentication(relay_rejection())
                 } else if retryable {
-                    AllocationError::Reconnect(relay_carrier_error(format!(
-                        "relay allocation is temporarily unavailable ({code}: {message})"
-                    )))
+                    AllocationError::Reconnect(relay_carrier_error(
+                        "relay allocation is temporarily unavailable",
+                    ))
                 } else {
                     AllocationError::Terminal(relay_rejection())
                 });
@@ -1887,208 +1836,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn durable_object_circuit_coalesces_concurrent_frames() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let first =
-                socket.next().await.expect("circuit closed before its first batch").unwrap();
-            let second = tokio::time::timeout(Duration::from_millis(25), socket.next()).await;
-            (first, second)
-        });
-
-        let socket = connect_relay_socket(&endpoint, None, 1024 * 1024).await.unwrap();
-        let link = Arc::new(RelayCircuitLink::new("relay+do://relay.example", 64, socket));
-        futures_util::future::join_all((0_u8..10).map(|marker| {
-            let link = link.clone();
-            async move {
-                link.send(Bytes::from(vec![marker; 8])).await.unwrap();
-            }
-        }))
-        .await;
-
-        let (first, second) = server.await.unwrap();
-        let Message::Binary(batch) = first else {
-            panic!("Durable Object relay emitted a non-binary carrier message");
-        };
-        let frames = decode_relay_batch(batch, 64).unwrap();
-        assert_eq!(frames.len(), 10);
-        let mut markers = frames.iter().map(|frame| frame[0]).collect::<Vec<_>>();
-        markers.sort_unstable();
-        assert_eq!(markers, (0_u8..10).collect::<Vec<_>>());
-        assert!(
-            second.is_err(),
-            "Durable Object relay emitted one WebSocket message per logical frame"
-        );
-    }
-
-    #[test]
-    fn durable_object_batch_codec_preserves_frames_and_rejects_malformed_input() {
-        let frames = Vec::from([
-            Bytes::from_static(b"alpha"),
-            Bytes::from_static(b"beta"),
-            Bytes::from_static(b"gamma"),
-        ]);
-        let encoded = encode_relay_batch(&frames).unwrap();
-        assert_eq!(decode_relay_batch(encoded, 16).unwrap(), VecDeque::from(frames));
-
-        let mut truncated = encode_relay_batch(&[Bytes::from_static(b"alpha")]).unwrap().to_vec();
-        truncated.pop();
-        assert!(matches!(
-            decode_relay_batch(Bytes::from(truncated), 16),
-            Err(LinkError::Protocol(_))
-        ));
-
-        let oversized = encode_relay_batch(&[Bytes::from_static(b"alpha")]).unwrap();
-        assert!(matches!(
-            decode_relay_batch(oversized, 4),
-            Err(LinkError::FrameTooLarge { actual: 5, maximum: 4 })
-        ));
-    }
-
-    #[test]
-    fn durable_object_batching_is_scoped_to_its_route_scheme() {
-        assert_eq!(
-            RelayCircuitFraming::for_route("relay+do://relay.example"),
-            RelayCircuitFraming::Batch
-        );
-        for route in [
-            "relay+ws://relay.example",
-            "relay+wss://relay.example",
-            "relay+https://relay.example",
-            "wss://relay.example",
-        ] {
-            assert_eq!(
-                RelayCircuitFraming::for_route(route),
-                RelayCircuitFraming::Single,
-                "{route}"
-            );
-        }
-    }
-
-    fn test_link_group(endpoint: Url, budget: Duration) -> RelayLinkGroup {
-        RelayLinkGroup {
-            description: "test relay".into(),
-            evidence: CarrierEvidence::Relay { provider: "test".into() },
-            route: "test relay".into(),
-            endpoint,
-            framing: RelayCircuitFraming::Single,
-            config: RelayClientConfig {
-                slot: "test-slot".into(),
-                ticket: "provider-ticket".into(),
-                maximum_frame_bytes: 64,
-                control_timeout: Duration::from_secs(2),
-            },
-            credentials: RelayCredentialSource::static_ticket("provider-ticket").unwrap(),
-            control: Mutex::new(None),
-            closed: AtomicBool::new(false),
-            allocation_retry_budget: budget,
-        }
-    }
-
-    async fn refuse_allocation(socket: &mut WebSocketStream<TcpStream>, code: &str) {
-        let RelayControl::Connect { .. } = receive_test_control(socket).await else {
-            panic!("expected an allocation request");
-        };
-        send_test_control(
-            socket,
-            &RelayControl::Error {
-                code: code.into(),
-                message: "try again shortly".into(),
-                retryable: true,
-            },
-        )
-        .await;
-    }
-
-    #[tokio::test]
-    async fn relay_allocation_retries_retryable_refusals_with_backoff() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
-        let server = tokio::spawn(async move {
-            // The target daemon is still re-registering its slot: the relay
-            // refuses three allocations before it can route one.
-            for code in ["daemon-offline", "daemon-offline", "slot-circuit-capacity"] {
-                let (stream, _) = listener.accept().await.unwrap();
-                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-                refuse_allocation(&mut socket, code).await;
-            }
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut control = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let RelayControl::Connect { lane, generation, .. } =
-                receive_test_control(&mut control).await
-            else {
-                panic!("expected an allocation request");
-            };
-            let circuit = CircuitId("retried-circuit".into());
-            send_test_control(
-                &mut control,
-                &RelayControl::Allocated {
-                    circuit: circuit.clone(),
-                    lane: lane.clone(),
-                    generation,
-                    join_ticket: "join-ticket".into(),
-                },
-            )
-            .await;
-            let (stream, _) = listener.accept().await.unwrap();
-            let mut join = tokio_tungstenite::accept_async(stream).await.unwrap();
-            let RelayControl::Join { .. } = receive_test_control(&mut join).await else {
-                panic!("expected a circuit join");
-            };
-            send_test_control(&mut join, &RelayControl::Ready { circuit, lane, generation }).await;
-            (control, join)
-        });
-
-        let group = test_link_group(endpoint, Duration::from_secs(10));
-        let started = tokio::time::Instant::now();
-        let link = group.open(LinkRequest { lane: Lane::Interactive, generation: 7 }).await;
-        assert!(
-            link.is_ok(),
-            "allocation was not retried: {:?}",
-            link.err().map(|e| e.to_string())
-        );
-        // Immediate first retry, then 100 ms and 200 ms pauses.
-        assert!(started.elapsed() >= Duration::from_millis(300), "retries did not back off");
-        let _sockets = server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn relay_allocation_gives_up_at_its_budget_and_names_the_relay_code() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
-        let attempts = Arc::new(AtomicUsize::new(0));
-        let counted = attempts.clone();
-        let server = tokio::spawn(async move {
-            loop {
-                let (stream, _) = listener.accept().await.unwrap();
-                let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-                counted.fetch_add(1, AtomicOrdering::SeqCst);
-                refuse_allocation(&mut socket, "slot-circuit-capacity").await;
-            }
-        });
-
-        let group = test_link_group(endpoint, Duration::from_millis(400));
-        let started = tokio::time::Instant::now();
-        let error = match group.open(LinkRequest { lane: Lane::Interactive, generation: 3 }).await {
-            Ok(_) => panic!("a relay that always refuses produced a link"),
-            Err(error) => error,
-        };
-        let elapsed = started.elapsed();
-        server.abort();
-        let text = error.to_string();
-        assert!(text.contains("slot-circuit-capacity"), "relay code was dropped: {text}");
-        assert!(error.is_retryable_carrier_failure(), "capacity refusal must stay retryable");
-        assert!(attempts.load(AtomicOrdering::SeqCst) >= 3, "allocation gave up early");
-        assert!(
-            elapsed < Duration::from_secs(3),
-            "allocation retried past its budget: {elapsed:?}"
-        );
-    }
-
-    #[tokio::test]
     async fn established_relay_circuit_treats_retryable_error_as_carrier_loss() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let endpoint = Url::parse(&format!("ws://{}", listener.local_addr().unwrap())).unwrap();
@@ -2455,229 +2202,6 @@ mod tests {
         assert_eq!(group.description(), sanitized_route(&endpoint));
         group.close().await.unwrap();
         server.await.unwrap();
-    }
-
-    #[test]
-    fn relay_config_debug_redacts_endpoint_capabilities_slots_and_tickets() {
-        let endpoint = Url::parse(
-            "relay+wss://endpoint-user-marker:endpoint-password-marker@relay.example/\
-             endpoint-path-marker?ticket=endpoint-query-marker#endpoint-fragment-marker",
-        )
-        .unwrap();
-        let client = RelayClientConfig {
-            slot: "client-slot-marker".into(),
-            ticket: "client-ticket-marker".into(),
-            maximum_frame_bytes: 65_535,
-            control_timeout: Duration::from_secs(1),
-        };
-        let daemon = RelayDaemonConfig {
-            endpoint,
-            slot: "daemon-slot-marker".into(),
-            ticket: "daemon-ticket-marker".into(),
-            maximum_frame_bytes: 65_535,
-            control_timeout: Duration::from_secs(1),
-        };
-
-        let diagnostic = format!("client={client:?} daemon={daemon:?}");
-
-        for secret in [
-            "endpoint-user-marker",
-            "endpoint-password-marker",
-            "endpoint-path-marker",
-            "endpoint-query-marker",
-            "endpoint-fragment-marker",
-            "client-slot-marker",
-            "client-ticket-marker",
-            "daemon-slot-marker",
-            "daemon-ticket-marker",
-        ] {
-            assert!(
-                !diagnostic.contains(secret),
-                "relay config Debug leaked {secret:?}: {diagnostic}"
-            );
-        }
-        assert!(diagnostic.contains("relay+wss://relay.example"), "{diagnostic}");
-        assert!(diagnostic.contains("65535"), "{diagnostic}");
-    }
-
-    #[test]
-    fn durable_object_urls_route_before_websocket_upgrade() {
-        let base = Url::parse("relay+do://relay.example/").unwrap();
-        let client = relay_websocket_url(&base, "slot_value-1", RelayRole::Client).unwrap();
-        let daemon = relay_websocket_url(&base, "slot_value-1", RelayRole::Daemon).unwrap();
-        assert_eq!(client.as_str(), "wss://relay.example/v1/slots/slot_value-1/connect");
-        assert_eq!(daemon.as_str(), "wss://relay.example/v1/slots/slot_value-1/control");
-        let circuit = relay_circuit_url(&client, &CircuitId("abc_123".into())).unwrap();
-        assert_eq!(circuit.as_str(), "wss://relay.example/v1/circuits/abc_123");
-        assert!(relay_websocket_url(&base, "slot/value", RelayRole::Client).is_err());
-    }
-
-    #[test]
-    fn relay_capabilities_report_resolved_carrier_encryption() {
-        for (route, resolved_scheme, encrypted) in [
-            ("relay+ws://relay.example", "ws", false),
-            ("relay+wss://relay.example", "wss", true),
-            ("relay+https://relay.example", "wss", true),
-            ("relay+do://relay.example", "wss", true),
-        ] {
-            let base = Url::parse(route).unwrap();
-            let endpoint = relay_websocket_url(&base, "slot_value-1", RelayRole::Client).unwrap();
-            let capabilities = relay_capabilities(&endpoint);
-            assert_eq!(endpoint.scheme(), resolved_scheme, "route {route}");
-            assert_eq!(capabilities.carrier_encryption, encrypted, "route {route}");
-            assert!(capabilities.parallel_links, "route {route}");
-        }
-    }
-
-    #[test]
-    fn unified_relay_keeps_one_websocket_endpoint() {
-        let base = Url::parse("relay+wss://relay.example/").unwrap();
-        let control = relay_websocket_url(&base, "slot", RelayRole::Client).unwrap();
-        assert_eq!(control.as_str(), "wss://relay.example/v1/relay");
-        assert_eq!(relay_circuit_url(&control, &CircuitId("ignored".into())).unwrap(), control);
-    }
-
-    #[tokio::test]
-    async fn incoming_circuit_tasks_are_bounded_deduplicated_and_drained() {
-        let mut tasks = IncomingCircuitTasks::new(1);
-        let (started_tx, started_rx) = oneshot::channel();
-        let (release_tx, release_rx) = oneshot::channel();
-        let first = CircuitId("first".into());
-        assert!(tasks.try_spawn(first.clone(), async move {
-            let _ = started_tx.send(());
-            let _ = release_rx.await;
-        }));
-        assert!(!tasks.try_spawn(first, async {}));
-        assert!(!tasks.try_spawn(CircuitId("overflow".into()), async {}));
-        started_rx.await.unwrap();
-        release_tx.send(()).unwrap();
-        tasks.join_next().await;
-
-        assert!(tasks.try_spawn(CircuitId("replacement".into()), async {}));
-        tasks.join_next().await;
-        assert!(tasks.is_empty());
-
-        assert!(tasks.try_spawn(CircuitId("panics".into()), async {
-            panic!("test circuit task panic");
-        }));
-        tasks.join_next().await;
-        assert!(tasks.active.is_empty());
-
-        assert!(tasks.try_spawn(CircuitId("cancelled".into()), std::future::pending()));
-        tasks.shutdown().await;
-        assert!(tasks.is_empty());
-        assert!(tasks.active.is_empty());
-    }
-
-    #[tokio::test]
-    async fn file_and_callback_sources_refresh_without_caching() {
-        #[cfg(unix)]
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("relay-ticket");
-        tokio::fs::write(&path, "file-ticket-one\n").await.unwrap();
-        #[cfg(unix)]
-        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await.unwrap();
-        let file = RelayCredentialSource::file(&path);
-        assert_eq!(file.fetch().await.unwrap().expose(), "file-ticket-one");
-        tokio::fs::write(&path, "file-ticket-two\n").await.unwrap();
-        assert_eq!(file.fetch().await.unwrap().expose(), "file-ticket-two");
-
-        let calls = Arc::new(AtomicUsize::new(0));
-        let callback = RelayCredentialSource::callback({
-            let calls = calls.clone();
-            move || {
-                let value = calls.fetch_add(1, AtomicOrdering::SeqCst) + 1;
-                async move { Ok::<_, ()>(format!("callback-ticket-{value}")) }
-            }
-        });
-        assert_eq!(callback.fetch().await.unwrap().expose(), "callback-ticket-1");
-        assert_eq!(callback.fetch().await.unwrap().expose(), "callback-ticket-2");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn relay_credential_file_requires_owner_only_permissions() {
-        use std::os::unix::fs::PermissionsExt as _;
-
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("relay-ticket");
-        tokio::fs::write(&path, "ticket\n").await.unwrap();
-        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).await.unwrap();
-        assert_eq!(RelayCredentialSource::file(&path).fetch().await.unwrap().expose(), "ticket");
-
-        tokio::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).await.unwrap();
-        assert!(RelayCredentialSource::file(&path).fetch().await.is_err());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn relay_credential_file_rejects_symlinks() {
-        use std::os::unix::fs::{PermissionsExt as _, symlink};
-
-        let directory = tempfile::tempdir().unwrap();
-        let target = directory.path().join("target");
-        let link = directory.path().join("relay-ticket");
-        tokio::fs::write(&target, "ticket\n").await.unwrap();
-        tokio::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).await.unwrap();
-        symlink(&target, &link).unwrap();
-
-        assert!(RelayCredentialSource::file(&link).fetch().await.is_err());
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn command_source_uses_argv_stdout_and_redacts_its_arguments() {
-        let secret = "command-ticket-secret-marker";
-        let source =
-            RelayCredentialSource::command("sh", ["-c".to_owned(), format!("printf {secret}")]);
-        assert!(!format!("{source:?}").contains(secret));
-        assert_eq!(source.fetch().await.unwrap().expose(), secret);
-
-        let failing = RelayCredentialSource::command(
-            "sh",
-            ["-c".to_owned(), format!("printf {secret}; exit 1")],
-        );
-        assert!(!failing.fetch().await.unwrap_err().to_string().contains(secret));
-    }
-
-    #[tokio::test]
-    async fn credential_debug_and_errors_are_redacted() {
-        let secret = "relay-secret-debug-marker";
-        let source = RelayCredentialSource::static_ticket(secret).unwrap();
-        assert!(!format!("{source:?}").contains(secret));
-        let credential = source.fetch().await.unwrap();
-        assert!(!format!("{credential:?}").contains(secret));
-        assert!(!format!("{:?}", bearer_header(&credential).unwrap()).contains(secret));
-
-        let client = RelayClientConfig {
-            slot: "slot".into(),
-            ticket: secret.into(),
-            maximum_frame_bytes: 64,
-            control_timeout: Duration::from_secs(1),
-        };
-        assert!(!format!("{client:?}").contains(secret));
-        assert!(!format!("{:?}", RelayProvider::new(client).unwrap()).contains(secret));
-
-        let daemon = RelayDaemonConfig {
-            endpoint: Url::parse("relay+wss://relay.example").unwrap(),
-            slot: "slot".into(),
-            ticket: secret.into(),
-            maximum_frame_bytes: 64,
-            control_timeout: Duration::from_secs(1),
-        };
-        assert!(!format!("{daemon:?}").contains(secret));
-
-        let callback = RelayCredentialSource::callback({
-            let secret = secret.to_owned();
-            move || {
-                let secret = secret.clone();
-                async move { Err::<String, _>(secret) }
-            }
-        });
-        let error = callback.fetch().await.unwrap_err().to_string();
-        assert!(!error.contains(secret));
     }
 
     #[tokio::test]

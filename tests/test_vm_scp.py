@@ -196,8 +196,7 @@ LogLevel ERROR
             before_requests = len(requests)
             result = push(payload, "renewed/payload.bin")
             assert result.returncode == 0, result.stderr
-            # `vm push` resolves its machine name with `vm.list` first (#59849); count only grants.
-            renewal = [r for r in requests[before_requests:] if r["method"] == "vm.scp_info"]
+            renewal = requests[before_requests:]
             assert len(renewal) == 2, "near-expiry grant was not renewed before finalization"
             assert renewal[0]["params"]["public_key"] == renewal[1]["params"]["public_key"]
             assert (guest / "renewed/payload.bin").read_bytes() == payload.read_bytes()
@@ -262,7 +261,7 @@ LogLevel ERROR
                 if watch.poll() is None:
                     watch.kill()
                     watch.wait()
-            assert all(r["method"] in {"vm.list", "vm.scp_info", "vm.file_transfer_failure"} for r in requests), requests
+            assert all(r["method"] in {"vm.scp_info", "vm.file_transfer_failure"} for r in requests), requests
             failures = [r["params"] for r in requests if r["method"] == "vm.file_transfer_failure"]
             assert len(failures) == 3, failures
             assert {p["phase"] for p in failures} == {"process", "connect", "request"}

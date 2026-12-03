@@ -12,13 +12,8 @@ name: CI failure attribution
 #                      re-run (attempt 3 goes to Blacksmith, which ends it)
 #   green              that comment, if any, says it passes now; a green run
 #                      whose macOS jobs never ran says that instead
-#
-# One run per CI completion. It no longer also starts on `requested` (CI
-# starting): that doubled the runs, about 200 an hour on 2026-10-26, while
-# the installation's GITHUB_TOKEN budget ran out. A comment about an older
-# head is rewritten to "pending" when the newer head's run completes instead.
-# vars.CI_QUOTA_HOLD=1 pauses the report while that budget is reserved for the
-# nightly (tests/test_ci_quota_hold_gate.py); the next completion reports.
+#   requested          CI started on a new head: a comment about an older
+#                      head says "pending" (metadata only, no log is read)
 #
 # A PR's code never runs here: main's script reads the run's job logs and
 # annotations as data. Everything is event driven: nothing polls.
@@ -26,13 +21,9 @@ name: CI failure attribution
 on:
   workflow_run:
     workflows: ["CI"]
-    types: [completed]
+    types: [completed, requested]
 
 env:
-  # Temporary REST budget attribution until 2026-11-22 00:00 UTC: one gh-call line per GitHub API call
-  # (scripts/ci/api_call_log/env.sh). GitHub runs this file from main, and it had no attribution.
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   SOURCE_WORKFLOW_PATHS: .github/workflows/ci.yml
 
 permissions: {}
@@ -41,52 +32,18 @@ concurrency:
   # One report at a time per branch, never cancelled halfway (between the
   # re-run and the comment that says so). A report takes seconds, and one for
   # a head the pull request has moved past only marks the comment pending.
-  group: ci-failure-attribution-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+  # `requested` gets its own group: GitHub keeps one pending run per group, and
+  # a start (a label, a push) must never replace a pending completed report,
+  # whose machine re-run would be lost.
+  group: ci-failure-attribution-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}${{ github.event.action == 'requested' && '-requested' || '' }}
   cancel-in-progress: false
 
 jobs:
-  gate:
-    name: Could a report change
-    # attribute holds the cmux-bot App key, so it runs on a one-job secret JIT VM for every completion, and most
-    # sampled runs wrote nothing ("skipped: nothing reported on this pull request": a green
-    # run into feat-cmux-next whose pull request has no attribution comment). This asks the same question on the
-    # warm pool with the job's own read token, no App key (classify_failures.py gate, one comments read): attribute
-    # runs only when it could write, or when this could not tell (any output but `false`). A red or cancelled run
-    # never asks: attribute runs at once. vars.CI_ATTRIBUTION_LINUX_GATE=0 turns it off: attribute runs for every
-    # completion. (tests/test_ci_classify_failures.py AttributionGate)
-    if: ${{ vars.CI_QUOTA_HOLD != '1' && (vars.CI_ATTRIBUTION_LINUX_GATE || '1') != '0' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
-    timeout-minutes: 4
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
-    outputs:
-      need: ${{ steps.gate.outputs.need }}
-    steps:
-      - name: Checkout main's classifier
-        continue-on-error: true
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-          sparse-checkout: scripts/ci
-
-      - name: Ask whether attribute could write anything
-        id: gate
-        continue-on-error: true
-        timeout-minutes: 2
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci/classify_failures.py gate
-
   attribute:
+    environment: ci-attribution-agent
     name: Attribute
-    needs: gate
-    # Skipped only when the gate said need=false; a skipped (red run, switch off), failed or cancelled gate leaves
-    # need empty and attribute runs as before.
-    if: ${{ !cancelled() && vars.CI_QUOTA_HOLD != '1' && github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion) && needs.gate.outputs.need != 'false' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: write token; the re-run must follow CI within a minute
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.event.workflow_run.event == 'pull_request' && (github.event.action == 'requested' || contains(fromJSON('["success","failure","cancelled"]'), github.event.workflow_run.conclusion)) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || contains(fromJSON('["ubuntu-24.04","blacksmith-2vcpu-ubuntu-2404","blacksmith-4vcpu-ubuntu-2404"]'), vars.CI_TRUSTED_RUNNER) && vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: write token; the re-run must follow CI within a minute; CI_TRUSTED_RUNNER picks Blacksmith (default) or GitHub-hosted
     timeout-minutes: 10
     permissions:
       actions: write
@@ -112,88 +69,14 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
 
-      # Reads (jobs, logs, the pull request, its comments and files) draw on the
-      # manaflow-glaeda-route App's own budget, not the GITHUB_TOKEN budget every
-      # workflow shares (it ran out on 2026-10-21). Writes stay on GH_TOKEN: the
-      # re-run must come from github-actions[bot] (ci-macos.yml routes attempt 3
-      # by its triggering actor) and pr_status finds the comment by its author.
-      # Check-run annotations need `checks`, which the App lacks: GH_TOKEN reads
-      # them (guard_attribution.GitHub).
-      # Only when the cmux-bot mint gave nothing: READ_TOKEN below prefers cmux-bot's
-      # token, so a glaeda-route token minted beside it went unused and its mint
-      # still spent the shared glaeda-route installation budget on every CI run.
-      - name: Mint the glaeda-route token
-        id: glaeda-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && steps.cmux-bot-token.outputs.token == ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-actions: read
-          permission-contents: read
-          permission-issues: read
-          permission-pull-requests: read
-          skip-token-revoke: true
-
       - name: Checkout main's classifier
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           fetch-depth: 1
           persist-credentials: false
           sparse-checkout: scripts/ci
 
-      # The cmux-bot installation's hour before this job spends any of it (GET /rate_limit is free), as an
-      # `app-spend-pool:` line HQ's spend publisher sums, and the floor (HQ's default floor, 2,500): below it
-      # this job's calls go out on the token a failed mint leaves (scripts/ci/app_spend_mark.py).
-      - name: Read the cmux-bot budget before this job
-        id: app-spend
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
-        run: python3 scripts/ci/app_spend_mark.py start ci-failure-attribution/attribute --floor pass
-
-      # The glaeda-route App installation's budget around the reads below (a free
-      # rate_limit read): the installation is shared, so the delta between `before`
-      # and `after` is this step's reads plus whatever else ran meanwhile.
-      - name: Log the glaeda-route App budget before
-        if: ${{ (steps.glaeda-token.outputs.token) != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ steps.glaeda-token.outputs.token }}
-          PROBE: ${{ github.workflow }}/attribute/before
-        run: >-
-          gh api rate_limit --jq
-          '"app-budget \(env.PROBE) used=\(.resources.core.used) reset=\(.resources.core.reset) at=\(now | floor)"'
-
       - name: Attribute failures and re-run machine failures
         env:
-          GH_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || github.token }}
-          READ_TOKEN: ${{ steps.app-spend.outputs.low != 'true' && steps.cmux-bot-token.outputs.token || steps.glaeda-token.outputs.token }}
+          GH_TOKEN: ${{ steps.cmux-bot-token.outputs.token || github.token }}
         run: python3 scripts/ci/classify_failures.py act
-
-      - name: Log the glaeda-route App budget after
-        if: ${{ !cancelled() && (steps.glaeda-token.outputs.token) != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          GH_TOKEN: ${{ steps.glaeda-token.outputs.token }}
-          PROBE: ${{ github.workflow }}/attribute/after
-        run: >-
-          gh api rate_limit --jq
-          '"app-budget \(env.PROBE) used=\(.resources.core.used) reset=\(.resources.core.reset) at=\(now | floor)"'
-
-      # This job's spend: the pool again and the difference from the reading above (an upper bound, since
-      # every job holding a cmux-bot token spends the same pool).
-      - name: Read the cmux-bot budget after this job
-        if: always()
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          APP_SPEND_TOKEN: ${{ steps.cmux-bot-token.outputs.token }}
-        run: python3 scripts/ci/app_spend_mark.py end ci-failure-attribution/attribute

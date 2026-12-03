@@ -78,12 +78,12 @@ describe("Cloud entitlement matrix", () => {
     {
       plan: "go",
       paid: true,
-      maxMemoryMb: 16 * GB,
-      maxVcpus: 8,
-      maxDiskMb: 128 * GB,
+      maxMemoryMb: 4 * GB,
+      maxVcpus: 2,
+      maxDiskMb: 16 * GB,
       maxActiveVms: 1,
       pool: null,
-      lockedUpgrade: "max",
+      lockedUpgrade: "pro",
     },
     {
       plan: "pro",

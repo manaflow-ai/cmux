@@ -26,7 +26,7 @@ GUARD_WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/ci-gua
 GUARD_JOB = "workflow-guard-tests"
 # A path a step runs directly, such as `python3 tests/x.py` or `./scripts/y.sh`.
 DIRECT_PATH = re.compile(r"(?:\./)?((?:tests(?:_v2)?|scripts|ios/tests)/[A-Za-z0-9_./-]+)")
-GROUP_CONDITION = re.compile(r"\$\{\{\s*matrix\.group\s*==\s*'([^']+)'\s*(?:&&\s*steps\.fast-guard\.outputs\.skip\s*!=\s*'true'\s*)?\}\}")
+GROUP_CONDITION = re.compile(r"\$\{\{\s*(?:!cancelled\(\)\s*&&\s*)?matrix\.group\s*==\s*'([^']+)'\s*(?:&&\s*steps\.fast-guard\.outputs\.skip\s*!=\s*'true'\s*)?\}\}")
 # A guard job gates itself on the route that selects it, so the workflow also
 # names which route owns which job.
 ROUTE_CONDITION = re.compile(r"\$\{\{ inputs\.([A-Za-z0-9_]+) == 'true' \}\}")
@@ -38,7 +38,6 @@ GROUPS = (
     "ci",
     "app-host-execution",
     "app-host-watchdog",
-    "app-host-process",
     "app-host-cache",
     "release-ios",
     "release-notary",
@@ -52,11 +51,17 @@ GROUPS = (
 # imports, a working-directory, a submodule). Paths a step runs directly are
 # derived from ci-guards.yml by direct_path_owners() and need no entry here.
 PATH_OWNERS = {
-    "scripts/ci/app_host_cache_measure.py": frozenset(("app-host-cache",)),
-    "scripts/ci/signing-runner-claim.sh": frozenset(("ci",)),
-    ".github/workflows/ci-main-full-suite.yml": frozenset(("ci",)),
-    # tests/test_ci_gate_absent_signal.py imports the gate verdict.
-    "scripts/ci/gate_verdict.py": frozenset(("ci",)),
+    # The What's New and release-notes tests in release-notary import or run these.
+    "scripts/whats-new/digest.py": frozenset(("release-notary",)),
+    "scripts/whats-new/validate.py": frozenset(("release-notary",)),
+    "scripts/whats-new/community.py": frozenset(("release-notary",)),
+    "scripts/cmux-next/release-notes.py": frozenset(("release-notary",)),
+    # test_nightly_next_visual_smoke.py imports the judge and reads the scenes,
+    # the driver and the gate.
+    "scripts/cmux-next/visual-smoke/visual_check.py": frozenset(("release-notary",)),
+    "scripts/cmux-next/visual-smoke/scenes.json": frozenset(("release-notary",)),
+    "scripts/cmux-next/visual-smoke/drive.py": frozenset(("release-notary",)),
+    "scripts/cmux-next/visual-smoke/gate.sh": frozenset(("release-notary",)),
 
     # test_ci_runner_capability_resolver.py reads the capability map, the
     # resolver it imports, the reusable workflow that publishes the map, and
@@ -65,6 +70,9 @@ PATH_OWNERS = {
     ".github/workflows/resolve-runners.yml": frozenset(("ci",)),
     ".github/workflows/ios-app-store.yml": frozenset(("ci",)),
     "scripts/ci/resolve_runners.py": frozenset(("ci",)),
+    # test_runner_routing_table.py imports the routing check and reads every
+    # workflow's runs-on against .github/runners.json.
+    "scripts/ci/runner_routing_table.py": frozenset(("ci",)),
 
     ".github/workflows/ci-health-report.yml": frozenset(("ci",)),
     ".github/workflows/ci-queue-janitor.yml": frozenset(("ci",)),
@@ -84,7 +92,7 @@ PATH_OWNERS = {
     ".github/review-fabric-policy.json": frozenset(("preflight",)),
     ".github/review-fabric.md": frozenset(("preflight",)),
     ".github/scripts/review_fabric.py": frozenset(("preflight",)),
-    "agent-chat/test/claude-environment.test.ts": frozenset(("preflight-agent-chat",)),
+    ".github/workflows/ios-testflight.yml": frozenset(("preflight", "ci", "release-ios")),
     "ghostty": frozenset(("release-tooling",)),
     "ios/scripts/fetch-testflight-notes-history.sh": frozenset(("release-ios",)),
     "ios/scripts/upload-testflight.sh": frozenset(("release-ios",)),
@@ -100,17 +108,24 @@ PATH_OWNERS = {
     "scripts/ci/build_graph_health.py": frozenset(("preflight",)),
     "scripts/ci/compile-app-host-test-product.sh": frozenset(("preflight",)),
     "scripts/ci/find_admitted_build.py": frozenset(("preflight",)),
-    "scripts/ci/main_full_suite.py": frozenset(("ci",)),
+    # test_pr_capture_check.py runs the check, which imports the path map.
+    "scripts/ci/pr_capture_check.py": frozenset(("ci",)),
+    "scripts/cmux-next/media/path_map.py": frozenset(("ci",)),
+    # tests/test_ci_pr_media_privacy.py (ci) imports the check, and every
+    # upload in tests/test_pr_media.py (preflight) runs it.
+    "scripts/ci/pr_media_privacy.py": frozenset(("ci", "preflight")),
+    # tests/test_ci_pr_media_privacy.py (ci) runs the publishing action's
+    # preflight and Linux OCR tool, reads the action, and OCRs the fixtures.
+    "scripts/ci/pr_media_gate.py": frozenset(("ci",)),
+    "scripts/ci/pr_media_ocr_tesseract.py": frozenset(("ci",)),
+    ".github/actions/pr-media-publish/action.yml": frozenset(("ci",)),
+    ".github/actions/pr-media-publish/canary.png": frozenset(("ci",)),
+    "tests/fixtures/pr_media_gate/clean.png": frozenset(("ci",)),
+    "tests/fixtures/pr_media_gate/seeded-private-term.png": frozenset(("ci",)),
     # test_ci_package_bisect.py loads it by path.
     "scripts/ci/package_bisect.py": frozenset(("ci",)),
-    # test_ci_merge_receipt.py and test_ci_main_regression_attribution.py load
-    # these by path; the receipt test also reads its workflow and fixtures.
-    "scripts/ci/main_regression_attribution.py": frozenset(("ci",)),
-    # ...and the attribution imports these: the restart marker, the paths
-    # outside the app, and the suites a changed string reaches.
-    "scripts/ci/app_host_result_accounting.py": frozenset(("ci",)),
-    "scripts/ci/app_host_test_rerun.py": frozenset(("ci",)),
-    "scripts/ci/reverse_test_impact.py": frozenset(("ci",)),
+    # test_ci_merge_receipt.py loads it by path and also reads its workflow
+    # and fixtures.
     "scripts/ci/merge_receipt.py": frozenset(("ci",)),
     ".github/workflows/merge-receipt.yml": frozenset(("ci",)),
     "tests/fixtures/merge_receipt/pr14433.json": frozenset(("ci",)),
@@ -120,7 +135,6 @@ PATH_OWNERS = {
     "scripts/ci/merge_main_resolver.py": frozenset(("preflight", "ci")),
     "scripts/merge-xcstrings.py": frozenset(("ci",)),
     "scripts/normalize-pbxproj.py": frozenset(("ci",)),
-    "scripts/generate-cmux-config-schema.py": frozenset(("ci",)),
     # test_merge_pbxproj.py runs the merge driver, which runs the normalizer
     # above and borrows union_pbxproj from the local resolver.
     "scripts/merge-pbxproj.py": frozenset(("preflight",)),
@@ -142,21 +156,9 @@ PATH_OWNERS = {
     "scripts/ci/nightly_sign_admit.py": frozenset(("ci", "release-notary")),
     "scripts/ci/drop-previous-nightlies-with-other-sparkle-key.sh": frozenset(("release-notary",)),
     "scripts/ci/nightly-sparkle-key.sh": frozenset(("release-notary",)),
-    # tests/test_download_run_artifact.py imports it; nightly.yml runs it.
-    "scripts/ci/download-run-artifact.py": frozenset(("release-notary",)),
     "scripts/ci/product_input_identity.py": frozenset(("preflight",)),
     "scripts/ci/ci_health_report.py": frozenset(("ci",)),
     "scripts/ci/queue_janitor.py": frozenset(("ci",)),
-    # The delivery workflow list: test_nightly_delivery_concurrency.py (release-notary) and
-    # queue_janitor.py (ci) both import it.
-    "scripts/ci/delivery_workflows.py": frozenset(("ci", "release-notary")),
-    # The shared-group check test_nightly_delivery_concurrency.py (release-notary) and
-    # cron_concurrency.py (test_ci_cron_concurrency.py, ci) import.
-    "scripts/ci/delivery_concurrency.py": frozenset(("ci", "release-notary")),
-    # The cron/delivery concurrency rule test_ci_cron_concurrency.py (ci) imports; the backlog replay
-    # reads it too.
-    "scripts/ci/cron_concurrency.py": frozenset(("ci",)),
-    "scripts/ci/backlog_drain_replay.py": frozenset(("ci",)),
     # test_ci_starved_labels.py (ci) loads it by path; queue_janitor.py imports it.
     "scripts/ci/starved_labels.py": frozenset(("ci",)),
     "scripts/ci/required_status_checks.py": frozenset(("ci",)),
@@ -170,9 +172,15 @@ PATH_OWNERS = {
     # test_ci_xcodebuild_noninteractive_helper.py loads it by path.
     "scripts/ci/xcodebuild_noninteractive.py": frozenset(("app-host-watchdog",)),
     # lint-ios-conventions-diff.sh runs lint-ios-package-conventions.sh, which
-    # runs the namespace linter, which imports the source mask.
-    "scripts/lint_swift_namespaces.py": frozenset(("release-ios",)),
-    "scripts/swift_source_mask.py": frozenset(("release-ios",)),
+    # runs the namespace linter, which imports the source mask, against the
+    # shrink-only lists. The step is in preflight: test-ios.yml and cmux-next.yml
+    # run the same lint for feat-cmux-next, so it is not a release-ios guard.
+    "scripts/lint-ios-package-conventions.sh": frozenset(("preflight",)),
+    "scripts/lint-ios-package-conventions-baseline.txt": frozenset(("preflight",)),
+    "scripts/lint-namespace-types-baseline.txt": frozenset(("preflight",)),
+    "scripts/lint-namespace-types-ratchet.txt": frozenset(("preflight",)),
+    "scripts/lint_swift_namespaces.py": frozenset(("preflight",)),
+    "scripts/swift_source_mask.py": frozenset(("preflight",)),
     # test_ci_reusable_workflow_permissions.py loads it; cmux.ci.guard runs that.
     "scripts/ci/check_reusable_workflow_permissions.py": frozenset(("ci",)),
     "scripts/ci/require_swift_test_execution.py": frozenset(("app-host-execution",)),
@@ -182,36 +190,6 @@ PATH_OWNERS = {
     # The swift-package-tests lane; detect_ci_change_areas.py reads its package list.
     "scripts/ci/package-test-lane.sh": frozenset(("app-host-execution", "ci")),
     "scripts/ci/sanitize-xcode-source-packages-cache.py": frozenset(("preflight",)),
-    # tests/test_ci_owned_pool_sources.py imports the detector, which reads the
-    # pool picker's and the runner label policy's constants.
-    "scripts/ci/owned_pool_sources.py": frozenset(("ci",)),
-    # tests/test_ci_ui_tests_dispatch.py imports the script and reads the
-    # workflow; owned_pool_rescue.py and classify_failures.py import it too.
-    "scripts/ci/ui_tests_dispatch.py": frozenset(("app-host-execution", "ci")),
-    ".github/workflows/ci-ui-tests.yml": frozenset(("app-host-execution", "ci")),
-    # tests/test_ci_pr_media.py imports the script and reads the workflow;
-    # tests/test_ci_pr_media_privacy.py (ci) reads the workflow too.
-    "scripts/ci/pr_media.py": frozenset(("app-host-execution",)),
-    ".github/workflows/pr-media.yml": frozenset(("app-host-execution", "ci")),
-    # tests/test_pr_media.py (preflight) and tests/test_ci_pr_media_privacy.py
-    # (ci) both load the uploader and its publishing-gate check.
-    "scripts/pr-media.py": frozenset(("ci", "preflight")),
-    # tests/test_ci_pr_media_privacy.py imports the gate and reads its workflow;
-    # scripts/pr-media.py (tests/test_pr_media.py) runs it before every upload.
-    "scripts/ci/pr_media_privacy.py": frozenset(("ci", "preflight")),
-    # tests/test_ci_pr_media_privacy.py (ci) runs the publishing action's
-    # preflight and tesseract tool, and reads the action and its fixtures.
-    "scripts/ci/pr_media_gate.py": frozenset(("ci",)),
-    "scripts/ci/pr_media_ocr_tesseract.py": frozenset(("ci",)),
-    # tests/test_ci_pr_media_lint.py (ci) loads the warn-only lint by path.
-    "scripts/ci/pr_media_lint.py": frozenset(("ci",)),
-    ".github/actions/pr-media-publish/action.yml": frozenset(("ci",)),
-    ".github/actions/pr-media-publish/canary.png": frozenset(("ci",)),
-    "tests/fixtures/pr_media_gate/clean.png": frozenset(("ci",)),
-    "tests/fixtures/pr_media_gate/seeded-private-term.png": frozenset(("ci",)),
-    # tests/test_ci_pr_media_privacy.py runs its upload() through the gate.
-    "dogfood/fuzz/cmuxfuzz/triage.py": frozenset(("ci",)),
-    ".github/workflows/pr-media-privacy.yml": frozenset(("ci",)),
     # detect_ci_change_areas.py imports this to decide the swift-package-tests
     # route, so the ci group's router tests observe an edit to it even though
     # no guard step names it in a `run:`.
@@ -255,9 +233,7 @@ def _python_syntax_scan(path: str) -> bool:
 def _determinism_scan(path: str) -> bool:
     if not path.endswith(DETERMINISM_SUFFIXES):
         return False
-    if path.startswith(("cmuxTests/", "cmuxCLITests/", "cmuxCLITestSupport/",
-                        "cmuxUITests/", "ios/cmuxUITests/",
-                        "tests/", "tests_v2/", "web/tests/", "webviews/test/")):
+    if path.startswith(("tests/", "tests_v2/", "web/tests/", "webviews/test/")):
         return True
     return path.startswith("Packages/") and "/Tests/" in path
 
@@ -468,6 +444,14 @@ def groups_for_path(path: str) -> tuple[str, ...] | None:
         owners.add("quality-determinism")
     if _determinism_scan(path):
         owners.add("quality-determinism")
+
+    if path == ".github/workflows/ios-testflight.yml":
+        owners.update(("preflight", "ci"))
+    # The ci group's routing-table check (tests/test_runner_routing_table.py)
+    # reads every workflow's runs-on, so it observes every workflow edit. An
+    # unowned workflow already runs every group (None below).
+    if owners and path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")):
+        owners.add("ci")
 
     if not owners:
         return None

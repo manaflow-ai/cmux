@@ -1,6 +1,5 @@
 import { parseCreateNetworkPolicy } from "../../../services/vms/networkPolicyRoute";
 import { parseCreateAgentUpdates } from "../../../services/vms/agentUpdatesRoute";
-import { parseCreateIdlePause } from "../../../services/vms/idlePauseRoute";
 import {
   creatorFor,
   creatorUserIds,
@@ -8,13 +7,14 @@ import {
   withCallerName,
 } from "../../../services/vms/creators";
 import { normalizedDisplayName } from "../../../services/vms/displayName";
+import { readVmRunningSince, vmCostFields } from "../../../services/vms/machineCost";
 import { vmClientRoutesTeamNetworks, vmTeamDirectory } from "../../../services/vms/teamDirectory";
 // Authenticated REST facade over the VM control plane. Native clients use this surface so
 // provider credentials stay behind server-side ownership checks.
 
 import type { Span } from "@opentelemetry/api";
 import * as Effect from "effect/Effect";
-import { cloudDbIfConfigured, discardCloudDb, preconnectCloudDb } from "../../../db/client";
+import { preconnectCloudDb } from "../../../db/client";
 import { preconnectFreestyle } from "../../../services/vms/drivers/freestyle";
 import {
   verifyRequest,
@@ -44,7 +44,6 @@ import {
   maxDiskMbForPlan,
   maxVcpusForPlan,
   upgradePlanForMemory,
-  type TeamEntitlementOverride,
   resolveVmEntitlements,
   type VmEntitlements,
   vmFreeAccessWindowDays,
@@ -72,6 +71,7 @@ import {
   requestedVmTeamIdFromRequest,
   vmErrorResponse,
   withAuthedVmApiRoute,
+  vmCreateCreditsCheckoutExtra,
   vmActiveLimitExceededResponse,
   vmMemoryRequiresPlanResponse,
   vmMemoryUnavailableResponse,
@@ -81,29 +81,30 @@ import {
   type VmWorkflowErrorOverrides,
 } from "../../../services/vms/routeHelpers";
 import { vmRequestLocale, vmUnsupportedCopy } from "../../../services/vms/vmErrorMessages";
-import { createRouteAnswerDeadline, VM_LIST_DATABASE_BUDGET_MS } from "../../../services/vms/routeDeadline";
+import { createRouteAnswerDeadline } from "../../../services/vms/routeDeadline";
 import { runVmRoute } from "../../../services/vms/routeWorkflow";
 import { captureVmProvisionOutcome } from "../../../services/vms/observability";
 import { annotateVmRequestBilling } from "../../../services/vms/requestContext";
 import {
   createVm,
   listUserVms,
-  countSavedUserVms,
 } from "../../../services/vms/workflows";
 import { recordSpanError, setSpanAttributes } from "../../../services/telemetry";
 import {
   measureVmAsync,
   VmTimingRecorder,
 } from "../../../services/vms/timings";
+import { getGoVmUsage, GO_SAVED_VM_LIMIT } from "../../../services/vms/goUsage";
 import { getPlanBudgetUsage, isBudgetPlanId, type PlanBudgetUsage } from "../../../services/vms/planUsage";
 import { publishVmOps, vmSyncReplaceOp } from "../../../services/vms/presencePublisher";
+import { idempotencyKeyFromRequest } from "../../../services/vms/routeInput";
+import { enforceVmAllocationRateLimit } from "../../../services/vms/allocationRateLimit";
 
 
 // Provisioning can run minutes; without an explicit budget the platform
-// default killed it mid-provision. 960 s fits a create's full 15-minute
-// provider deadline plus failure bookkeeping, answered inline for the Mac app
-// and CLI or "in progress" at 25 s for a shorter stated budget
-// (routeDeadline.ts), well below the 20-minute stuck-provisioning alert. The
+// default killed it mid-provision. 960 s leaves a create answered "in
+// progress" (routeDeadline.ts, 25 s) its full 15-minute provider deadline plus
+// failure bookkeeping, well below the 20-minute stuck-provisioning alert. The
 // plan allows more (app/v1/responses/route.ts uses 1800).
 export const maxDuration = 960;
 const VM_CREATE_ADMISSION_BUDGET_MS = 200;
@@ -128,9 +129,12 @@ function createResourceFields(resourceReservation: { readonly vcpus: number; rea
   };
 }
 
-/** The quota uses account scope for Plus and the shared billing scope for other plans. */
-function savedMachineListCount(userId: string, billingTeamId: string | null, entitlements: VmEntitlements | null) {
-  return countSavedUserVms(userId, entitlements?.planId === "go" ? undefined : billingTeamId || userId);
+function setVmServerTiming(response: Response, timing: VmTimingRecorder): void {
+  try {
+    response.headers.set("Server-Timing", timing.serverTimingHeader());
+  } catch {
+    // Immutable headers on a passthrough Response: the span still has them.
+  }
 }
 
 export async function GET(request: Request): Promise<Response> {
@@ -173,19 +177,7 @@ export async function GET(request: Request): Promise<Response> {
       // from this list as of this instant, so a machine created after it
       // (newer row clock) survives the replace published below.
       const listObservedAtMs = Date.now();
-      // Bounded: a wedged database pool once held this read for the route's
-      // whole maxDuration. Past the budget it answers the retryable 503 and
-      // drops this instance's client so the next request reconnects.
-      // The client this read runs on; only it is dropped at the deadline.
-      const listDb = cloudDbIfConfigured();
-      const listed = await runVmRoute(listUserVms(user.id, billingTeamId), {
-        request,
-        databaseDeadline: {
-          operation: "listUserVms",
-          budgetMs: VM_LIST_DATABASE_BUDGET_MS,
-          onDeadline: () => discardCloudDb(listDb),
-        },
-      });
+      const listed = await runVmRoute(listUserVms(user.id, billingTeamId), { request });
       if (!listed.ok) return listed.response;
       const entries = listed.value;
       // Converge the realtime `vms` collection on exactly what this list shows;
@@ -210,16 +202,30 @@ export async function GET(request: Request): Promise<Response> {
       const freeAccessWindowDays = listEntitlements && !isPaidVmPlan(listEntitlements.planId)
         ? vmFreeAccessWindowDays()
         : 0;
-      // Who made each machine. A team list is scoped by owner team, so this is
-      // the only thing separating one member's machines from another's.
-      const creatorNames = await readCreatorNames({
-        userIds: creatorUserIds(entries),
-        teamId: billingTeamId,
-        caller: user,
-        onFailure: (error) => setSpanAttributes(span, {
-          "cmux.vm.creator_lookup_error": error instanceof Error ? error.name : "unknown",
+      // Who made each machine, and when each live machine last started (its
+      // running time and cost line). Both reads are bounded and best effort,
+      // and they run together so a stalled database delays the list once.
+      // A team list is scoped by owner team, so the names are the only thing
+      // separating one member's machines from another's.
+      const [creatorNames, runningSince] = await Promise.all([
+        readCreatorNames({
+          userIds: creatorUserIds(entries),
+          teamId: billingTeamId,
+          caller: user,
+          onFailure: (error) => setSpanAttributes(span, {
+            "cmux.vm.creator_lookup_error": error instanceof Error ? error.name : "unknown",
+          }),
         }),
-      });
+        readVmRunningSince(
+          entries.filter((entry) => entry.status === "running" || entry.status === "provisioning")
+            .map((entry) => entry.providerVmId),
+          {
+            onFailure: (error) => setSpanAttributes(span, {
+              "cmux.vm.running_since_error": error instanceof Error ? error.name : "unknown",
+            }),
+          },
+        ),
+      ]);
       // A migration lagging in one environment turns every row into "Unknown"
       // with nothing else to show for it. This, with the lookup error above,
       // separates that from nobody having set a name.
@@ -256,10 +262,9 @@ export async function GET(request: Request): Promise<Response> {
         freeAccessExpiresAt: freeAccessExpiresAtMs(entry.createdAt, freeAccessWindowDays),
         // "image" keeps the baked coding-agent pins; "latest" updates them on attach.
         agentUpdates: entry.agentUpdates,
-        // Minutes idle before the machine pauses by itself; 0 is Off.
+        // Minutes without activity before the machine pauses by itself (0 is
+        // Off), and why a paused machine is paused ("idle" or "user", else null).
         idlePauseMinutes: entry.idlePauseMinutes,
-        idlePause: entry.idlePause,
-        // "idle" or "user" on a machine the control plane paused, else null.
         pauseReason: entry.pauseReason,
         // Contract recorded when the provider attached cmux-tui. This is
         // rollout metadata, not a live daemon probe.
@@ -270,20 +275,16 @@ export async function GET(request: Request): Promise<Response> {
         // clients can use the measured live shape for grow-only checks.
         resources: poolShare(entry),
         ...(entry.resourceReservation ? { resourceReservation: entry.resourceReservation } : {}),
+        // Display cost: the size's hourly rate (null when the size is not
+        // measured yet) and when a live machine last started (epoch ms; null
+        // while paused). Clients show rate x elapsed as an estimate.
+        ...vmCostFields(entry, runningSince.get(entry.providerVmId)),
       }));
       const activeEntries = entries.filter((vm) => vm.status === "running" || vm.status === "provisioning");
-      // Count allocations before a provider ID exists as well as visible machines.
-      // Plus is account-wide; other plans share the create admission billing scope.
-      const counted = await runVmRoute(savedMachineListCount(user.id, billingTeamId, listEntitlements), { request });
-      if (!counted.ok) return counted.response;
-      const savedVmCount = counted.value;
       const limits = listEntitlements
         ? {
           maxActiveVms: listEntitlements.maxActiveVms,
-          // Legacy wire key: the quota counts saved machines, including paused ones.
-          activeVmCount: savedVmCount,
-          savedVmCount,
-          savedVmLimit: listEntitlements.maxActiveVms,
+          activeVmCount: activeEntries.length,
           // The plan's shared pool (null when the plan has none) and what the
           // active machines draw from it. Paused machines do not count.
           poolVcpus: listEntitlements.resourcePool?.vcpus ?? null,
@@ -292,6 +293,13 @@ export async function GET(request: Request): Promise<Response> {
           usedMemoryMb: activeEntries.reduce((sum, entry) => sum + poolShare(entry).memoryMb, 0),
           planId: listEntitlements.planId,
           freeAccessWindowDays,
+          ...(listEntitlements.planId === "go" ? {
+            vmHoursIncluded: 40,
+            vmHoursUsed: await getGoVmUsage(user.id)
+              .then((usage) => usage ? Math.round(usage.usedSeconds / 360) / 10 : null)
+              .catch(() => null),
+            savedVmLimit: GO_SAVED_VM_LIMIT,
+          } : {}),
           // Pro and Max monthly allowance; absent when none applies.
           ...(isBudgetPlanId(listEntitlements.planId)
             ? await getPlanBudgetUsage(user.id).then(planBudgetLimits).catch(() => ({}))
@@ -304,32 +312,32 @@ export async function GET(request: Request): Promise<Response> {
               : earliest === null ? vm.freeAccessExpiresAt : Math.min(earliest, vm.freeAccessExpiresAt),
             null,
           ),
-          memoryOptionsMb: memoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride),
+          memoryOptionsMb: memoryOptionsMbForPlan(listEntitlements.planId, process.env),
           // Resize ceilings are part of the same plan contract as the create
           // ladder. Native clients use these values to avoid offering a
           // provider-valid size that the caller's plan cannot use.
           maxDiskMb: maxDiskMbForPlan(listEntitlements.planId, process.env),
-          maxMemoryMb: maxMemoryMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride),
-          maxVcpus: maxVcpusForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride),
+          maxMemoryMb: maxMemoryMbForPlan(listEntitlements.planId, process.env),
+          maxVcpus: maxVcpusForPlan(listEntitlements.planId, process.env),
           // Ladder sizes the plan does not include, and the plan that sells
           // them, so a "new machine" dialog shows them locked with an upgrade
           // instead of hiding that larger machines exist.
-          lockedMemoryOptionsMb: lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride).memoryOptionsMb,
-          memoryUpgradePlanId: lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride).upgradePlanId,
-          memoryUpgradePlansByMb: Object.fromEntries(lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride).memoryOptionsMb
+          lockedMemoryOptionsMb: lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env).memoryOptionsMb,
+          memoryUpgradePlanId: lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env).upgradePlanId,
+          memoryUpgradePlansByMb: Object.fromEntries(lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env).memoryOptionsMb
             .flatMap((mb) => {
-              const plan = upgradePlanForMemory(mb, listEntitlements.planId, process.env, listEntitlements.entitlementOverride);
+              const plan = upgradePlanForMemory(mb, listEntitlements.planId);
               return plan ? [[String(mb), plan]] : [];
             })),
           // vCPUs for every size above, so a client labels a size without its own table.
           vcpusByMemoryMb: vcpusByMemoryMb([
-            ...memoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride),
-            ...lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride).memoryOptionsMb,
+            ...memoryOptionsMbForPlan(listEntitlements.planId, process.env),
+            ...lockedMemoryOptionsMbForPlan(listEntitlements.planId, process.env).memoryOptionsMb,
           ]),
           // Kinds a client may request (and the image each resolves to) for the
           // default provider, so a "new machine" dialog offers only kinds that work.
           imageKinds: listVmImageKinds(defaultProviderId(), process.env, {
-            memoryMb: defaultMemoryMbForPlan(listEntitlements.planId, process.env, listEntitlements.entitlementOverride),
+            memoryMb: defaultMemoryMbForPlan(listEntitlements.planId, process.env),
           }),
         }
         : undefined;
@@ -351,11 +359,6 @@ export async function POST(request: Request): Promise<Response> {
     async ({ user: initialUser, span, authDurationMs, routeStartedAtMs, setResponseFinalizer }) => {
       const timing = new VmTimingRecorder(span, "create", { startedAt: routeStartedAtMs });
       timing.record("auth", authDurationMs);
-      // Start the provider probe after authentication, but never make machine
-      // creation wait for it. The provider request owns its connection setup;
-      // a best-effort probe cannot guarantee socket reuse and otherwise adds
-      // its full latency to the first create.
-      void preconnectFreestyle();
       let admissionRecorded = false;
       let admissionStartedAt = performance.now();
       /** Records request validation even when it exits before provisioning. */
@@ -375,11 +378,7 @@ export async function POST(request: Request): Promise<Response> {
         timing.finish({ status: response.status });
         // Per-stage timings travel with the response too, so a client or a
         // smoke run sees where a create spent its time without Axiom.
-        try {
-          response.headers.set("Server-Timing", timing.serverTimingHeader());
-        } catch {
-          // Immutable headers on a passthrough Response: the span still has them.
-        }
+        setVmServerTiming(response, timing);
         captureVmProvisionOutcome({ userId: initialUser.id, operation: "create", response, span });
       });
 
@@ -387,14 +386,18 @@ export async function POST(request: Request): Promise<Response> {
       if (!parsed.ok) return parsed.response;
       const { candidate, body, idempotencyKey } = parsed;
 
-      const scope = await resolveCreateAccount({ request, span, timing, user: initialUser, body });
+      const scope = await resolveCreateAdmission({ request, span, timing, user: initialUser, body });
       if (!scope.ok) return scope.response;
       const { user, entitlements } = scope;
+
+      // Start the provider probe only after admission. The request itself owns
+      // provider connection setup; this best-effort warmup never gates create.
+      void preconnectFreestyle();
 
       // Let the workflow inspect an idempotent existing row before rejecting
       // an old, now-over-limit shape. New allocations still receive the same
       // typed plan error from createVm.
-      const memory = await resolveCreateMemory(span, entitlements.planId, candidate.memoryMb as number | undefined, request, !!idempotencyKey, entitlements.entitlementOverride);
+      const memory = await resolveCreateMemory(span, entitlements.planId, candidate.memoryMb as number | undefined, request, !!idempotencyKey);
       if (!memory.ok) return memory.response;
       const memoryMb = memory.memoryMb;
       const machineOptions = parseCreateMachineOptions(candidate);
@@ -446,7 +449,6 @@ export async function POST(request: Request): Promise<Response> {
         billingTeamId: entitlements.billingTeamId,
         billingPlanId: entitlements.planId,
         maxActiveVms: entitlements.maxActiveVms,
-        entitlementOverride: entitlements.entitlementOverride,
         image,
         imageVersion: imageSelection.imageVersion,
         provider,
@@ -459,7 +461,6 @@ export async function POST(request: Request): Promise<Response> {
         modelPlane,
         networkPolicy: machineOptions.networkPolicy,
         agentUpdates: machineOptions.agentUpdates,
-        idlePauseMinutes: machineOptions.idlePauseMinutes,
         teamDirectory: vmClientRoutesTeamNetworks(request) ? vmTeamDirectory() : undefined,
         timing,
         // Keep the `vm.created` ledger write off New Machine's critical path.
@@ -498,7 +499,6 @@ export async function POST(request: Request): Promise<Response> {
         address: { ipv4: created.addressIpv4, ipv6: created.addressIpv6 },
         cmuxTuiContract: created.cmuxTuiContract,
         agentUpdates: created.agentUpdates,
-        idlePauseMinutes: created.idlePauseMinutes,
         // Keep the create response self-contained for clients that append it
         // directly to their fleet model. Pool accounting and the per-machine
         // resize shape are separate contracts even when they currently match.
@@ -515,9 +515,7 @@ function parseCreateMachineOptions(candidate: Record<string, unknown>) {
   if (!networkPolicy.ok) return networkPolicy;
   const agentUpdates = parseCreateAgentUpdates(candidate.agentUpdates);
   if (!agentUpdates.ok) return agentUpdates;
-  const idlePause = parseCreateIdlePause(candidate);
-  if (!idlePause.ok) return idlePause;
-  return { ok: true as const, networkPolicy: networkPolicy.policy, agentUpdates: agentUpdates.setting, idlePauseMinutes: idlePause.minutes };
+  return { ok: true as const, networkPolicy: networkPolicy.policy, agentUpdates: agentUpdates.setting };
 }
 
 /**
@@ -644,16 +642,9 @@ async function parseCreateRequest(
     provider: candidate.provider as ProviderId | undefined,
     billingTeamId: typeof bodyBillingTeamId === "string" ? bodyBillingTeamId.trim() : undefined,
   };
-  // Idempotency-Key is standard HTTP; we also accept x-cmux-idempotency-key for CLI
-  // callers that don't know about RFC-style keys. Trim + clamp to a reasonable length
-  // so we don't store unbounded idempotency metadata.
-  const rawKey = (
-    request.headers.get("idempotency-key") ||
-    request.headers.get("x-cmux-idempotency-key") ||
-    ""
-  ).trim();
-  const idempotencyKey = rawKey ? rawKey.slice(0, 128) : undefined;
-  return { ok: true, candidate, body, idempotencyKey };
+  const idempotency = idempotencyKeyFromRequest(request);
+  if (!idempotency.ok) return idempotency;
+  return { ok: true, candidate, body, idempotencyKey: idempotency.key };
 }
 
 function invalidCreateRequestResponse(message: string, action: string, details: Record<string, unknown>): Response {
@@ -801,7 +792,11 @@ async function resolveCreateAccount(input: {
     try {
       if (await reconcileProPlan(true)) {
         const reconciledUser = await measureVmAsync(timing, "auth", () =>
-          verifyRequest(request, { requestedTeamId: requestedBillingTeamId })
+          verifyRequest(request, {
+            requestedTeamId: requestedBillingTeamId,
+            requireFreshTeamMembership: true,
+            forceCompleteTeamList: true,
+          })
         );
         if (reconciledUser) user = reconciledUser;
         account = await measureVmAsync(timing, "entitlements", () =>
@@ -828,6 +823,23 @@ async function resolveCreateAccount(input: {
   return { ok: true, user, entitlements };
 }
 
+async function resolveCreateAdmission(input: {
+  readonly request: Request;
+  readonly span: Span;
+  readonly timing: VmTimingRecorder;
+  readonly user: AuthedUser;
+  readonly body: CreateBody;
+}): Promise<CreateAccountScope> {
+  const scope = await resolveCreateAccount(input);
+  if (!scope.ok) return scope;
+  const limited = await enforceVmAllocationRateLimit({
+    request: input.request,
+    route: "vm.create",
+    billingTeamId: scope.entitlements.billingTeamId,
+  });
+  return limited ? { ok: false, response: limited } : scope;
+}
+
 /**
  * The server owns the supported size ladder. A stale client request
  * that is not on the ladder resolves to the plan default instead of
@@ -849,18 +861,17 @@ async function resolveCreateMemory(
   requestedMemoryMb: number | undefined,
   request: Request,
   deferLockedPlanCheck = false,
-  override: TeamEntitlementOverride | null = null,
 ): Promise<{ readonly ok: true; readonly memoryMb: number } | { readonly ok: false; readonly response: Response }> {
-  const maxMemoryMb = maxMemoryMbForPlan(planId, process.env, override);
-  const memoryOptionsMb = memoryOptionsMbForPlan(planId, process.env, override);
-  const planMemoryMb = defaultMemoryMbForPlan(planId, process.env, override);
-  const locked = lockedMemoryOptionsMbForPlan(planId, process.env, override);
+  const maxMemoryMb = maxMemoryMbForPlan(planId, process.env);
+  const memoryOptionsMb = memoryOptionsMbForPlan(planId, process.env);
+  const planMemoryMb = defaultMemoryMbForPlan(planId, process.env);
+  const locked = lockedMemoryOptionsMbForPlan(planId, process.env);
   const requestedLockedMemory = requestedMemoryMb !== undefined && locked.memoryOptionsMb.includes(requestedMemoryMb);
   if (
     !deferLockedPlanCheck &&
     requestedLockedMemory
   ) {
-    const upgradePlanId = upgradePlanForMemory(requestedMemoryMb, planId, process.env, override);
+    const upgradePlanId = upgradePlanForMemory(requestedMemoryMb, planId);
     if (!upgradePlanId) return { ok: false, response: await vmMemoryUnavailableResponse(maxMemoryMb, vmRequestLocale(request)) };
     setSpanAttributes(span, {
       "cmux.vm.memory_mb": requestedMemoryMb,
@@ -999,10 +1010,11 @@ function createErrorResponders(entitlements: {
         limit: error.limit,
         activeMachines: error.activeMachines,
         planId: entitlements.planId,
-        retryAction: "Run `cmux vm ls`, then delete a VM with `cmux vm rm <id>` before creating another, or upgrade your plan.",
+        retryAction: "Run `cmux vm ls`, then delete an active VM with `cmux vm rm <id>` before creating another, or upgrade your plan.",
       }),
     VmCreateCreditsInsufficientError: (error) => {
       const billsUser = entitlements.billingCustomerType === "user";
+      const checkout = vmCreateCreditsCheckoutExtra(error.amount, entitlements.planId);
       return vmErrorResponse({
         error: "vm_create_credits_insufficient",
         status: 402,
@@ -1010,9 +1022,9 @@ function createErrorResponders(entitlements: {
           ? "Your account has no Cloud VM create credits left."
           : "This team has no Cloud VM create credits left.",
         action: billsUser
-          ? "Upgrade your plan or add Cloud VM create credits, then retry."
-          : "Upgrade the team's plan or ask an admin to add Cloud VM create credits, then retry.",
-        extra: { amount: error.amount },
+          ? `Get more Cloud VM credits at ${checkout.upgradeUrl}, then retry.`
+          : `Get more Cloud VM credits at ${checkout.upgradeUrl}, or ask a team admin to add some, then retry.`,
+        extra: checkout,
         details: { amount: error.amount },
       });
     },

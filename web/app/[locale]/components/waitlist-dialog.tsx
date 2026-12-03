@@ -3,7 +3,7 @@
 import { Checkbox } from "@base-ui-components/react/checkbox";
 import { Dialog } from "@base-ui-components/react/dialog";
 import { useTranslations } from "next-intl";
-import { POSTHOG_API_HOST, POSTHOG_PROJECT_KEY } from "../../lib/posthog-client";
+import posthog from "posthog-js";
 import { useRef, useState } from "react";
 import {
   WAITLIST_EARLY_ACCESS_FLAGS,
@@ -41,10 +41,9 @@ async function recordWaitlistSignup(
   platforms: WaitlistPlatform[],
   location: string,
 ): Promise<boolean> {
-  // The constants, not `posthog.config`: the form is the visitor asking to be
-  // told, so it works whether or not PostHog runs in this browser.
-  const host = POSTHOG_API_HOST;
-  const token = POSTHOG_PROJECT_KEY;
+  const host = posthog.config?.api_host;
+  const token = posthog.config?.token;
+  if (!host || !token) return false;
   const enrollment = Object.fromEntries(
     platforms.map((p) => [
       `$feature_enrollment/${WAITLIST_EARLY_ACCESS_FLAGS[p]}`,

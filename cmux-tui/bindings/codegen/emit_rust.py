@@ -118,7 +118,9 @@ def _string(value: str) -> str:
 def _doc(text: str | None, indent: str = "") -> list[str]:
     if not text:
         return []
-    words = " ".join(str(text).split()).replace("`", "\\`")
+    # Escape what rustdoc would read as markup: a backtick, and `<` (an `<hex>` in a schema
+    # description became an unclosed HTML tag and failed `cargo doc -D warnings`, #20129).
+    words = " ".join(str(text).split()).replace("`", "\\`").replace("<", "\\<")
     return [f"{indent}/// {words}"]
 
 
@@ -263,12 +265,16 @@ class _Definitions:
             f"pub enum {name} {{",
         ]
         used: set[str] = set()
+        fallback = expression.get("fallback")
         for index, value in enumerate(values, start=1):
             variant = _pascal(value)
             if variant in used:
                 variant = f"{variant}{index}"
             used.add(variant)
-            lines.append(f"    #[serde(rename = {_string(value)})]")
+            # The fallback variant also takes every string value this SDK
+            # does not know, so a newer daemon's value still decodes.
+            other = ", other" if value == fallback else ""
+            lines.append(f"    #[serde(rename = {_string(value)}{other})]")
             lines.append(f"    {variant},")
         lines.append("}")
         self.definitions[name] = "\n".join(lines) + "\n"

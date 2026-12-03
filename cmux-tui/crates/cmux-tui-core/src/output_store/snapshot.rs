@@ -11,30 +11,25 @@
 //! waits out the interval, so a changed terminal is written at most once per
 //! interval and an idle session wakes nothing.
 //!
-//! The capture holds the terminal's parser lock for one digest (the visible
-//! text) and, when the content changed, one bounded replay of at most
-//! [`MAX_SNAPSHOT_REPLAY_BYTES`]; the PTY reader of that terminal waits for
-//! it. `snapshot_capture_holds_the_terminal_lock_briefly` measures that
-//! hold and prints it in the test log.
-//!
 //! File: `<terminal id>.snap` =
-//! `CMUXSNAP1\n` + one JSON line (`generation`, `stream_end`, `cols`,
-//! `rows`, `written_at_ms`) + gzip of the replay bytes.
+//! `CMUXSNAP1\n` + one JSON line (`generation`, `cols`, `rows`,
+//! `written_at_ms`) + gzip of the replay bytes.
 
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak, mpsc};
+use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
 use flate2::Compression;
+use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
 
-use super::{OutputStore, PersistenceMode, SNAPSHOT_HISTORY_LINES};
+use super::{OutputStore, PersistenceMode, PersistencePolicy, SNAPSHOT_HISTORY_LINES};
 use crate::Mux;
 use crate::resource::TerminalPublicId;
+use crate::workspace_registry::terminal_respawn_store::TerminalReplay;
 
 const MAGIC: &[u8] = b"CMUXSNAP1\n";
 const SUFFIX: &str = "snap";
@@ -42,6 +37,8 @@ const SUFFIX: &str = "snap";
 pub(crate) const MAX_SNAPSHOT_REPLAY_BYTES: usize = 4 * 1024 * 1024;
 /// The smallest replay budget, so a narrow terminal still keeps its lines.
 const MIN_SNAPSHOT_REPLAY_BYTES: usize = 256 * 1024;
+/// A snapshot file larger than this is not read back (corrupt or foreign).
+const MAX_SNAPSHOT_FILE_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Default)]
 struct WriterState {
@@ -50,39 +47,21 @@ struct WriterState {
     stop: bool,
 }
 
-/// How long stop waits for the writer to finish a pass it is in (a pass can
-/// stall on file I/O); after that the writer stays detached.
-const STOP_TIMEOUT: Duration = Duration::from_secs(5);
-
-/// The writer thread and the channel that closes when it returns or unwinds.
-struct WriterThread {
-    handle: std::thread::JoinHandle<()>,
-    finished: mpsc::Receiver<()>,
-}
-
 /// The background writer: one thread, woken by the first output after a
 /// write and by stop.
 #[derive(Default)]
 pub(super) struct Writer {
     state: Arc<(Mutex<WriterState>, Condvar)>,
-    thread: Mutex<Option<WriterThread>>,
-    /// Stop gave up waiting for the thread: it may still hold the pass.
-    detached: AtomicBool,
+    thread: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Writer {
     pub(super) fn start(&self, mux: Weak<Mux>) -> anyhow::Result<()> {
         let state = self.state.clone();
-        let (finished_tx, finished) = mpsc::channel::<()>();
-        let handle = std::thread::Builder::new().name("mux-output-store-writer".into()).spawn(
-            move || {
-                // Dropped on return and on unwind, so stop sees the end.
-                let _finished = finished_tx;
-                run(&mux, &state);
-            },
-        )?;
-        *self.thread.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some(WriterThread { handle, finished });
+        let thread = std::thread::Builder::new()
+            .name("mux-output-store-writer".into())
+            .spawn(move || run(&mux, &state))?;
+        *self.thread.lock().unwrap_or_else(PoisonError::into_inner) = Some(thread);
         Ok(())
     }
 
@@ -98,49 +77,17 @@ impl Writer {
         }
     }
 
-    /// A pass is scheduled and the writer has not started it yet.
-    #[cfg(test)]
-    pub(super) fn pass_due(&self) -> bool {
-        self.state.0.lock().unwrap_or_else(PoisonError::into_inner).due.is_some()
-    }
-
-    /// What the writer thread does when it starts the due pass.
-    #[cfg(test)]
-    pub(super) fn take_due_for_test(&self) {
-        self.state.0.lock().unwrap_or_else(PoisonError::into_inner).due = None;
-    }
-
-    /// Stop the writer thread. `false` when it did not finish within
-    /// [`STOP_TIMEOUT`] (now or at an earlier stop): it stays detached and
-    /// may still hold the pass, so the caller must not start another pass.
-    pub(super) fn stop(&self) -> bool {
+    pub(super) fn stop(&self) {
         {
             let (lock, changed) = &*self.state;
             lock.lock().unwrap_or_else(PoisonError::into_inner).stop = true;
             changed.notify_all();
         }
-        let Some(thread) = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take() else {
-            return !self.detached.load(Ordering::Acquire);
-        };
-        // The writer can hold the last Mux handle, so the Mux may drop (and
-        // stop the writer) on the writer thread itself, between passes.
-        if thread.handle.thread().id() == std::thread::current().id() {
-            return true;
-        }
-        match thread.finished.recv_timeout(STOP_TIMEOUT) {
-            Ok(()) | Err(mpsc::RecvTimeoutError::Disconnected) => {
-                // The thread has returned or unwound: this join is bounded.
-                let _ = thread.handle.join();
-                true
-            }
-            Err(mpsc::RecvTimeoutError::Timeout) => {
-                self.detached.store(true, Ordering::Release);
-                eprintln!(
-                    "cmux-tui: output store writer did not stop within {} ms; it stays detached \
-                     and the final snapshot pass is skipped",
-                    STOP_TIMEOUT.as_millis()
-                );
-                false
+        if let Some(thread) = self.thread.lock().unwrap_or_else(PoisonError::into_inner).take() {
+            // The writer can hold the last Mux handle, so the Mux may drop
+            // (and stop the writer) on the writer thread itself.
+            if thread.thread().id() != std::thread::current().id() {
+                let _ = thread.join();
             }
         }
     }
@@ -172,115 +119,118 @@ fn run(mux: &Weak<Mux>, state: &(Mutex<WriterState>, Condvar)) {
             }
         }
         let Some(mux) = mux.upgrade() else { return };
-        write_pass(&mux, &mux.output_store, false);
+        write_pass(&mux, &mux.output_store);
     }
-}
-
-/// A terminal's screen as a VT replay.
-pub(super) struct Replay {
-    pub(super) cols: u16,
-    pub(super) rows: u16,
-    pub(super) bytes: Vec<u8>,
-}
-
-/// What one capture under the terminal's parser lock produced.
-pub(super) struct Captured {
-    pub(super) digest: u64,
-    /// `None` when the content is unchanged since `previous`.
-    pub(super) replay: Option<Replay>,
 }
 
 /// Write the snapshot of every terminal that printed since the last pass and
-/// whose content changed; then keep the directory under its cap. `final_end`
-/// (a checkpoint and quit) also writes a terminal whose content is unchanged
-/// but whose stream end moved (cursor-only output), so the end a re-adopted
-/// terminal continues from is current. A capture or write that did not
-/// happen is retried with a later pass.
-pub(super) fn write_pass(mux: &Mux, store: &OutputStore, final_end: bool) {
+/// whose content changed (full mode: also its new bytes as a segment frame);
+/// then keep the directory under its caps.
+pub(super) fn write_pass(mux: &Arc<Mux>, store: &OutputStore) {
+    let policy = PersistencePolicy::current(mux);
+    let previous = store.cached_policy();
+    store.cache_policy(policy);
+    if previous.is_some_and(|previous| previous.mode != policy.mode) {
+        // The mode changed at runtime: drop what the new mode does not keep.
+        eprintln!("cmux-tui: terminal output store: mode {}", policy.mode.as_str());
+        store.prune_pending.store(true, std::sync::atomic::Ordering::Release);
+    }
+    write_pass_at(mux, store, policy, false);
+}
+
+/// [`write_pass`] at quit: full mode writes a due snapshot at once.
+pub(super) fn final_pass(mux: &Mux, store: &OutputStore, policy: PersistencePolicy) {
+    write_pass_at(mux, store, policy, true);
+}
+
+fn write_pass_at(mux: &Mux, store: &OutputStore, policy: PersistencePolicy, quitting: bool) {
     let Some(directory) = store.directory() else { return };
-    let policy = store.policy;
     let _pass = store.lock_pass();
+    let full = policy.mode == PersistenceMode::Full;
+    store.full.set_enabled(full);
     let dirty = store.take_dirty();
-    let prune_pending = store.prune_pending.swap(false, Ordering::AcqRel);
-    if prune_pending || policy.mode == PersistenceMode::Memory {
-        prune(mux, store);
+    let prune_pending = store.prune_pending.swap(false, std::sync::atomic::Ordering::AcqRel);
+    if !dirty.is_empty() {
+        // Memory grows only when terminals print.
+        super::memory_budget::enforce(mux, store, policy.memory_total_bytes);
     }
     if policy.mode == PersistenceMode::Memory {
+        if !dirty.is_empty() || prune_pending {
+            prune(mux, store, policy);
+        }
         return;
     }
+    if prune_pending {
+        prune(mux, store, policy);
+    }
     let mut wrote = false;
+    let mut digests = Vec::with_capacity(dirty.len());
     for log in dirty {
-        // A terminal that left the session has nothing to write; its files
-        // go with the prune its departure asked for.
-        let Some(surface) = mux.output_store_terminal(&log.terminal_id) else { continue };
-        let (previous, epoch, captured_generation) = {
-            let state = log.state();
-            let end_moved = state.snapshot_end != Some(state.next_offset());
-            let previous = if final_end && end_moved { None } else { state.snapshot_digest };
-            (previous, state.clear_epoch, state.generation.clone())
+        let Some(surface) = mux.terminal_resource_surface(&log.terminal_id) else {
+            digests.push((log, None));
+            continue;
+        };
+        let (previous, snapshot_due) = {
+            let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let due = quitting
+                || !full
+                || state.snapshot_at.is_none_or(|at| at.elapsed() >= store.snapshot_interval);
+            (state.snapshot_digest, due)
         };
         let captured = surface.try_with_terminal(|terminal| {
-            capture(terminal, previous, policy.max_bytes_per_terminal)
+            let digest = content_digest(terminal)?;
+            if previous == Some(digest) || !snapshot_due {
+                return Some((digest, None));
+            }
+            let (cols, rows) = (terminal.cols(), terminal.rows());
+            let budget = replay_budget(cols, rows, policy.max_bytes_per_terminal);
+            let replay = terminal.vt_replay_bounded(budget).ok()?.into_self_contained_bytes();
+            Some((digest, Some((cols, rows, replay))))
         });
-        let (digest, replay) = match captured {
-            Ok(Some(Captured { digest, replay: Some(replay) })) => (digest, replay),
-            // Unchanged since the last write.
-            Ok(Some(Captured { replay: None, .. })) => continue,
-            // The screen could not be read or replayed now.
-            Ok(None) | Err(_) => {
-                store.retry_later(&log);
-                continue;
-            }
+        let Ok(Some((digest, replay))) = captured else {
+            digests.push((log, None));
+            continue;
         };
-        let _write = log.write_lock();
-        let (generation, stream_end) = {
-            let state = log.state();
-            if state.clear_epoch != epoch || state.generation != captured_generation {
-                // The person cleared the history after this capture (the
-                // pass the clear asked for writes the cleared screen), or a
-                // new incarnation started (its output asks for a pass): this
-                // screen does not belong with the current stream.
-                continue;
-            }
-            (state.generation.clone(), state.next_offset())
-        };
-        match write(directory, &log.terminal_id, &generation, stream_end, &replay) {
-            Ok(()) => {
-                let mut state = log.state();
-                state.snapshot_digest = Some(digest);
-                state.snapshot_end = Some(stream_end);
-                state.retries = 0;
-                wrote = true;
-            }
-            Err(error) => {
-                eprintln!(
+        if previous != Some(digest) && !snapshot_due {
+            // Full mode writes at most one snapshot per interval.
+            store.mark_log_dirty(&log);
+        }
+        if let Some((cols, rows, replay)) = replay {
+            let (generation, stream_end) = {
+                let state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+                (state.generation.clone(), state.next_offset())
+            };
+            match write(directory, &log.terminal_id, &generation, stream_end, cols, rows, &replay) {
+                Ok(()) => {
+                    let mut state = log.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    state.snapshot_digest = Some(digest);
+                    state.snapshot_at = Some(Instant::now());
+                    wrote = true;
+                }
+                Err(error) => eprintln!(
                     "cmux-tui: terminal {} output snapshot was not written: {error:#}",
                     log.terminal_id
-                );
-                store.retry_later(&log);
+                ),
             }
         }
+        digests.push((log, Some(digest)));
+    }
+    if full {
+        super::segments::flush_logs(directory, &digests, policy, quitting);
     }
     if wrote {
-        enforce_total(directory, SUFFIX, policy.max_total_bytes);
+        enforce_total(directory, SUFFIX, snapshot_total_cap(policy));
     }
 }
 
-/// The capture the writer runs under the terminal's parser lock: the content
-/// digest, and the bounded replay when the digest differs from `previous`.
-pub(super) fn capture(
-    terminal: &mut ghostty_vt::Terminal,
-    previous: Option<u64>,
-    max_per_terminal: u64,
-) -> Option<Captured> {
-    let digest = content_digest(terminal)?;
-    if previous == Some(digest) {
-        return Some(Captured { digest, replay: None });
+/// Snapshots share the disk cap; in full mode they get a slice of it.
+fn snapshot_total_cap(policy: PersistencePolicy) -> u64 {
+    match policy.mode {
+        PersistenceMode::Full => {
+            policy.max_total_bytes.min(super::SNAPSHOT_DEFAULT_MAX_TOTAL_BYTES)
+        }
+        _ => policy.max_total_bytes,
     }
-    let (cols, rows) = (terminal.cols(), terminal.rows());
-    let budget = replay_budget(cols, rows, max_per_terminal);
-    let bytes = terminal.vt_replay_bounded(budget).ok()?.into_self_contained_bytes();
-    Some(Captured { digest, replay: Some(Replay { cols, rows, bytes }) })
 }
 
 /// Text, size, screen and history epoch: what a cursor redraw does not move.
@@ -315,52 +265,32 @@ fn write(
     terminal_id: &TerminalPublicId,
     generation: &str,
     stream_end: u64,
-    replay: &Replay,
+    cols: u16,
+    rows: u16,
+    replay: &[u8],
 ) -> anyhow::Result<()> {
     fs::create_dir_all(directory)?;
     let header = serde_json::json!({
         "generation": generation,
         "stream_end": stream_end,
-        "cols": replay.cols,
-        "rows": replay.rows,
+        "cols": cols,
+        "rows": rows,
         "written_at_ms": crate::workspace_registry::unix_epoch_ms().unwrap_or(0),
     });
     let mut encoder = GzEncoder::new(Vec::new(), Compression::fast());
-    encoder.write_all(&replay.bytes)?;
+    encoder.write_all(replay)?;
     let compressed = encoder.finish()?;
     let target = path(directory, terminal_id);
     let staged = target.with_extension(format!("{SUFFIX}.tmp"));
-    if let Err(error) = replace_file(&staged, &target, &header, &compressed) {
-        // The previous snapshot stays; a partial staged file must not stay
-        // behind outside the storage cap.
-        let _ = fs::remove_file(&staged);
-        return Err(error);
+    {
+        let mut file = fs::File::create(&staged)?;
+        file.write_all(MAGIC)?;
+        serde_json::to_writer(&mut file, &header)?;
+        file.write_all(b"\n")?;
+        file.write_all(&compressed)?;
+        file.sync_all()?;
     }
-    // The rename is durable once the directory entry is. The new file is in
-    // place either way, so a failed directory sync is only reported.
-    #[cfg(unix)]
-    if let Err(error) = fs::File::open(directory).and_then(|directory| directory.sync_all()) {
-        eprintln!("cmux-tui: terminal output snapshot directory was not synced: {error}");
-    }
-    Ok(())
-}
-
-/// Stage the file (synced; on macOS std's `sync_all` is `F_FULLFSYNC`), then
-/// rename it over `target`.
-fn replace_file(
-    staged: &Path,
-    target: &Path,
-    header: &serde_json::Value,
-    compressed: &[u8],
-) -> anyhow::Result<()> {
-    let mut file = fs::File::create(staged)?;
-    file.write_all(MAGIC)?;
-    serde_json::to_writer(&mut file, header)?;
-    file.write_all(b"\n")?;
-    file.write_all(compressed)?;
-    file.sync_all()?;
-    drop(file);
-    fs::rename(staged, target)?;
+    fs::rename(&staged, &target)?;
     Ok(())
 }
 
@@ -387,19 +317,53 @@ pub(super) fn stream_ends(
             (path.extension()? == SUFFIX).then_some(())?;
             let terminal_id = TerminalPublicId::parse(path.file_stem()?.to_str()?).ok()?;
             let header = read_header(&path)?;
-            let generation = header["generation"].as_str()?.to_owned();
-            let end = header["stream_end"].as_u64()?;
+            let generation = header.get("generation")?.as_str()?.to_owned();
+            let end = header.get("stream_end")?.as_u64()?;
             Some((terminal_id, (generation, end)))
         })
         .collect()
 }
 
-/// Remove files the mode does not allow: everything in memory mode, and
+/// The terminal's last snapshot and the generation it belongs to, `None`
+/// when absent or unreadable.
+pub(super) fn read(
+    directory: &Path,
+    terminal_id: &TerminalPublicId,
+) -> Option<(TerminalReplay, String)> {
+    let file = path(directory, terminal_id);
+    if fs::metadata(&file).ok()?.len() > MAX_SNAPSHOT_FILE_BYTES {
+        return None;
+    }
+    let contents = fs::read(&file).ok()?;
+    let rest = contents.strip_prefix(MAGIC)?;
+    let newline = rest.iter().position(|byte| *byte == b'\n')?;
+    let (header, body) = rest.split_at_checked(newline)?;
+    let header: serde_json::Value = serde_json::from_slice(header).ok()?;
+    let mut bytes = Vec::new();
+    GzDecoder::new(body.get(1..)?)
+        .take(MAX_SNAPSHOT_REPLAY_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.is_empty() || bytes.len() > MAX_SNAPSHOT_REPLAY_BYTES {
+        return None;
+    }
+    let generation = header.get("generation")?.as_str()?.to_owned();
+    Some((
+        TerminalReplay {
+            cols: u16::try_from(header.get("cols")?.as_u64()?).ok()?,
+            rows: u16::try_from(header.get("rows")?.as_u64()?).ok()?,
+            bytes,
+        },
+        generation,
+    ))
+}
+
+/// Remove files the policy does not allow: everything in memory mode, and
 /// the files of terminals that are no longer in the session otherwise.
-pub(super) fn prune(mux: &Mux, store: &OutputStore) {
+pub(super) fn prune(mux: &Mux, store: &OutputStore, policy: PersistencePolicy) {
     let Some(directory) = store.directory() else { return };
     let Ok(entries) = fs::read_dir(directory) else { return };
-    if store.policy.mode == PersistenceMode::Memory {
+    if policy.mode == PersistenceMode::Memory {
         let mut removed = 0_usize;
         for entry in entries.flatten() {
             let path = entry.path();
@@ -410,12 +374,17 @@ pub(super) fn prune(mux: &Mux, store: &OutputStore) {
         if removed > 0 {
             eprintln!(
                 "cmux-tui: terminal output store removed {removed} file(s): \
-                 CMUX_TUI_TERMINAL_PERSISTENCE is memory"
+                 terminal.persistence.mode is memory"
             );
         }
         return;
     }
-    let Ok(live) = mux.live_terminal_public_ids() else { return };
+    let live = mux
+        .workspace_registry
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .live_terminal_public_ids();
+    let Ok(live) = live else { return };
     for entry in entries.flatten() {
         let name = entry.file_name();
         let Some(name) = name.to_str() else { continue };
@@ -427,10 +396,13 @@ pub(super) fn prune(mux: &Mux, store: &OutputStore) {
         let path = entry.path();
         let _ = if path.is_dir() { fs::remove_dir_all(&path) } else { fs::remove_file(&path) };
     }
+    if policy.mode != PersistenceMode::Full {
+        super::segments::remove_all(directory);
+    }
 }
 
 /// Delete the oldest files with `suffix` until their total is at most `cap`.
-fn enforce_total(directory: &Path, suffix: &str, cap: u64) {
+pub(super) fn enforce_total(directory: &Path, suffix: &str, cap: u64) {
     let Ok(entries) = fs::read_dir(directory) else { return };
     let mut files = entries
         .flatten()
@@ -452,143 +424,5 @@ fn enforce_total(directory: &Path, suffix: &str, cap: u64) {
         if fs::remove_file(&path).is_ok() {
             total -= len;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-
-    use flate2::read::GzDecoder;
-    use ghostty_vt::{Callbacks, Terminal};
-
-    use super::*;
-
-    /// The replay of a snapshot file and its header.
-    fn read_snapshot(file: &Path) -> (serde_json::Value, Vec<u8>) {
-        let contents = fs::read(file).unwrap();
-        let rest = contents.strip_prefix(MAGIC).unwrap();
-        let newline = rest.iter().position(|byte| *byte == b'\n').unwrap();
-        let header = serde_json::from_slice(&rest[..newline]).unwrap();
-        let mut bytes = Vec::new();
-        GzDecoder::new(&rest[newline + 1..]).read_to_end(&mut bytes).unwrap();
-        (header, bytes)
-    }
-
-    /// A terminal that printed `lines` colored lines.
-    fn printed_terminal(cols: u16, rows: u16, lines: usize) -> Terminal {
-        let mut terminal = Terminal::new(cols, rows, 64 * 1024 * 1024, Callbacks::default())
-            .expect("terminal for the snapshot test");
-        let mut output = Vec::new();
-        for line in 0..lines {
-            write!(
-                output,
-                "\x1b[3{}mline {line:06} \x1b[0m{}\r\n",
-                line % 8,
-                "lorem ipsum dolor sit amet ".repeat(usize::from(cols) / 32)
-            )
-            .unwrap();
-        }
-        terminal.vt_write(&output);
-        terminal
-    }
-
-    /// The writer's capture holds one terminal's parser lock (the PTY reader
-    /// of that terminal waits for it). This measures that hold for the
-    /// largest snapshot a terminal produces (the screen plus 2,000 lines,
-    /// bounded at 4 MiB) and prints it to the unbuffered stderr, so the CI
-    /// log shows the numbers next to the passing test. A content digest
-    /// that did not change only costs the visible text.
-    #[test]
-    fn snapshot_capture_holds_the_terminal_lock_briefly() {
-        const RUNS: usize = 5;
-        for (cols, rows) in [(120_u16, 40_u16), (240, 70)] {
-            let mut terminal = printed_terminal(cols, rows, 10_000);
-            let mut changed = Duration::ZERO;
-            let mut unchanged = Duration::ZERO;
-            let mut replay_bytes = 0;
-            for _ in 0..RUNS {
-                let started = Instant::now();
-                let captured =
-                    capture(&mut terminal, None, MAX_SNAPSHOT_REPLAY_BYTES as u64).unwrap();
-                changed = changed.max(started.elapsed());
-                let replay = captured.replay.expect("a changed terminal has a replay");
-                assert!(
-                    !replay.bytes.is_empty() && replay.bytes.len() <= MAX_SNAPSHOT_REPLAY_BYTES
-                );
-                replay_bytes = replay.bytes.len();
-
-                let started = Instant::now();
-                let again = capture(&mut terminal, Some(captured.digest), u64::MAX).unwrap();
-                unchanged = unchanged.max(started.elapsed());
-                assert_eq!(again.digest, captured.digest);
-                assert!(again.replay.is_none(), "unchanged content captured a replay");
-            }
-            let _ = writeln!(
-                std::io::stderr(),
-                "output-store snapshot lock hold {cols}x{rows}, 10000 lines printed: \
-                 changed content (digest + {replay_bytes}-byte replay) max {:.2} ms, \
-                 unchanged content (digest only) max {:.2} ms, over {RUNS} runs",
-                changed.as_secs_f64() * 1000.0,
-                unchanged.as_secs_f64() * 1000.0,
-            );
-        }
-    }
-
-    /// A cursor redraw changes nothing the digest covers; printed text does.
-    #[test]
-    fn a_cursor_redraw_keeps_the_digest_and_new_text_changes_it() {
-        let mut terminal = printed_terminal(80, 24, 30);
-        let digest = content_digest(&mut terminal).unwrap();
-        terminal.vt_write(b"\x1b[?2026h\x1b[39m\x1b[49m\x1b[0m\x1b[20;3H\x1b[?25h\x1b[?2026l");
-        assert_eq!(content_digest(&mut terminal), Some(digest));
-        terminal.vt_write(b"new text");
-        assert_ne!(content_digest(&mut terminal), Some(digest));
-    }
-
-    #[test]
-    fn snapshot_files_round_trip_their_stream_end() {
-        let directory = std::env::temp_dir().join(format!(
-            "cmux-output-store-snapshot-{}",
-            crate::workspace_registry::new_uuid_v4()
-        ));
-        let terminal_id = TerminalPublicId::parse("term_00000000000000000000000000000092").unwrap();
-        let mut terminal = printed_terminal(80, 24, 30);
-        let replay =
-            capture(&mut terminal, None, MAX_SNAPSHOT_REPLAY_BYTES as u64).unwrap().replay.unwrap();
-        write(&directory, &terminal_id, "generation-one", 1234, &replay).unwrap();
-
-        let ends = stream_ends(&directory);
-        assert_eq!(ends.get(&terminal_id), Some(&("generation-one".to_string(), 1234)));
-        let (header, bytes) = read_snapshot(&path(&directory, &terminal_id));
-        assert_eq!((header["cols"].as_u64(), header["rows"].as_u64()), (Some(80), Some(24)));
-        assert_eq!(bytes, replay.bytes);
-
-        let mut replayed = Terminal::new(80, 24, 64 * 1024 * 1024, Callbacks::default()).unwrap();
-        replayed.vt_write(&bytes);
-        assert!(replayed.viewport_text().unwrap().contains("line 000029"));
-        fs::remove_dir_all(directory).unwrap();
-    }
-
-    /// A write that fails after staging began leaves no staged file behind
-    /// (it would sit outside the storage cap) and keeps the previous file.
-    #[test]
-    fn a_failed_snapshot_write_removes_its_staged_file() {
-        let directory = std::env::temp_dir().join(format!(
-            "cmux-output-store-snapshot-failed-{}",
-            crate::workspace_registry::new_uuid_v4()
-        ));
-        let terminal_id = TerminalPublicId::parse("term_00000000000000000000000000000093").unwrap();
-        let mut terminal = printed_terminal(80, 24, 30);
-        let replay =
-            capture(&mut terminal, None, MAX_SNAPSHOT_REPLAY_BYTES as u64).unwrap().replay.unwrap();
-        // The target is a directory that is not empty: the rename fails.
-        let target = path(&directory, &terminal_id);
-        fs::create_dir_all(target.join("occupied")).unwrap();
-
-        assert!(write(&directory, &terminal_id, "generation-one", 1234, &replay).is_err());
-        let staged = target.with_extension(format!("{SUFFIX}.tmp"));
-        assert!(!staged.exists(), "the staged file stayed behind");
-        assert!(target.join("occupied").is_dir(), "the previous entry was replaced");
-        fs::remove_dir_all(directory).unwrap();
     }
 }

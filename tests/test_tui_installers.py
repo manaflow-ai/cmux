@@ -29,11 +29,8 @@ def run_unix_installer(
     args: list[str] | None = None,
     env: dict[str, str] | None = None,
     binary: bytes | None = None,
-    script: str | None = None,
 ) -> tuple[subprocess.CompletedProcess[str], Path, list[str]]:
-    """`binary`, when given, is published and served as the verified build.
-    `script`, when given, goes to `sh -s` on stdin (as `curl | sh` sends
-    it) instead of the installer file."""
+    """`binary`, when given, is published and served as the verified build."""
     if binary is not None:
         payload = binary
     fake_bin = tmp_path / "fake-bin"
@@ -69,9 +66,6 @@ while [ "$#" -gt 0 ]; do
 done
 printf '%s\\n' "$url" >>"$FIXTURES/downloads"
 case "$url" in
-  *appcast*.xml)
-    if [ -f "$FIXTURES/feed.xml" ]; then cat "$FIXTURES/feed.xml"; else exit 22; fi
-    ;;
   */manifest.json)
     cp "$FIXTURES/manifest.json" "$out"
     ;;
@@ -87,11 +81,8 @@ esac
     )
 
     install_root = tmp_path / "install"
-    argv = ["/bin/sh", str(UNIX_INSTALLER), *(args or [])]
-    if script is not None:
-        argv = ["/bin/sh", "-s", "--", *(args or [])]
     result = subprocess.run(
-        argv,
+        ["/bin/sh", str(UNIX_INSTALLER), *(args or [])],
         cwd=ROOT,
         env={
             **os.environ,
@@ -105,7 +96,6 @@ esac
         check=False,
         capture_output=True,
         text=True,
-        **({"input": script} if script is not None else {"stdin": subprocess.DEVNULL}),
     )
     downloaded = downloads.read_text().splitlines() if downloads.exists() else []
     return result, install_root / "bin/cmux", downloaded
@@ -186,111 +176,79 @@ def test_unix_installer_rejects_wrong_commit_binary_checksum() -> None:
         assert not installed.exists()
 
 
-# cmux server (`--server`): the service step after the verified install.
-# A cmux that records how it was run, one line per run: its arguments.
+# A cmux that records how it was run, one line of arguments per run.
 RECORDING_CMUX = b"""#!/bin/sh
 printf '%s\\n' "$*" >>"$FIXTURES/cmux-runs"
 """
+TICKET = "cmxt1.eyJ2IjoxfQ"
 
 
-def runs(directory: Path, log: str = "cmux-runs") -> list[str]:
-    path = directory / log
+def runs(directory: Path) -> list[str]:
+    path = directory / "cmux-runs"
     return path.read_text().splitlines() if path.exists() else []
 
 
-NIGHTLY = "c" * 40
-FEED = f"""<?xml version="1.0"?><rss xmlns:cmux="https://cmux.com/xml-namespaces/cmux"><channel>
-<item><cmux:sourceCommit xmlns:cmux="https://cmux.com/xml-namespaces/cmux">{NIGHTLY}</cmux:sourceCommit></item>
-<item><cmux:sourceCommit>{"d" * 40}</cmux:sourceCommit></item>
-</channel></rss>
-"""
+def test_unix_installer_joins_with_a_pasted_ticket() -> None:
+    # `sh -s -- <ticket>`, `--join <ticket>` and CMUX_JOIN_TICKET all join,
+    # with --serve unless CMUX_HOST already turned hosting on, and pass
+    # `--advertise` / CMUX_JOIN_ADVERTISE through.
+    cases = [
+        ([TICKET], {}, [f"host join --serve {TICKET}"]),
+        (["--join", TICKET], {}, [f"host join --serve {TICKET}"]),
+        ([], {"CMUX_JOIN_TICKET": TICKET}, [f"host join --serve {TICKET}"]),
+        ([TICKET], {"CMUX_HOST": "1"}, ["host enable", f"host join {TICKET}"]),
+        ([TICKET], {"CMUX_HOST": "0"}, [f"host join {TICKET}"]),
+        # A daemon-role ticket: the address the other machine dials this one at.
+        (
+            [TICKET, "--advertise", "wss://new.example/acp"],
+            {},
+            [f"host join --serve --advertise wss://new.example/acp {TICKET}"],
+        ),
+        (
+            ["--advertise=wss://new.example/acp", TICKET],
+            {"CMUX_HOST": "0"},
+            [f"host join --advertise wss://new.example/acp {TICKET}"],
+        ),
+        (
+            [TICKET],
+            {"CMUX_JOIN_ADVERTISE": "wss://new.example/acp"},
+            [f"host join --serve --advertise wss://new.example/acp {TICKET}"],
+        ),
+        ([], {}, []),
+    ]
+    for args, env, expected in cases:
+        with tempfile.TemporaryDirectory() as directory:
+            result, installed, _ = run_unix_installer(
+                Path(directory), "https://fixtures.invalid/cmux-tui/latest",
+                args=args, env=env, binary=RECORDING_CMUX,
+            )
+            assert result.returncode == 0, (args, env, result.stderr)
+            assert installed.exists()
+            assert runs(Path(directory)) == expected, (args, env)
 
 
-def test_unix_installer_server_installs_the_nightly_build_then_the_service() -> None:
-    # No base URL and no --commit: --server reads the current NIGHTLY commit
-    # from the first cmux:sourceCommit of the feed, installs that published
-    # build (checksum-verified), then runs `cmux server install`.
+def test_unix_installer_refuses_an_unknown_argument_before_downloading() -> None:
     with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        (tmp / "feed.xml").write_text(FEED)
         result, installed, downloads = run_unix_installer(
-            tmp, "", args=["--server"], binary=RECORDING_CMUX,
-            env={"CMUX_DOWNLOAD_BASE_URL": ""},
+            Path(directory), "https://fixtures.invalid/cmux-tui/latest",
+            args=["not-a-ticket"],
         )
-        assert result.returncode == 0, result.stderr
-        assert installed.read_bytes() == RECORDING_CMUX
-        assert downloads[0].endswith("appcast-arm64.xml")
-        assert downloads[1] == f"https://files.cmux.com/cmux-tui/{NIGHTLY}/manifest.json"
-        assert downloads[2] == f"https://files.cmux.com/cmux-tui/{NIGHTLY}/cmux-tui-aarch64-apple-darwin"
-        assert runs(tmp) == ["server install"]
+        assert result.returncode == 2
+        assert "unknown argument" in result.stderr
+        assert not installed.exists()
+        assert downloads == []
 
 
-def test_unix_installer_server_takes_a_pinned_commit() -> None:
+def test_unix_installer_fails_when_the_join_fails() -> None:
+    failing = b"#!/bin/sh\ncase \"$*\" in *join*) exit 1 ;; esac\n"
     with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        result, _, downloads = run_unix_installer(
-            tmp, "", args=["--commit", COMMIT, "--server"], binary=RECORDING_CMUX,
-            env={"CMUX_DOWNLOAD_BASE_URL": ""},
-        )
-        assert result.returncode == 0, result.stderr
-        assert downloads[0] == f"https://files.cmux.com/cmux-tui/{COMMIT}/manifest.json"
-        assert not any("appcast" in url for url in downloads)
-        assert runs(tmp) == ["server install"]
-
-
-def test_unix_installer_without_server_runs_no_service_step() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        result, _, _ = run_unix_installer(
-            tmp, "https://fixtures.invalid/cmux-tui/latest", binary=RECORDING_CMUX,
-        )
-        assert result.returncode == 0, result.stderr
-        assert runs(tmp) == []
-
-
-def test_unix_installer_server_failure_names_the_command_to_rerun() -> None:
-    failing = RECORDING_CMUX + b"exit 4\n"
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
         result, installed, _ = run_unix_installer(
-            tmp, f"https://fixtures.invalid/cmux-tui/{COMMIT}", args=["--server"], binary=failing,
+            Path(directory), "https://fixtures.invalid/cmux-tui/latest",
+            args=[TICKET], binary=failing,
         )
         assert result.returncode == 1
         assert installed.exists()
-        assert f"then run: {installed} server install" in result.stderr
-
-
-def test_unix_installer_rejects_bad_commits_and_unreadable_feeds() -> None:
-    for args in (["--commit", "abc"], ["--commit", "G" * 40], ["--commit"], ["--commit=../x"]):
-        with tempfile.TemporaryDirectory() as directory:
-            result, installed, downloads = run_unix_installer(
-                Path(directory), "", args=args, env={"CMUX_DOWNLOAD_BASE_URL": ""},
-            )
-            assert result.returncode == 2, (args, result.stderr)
-            assert not installed.exists()
-            assert downloads == []
-    with tempfile.TemporaryDirectory() as directory:
-        result, installed, downloads = run_unix_installer(
-            Path(directory), "", args=["--server"], env={"CMUX_DOWNLOAD_BASE_URL": ""},
-        )
-        assert result.returncode == 1
-        assert "--commit <sha>" in result.stderr
-        assert not installed.exists()
-        assert len(downloads) == 1
-
-
-def test_unix_installer_dry_run_changes_nothing() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        result, installed, downloads = run_unix_installer(
-            tmp, f"https://fixtures.invalid/cmux-tui/{COMMIT}", args=["--server", "--dry-run"],
-            binary=RECORDING_CMUX,
-        )
-        assert result.returncode == 0, result.stderr
-        assert "Would run:" in result.stdout and "server install" in result.stdout
-        assert not installed.exists()
-        assert downloads == []
-        assert runs(tmp) == []
+        assert "did not join" in result.stderr
 
 
 if __name__ == "__main__":
@@ -301,91 +259,7 @@ if __name__ == "__main__":
     test_unix_installer_preserves_overrides_and_trims_trailing_slashes()
     test_unix_installer_rejects_missing_or_invalid_commit_before_binary_download()
     test_unix_installer_rejects_wrong_commit_binary_checksum()
-    test_unix_installer_server_installs_the_nightly_build_then_the_service()
-    test_unix_installer_server_takes_a_pinned_commit()
-    test_unix_installer_without_server_runs_no_service_step()
-    test_unix_installer_server_failure_names_the_command_to_rerun()
-    test_unix_installer_rejects_bad_commits_and_unreadable_feeds()
-    test_unix_installer_dry_run_changes_nothing()
+    test_unix_installer_joins_with_a_pasted_ticket()
+    test_unix_installer_refuses_an_unknown_argument_before_downloading()
+    test_unix_installer_fails_when_the_join_fails()
     print("cmux-tui installer tests passed")
-
-
-def test_unix_installer_cut_short_runs_nothing() -> None:
-    # A download cut short (curl | sh, or the ssh:// install's stdin) must
-    # run no line of the script: no download, no install, no service.
-    text = UNIX_INSTALLER.read_text()
-    whole_lines = [i + 1 for i, ch in enumerate(text) if ch == "\n"]
-    # Every cut drops at least the closing brace (the text ends with "}\n").
-    cuts = sorted({len(text) // 4, len(text) // 2, 3 * len(text) // 4, len(text) - 2,
-                   *whole_lines[5:-1:7]})
-    for cut in cuts:
-        with tempfile.TemporaryDirectory() as directory:
-            tmp = Path(directory)
-            result, installed, downloads = run_unix_installer(
-                tmp, f"https://fixtures.invalid/cmux-tui/{COMMIT}", args=["--server"],
-                binary=RECORDING_CMUX, script=text[:cut],
-            )
-            assert result.returncode != 0, (cut, result.stdout)
-            assert downloads == [], (cut, downloads)
-            assert not installed.exists(), cut
-            assert runs(tmp) == [], cut
-    # The whole script still runs from stdin.
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        result, installed, _ = run_unix_installer(
-            tmp, f"https://fixtures.invalid/cmux-tui/{COMMIT}", args=["--server"],
-            binary=RECORDING_CMUX, script=text,
-        )
-        assert result.returncode == 0, result.stderr
-        assert installed.exists()
-        assert runs(tmp) == ["server install"]
-
-
-def test_unix_installer_user_passes_user_to_the_service_step() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        result, _, _ = run_unix_installer(
-            tmp, f"https://fixtures.invalid/cmux-tui/{COMMIT}", args=["--user"],
-            binary=RECORDING_CMUX,
-        )
-        assert result.returncode == 0, result.stderr
-        assert runs(tmp) == ["server install --user"]
-
-
-def test_unix_installer_channel_picks_stable_or_nightly() -> None:
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        (tmp / "feed.xml").write_text(FEED)
-        result, _, downloads = run_unix_installer(
-            tmp, "", args=["--channel", "nightly", "--server"], binary=RECORDING_CMUX,
-            env={"CMUX_DOWNLOAD_BASE_URL": ""},
-        )
-        assert result.returncode == 0, result.stderr
-        assert downloads[1] == f"https://files.cmux.com/cmux-tui/{NIGHTLY}/manifest.json"
-    with tempfile.TemporaryDirectory() as directory:
-        tmp = Path(directory)
-        (tmp / "feed.xml").write_text(FEED)
-        result, _, downloads = run_unix_installer(
-            tmp, "", args=["--channel=stable", "--server"], env={"CMUX_DOWNLOAD_BASE_URL": ""},
-        )
-        assert not any("appcast" in url for url in downloads), downloads
-        assert downloads[0] == "https://files.cmux.com/cmux-tui/latest/manifest.json"
-    for args in (["--channel", "beta"], ["--channel"], ["--channel", "stable", "--nightly"],
-                 ["--channel=stable", "--commit", COMMIT]):
-        with tempfile.TemporaryDirectory() as directory:
-            result, installed, downloads = run_unix_installer(
-                Path(directory), "", args=args, env={"CMUX_DOWNLOAD_BASE_URL": ""},
-            )
-            assert result.returncode == 2, (args, result.stderr)
-            assert downloads == [] and not installed.exists(), args
-
-
-def test_unix_installer_downloads_stay_on_https_through_redirects() -> None:
-    # `--proto =https` alone leaves the redirect protocols to curl's default;
-    # every request also pins redirects to HTTPS.
-    calls = [line for line in UNIX_INSTALLER.read_text().splitlines()
-             if line.strip().startswith("curl ") or "| curl " in line or "$(curl " in line
-             or line.strip().startswith("curl --")]
-    assert len(calls) >= 4, calls
-    for line in calls:
-        assert "--proto '=https'" in line and "--proto-redir '=https'" in line, line

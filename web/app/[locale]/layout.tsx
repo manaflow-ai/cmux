@@ -9,6 +9,7 @@ import { notFound } from "next/navigation";
 import { routing } from "../../i18n/routing";
 import {
   buildAlternates,
+  defaultOpenGraphImage,
   openGraphDefaults,
   twitterSummary,
 } from "../../i18n/seo";
@@ -63,9 +64,48 @@ export default async function LocaleLayout({
   setRequestLocale(locale);
 
   const messages = sharedClientMessages(await getMessages());
+  const t = await getTranslations({ locale, namespace: "meta" });
+  const { description: webSiteDescription } = homeSeoCopy(locale, t);
+
+  const organizationJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Organization",
+    name: "cmux",
+    url: "https://cmux.com",
+    logo: "https://cmux.com/logo.png",
+    sameAs: [
+      "https://github.com/manaflow-ai/cmux",
+      "https://twitter.com/manaflowai",
+    ],
+  };
+  const webSiteJsonLd = {
+    "@context": "https://schema.org",
+    "@type": "WebSite",
+    name: "cmux",
+    url: "https://cmux.com",
+    description: webSiteDescription,
+    publisher: {
+      "@type": "Organization",
+      name: "cmux",
+      url: "https://cmux.com",
+      logo: "https://cmux.com/logo.png",
+    },
+    image: defaultOpenGraphImage.url,
+  };
+  const organizationJsonLdScript = JSON.stringify(organizationJsonLd).replace(
+    /</g,
+    "\\u003c",
+  );
+  const webSiteJsonLdScript = JSON.stringify(webSiteJsonLd).replace(
+    /</g,
+    "\\u003c",
+  );
+
   return (
     <>
       <meta name="theme-color" content={darkThemeColor} />
+      <script type="application/ld+json">{organizationJsonLdScript}</script>
+      <script type="application/ld+json">{webSiteJsonLdScript}</script>
       <ThemeBootstrapScript script={siteThemeBootstrapScript} />
       <NextIntlClientProvider messages={messages}>
         <Providers>

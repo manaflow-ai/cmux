@@ -13,8 +13,7 @@ Only needed for the native app. Docs, translations, Python tooling, `cmux-tui` a
 `web/` work on Linux; see [what you can fix without a Mac build](docs/start-here.md#2-things-you-can-fix-without-a-mac-build).
 
 - macOS 14+
-- Xcode 26 (the pinned toolchain). Xcode 16.2 on Intel Macs with macOS 14.5+ also
-  builds the app, best effort ([Swift 6.0 limits](skills/cmux-architecture/references/swift-6-0-compatibility.md)).
+- Xcode 26 (the pinned toolchain)
 - The Xcode 26 Metal compiler, which is a separate download. Select the Xcode you
   build with first (`DEVELOPER_DIR` overrides `xcode-select`), then:
 
@@ -22,7 +21,7 @@ Only needed for the native app. Docs, translations, Python tooling, `cmux-tui` a
   xcodebuild -downloadComponent MetalToolchain
   ```
 
-- [Zig](https://ziglang.org/): `brew install zig`
+- [Zig](https://ziglang.org/) (install via `brew install zig`)
 - [Rust](https://rustup.rs). Every app build compiles the bundled `cmux-cua` engine
   with `cargo`, and `scripts/setup.sh` looks for `rustup` in `~/.cargo/bin`, where
   the official installer puts it:
@@ -60,6 +59,13 @@ CMUX_DEV_BACKEND_MODE=local ./scripts/reload.sh --tag my-feature
 - After pulling changes to setup or the merge drivers, rerun
   `./scripts/install-git-hooks.sh`. With a custom `core.hooksPath` it prints the
   `pre-commit` and `post-merge` lines to add yourself; wire both.
+- The tracked pre-commit hook formats only staged webview files with `vp fmt`
+  and staged `cmux-tui` Rust files with direct `rustfmt`, then re-stages
+  formatter output. It never builds, and skips all formatters during a merge
+  commit. Install it in every worktree with
+  `./scripts/install-git-hooks.sh` (the configured hooks path is shared by the
+  worktrees in a clone). Stage or stash edits in the affected file or Rust
+  package before committing so the hook cannot include unstaged changes.
 
 Team members with a Stack account can also sign DEBUG builds in and attach an iOS
 build: see [team dev setup](docs/team-dev-setup.md).
@@ -68,8 +74,18 @@ build: see [team dev setup](docs/team-dev-setup.md).
 
 ## Fast checks before committing or building
 
-```bash
-python3 scripts/verify-local.py
+Run `python3 scripts/verify-local.py` on your reviewed checkout. It selects
+affected static checks and parses changed Swift, including committed branch edits.
+The base comes from local `upstream/HEAD`, then `origin/HEAD`; nothing is fetched.
+Use `--list` to preview, `--all` for the full CI static recipe, or `--affected BASE`
+to choose a different static comparison base.
+
+Checks cover localization, project wiring, package grouping, generated policy
+and feature flags. Unknown inputs or a missing base select the full static recipe.
+CI also keeps the full static recipe. Failures print a focused rerun command:
+
+```sh
+python3 scripts/verify-local.py --only project
 ```
 
 It picks the static checks your diff touches (localization, project and test
@@ -113,9 +129,6 @@ for CI:
 - The broad macOS suite is label-gated. A maintainer adds `full-ci` when a change
   needs it ([PR CI coverage](skills/cmux-testing/references/pr-ci-coverage.md)).
   It is not a merge requirement.
-- No pull request job runs `cmuxUITests/` in full. If you touch that directory, the
-  `suite-coverage` check stays red until a maintainer runs the affected classes and
-  records it with `no-full-ci`.
 - On your first pull request, checks wait for a maintainer to approve the workflow
   run. That's a GitHub default for new contributors, not a judgement on the patch.
 

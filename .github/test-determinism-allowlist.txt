@@ -3,19 +3,12 @@
 # A finding whose (path, rule) appears here is suppressed.
 # Remove a line once the underlying test is determinized.
 Packages/iOS/CmuxMobileRPC/Tests/CmuxMobileRPCTests/MobileCoreRPCTransportDrainTests.swift	sleep-then-assert	temporary outage debt owned by #8931; remove when determinized
-Packages/iOS/CmuxMobileShellUI/Tests/CmuxMobileShellUITests/OnboardingMacDiscoveryKeepAliveTests.swift	sleep-then-assert	temporary outage debt owned by #9163; remove when determinized
-cmuxTests/WorkspaceForkConversationContextMenuTests.swift	assert-on-duration	grandfathered
-cmuxTests/WorkspaceForkConversationContextMenuTests.swift	sleep-then-assert	grandfathered
 tests/test_ci_sparkle_build_monotonic.sh	live-network-host	release pretag guard intentionally probes the published appcast and soft-passes offline
 Packages/Shared/CMUXMobileCore/Tests/CMUXMobileCoreTests/CmxRetryAfterPolicyTests.swift	sleep-then-assert	virtual-clock injection makes these large delays non-blocking and deterministic
-Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/MobileTerminalLaneCoordinatorTests.swift	sleep-then-assert	upstream coordinator readiness timing assertion
 web/tests/vm-publication-pool-db.test.ts	sleep-then-assert	deadline-bounded database pool wait has no fixed sleep
 Packages/Shared/CmuxIrxTransport/Tests/CmuxIrxTransportTests/IrxLiveQUICTests.swift	sleep-then-assert	bounded QUIC reconnect and retirement readiness probe from main
-cmuxTests/DeviceTerminalMirrorTests.swift	sleep-then-assert	deliberately hung transport cancellation test; completion is driven by cancellation stream
 Packages/Shared/CmuxIrxTransport/Tests/CmuxIrxTransportTests/IrxLivenessTests.swift	sleep-then-assert	upstream IROH liveness timing test; replace with event-driven readiness
 Packages/Shared/CmuxIrxTransport/Tests/CmuxIrxTransportTests/IrxRelayCredentialInstallerTests.swift	sleep-then-assert	upstream credential rotation timing test; replace with event-driven readiness
-cmuxTests/MobileHostConnectionEventLaneTests.swift	sleep-then-assert	upstream event-lane timing tests; replace with event-driven readiness
-cmuxTests/MobileHostConnectionLifecycleTests.swift	sleep-then-assert	upstream connection lifecycle timing tests; replace with event-driven readiness
 web/tests/iroh-dashboard-controller.test.ts	sleep-then-assert	upstream dashboard render timing tests; replace with event-driven readiness
 Packages/Shared/CMUXMobileCore/Tests/CMUXMobileCoreTests/DiagnosticLogTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
 Packages/Shared/CMUXMobileCore/Tests/CMUXMobileCoreTests/TerminalWorkIntervalTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
@@ -37,33 +30,96 @@ Packages/Shared/CmuxSentryTelemetry/Tests/CmuxSentryReportingTests/TransportSent
 Packages/iOS/CmuxMobileRPC/Tests/CmuxMobileRPCTests/CancellationIgnoringTokenProvider.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
 Packages/iOS/CmuxMobileRPC/Tests/CmuxMobileRPCTests/MobileCoreRPCSessionPipelinedTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
 Packages/iOS/CmuxMobileRPC/Tests/CmuxMobileRPCTests/MobileCoreRPCTokenTimeoutTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/MobileTaskModelCatalogClientTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/TerminalLaneReplayBarrierTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/iOS/CmuxMobileShell/Tests/CmuxMobileShellTests/TerminalRawInputOrderingTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/iOS/CmuxMobileToast/Tests/CmuxMobileToastTests/ToastCenterTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxControlSocket/Tests/CmuxControlSocketTests/ControlPlaneConcurrencyTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxFoundation/Tests/CmuxFoundationTests/Concurrency/MainActorCoalescingDeadlineTimerTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorCameraCleanupDeadlineTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientCameraCleanupTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientContainmentTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientLifecycleTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientQueueTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientRecoveryTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientStagedReplayTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorTests/SimulatorWorkerClientWheelRecoveryTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorAccessibilityPresentationTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorLiveStatusWatcherTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorPaneCoordinatorCancellationTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorPaneCoordinatorLocationLifecycleTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorPaneCoordinatorOverflowTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorPaneCoordinatorTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorProcessSessionTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorUITests/SimulatorWebInspectorCoordinatorTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorWorkerTests/SimulatorToolOperationSchedulingTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSimulator/Tests/CmuxSimulatorWorkerTests/SimulatorWebInspectorServiceFailureTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxSudoBroker/Tests/CmuxSudoBrokerTests/SudoReviewRegressionTests.swift	yield-count-poll	polls bounded by a Task.yield() count; convert to a deadline-bounded poll (#13903)
 Packages/iOS/CmuxMobileRPC/Tests/CmuxMobileRPCTests/MobileCoreRPCIndependentEventTests.swift	yield-count-poll	polls bounded by a named Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/iOS/CmuxMobileShellUI/Tests/CmuxMobileShellUITests/TerminalSurfaceMountOwnershipTests.swift	yield-count-poll	polls bounded by a named Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxControlSocket/Tests/CmuxControlSocketTests/SocketControlServerAcceptRearmStressTests.swift	yield-count-poll	polls bounded by a named Task.yield() count; convert to a deadline-bounded poll (#13903)
-Packages/macOS/CmuxBrowser/Tests/CmuxBrowserTests/Repl/BrowserReplSessionLifecycleTests.swift	sleep-then-assert	REPL cell timers fire in deadline order; a later cell timer is the anchor proving a timed-out cell timer never prints, a state that has no completion signal
+# feat-cmux-next test debt the gate first saw on 2026-10-21 (#23534 runs quality-determinism on feat pull
+# requests): grandfathered so the gate fails only on new findings. Remove a line once its test is determinized.
+Packages/Shared/CmuxAgentCursor/Tests/CmuxAgentCursorTests/GlidePlanAnimationTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/AttachmentRoundTwoTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/AttachmentTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/Shared/CmuxHomeCore/Tests/CmuxHomeCoreTests/Wire/WireHomeSourceTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationComposeTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationListStateTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationSendLaterTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationCoreTests/ConversationStoreTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationGeometryTests/ConversationTextEffectRenderAheadTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/iOS/CmuxConversation/Tests/CmuxConversationGeometryTests/ConversationTranscriptDynamicsTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneColdChatRevealTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneSafeFetchRebindingTests.swift	live-network-host	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentActivityOneShotCancelTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentChatPullRequestTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentCursorGlassDartTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentCursorHumanFollowTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/AgentPageStaysInWindowTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BackgroundAccessoryPolicyTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/BrowserEngineStateRestoreTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ClearBrowsingDataTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudBringBackTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMachineRequestCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CloudMoveTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdNSlowDaemonKeepsWorkspaceTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/CmdTSpamKeepsNewTabsTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/GroupHeaderHoverRevealTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/GroupHeaderTrailingTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/HibernatedTabAgentWakeTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/IconPickerMotionTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ImportHistorySyncTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/MenuKeyRoutingTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NewTabPrewarmStallTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/NowPlayingCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarFooterAlignmentTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarInsertWhileDisplayAsleepTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarProfileChipTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarPullRequestCardTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarRowHoverGapTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarSameTurnTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarSearchButtonTests.swift	yield-count-poll	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SwitchToColdTabTypeAheadTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SystemNowPlayingTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TaskManagerSnapshotTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ThemedTooltipTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/TooltipSurfaceTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/WorkspaceRemoteLocalhostTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/BrowserProtectedMediaTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ExtensionsMenuPerformanceTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/OmniboxPhaseABenchmarkTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextBrowserTests/ToolbarButtonsStateTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/BrowserPageWaitTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/BusyWatchdogTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextControlTests/ControlSocketServerTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/AttentionDismissFlashTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/AttentionSteadyTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/CmuxToastSurfaceTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextDesignTests/PopupGrowMotionTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextMobileTests/MobileHostTests.swift	sleep-then-assert	feat-cmux-next debt before the gate ran there
+Packages/macOS/CmuxNext/Tests/CmuxNextPaletteTests/PaletteSettingsScopeTests.swift	assert-on-duration	feat-cmux-next debt before the gate ran there
+tests/test_media_tag_lock.py	assert-on-duration	feat-cmux-next debt before the gate ran there
+tests/test_run_checks_concurrently.py	assert-on-duration	feat-cmux-next debt before the gate ran there
+tests/test_webviews_tests_per_file.py	assert-on-duration	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-agent-pair-row.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-agent-pair.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-ctrl-b-background.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-pending-steer.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-seen.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-start-mode-chip.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/agent-pane-view-race.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/all-chats-live.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/all-chats-projects.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/attach-config-current.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/check-fixed-waits.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/diff-viewer-freshness.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/harnesses-page.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/history-page-error.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/home-chief-host-calls.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/markdown-highlight-refresh.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/markdown-link-bubble.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/markdown-mermaid-ondine.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/mobile-pairing-page.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/model-picker-live-refresh.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/new-tab-dictation.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/new-tab-list-motion-render.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/new-tab-switch-back.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/pr-hover-card.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/transcript-switch-back.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/transport-errors-full-access-off.test.ts	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/url-chip-hover.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there
+webviews/test/whats-new-by-area.test.tsx	sleep-then-assert	feat-cmux-next debt before the gate ran there

@@ -1,0 +1,205 @@
+import AppKit
+import CmuxNextActions
+import CmuxNextAgentLanes
+import CmuxNextApps
+import CmuxNextBridge
+import CmuxNextCompat
+import CmuxNextDesign
+import CmuxNextIcons
+import CmuxNextSidebar
+import Observation
+
+// Sidebar sections (plans/cmux-next/sidebar-sections.md): every window
+// draws `SidebarLayoutService.document`; built-in items run their registry
+// action as the user; pinned workspaces select, and pinned tabs, pages
+// and spaces open (SidebarBridge+PinnedItems); layout ops go to the
+// service, which refuses them until the store serves `sidebar-layout-v1`.
+extension SidebarBridge {
+    /// The registry action each built-in runs.
+    static let builtInActions: [SidebarBuiltIn: ActionID] = [
+        .home: "home.show",
+        .settings: "openSettings",
+        .account: "sidebar.profileMenu", // the profile control (amendment 2); Accounts stays `accounts.show`
+        .notifications: "showNotifications",
+        .history: "history.show",
+        .bookmarks: "bookmark.manager",
+        .appStore: "appStore.show",
+        .newTerminal: "newSurface",
+        .newBrowser: "openBrowser",
+        .newAgentChat: "palette.newAgentChat",
+        .customize: "appearance.customize",
+        .searchChats: "agentPane.searchChats",
+        .chief: ChiefSidebar.openAction,
+    ]
+
+    /// Runs item `id` as a click does: a top-section item that stands for a
+    /// page opens that page in this window (TOP-SECTION-ITEMS-ARE-PAGES).
+    func activateLayoutItem(_ id: LayoutItemID, opensWorkspace: Bool = false) {
+        guard let item = model.layout.item(id) ?? model.listedItem(id) else { return WhatsNewPage.activateClientItem(id, services: services, in: state) }
+        if let region = model.layout.region(of: id), let route = TopPageRoute(item.ref, in: region),
+           TopPages.show(route, services: services, in: state) != nil { return }
+        activate(item.ref, opensWorkspace: opensWorkspace)
+    }
+
+    /// Runs a sidebar item (sidebar-sections.md 2); pinned tabs, pages, spaces: SidebarBridge+PinnedItems.
+    func activate(_ ref: LayoutItemRef, opensWorkspace: Bool = false) {
+        if let builtIn = ref.builtIn, let action = Self.builtInActions[builtIn] {
+            var invocation = ActionInvocation(origin: .user)
+            if opensWorkspace, builtIn == .newTerminal { invocation.arguments["toggleWorkspace"] = .bool(true) }
+            _ = services.registry.perform(action, invocation: invocation)
+            return
+        }
+        switch ref.kind {
+        case LayoutItemRef.workspaceKind:
+            if let id = WorkspaceLayoutRefs(machines: services.machines).activationID(for: ref) { handle(.select(SidebarWorkspaceID(id))) }
+        case LayoutItemRef.tabKind: revealPinnedTab(ref.value)
+        case LayoutItemRef.urlKind: openPinnedPage(ref.value)
+        case LayoutItemRef.roomKind: switchToPinnedSpace(ref.value)
+        case LayoutItemRef.appKind:
+            let (action, arguments) = Self.appActivation(ref.value, registered: { services.registry.action(for: $0) != nil })
+            _ = services.registry.perform(action, invocation: ActionInvocation(arguments: arguments, origin: .user))
+        default: break
+        }
+    }
+
+    /// What an app item's click runs (R63/R64): `cmux.apps.open {app}` (it
+    /// opens the app's screen or page as the manifest says) once it is
+    /// registered. INTERIM until then: Home and the App Store keep their
+    /// show actions, every other app opens its page (`app.open`).
+    static func appActivation(_ app: String, registered: (ActionID) -> Bool) -> (ActionID, [String: ActionValue]) {
+        if registered("cmux.apps.open") { return ("cmux.apps.open", ["app": .string(app)]) }
+        if let action = interimAppActions[app], registered(action) { return (action, [:]) }
+        return ("app.open", ["app": .string(app)])
+    }
+
+    private static let interimAppActions: [String: ActionID] = ["cmux/home": "home.show", "cmux/app-store": "appStore.show"]
+
+    /// Keeps `model.itemInfo` current: a built-in whose action this build
+    /// does not register draws dimmed.
+    func observeSections() {
+        let model = model
+        // Another client's group fold (the sidebar document's fold-only batches) folds this window's rows.
+        if let doc = SidebarDocStore.current { rows.followFolds(of: doc) }
+        let registry = services.registry
+        // task-owner: the bridge (cancelled in teardown); event-driven (Observation)
+        let service = services.sidebarLayout
+        let apps = services.apps.client
+        let store = services.machines.local.store
+        let refs = WorkspaceLayoutRefs(machines: services.machines)
+        // The chosen pet character (`home.chiefPetMascot`) is the Chief item's picture: a new pick redraws it.
+        let chiefMascot = { [weak services] in services?.settings?.snapshot.homeChiefPetMascot }
+        let home = services.home
+        sectionsObservation = Task { [weak self] in
+            // Also observed: the apps client (installs, hides), the unread count, Home's unread conversations, the built-ins' shortcuts (tooltips) and
+            // the workspaces tiles and top rows name. The selected item comes from the one selection.
+            for await (layout, unread, homeUnread, shortcuts, workspaces, mascot) in ObservationStream({
+                () -> (SidebarLayoutDocument, Int, Int, [ActionID: String], [LayoutItemRef: SidebarItemInfo], String?) in
+                _ = (apps.apps, ChiefSidebar.shared.status)
+                return (service.document, NotificationCenterService.unreadCount(store), home.unreadConversations.count,
+                        Self.builtInShortcuts(registry), SidebarWorkspaceItems.workspaceInfos(service.document, refs: refs), chiefMascot())
+            }) {
+                // The window closed: the bridge is gone, stop observing.
+                guard self != nil else { return }
+                // `model.layout` is written with the rows it projects (SidebarBridge.show).
+                let visibleLayout = layout.withoutChats
+                let infos = Self.itemInfo(for: visibleLayout, registered: { registry.action(for: $0) != nil },
+                                          unread: unread, homeUnread: homeUnread,
+                                          app: { SidebarAppItemInfo.info($0, client: apps) }, shortcut: { shortcuts[$0] },
+                                          workspace: { workspaces[$0] }, chiefMascot: mascot)
+                if model.itemInfo != infos { model.itemInfo = infos }
+                let suppressed = AppPresence(apps.apps).suppressed
+                if model.suppressedApps != suppressed { model.suppressedApps = suppressed }
+            }
+        }
+    }
+
+    /// The shortcut of each built-in's action, as menus show it.
+    static func builtInShortcuts(_ registry: ActionRegistry) -> [ActionID: String] {
+        var shortcuts: [ActionID: String] = [:]
+        for action in builtInActions.values {
+            if let shortcut = registry.shortcutDisplay(for: action) { shortcuts[action] = shortcut }
+        }
+        return shortcuts
+    }
+
+    /// Presentation of every built-in, app and workspace item in `layout` (a closed workspace dimmed); `registered` says
+    /// whether an action exists. Notifications carries `unread`, Home (built-in or app) a dot for `homeUnread` (its
+    /// unread conversations, ``HomeService/unreadConversations``), the Chief its status (`ChiefSidebar`) and the
+    /// picture of the chosen pet character `chiefMascot` (`home.chiefPetMascot`), and each
+    /// built-in carries its action's `shortcut` for its tooltip. The update
+    /// notice is the footer's pill, never an item control (SIDEBAR-FOOTER-MINIMAL).
+    static func itemInfo(for layout: SidebarLayoutDocument, registered: (ActionID) -> Bool,
+                         unread: Int = 0,
+                         homeUnread: Int = 0,
+                         app: (String) -> SidebarItemInfo = { SidebarItemInfo.fallback(for: .app($0)) },
+                         shortcut: (ActionID) -> String? = { _ in nil },
+                         workspace: (LayoutItemRef) -> SidebarItemInfo? = { _ in nil },
+                         chiefMascot: String? = nil) -> [LayoutItemID: SidebarItemInfo] {
+        var infos: [LayoutItemID: SidebarItemInfo] = [:]
+        for section in layout.sections {
+            for item in section.items {
+                if item.ref.kind == LayoutItemRef.workspaceKind { infos[item.id] = workspace(item.ref) ?? closedWorkspaceInfo(item); continue }
+                if item.ref.kind == LayoutItemRef.appKind {
+                    var info = app(item.ref.value)
+                    if SidebarBuiltIn.firstParty(appID: item.ref.value) == .home { Self.markHomeUnread(&info, homeUnread) }
+                    infos[item.id] = info
+                    continue
+                }
+                guard let builtIn = item.ref.builtIn else { continue }
+                var info = builtIn.defaultInfo
+                info.isMissing = !(builtInActions[builtIn].map(registered) ?? false)
+                info.shortcut = builtInActions[builtIn].flatMap(shortcut)
+                if builtIn == .notifications { info.badge = unread > 0 ? unread : nil } else if builtIn == .home {
+                    Self.markHomeUnread(&info, homeUnread)
+                } else if builtIn == .chief {
+                    ChiefSidebar.shared.decorate(&info)
+                    info.favicon = ChiefSidebarPicture.favicon(mascot: chiefMascot)
+                }
+                infos[item.id] = info
+            }
+        }
+        return infos
+    }
+
+    /// Home's unread indicator: the blue unread dot of a workspace row while any Home conversation is
+    /// unread, never a count (Lawrence 2026-10-23: "home unread indicator should just be blue dot instead").
+    static func markHomeUnread(_ info: inout SidebarItemInfo, _ homeUnread: Int) {
+        info.badge = nil
+        info.unreadDot = homeUnread > 0
+    }
+
+    /// A workspace item no open workspace answers: dimmed under its stored
+    /// name, or hidden when it has none. Without a name it would be an
+    /// anonymous workspace glyph whose click does nothing (a pin from an old
+    /// daemon session; Lawrence 2026-10-21 "what are these 2 weird things").
+    /// The layout keeps it, so it draws again when its workspace comes back.
+    static func closedWorkspaceInfo(_ item: LayoutItem) -> SidebarItemInfo {
+        var info = SidebarItemInfo.fallback(for: item)
+        if item.label == nil { info.isHidden = true }
+        return info
+    }
+
+    /// A layout change from this sidebar (a drag, an inline edit): sent to
+    /// the layout owner; a refusal shows in the refusal HUD.
+    /// The right-click menu of a section: Hide only on an app section, Hide
+    /// Section only on Recents (`SidebarHiddenSections`).
+    func layoutSectionMenu(_ id: LayoutSectionID) -> NSMenu? {
+        let isApp = model.layout.section(id)?.owningAppID != nil
+        let entries = ContextMenuCatalog.shared.entries(for: .sidebarSection, removing: SidebarHiddenSections.headerMenuRemovals(id, isApp: isApp))
+        return services.registry.makeContextMenu(for: .sidebarSection, target: ActionTargetRef(kind: .sidebarSection, id: id.rawValue),
+                                                 entries: entries)
+    }
+
+    /// The right-click menu of a layout item: Hide only on app items.
+    func layoutItemMenu(_ id: LayoutItemID) -> NSMenu? {
+        let item = model.layout.item(id) ?? model.listedItem(id)
+        let menus = ContextMenuCatalog.shared
+        let entries = menus.entries(for: .sidebarItem, removing: ChiefSidebar.menuRemovals(isApp: item?.owningAppID != nil, isChief: item?.ref == .builtIn(.chief)))
+        return services.registry.makeContextMenu(for: .sidebarItem, target: ActionTargetRef(kind: .sidebarItem, id: id.rawValue),
+                                                 entries: entries)
+    }
+
+    func applyLayoutOp(_ op: SidebarLayoutOp) {
+        PinCommands(context: AppActionContext(services: services)).userBandEdit(op)
+    }
+}

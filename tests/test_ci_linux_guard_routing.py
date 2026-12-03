@@ -93,32 +93,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             duplicates = sorted({key for key in keys if keys.count(key) > 1})
             self.assertEqual(duplicates, [], (name, duplicates))
 
-    def test_cloud_machine_workflow_skips_macos_for_control_plane_only_prs(self):
-        workflow_path = ROOT / ".github/workflows/cloud-machine-tests.yml"
-        workflow = workflow_path.read_text(encoding="utf-8")
-        changes = workflow_job_block("changes", workflow_path)
-        lifecycle = workflow_job_block("lifecycle", workflow_path)
-
-        self.assertIn("uses: ./.github/workflows/resolve-dispatch-ref.yml", workflow)
-        self.assertIn(
-            "ref: ${{ inputs.ref }}",
-            workflow_job_block("resolve-ref", workflow_path),
-        )
-        # A Linux runner: the persistent pool label same-repository jobs name (#47956), or Blacksmith.
-        self.assertTrue("'cmux-linux'" in changes or "blacksmith-4vcpu-ubuntu-2404" in changes, changes)
-        self.assertIn("Detect cloud-machine package changes", changes)
-        self.assertIn("/pulls/{pr_number}/files?per_page=100&page={page}", changes)
-        self.assertIn('startswith("Packages/macOS/CmuxCloudMachines/")', changes)
-        self.assertNotIn("actions/checkout", changes)
-        self.assertIn("pull-requests: read", workflow)
-        self.assertIn("needs: [changes, resolve-ref]", lifecycle)
-        self.assertIn(
-            "if: ${{ needs.changes.outputs.should_run == 'true' }}",
-            lifecycle,
-        )
-        self.assertIn("ref: ${{ needs.resolve-ref.outputs.sha }}", lifecycle)
-        self.assertNotIn("inputs.ref || github.ref", workflow)
-
     def test_ios_shell_ui_test_only_change_skips_macos(self):
         actual = module.classify_files([
             "Packages/iOS/CmuxMobileShellUI/Tests/CmuxMobileShellUITests/WorkspaceListScrollUpdateTests.swift"
@@ -172,13 +146,13 @@ class LinuxGuardRoutingTests(unittest.TestCase):
 
     def test_testflight_change_routes_only_observing_test_groups(self):
         outputs, groups = route_decision([
+            ".github/workflows/ios-testflight.yml",
             "ios/scripts/upload-testflight.sh",
             "tests/test_ios_appstore_lane_identity.py",
         ])
         # ci-guards.yml shows workflow-guard-tests running the TestFlight lane
-        # identity test, and PATH_OWNERS declares the upload script as its
-        # indirect input. No history, CLI, or source-lint step reads either.
-        # (The retired ios-testflight.yml used to add preflight and ci here.)
+        # identity test, and PATH_OWNERS declares the other two as its indirect
+        # inputs. No history, CLI, or source-lint step reads any of them.
         self.assertEqual(outputs, {
             "linux_guard_tests": "true", "linux_guard_history": "false",
             "linux_guard_cli": "false", "linux_guard_source": "false",
@@ -187,7 +161,7 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         })
         self.assertEqual(
             groups,
-            ("release-ios", "quality-determinism"),
+            ("preflight", "ci", "release-ios", "quality-determinism"),
         )
 
     def test_unknown_and_policy_inputs_fail_open_to_every_test_group(self):
@@ -255,10 +229,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             frozenset({"release-ios"}),
         )
         self.assertEqual(step_owners(extended)["Validate a brand-new guard"], "release-ios")
-        self.assertEqual(
-            groups_for_path("agent-chat/test/claude-environment.test.ts"),
-            ("preflight-agent-chat",),
-        )
 
     def test_route_inputs_come_from_the_guard_workflow(self):
         # WORKFLOW_TEST_INPUTS, CLI_INPUTS, and HISTORY_INPUTS used to be three
@@ -271,7 +241,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         self.assertEqual(inputs["linux_guard_history"], frozenset({
             "scripts/check-package-resolved-policy.py",
             "tests/test_check_package_resolved_policy.py",
-            "tests/test_cli_package_graph.py",
             "tests/test_package_resolved_policy_remote_inputs.py",
         }))
         self.assertIn("tests/test_start_cmux_profiling.sh", inputs["linux_guard_cli"])
@@ -336,7 +305,7 @@ class LinuxGuardRoutingTests(unittest.TestCase):
     def test_linux_preflight_skips_when_macos_route_is_false(self):
         block = workflow_job_block("linux-preflight")
         self.assertIn(
-            "if: ${{ !cancelled() && needs.changes.outputs.macos != 'false' }}",
+            "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next') && needs.changes.outputs.next_line != 'true' && needs.changes.outputs.macos != 'false' }}",
             block,
         )
 
@@ -398,15 +367,8 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         })
         self.assertEqual(groups, ("ci", "quality-determinism"))
 
-    def test_host_free_cli_test_sources_reach_the_determinism_lints(self):
-        for path in ("cmuxTests/ProbeTests.swift", "cmuxCLITests/ProbeTests.swift",
-                     "cmuxCLITestSupport/ProbeSupport.swift"):
-            with self.subTest(path=path):
-                _, groups = route_decision([path], macos="true")
-                self.assertIn("quality-determinism", groups)
-
     def test_native_edit_keeps_source_contracts_without_history_or_cli_guards(self):
-        outputs = route(["Sources/Settings.swift", "CLAUDE.md"], macos="true")
+        outputs = route(["Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift", "CLAUDE.md"], macos="true")
         self.assertEqual(outputs, {
             "linux_guard_tests": "true", "linux_guard_history": "false",
             "linux_guard_cli": "false", "linux_guard_source": "true",
@@ -420,7 +382,6 @@ class LinuxGuardRoutingTests(unittest.TestCase):
             "skills/cmux-cloud-vm/references/agent-workflows.md",
             "skills/cmux-cloud-vm/references/commands.md",
             "skills/cmux-cloud-vm/references/guest.md",
-            "tests/test_cloud_vm_skill_coverage.py",
         ]
         expected = {name: "true" if name == "linux_guard_tests" else "false"
                     for name in JOBS}
@@ -447,7 +408,7 @@ class LinuxGuardRoutingTests(unittest.TestCase):
                         "skills/cmux-cloud-vm/scripts/check.py"):
             with self.subTest(unknown=unknown):
                 self.assertEqual(route(paths + [unknown]), dict.fromkeys(JOBS, "true"))
-        self.assertEqual(route(paths + ["Sources/Settings.swift"], macos="true"), {
+        self.assertEqual(route(paths + ["Packages/macOS/CmuxNext/Sources/CmuxNextPalette/PaletteContentView.swift"], macos="true"), {
             "linux_guard_tests": "true", "linux_guard_history": "false",
             "linux_guard_cli": "false", "linux_guard_source": "true",
             "ghosttykit_release": "true",
@@ -477,6 +438,15 @@ class LinuxGuardRoutingTests(unittest.TestCase):
         # bucket just to run the repository-wide py_compile check.
         _, groups = route_decision(["scripts/ci/new_syntax_only.py"])
         self.assertEqual(groups, ("quality-determinism",))
+
+    def test_the_pr_media_privacy_check_runs_its_own_and_the_uploaders_tests(self):
+        # tests/test_ci_pr_media_privacy.py runs in ci; tests/test_pr_media.py,
+        # whose uploads go through the check, in preflight.
+        _, groups = route_decision(["scripts/ci/pr_media_privacy.py"])
+        self.assertIn("ci", groups)
+        self.assertIn("preflight", groups)
+        _, groups = route_decision(["tests/test_ci_pr_media_privacy.py"])
+        self.assertIn("ci", groups)
 
     def test_macos_admission_helpers_run_only_workflow_guard_contracts(self):
         expected = {
@@ -511,11 +481,11 @@ class LinuxGuardRoutingTests(unittest.TestCase):
 
     def test_manifest_and_guard_inputs_keep_their_coverage(self):
         for path, selected in (
-            ("Packages/macOS/CmuxSettings/Package.swift", "linux_guard_history"),
+            ("Packages/macOS/CmuxUpdater/Package.swift", "linux_guard_history"),
             ("cmux.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved", "linux_guard_history"),
             ("cmux.xcodeproj/project.pbxproj", "linux_guard_history"),
             ("ios/cmux.xcworkspace/contents.xcworkspacedata", "linux_guard_history"),
-            ("Packages/macOS/CmuxSettings/.gitignore", "linux_guard_history"),
+            ("Packages/macOS/CmuxUpdater/.gitignore", "linux_guard_history"),
             ("tests/test_check_package_resolved_policy.py", "linux_guard_history"),
             ("scripts/check-package-resolved-policy.py", "linux_guard_history"),
             ("Resources/bin/start-cmux-profiling", "linux_guard_cli"),
@@ -684,16 +654,100 @@ class GuardLegBalanceTests(unittest.TestCase):
         steps = self.steps_by_name()
         for name in ("Validate hung test watchdog", "Validate xcodebuild noninteractive crash prompt guard"):
             with self.subTest(step=name):
-                self.assertEqual(steps[name].get("if"), "${{ matrix.group == 'app-host-watchdog' }}")
+                self.assertEqual(steps[name].get("if"), "${{ !cancelled() && matrix.group == 'app-host-watchdog' }}")
         # The crash prompt test reads this helper; no step names it in a run.
         for path in ("scripts/ci/xcodebuild_noninteractive.py", "scripts/ci/hung_test_watchdog.py",
                      "scripts/ci/run_with_timeout.py", "scripts/ci/ci_process_tree.py"):
             with self.subTest(path=path):
                 self.assertIn("app-host-watchdog", groups_for_path(path) or ())
 
-    def test_ios_conventions_run_in_the_ios_leg(self):
-        step = self.steps_by_name()["Validate iOS package conventions for this change"]
-        self.assertEqual(step.get("if"), "${{ matrix.group == 'release-ios' }}")
+    def test_shared_ios_lint_guards_run_in_the_preflight_leg(self):
+        """The iOS package conventions lint and test-ios.yml run on feat-cmux-next too (cmux-next.yml runs the
+        lint, test-ios.yml runs on its pull requests), so their guards are not in the main-only release-ios leg,
+        which feat-cmux-next pull requests never run."""
+        steps = self.steps_by_name()
+        for name in ("Validate iOS package conventions for this change", "Validate manual iOS workflow ref resolution"):
+            with self.subTest(step=name):
+                self.assertEqual(steps[name].get("if"), "${{ !cancelled() && matrix.group == 'preflight' }}")
+        for path in ("scripts/lint_swift_namespaces.py", "scripts/swift_source_mask.py",
+                     "scripts/ci/lint-ios-conventions-diff.sh", "tests/test_ios_workflow_dispatch_ref.py"):
+            with self.subTest(path=path):
+                owners = groups_for_path(path) or ()
+                self.assertIn("preflight", owners)
+                self.assertNotIn("release-ios", owners)
+
+
+class FeatGuardRoutingTests(unittest.TestCase):
+    """cmux-next-guards.yml's guard group job routes ci-guards.yml's groups for feat-cmux-next.
+
+    ci.yml routes the groups by path only for pull requests into main, so a feat-cmux-next pull
+    request ran only the `ci` and `release-notary` groups and about 70 guard tests never ran there
+    (tests/pr-lane-exemptions.json). classify_feat reads the same ownership (groups_for_path, and
+    classify's routes for the lockfile and source-lint jobs), leaves out the main-only release-ios
+    group, and bounds the fail-open rule: an unknown path in a product source area runs no extra group,
+    any other unknown path runs every routed group.
+    """
+
+    feat = staticmethod(lambda paths: detect_linux_guard_changes.classify_feat(paths))
+
+    def test_routed_groups_are_every_group_but_the_always_run_and_main_only_ones(self):
+        routed = detect_linux_guard_changes.FEAT_ROUTED
+        self.assertEqual(
+            set(routed),
+            (set(GROUPS) - {"ci", "release-notary", "release-ios"})
+            | {"workflow-guard-history", "workflow-guard-source-lints"},
+        )
+
+    def test_a_change_to_a_groups_paths_runs_that_group(self):
+        for path, group in (
+            ("scripts/ci/build_graph_health.py", "preflight"),
+            ("scripts/ci/hung_test_watchdog.py", "app-host-watchdog"),
+            ("scripts/ci/require_swift_test_execution.py", "app-host-execution"),
+            ("scripts/ci/sanitize-xcode-source-packages-cache.py", "preflight"),
+            ("tests/test_reuse_release_product.py", "release-tooling"),
+            ("tests/test_bash_integration_no_done_notifications.py", "quality-determinism"),
+            ("scripts/lint_swift_namespaces.py", "preflight"),
+            ("tests/test_ios_workflow_dispatch_ref.py", "preflight"),
+            ("Packages/macOS/CmuxNext/Package.resolved", "workflow-guard-history"),
+            ("Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift", "workflow-guard-source-lints"),
+        ):
+            with self.subTest(path=path):
+                self.assertIn(group, self.feat([path]))
+
+    def test_the_main_only_release_ios_group_never_runs(self):
+        for paths in ([], [".github/workflows/ci-guards.yml"], ["new-area/input"],
+                      ["ios/scripts/upload-testflight.sh"], ["tests/test_ios_testflight_notes.py"]):
+            with self.subTest(paths=paths):
+                self.assertNotIn("release-ios", self.feat(paths))
+        self.assertEqual(self.feat(["ios/scripts/upload-testflight.sh"]), ())
+
+    def test_no_diff_and_unknown_tooling_paths_run_every_routed_group(self):
+        for paths in ([], ["scripts/cmux-next/new-tool.sh"], [".github/workflows/new.yml"], ["new-area/input"],
+                      ["agent-chat/src/x.ts"], ["Resources/Info.plist"], ["../escape"]):
+            with self.subTest(paths=paths):
+                self.assertEqual(self.feat(paths), detect_linux_guard_changes.FEAT_ROUTED)
+
+    def test_unknown_product_source_runs_no_extra_group(self):
+        """254 of feat-cmux-next's last 300 commits touched a path ci.yml routes to every group; running all ten
+        groups on the head and the base for each would be the norm, not the exception."""
+        self.assertEqual(self.feat(["Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift"]),
+                         ("workflow-guard-source-lints",))
+        self.assertEqual(self.feat(["webviews/src/x.ts", "cmux-tui/crates/a/src/lib.rs", "Native/OptChat/x.swift",
+                                    "backend/x.ts", "schemas/settings/x.json", "release-notes/next/x.md"]), ())
+
+    def test_docs_only_runs_no_extra_group(self):
+        self.assertEqual(self.feat(["docs/guide.md", "plans/x.md", "AGENTS.md"]), ())
+
+    def test_a_routing_policy_change_runs_every_routed_group(self):
+        self.assertEqual(self.feat(["scripts/ci/workflow_guard_groups.py"]), detect_linux_guard_changes.FEAT_ROUTED)
+
+    def test_main_routing_is_unchanged_by_the_feat_rule(self):
+        # ci.yml's rule for pull requests into main: an unknown product path still runs every group.
+        self.assertEqual(
+            detect_linux_guard_changes.classify_test_groups(
+                ["Packages/macOS/CmuxNext/Sources/CmuxNextApp/X.swift"], event="pull_request", macos="false"),
+            GROUPS,
+        )
 
 
 if __name__ == "__main__":

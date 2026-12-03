@@ -52,6 +52,12 @@ source "$ROOT_DIR/scripts/ci/lib/notarization-ticket.sh"
 # shellcheck source=lib/notary-auth.sh
 source "$ROOT_DIR/scripts/ci/lib/notary-auth.sh"
 DEFER_GATEKEEPER_ASSESSMENT="${CMUX_DEFER_GATEKEEPER_ASSESSMENT:-false}"
+# notarytool wait's --timeout for --finish: CMUX_HELPER_WAIT_TIMEOUT, else the
+# cmux NEXT nightly's CMUX_COMPUTER_USE_NOTARY_WAIT_TIMEOUT (for example 15m),
+# else 25m. A helper still in Apple's queue then exits 75 (pending, nothing
+# stapled, state retained); notarize-nightly-dmg.sh goes on to the DMG, whose
+# ticket covers the helper's unchanged slices.
+NOTARY_WAIT_TIMEOUT="${CMUX_COMPUTER_USE_NOTARY_WAIT_TIMEOUT:-}"
 
 case "$DEFER_GATEKEEPER_ASSESSMENT" in
   true|false) ;;
@@ -198,7 +204,7 @@ finish_submission() {
     echo "Computer Use notarization evidence parent must be an existing writable directory: $wait_evidence_parent" >&2
     exit 1
   fi
-  HELPER_WAIT_TIMEOUT="${CMUX_HELPER_WAIT_TIMEOUT:-25m}"
+  HELPER_WAIT_TIMEOUT="${CMUX_HELPER_WAIT_TIMEOUT:-${NOTARY_WAIT_TIMEOUT:-25m}}"
   set +e
   "$XCRUN_TOOL" notarytool wait "$submit_id" \
     "${NOTARY_AUTH_ARGS[@]}" \
@@ -241,6 +247,26 @@ print(status)' <<<"$wait_json" 2>/dev/null || true)"
     # timeout diagnostic does not include JSON.
     if [ "$wait_status" -ne 0 ]; then
       if grep -Eiq 'timeout|timed out' "$wait_evidence"; then
+        # One bounded status read: a submission Apple already rejected fails
+        # here instead of travelling on as pending. The cmux NEXT nightly has
+        # no later helper continuation; any other answer (or none) stays pending.
+        timed_out_status="$(python3 "$ROOT_DIR/scripts/ci/run_with_timeout.py" --timeout-seconds 60 -- \
+          "$XCRUN_TOOL" notarytool info "$submit_id" "${NOTARY_AUTH_ARGS[@]}" --output-format json 2>/dev/null \
+          | python3 -c 'import json,sys; print(json.load(sys.stdin).get("status", "unknown"))' 2>/dev/null || true)"
+        case "$timed_out_status" in
+          Invalid|Rejected)
+            python3 - "$SUBMISSION_FILE" "$timed_out_status" <<'PY'
+from pathlib import Path
+import sys
+path, status = Path(sys.argv[1]), sys.argv[2]
+lines = path.read_text(encoding="utf-8").splitlines()
+path.write_text("\n".join((f"status={status}" if line.startswith("status=") else line) for line in lines) + "\n", encoding="utf-8")
+PY
+            cat "$wait_evidence" >&2
+            echo "Computer Use helper notarization failed with status: $timed_out_status (wait timed out)" >&2
+            exit 1
+            ;;
+        esac
         python3 - "$SUBMISSION_FILE" <<'PY'
 from pathlib import Path
 import sys

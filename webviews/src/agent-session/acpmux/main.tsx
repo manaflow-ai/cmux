@@ -1,0 +1,43 @@
+// DESKTOP-FEEL (R139): the shared desktop layer loads first.
+import "../../pages/shared/desktop";
+// The shared icon+label button (cx-s6zvc); the pane does not load the rest of ui.css.
+import "../../ui/ghost.css";
+import React from "react";
+import { createRoot } from "react-dom/client";
+import { AcpmuxApp } from "./App";
+import { PaneBoundary } from "./PaneBoundary";
+import { AcpmuxDirectClient, nextFrame } from "./direct";
+import { UiProvider } from "../../ui/UiProvider";
+import { nativePopupHost } from "../../ui/popupHost";
+import { postNative } from "./native";
+import { pageHostClient } from "./pageHost";
+import { appPopupHost } from "../../pages/shared/pagePopupHost";
+import { installMessageMenuReporter } from "./conversation/messageMenu";
+import { installDragOut } from "./conversation/dragOut";
+import { installPageKey } from "./pageKey";
+import { installRevealSettle } from "../shared/pageReveal";
+
+// One transcript snapshot per display frame, however many deltas land in it.
+AcpmuxDirectClient.scheduleFrame = nextFrame;
+document.documentElement.dataset.cmuxWebviewKind = "acpmux-agent-session";
+// The native context menu learns which message is under the pointer (conversation/messageMenu.ts).
+installMessageMenuReporter(document);
+// Images and file chips drag out as real files, through the host (conversation/dragOut.ts).
+installDragOut(document);
+// The composer shows its caret only while the page is the key one (pageKey.ts).
+installPageKey(document);
+// A switch away and back is a reattach: nothing started while hidden plays on return, and a change
+// that lands before the first frame back starts no entrance (shared/pageReveal.ts).
+installRevealSettle(document);
+const root = document.getElementById("root")!;
+// A menu with no room in the pane goes past the window's edge through the native host (cx-6k6cg):
+// the shared page host's popup ops, else the legacy bridge's.
+const popupHost =
+  appPopupHost(pageHostClient()) ?? (window.webkit?.messageHandlers?.agentSession ? nativePopupHost(postNative) : null);
+createRoot(root).render(
+  <UiProvider container={root} popupHost={popupHost}>
+    <PaneBoundary>
+      <AcpmuxApp />
+    </PaneBoundary>
+  </UiProvider>,
+);

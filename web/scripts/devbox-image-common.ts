@@ -49,6 +49,7 @@ export const DEVBOX_TEMPLATE_FILES = [
   "chrome-managed-policy.json",
   "cmux-bashrc",
   "cmux-devbox-boot",
+  "cmux-vm-kind-sync",
   "cmux-tui-state-mount",
   "cmux-motd",
   "cmux-prompt.bash",
@@ -98,7 +99,7 @@ export function cmuxTuiWebsocketSmokeCommand(session = "cloud", binary?: string)
   // privileges) and handed in: re-running the selector here, already dropped to
   // the daemon's user, would fail every probe and fall back to root's path.
   const shell = `#!/usr/bin/env bash
-set -Eeuo pipefail
+set -euo pipefail
 BIN="\${CMUX_TUI_BIN:?cmux-tui binary not provided}"
 : "\${HOME:?home not provided}"
 SESSION=${session}
@@ -113,18 +114,8 @@ PROCESS_ID=""
 rm -rf "$ROOT"
 mkdir -m 700 -p "$ROOT/state"
 rpc() {
-  "$BIN" remote rpc "$ROUTE" --state-dir "$ROOT/state" --lanes single --connect-timeout-seconds 45 --reconnect-attempts 1 --request "$1" | tee "$ROOT/last-rpc"
+  "$BIN" remote rpc "$ROUTE" --state-dir "$ROOT/state" --lanes single --connect-timeout-seconds 45 --reconnect-attempts 1 --request "$1"
 }
-# A failed test or jq -e prints nothing under set -e; name the step and show
-# what it was judging, so a red says which part of the round trip broke.
-on_error() {
-  local code=$?
-  echo "websocket-smoke failed (exit $code) at line $1: $2" >&2
-  for f in connect.out connect.err last-rpc; do
-    if [ -s "$ROOT/$f" ]; then echo "--- $f" >&2; tail -c 1200 "$ROOT/$f" >&2; echo >&2; fi
-  done
-}
-trap 'on_error "$LINENO" "$BASH_COMMAND"' ERR
 cleanup() {
   if [ -n "$CONNECT_PID" ]; then
     kill "$CONNECT_PID" 2>/dev/null || true
@@ -177,16 +168,9 @@ SPAWN_REQUEST="$(jq -nc --arg workspace "$WORKSPACE_ID" --arg marker "$MARKER" '
 SPAWN="$(rpc "$SPAWN_REQUEST")"
 PROCESS_ID="$(echo "$SPAWN" | jq -r '.process // .result.Ok.process')"
 test -n "$PROCESS_ID" && test "$PROCESS_ID" != "null"
+sleep 2
 SNAPSHOT_REQUEST="$(jq -nc --arg process "$PROCESS_ID" '{type:"snapshot-process-terminal",process:$process}')"
-# bash -lc reads the login profiles before it prints, which on a fresh boot can
-# take longer than any fixed sleep (one red snapshot was blank at sequence 0):
-# poll until the marker is on screen, bounded at 30 s.
-FIRST=""
-for attempt in $(seq 1 30); do
-  sleep 1
-  FIRST="$(rpc "$SNAPSHOT_REQUEST")"
-  if echo "$FIRST" | jq -e --arg marker "$MARKER" 'tostring | contains($marker)' >/dev/null; then break; fi
-done
+FIRST="$(rpc "$SNAPSHOT_REQUEST")"
 echo "$FIRST" | jq -e --arg marker "$MARKER" 'tostring | contains($marker)' >/dev/null
 # The whole point of the daemon layout: a pane it opens is a shell of the work
 # user on a machine named cmux, which is what the prompt shows a person.
@@ -224,6 +208,8 @@ echo "websocket-smoke-ok marker=$MARKER through_sequence=$FIRST_SEQUENCE->$SECON
 export const devboxDesktopDir = path.join(devboxDir, "desktop");
 export const DEVBOX_DESKTOP_FILES = [
   "WALLPAPER.md",
+  "cmux-cloud-browser",
+  "cmux-cloud-browser.service",
   "cmux-desktop-boot",
   "cmux-desktop.service",
   "desktop-env.sh",
@@ -250,6 +236,8 @@ export type DevboxDesktopInstall = {
  * so a path can only change in one place.
  */
 export const DEVBOX_DESKTOP_INSTALLS: readonly DevboxDesktopInstall[] = [
+  { source: "desktop/cmux-cloud-browser", target: "/usr/local/bin/cmux-cloud-browser", mode: 0o755 },
+  { source: "desktop/cmux-cloud-browser.service", target: "/etc/systemd/system/cmux-cloud-browser.service", mode: 0o644 },
   { source: "desktop/google-chrome-cmux.desktop", target: "/etc/cmux/apps/google-chrome-cmux.desktop", mode: 0o644 },
   { source: "desktop/thunar-cmux.desktop", target: "/etc/cmux/apps/thunar-cmux.desktop", mode: 0o644 },
   { source: "desktop/ghostty-cmux.desktop", target: "/etc/cmux/apps/ghostty-cmux.desktop", mode: 0o644 },
@@ -307,67 +295,6 @@ export function devboxGhosttyDebSha256(dockerfile = readDevboxDockerfile()): str
   const sha = /^ARG CMUX_IMAGE_GHOSTTY_DEB_SHA256=([0-9a-f]{64})$/m.exec(dockerfile)?.[1];
   if (!sha) throw new Error("devbox Dockerfile is missing a 64-hex ARG CMUX_IMAGE_GHOSTTY_DEB_SHA256");
   return sha;
-}
-
-/** Muse needs a newer bubblewrap than Ubuntu 24.04's 0.9.0. */
-export function devboxBubblewrapUrl(dockerfile = readDevboxDockerfile()): string {
-  const url = /^ARG CMUX_IMAGE_BUBBLEWRAP_URL=(\S+)$/m.exec(dockerfile)?.[1];
-  if (!url) throw new Error("devbox Dockerfile is missing ARG CMUX_IMAGE_BUBBLEWRAP_URL");
-  return url;
-}
-
-/** Verify the upstream archive before extracting or compiling its contents. */
-export function devboxBubblewrapSha256(dockerfile = readDevboxDockerfile()): string {
-  const sha = /^ARG CMUX_IMAGE_BUBBLEWRAP_SHA256=([0-9a-f]{64})$/m.exec(dockerfile)?.[1];
-  if (!sha) throw new Error("devbox Dockerfile is missing a 64-hex ARG CMUX_IMAGE_BUBBLEWRAP_SHA256");
-  return sha;
-}
-
-/** The pinned release, from the tarball name: what `bwrap --version` must print. */
-export function devboxBubblewrapVersion(dockerfile = readDevboxDockerfile()): string {
-  const version = /\/bubblewrap-(\d+\.\d+\.\d+)\.tar\.xz$/.exec(devboxBubblewrapUrl(dockerfile))?.[1];
-  if (!version) throw new Error("devbox Dockerfile's CMUX_IMAGE_BUBBLEWRAP_URL carries no bubblewrap-<x.y.z>.tar.xz");
-  return version;
-}
-
-/**
- * The one bubblewrap install both recipes run: the Dockerfile's RUN is this
- * with the ARG references, the Freestyle bake this with the pinned values
- * (a test keeps them identical). The tarball is verified before anything is
- * built from it; the build tools are removed again. `/usr/bin/bwrap` is
- * diverted first, so the distro package (already on a base, or pulled in
- * later by apt) installs as `/usr/bin/bwrap.distrib` and never replaces the
- * pinned binary. `/usr/bin` keeps Ubuntu's AppArmor `bwrap` userns profile,
- * which is attached by that path, applying to it.
- */
-export function devboxBubblewrapInstallCommand(url: string, sha256: string, version: string): string {
-  return [
-    "apt-get update",
-    "apt-get install -y --no-install-recommends meson ninja-build libcap-dev",
-    `curl -fsSL -o /tmp/bubblewrap.tar.xz ${url}`,
-    `echo "${sha256}  /tmp/bubblewrap.tar.xz" | sha256sum -c -`,
-    "rm -rf /tmp/bubblewrap",
-    "mkdir /tmp/bubblewrap",
-    "tar -xJf /tmp/bubblewrap.tar.xz -C /tmp/bubblewrap --strip-components=1",
-    "meson setup /tmp/bubblewrap/build /tmp/bubblewrap --prefix=/usr --buildtype=release -Dtests=false -Dman=disabled -Dselinux=disabled -Dbash_completion=disabled -Dzsh_completion=disabled",
-    "meson compile -C /tmp/bubblewrap/build",
-    "dpkg-divert --local --rename --divert /usr/bin/bwrap.distrib --add /usr/bin/bwrap",
-    "meson install -C /tmp/bubblewrap/build --no-rebuild",
-    "apt-get purge -y meson ninja-build libcap-dev",
-    "rm -rf /var/lib/apt/lists/* /tmp/bubblewrap /tmp/bubblewrap.tar.xz",
-    `test "$(/usr/bin/bwrap --version)" = "bubblewrap ${version}"`,
-    `test "$(command -v bwrap)" = /usr/bin/bwrap`,
-  ].join(" && ");
-}
-
-/** Reject an old or shadowed binary and exercise the work user's sandbox. */
-export function devboxBubblewrapCheckCommand(dockerfile = readDevboxDockerfile()): string {
-  return [
-    'test "$(command -v bwrap)" = /usr/bin/bwrap',
-    `test "$(bwrap --version)" = "bubblewrap ${devboxBubblewrapVersion(dockerfile)}"`,
-    `sudo -n -u ${DEVBOX_WORK_USER} bwrap --ro-bind / / --unshare-user --unshare-pid --proc /proc --dev /dev -- /bin/true`,
-    "echo bubblewrap-ok",
-  ].join(" && ");
 }
 
 export const AGENT_PIN_ARGS: readonly { arg: string; pkg: string; binary: string }[] = [
@@ -1044,6 +971,8 @@ export type DevboxManifestEntry = {
   /** The shape this snapshot boots at (Freestyle ladder). Size-less entries are pre-ladder bakes. */
   size?: DevboxImageSize;
   cmuxdRemoteCommit: string;
+  /** Authentication mode frozen into the image's cmux remote listener. */
+  cmuxRemoteAuth?: "trusted-carrier" | "client-grant";
   /** The cmux-tui build baked in the daemon user's home (files.cmux.com manifest pin at bake time). Absent on images that installed it at create time. */
   cmuxTuiCommit?: string;
   cmuxTuiSha256?: string;
@@ -1078,6 +1007,9 @@ export function manifestEntrySkeleton(
     // The session daemon is cmux-tui, installed at create time from the pinned
     // artifacts manifest; no cmuxd-remote build is baked.
     cmuxdRemoteCommit: "none-cmux-tui",
+    // This legacy image pipeline's frozen boot script starts the compatibility
+    // listener. A future grant image must override this in its bake result.
+    cmuxRemoteAuth: "trusted-carrier",
     repoCommit: metadata.repoCommit,
     epoch: metadata.epoch,
     devboxSource: metadata.devboxSource,
@@ -1584,6 +1516,45 @@ export function manifestEntryEpoch(entry: Pick<DevboxManifestEntry, "epoch" | "n
 }
 
 /**
+ * Source digests that landed without their bake: the defaults still run the
+ * sources before them. Each entry excuses exactly one drift, the defaults
+ * baked from `baked` against this checkout's `current`, so any further source
+ * change or another ladder still fails; tests/vm-image-manifest.test.ts fails
+ * once an entry is not needed. Promotion stays strict (promote-devbox-image.ts
+ * calls devboxSourceDriftProblems directly). The desktop sources moved in
+ * 0174c116d4db, 0c91f5f55662 and 219015401324 (cx-6so.49 L1, the devbox
+ * metadata service). They are feat-cmux-next's own, so the ladders main
+ * promotes (now freestyle-cmux-devbox-agents-1014b, #20524) are baked without
+ * them: delete the entry with the promotion that bakes them, and move
+ * `baked` and `current` when a main sync brings a new ladder. The desktop
+ * sources moved again in 089cd3e3dc92 and 5901bc15bec0 (the codex config
+ * merge under a lock) and b5f75830c15f (agent-config.sh bounds that lock's
+ * wait), so `current` is their digest.
+ */
+export const DEVBOX_AWAITING_REBAKE = [
+  {
+    layers: "desktop",
+    schema: 2,
+    baked: "28fce1e49495",
+    current: "575e883ec36e321ff92b63e79fbc339a6c0b877510be882304acfbca402cf17e",
+  },
+] as const;
+
+export type DevboxAwaitingRebake = (typeof DEVBOX_AWAITING_REBAKE)[number];
+
+/** Whether a devboxSourceDriftProblems message is the drift `pending` excuses. */
+export function isAwaitingRebake(problem: string, pending: DevboxAwaitingRebake): boolean {
+  return problem.includes(
+    `baked from devbox sources ${pending.baked}… (schema ${pending.schema}), this checkout's ${pending.layers} sources are ${pending.current.slice(0, 12)}…;`,
+  );
+}
+
+/** Whether DEVBOX_AWAITING_REBAKE excuses a devboxSourceDriftProblems message (the checked-in manifest's checks). */
+export function devboxDriftAwaitingRebake(problem: string): boolean {
+  return DEVBOX_AWAITING_REBAKE.some((pending) => isAwaitingRebake(problem, pending));
+}
+
+/**
  * The invariant that makes the checked-in manifest describe the machine
  * users get: every default of `provider` was baked at the Dockerfile's
  * current CMUX_IMAGE_EPOCH (a bumped epoch without a promotion, or a
@@ -1641,4 +1612,42 @@ export const DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS = 10;
 
 export function devboxSettleBeforeSnapshotCommand(): string {
   return `sync && sleep ${DEVBOX_PRE_SNAPSHOT_SETTLE_SECONDS} && sync && echo "settled $(cut -d' ' -f1-3 /proc/loadavg)"`;
+}
+
+/**
+ * The devbox daemon unit: cmux-devbox-boot supervises the cmux-tui daemon
+ * (build-devbox-freestyle.ts header). Its argv and environment are a contract
+ * with running machines (docs/cloud-guest-upgrades.md): add, never rename.
+ */
+export function devboxDaemonUnit(): string {
+  return [
+    "[Unit]",
+    "Description=cmux-tui session daemon supervisor",
+    "After=network.target",
+    "",
+    "[Service]",
+    "Type=simple",
+    "User=root",
+    // Freestyle machines are reached at a private VPC address by default, or
+    // their stable public IPv6 on the legacy public-network path, so the daemon
+    // listens dual-stack ([::] accepts IPv4 too). cmux-devbox-boot
+    // defaults to 0.0.0.0 for the container providers, whose runtimes may have
+    // IPv6 disabled entirely.
+    "Environment=CMUX_TUI_REMOTE_WS_BIND=[::]:1337",
+    // Each terminal host gets its own transient scope (cmux-tui host_scope.rs),
+    // so a stop or restart of this unit keeps every terminal for re-adoption.
+    "Environment=CMUX_TUI_HOST_SCOPES=systemd",
+    // The browser host the daemon supervises refuses metadata, link-local and
+    // private ranges to every caller (cmux-browser-host egress_scope.rs).
+    "Environment=CMUX_BROWSER_HOST_EGRESS=isolated",
+    // Pane shells inherit this PATH; /usr/local/bin carries the base's Node
+    // and every pinned agent as symlinks, so no login shell is needed.
+    "Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "ExecStart=/usr/local/bin/cmux-devbox-boot",
+    "Restart=always",
+    "RestartSec=2",
+    "",
+    "[Install]",
+    "WantedBy=multi-user.target",
+  ].join("\n");
 }

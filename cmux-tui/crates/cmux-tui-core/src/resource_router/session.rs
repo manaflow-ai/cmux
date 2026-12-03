@@ -8,9 +8,7 @@ use super::{
     resource_operation_error, validation_error,
 };
 use crate::resource::{ResourceError, ResourceOperation};
-use crate::{
-    ConfigReloadError, DefaultColors, Mux, MuxEvent, ResourceTarget, Rgb, WorkspaceMutation,
-};
+use crate::{ConfigReloadError, DefaultColors, Mux, MuxEvent, ResourceTarget, Rgb};
 
 pub(super) fn handles(operation: ResourceOperation) -> bool {
     matches!(
@@ -51,11 +49,7 @@ pub(super) fn dispatch(
             match mux.request_config_reload() {
                 Ok(()) => {}
                 Err(ConfigReloadError::TimedOut) => {
-                    return Err(effects::mark_indeterminate(
-                        mux,
-                        prepared,
-                        "the config reload did not answer in time",
-                    ));
+                    return Err(effects::mark_indeterminate(mux, prepared));
                 }
                 Err(ConfigReloadError::OwnerStopped) => {
                     return effects::commit_known_failure(
@@ -73,11 +67,7 @@ pub(super) fn dispatch(
         }
         ResourceOperation::SessionWindowTitleSet => {
             let Some(title) = prepared.intent["fields"]["title"].as_str() else {
-                return Err(effects::mark_indeterminate(
-                    mux,
-                    prepared,
-                    "the stored window title is missing",
-                ));
+                return Err(effects::mark_indeterminate(mux, prepared));
             };
             mux.emit(MuxEvent::WindowTitleRequested(title.to_string()));
             json!({})
@@ -162,15 +152,7 @@ fn update_terminal_defaults(
         },
     };
     let value = terminal_defaults_snapshot(colors);
-    let mutation = WorkspaceMutation::new(
-        request
-            .envelope
-            .idempotency_key
-            .clone()
-            .expect("validated mutations have an idempotency key"),
-        "resource-api",
-    )
-    .map_err(resource_operation_error)?;
+    let mutation = request.mutation().map_err(resource_operation_error)?;
     let fields = Value::Object(request.fields.clone());
     let commit = mux
         .resource_update_terminal_defaults_selected(
@@ -257,6 +239,8 @@ mod tests {
                 operation,
                 params: json!({}),
                 idempotency_key: Some(idempotency_key.to_string()),
+                origin: None,
+                credential: None,
             },
             selectors: crate::ResourceSelectors {
                 machine: Some("current".to_string()),
@@ -264,6 +248,7 @@ mod tests {
                 ..Default::default()
             },
             fields: fields.as_object().unwrap().clone(),
+            actor: crate::Actor::local_user(),
         }
     }
 

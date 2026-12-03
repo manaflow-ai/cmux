@@ -2,12 +2,12 @@
 
 import { useEffect, useState } from "react";
 import posthog from "posthog-js";
-import { useTranslations } from "next-intl";
 
 const STARS_CACHE_TTL_MS = 300_000;
 let cachedStars: number | null = null;
 let cachedStarsFetchedAt = 0;
 let pendingStarsRequest: Promise<number | null> | null = null;
+let hasAnimatedPrimaryStarsBadge = false;
 
 function formatStars(count: number): string {
   if (count >= 1000) {
@@ -71,20 +71,25 @@ export function GitHubStarsBadge({
   location?: string;
   className?: string;
 } = {}) {
-  const t = useTranslations("common");
   const [stars, setStars] = useState<number | null>(() => cachedStars);
-  // The count slot keeps its width while the count loads, and collapses only
-  // when the fetch settles with no count.
-  const [unavailable, setUnavailable] = useState(false);
-  const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${className ?? ""}`;
+  const [shouldAnimate] = useState(
+    () => location === "stars_badge" && !hasAnimatedPrimaryStarsBadge
+  );
+  const classes = `inline-flex items-center gap-1.5 pr-1 text-sm text-muted hover:text-foreground transition-colors ${shouldAnimate ? "animate-fade-in" : ""} ${className ?? ""}`;
+
+  useEffect(() => {
+    if (shouldAnimate) {
+      hasAnimatedPrimaryStarsBadge = true;
+    }
+  }, [shouldAnimate]);
 
   useEffect(() => {
     let cancelled = false;
 
     loadGitHubStars().then((nextStars) => {
-      if (cancelled) return;
-      if (nextStars != null) setStars(nextStars);
-      else setUnavailable(true);
+      if (!cancelled && nextStars != null) {
+        setStars(nextStars);
+      }
     });
 
     return () => {
@@ -92,9 +97,8 @@ export function GitHubStarsBadge({
     };
   }, []);
 
-  // The count comes from a client fetch, so the server HTML renders the badge
-  // with an empty count slot of fixed width: the header keeps its layout when
-  // the number lands instead of growing (a layout shift on every cold load).
+  if (stars === null) return null;
+
   return (
     <a
       href="https://github.com/manaflow-ai/cmux"
@@ -106,12 +110,7 @@ export function GitHubStarsBadge({
       className={classes}
     >
       {GITHUB_ICON}
-      <span className="sr-only">{t("viewOnGitHub")}</span>
-      {stars === null && unavailable ? null : (
-        <span className="inline-block min-w-[5ch] text-xs tabular-nums">
-          {stars === null ? null : formatStars(stars)}
-        </span>
-      )}
+      <span className="text-xs tabular-nums">{formatStars(stars)}</span>
     </a>
   );
 }

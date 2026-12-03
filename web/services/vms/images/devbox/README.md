@@ -21,12 +21,9 @@ Python 3.12, uv, Docker (running from boot), and its own copies of Claude
 Code, Codex and OpenCode. The bake keeps all of that and replaces the agent
 copies with the exact Dockerfile pins (`npm install -g` on the base's npm,
 every agent bin symlinked into `/usr/local/bin` so daemon panes resolve them
-without a login profile), and builds checksum-pinned upstream `bubblewrap`
-0.13.1, replacing Ubuntu 24.04's 0.9.0. Muse's `--ro-bind-symlink` option
-belongs to its patched helper and is unsupported by upstream 0.13.1.
-`/usr/bin/bwrap` is diverted so a later apt install preserves the pinned binary. This reaches new machines
-after the next image bake; existing machines retain their baked version.
-Codex uses this `bwrap` instead of warning on every launch that it is falling back to its bundled copy. A cmux login banner
+without a login profile), and installs `bubblewrap`, codex's Linux sandbox
+prerequisite, so codex runs on the distro's `bwrap` instead of warning on
+every launch that it is falling back to its bundled copy. A cmux login banner
 (`cmux-motd`, rendered by pam_motd on SSH) replaces the stock Ubuntu and
 Freestyle motd text.
 
@@ -96,6 +93,10 @@ writes):
   checkout's bake script, and the Dockerfile's instructions at its
   `repoCommit` (read from git) against this checkout's. Anything else is
   kept and reported; a rebake is the only other way up.
+
+A source change that landed before its bake is listed in `DEVBOX_AWAITING_REBAKE` (`devbox-image-common.ts`), which
+excuses exactly that drift for `devbox:manifest:check` and the manifest test, never for `promote`;
+the promotion that bakes those sources deletes the entry.
 
 Rollback is therefore a revert of the promotion commit as a whole, never the
 manifest flags alone.
@@ -225,7 +226,11 @@ on 6901. The contract (`web/services/vms/images/desktop.ts`;
   generated config), and every agent's launch drops the model-plane endpoints
   and placeholder, so an own credential is never sent to CodeRouter (OpenCode
   sends `opencode auth login` keys to whatever `OPENAI_BASE_URL` and
-  `ANTHROPIC_BASE_URL` name). Image-only: older machines keep the old
+  `ANTHROPIC_BASE_URL` name). A machine whose control-plane-derived
+  `/etc/cmux/vm-kind` is `team` (or unavailable) always uses team mode:
+  teammates share the same Unix HOME and could otherwise read a personal
+  provider login. Use own sign-in only on an `owner` machine. Image-only:
+  older machines keep the old
   behavior until they are recreated.
 - Ghostty comes from a pinned community `.deb` for Ubuntu 24.04
   (`ARG CMUX_IMAGE_GHOSTTY_DEB_URL` in the Dockerfile, verified against
@@ -357,8 +362,9 @@ unit with `CMUX_TUI_REMOTE_WS_BIND=[::]:1337` (the driver reaches the daemon
 at the VM's IPv6 address, so the listener must be dual-stack), reads the
 platform instance id from the metadata service, wipes the remote identity
 when the machine is a clone, and starts the daemon. The driver runs no
-bootstrap at create and no guest work on attach, so nothing on a running
-machine changes its cmux-tui: upgrade running machines with
+bootstrap at create; a first enrolled-auth attach uses only the daemon's
+short-lived invitation/approval commands, while later attaches are exec-free.
+Nothing in that flow changes the installed cmux-tui: upgrade running machines with
 `bun scripts/upgrade-fleet-cmux-tui.ts` and the in-place guest script
 `scripts/cloud-vm/cmux-tui-upgrade.sh`, under the compatibility rules in
 docs/cloud-guest-upgrades.md. The container Dockerfile still ships only the
@@ -445,6 +451,7 @@ it. `promote-devbox-image.ts` is the only sanctioned writer:
 FREESTYLE_API_KEY=... bun run devbox:promote -- freestyle                     # bake -> verify -> sm,md,lg,lgx,xl,2xl -> manifest
 FREESTYLE_API_KEY=... bun run devbox:promote -- freestyle --sizes lg,xl       # a subset of the ladder
 FREESTYLE_API_KEY=... bun run devbox:promote -- freestyle --sizes none        # one size-less entry (pre-ladder behaviour)
+FREESTYLE_API_KEY=... bun run devbox:promote -- freestyle --image sh-…        # verify + derive + record an existing bake
 ```
 
 Snapshots are account-scoped: promote under the Freestyle account the
@@ -576,20 +583,23 @@ snapshot to address an attach failure:
 ```bash
 # From web/, using the Freestyle account that owns this snapshot.
 # Load FREESTYLE_API_KEY from ~/.secrets/cmux.env without printing it.
-bun run devbox:verify:private-link sh-<snapshot-id> /path/to/cmux-tui
+bun run devbox:verify:private-link sh-<snapshot-id> /path/to/cmux-tui [--client-grant]
 ```
 
-For a Mac app, use its `Contents/Resources/bin/cmux-tui` binary. The probe
+Pass `--client-grant` for a pre-promotion image whose manifest row does not yet
+carry `cmuxRemoteAuth`; promoted images are also safe to test explicitly this
+way. For a Mac app, use its `Contents/Resources/bin/cmux-tui` binary. The probe
 first requires the client's `wireguard-hub` capability; an older client must
 be updated before a private-network image can be assessed. Rebuilding a guest
 image cannot add that missing capability to an installed Mac app.
 
 The probe creates its own VPC, VM from the requested snapshot, and temporary
-WireGuard tunnel. It uses the production driver to confirm the machine serves
-the trusted-carrier listener, dials it with `--carrier` (no enrollment, no
-approval), reads the session snapshot through the private hub, then connects
-again the same way. The report records both commits and the trusted-listener,
-reconnect, and snapshot results.
+WireGuard tunnel. For a compatibility image it confirms the trusted-carrier
+listener and dials with `--carrier`; a client-grant image instead uses the
+production invitation and approval path, then proves a separate `--carrier`
+dial is rejected over the same live network path. It reads the session snapshot
+through the private hub, then reconnects with the resulting enrollment. The
+report records both commits, auth mode, carrier refusal, reconnect, and snapshot results.
 The client need not match the image's older baked commit: successful protocol
 operations are the compatibility check.
 

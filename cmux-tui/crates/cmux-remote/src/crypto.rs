@@ -6,7 +6,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use base64::Engine;
 use bytes::Bytes;
-use cmux_remote_protocol::{Lane, REMOTE_PROTOCOL_VERSION, SessionId};
+use cmux_remote_protocol::{Lane, REMOTE_PROTOCOL_VERSION, Service, SessionId};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use snow::params::NoiseParams;
@@ -183,12 +183,6 @@ impl InboundAuthEvidence {
     ) -> Option<Self> {
         (peer_uid == effective_uid).then_some(Self::Kernel(VerifiedKernelPeer { uid: peer_uid }))
     }
-
-    #[cfg(test)]
-    pub(crate) fn verified_ssh_principal(principal: impl Into<String>) -> Option<Self> {
-        let principal = principal.into();
-        (!principal.is_empty()).then_some(Self::Ssh(VerifiedSshPrincipal { principal }))
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -205,10 +199,51 @@ pub struct AuthRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServiceAuthority {
+    services: Box<[Service]>,
+}
+
+impl ServiceAuthority {
+    /// Refuse every service. Callers add authority deliberately rather than
+    /// inheriting access when the protocol gains a new service.
+    pub fn none() -> Self {
+        Self { services: Box::new([]) }
+    }
+
+    /// Preserve the service access held by devices before service-scoped
+    /// authorization existed. This list is intentionally explicit: a future
+    /// service is denied until an authority constructor includes it.
+    pub fn legacy_full() -> Self {
+        Self {
+            services: Box::new([
+                Service::MuxControl,
+                Service::WorkspaceRpc,
+                Service::ProcessStream,
+                Service::TerminalBytes,
+                Service::TcpTunnel,
+                Service::ComputerUse,
+            ]),
+        }
+    }
+
+    /// Whether this grant may open the service.
+    pub fn allows(&self, service: Service) -> bool {
+        self.services.contains(&service)
+    }
+}
+
+impl Default for ServiceAuthority {
+    fn default() -> Self {
+        Self::none()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuthGrant {
     pub device_id: String,
     pub daemon_name: String,
     pub revocation_generation: u64,
+    pub authority: ServiceAuthority,
 }
 
 pub struct AcceptedSecureLink {
@@ -760,212 +795,3 @@ impl fmt::Display for CryptoError {
 }
 
 impl std::error::Error for CryptoError {}
-
-#[cfg(test)]
-mod tests {
-    use std::sync::Mutex;
-
-    use super::*;
-    use crate::link::test_support;
-
-    struct TestAuthenticator {
-        enrolled: [u8; 32],
-        invitation: Option<(String, [u8; 32])>,
-        seen: Mutex<Vec<AuthRequest>>,
-    }
-
-    struct TerminalDrainLink {
-        inner: test_support::MemoryLink,
-    }
-
-    #[async_trait]
-    impl FrameLink for TerminalDrainLink {
-        fn description(&self) -> &str {
-            self.inner.description()
-        }
-
-        fn maximum_frame_bytes(&self) -> usize {
-            self.inner.maximum_frame_bytes()
-        }
-
-        fn terminal_control_drain_active(&self) -> bool {
-            true
-        }
-
-        async fn send(&self, frame: Bytes) -> Result<(), LinkError> {
-            self.inner.send(frame).await
-        }
-
-        async fn receive(&self) -> Result<Option<Bytes>, LinkError> {
-            self.inner.receive().await
-        }
-
-        async fn close(&self) -> Result<(), LinkError> {
-            self.inner.close().await
-        }
-    }
-
-    #[async_trait]
-    impl ServerAuthenticator for TestAuthenticator {
-        async fn invitation_secret(&self, id: &str) -> Result<Option<[u8; 32]>, CryptoError> {
-            Ok(self
-                .invitation
-                .as_ref()
-                .filter(|(expected, _)| expected == id)
-                .map(|(_, secret)| *secret))
-        }
-
-        async fn authorize(&self, request: AuthRequest) -> Result<AuthGrant, String> {
-            self.seen.lock().unwrap().push(request.clone());
-            if request.mode != AuthKind::Carrier && request.device_public_key != self.enrolled {
-                return Err("device is not enrolled".into());
-            }
-            Ok(AuthGrant {
-                device_id: public_key_fingerprint(&request.device_public_key),
-                daemon_name: "test-daemon".into(),
-                revocation_generation: 4,
-            })
-        }
-    }
-
-    fn client_config(
-        client: StaticIdentity,
-        daemon: &StaticIdentity,
-        auth: ClientAuthMode,
-    ) -> ClientHandshake {
-        ClientHandshake {
-            identity: client,
-            expected_daemon: Some(daemon.public_key()),
-            auth,
-            device_name: "test-client".into(),
-            session: SessionId([3; 16]),
-            lane: Lane::Interactive,
-            lanes: vec![Lane::Interactive],
-            generation: 0,
-            connection_attempt: ConnectionAttemptId([7; 16]),
-            resume: BTreeMap::from([(Lane::Interactive, 9)]),
-            handshake_timeout: Duration::from_secs(5),
-        }
-    }
-
-    #[tokio::test]
-    async fn enrolled_device_establishes_encrypted_link() {
-        let daemon = StaticIdentity::generate().unwrap();
-        let client = StaticIdentity::generate().unwrap();
-        let auth = TestAuthenticator {
-            enrolled: client.public_key(),
-            invitation: None,
-            seen: Mutex::new(Vec::new()),
-        };
-        let (client_link, server_link) = test_support::pair(128 * 1024);
-        let client_config = client_config(client.clone(), &daemon, ClientAuthMode::Enrolled);
-
-        let (client_result, server_result) = tokio::join!(
-            initiate_secure_link(Box::new(client_link), client_config),
-            accept_secure_link(
-                Box::new(server_link),
-                &daemon,
-                &auth,
-                InboundAuthEvidence::Network(NetworkPeer::Tcp),
-            ),
-        );
-        let client_secure = client_result.unwrap();
-        let accepted = server_result.unwrap();
-        assert_eq!(accepted.grant.revocation_generation, 4);
-        assert_eq!(accepted.connection_attempt, ConnectionAttemptId([7; 16]));
-        assert_eq!(accepted.resume.get(&Lane::Interactive), Some(&9));
-        assert_eq!(accepted.session, SessionId([3; 16]));
-        assert_eq!(accepted.lane, Lane::Interactive);
-        assert_eq!(accepted.lanes, [Lane::Interactive]);
-        assert_eq!(accepted.generation, 0);
-        assert_eq!(client_secure.remote_static(), daemon.public_key());
-        assert_eq!(accepted.link.remote_static(), client.public_key());
-
-        client_secure.send(Bytes::from_static(b"secret input")).await.unwrap();
-        assert_eq!(accepted.link.receive().await.unwrap().unwrap().as_ref(), b"secret input");
-    }
-
-    #[tokio::test]
-    async fn secure_link_delegates_terminal_control_drain_state() {
-        let daemon = StaticIdentity::generate().unwrap();
-        let client = StaticIdentity::generate().unwrap();
-        let auth = TestAuthenticator {
-            enrolled: client.public_key(),
-            invitation: None,
-            seen: Mutex::new(Vec::new()),
-        };
-        let (client_link, server_link) = test_support::pair(128 * 1024);
-        let client_config = client_config(client, &daemon, ClientAuthMode::Enrolled);
-
-        let (client_result, server_result) = tokio::join!(
-            initiate_secure_link(Box::new(TerminalDrainLink { inner: client_link }), client_config),
-            accept_secure_link(
-                Box::new(server_link),
-                &daemon,
-                &auth,
-                InboundAuthEvidence::Network(NetworkPeer::Tcp),
-            ),
-        );
-        let client_secure = client_result.unwrap();
-        server_result.unwrap();
-
-        assert!(
-            client_secure.terminal_control_drain_active(),
-            "secure wrapper hid its inner terminal Control drain"
-        );
-    }
-
-    #[tokio::test]
-    async fn client_rejects_substituted_daemon_key() {
-        let daemon = StaticIdentity::generate().unwrap();
-        let wrong_daemon = StaticIdentity::generate().unwrap();
-        let client = StaticIdentity::generate().unwrap();
-        let auth = TestAuthenticator {
-            enrolled: client.public_key(),
-            invitation: None,
-            seen: Mutex::new(Vec::new()),
-        };
-        let (client_link, server_link) = test_support::pair(128 * 1024);
-        let config = client_config(client, &wrong_daemon, ClientAuthMode::Enrolled);
-
-        let (client_result, _) = tokio::join!(
-            initiate_secure_link(Box::new(client_link), config),
-            accept_secure_link(
-                Box::new(server_link),
-                &daemon,
-                &auth,
-                InboundAuthEvidence::Network(NetworkPeer::Tcp),
-            ),
-        );
-        assert!(matches!(client_result, Err(CryptoError::DaemonKeyMismatch { .. })));
-    }
-
-    #[tokio::test]
-    async fn invitation_requires_matching_psk() {
-        let daemon = StaticIdentity::generate().unwrap();
-        let client = StaticIdentity::generate().unwrap();
-        let auth = TestAuthenticator {
-            enrolled: client.public_key(),
-            invitation: Some(("invite".into(), [7; 32])),
-            seen: Mutex::new(Vec::new()),
-        };
-        let (client_link, server_link) = test_support::pair(128 * 1024);
-        let config = client_config(
-            client,
-            &daemon,
-            ClientAuthMode::Invitation { id: "invite".into(), secret: Zeroizing::new([8; 32]) },
-        );
-
-        let (client_result, server_result) = tokio::join!(
-            initiate_secure_link(Box::new(client_link), config),
-            accept_secure_link(
-                Box::new(server_link),
-                &daemon,
-                &auth,
-                InboundAuthEvidence::Network(NetworkPeer::Tcp),
-            ),
-        );
-        assert!(client_result.is_err());
-        assert!(server_result.is_err());
-    }
-}

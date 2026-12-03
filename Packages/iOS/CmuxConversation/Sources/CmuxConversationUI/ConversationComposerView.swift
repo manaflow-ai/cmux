@@ -45,18 +45,6 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
 
     let plusButton = ComposerPlusButton(type: .system)
     private let plusGlass = makeGlassView(cornerRadius: ConversationTheme.plusButtonSize / 2, interactive: true, clipsContent: false)
-    /// Hosts such as Chief can accept text while rejecting every media
-    /// attachment. Hide the whole media affordance in that case, rather than
-    /// letting a send fail after the user picked a photo or file.
-    var showsMediaActions = true {
-        didSet {
-            guard oldValue != showsMediaActions else { return }
-            plusGlass.isHidden = !showsMediaActions
-            plusButton.isHidden = !showsMediaActions
-            updateSendButton(animated: false)
-            setNeedsLayout()
-        }
-    }
     let fieldGlass = makeGlassView(cornerRadius: ConversationTheme.composerFieldCornerRadius, interactive: false, clipsContent: false)
     /// TextKit 1, so the effect overlay can read glyph geometry.
     /// (Built on an explicit stack: the `usingTextLayoutManager:` factory
@@ -144,7 +132,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
     /// alone (0,145,255 dark, 0,136,255 light). The composer's scroll edge
     /// element container adapts other traits for legibility, under which
     /// plain system blue drew 16,138,255 in dark mode.
-    static let sendBlue = UIColor { traits in
+    static let sendBlue = UIColor.resolving { traits in
         UIColor.systemBlue.resolvedColor(with: UITraitCollection(traitsFrom: [
             UITraitCollection(userInterfaceStyle: traits.userInterfaceStyle),
             UITraitCollection(accessibilityContrast: traits.accessibilityContrast),
@@ -191,7 +179,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         // Disabled (New Message before a recipient) Messages draws the plus
         // lighter than UIKit's own dimming (137 on the light glass).
         let disabledInk: UIColor = switch ComposerBarGeometry.disabledPlusInk(iOS27: Self.isIOS27) {
-        case .tertiaryHue(let lightAlpha, let darkAlpha): UIColor { traits in
+        case .tertiaryHue(let lightAlpha, let darkAlpha): UIColor.resolving { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(red: 235 / 255, green: 235 / 255, blue: 245 / 255, alpha: darkAlpha)
                 : UIColor(red: 60 / 255, green: 60 / 255, blue: 67 / 255, alpha: lightAlpha)
@@ -345,8 +333,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let sideInset = ComposerBarGeometry.sideInset(keyboardProgress: keyboardProgress, restInset: self.sideInset, keyboardInset: keyboardSideInset)
         let row = ComposerBarGeometry.layout(
             width: bounds.width, fieldBottom: bounds.height - 4, fieldHeight: fieldHeight,
-            oneLineHeight: t.composerMinHeight, sideInset: sideInset, scale: traitCollection.displayScale,
-            showsPlus: showsMediaActions
+            oneLineHeight: t.composerMinHeight, sideInset: sideInset, scale: traitCollection.displayScale
         )
         plusGlass.frame = row.plus
         plusButton.frame = plusGlass.bounds
@@ -523,7 +510,7 @@ final class ConversationComposerView: UIView, UITextViewDelegate {
         let apply = {
             self.sendButton.alpha = show ? 1 : 0
             self.sendButton.transform = show ? .identity : CGAffineTransform(scaleX: 0.4, y: 0.4)
-            self.micButton.alpha = show || !self.showsMediaActions ? 0 : 1
+            self.micButton.alpha = show ? 0 : 1
         }
         guard animated, (sendButton.alpha == 1) != show else { apply(); return }
         UIView.animate(withDuration: 0.32, delay: 0, usingSpringWithDamping: 0.72, initialSpringVelocity: 0, options: [.beginFromCurrentState, .allowUserInteraction], animations: apply)

@@ -6,8 +6,8 @@
 //! cannot tell a prompt from output, so each SIGWINCH redraw lands on reflowed
 //! cells and leaves prompt fragments behind. Ghostty emits those marks by
 //! injecting its shell integration scripts when it spawns a shell; this module
-//! does the same for cmux-tui, using the scripts from the Ghostty submodule
-//! that builds ghostty-vt so both halves always match.
+//! does the same for cmux-tui, using the scripts from ghostty-next, the Ghostty
+//! submodule that builds ghostty-vt, so both halves always match.
 //!
 //! The injection mirrors Ghostty's `src/termio/shell_integration.zig`: zsh via
 //! `ZDOTDIR`, bash via `--posix` plus `ENV`, and fish via `XDG_DATA_DIRS`.
@@ -20,6 +20,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use sha2::{Digest, Sha256};
 
+mod cli_path;
+mod ghostty_files;
+
+use ghostty_files::Mode;
+
 struct Script {
     path: &'static str,
     contents: &'static str,
@@ -28,33 +33,35 @@ struct Script {
 const SCRIPTS: &[Script] = &[
     Script {
         path: "zsh/.zshenv",
-        contents: include_str!("../../../../ghostty/src/shell-integration/zsh/.zshenv"),
+        contents: include_str!("../../../../ghostty-next/src/shell-integration/zsh/.zshenv"),
     },
     // The cmux-tui additions run after the user's startup files: zsh's
-    // integration body runs from `.zshenv` and registers a preexec hook, and
+    // integration body runs from `.zshenv` and registers a precmd hook, and
     // the bash script sources the startup files before its own setup.
     Script {
         path: "zsh/ghostty-integration",
         contents: concat!(
-            include_str!("../../../../ghostty/src/shell-integration/zsh/ghostty-integration"),
+            include_str!("../../../../ghostty-next/src/shell-integration/zsh/ghostty-integration"),
             include_str!("shell_integration/agent-shims.zsh"),
         ),
     },
     Script {
         path: "bash/ghostty.bash",
         contents: concat!(
-            include_str!("../../../../ghostty/src/shell-integration/bash/ghostty.bash"),
+            include_str!("../../../../ghostty-next/src/shell-integration/bash/ghostty.bash"),
             include_str!("shell_integration/agent-shims.bash"),
         ),
     },
     Script {
         path: "bash/bash-preexec.sh",
-        contents: include_str!("../../../../ghostty/src/shell-integration/bash/bash-preexec.sh"),
+        contents: include_str!(
+            "../../../../ghostty-next/src/shell-integration/bash/bash-preexec.sh"
+        ),
     },
     Script {
         path: "fish/vendor_conf.d/ghostty-shell-integration.fish",
         contents: include_str!(
-            "../../../../ghostty/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish"
+            "../../../../ghostty-next/src/shell-integration/fish/vendor_conf.d/ghostty-shell-integration.fish"
         ),
     },
     // Ghostty's fish script ends with `exit`, so the cmux-tui addition is its
@@ -68,11 +75,76 @@ const SCRIPTS: &[Script] = &[
 /// The directory holding cmux-tui's `codex` and `claude` shims. Integrated
 /// shells move it back to the front of PATH after the user's startup files
 /// (and before each command), so a startup file that prepends the directory
-/// of the real agent cannot bypass the shim and its per-terminal hooks.
+/// of the real agent cannot bypass the shim and its per-terminal hooks. The
+/// app's own integration (`Resources/cmux-cli-path`) does the same.
 pub const AGENT_SHIMS_ENV: &str = "CMUX_TUI_AGENT_SHIMS";
 
 /// Opt-out: `CMUX_TUI_SHELL_INTEGRATION=none` launches shells unmodified.
 const OPT_OUT_ENV: &str = "CMUX_TUI_SHELL_INTEGRATION";
+
+/// The features the scripts enable (title, cursor shape, path). Ghostty
+/// always exports it (`setupFeatures` in `src/termio/shell_integration.zig`);
+/// without it the title is whatever the user's own hooks set.
+const FEATURES_ENV: &str = "GHOSTTY_SHELL_FEATURES";
+
+/// The scripts' ssh wrappers run `$GHOSTTY_BIN_DIR/ghostty +ssh`.
+const GHOSTTY_BIN_DIR_ENV: &str = "GHOSTTY_BIN_DIR";
+
+/// The features whose scripts run the Ghostty CLI.
+const CLI_FEATURES: [&str; 2] = ["ssh-env", "ssh-terminfo"];
+
+/// Where the shell finds the Ghostty CLI: its `GHOSTTY_BIN_DIR` as given, or
+/// the directory of `GHOSTTY_BIN`, which the shell then needs exported.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum GhosttyCliDir {
+    Given,
+    FromBinary(String),
+}
+
+fn ghostty_cli_dir(lookup: &dyn Fn(&str) -> Option<String>) -> Option<GhosttyCliDir> {
+    if lookup(GHOSTTY_BIN_DIR_ENV).is_some_and(|dir| !dir.is_empty()) {
+        return Some(GhosttyCliDir::Given);
+    }
+    let binary = lookup("GHOSTTY_BIN").filter(|binary| !binary.is_empty())?;
+    let dir = Path::new(&binary).parent()?.to_str()?.to_string();
+    (!dir.is_empty()).then_some(GhosttyCliDir::FromBinary(dir))
+}
+
+/// `features` without the ones the shell cannot serve: with no Ghostty CLI,
+/// the ssh wrappers would make `ssh` run a missing program, so they go and
+/// plain `ssh` runs (Ghostty itself always has its CLI).
+fn usable_features(features: &str, has_cli: bool) -> String {
+    if has_cli {
+        return features.to_string();
+    }
+    features
+        .split(',')
+        .filter(|feature| !CLI_FEATURES.contains(feature))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// `GHOSTTY_SHELL_FEATURES` and the Ghostty CLI directory for a shell the
+/// daemon starts.
+fn export_features(
+    env: &mut Vec<(String, String)>,
+    lookup: &dyn Fn(&str) -> Option<String>,
+    user: &ghostty_files::Settings,
+) {
+    // A caller (or daemon) value is the user's resolved feature set; with
+    // none, the user's Ghostty config files give it, then Ghostty's defaults
+    // (DAEMON-SHELL-FEATURES-FROM-GHOSTTY-FILES).
+    let cli_dir = ghostty_cli_dir(lookup);
+    let given = lookup(FEATURES_ENV);
+    let features = given.clone().unwrap_or_else(|| user.env_value());
+    let usable = usable_features(&features, cli_dir.is_some());
+    if given.as_deref() != Some(usable.as_str()) {
+        env.push((FEATURES_ENV.into(), usable));
+    }
+    if let Some(GhosttyCliDir::FromBinary(dir)) = cli_dir {
+        env.push((GHOSTTY_BIN_DIR_ENV.into(), dir));
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Shell {
@@ -111,13 +183,35 @@ pub fn integrate_default_shell(
     if lookup(OPT_OUT_ENV).as_deref() == Some("none") {
         return ShellLaunch { command, env: extra_env };
     }
-    let Some(shell) = detect_shell(&command) else {
-        return ShellLaunch { command, env: extra_env };
+    let user = ghostty_files::read(&lookup);
+    // No integration (`shell-integration = none`, an unknown shell, a shell
+    // with no scripts here, or no scripts at all): Ghostty still exports the
+    // features (`Exec` sets them before it detects the shell), for a manual
+    // integration.
+    let features_only = |mut env: Vec<(String, String)>| {
+        export_features(&mut env, &lookup, &user);
+        env
+    };
+    let Some(shell) = shell_for(user.mode, &command) else {
+        return ShellLaunch { env: features_only(extra_env), command };
     };
     let Some(root) = scripts_root().and_then(|root| materialize(&root).ok()) else {
-        return ShellLaunch { command, env: extra_env };
+        return ShellLaunch { env: features_only(extra_env), command };
     };
-    apply(shell, &root, command, extra_env, &lookup)
+    apply(shell, &root, command, extra_env, &lookup, &user)
+}
+
+/// The shell to integrate under the user's `shell-integration`: none for
+/// `none`, the command's shell for `detect`, else the forced shell, as
+/// Ghostty's `Exec` does. elvish and nushell have no scripts here.
+fn shell_for(mode: Mode, command: &[String]) -> Option<Shell> {
+    match mode {
+        Mode::Detect => detect_shell(command),
+        Mode::Bash => Some(Shell::Bash),
+        Mode::Fish => Some(Shell::Fish),
+        Mode::Zsh => Some(Shell::Zsh),
+        Mode::None | Mode::Elvish | Mode::Nushell => None,
+    }
 }
 
 fn detect_shell(command: &[String]) -> Option<Shell> {
@@ -141,7 +235,12 @@ fn apply(
     mut command: Vec<String>,
     mut env: Vec<(String, String)>,
     lookup: &dyn Fn(&str) -> Option<String>,
+    user: &ghostty_files::Settings,
 ) -> ShellLaunch {
+    // The daemon integrates this shell, so it owns the Ghostty integration
+    // keys: a caller value for one of them never reaches the shell.
+    crate::daemon_env::warn_dropped(&crate::daemon_env::strip_integration_owned(&mut env));
+    export_features(&mut env, lookup, user);
     let root_str = root.to_string_lossy().into_owned();
     match shell {
         Shell::Zsh => {
@@ -182,6 +281,7 @@ fn apply(
             env.push(("XDG_DATA_DIRS".into(), format!("{root_str}:{current}")));
         }
     }
+    cli_path::wrap(shell, &mut env, lookup);
     ShellLaunch { command, env }
 }
 
@@ -335,156 +435,127 @@ fn check_owned(path: &Path, directory: bool) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(all(test, unix))]
+mod prompt_redraw_tests;
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn env_of(launch: &ShellLaunch, key: &str) -> Option<String> {
-        launch.env.iter().rev().find(|(name, _)| name == key).map(|(_, value)| value.clone())
-    }
-
-    fn launch(shell: &str, env: &[(&str, &str)]) -> ShellLaunch {
-        let env: Vec<(String, String)> =
-            env.iter().map(|(key, value)| ((*key).into(), (*value).into())).collect();
+    /// zsh passes preexec a `$2` that drops every word that does not fit its
+    /// 80-byte job text, and oh-my-zsh titles the terminal with it
+    /// (`/usr/bin/python3 /long/a.py /long/b.json 60` became
+    /// `/usr/bin/python3   60`). Ghostty's title feature runs after the
+    /// user's hooks and titles the running command with the full line.
+    #[cfg(unix)]
+    #[test]
+    fn a_daemon_integrated_zsh_titles_a_long_command_with_every_argument() {
+        use std::io::Read;
+        let Some(zsh) = ["/bin/zsh", "/usr/bin/zsh"].into_iter().find(|p| Path::new(p).is_file())
+        else {
+            eprintln!("skipped: zsh is not installed");
+            return;
+        };
+        let base = std::env::temp_dir().join(format!(
+            "cmux-tui-shell-title-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let user = base.join("user");
+        fs::create_dir_all(&user).unwrap();
+        let base = fs::canonicalize(&base).unwrap();
+        let root = materialize(&base.join("shell-integration").join(content_digest())).unwrap();
+        // No system rc files: a distribution's global zshrc can stop at an
+        // interactive compinit question.
+        fs::write(user.join(".zshenv"), "unsetopt global_rcs\n").unwrap();
+        // The title hook oh-my-zsh's termsupport installs, reduced to its use
+        // of zsh's `$2`.
+        fs::write(
+            user.join(".zshrc"),
+            "PS1='$ '\npreexec() { print -rn -- $'\\e]2;'\"$2\"$'\\a' }\n",
+        )
+        .unwrap();
+        let env = vec![
+            ("HOME".to_string(), base.to_string_lossy().into_owned()),
+            (
+                "ZDOTDIR".to_string(),
+                fs::canonicalize(&user).unwrap().to_string_lossy().into_owned(),
+            ),
+        ];
         let lookup = {
             let env = env.clone();
             move |key: &str| env.iter().rev().find(|(name, _)| name == key).map(|(_, v)| v.clone())
         };
-        apply(
-            detect_shell(&[shell.into()]).expect("supported shell"),
-            Path::new("/state/shell-integration/abc"),
-            vec![shell.into()],
-            env,
-            &lookup,
-        )
-    }
+        let launched =
+            apply(Shell::Zsh, &root, vec![zsh.into()], env, &lookup, &ghostty_files::read(&lookup));
 
-    #[test]
-    fn detects_supported_shells_by_basename() {
-        assert_eq!(detect_shell(&["/usr/bin/zsh".into()]), Some(Shell::Zsh));
-        assert_eq!(detect_shell(&["/opt/homebrew/bin/bash".into()]), Some(Shell::Bash));
-        assert_eq!(detect_shell(&["fish".into()]), Some(Shell::Fish));
-        assert_eq!(detect_shell(&["/bin/sh".into()]), None);
-        assert_eq!(detect_shell(&[]), None);
-        if cfg!(target_os = "macos") {
-            assert_eq!(detect_shell(&["/bin/bash".into()]), None);
-        } else {
-            assert_eq!(detect_shell(&["/bin/bash".into()]), Some(Shell::Bash));
+        let pty = cmux_pty::open(cmux_pty::PtySize {
+            rows: 24,
+            cols: 200,
+            pixel_width: 0,
+            pixel_height: 0,
+        })
+        .unwrap();
+        let mut command = cmux_pty::PtyCommand::new(&launched.command[0]);
+        command.args(launched.command[1..].iter().cloned());
+        command.env("TERM", "xterm-256color");
+        for (key, value) in &launched.env {
+            command.env(key.clone(), value.clone());
         }
-    }
-
-    #[test]
-    fn zsh_points_zdotdir_at_the_scripts_and_keeps_the_previous_one() {
-        let plain = launch("zsh", &[]);
-        assert_eq!(plain.command, vec!["zsh"]);
-        assert_eq!(env_of(&plain, "ZDOTDIR").as_deref(), Some("/state/shell-integration/abc/zsh"));
-        assert_eq!(env_of(&plain, "GHOSTTY_ZSH_ZDOTDIR"), None);
-
-        let custom = launch("zsh", &[("ZDOTDIR", "/home/me/.config/zsh")]);
-        assert_eq!(env_of(&custom, "GHOSTTY_ZSH_ZDOTDIR").as_deref(), Some("/home/me/.config/zsh"));
-        assert_eq!(env_of(&custom, "ZDOTDIR").as_deref(), Some("/state/shell-integration/abc/zsh"));
-    }
-
-    #[test]
-    fn bash_starts_in_posix_mode_with_env_pointing_at_the_script() {
-        let bash = launch("/usr/local/bin/bash", &[("HOME", "/home/me")]);
-        assert_eq!(bash.command, vec!["/usr/local/bin/bash", "--posix"]);
-        assert_eq!(
-            env_of(&bash, "ENV").as_deref(),
-            Some("/state/shell-integration/abc/bash/ghostty.bash")
-        );
-        assert_eq!(env_of(&bash, "GHOSTTY_BASH_INJECT").as_deref(), Some("1"));
-        assert_eq!(env_of(&bash, "HISTFILE").as_deref(), Some("/home/me/.bash_history"));
-        assert_eq!(env_of(&bash, "GHOSTTY_BASH_UNEXPORT_HISTFILE").as_deref(), Some("1"));
-
-        let with_env = launch("bash", &[("ENV", "/etc/env.sh"), ("HISTFILE", "/tmp/h")]);
-        assert_eq!(env_of(&with_env, "GHOSTTY_BASH_ENV").as_deref(), Some("/etc/env.sh"));
-        assert_eq!(env_of(&with_env, "HISTFILE").as_deref(), Some("/tmp/h"));
-        assert_eq!(env_of(&with_env, "GHOSTTY_BASH_UNEXPORT_HISTFILE"), None);
-    }
-
-    #[test]
-    fn fish_prepends_the_scripts_to_xdg_data_dirs() {
-        let default = launch("fish", &[]);
-        assert_eq!(
-            env_of(&default, "XDG_DATA_DIRS").as_deref(),
-            Some("/state/shell-integration/abc:/usr/local/share:/usr/share")
-        );
-        assert_eq!(
-            env_of(&default, "GHOSTTY_SHELL_INTEGRATION_XDG_DIR").as_deref(),
-            Some("/state/shell-integration/abc")
-        );
-        let custom = launch("fish", &[("XDG_DATA_DIRS", "/opt/share")]);
-        assert_eq!(
-            env_of(&custom, "XDG_DATA_DIRS").as_deref(),
-            Some("/state/shell-integration/abc:/opt/share")
-        );
-    }
-
-    #[test]
-    fn materialize_writes_every_script_privately_and_repairs_missing_ones() {
-        let base = std::env::temp_dir().join(format!(
-            "cmux-tui-shell-integration-test-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
-        let root = base.join("shell-integration").join(content_digest());
-        materialize(&root).unwrap();
-        for script in SCRIPTS {
-            assert_eq!(fs::read_to_string(root.join(script.path)).unwrap(), script.contents);
+        let mut spawned = pty.spawn(command).unwrap();
+        let mut reader = spawned.master.try_clone_reader().unwrap();
+        let mut writer = spawned.master.take_writer().unwrap();
+        let (chunks, received) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            // EOF, or EIO once the child side closes (Linux).
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 || chunks.send(chunk[..n].to_vec()).is_err() {
+                    break;
+                }
+            }
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut output = Vec::new();
+        let read_until = |output: &mut Vec<u8>, needle: &[u8]| {
+            while !output.windows(needle.len()).any(|window| window == needle) {
+                let left = deadline.saturating_duration_since(std::time::Instant::now());
+                match received.recv_timeout(left) {
+                    Ok(chunk) => output.extend_from_slice(&chunk),
+                    Err(_) => panic!(
+                        "no {:?} from zsh: {:?}",
+                        String::from_utf8_lossy(needle),
+                        String::from_utf8_lossy(output)
+                    ),
+                }
+            }
+        };
+        // Type the command at the prompt, as a user does: input typed before
+        // the line editor starts can lose characters.
+        read_until(&mut output, b"$ ");
+        // The command's first output (`r92-42`) differs from its echoed
+        // text (`r92-$((40+2))`), so it marks the moment it runs.
+        let line = "print -r -- r92-$((40+2)) \
+                        /Users/someone/nx-jobs/jobs/r92cb-live-final/artifacts/osc52-reader.py \
+                        /Users/someone/nx-jobs/jobs/r92cb-live-final/artifacts/deny-reply.json 60";
+        writer.write_all(format!("{line}\n").as_bytes()).unwrap();
+        read_until(&mut output, b"r92-42");
+        writer.write_all(b"exit\n").unwrap();
+        drop(writer);
+        while spawned.child.try_wait().unwrap().is_none() {
+            assert!(std::time::Instant::now() < deadline, "zsh did not exit");
+            std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(root.join("zsh")).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode, 0o700);
-        }
-        fs::remove_file(root.join("bash/ghostty.bash")).unwrap();
-        materialize(&root).unwrap();
-        assert!(root.join("bash/ghostty.bash").is_file());
-        // A symlink in place of a script is replaced by the real file.
-        #[cfg(unix)]
-        {
-            let decoy = base.join("decoy");
-            fs::write(&decoy, "echo hijacked\n").unwrap();
-            fs::remove_file(root.join("zsh/.zshenv")).unwrap();
-            std::os::unix::fs::symlink(&decoy, root.join("zsh/.zshenv")).unwrap();
-            materialize(&root).unwrap();
-            assert!(
-                !fs::symlink_metadata(root.join("zsh/.zshenv")).unwrap().file_type().is_symlink()
-            );
-            assert_eq!(fs::read_to_string(&decoy).unwrap(), "echo hijacked\n");
-        }
+        drop(spawned);
+
+        // The title while the command runs: everything the shell wrote
+        // before the command's own output (after every preexec hook),
+        // parsed by the terminal the daemon reads titles from.
+        let start = output.windows(6).position(|window| window == b"r92-42").unwrap();
+        let mut terminal =
+            ghostty_vt::Terminal::new(200, 24, 0, ghostty_vt::Callbacks::default()).unwrap();
+        terminal.vt_write(&output[..start]);
+        assert_eq!(terminal.title().as_deref(), Some(line));
         fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn scripts_are_refused_below_a_directory_others_can_replace() {
-        use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!(
-            "cmux-tui-shell-integration-shared-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        fs::create_dir_all(&base).unwrap();
-        let base = fs::canonicalize(&base).unwrap();
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o777)).unwrap();
-        let root = base.join("shell-integration").join(content_digest());
-        assert!(materialize(&root).is_err());
-        assert!(!base.join("shell-integration").exists());
-        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
-        assert_eq!(materialize(&root).unwrap(), root);
-        fs::remove_dir_all(&base).unwrap();
-    }
-
-    #[test]
-    fn opt_out_leaves_the_launch_unchanged() {
-        let launch =
-            integrate_default_shell(vec!["zsh".into()], vec![(OPT_OUT_ENV.into(), "none".into())]);
-        assert_eq!(launch.command, vec!["zsh"]);
-        assert_eq!(launch.env, vec![(OPT_OUT_ENV.to_string(), "none".to_string())]);
     }
 }

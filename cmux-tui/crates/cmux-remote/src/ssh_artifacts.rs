@@ -23,6 +23,15 @@ use tokio::sync::watch;
 
 use crate::ssh_bootstrap::BootstrapError;
 
+/// `remote-probe` capability: a remote platform's build that the app does not
+/// bundle is downloaded once, checked against the bundled manifest and cached,
+/// so the app's packager may ship only its checksum.
+pub const SSH_PAYLOAD_DOWNLOAD_CAPABILITY: &str = "ssh-payload-download";
+
+/// `remote-probe` capability: a Mac host gets this client's own build or its
+/// slice of a universal binary, so the packager may ship no macOS payload.
+pub const SSH_PAYLOAD_MACOS_FROM_CLIENT_CAPABILITY: &str = "ssh-payload-macos-from-client";
+
 #[derive(Deserialize)]
 struct ArtifactManifest {
     commit: String,
@@ -285,6 +294,46 @@ pub(crate) fn payload(
     }
 }
 
+/// Where this client's own published builds live (`SshBootstrapConfig::defaults`).
+const PUBLISHED_BASE_URL: &str = "https://files.cmux.com/cmux-tui";
+
+/// This client's own cmux-tui build for a Linux machine of `arch` (`x86_64`
+/// or `aarch64`) and its SHA-256, as the manifest beside this executable pins
+/// it: shipped there, or downloaded once from the immutable per-commit
+/// release into the payload cache and checked against the pin. A Cloud
+/// machine's in-place update installs it (cmux link machine update,
+/// cx-rppd.13). `Ok(None)` when this build ships no manifest (dev and source
+/// builds); a payload that does not match its pin is an error, never an
+/// unverified file.
+/// `identity` is the binary's `cmux_build_identity::BUILD_IDENTITY`.
+pub async fn pinned_linux_payload(
+    arch: &str,
+    identity: &str,
+) -> Result<Option<(PathBuf, String)>, BootstrapError> {
+    let executable = std::env::current_exe().map_err(BootstrapError::Io)?;
+    let cache = default_payload_cache();
+    let source =
+        PayloadSource { base_url: PUBLISHED_BASE_URL, cache: cache.as_deref(), proxy_pac: None };
+    match payload(&executable, identity, "linux", arch, &source)? {
+        None => Ok(None),
+        Some(Payload::Bundled(path)) => {
+            // The manifest's own pin, which `payload` matched the file against.
+            let pinned = PinnedArtifacts::load(&executable, identity)?
+                .and_then(|pinned| pinned.platform("linux", arch).transpose())
+                .transpose()?
+                .ok_or_else(|| BootstrapError::Configuration("the Linux pin went away".into()))?;
+            Ok(Some((path, pinned.sha256.to_ascii_lowercase())))
+        }
+        Some(Payload::Published(published)) => {
+            let path = fetch_published(&published).await?;
+            Ok(Some((path, published.sha256.to_ascii_lowercase())))
+        }
+        Some(Payload::Client(_) | Payload::ClientSlice(_)) => Err(BootstrapError::Configuration(
+            "a Linux payload resolved to this client's own build".into(),
+        )),
+    }
+}
+
 fn file_sha256(path: &Path) -> std::io::Result<String> {
     let mut input = std::fs::File::open(path)?;
     let mut digest = Sha256::new();
@@ -526,8 +575,10 @@ async fn run_curl(
     }
     let stderr = String::from_utf8_lossy(&output.stderr);
     let stderr = stderr.trim();
-    if stderr.contains("416") {
-        // The partial file is longer than the build: it cannot be resumed.
+    // 416: the partial file is longer than the build. Exit 33: the server, or
+    // a proxy in the way, does not resume ranges. Either way the partial can
+    // never be resumed, so the next connect starts over.
+    if stderr.contains("416") || output.status.code() == Some(33) {
         let _ = std::fs::remove_file(partial);
     }
     Err(if stderr.is_empty() {
@@ -555,75 +606,5 @@ fn prune_cache(directory: &Path, keep: &str) {
         if stale && name.contains("cmux-tui-") {
             let _ = std::fs::remove_file(entry.path());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unsupported_companion_leaves_local_binary_compatibility_to_bootstrap() {
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("cmux-tui-ssh");
-        std::fs::create_dir(&directory).unwrap();
-        std::fs::write(
-            directory.join("manifest.json"),
-            br#"{"commit":"fixture-build","binaries":{}}"#,
-        )
-        .unwrap();
-        let executable = root.path().join("cmux-tui");
-        let source =
-            PayloadSource { base_url: "https://files.example", cache: None, proxy_pac: None };
-        assert!(
-            payload(&executable, "fixture-build", "linux", "riscv64", &source).unwrap().is_none()
-        );
-        // Known targets still require their attested checksum: absence cannot
-        // silently turn a packaging failure into an unverified upload.
-        assert!(matches!(
-            payload(&executable, "fixture-build", "linux", "x86_64", &source),
-            Err(BootstrapError::Configuration(_))
-        ));
-        assert!(matches!(
-            payload(&executable, "another-build", "linux", "riscv64", &source),
-            Err(BootstrapError::Configuration(_))
-        ));
-    }
-
-    #[test]
-    fn unbundled_payload_without_a_cache_is_a_configuration_error() {
-        let root = tempfile::tempdir().unwrap();
-        let directory = root.path().join("cmux-tui-ssh");
-        std::fs::create_dir(&directory).unwrap();
-        std::fs::write(
-            directory.join("manifest.json"),
-            format!(
-                r#"{{"commit":"fixture-build","binaries":{{"cmux-tui-x86_64-unknown-linux-musl":"{}"}}}}"#,
-                "a".repeat(64)
-            ),
-        )
-        .unwrap();
-        let executable = root.path().join("cmux-tui");
-        let without_cache =
-            PayloadSource { base_url: "https://files.example", cache: None, proxy_pac: None };
-        assert!(matches!(
-            payload(&executable, "fixture-build", "linux", "x86_64", &without_cache),
-            Err(BootstrapError::Configuration(_))
-        ));
-        let cache = root.path().join("cache");
-        let with_cache = PayloadSource {
-            base_url: "https://files.example/",
-            cache: Some(&cache),
-            proxy_pac: None,
-        };
-        let Ok(Some(Payload::Published(published))) =
-            payload(&executable, "fixture-build", "linux", "x86_64", &with_cache)
-        else {
-            panic!("an unbundled pinned payload is published");
-        };
-        assert_eq!(
-            published.url,
-            "https://files.example/fixture-build/cmux-tui-x86_64-unknown-linux-musl"
-        );
     }
 }

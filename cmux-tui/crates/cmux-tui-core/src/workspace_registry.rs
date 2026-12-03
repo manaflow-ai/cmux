@@ -1,10 +1,10 @@
 //! Durable, single-writer workspace registry.
 //!
-//! The mux owns one of these behind its workspace-commit mutex. A registry
-//! transaction commits before the corresponding in-memory projection and
-//! event are published, so durable order, reply order, and event order are the
-//! same order. Runtime pane/surface ids deliberately never enter this store.
+//! The mux owns one of these behind its workspace-commit mutex. A registry transaction
+//! commits before the corresponding in-memory projection and event are published, so durable,
+//! reply and event order are the same. Runtime pane/surface ids never enter this store.
 
+mod terminal_snapshot_read;
 use std::borrow::Cow;
 #[cfg(test)]
 use std::cell::Cell;
@@ -29,18 +29,63 @@ use crate::resource::{
 };
 #[cfg(unix)]
 use crate::terminal_host_runtime::TerminalHostLiveness;
+pub use open_guard::RegistryQuarantined;
+use open_guard::preflight_unsupported_schema;
 
+pub(crate) mod agent_cli_intents;
+mod compact;
+mod detached_terminals;
+pub(crate) use detached_terminals::DETACHED_TERMINAL_WORKSPACE_KEY;
+use detached_terminals::require_live_workspace;
 mod effect_store;
+pub(crate) mod feed_local_store;
+pub use compact::{RegistryCompactError, RegistryCompaction, compact_registry};
+mod browser_profile_proxy;
 mod idle_policy_store;
 mod journal_extensions;
+mod mutation_ledger;
+pub(crate) mod mutation_ledger_retention;
+mod open_guard;
+pub(crate) mod personal_bookmarks;
+mod personal_browser_profiles;
+pub(crate) mod personal_mutations;
+mod personal_session_icon;
+pub(crate) mod personal_store;
+mod personal_terminals;
+pub(crate) mod presentation_store;
+mod public_fold;
 mod public_projection_store;
-mod resource_store;
-mod session_journal;
-mod startup_recovery;
+mod receipt_env;
+pub(crate) mod registry_connection;
+pub(crate) use registry_connection::RegistryConnection;
+mod registry_intent;
+pub(crate) use registry_intent::{
+    OwnedTransactionWrite, RegistryIntent, RegistryIntentSink, RegistryReceipt, SettleState,
+};
+mod terminal_commit_intent;
+pub(crate) use terminal_commit_intent::TerminalCommitIntent;
+mod workspace_commit_intent;
+mod workspace_rows_commit;
+use workspace_rows_commit::commit_workspace_registry_in_transaction;
+pub(crate) mod workspace_name_store;
+pub(crate) use workspace_commit_intent::{WorkspaceCommitIntent, WorkspaceCommitReceipt};
+pub(crate) mod relaunch_store;
+mod resource_effect_commit;
+pub(crate) mod resource_store;
+pub(crate) mod screen_store;
+pub(crate) mod session_journal;
+pub(crate) mod terminal_archive_store;
 mod terminal_exit_store;
-mod terminal_unplaced_store;
+mod terminal_keep_store;
+mod terminal_resource_close_store;
+pub(crate) mod terminal_respawn_store;
+pub(crate) mod terminal_resume_store;
+mod topology_close_store;
 
-pub(crate) use effect_store::ResourceWorkspaceClose;
+pub use crate::state::kept_tab_store::KeptTabRecord;
+pub(crate) use effect_store::{
+    EffectCommitFinish, EffectCommitIntent, EffectCommitReceipt, ResourceWorkspaceClose,
+};
 pub use effect_store::{
     ResourceCreationPreparation, ResourceCreationRecovery, ResourceEffectOutcome,
     ResourceEffectPreparation,
@@ -60,6 +105,17 @@ pub(crate) use journal_extensions::{
     JournalHookDelivery, JournalHookDeliveryResult, JournalHookScan, JournalHookState,
     JournalSegmentSealCommit, JournalSegmentSealStart,
 };
+pub(crate) use mutation_ledger::insert_resource_mutation;
+pub use mutation_ledger::{Actor, WorkspaceMutation};
+pub use personal_browser_profiles::{BrowserProfileInput, BrowserProfileUpdate};
+pub use personal_mutations::{PersonalWorkspaceUpdate, ProfileInput, ProfileUpdate};
+pub use personal_store::{DEFAULT_PROFILE_ID, PersonalSnapshot};
+pub use presentation_store::{
+    FrontendBrowserRecord, PresentationSnapshot, SavedTabGroupRecord, SavedTabMember,
+    TabGroupRecord, TabGroupState, WorkspaceGroupRecord, WorkspacePresentationUpdate,
+    new_saved_tab_group_id, new_tab_group_id, new_workspace_group_id, validate_presentation_color,
+    validate_tab_group_color, validate_tab_group_name, validate_workspace_group_id,
+};
 pub use public_projection_store::RegistryPublicProjections;
 pub(crate) use public_projection_store::agent_projection_extra;
 #[cfg(test)]
@@ -74,8 +130,8 @@ pub(crate) use resource_store::{
 #[allow(unused_imports)]
 pub use resource_store::{
     RegistryBrowser, RegistryBrowserLaunch, RegistryBrowserReconnect, RegistryBrowserSource,
-    RegistryBrowserStatus, RegistryLayoutNode, RegistryPane, RegistryScreen, RegistryTab,
-    RegistryViewport, RegistryViewportColumn, ResourceChange, ResourceEventBatch,
+    RegistryBrowserStatus, RegistryLayoutNode, RegistryPane, RegistryRow, RegistryScreen,
+    RegistryTab, RegistryViewport, RegistryViewportColumn, ResourceChange, ResourceEventBatch,
     ResourceEventPage, ResourcePatch, ResourcePatchCommit, ResourceTopologySnapshot,
     ResourceWorkspaceLedger,
 };
@@ -83,9 +139,12 @@ use resource_store::{
     apply_resource_patch, complete_terminal_close_patch, create_resource_schema,
     initialize_resource_mutation_retention, migrate_resource_agent_projections,
     migrate_resource_browser_metadata, migrate_resource_mutations_to_session_scope,
-    migrate_resource_tabs_to_multiview, repair_dangling_terminal_resources,
-    resource_tabs_needs_multiview_normalization, restate_legacy_pending_panes,
-    validate_resource_invariants,
+    migrate_resource_tabs_to_multiview, repair_resources_at_open,
+    resource_tabs_needs_multiview_normalization, validate_resource_invariants,
+};
+pub use screen_store::{
+    SavedScreenGroupRecord, SavedScreenMember, ScreenGroupRecord, ScreenPresentationRecord,
+    ScreenPresentationState, new_saved_screen_group_id, new_screen_group_id,
 };
 pub use session_journal::{
     JournalAuthority, JournalClass, JournalProducer, JournalReplayPolicy, JournalSensitivity,
@@ -97,11 +156,7 @@ use session_journal::{
     migrate_resource_events_to_session_journal,
 };
 pub(crate) use session_journal::{SessionJournalReader, unix_epoch_ms};
-pub use startup_recovery::{
-    RegistryIntegrityFailure, RegistryRecovery, RegistryStartupDamage,
-    UnrecoverableInterruptedCreations, quarantine_session_registry,
-    recover_registry_after_failed_open, registry_startup_damage,
-};
+pub(crate) use topology_close_store::TopologyCloseCommit;
 
 // Schema 9 shipped independently on the journal and multiview development
 // branches. Schema 10 shipped the journal extensions. Version 11 is the first
@@ -111,8 +166,21 @@ pub use startup_recovery::{
 // binary content to journal rows. Version 14 gives resource API frontend
 // projections one owned envelope instead of storing anonymous projection JSON.
 // Version 15 normalizes legacy terminal exits to the exact public receipt shape.
-const SCHEMA_VERSION: i64 = 15;
+pub(crate) const SCHEMA_VERSION: i64 = 15;
 pub(crate) const RESOURCE_API_FRONTEND_PROJECTION_SCHEMA_VERSION: u32 = 2;
+/// Every commit flushes the device cache on macOS (F_FULLFSYNC), so a crash or
+/// power loss keeps each acknowledged commit. Unit tests open hundreds of
+/// throwaway registries in one process and never cut power: there, a plain
+/// fsync (synchronous=FULL stays) keeps every commit ordering and restart
+/// result they check, while F_FULLFSYNC serialized the device across all test
+/// threads (notification_reads_survive_restart_and_eviction_prunes_them:
+/// 19.3 s on a fleet Mac, 0.18 s on Linux). Daemon binaries, including every
+/// integration test's daemon, keep F_FULLFSYNC.
+#[cfg(not(test))]
+const REGISTRY_FULLFSYNC_PRAGMA: &str = "PRAGMA fullfsync=ON;";
+#[cfg(test)]
+const REGISTRY_FULLFSYNC_PRAGMA: &str = "PRAGMA fullfsync=OFF;";
+
 const RESOURCE_EFFECT_PEPPER_SCHEMA_VERSION: i64 = 7;
 const MAX_ID_LEN: usize = 128;
 const MAX_WORKSPACE_KEY_LEN: usize = 256;
@@ -124,8 +192,10 @@ const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 100_000;
 const MAX_RESET_CONFIRMATION_FINGERPRINT_ENTRIES: usize = 64;
 #[cfg(not(test))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 512 * 1024 * 1024;
+// A fresh test registry is already close to 1 MiB (one page per table and
+// index); the test bound leaves room for new tables.
 #[cfg(test)]
-const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 1024 * 1024;
+const MAX_RESET_CONFIRMATION_FINGERPRINT_BYTES: u64 = 2 * 1024 * 1024;
 #[cfg(not(test))]
 const MAX_RESET_CONFIRMATION_FINGERPRINT_MANIFEST_BYTES: usize = 16 * 1024 * 1024;
 #[cfg(test)]
@@ -139,7 +209,10 @@ const JOURNAL_PLUGIN_GENERATION_META_KEY: &str = "journal_plugin_generation";
 const JOURNAL_AUTO_VACUUM_META_KEY: &str = "journal_auto_vacuum_migrated";
 const RESOURCE_EFFECT_PEPPER_ID_DOMAIN: &[u8] = b"cmux.resource-effect-pepper-id.v1";
 const RESOURCE_INPUT_RECEIPT_DOMAIN: &[u8] = b"cmux.resource-input-receipt.v2";
-const WORKSPACE_REGISTRY_FILE: &str = "workspace-registry.sqlite3";
+pub(crate) const WORKSPACE_REGISTRY_FILE: &str = "workspace-registry.sqlite3";
+
+/// An extra write that runs inside a workspace-registry commit transaction.
+pub(crate) type RegistryTransactionWrite<'a> = &'a dyn Fn(&Transaction<'_>) -> anyhow::Result<()>;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnsupportedWorkspaceRegistrySchema {
@@ -270,6 +343,12 @@ pub struct RegistryWorkspace {
     pub public_id: WorkspacePublicId,
     pub key: String,
     pub name: String,
+    /// Who chose `name`; an older registry or intent without it is user-owned.
+    #[serde(default)]
+    pub name_source: crate::resource_name::NameSource,
+    /// Advances on every rename of this workspace (an automatic rename's fence).
+    #[serde(default)]
+    pub name_revision: u64,
     pub group_key: String,
 }
 
@@ -282,25 +361,6 @@ pub struct RegistrySnapshot {
     pub session_id: SessionPublicId,
     pub next_numeric_id: u64,
     pub workspaces: Vec<RegistryWorkspace>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct WorkspaceMutation {
-    pub id: String,
-    pub origin: String,
-}
-
-impl WorkspaceMutation {
-    pub fn new(id: impl Into<String>, origin: impl Into<String>) -> anyhow::Result<Self> {
-        let mutation = Self { id: id.into(), origin: origin.into() };
-        validate_identifier("mutation id", &mutation.id)?;
-        validate_identifier("mutation origin", &mutation.origin)?;
-        Ok(mutation)
-    }
-
-    pub fn local(origin: &str) -> Self {
-        Self { id: new_uuid_v4(), origin: origin.to_string() }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -358,20 +418,30 @@ impl TerminalLifecycle {
 /// surface, leaving only the durable exit receipt. `Keep` retains the tabs
 /// and the live screen surface next to that receipt while the daemon runs;
 /// after a daemon restart the in-memory VT is gone, so a kept-exited
-/// terminal degrades to the normal detach during reconciliation.
+/// terminal degrades to the normal detach during reconciliation. `Shell`
+/// keeps the tabs like `Keep`, then drops them into a new shell under the
+/// same terminal id (the manual restart's worker, `terminal_respawn/manual.rs`);
+/// that shell's own exit closes them, as `Close` does.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TerminalOnExit {
     #[default]
     Close,
     Keep,
+    Shell,
 }
+
+/// The `launch_spec_json` key that marks a `shell` policy. The `on_exit`
+/// column stores `keep` for it, which every older build accepts (its CHECK
+/// allows only close and keep), so such a build degrades it to keep.
+const SHELL_ON_EXIT_MARKER: &str = "on_exit";
 
 impl TerminalOnExit {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Close => "close",
             Self::Keep => "keep",
+            Self::Shell => "shell",
         }
     }
 
@@ -379,9 +449,35 @@ impl TerminalOnExit {
         match value {
             "close" => Ok(Self::Close),
             "keep" => Ok(Self::Keep),
+            "shell" => Ok(Self::Shell),
             other => anyhow::bail!("invalid terminal on-exit policy {other:?}"),
         }
     }
+
+    /// The `terminal_hosts.on_exit` column value.
+    pub(crate) fn column(self) -> &'static str {
+        match self {
+            Self::Shell => "keep",
+            policy => policy.as_str(),
+        }
+    }
+
+    /// Whether the tabs stay with the final screen after the process ends.
+    pub(crate) fn keeps_views(self) -> bool {
+        matches!(self, Self::Keep | Self::Shell)
+    }
+}
+
+/// The `launch_spec_json` stored for `terminal`: its launch spec, plus the
+/// `shell` policy marker.
+pub(crate) fn durable_launch_spec(terminal: &RegistryTerminal) -> Value {
+    let mut launch_spec = terminal.launch_spec.clone();
+    if terminal.on_exit == TerminalOnExit::Shell
+        && let Some(object) = launch_spec.as_object_mut()
+    {
+        object.insert(SHELL_ON_EXIT_MARKER.into(), Value::String("shell".into()));
+    }
+    launch_spec
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -418,8 +514,16 @@ pub struct TerminalRegistryCommit {
 /// reconcile only the revision owned by that receipt.
 pub(crate) enum TerminalResourceCloseCommit {
     TerminalReplay(TerminalRegistryCommit),
-    ResourceReplay { terminal: TerminalRegistryCommit, resource: ResourcePatchCommit },
-    Committed { terminal: TerminalRegistryCommit, resource: ResourcePatchCommit },
+    ResourceReplay {
+        terminal: TerminalRegistryCommit,
+        resource: ResourcePatchCommit,
+    },
+    /// `workspace_revision`: the workspace the close emptied closed too.
+    Committed {
+        terminal: TerminalRegistryCommit,
+        resource: ResourcePatchCommit,
+        workspace_revision: Option<u64>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -687,7 +791,8 @@ pub struct ProjectionCommit {
 /// calls, and the OS lease prevents another daemon from opening the same
 /// session concurrently.
 pub struct WorkspaceRegistry {
-    connection: Connection,
+    /// Behind its own lock; lock order rules: see `registry_connection`.
+    pub(crate) connection: std::sync::Arc<RegistryConnection>,
     database_path: Option<PathBuf>,
     registry_id: String,
     generation: String,
@@ -695,18 +800,14 @@ pub struct WorkspaceRegistry {
     machine_id: MachinePublicId,
     session_id: SessionPublicId,
     resource_effect_pepper: ResourceEffectPepper,
+    /// The topology state the resource journal states (see `public_fold`).
+    public_fold: Option<public_fold::PublicTopologyFold>,
+    /// Projection and commit spans for `server-stats`; the mux keeps a clone.
+    resource_projection_stats: std::sync::Arc<crate::diagnostics::ResourceProjectionStats>,
     #[cfg(test)]
     resource_patch_failures_remaining: Cell<u64>,
-    /// How many next topology snapshot reads fail (tests).
-    #[cfg(test)]
-    topology_snapshot_failures_remaining: Cell<u64>,
-    #[cfg(test)]
-    journal_before_commit: Option<(std::sync::mpsc::SyncSender<()>, std::sync::mpsc::Receiver<()>)>,
-    #[cfg(test)]
-    journal_after_commit_admission:
-        Option<(std::sync::mpsc::SyncSender<()>, std::sync::mpsc::Receiver<()>)>,
-    _lease: Option<SessionLease>,
-    _session_guard: Option<SessionLease>,
+    pub(crate) lease: Option<SessionLease>,
+    pub(crate) session_guard: Option<SessionLease>,
 }
 
 fn persistent_session_state_dir(root: &Path, session_name: &str) -> PathBuf {
@@ -2290,8 +2391,8 @@ fn open_registry_database_with_flags(path: &Path, flags: OpenFlags) -> anyhow::R
     }
 }
 
-fn open_registry_database(path: &Path) -> anyhow::Result<Connection> {
-    open_registry_database_with_flags(path, OpenFlags::default())
+pub(crate) fn open_registry_database(path: &Path) -> anyhow::Result<Connection> {
+    open_registry_database_with_flags(path, OpenFlags::default()).map(registry_connection::hooked)
 }
 
 fn open_registry_database_read_only(path: &Path) -> anyhow::Result<Connection> {
@@ -2309,6 +2410,40 @@ impl std::fmt::Debug for WorkspaceRegistry {
 }
 
 impl WorkspaceRegistry {
+    /// The registry id stored for `session_name` under the state root `root`,
+    /// read without the session's locks (its owner may be running). `None`:
+    /// no registry exists there, so no owner of that state dir is running.
+    pub fn stored_registry_id(root: &Path, session_name: &str) -> anyhow::Result<Option<String>> {
+        let root = platform::normalize_filesystem_path(root.to_path_buf());
+        let db_path = platform::normalize_filesystem_path(
+            persistent_session_state_dir(&root, session_name).join(WORKSPACE_REGISTRY_FILE),
+        );
+        if !db_path.is_file() {
+            return Ok(None);
+        }
+        let connection = open_registry_database_read_only(&db_path)?;
+        connection.busy_timeout(std::time::Duration::from_millis(500))?;
+        meta_value(&connection, "registry_id")
+    }
+
+    /// Fails with `UnsupportedWorkspaceRegistrySchema` when the session's
+    /// saved registry needs a newer build, without opening it for writing.
+    /// The owner checks this before it binds its socket (cx-n3bs), so the
+    /// recovery text still sees whether another server holds the socket.
+    pub fn check_supported_schema(root: &Path, session_name: &str) -> anyhow::Result<()> {
+        let root = platform::normalize_filesystem_path(root.to_path_buf());
+        let session_dir =
+            platform::normalize_filesystem_path(root.join(session_storage_component(session_name)));
+        let db_path =
+            platform::normalize_filesystem_path(session_dir.join(WORKSPACE_REGISTRY_FILE));
+        if db_path.is_file()
+            && let Some(error) = preflight_unsupported_schema(&db_path)
+        {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+
     pub fn in_memory(session_name: &str) -> anyhow::Result<Self> {
         let connection = Connection::open_in_memory()?;
         Self::initialize(
@@ -2353,8 +2488,10 @@ impl WorkspaceRegistry {
         let session_lock =
             platform::normalize_filesystem_path(session_dir.join(SESSION_WRITER_LOCK_FILE));
         let lease = SessionLease::acquire(&session_lock)?;
+        open_guard::refuse_orphaned_journal(&db_path)?;
         let connection = open_registry_database(&db_path)
             .with_context(|| format!("open workspace registry {}", db_path.display()))?;
+        let connection = open_guard::quarantine_if_unreadable(&db_path, connection)?;
         platform::restrict_file(&db_path)?;
         Self::initialize(
             connection,
@@ -2377,6 +2514,8 @@ impl WorkspaceRegistry {
         database_path: Option<PathBuf>,
     ) -> anyhow::Result<Self> {
         connection.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Before the first write, so every commit of this connection uses it.
+        connection.execute_batch(REGISTRY_FULLFSYNC_PRAGMA)?;
         let fresh_database = connection.query_row(
             "SELECT COUNT(*) = 0 FROM sqlite_master WHERE type = 'table'",
             [],
@@ -2389,8 +2528,8 @@ impl WorkspaceRegistry {
             "PRAGMA foreign_keys=ON;
              PRAGMA journal_mode=WAL;
              PRAGMA synchronous=FULL;
-             PRAGMA fullfsync=ON;
              PRAGMA wal_autocheckpoint=1000;
+             PRAGMA secure_delete=ON;
              CREATE TABLE IF NOT EXISTS meta (
                key TEXT PRIMARY KEY NOT NULL,
                value TEXT NOT NULL
@@ -2647,6 +2786,7 @@ impl WorkspaceRegistry {
         {
             let tx = connection.unchecked_transaction()?;
             resource_store::migrate_tab_name_authority(&tx)?;
+            workspace_name_store::migrate_workspace_name_authority(&tx)?;
             tx.commit()?;
         }
         if terminal_hosts_has_workspace_foreign_key(&connection)? {
@@ -2661,6 +2801,13 @@ impl WorkspaceRegistry {
         if !terminal_hosts_has_on_exit_column(&connection)? {
             let tx = connection.unchecked_transaction()?;
             migrate_terminal_hosts_add_on_exit(&tx)?;
+            tx.commit()?;
+        }
+        // Same probe-not-version rule: older builds keep opening the registry
+        // and leave the nullable column untouched on their writes.
+        if !resource_agent_hook_state_has_ended_at_column(&connection)? {
+            let tx = connection.unchecked_transaction()?;
+            migrate_resource_agent_hook_state_add_ended_at(&tx)?;
             tx.commit()?;
         }
         if migrate_existing_registry {
@@ -2706,17 +2853,25 @@ impl WorkspaceRegistry {
         if fresh_database {
             mark_journal_auto_vacuum_migrated(&connection)?;
         }
+        let scrubbed;
         {
             let tx = connection.unchecked_transaction()?;
             create_session_journal_schema(&tx)?;
             create_resource_effect_schema(&tx)?;
             create_journal_extensions_schema(&tx)?;
+            mutation_ledger::migrate_add_actor_columns(&tx)?;
             recover_resource_effects(&tx)?;
+            // cx-1a6: no terminal env value rests in the exactly-once receipts.
+            scrubbed = receipt_env::scrub_stored_receipts(&tx, &resource_effect_pepper)?;
             initialize_resource_input_receipt_retention(&tx)?;
             initialize_resource_mutation_retention(&tx)?;
-            repair_dangling_terminal_resources(&tx)?;
-            restate_legacy_pending_panes(&tx)?;
+            repair_resources_at_open(&tx)?;
+            terminal_keep_store::classify_legacy_terminals(&tx)?;
             tx.commit()?;
+        }
+        if scrubbed {
+            // Old page images must not keep the scrubbed values (WAL, main file).
+            checkpoint_and_truncate_wal(&connection)?;
         }
         let stored_name = required_meta(&connection, "session_name")?;
         if stored_name != session_name {
@@ -2727,6 +2882,16 @@ impl WorkspaceRegistry {
         let registry_id = required_meta(&connection, "registry_id")?;
         validate_identifier("registry id", &registry_id)?;
         let session_id = SessionPublicId::parse(required_meta(&connection, "session_public_id")?)?;
+        personal_store::migrate_personal_v1(&connection, &registry_id, &session_name)?;
+        crate::state::store::migrate_saved_tab_groups_to_personal(&connection)?;
+        crate::state::window_record_store::migrate_window_projection(&connection)?;
+        // sidebar-doc-v1: once, from the old sidebar stores (which stay).
+        // One transaction: a failure rolls it back and is retried at the
+        // next open; it never stops the registry from opening (the old
+        // stores and verbs keep working without the document).
+        if let Err(error) = crate::state::sidebar_doc_store::migrate_at_open(&connection) {
+            eprintln!("cmux-tui: sidebar document migration skipped ({error:#})");
+        }
         check_registry_integrity(&connection)?;
         {
             let tx = connection.unchecked_transaction()?;
@@ -2735,7 +2900,7 @@ impl WorkspaceRegistry {
             tx.commit()?;
         }
         Ok(Self {
-            connection,
+            connection: RegistryConnection::new(connection),
             database_path,
             registry_id,
             generation: try_new_uuid_v4()?,
@@ -2743,16 +2908,12 @@ impl WorkspaceRegistry {
             machine_id,
             session_id,
             resource_effect_pepper,
+            public_fold: None,
+            resource_projection_stats: std::sync::Arc::default(),
             #[cfg(test)]
             resource_patch_failures_remaining: Cell::new(0),
-            #[cfg(test)]
-            topology_snapshot_failures_remaining: Cell::new(0),
-            #[cfg(test)]
-            journal_before_commit: None,
-            #[cfg(test)]
-            journal_after_commit_admission: None,
-            _session_guard: session_guard,
-            _lease: lease,
+            session_guard,
+            lease,
         })
     }
 
@@ -2770,9 +2931,9 @@ impl WorkspaceRegistry {
     }
 
     pub fn snapshot(&self) -> anyhow::Result<RegistrySnapshot> {
-        let revision = current_revision(&self.connection)?;
-        let resource_revision = current_resource_revision(&self.connection)?;
-        let max_numeric_id = self.connection.query_row(
+        let revision = current_revision(&self.connection.get())?;
+        let resource_revision = current_resource_revision(&self.connection.get())?;
+        let max_numeric_id = self.connection.get().query_row(
             "SELECT COALESCE(MAX(numeric_id), 0) FROM workspaces",
             [],
             |row| row.get::<_, i64>(0),
@@ -2781,8 +2942,10 @@ impl WorkspaceRegistry {
             .context("stored workspace id is negative")?
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("workspace id space exhausted"))?;
-        let mut statement = self.connection.prepare(
-            "SELECT w.numeric_id, w.workspace_key, w.name, w.group_key, rw.public_id
+        let db = self.connection.get();
+        let mut statement = db.prepare(
+            "SELECT w.numeric_id, w.workspace_key, w.name, w.group_key, rw.public_id,
+                    w.name_source, w.name_revision
              FROM workspaces w
              JOIN resource_workspaces rw ON rw.workspace_key = w.workspace_key
              WHERE w.tombstoned = 0 AND rw.deleted_revision IS NULL
@@ -2791,16 +2954,27 @@ impl WorkspaceRegistry {
         let workspaces = statement
             .query_map([], |row| {
                 let id: i64 = row.get(0)?;
-                Ok((id, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?))
+                let provenance: (String, i64) = (row.get(5)?, row.get(6)?);
+                Ok((id, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, provenance))
             })?
             .map(|row| {
-                let (id, key, name, group_key, public_id): (i64, String, String, String, String) =
-                    row?;
+                let (id, key, name, group_key, public_id, (source, revision)): (
+                    i64,
+                    String,
+                    String,
+                    String,
+                    String,
+                    (String, i64),
+                ) = row?;
+                let (name_source, name_revision) =
+                    workspace_name_store::stored_name_provenance(&source, revision)?;
                 Ok::<RegistryWorkspace, anyhow::Error>(RegistryWorkspace {
                     id: u64::try_from(id).context("stored workspace id is negative")?,
                     public_id: WorkspacePublicId::parse(public_id)?,
                     key,
                     name,
+                    name_source,
+                    name_revision,
                     group_key,
                 })
             })
@@ -2818,7 +2992,7 @@ impl WorkspaceRegistry {
 
     /// Read the resource cursor without materializing the workspace graph.
     pub(crate) fn resource_revision(&self) -> anyhow::Result<u64> {
-        current_resource_revision(&self.connection)
+        current_resource_revision(&self.connection.get())
     }
 
     /// Internal workspaces staged by an interrupted correlated creation.
@@ -2830,12 +3004,14 @@ impl WorkspaceRegistry {
     pub(crate) fn interrupted_resource_workspaces(
         &self,
     ) -> anyhow::Result<Vec<(usize, RegistryWorkspace)>> {
-        let mut statement = self.connection.prepare(
+        let db = self.connection.get();
+        let mut statement = db.prepare(
             "SELECT w.position, w.numeric_id, w.workspace_key, w.name, w.group_key,
                     json_extract(
                       creation.intent_json,
                       '$.workspace_reservation.workspace_public_id'
-                    )
+                    ),
+                    w.name_source, w.name_revision
              FROM workspaces w
              JOIN resource_creation_receipts creation
                ON json_extract(
@@ -2859,10 +3035,13 @@ impl WorkspaceRegistry {
                     row.get::<_, String>(3)?,
                     row.get::<_, String>(4)?,
                     row.get::<_, Option<String>>(5)?,
+                    (row.get::<_, String>(6)?, row.get::<_, i64>(7)?),
                 ))
             })?
             .map(|row| {
-                let (position, id, key, name, group_key, public_id) = row?;
+                let (position, id, key, name, group_key, public_id, (source, revision)) = row?;
+                let (name_source, name_revision) =
+                    workspace_name_store::stored_name_provenance(&source, revision)?;
                 let public_id = public_id.with_context(|| {
                     format!("interrupted workspace {key} omitted its reserved public id")
                 })?;
@@ -2873,6 +3052,8 @@ impl WorkspaceRegistry {
                         public_id: WorkspacePublicId::parse(public_id)?,
                         key,
                         name,
+                        name_source,
+                        name_revision,
                         group_key,
                     },
                 ))
@@ -2896,50 +3077,24 @@ impl WorkspaceRegistry {
         &self.machine_id
     }
 
+    pub(crate) fn resource_projection_stats(
+        &self,
+    ) -> &std::sync::Arc<crate::diagnostics::ResourceProjectionStats> {
+        &self.resource_projection_stats
+    }
+
     /// The current terminal registry revision alone. Lookups that only need to
     /// stamp their answer read this instead of materializing every terminal
     /// row while holding the registry lock.
     pub fn terminal_revision(&self) -> anyhow::Result<u64> {
-        current_terminal_revision(&self.connection)
-    }
-
-    /// Returns the canonical, non-tombstoned terminal placement projection.
-    /// Runtime surface ids and renderer process ids are intentionally absent.
-    pub fn terminal_snapshot(&self) -> anyhow::Result<TerminalRegistrySnapshot> {
-        let revision = current_terminal_revision(&self.connection)?;
-        let mut statement = self.connection.prepare(
-            "SELECT terminal_id, workspace_key, incarnation, lifecycle,
-                    launch_spec_json, exit_json, on_exit
-             FROM terminal_hosts
-             WHERE lifecycle != 'tombstoned'
-             ORDER BY created_revision ASC, terminal_id ASC",
-        )?;
-        let rows = statement.query_map([], |row| {
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, String>(4)?,
-                row.get::<_, Option<String>>(5)?,
-                row.get::<_, String>(6)?,
-            ))
-        })?;
-        let terminals =
-            rows.map(|row| terminal_from_stored(row?)).collect::<anyhow::Result<Vec<_>>>()?;
-        Ok(TerminalRegistrySnapshot {
-            registry_id: self.registry_id.clone(),
-            generation: self.generation.clone(),
-            revision,
-            terminals,
-        })
+        current_terminal_revision(&self.connection.get())
     }
 
     /// Includes tombstones and is intended for reconciliation and idempotent
     /// close handling, not frontend materialization.
     pub fn terminal_record(&self, terminal_id: &str) -> anyhow::Result<Option<RegistryTerminal>> {
         validate_terminal_identity("terminal id", terminal_id)?;
-        read_terminal(&self.connection, terminal_id)
+        read_terminal(&self.connection.get(), terminal_id)
     }
 
     pub fn replay_terminal(
@@ -2950,7 +3105,7 @@ impl WorkspaceRegistry {
         validate_identifier("mutation id", &mutation.id)?;
         validate_identifier("mutation origin", &mutation.origin)?;
         let fingerprint = canonical_json(fingerprint)?;
-        terminal_replay(&self.connection, mutation, &fingerprint)
+        terminal_replay(&self.connection.get(), mutation, &fingerprint)
     }
 
     /// Commits one terminal state transition and its event in a single SQLite
@@ -2968,121 +3123,17 @@ impl WorkspaceRegistry {
         terminal: &RegistryTerminal,
         result: &Value,
     ) -> anyhow::Result<TerminalRegistryCommit> {
-        validate_identifier("mutation id", &mutation.id)?;
-        validate_identifier("mutation origin", &mutation.origin)?;
-        validate_identifier("terminal event kind", event_kind)?;
-        validate_terminal(terminal)?;
-        let fingerprint = canonical_json(fingerprint)?;
-        let result_json = canonical_json(result)?;
-        let launch_spec_json = canonical_json(&terminal.launch_spec)?;
-        if launch_spec_json.len() > MAX_LAUNCH_SPEC_BYTES {
-            anyhow::bail!("terminal launch spec exceeds {MAX_LAUNCH_SPEC_BYTES} bytes");
-        }
-        let exit_json = terminal.exit.as_ref().map(canonical_json).transpose()?;
-        let tx = self.connection.transaction()?;
-
-        if let Some(replay) = terminal_replay(&tx, mutation, &fingerprint)? {
-            return Ok(replay);
-        }
-        if let Some(expected) = expected_generation
-            && expected != self.generation
-        {
-            anyhow::bail!(
-                "terminal generation conflict: expected {expected}, current {}",
-                self.generation
-            );
-        }
-        let current_revision = transaction_terminal_revision(&tx)?;
-        if let Some(expected) = expected_revision
-            && expected != current_revision
-        {
-            anyhow::bail!(
-                "terminal revision conflict: expected {expected}, current {current_revision}"
-            );
-        }
-        let existing = read_terminal(&tx, &terminal.terminal_id)?;
-        if let Some(existing) = existing.as_ref()
-            && existing.lifecycle == TerminalLifecycle::Exited
-            && terminal.lifecycle == TerminalLifecycle::Exited
-        {
-            if existing.incarnation != terminal.incarnation {
-                anyhow::bail!("terminal_incarnation_mismatch");
-            }
-            // Process exit is a latch: the first observed reason/status is
-            // authoritative. Reader EOF, child wait, and reconnect failure can
-            // race, but later observations neither rewrite metadata nor mint a
-            // new durable revision/event.
-            tx.commit()?;
-            return Ok(TerminalRegistryCommit {
-                revision: current_revision,
-                result: result.clone(),
-                replayed: true,
-            });
-        }
-        validate_terminal_transition(existing.as_ref(), terminal)?;
-        if terminal.lifecycle != TerminalLifecycle::Tombstoned
-            && existing.as_ref().is_none_or(|stored| stored.workspace_key != terminal.workspace_key)
-        {
-            require_live_workspace(&tx, &terminal.workspace_key)?;
-        }
-
-        let revision = current_revision
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("terminal revision exhausted"))?;
-        let sqlite_revision =
-            i64::try_from(revision).context("terminal revision exceeds SQLite integer range")?;
-        tx.execute(
-            "INSERT INTO terminal_hosts(
-               terminal_id, workspace_key, incarnation, lifecycle, launch_spec_json,
-               exit_json, on_exit, created_revision, updated_revision, deleted_revision
-             ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8, ?9)
-             ON CONFLICT(terminal_id) DO UPDATE SET
-               workspace_key=excluded.workspace_key,
-               incarnation=excluded.incarnation,
-               lifecycle=excluded.lifecycle,
-               launch_spec_json=excluded.launch_spec_json,
-               exit_json=excluded.exit_json,
-               on_exit=excluded.on_exit,
-               updated_revision=excluded.updated_revision,
-               deleted_revision=excluded.deleted_revision",
-            params![
-                terminal.terminal_id,
-                terminal.workspace_key,
-                terminal.incarnation,
-                terminal.lifecycle.as_str(),
-                launch_spec_json,
-                exit_json,
-                terminal.on_exit.as_str(),
-                sqlite_revision,
-                (terminal.lifecycle == TerminalLifecycle::Tombstoned).then_some(sqlite_revision),
-            ],
+        // Through the journal writer batch when it runs (terminal_commit_intent).
+        let intent = self.prepare_terminal_commit(
+            mutation,
+            fingerprint,
+            expected_generation,
+            expected_revision,
+            event_kind,
+            terminal,
+            result,
         )?;
-        tx.execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'terminal_revision'",
-            [revision.to_string()],
-        )?;
-        tx.execute(
-            "INSERT INTO terminal_mutations(
-               origin, mutation_id, fingerprint, result_json, committed_revision
-             ) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![mutation.origin, mutation.id, fingerprint, result_json, sqlite_revision],
-        )?;
-        tx.execute(
-            "INSERT INTO terminal_events(
-               revision, kind, terminal_id, workspace_key, origin, mutation_id, result_json
-             ) VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                sqlite_revision,
-                event_kind,
-                terminal.terminal_id,
-                terminal.workspace_key,
-                mutation.origin,
-                mutation.id,
-                result_json,
-            ],
-        )?;
-        tx.commit()?;
-        Ok(TerminalRegistryCommit { revision, result: result.clone(), replayed: false })
+        self.commit_registry_intent(RegistryIntent::Terminal(intent))?.into_terminal()
     }
 
     /// Durably tombstones a terminal before the caller signals its host. This
@@ -3096,7 +3147,8 @@ impl WorkspaceRegistry {
         expected_incarnation: Option<&str>,
     ) -> anyhow::Result<TerminalRegistryCommit> {
         let fingerprint = terminal_close_fingerprint(mutation, terminal_id, expected_incarnation)?;
-        let tx = self.connection.transaction()?;
+        let db = self.connection.get();
+        let tx = db.unchecked_transaction()?;
         let commit = close_terminal_in_transaction(
             &tx,
             &self.generation,
@@ -3118,117 +3170,7 @@ impl WorkspaceRegistry {
         expected_incarnation: Option<&str>,
     ) -> anyhow::Result<Option<TerminalRegistryCommit>> {
         let fingerprint = terminal_close_fingerprint(mutation, terminal_id, expected_incarnation)?;
-        terminal_replay(&self.connection, mutation, &fingerprint)
-    }
-
-    /// Commit the legacy host close and its public resource tombstone in one
-    /// SQLite transaction. The mux installs the matching runtime projection
-    /// only after this method returns successfully.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn close_terminal_with_resource_patch(
-        &mut self,
-        mutation: &WorkspaceMutation,
-        expected_generation: Option<&str>,
-        expected_terminal_revision: Option<u64>,
-        expected_resource_revision: u64,
-        terminal_id: &str,
-        expected_incarnation: Option<&str>,
-        patch: &ResourcePatch,
-        resource_result: &Value,
-        resource_deltas: &Value,
-    ) -> anyhow::Result<TerminalResourceCloseCommit> {
-        const OPERATION: &str = "terminal.close";
-
-        validate_identifier("resource operation", OPERATION)?;
-        resource_store::validate_resource_patch(patch)?;
-        let fingerprint = terminal_close_fingerprint(mutation, terminal_id, expected_incarnation)?;
-        let resource_result_json = canonical_json(resource_result)?;
-        let tx = self.connection.transaction()?;
-        let terminal_batch = [(terminal_id.to_string(), expected_incarnation.map(str::to_string))];
-        let (patch, resource_deltas) =
-            complete_terminal_close_patch(&tx, &terminal_batch, patch, resource_deltas)?;
-        if let Some(terminal) = terminal_replay(&tx, mutation, &fingerprint)? {
-            tx.commit()?;
-            return Ok(TerminalResourceCloseCommit::TerminalReplay(terminal));
-        }
-        if let Some(resource) =
-            resource_store::resource_patch_replay(&tx, mutation, OPERATION, &fingerprint)?
-        {
-            let terminal =
-                read_terminal(&tx, terminal_id)?.context("terminal close state is unavailable")?;
-            anyhow::ensure!(
-                terminal.lifecycle == TerminalLifecycle::Tombstoned,
-                "terminal close state is unavailable"
-            );
-            let revision = transaction_terminal_revision(&tx)?;
-            let result = serde_json::json!({
-                "terminal_id": terminal_id,
-                "incarnation": terminal.incarnation,
-                "closed": true,
-                "already_closed": true,
-            });
-            tx.commit()?;
-            return Ok(TerminalResourceCloseCommit::ResourceReplay {
-                terminal: TerminalRegistryCommit { revision, result, replayed: true },
-                resource,
-            });
-        }
-        let terminal = close_terminal_in_transaction(
-            &tx,
-            &self.generation,
-            mutation,
-            &fingerprint,
-            expected_generation,
-            expected_terminal_revision,
-            terminal_id,
-            expected_incarnation,
-        )?;
-        debug_assert!(!terminal.replayed);
-        let previous_revision = transaction_resource_revision(&tx)?;
-        anyhow::ensure!(
-            previous_revision == expected_resource_revision,
-            "resource revision conflict: expected {expected_resource_revision}, current {previous_revision}"
-        );
-        let revision = previous_revision
-            .checked_add(1)
-            .ok_or_else(|| anyhow::anyhow!("resource revision exhausted"))?;
-        let sqlite_revision =
-            i64::try_from(revision).context("resource revision exceeds SQLite range")?;
-        apply_resource_patch(&tx, &patch, sqlite_revision)?;
-        tx.execute(
-            "UPDATE meta SET value = ?1 WHERE key = 'resource_revision'",
-            [revision.to_string()],
-        )?;
-        tx.execute(
-            "INSERT INTO resource_mutations(
-                   origin, idempotency_key, operation, fingerprint, result_json,
-                   committed_revision
-                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                mutation.origin,
-                mutation.id,
-                OPERATION,
-                fingerprint,
-                resource_result_json,
-                sqlite_revision,
-            ],
-        )?;
-        append_resource_journal_record(
-            &tx,
-            revision,
-            previous_revision,
-            &mutation.origin,
-            &mutation.id,
-            OPERATION,
-            Some(&patch),
-            resource_result,
-            &resource_deltas,
-        )?;
-        resource_store::prune_resource_mutations(&tx)?;
-        let resource =
-            ResourcePatchCommit { revision, result: resource_result.clone(), replayed: false };
-        tx.commit()?;
-        Ok(TerminalResourceCloseCommit::Committed { terminal, resource })
+        terminal_replay(&self.connection.get(), mutation, &fingerprint)
     }
 
     /// Tombstone every hosted tab in one pane/screen as one SQLite unit. All
@@ -3241,7 +3183,8 @@ impl WorkspaceRegistry {
         terminals: &[(String, Option<String>)],
     ) -> anyhow::Result<TerminalBatchClose> {
         validate_terminal_batch_close(mutation, terminals)?;
-        let tx = self.connection.transaction()?;
+        let db = self.connection.get();
+        let tx = db.unchecked_transaction()?;
         let result = close_terminals_in_transaction(&tx, mutation, terminals, "topology-closed")?;
         tx.commit()?;
         Ok(result)
@@ -3250,13 +3193,14 @@ impl WorkspaceRegistry {
     #[cfg(test)]
     pub(crate) fn set_terminal_close_failure(&self, enabled: bool) -> anyhow::Result<()> {
         if enabled {
-            self.connection.execute_batch(
+            self.connection.get().execute_batch(
                 "CREATE TEMP TRIGGER cmux_test_fail_terminal_close
                  BEFORE UPDATE OF lifecycle ON terminal_hosts
                  BEGIN SELECT RAISE(ABORT, 'forced terminal close failure'); END;",
             )?;
         } else {
             self.connection
+                .get()
                 .execute_batch("DROP TRIGGER IF EXISTS cmux_test_fail_terminal_close")?;
         }
         Ok(())
@@ -3266,7 +3210,8 @@ impl WorkspaceRegistry {
         &self,
         revision: u64,
     ) -> anyhow::Result<Vec<TerminalRegistryEvent>> {
-        let mut statement = self.connection.prepare(
+        let db = self.connection.get();
+        let mut statement = db.prepare(
             "SELECT revision, kind, terminal_id, workspace_key, origin, mutation_id, result_json
              FROM terminal_events WHERE revision > ?1 ORDER BY revision ASC",
         )?;
@@ -3312,6 +3257,7 @@ impl WorkspaceRegistry {
         let fingerprint = canonical_json(fingerprint)?;
         let stored = self
             .connection
+            .get()
             .query_row(
                 "SELECT fingerprint, result_json, committed_revision
                  FROM mutations WHERE origin = ?1 AND mutation_id = ?2",
@@ -3338,6 +3284,23 @@ impl WorkspaceRegistry {
         }))
     }
 
+    /// Make this thread's deferred commits durable: one fully synced commit
+    /// (a write to `meta`, so SQLite flushes the WAL with F_FULLFSYNC). The
+    /// WAL is ordered, so it also makes every earlier commit durable
+    /// (`registry_connection::DeferredDurability`).
+    pub(crate) fn flush_deferred_commits(&mut self) -> anyhow::Result<()> {
+        debug_assert!(!registry_connection::current_thread_commits_deferred());
+        let connection = self.connection.get();
+        let tx = connection.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO meta(key, value) VALUES('durability_barrier', '1')
+             ON CONFLICT(key) DO UPDATE SET value = CAST(value AS INTEGER) + 1",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     /// Atomically replace the live ordered registry and record the mutation.
     /// Duplicate lookup intentionally precedes revision validation: a retry of
     /// a committed command must return its original result even after newer
@@ -3356,6 +3319,7 @@ impl WorkspaceRegistry {
     ) -> anyhow::Result<RegistryCommit> {
         let active_workspace = self
             .connection
+            .get()
             .query_row("SELECT value FROM meta WHERE key = 'active_workspace_id'", [], |row| {
                 row.get::<_, String>(0)
             })
@@ -3410,16 +3374,16 @@ impl WorkspaceRegistry {
             active_workspace,
             result,
             true,
+            None,
         )
     }
 
-    /// Stage a legacy workspace row inside a prepared resource effect.
-    ///
-    /// The outer effect must subsequently commit a full resource projection.
-    /// This stage deliberately leaves the public revision and event stream
-    /// untouched so one logical creation produces one public batch.
+    /// Commit a workspace-registry revision that also writes one workspace's
+    /// presentation row in the same transaction. The desired registry may be
+    /// unchanged (metadata only) or reordered (a group move). A replayed
+    /// mutation returns its original result and writes nothing.
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn commit_for_resource_effect(
+    pub fn commit_workspace_presentation(
         &mut self,
         mutation: &WorkspaceMutation,
         fingerprint: &Value,
@@ -3429,8 +3393,13 @@ impl WorkspaceRegistry {
         workspace_key: &str,
         workspaces: &[RegistryWorkspace],
         active_workspace: Option<&WorkspacePublicId>,
+        update: &WorkspacePresentationUpdate,
         result: &Value,
     ) -> anyhow::Result<RegistryCommit> {
+        update.validate()?;
+        let write = |tx: &Transaction<'_>| {
+            presentation_store::write_workspace_presentation(tx, workspace_key, update)
+        };
         self.commit_workspace_registry(
             mutation,
             fingerprint,
@@ -3441,206 +3410,14 @@ impl WorkspaceRegistry {
             workspaces,
             active_workspace,
             result,
-            false,
+            true,
+            Some(&write),
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn commit_workspace_registry(
-        &mut self,
-        mutation: &WorkspaceMutation,
-        fingerprint: &Value,
-        expected_generation: Option<&str>,
-        expected_revision: Option<u64>,
-        event_kind: &str,
-        workspace_key: &str,
-        workspaces: &[RegistryWorkspace],
-        active_workspace: Option<&WorkspacePublicId>,
-        result: &Value,
-        project_resource: bool,
-    ) -> anyhow::Result<RegistryCommit> {
-        validate_identifier("mutation id", &mutation.id)?;
-        validate_identifier("mutation origin", &mutation.origin)?;
-        let fingerprint = canonical_json(fingerprint)?;
-        let result_json = canonical_json(result)?;
-        let previous_topology =
-            project_resource.then(|| self.resource_topology_snapshot()).transpose()?;
-        let tx = self.connection.transaction()?;
-
-        if let Some((stored_fingerprint, stored_result, revision)) = tx
-            .query_row(
-                "SELECT fingerprint, result_json, committed_revision
-                 FROM mutations WHERE origin = ?1 AND mutation_id = ?2",
-                params![mutation.origin, mutation.id],
-                |row| {
-                    Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?, row.get::<_, i64>(2)?))
-                },
-            )
-            .optional()?
-        {
-            if stored_fingerprint != fingerprint {
-                anyhow::bail!(
-                    "mutation {} from {} was retried with a different payload",
-                    mutation.id,
-                    mutation.origin
-                );
-            }
-            return Ok(RegistryCommit {
-                revision: u64::try_from(revision)
-                    .context("stored mutation revision is negative")?,
-                result: serde_json::from_str(&stored_result)?,
-                replayed: true,
-            });
-        }
-
-        validate_workspace_key(workspace_key)?;
-        validate_registry(workspaces)?;
-        if let Some(expected) = expected_generation
-            && expected != self.generation
-        {
-            anyhow::bail!(
-                "workspace generation conflict: expected {expected}, current {}",
-                self.generation
-            );
-        }
-        if let Some(active_workspace) = active_workspace {
-            anyhow::ensure!(
-                workspaces.iter().any(|workspace| &workspace.public_id == active_workspace),
-                "active workspace is absent from the desired registry: {active_workspace}"
-            );
-        }
-        let (revision, _) = commit_workspace_registry_in_transaction(
-            &tx,
-            mutation,
-            &fingerprint,
-            expected_revision,
-            event_kind,
-            workspace_key,
-            workspaces,
-            &result_json,
-        )?;
-        let previous_resource_revision =
-            project_resource.then(|| transaction_resource_revision(&tx)).transpose()?;
-        let resource_revision = previous_resource_revision
-            .map(|revision| {
-                revision
-                    .checked_add(1)
-                    .ok_or_else(|| anyhow::anyhow!("resource revision exhausted"))
-            })
-            .transpose()?;
-        let sqlite_resource_revision = resource_revision
-            .map(|revision| {
-                i64::try_from(revision).context("resource revision exceeds SQLite integer range")
-            })
-            .transpose()?;
-        if let (Some(previous_topology), Some(sqlite_resource_revision)) =
-            (previous_topology.as_ref(), sqlite_resource_revision)
-        {
-            let active_screens =
-                previous_topology.active_screens.iter().cloned().collect::<HashMap<_, _>>();
-            let live_workspace_ids = workspaces
-                .iter()
-                .map(|workspace| workspace.public_id.clone())
-                .collect::<HashSet<_>>();
-            let mut resource_changes = workspaces
-                .iter()
-                .enumerate()
-                .map(|(position, workspace)| ResourceChange::UpsertWorkspace {
-                    workspace: workspace.clone(),
-                    position,
-                    active_screen: active_screens.get(&workspace.public_id).cloned().flatten(),
-                })
-                .collect::<Vec<_>>();
-            resource_changes.extend(
-                previous_topology
-                    .active_screens
-                    .iter()
-                    .filter(|(workspace_id, _)| !live_workspace_ids.contains(workspace_id))
-                    .map(|(workspace_id, _)| ResourceChange::TombstoneWorkspace {
-                        workspace_id: workspace_id.clone(),
-                    }),
-            );
-            resource_changes.push(ResourceChange::SetWorkspaceOrder {
-                workspace_ids: workspaces
-                    .iter()
-                    .map(|workspace| workspace.public_id.clone())
-                    .collect(),
-            });
-            resource_changes.push(ResourceChange::SetActiveWorkspace {
-                workspace_id: active_workspace.cloned(),
-            });
-            apply_resource_patch(
-                &tx,
-                &ResourcePatch { changes: resource_changes },
-                sqlite_resource_revision,
-            )?;
-        }
-        if project_resource {
-            if let Some(active_workspace) = active_workspace {
-                tx.execute(
-                    "INSERT INTO meta(key, value) VALUES('active_workspace_id', ?1)
-                     ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                    [active_workspace.as_str()],
-                )?;
-            } else {
-                tx.execute("DELETE FROM meta WHERE key = 'active_workspace_id'", [])?;
-            }
-        }
-        if let Some(resource_revision) = resource_revision {
-            tx.execute(
-                "UPDATE meta SET value = ?1 WHERE key = 'resource_revision'",
-                [resource_revision.to_string()],
-            )?;
-        }
-        if let (
-            Some(previous_topology),
-            Some(previous_resource_revision),
-            Some(sqlite_resource_revision),
-            Some(resource_revision),
-        ) = (
-            previous_topology.as_ref(),
-            previous_resource_revision,
-            sqlite_resource_revision,
-            resource_revision,
-        ) {
-            tx.execute(
-                "INSERT INTO resource_mutations(
-                   origin, idempotency_key, operation, fingerprint, result_json, committed_revision
-                 ) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    mutation.origin,
-                    mutation.id,
-                    event_kind,
-                    fingerprint,
-                    result_json,
-                    sqlite_resource_revision,
-                ],
-            )?;
-            let resource_deltas = normalized_workspace_resource_deltas(
-                &self.session_id,
-                workspaces,
-                active_workspace.map(WorkspacePublicId::as_str),
-                previous_topology,
-            )?;
-            append_resource_journal_record(
-                &tx,
-                resource_revision,
-                previous_resource_revision,
-                &mutation.origin,
-                &mutation.id,
-                event_kind,
-                None,
-                result,
-                &resource_deltas,
-            )?;
-            resource_store::prune_resource_mutations(&tx)?;
-        }
-        tx.commit()?;
-        Ok(RegistryCommit { revision, result: result.clone(), replayed: false })
-    }
-
     pub fn events_after(&self, revision: u64) -> anyhow::Result<Vec<RegistryEvent>> {
-        let mut statement = self.connection.prepare(
+        let db = self.connection.get();
+        let mut statement = db.prepare(
             "SELECT revision, kind, workspace_key, origin, mutation_id, result_json
              FROM workspace_events WHERE revision > ?1 ORDER BY revision ASC",
         )?;
@@ -3683,6 +3460,7 @@ impl WorkspaceRegistry {
         validate_identifier("projection subject", subject_key)?;
         let stored = self
             .connection
+            .get()
             .query_row(
                 "SELECT schema_version, projection_revision, payload
                  FROM frontend_projections
@@ -3734,7 +3512,8 @@ impl WorkspaceRegistry {
             "schema_version": schema_version,
             "projection": projection,
         }))?;
-        let tx = self.connection.transaction()?;
+        let db = self.connection.get();
+        let tx = db.unchecked_transaction()?;
         if let Some((stored_fingerprint, result_json)) = tx
             .query_row(
                 "SELECT fingerprint, result_json FROM projection_mutations
@@ -3801,13 +3580,14 @@ impl WorkspaceRegistry {
             projection: projection.clone(),
         };
         tx.execute(
-            "INSERT INTO projection_mutations(origin, mutation_id, fingerprint, result_json)
-             VALUES(?1, ?2, ?3, ?4)",
+            "INSERT INTO projection_mutations(origin, mutation_id, fingerprint, result_json, actor)
+             VALUES(?1, ?2, ?3, ?4, ?5)",
             params![
                 mutation.origin,
                 mutation.id,
                 fingerprint,
-                canonical_json(&serde_json::to_value(&stored)?)?
+                canonical_json(&serde_json::to_value(&stored)?)?,
+                mutation.actor.wire(),
             ],
         )?;
         tx.commit()?;
@@ -3824,20 +3604,81 @@ fn mark_journal_auto_vacuum_migrated(connection: &Connection) -> anyhow::Result<
     Ok(())
 }
 
+/// A legacy registry is converted to incremental auto-vacuum only while its
+/// live data is at most this many bytes. VACUUM rewrites every live page while
+/// the caller holds the registry (in WAL mode it writes them all to the WAL):
+/// a registry that grew to 10.7 GB without journal maintenance would stall
+/// its owner for minutes, so every client read "not connected" (cx-4bd8m).
+/// Above the bound the conversion is skipped; sealing still deletes archived
+/// journal rows and SQLite reuses their pages, so the file stops growing once
+/// sealing keeps up, but it does not shrink. Sealed segments stay in this
+/// database, so a large registry may never fall under the bound: giving its
+/// free pages back needs a compaction that does not hold the registry.
+const LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Debug builds only: overrides [`LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES`], so
+/// behavior tests through the binary need no large fixture.
+#[cfg(debug_assertions)]
+const LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES_TEST_ENV: &str =
+    "CMUX_TUI_TEST_LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES";
+
+fn legacy_auto_vacuum_max_live_bytes() -> u64 {
+    #[cfg(debug_assertions)]
+    if let Some(bytes) = std::env::var(LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES_TEST_ENV)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+    {
+        return bytes;
+    }
+    LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES
+}
+
+/// The registry's live data in bytes: every page but the free ones. Reads
+/// only the database header, so it is cheap at any size.
+fn registry_live_bytes(connection: &Connection) -> anyhow::Result<u64> {
+    let pragma = |name: &str| -> anyhow::Result<u64> {
+        let value =
+            connection.query_row(&format!("PRAGMA {name}"), [], |row| row.get::<_, i64>(0))?;
+        Ok(u64::try_from(value).unwrap_or(0))
+    };
+    let pages = pragma("page_count")?.saturating_sub(pragma("freelist_count")?);
+    Ok(pages.saturating_mul(pragma("page_size")?))
+}
+
+/// What [`migrate_journal_auto_vacuum`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AutoVacuumMigration {
+    /// Already incremental (now marked), or marked before.
+    NotNeeded,
+    /// Converted with one full VACUUM.
+    Converted,
+    /// A legacy registry with this many live bytes, above the bound: not
+    /// converted, and asked again on the next call.
+    Deferred { live_bytes: u64 },
+}
+
 /// Convert registries created before journal maintenance to incremental
 /// auto-vacuum once. SQLite applies the auto-vacuum mode change during VACUUM;
 /// the marker keeps reopening an existing registry from repeating that work.
-fn migrate_journal_auto_vacuum(connection: &Connection) -> anyhow::Result<bool> {
+/// A legacy registry with live data above [`LEGACY_AUTO_VACUUM_MAX_LIVE_BYTES`]
+/// is not converted (`Deferred`).
+fn migrate_journal_auto_vacuum(connection: &Connection) -> anyhow::Result<AutoVacuumMigration> {
     if meta_value(connection, JOURNAL_AUTO_VACUUM_META_KEY)?.is_some() {
-        return Ok(false);
+        return Ok(AutoVacuumMigration::NotNeeded);
     }
     let auto_vacuum = connection.query_row("PRAGMA auto_vacuum", [], |row| row.get::<_, i64>(0))?;
-    if auto_vacuum != 2 {
-        eprintln!("cmux-tui: migrating session journal to incremental auto-vacuum");
-        connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")?;
+    if auto_vacuum == 2 {
+        mark_journal_auto_vacuum_migrated(connection)?;
+        return Ok(AutoVacuumMigration::NotNeeded);
     }
+    let live_bytes = registry_live_bytes(connection)?;
+    if live_bytes > legacy_auto_vacuum_max_live_bytes() {
+        return Ok(AutoVacuumMigration::Deferred { live_bytes });
+    }
+    eprintln!("cmux-tui: migrating session journal to incremental auto-vacuum");
+    connection.execute_batch("PRAGMA auto_vacuum=INCREMENTAL; VACUUM;")?;
     mark_journal_auto_vacuum_migrated(connection)?;
-    Ok(auto_vacuum != 2)
+    Ok(AutoVacuumMigration::Converted)
 }
 
 fn require_resource_effect_pepper_id(
@@ -3984,6 +3825,17 @@ const JOURNAL_HISTORY_TABLES: [&str; 7] = [
     "journal_segment_kinds",
 ];
 
+/// Idempotency ledgers: one row per committed mutation, holding its result
+/// for a retry of the same `(origin, mutation_id)`. They are read only by
+/// that key and could reach 1 GB (a nightly's `projection_mutations`), so the
+/// open-time check skips them like journal history and touches their newest
+/// row and key instead; the maintenance worker bounds and scans them
+/// (`mutation_ledger_retention`).
+/// `resource_mutations` is not one of them: it is pruned on open and its
+/// terminal-defaults rows are restored state.
+const MUTATION_LEDGER_TABLES: [&str; 3] =
+    ["mutations", "projection_mutations", "terminal_mutations"];
+
 /// Structural check of the registry state on open. An unscoped quick_check
 /// reads every page of the file, so its cost tracked total journal history;
 /// checking each state table and its indexes keeps startup proportional to
@@ -3997,11 +3849,16 @@ fn check_registry_integrity(connection: &Connection) -> anyhow::Result<()> {
         )?;
         statement.query_map([], |row| row.get::<_, String>(0))?.collect::<Result<Vec<_>, _>>()?
     };
-    for table in tables.iter().filter(|table| !JOURNAL_HISTORY_TABLES.contains(&table.as_str())) {
+    let skipped = |table: &str| {
+        JOURNAL_HISTORY_TABLES.contains(&table)
+            || MUTATION_LEDGER_TABLES.contains(&table)
+            || mutation_ledger_retention::is_quarantined_ledger(table)
+    };
+    for table in tables.iter().filter(|table| !skipped(table.as_str())) {
         let pragma = format!("PRAGMA quick_check('{}')", table.replace('\'', "''"));
         let result: String = connection.query_row(&pragma, [], |row| row.get(0))?;
         if result != "ok" {
-            return Err(RegistryIntegrityFailure { report: result }.into());
+            anyhow::bail!("workspace registry integrity check failed: {result}");
         }
     }
     // History is validated incrementally when replayed. Touch only each
@@ -4018,6 +3875,15 @@ fn check_registry_integrity(connection: &Connection) -> anyhow::Result<()> {
         let query = format!("SELECT 1 FROM {table} ORDER BY {order} DESC LIMIT 1");
         let _: Option<i64> = connection.query_row(&query, [], |row| row.get(0)).optional()?;
     }
+    for table in MUTATION_LEDGER_TABLES {
+        if !tables.iter().any(|name| name.as_str() == table) {
+            continue;
+        }
+        for order in ["rowid DESC", "origin DESC, mutation_id DESC"] {
+            let query = format!("SELECT 1 FROM {table} ORDER BY {order} LIMIT 1");
+            let _: Option<i64> = connection.query_row(&query, [], |row| row.get(0)).optional()?;
+        }
+    }
     Ok(())
 }
 
@@ -4031,6 +3897,9 @@ fn checkpoint_and_truncate_wal(connection: &Connection) -> anyhow::Result<()> {
 }
 
 fn create_workspace_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
+    presentation_store::create_presentation_schema(transaction)?;
+    screen_store::create_screen_schema(transaction)?;
+    crate::state::store::create_state_schema(transaction)?;
     transaction.execute_batch(
         "CREATE TABLE IF NOT EXISTS workspaces (
            workspace_key TEXT PRIMARY KEY NOT NULL,
@@ -4146,7 +4015,9 @@ fn create_terminal_schema(transaction: &Transaction<'_>) -> anyhow::Result<()> {
            ON terminal_events(terminal_id, revision);",
     )?;
     idle_policy_store::create_terminal_idle_policy_schema(transaction)?;
-    terminal_unplaced_store::create_terminal_unplaced_schema(transaction)?;
+    terminal_keep_store::create_terminal_keep_schema(transaction)?;
+    terminal_resume_store::create_terminal_resume_schema(transaction)?;
+    relaunch_store::create_schema(transaction)?;
     Ok(())
 }
 
@@ -4172,6 +4043,30 @@ fn terminal_hosts_has_on_exit_column(connection: &Connection) -> anyhow::Result<
         }
     }
     Ok(false)
+}
+
+fn resource_agent_hook_state_has_ended_at_column(connection: &Connection) -> anyhow::Result<bool> {
+    let mut statement = connection.prepare("PRAGMA table_info(resource_agent_hook_state)")?;
+    let mut rows = statement.query([])?;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, String>(1)? == "ended_at_ms" {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Add the hook fence's incarnation boundary to registries created before
+/// the column existed. Existing fences have no known boundary (NULL), which
+/// lets a same-id `SessionStart` resume an ended session.
+fn migrate_resource_agent_hook_state_add_ended_at(
+    transaction: &Transaction<'_>,
+) -> anyhow::Result<()> {
+    transaction.execute_batch(
+        "ALTER TABLE resource_agent_hook_state ADD COLUMN ended_at_ms INTEGER
+           CHECK(ended_at_ms IS NULL OR ended_at_ms >= 0);",
+    )?;
+    Ok(())
 }
 
 /// Add the per-terminal exit policy to registries created before the column
@@ -4439,6 +4334,10 @@ fn normalized_workspace_resource_deltas(
                     "index":u32::try_from(index)
                         .context("workspace index exceeds public uint32 range")?,
                     "focused":active_workspace == Some(workspace.public_id.as_str()),
+                    "extra":crate::resource_name::workspace_name_extra(
+                        workspace.name_source,
+                        workspace.name_revision,
+                    ),
                 },
             }))
         })
@@ -4561,18 +4460,16 @@ fn close_terminal_in_transaction(
             "already_closed": true,
         });
         let result_json = canonical_json(&result)?;
-        transaction.execute(
-            "INSERT INTO terminal_mutations(
-               origin, mutation_id, fingerprint, result_json, committed_revision
-             ) VALUES(?1, ?2, ?3, ?4, ?5)",
-            params![
-                mutation.origin,
-                mutation.id,
-                fingerprint,
-                result_json,
-                i64::try_from(current_revision)
-                    .context("terminal revision exceeds SQLite integer range")?,
-            ],
+        let revision = i64::try_from(current_revision)
+            .context("terminal revision exceeds SQLite integer range")?;
+        let ledger = mutation_ledger::KeyedLedger::Terminal;
+        mutation_ledger::insert_keyed_mutation(
+            transaction,
+            ledger,
+            mutation,
+            fingerprint,
+            &result_json,
+            revision,
         )?;
         return Ok(TerminalRegistryCommit { revision: current_revision, result, replayed: false });
     }
@@ -4599,12 +4496,9 @@ fn close_terminal_in_transaction(
         "UPDATE meta SET value = ?1 WHERE key = 'terminal_revision'",
         [revision.to_string()],
     )?;
-    transaction.execute(
-        "INSERT INTO terminal_mutations(
-           origin, mutation_id, fingerprint, result_json, committed_revision
-         ) VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![mutation.origin, mutation.id, fingerprint, result_json, sqlite_revision],
-    )?;
+    let ledger = mutation_ledger::KeyedLedger::Terminal;
+    let row = (fingerprint, result_json.as_str(), sqlite_revision);
+    mutation_ledger::insert_keyed_mutation(transaction, ledger, mutation, row.0, row.1, row.2)?;
     transaction.execute(
         "INSERT INTO terminal_events(
            revision, kind, terminal_id, workspace_key, origin, mutation_id, result_json
@@ -4706,108 +4600,6 @@ fn close_terminals_in_transaction(
         )?;
     }
     Ok(TerminalBatchClose { revision, closed })
-}
-
-#[allow(clippy::too_many_arguments)]
-fn commit_workspace_registry_in_transaction(
-    transaction: &Transaction<'_>,
-    mutation: &WorkspaceMutation,
-    fingerprint: &str,
-    expected_revision: Option<u64>,
-    event_kind: &str,
-    workspace_key: &str,
-    workspaces: &[RegistryWorkspace],
-    result_json: &str,
-) -> anyhow::Result<(u64, TerminalBatchClose)> {
-    validate_identifier("mutation id", &mutation.id)?;
-    validate_identifier("mutation origin", &mutation.origin)?;
-    validate_workspace_key(workspace_key)?;
-    validate_registry(workspaces)?;
-    let current = transaction_revision(transaction)?;
-    if let Some(expected) = expected_revision
-        && expected != current
-    {
-        anyhow::bail!("workspace revision conflict: expected {expected}, current {current}");
-    }
-    let revision =
-        current.checked_add(1).ok_or_else(|| anyhow::anyhow!("workspace revision exhausted"))?;
-    let sqlite_revision =
-        i64::try_from(revision).context("workspace revision exceeds SQLite integer range")?;
-    for workspace in workspaces {
-        let was_tombstoned = transaction
-            .query_row(
-                "SELECT tombstoned FROM workspaces WHERE workspace_key = ?1",
-                [&workspace.key],
-                |row| row.get::<_, i64>(0),
-            )
-            .optional()?;
-        anyhow::ensure!(
-            was_tombstoned != Some(1),
-            "tombstoned workspace key cannot be reused: {}",
-            workspace.key
-        );
-    }
-
-    // Terminals are session-owned. Their workspace_key records their latest
-    // canonical placement but is intentionally allowed to outlive that
-    // workspace, so closing a workspace removes views without terminating the
-    // underlying terminal.
-    let terminal_batch =
-        TerminalBatchClose { revision: transaction_terminal_revision(transaction)?, closed: 0 };
-    transaction.execute(
-        "UPDATE workspaces SET tombstoned = 1, position = NULL,
-         updated_revision = ?1, deleted_revision = ?1
-         WHERE tombstoned = 0",
-        [sqlite_revision],
-    )?;
-    // Tombstone first to release the partial unique position index, then
-    // upsert the complete desired order in this same transaction.
-    for (position, workspace) in workspaces.iter().enumerate() {
-        transaction.execute(
-            "INSERT INTO workspaces(
-               workspace_key, numeric_id, name, group_key, position, tombstoned,
-               created_revision, updated_revision, deleted_revision
-             ) VALUES(?1, ?2, ?3, ?4, ?5, 0, ?6, ?6, NULL)
-             ON CONFLICT(workspace_key) DO UPDATE SET
-               numeric_id=excluded.numeric_id,
-               name=excluded.name,
-               group_key=excluded.group_key,
-               position=excluded.position,
-               tombstoned=0,
-               updated_revision=excluded.updated_revision,
-               deleted_revision=NULL",
-            params![
-                workspace.key,
-                i64::try_from(workspace.id).context("workspace id exceeds SQLite range")?,
-                workspace.name,
-                workspace.group_key,
-                i64::try_from(position).context("workspace position exceeds SQLite range")?,
-                sqlite_revision
-            ],
-        )?;
-    }
-    transaction
-        .execute("UPDATE meta SET value = ?1 WHERE key = 'revision'", [revision.to_string()])?;
-    transaction.execute(
-        "INSERT INTO mutations(
-           origin, mutation_id, fingerprint, result_json, committed_revision
-         ) VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![mutation.origin, mutation.id, fingerprint, result_json, sqlite_revision],
-    )?;
-    transaction.execute(
-        "INSERT INTO workspace_events(
-           revision, kind, workspace_key, origin, mutation_id, result_json
-         ) VALUES(?1, ?2, ?3, ?4, ?5, ?6)",
-        params![
-            sqlite_revision,
-            event_kind,
-            workspace_key,
-            mutation.origin,
-            mutation.id,
-            result_json
-        ],
-    )?;
-    Ok((revision, terminal_batch))
 }
 
 fn validate_registry(workspaces: &[RegistryWorkspace]) -> anyhow::Result<()> {
@@ -4921,32 +4713,27 @@ fn validate_terminal_transition(
     Ok(())
 }
 
-fn require_live_workspace(connection: &Connection, workspace_key: &str) -> anyhow::Result<()> {
-    let live = connection
-        .query_row(
-            "SELECT 1 FROM workspaces WHERE workspace_key = ?1 AND tombstoned = 0",
-            [workspace_key],
-            |_| Ok(()),
-        )
-        .optional()?;
-    if live.is_none() {
-        anyhow::bail!("terminal workspace is missing or closed: {workspace_key}");
-    }
-    Ok(())
-}
-
 type StoredTerminal = (String, String, Option<String>, String, String, Option<String>, String);
 
 fn terminal_from_stored(stored: StoredTerminal) -> anyhow::Result<RegistryTerminal> {
     let (terminal_id, workspace_key, incarnation, lifecycle, launch_spec, exit, on_exit) = stored;
+    let mut launch_spec: Value = serde_json::from_str(&launch_spec)?;
+    let marked = launch_spec
+        .as_object_mut()
+        .and_then(|object| object.remove(SHELL_ON_EXIT_MARKER))
+        .is_some_and(|marker| marker == "shell");
+    let on_exit = match TerminalOnExit::parse(&on_exit)? {
+        TerminalOnExit::Keep if marked => TerminalOnExit::Shell,
+        policy => policy,
+    };
     Ok(RegistryTerminal {
         terminal_id,
         workspace_key,
         incarnation,
         lifecycle: TerminalLifecycle::parse(&lifecycle)?,
-        launch_spec: serde_json::from_str(&launch_spec)?,
+        launch_spec,
         exit: exit.map(|value| serde_json::from_str(&value)).transpose()?,
-        on_exit: TerminalOnExit::parse(&on_exit)?,
+        on_exit,
     })
 }
 
@@ -5006,7 +4793,7 @@ fn terminal_replay(
     }))
 }
 
-fn validate_identifier(label: &str, value: &str) -> anyhow::Result<()> {
+pub(crate) fn validate_identifier(label: &str, value: &str) -> anyhow::Result<()> {
     if value.trim().is_empty() {
         anyhow::bail!("{label} cannot be empty");
     }
@@ -5068,49 +4855,13 @@ pub(crate) fn canonical_json(value: &Value) -> anyhow::Result<String> {
     Ok(output)
 }
 
-fn preflight_unsupported_schema(
-    database_path: &Path,
-) -> Option<UnsupportedWorkspaceRegistrySchema> {
-    // This probe only improves a writer-conflict error. Initialization remains
-    // authoritative, so read-only I/O and SQL failures must not block startup.
-    try_preflight_unsupported_schema(database_path).ok().flatten()
-}
-
-fn try_preflight_unsupported_schema(
-    database_path: &Path,
-) -> anyhow::Result<Option<UnsupportedWorkspaceRegistrySchema>> {
-    let connection = open_registry_database_read_only(database_path)?;
-    connection.busy_timeout(std::time::Duration::from_millis(500))?;
-    let has_meta: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta')",
-        [],
-        |row| row.get(0),
-    )?;
-    if !has_meta {
-        return Ok(None);
-    }
-    let Some(found) = meta_value(&connection, "schema_version")? else {
-        return Ok(None);
-    };
-    let found = found.parse::<i64>().context("workspace registry schema is invalid")?;
-    if found <= SCHEMA_VERSION {
-        return Ok(None);
-    }
-    Ok(Some(UnsupportedWorkspaceRegistrySchema {
-        found,
-        newest_supported: SCHEMA_VERSION,
-        database_path: Some(database_path.to_path_buf()),
-        registry_id: meta_value(&connection, "registry_id")?,
-    }))
-}
-
-fn meta_value(connection: &Connection, key: &str) -> anyhow::Result<Option<String>> {
+pub(crate) fn meta_value(connection: &Connection, key: &str) -> anyhow::Result<Option<String>> {
     Ok(connection
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |row| row.get(0))
         .optional()?)
 }
 
-fn required_meta(connection: &Connection, key: &str) -> anyhow::Result<String> {
+pub(crate) fn required_meta(connection: &Connection, key: &str) -> anyhow::Result<String> {
     meta_value(connection, key)?
         .ok_or_else(|| anyhow::anyhow!("workspace registry is missing {key}"))
 }
@@ -5136,7 +4887,7 @@ fn current_resource_revision(connection: &Connection) -> anyhow::Result<u64> {
     required_meta(connection, "resource_revision")?.parse().context("resource revision is invalid")
 }
 
-fn transaction_resource_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
+pub(crate) fn transaction_resource_revision(transaction: &Transaction<'_>) -> anyhow::Result<u64> {
     let value: String = transaction.query_row(
         "SELECT value FROM meta WHERE key = 'resource_revision'",
         [],
@@ -5272,6 +5023,7 @@ fn prepare_terminal_host_root_for_reset(
         .filter(|(_, record)| record.record_version >= 2)
         .map(|(record_path, record)| terminal_host_live_marker_path(record_path, record))
         .collect::<HashSet<_>>();
+    crate::terminal_host_runtime::sweep_released_pty_locks(root);
     for entry in fs::read_dir(root)
         .with_context(|| format!("read terminal host state {}", root.display()))?
     {
@@ -5628,7 +5380,7 @@ pub(crate) fn is_canonical_workspace_key(value: &str) -> bool {
         })
 }
 
-struct SessionLease {
+pub(crate) struct SessionLease {
     file: File,
     path: PathBuf,
     coordinator_waiter_dir: Option<PathBuf>,
@@ -6122,3 +5874,15 @@ impl Drop for SessionLease {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod receipt_env_tests;
+
+#[cfg(test)]
+mod personal_tests;
+
+#[cfg(test)]
+mod actor_migration_tests;
+
+#[cfg(test)]
+mod workspace_name_tests;

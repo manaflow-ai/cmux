@@ -51,28 +51,12 @@ jobs:
     steps:
       - name: Validate the kept test
         run: python3 tests/test_kept.py
-      - name: Run the CLI lane
+      - name: Run the no-socket lane
         run: scripts/ci/run_python_test_lane.py --lane macos-cli-no-socket
 """
 
 
 class RegistryBlastRadiusTests(unittest.TestCase):
-    def test_cli_product_lane_selects_the_hook_spool_regression(self) -> None:
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "scripts/ci/run_python_test_lane.py"),
-             "--lane", "macos-cli-product", "--list"],
-            cwd=ROOT, capture_output=True, text=True, check=True,
-        )
-        self.assertEqual(
-            result.stdout.splitlines(),
-            ["tests/test_claude_hook_spool.py", "tests/test_cli_hooks_setup_arguments.py"],
-        )
-        errors, _, _ = validator.validate(
-            ROOT,
-            added={"tests/test_claude_hook_spool.py", "tests/test_cli_hooks_setup_arguments.py"},
-        )
-        self.assertEqual(errors, [])
-
     def make_root(self, *, tests: list[str], registry: str) -> Path:
         root = Path(tempfile.mkdtemp(prefix="cmux-test-execution-registry-"))
         self.addCleanup(shutil.rmtree, root, ignore_errors=True)
@@ -303,6 +287,20 @@ class RegistryBlastRadiusTests(unittest.TestCase):
 
         errors, _, _ = validator.validate(root, added=set())
         self.assertEqual(errors, [])
+
+    def test_write_only_registers_the_named_tests(self) -> None:
+        """The pre-commit hook passes only the commit's own tests (#21946): registering every
+        unregistered test the base carries wrote the same entries into every pull request."""
+        root = self.make_root(tests=["test_kept.py", "test_base.py", "test_mine.py"], registry=self.kept_registry())
+        workflow = root / ".github" / "workflows" / "ci-guards.yml"
+        workflow.write_text(
+            GUARD_WORKFLOW + "      - run: python3 tests/test_base.py\n      - run: python3 tests/test_mine.py\n",
+            encoding="utf-8",
+        )
+
+        self.assertEqual(validator.register_derivable(root, only={"tests/test_mine.py"}), ["tests/test_mine.py"])
+        self.assertEqual(validator.register_derivable(root, only=set()), [])
+        self.assertEqual(validator.register_derivable(root), ["tests/test_base.py"])  # unrestricted, as before
 
     def test_write_leaves_a_test_no_workflow_runs_for_a_person_to_place(self) -> None:
         root = self.make_root(tests=["test_kept.py", "test_orphan.py"], registry=self.kept_registry())
@@ -676,7 +674,6 @@ class LaneRunnerTests(unittest.TestCase):
         workflow = ["run: python3 scripts/verify-local.py --jobs 4\n"]
         discovered = validator.recipe_tests(workflow)
         self.assertIn("tests/test_normalize_pbxproj.py", discovered)
-        self.assertIn("tests/test_ui_fuzzer_engine.py", discovered)
 
 
 if __name__ == "__main__":

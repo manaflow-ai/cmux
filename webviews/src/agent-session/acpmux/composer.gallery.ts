@@ -1,0 +1,2094 @@
+// l10n-allow-file: gallery fixtures (sample drafts and chats), not shipped UI.
+// The composer's states (Composer.tsx, ComposerPickers.tsx, ComposerContext.tsx: the prompt,
+// the mode and model chips, the location row, Send and Stop), through the pane's own inputs: the
+// `ready` answer's draft and new-chat fields, and the snapshot.
+import { agentPaneEntry } from "../../gallery/format";
+import { minutesAgo } from "../../gallery/clock";
+import { assistant, CATALOG, chat, CWD, noChat, session, summary, user } from "../../gallery/fixtures/acpmux";
+import type { PlayContext } from "../../gallery/play";
+import type { AcpmuxSnapshot } from "./model";
+import type { SessionPullRequest } from "./sessionList";
+import { composerStatePlays } from "./composerStatePlays";
+
+// Claude desktop's box (Leo 2026-10-20): no Send until there is a draft, then Send comes in after the
+// mic, which moves one slot left. The plays that start a draft from an empty prompt measure that move.
+const SEND_ARRIVES = {
+  layoutShiftMax: {
+    value: 0.001,
+    reason: "Send comes in after the mic with the draft's first letter, moving the mic one slot left (0.0002).",
+  },
+};
+
+/// The one model button (Leo 2026-10-20: "Opus 5.5  Medium"): it names the model and its effort and
+/// opens the one menu, whose Effort row opens the levels beside it.
+const MODEL_BUTTON = { selector: ".acpmux-model .acpmux-picker-button" };
+const MODEL_DETAIL = ".acpmux-model .acpmux-model-detail:not(.acpmux-fit-label)";
+
+async function openModelMenu(ctx: PlayContext) {
+  await ctx.click(MODEL_BUTTON);
+  await ctx.waitFor(() => ctx.document.querySelector('.acpmux-quick-menu [role="menuitemradio"]'));
+}
+
+/// Opens the model menu, then its Effort submenu; resolves with the submenu's popup.
+async function openEffortMenu(ctx: PlayContext): Promise<HTMLElement> {
+  await openModelMenu(ctx);
+  return openEffortSubmenu(ctx);
+}
+
+/// With the model menu open, opens its Effort submenu (pressing the model button again would close
+/// the menu); resolves with the submenu's popup.
+async function openEffortSubmenu(ctx: PlayContext): Promise<HTMLElement> {
+  // A submenu row opens on hover or from the keyboard: Base UI's submenu trigger ignores a mouse
+  // press while it opens on hover. Enter on the focused row opens it, as a keyboard user does.
+  await ctx.focus({ role: "menuitem", name: /^Effort/ });
+  await ctx.press("Enter");
+  let levels: HTMLElement | undefined;
+  await ctx.waitFor(() => {
+    levels = [...ctx.document.querySelectorAll<HTMLElement>(".acpmux-quick-menu")].find(
+      // The submenu is the quick menu with no submenu rows of its own (the main one has Effort's).
+      (menu) => !menu.querySelector(".acpmux-quick-sub") && menu.querySelector('[role="menuitemradio"]') !== null,
+    );
+    return levels;
+  });
+  return levels!;
+}
+
+const working = [user("Add retries", 1), assistant("Reading the helper…", 0.5, { streaming: true })];
+// Three prompts waiting for the running turn.
+const waiting = [
+  { id: "q1", prompt: "Then add a test for the 429 path" },
+  { id: "q2", prompt: "And update the README" },
+  { id: "q3", prompt: "Run the whole suite" },
+];
+
+// A screenshot-like picture (a title bar, a sidebar and lines of text) in `hue`, as a data URL, so
+// a queued prompt's thumbnails draw without acpmux.
+const shot = (hue: number, width = 1440, height = 900) =>
+  `data:image/svg+xml,${encodeURIComponent(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}">` +
+      `<rect width="100%" height="100%" fill="hsl(${hue} 30% 16%)"/>` +
+      `<rect width="100%" height="7%" fill="hsl(${hue} 30% 26%)"/>` +
+      `<rect width="22%" height="100%" fill="hsl(${hue} 30% 24%)"/>` +
+      [0, 1, 2, 3, 4, 5]
+        .map(
+          (line) =>
+            `<rect x="27%" y="${14 + line * 11}%" width="${30 + ((line * 37) % 40)}%" height="3%" fill="hsl(${hue} 70% 62%)"/>`,
+        )
+        .join("") +
+      "</svg>",
+  )}`;
+// Another agent's message waiting behind the turn (Leo, 2026-10-21: it drew as the person's prompt).
+const QUEUED_MESSAGE =
+  "**Rebase onto #23738** before you push: it moves the queue rows.\n\n- `ComposerQueue.tsx` changes\n- the gallery cases too";
+// A prompt queued with two screenshots (Leo, 2026-10-21: "do queued messages have pics?").
+const pictured = {
+  id: "q1",
+  prompt: "Why does the sidebar overlap the toolbar here?",
+  images: [
+    { id: "a".repeat(64), mimeType: "image/svg+xml", name: "sidebar.png", src: shot(220) },
+    { id: "b".repeat(64), mimeType: "image/svg+xml", name: "image.png", src: shot(150, 2458, 1180) },
+  ],
+};
+
+// A turn that took two steers, one the agent read and one it has not yet, and a prompt sent now
+// to an agent that cannot steer (it goes on with the turn).
+const steerMarks = () =>
+  chat(
+    [
+      user("Add retries", 6),
+      user("Use the cache dir, not tmp", 5, { steer: "landed" }),
+      assistant("Using the cache dir now.", 4),
+      user("Stop and fix the space thing first", 3, { continues: true }),
+      assistant("Fixing the space handling…", 2),
+      user("Also keep the old flag working", 1, { steer: "waiting", steerPromptId: "p-steer" }),
+      assistant("Reading the flag parser…", 0.5, { streaming: true }),
+    ],
+    { isWorking: true },
+  );
+
+// Two steers the agent has not read yet, one after the other (Leo's report, 2026-10-21): each one's
+// clock and Send now sit at its bubble's left, and the pair is as tall as two prompts.
+const waitingSteers = () =>
+  chat(
+    [
+      user("Add retries", 6),
+      assistant("Adding retries to the fetch loop…", 3, { streaming: true }),
+      user("Use the cache dir, not tmp", 1, { steer: "waiting", steerPromptId: "p-steer-1" }),
+      user("Also keep the old flag working", 0.5, { steer: "waiting", steerPromptId: "p-steer-2" }),
+    ],
+    { isWorking: true },
+  );
+
+// A running turn of an agent that steers (Claude Code, Codex) or not (acpmux `steering`).
+const steering = (steers: boolean) => {
+  const running = chat(working, { isWorking: true });
+  return { ...running, summary: { ...running.summary!, steering: steers } };
+};
+
+// A new chat in CWD beside a recent chat there with a PR (the suggested prompt's source).
+const suggesting = (pr: Pick<SessionPullRequest, "state" | "checks">) =>
+  noChat(
+    [
+      session({
+        sessionId: "older",
+        title: "Retry failed uploads",
+        cwd: CWD,
+        updatedAt: Date.now() - 60 * 60 * 1000,
+        turnCount: 6,
+        pullRequest: { number: 4182, title: "Retry failed uploads with backoff", ...pr } as SessionPullRequest,
+      }),
+    ],
+    { summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" } },
+  );
+
+// A chat started without a project lives in cmux's agent home, one UUID folder per chat.
+const AGENT_HOME = "/Users/you/Library/Application Support/cmux/agent-home/6b16a112-289d-4467-9675-8e6feee99481";
+
+const finished = [
+  user("Add retries with backoff to the fetch helper", 10),
+  assistant("Done: GETs retry, POSTs only with a policy.", 9),
+  summary(9, { status: "completed" }),
+];
+
+/// Pastes files into the prompt as the browser does: a paste event whose clipboardData is a real
+/// DataTransfer, so the prompt's paste handler can read it (getData) as it reads a person's paste.
+function pasteFiles(ctx: PlayContext, files: File[]): void {
+  const view = ctx.document.defaultView!;
+  const data = new view.DataTransfer();
+  for (const file of files) data.items.add(file);
+  const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+  Object.defineProperty(paste, "clipboardData", { value: data });
+  ctx.find({ selector: ".acpmux-md" }).dispatchEvent(paste);
+}
+
+// A side session `/btw` opened: the question and its answer, its composer replying in it.
+const sideSession = (() => {
+  const side = chat(
+    [
+      user("Why did the retry test flake?", 2),
+      assistant("The backoff timer raced the mocked clock: the first retry waited 0 ms.", 1),
+    ],
+    { title: "Why did the retry test flake?", model: "claude-haiku-4-5" },
+  );
+  return { ...side, sessions: side.sessions.map((entry) => ({ ...entry, side: true })) };
+})();
+// A chat beside others, for the @ picker (Leo's Claude desktop screenshot, 2026-10-19): what
+// `@proje` finds among chats, folders and the chat folder's files.
+function mentionChat() {
+  const base = chat(finished);
+  return {
+    ...base,
+    sessions: [
+      ...base.sessions,
+      session({
+        sessionId: "0cfd5322-a913-4e01-b71c-aaf0edfb4de8",
+        title: "Resume: projects-70 coordinator (0cfd5322)",
+        cwd: "/Users/you/Projects",
+        updatedAt: minutesAgo(12),
+      }),
+      session({
+        sessionId: "ccd31935-1f2e-4a5b-8c7d-6e5f4a3b2c1d",
+        title: "Resume: parity + mg-lint session (ccd31935)",
+        cwd: "/Users/you/code/mg-lint",
+        updatedAt: minutesAgo(30),
+      }),
+      session({ sessionId: "7d1c2b3a-4e5f-4061-8a9b-0c1d2e3f4a5b", title: "Fix the dock", updatedAt: minutesAgo(3) }),
+    ],
+  };
+}
+const MENTION_FILES = {
+  root: CWD,
+  results: [
+    { path: "terminal-lab/ios/project.yml", matches: [17, 18, 19, 20, 21] },
+    { path: "tools/cmux-backlog/.project-number", matches: [20, 21, 22, 23, 24] },
+    { path: "tools/cmux-backlog/sync_project.py", matches: [24, 25, 26, 27, 28] },
+    { path: "plans/feat-resume/claude/projects/a5107a2b.jsonl", matches: [25, 26, 27, 28, 29] },
+    { path: "cmux-code/python/pyproject.toml", matches: [19, 20, 21, 22, 23] },
+    { path: "cmux-lite/CmuxTransport/Sources/JSONValue.swift", matches: [] },
+  ],
+};
+
+const composerControls = {
+  configOptions: [
+    {
+      id: "thought_level",
+      name: "Speed",
+      category: "thought_level",
+      currentValue: "medium-fast",
+      options: [
+        { value: "slow", name: "Slow" },
+        { value: "medium-fast", name: "Medium Fast" },
+        { value: "fast", name: "Fast" },
+      ],
+    },
+  ],
+  modes: {
+    currentModeId: "bypassPermissions",
+    availableModes: [
+      { id: "ask", name: "Ask before edits", description: "Review changes before they run" },
+      { id: "bypassPermissions", name: "Full access", description: "Run actions without approval" },
+    ],
+  },
+};
+
+// A Claude chat as Leo's app shows it (2026-10-13): the agent names its model with the vendor
+// ("Claude Opus 5.5"), the access mode is the default, nothing used yet, on this Mac.
+function footerChat(mode: "default" | "full-access") {
+  const base = chat(finished);
+  return {
+    ...base,
+    catalog: CATALOG.map((entry) =>
+      entry.id === "claude"
+        ? {
+            ...entry,
+            models: entry.models.map((model) =>
+              model.id === "claude-opus-5-5" ? { ...model, name: "Claude Opus 5.5" } : model,
+            ),
+          }
+        : entry,
+    ),
+    summary: {
+      ...base.summary!,
+      usage: { used: 0, size: 200_000 },
+      modes: {
+        currentModeId: mode,
+        availableModes: [
+          { id: "default", name: "Default", description: "Ask before sensitive actions." },
+          { id: "full-access", name: "Full access", description: "Run actions without asking." },
+        ],
+      },
+    },
+  };
+}
+
+// A chat on a Claude profile acpmux lists under its own id (claude-sr2), its models by id only.
+function profileIdsChat() {
+  const base = chat(finished, { harness: "claude-sr2" });
+  return {
+    ...base,
+    catalog: [
+      ...CATALOG,
+      {
+        id: "claude-sr2",
+        name: "Claude Code (sr2)",
+        models: ["claude-opus-5-5", "claude-sonnet-5-5"].map((id) => ({ id, name: id })),
+      },
+    ],
+    summary: {
+      ...base.summary!,
+      usage: { used: 84_000, size: 200_000 },
+      modes: {
+        currentModeId: "bypassPermissions",
+        availableModes: [
+          { id: "default", name: "Default", description: "Ask before sensitive actions." },
+          { id: "bypassPermissions", name: "Bypass permissions", description: "Run actions without asking." },
+        ],
+      },
+      configOptions: [
+        {
+          id: "effort",
+          name: "Reasoning",
+          category: "thought_level",
+          currentValue: "default",
+          options: ["default", "low", "medium", "high", "xhigh", "max"].map((value) => ({ value })),
+        },
+        {
+          id: "fast-mode",
+          name: "Fast mode",
+          category: "model_config",
+          currentValue: "off",
+          options: [
+            { value: "off", name: "Off" },
+            { value: "on", name: "On" },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+/// A finished Claude chat that lists `/fast` as Claude Code does, its fast mode option at `fast`.
+function fastChat(fast: "on" | "off"): AcpmuxSnapshot {
+  const base = chat(finished, {
+    commands: [
+      { name: "compact", description: "Clear conversation history but keep a summary in context" },
+      { name: "fast", description: "Toggle fast mode (Opus 5.5)" },
+      { name: "review", description: "Review a pull request" },
+    ],
+  });
+  return {
+    ...base,
+    summary: {
+      ...base.summary!,
+      configOptions: [
+        {
+          id: "fast-mode",
+          name: "Fast mode",
+          category: "model_config",
+          currentValue: fast,
+          options: [
+            { value: "off", name: "Off" },
+            { value: "on", name: "On" },
+          ],
+        },
+      ],
+    },
+  };
+}
+
+// A new chat in a project on `branch`, before its first send.
+const onBranch = (branch: string) =>
+  noChat([session({ sessionId: "older", title: "An older chat" })], {
+    summary: { sessionId: "", cwd: CWD, branch, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+  });
+
+/// Claude Code's Ultracode switch, as acpmux's claude_stdio lists it beside the levels.
+const CLAUDE_ULTRACODE_OFF = {
+  id: "ultracode",
+  name: "Ultracode",
+  category: "model_config",
+  currentValue: "off",
+  options: [
+    { value: "off", name: "Off" },
+    { value: "on", name: "On", description: "Extra High effort plus multi-agent workflow orchestration" },
+  ],
+};
+
+export default agentPaneEntry({
+  id: "agent-pane.composer",
+  title: "Composer",
+  area: "Agent pane",
+  height: 420,
+  widths: { narrow: 400, normal: 760, wide: 760 },
+  // The transcript must not move while a play step opens a menu over it, and the composer box
+  // must not move when queued prompts come and go above it.
+  anchors: [
+    { selector: ".acpmux-scroll" },
+    { selector: ".acpmux-composer-box" },
+    { selector: ".acpmux-composer-context" },
+  ],
+  checks: {
+    anchorMovePx: {
+      value: 0,
+      reason: "Footer menus and the capped draft must preserve the transcript and footer geometry.",
+    },
+    layoutShiftMax: {
+      value: 0,
+      reason: "The location row is the composer card's footer and must not reflow the transcript.",
+    },
+    longFrameFailMs: {
+      value: 33,
+      reason: "Composer interactions must stay below one display frame on the gallery host.",
+    },
+  },
+  covers: [
+    "agent-session/acpmux/Composer.tsx#Composer",
+    "agent-session/acpmux/ComposerBox.tsx#ComposerBox",
+    "agent-session/acpmux/ComposerFoot.tsx#ComposerFoot",
+    "agent-session/acpmux/conversation/PendingSteer.tsx#PendingSteer",
+    "agent-session/acpmux/conversation/icons.tsx#Clock",
+    "agent-session/acpmux/ComposerPickers.tsx#ComposerPickers",
+    "agent-session/acpmux/ComposerPickers.tsx#Picker",
+    "agent-session/acpmux/FastToggle.tsx",
+    // The `/` menu's Fast row (slash-menu-fast-on, slash-menu-fast-off).
+    "agent-session/acpmux/BoltIcon.tsx#BoltIcon",
+    "agent-session/acpmux/ComposerContext.tsx#ComposerContext",
+    "agent-session/acpmux/composer/PromptEditor.tsx",
+    "agent-session/acpmux/MarkdownField.tsx",
+    "agent-session/acpmux/EmptyState.tsx",
+    "agent-session/acpmux/ComposerQueue.tsx#ComposerQueue",
+    "agent-session/acpmux/QueuedImages.tsx#QueuedImages",
+    "agent-session/acpmux/MentionMenu.tsx#MentionMenu",
+  ],
+  variants: {
+    "new-chat": {
+      note: "A new chat: empty prompt; the card's footer row holds the folder and computer, under a hairline.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: noChat([session({ sessionId: "older", title: "An older chat" })], {
+        summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+      }),
+    },
+    "side-session": {
+      note: "A side session (/btw): the empty prompt reads Reply in this session…, and /btw is not offered in it.",
+      snapshot: sideSession,
+    },
+    // Leo 2026-10-18: an idle new chat suggests the open PR another chat in this checkout made, Tab
+    // to take it (promptSuggestion.ts).
+    "new-chat-suggest-open": {
+      note: "A new chat beside a chat with an open PR: the empty prompt suggests continuing it, with a Tab keycap.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: suggesting({ state: "open", checks: "passing" }),
+    },
+    "new-chat-suggest-failing": {
+      note: "The same PR with failing checks: the suggestion is to fix them.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: suggesting({ state: "open", checks: "failing" }),
+    },
+    "new-chat-suggest-draft": {
+      note: "A draft PR: the suggestion is to finish it.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: suggesting({ state: "draft", checks: "pending" }),
+    },
+    "new-chat-reasoning": {
+      note: "Play: a new chat on a harness no chat has shown here yet names the level acpmux starts it on (Medium) before its session reports, never nothing.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: noChat([], {
+        catalog: CATALOG.map((entry) =>
+          entry.id === "claude" ? { ...entry, start: { model: "claude-opus-5-5", effort: "medium" } } : entry,
+        ),
+        summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5" },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.waitFor(() => ctx.document.querySelector(MODEL_DETAIL)?.textContent?.trim() === "Medium");
+      },
+    },
+    "agent-home": {
+      note: "A new chat with no project (cmux's agent home): the hero asks what to build, the folder reads Choose folder.",
+      ready: { newSession: true, cwd: AGENT_HOME, chooseFolder: true },
+      // A new chat's session starts at once (the prewarmed process), so the snapshot and its
+      // summary name the same session, as the app's do; the folder control is then the new chat's
+      // folder menu (Choose folder…), not the path field.
+      snapshot: noChat([], {
+        sessionId: "prewarmed",
+        summary: {
+          sessionId: "prewarmed",
+          cwd: AGENT_HOME,
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "high",
+        },
+      }),
+    },
+    "agent-home-path": {
+      note: "Play: a chat the folder field serves (no folder list from the host): the field reads as a menu row, never a native text box.",
+      ready: { cwd: AGENT_HOME, chooseFolder: true },
+      snapshot: noChat([], {
+        summary: { sessionId: "", cwd: AGENT_HOME, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Folder"]' });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-location-search"));
+      },
+    },
+    "agent-home-folders": {
+      note: "Play: open the folder menu; it lists real projects, never the agent home's UUID folders.",
+      ready: { newSession: true, cwd: AGENT_HOME, chooseFolder: true },
+      snapshot: noChat(
+        [
+          session({ sessionId: "home-chat", title: "A chat with no project", cwd: AGENT_HOME }),
+          session({ sessionId: "atlas", title: "Retry the fetch helper" }),
+          session({ sessionId: "cmux", title: "Fix the sidebar", cwd: "/Users/you/src/cmux" }),
+        ],
+        { summary: { sessionId: "", cwd: AGENT_HOME, harness: "claude", model: "claude-opus-5-5", effort: "high" } },
+      ),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Folder"]' });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-location-menu"));
+      },
+    },
+    "footer-essentials": {
+      note: "Leo 2026-10-13, the footer \"tells too much\": the model without its vendor, the mode as its symbol and Claude Code's own name (Manual), no context ring before any use, the folder without this Mac's name. Titles and labels keep the full text.",
+      snapshot: footerChat("default"),
+    },
+    // The location row is a new chat's only (locationRow.ts).
+    "footer-essentials-new-chat": {
+      note: "A new chat's location row: the folder by name, the computer as the strip draws it.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: noChat([session({ sessionId: "older", title: "An older chat" })], {
+        summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+      }),
+    },
+    // Leo's nightly (2026-10-20): a Claude chat on a second Claude profile (claude-sr2) whose
+    // acpmux list names its models by id, on Claude Code's own level, with fast mode offered. The
+    // button names Opus 5.5 and Medium, not "claude-opus-5-5" and "Reasoning".
+    "footer-profile-ids": {
+      note: "A chat on a second Claude profile whose models carry only their ids, on the agent's default level: the footer names the model by its catalog short name (Opus 5.5) and the level it resolves to (Medium).",
+      snapshot: profileIdsChat(),
+      play: async (ctx) => {
+        const text = (selector: string) => ctx.document.querySelector(selector)?.textContent?.trim() ?? "";
+        await ctx.waitFor(() => text(".acpmux-composer-foot .acpmux-model .acpmux-picker-button").includes("Opus 5.5"));
+        await ctx.waitFor(() => text(`.acpmux-composer-foot ${MODEL_DETAIL}`) === "Medium");
+        await ctx.waitFor(() => !text(".acpmux-composer-foot").includes("claude-opus-5-5"));
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector(".acpmux-context-ring")?.getAttribute("aria-label") === "42% of context used",
+        );
+      },
+    },
+    "footer-full-access": {
+      note: "Full access keeps its name in the bar: a mode that is not the default always says what it is.",
+      snapshot: footerChat("full-access"),
+    },
+    // Leo 2026-10-19: no composer button draws a pill at rest (test/composer-quiet-chips.test.ts).
+    // Fast mode is on, and shows only in the model button's menu (Leo 2026-10-20: no bolt).
+    // The + is a bare glyph: its tooltip is Codex's short "Add files and more" (Leo, 2026-10-21).
+    "plus-tooltip": {
+      note: 'Play: hover the +; the tooltip reads "Add files and more".',
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        const selector = ".acpmux-composer-plus .acpmux-picker-button";
+        await ctx.waitFor(() => ctx.document.querySelector(selector));
+        await ctx.hover({ selector });
+        await ctx.waitFor(
+          () => ctx.document.querySelector(".ui-title-tooltip:not([hidden])")?.textContent === "Add files and more",
+        );
+      },
+    },
+    "quiet-chips": {
+      note: "Every footer button at rest: +, the one model button (model and effort) and the mode, with Fast mode on and no bolt. None draws a pill until it is hovered, keyboard-focused, pressed or open.",
+      snapshot: quietChips(),
+    },
+    // The composer's states, the New Tab page's beside them (agent-pane.new-tab composer-*):
+    // test/composer-caret-focus.test.ts asserts the same.
+    ...Object.fromEntries(
+      Object.entries(composerStatePlays(".acpmux-composer-box .acpmux-md")).map(([state, variant]) => [
+        `composer-${state}`,
+        { ...variant, snapshot: quietChips() },
+      ]),
+    ),
+    idle: {
+      note: "After a turn: Send, the mode and model chips.",
+      snapshot: chat(finished),
+    },
+    focused: {
+      note: "The prompt focused: no ring drawn inside the composer box.",
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-md" });
+        const field = ctx.find({ selector: ".acpmux-md" });
+        await ctx.waitFor(() => ctx.document.activeElement === field);
+        const outline = ctx.document.defaultView!.getComputedStyle(field).outlineStyle;
+        if (outline !== "none") throw new Error(`the focused prompt draws an outline (${outline})`);
+      },
+    },
+    // POLISH.md right-click contract: the prompt's own menu over selected text, never WebKit's.
+    "context-menu": {
+      note: "Right-click on selected prompt text: Cut, Copy, Paste, Paste as Plain Text, Attach Files…, Insert Mention.",
+      ready: { draft: "Add retries with backoff to the fetch helper" },
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        const field = ctx.find({ selector: ".acpmux-md" });
+        ctx.document.defaultView!.getSelection()!.selectAllChildren(field);
+        const box = field.getBoundingClientRect();
+        field.dispatchEvent(
+          new MouseEvent("contextmenu", {
+            bubbles: true,
+            cancelable: true,
+            clientX: box.left + 40,
+            clientY: box.top + 12,
+          }),
+        );
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"]'));
+      },
+    },
+    // Leo (dogfood 2026-10-08, 22-composer-image-chip.png): a pasted image draws as a cropped
+    // thumbnail above the prompt, with a small × that shows on hover; a click opens the viewer.
+    "image-attached": {
+      note: "A pasted screenshot: a cropped thumbnail above the prompt, its small × shown on hover.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const canvas = new view.OffscreenCanvas(320, 200);
+        const paint = canvas.getContext("2d")!;
+        const gradient = paint.createLinearGradient(0, 0, 320, 200);
+        gradient.addColorStop(0, "#f2b134");
+        gradient.addColorStop(1, "#3a7bd5");
+        paint.fillStyle = gradient;
+        paint.fillRect(0, 0, 320, 200);
+        paint.fillStyle = "#ffffff";
+        paint.fillRect(40, 60, 240, 16);
+        paint.fillRect(40, 92, 180, 16);
+        const file = new view.File([await canvas.convertToBlob({ type: "image/png" })], "screenshot.png", {
+          type: "image/png",
+        });
+        pasteFiles(ctx, [file]);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-image img[src^='data:image/png']"));
+        await ctx.hover({ selector: ".acpmux-attachment-image" });
+      },
+    },
+    // Leo (2026-10-20): every pasted image read "image.png" on hover, and one that could not be
+    // drawn showed an empty checkerboard. WebKit names pasted image data "image.png".
+    "image-pasted-unnamed": {
+      note: "A pasted screenshot WebKit names image.png: hover names it Screenshot with its natural size.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const canvas = new view.OffscreenCanvas(2458, 2324);
+        const paint = canvas.getContext("2d")!;
+        paint.fillStyle = "#1f2a44";
+        paint.fillRect(0, 0, 2458, 2324);
+        paint.fillStyle = "#5b8def";
+        for (let line = 0; line < 10; line += 1) paint.fillRect(560, 300 + line * 180, 1200 - line * 60, 60);
+        const file = new view.File([await canvas.convertToBlob({ type: "image/png" })], "image.png", {
+          type: "image/png",
+        });
+        pasteFiles(ctx, [file]);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-image img[src^='data:image/png']"));
+        await ctx.hover({ selector: ".acpmux-attachment-image" });
+      },
+    },
+    "image-failed": {
+      note: "A pasted image whose bytes cannot be drawn: its chip says Couldn't load image, and × still removes it.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const file = new view.File([new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3, 4])], "image.png", {
+          type: "image/png",
+        });
+        pasteFiles(ctx, [file]);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment:not([aria-busy])"));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      },
+    },
+    // Leo (2026-10-21), as in Claude: a huge paste is a chip with its first words and line count,
+    // the prompt as typed; a click puts it back in the prompt, × removes it (pastedText.ts).
+    "text-pasted": {
+      note: "A 40-line paste: a Pasted text chip (first words, Pasted text · 40 lines) over the typed prompt, × on hover.",
+      ready: { draft: "Why does the build fail?" },
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const data = new view.DataTransfer();
+        const log = Array.from(
+          { length: 40 },
+          (_, index) => `[build] step ${index + 1}: compiling module ${index + 1}`,
+        );
+        data.setData("text/plain", log.join("\n"));
+        const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, "clipboardData", { value: data });
+        ctx.find({ selector: ".acpmux-md" }).dispatchEvent(paste);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-pasted"));
+        await ctx.hover({ selector: ".acpmux-attachment-pasted" });
+      },
+    },
+    "quick-image-attached": {
+      note: "Quick Composer: clicking a pasted image thumbnail opens the same image viewer as a full chat.",
+      ready: { surface: "quick" },
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const canvas = new view.OffscreenCanvas(320, 200);
+        const paint = canvas.getContext("2d")!;
+        paint.fillStyle = "#3a7bd5";
+        paint.fillRect(0, 0, 320, 200);
+        paint.fillStyle = "#ffffff";
+        paint.fillRect(40, 60, 240, 16);
+        const file = new view.File([await canvas.convertToBlob({ type: "image/png" })], "quick-screenshot.png", {
+          type: "image/png",
+        });
+        pasteFiles(ctx, [file]);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-image img[src^='data:image/png']"));
+        await ctx.click({ selector: ".acpmux-attachment-open" });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="dialog"]'));
+      },
+    },
+    "pdf-attached": {
+      note: "A pasted PDF shows a preview card, its file name, and the detected page count before sending.",
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const pdf = `%PDF-1.4\n1 0 obj << /Type /Page >> endobj\n2 0 obj << /Type /Page >> endobj\n%%EOF`;
+        const file = new view.File([pdf], "design-notes.pdf", { type: "application/pdf" });
+        pasteFiles(ctx, [file]);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-document"));
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-document[data-page-count='2']"));
+        await ctx.click({ selector: ".acpmux-attachment-document-open" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-pdf-viewer"));
+        const dialog = ctx.document.querySelector<HTMLElement>(".acpmux-pdf-viewer");
+        if (!dialog || ctx.document.defaultView!.getComputedStyle(dialog).position !== "fixed")
+          throw new Error("PDF preview must remain a fixed dialog over the composer");
+        if (!ctx.document.querySelector(".ui-backdrop")) throw new Error("PDF preview is missing its backdrop");
+      },
+    },
+    "file-saved-as-path": {
+      note: "Pasted files no content block takes (a zip, a video) are saved by the chat's host; each chip names the file and says it goes as a file path. A text file beside them is a plain file chip, sent in the prompt's text.",
+      snapshot: chat(finished),
+      native: {
+        "chat.upload": {
+          uploads: [
+            {
+              name: "build-logs.zip",
+              path: "/Users/dev/Library/Application Support/cmux/Chat Uploads/1/0/build-logs.zip",
+            },
+            { name: "repro.mov", path: "/Users/dev/Library/Application Support/cmux/Chat Uploads/1/1/repro.mov" },
+          ],
+        },
+      },
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const files = [
+          new view.File(["# Notes\nRetry after 5 failures.\n"], "notes.md", { type: "text/markdown" }),
+          new view.File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff])], "build-logs.zip", {
+            type: "application/zip",
+          }),
+          new view.File([new Uint8Array([0, 0, 0, 0x18, 0xff])], "repro.mov", { type: "video/quicktime" }),
+        ];
+        const field = ctx.find({ selector: ".acpmux-md" });
+        const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, "clipboardData", { value: { files, types: ["Files"] } });
+        field.dispatchEvent(paste);
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-attachment-link[data-saved]").length === 2);
+        if (ctx.find({ selector: ".acpmux-md" }).textContent?.includes("Chat Uploads"))
+          throw new Error("a saved file's path must go as its chip's link, not as prompt text");
+      },
+    },
+    "file-not-attached": {
+      note: "A pasted file no content block takes, in a chat whose host saves nothing: no chip, and the note says why.",
+      snapshot: chat(finished),
+      native: { "chat.upload": { nativeError: { code: "unsupported" } } },
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const file = new view.File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff])], "build-logs.zip", {
+          type: "application/zip",
+        });
+        const field = ctx.find({ selector: ".acpmux-md" });
+        const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, "clipboardData", { value: { files: [file], types: ["Files"] } });
+        field.dispatchEvent(paste);
+        await ctx.waitFor(() => ctx.document.querySelector("output.acpmux-attachment-note"));
+      },
+    },
+    "image-sent-as-path": {
+      note: "A pasted screenshot for an agent that takes no images (promptCapabilities.image false) is saved by the host and goes as its file path; its chip says so.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: false } } }))(
+        chat(finished),
+      ),
+      native: {
+        "chat.upload": {
+          uploads: [
+            {
+              name: "Screenshot.png",
+              path: "/Users/dev/Library/Application Support/cmux/Chat Uploads/2/0/Screenshot.png",
+            },
+          ],
+        },
+      },
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const png = Uint8Array.from(
+          atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+          (char) => char.charCodeAt(0),
+        );
+        const file = new view.File([png], "Screenshot.png", { type: "image/png" });
+        const field = ctx.find({ selector: ".acpmux-md" });
+        const paste = new view.Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(paste, "clipboardData", { value: { files: [file], types: ["Files"] } });
+        field.dispatchEvent(paste);
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-link[data-saved]"));
+      },
+    },
+    "folder-dropped-as-link": {
+      note: "A folder and a zip dropped from Finder on a chat whose folder is on this Mac: the host knows where they are (chat.attach.dropped), so each chip links to the real path (the folder's name ends in a slash) and nothing is copied or uploaded. The screenshot beside them is an image as before.",
+      snapshot: chat(finished),
+      native: {
+        "chat.attach.dropped": {
+          items: [
+            { path: `${CWD}/assets`, folder: true },
+            { path: "/Users/dev/Downloads/build-logs.zip", folder: false },
+            { path: "/Users/dev/Desktop/Screenshot.png", folder: false },
+          ],
+        },
+      },
+      play: async (ctx) => {
+        const view = ctx.document.defaultView!;
+        const png = Uint8Array.from(
+          atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="),
+          (char) => char.charCodeAt(0),
+        );
+        // A dropped folder: WebKit hands a File whose bytes cannot be read.
+        const folder = new view.File([], "assets", { type: "" });
+        Object.defineProperty(folder, "arrayBuffer", { value: () => Promise.reject(new Error("a folder")) });
+        const files = [
+          folder,
+          new view.File([new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff])], "build-logs.zip", {
+            type: "application/zip",
+          }),
+          new view.File([png], "Screenshot.png", { type: "image/png" }),
+        ];
+        const drop = new view.Event("drop", { bubbles: true, cancelable: true });
+        Object.defineProperty(drop, "dataTransfer", { value: { files, types: ["Files"] } });
+        ctx.find({ selector: ".acpmux-md" }).dispatchEvent(drop);
+        await ctx.waitFor(
+          () => ctx.document.querySelectorAll(".acpmux-attachment-link:not([data-saved])").length === 2,
+        );
+        if (ctx.document.querySelector("output.acpmux-attachment-note"))
+          throw new Error("a folder dropped in a chat on this Mac must link, not be refused");
+      },
+    },
+    draft: {
+      note: "A draft the tab inherited (markdown, two lines).",
+      ready: { draft: "Also add a **circuit breaker** after `5` failures.\nKeep the POST rule as is." },
+      snapshot: chat(finished),
+    },
+    "long-draft": {
+      note: "A long draft: the field grows to its limit, then scrolls.",
+      ready: {
+        draft: Array.from(
+          { length: 18 },
+          (_, index) => `Line ${index + 1}: keep the retry rules and the tests in sync with the docs.`,
+        ).join("\n"),
+      },
+      snapshot: chat(finished),
+    },
+    "long-draft-light": {
+      note: "The capped long draft in the light theme proof matrix.",
+      ready: {
+        draft: Array.from(
+          { length: 18 },
+          (_, index) => `Line ${index + 1}: keep the retry rules and the tests in sync with the docs.`,
+        ).join("\n"),
+      },
+      snapshot: chat(finished, { summary: { ...chat(finished).summary!, ...composerControls } }),
+    },
+    "long-draft-dark": {
+      note: "The capped long draft in the dark theme proof matrix.",
+      ready: {
+        draft: Array.from(
+          { length: 18 },
+          (_, index) => `Line ${index + 1}: keep the retry rules and the tests in sync with the docs.`,
+        ).join("\n"),
+      },
+      snapshot: chat(finished, { summary: { ...chat(finished).summary!, ...composerControls } }),
+    },
+    working: {
+      note: "A turn running: Send becomes Stop.",
+      snapshot: chat(working, { isWorking: true }),
+    },
+    // Leo 2026-10-20: the empty prompt mid-turn teaches its keys, as Claude's composer does.
+    "working-hint-steer": {
+      note: "A turn running for an agent that steers: the empty prompt says ↵ steers and ⌘↵ queues.",
+      snapshot: steering(true),
+    },
+    "working-hint-queue": {
+      note: "The same for an agent that cannot steer: nothing sent stops the turn, so the empty prompt says it queues.",
+      snapshot: steering(false),
+    },
+    "working-stop": {
+      note: "Play: stop a running turn; Stop leaves after the host acknowledges cancellation, and with no draft the mic alone keeps the right edge.",
+      snapshot: chat(working, { isWorking: true }),
+      afterCall: { "chat.cancel": chat(working, { isWorking: false }) },
+      checks: {
+        layoutShiftMax: {
+          value: 0.001,
+          reason: "Stopping updates the location picker busy state and permits its subpixel compositor adjustment.",
+        },
+      },
+      play: async (ctx) => {
+        await ctx.click({ role: "button", name: "Stop" });
+        await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-cancel"));
+      },
+    },
+    "working-escape-armed": {
+      note: "Play: the first Esc of the double press. Stop keeps its plain square glyph and footprint and takes the theme's accent; its name and the placeholder say Esc again stops (Leo 2026-10-21: no discs).",
+      snapshot: chat(working, { isWorking: true }),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-box .acpmux-md" });
+        await ctx.press("Escape");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-cancel[data-escape-armed] svg"));
+      },
+    },
+    "working-steer": {
+      note: "A prompt typed while the turn runs: one ↵ control puts it into the turn now, as Return does (read when the agent's current step ends); ⌘Return queues it for after the turn; Stop sits left of the mic, as in Claude's desktop app.",
+      snapshot: steering(true),
+      ready: { draft: "Use the new tokenizer instead" },
+      play: async (ctx) => {
+        await ctx.waitFor(() => {
+          const steer = ctx.document.querySelector(".acpmux-steer-now");
+          return steer?.getAttribute("aria-label") === "Steer now" && steer.textContent?.trim() === "";
+        });
+        await ctx.waitFor(() =>
+          ctx.document.querySelector('.acpmux-composer-actions > button[aria-label="Stop"] + .acpmux-fit-mic'),
+        );
+      },
+    },
+    "working-queue": {
+      note: "The same for an agent that cannot steer: no ↵ control; Return and ⌘Return queue the prompt.",
+      snapshot: steering(false),
+      ready: { draft: "Use the new tokenizer instead" },
+    },
+    queued: {
+      note: "Two prompts waiting for the running turn on the composer's top edge, as ChatGPT and Codex draw them: one muted line each, cut with an ellipsis, a hairline between them, no header and no number. Their actions show on hover.",
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          { id: "q1", prompt: "Then add a test for the 429 path" },
+          { id: "q2", prompt: "And update the README" },
+        ],
+      }),
+    },
+    "queued-from-agent": {
+      note: "Another agent's message waiting behind the turn: its received line (the sender's mark, its name as a chip that opens its chat, the message as a card under it, cut to six lines when longer), its actions (Steer, the trash can, ⋯) at the line's end; the person's prompt below is unchanged.",
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          {
+            id: "q1",
+            prompt: QUEUED_MESSAGE,
+            message: { name: "coord-deputy", sessionId: "s-deputy", text: QUEUED_MESSAGE, raw: QUEUED_MESSAGE },
+          },
+          { id: "q2", prompt: "And update the README" },
+        ],
+      }),
+    },
+    "queued-from-agent-open": {
+      note: "Play: the queued agent's message opened: the message as a glass card under its line, as Markdown, the queue as tall as it.",
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          {
+            id: "q1",
+            prompt: QUEUED_MESSAGE,
+            message: { name: "coord-deputy", sessionId: "s-deputy", text: QUEUED_MESSAGE, raw: QUEUED_MESSAGE },
+          },
+          { id: "q2", prompt: "And update the README" },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] .cv-received__toggle' });
+        // Whole: the list fits its height to the opened card, not just a sliver of it.
+        await ctx.waitFor(() => {
+          const body = ctx.document.querySelector(".acpmux-queued .cv-received__body");
+          const list = ctx.document.querySelector(".acpmux-composer-queue");
+          return Boolean(
+            body && list && body.getBoundingClientRect().bottom <= list.getBoundingClientRect().bottom + 1,
+          );
+        });
+      },
+    },
+    // Leo, 2026-10-21 ("this is what ChatGPT has"): each queued row shows Steer, the trash can and ⋯.
+    "queued-actions": {
+      note: "Play: the pointer over a queued prompt shows its actions as ChatGPT and Codex do: Steer (its ↪ glyph and its word), a trash can that deletes it, and ⋯; plain glyphs, a soft pill on hover only. Focus in the row shows them too.",
+      snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
+      play: async (ctx) => {
+        await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
+      },
+    },
+    "queued-actions-menu": {
+      note: "Play: ⋯ on a queued prompt opens the composer menus' glass menu: Edit message, Open in side chat (where the chat opens side chats) and Turn off queueing.",
+      snapshot: { ...steering(true), queue: waiting.slice(0, 2) },
+      play: async (ctx) => {
+        await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q1"] .acpmux-queued-text' });
+        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
+        await ctx.waitFor(() => ctx.document.querySelector('.acpmux-queued-more [role="menuitem"]'));
+      },
+    },
+    "queued-images": {
+      note: "A prompt queued with two screenshots: small thumbnails under its text, each opening the image viewer.",
+      snapshot: chat(working, { isWorking: true, queue: [pictured, { id: "q2", prompt: "And update the README" }] }),
+    },
+    "queued-images-edit": {
+      note: "Play: Edit message (the ⋯ menu) on a queued prompt with images: each thumbnail shows its remove control; removing one and saving keeps the other.",
+      snapshot: chat(working, { isWorking: true, queue: [pictured, { id: "q2", prompt: "And update the README" }] }),
+      native: { "chat.queue.edit": { ok: true } },
+      play: async (ctx) => {
+        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-menu="queued-more"]' });
+        await ctx.click({ role: "menuitem", name: /^Edit message/ });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued-image-remove").length === 2);
+      },
+    },
+    "queued-paused": {
+      note: "A turn failed with prompts queued: the note names the turn's error, and they wait under it, in order, until Resume. A prompt sent meanwhile runs now.",
+      snapshot: (() => {
+        const failed = steering(true);
+        return {
+          ...failed,
+          isWorking: false,
+          rows: [
+            ...failed.rows,
+            {
+              id: "summary-failed",
+              version: 1,
+              at: 1,
+              kind: "turnSummary",
+              status: "failed",
+              error: "429 Too Many Requests: the account is rate limited",
+            },
+          ],
+          summary: { ...failed.summary!, status: "ready", queuePaused: true },
+          queue: waiting,
+        };
+      })(),
+    },
+    "queued-keyboard": {
+      note: "Play: ↑ from the empty prompt reaches the last queued prompt, ↑ again the one before; Return edits it in its row (Return saves, Esc cancels). On a row, ⌥↑/⌥↓ move it and Delete removes it; ⌘Return does nothing there (Steer is the row's button).",
+      snapshot: { ...steering(true), queue: waiting },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-prompt" });
+        await ctx.press("ArrowUp");
+        await ctx.press("ArrowUp");
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-queued-edit"));
+      },
+    },
+    "history-recall": {
+      checks: SEND_ARRIVES,
+      note: "Play: ↑ from the empty prompt brings back the chat's last prompt, ↑ again the one before, ↓ steps forward and past the newest empties the prompt, as in Codex and Claude Code. The older prompt has Markdown characters the field escapes. A prompt being typed is never replaced.",
+      snapshot: chat([
+        user("Fix arr[0] and the 2 * 3 case in fetch_helper_retry", 6),
+        assistant("Added retries with exponential backoff.", 5),
+        user("Then add a test for the 429 path", 3),
+        assistant("Added the test.", 2),
+      ]),
+      play: async (ctx) => {
+        const prompt = () =>
+          ctx.document.querySelector(".acpmux-composer-prompt .acpmux-md-root")?.textContent?.trim() ?? "";
+        await ctx.click({ selector: ".acpmux-composer-prompt" });
+        await ctx.press("ArrowUp");
+        await ctx.waitFor(() => prompt() === "Then add a test for the 429 path");
+        await ctx.press("ArrowUp");
+        await ctx.waitFor(() => prompt() === "Fix arr[0] and the 2 * 3 case in fetch_helper_retry");
+        await ctx.press("ArrowDown");
+        await ctx.waitFor(() => prompt() === "Then add a test for the 429 path");
+        await ctx.press("ArrowDown");
+        await ctx.waitFor(() => prompt() === "");
+        await ctx.type("draft");
+        await ctx.press("ArrowUp");
+        await ctx.waitFor(() => prompt() === "draft");
+      },
+    },
+    "queued-steering": {
+      note: "A prompt sent now (its Steer button) to an agent that cannot steer waits first under Steering and runs next; the turn runs on. The queued prompts follow it, one muted line each.",
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [{ id: "q0", prompt: "Stop and fix the space thing first", next: true }, ...waiting],
+      }),
+    },
+    "steer-waiting-stack": {
+      note: "Two steers the agent has not read, one after the other: each one's clock and Send now sit at its bubble's left, on its first line, so the pair takes no more room than two prompts and nothing trails the last one.",
+      snapshot: waitingSteers(),
+      play: async (ctx) => {
+        const lines = [...ctx.document.querySelectorAll(".cv-user__pending")];
+        if (lines.length !== 2) throw new Error(`expected two Send now marks, found ${lines.length}`);
+        for (const line of lines) {
+          const bubble = line.parentElement;
+          if (!bubble?.classList.contains("cv-user__bubble")) throw new Error("Send now is not on its bubble's row");
+          if (line.getBoundingClientRect().right > bubble.getBoundingClientRect().left)
+            throw new Error("Send now is not at its bubble's left");
+        }
+      },
+    },
+    "steer-marks": {
+      note: "A steer never carries a label: it looks like any sent prompt. While the agent has not read it, a faint clock and Send now sit at its bubble's left, on the bubble's first line, adding no height (Send now stops the agent's current step so it reads the steer at once; the turn goes on); once read, nothing. On hover it shows the row every prompt shows, with the same read check (one while it waits, two once read) and the detail in its tooltip. A prompt sent now to an agent that cannot steer goes on with the turn and carries no mark.",
+      snapshot: steerMarks(),
+    },
+    "steer-read-hover": {
+      note: "Play: hover the steer the agent read: the same row as any prompt (two checks, age, Copy, Retry, Fork), and the check's tooltip says who read it. No Steered or Steering text anywhere in the transcript.",
+      snapshot: steerMarks(),
+      play: async (ctx) => {
+        const steer = ctx.find({ text: "Use the cache dir, not tmp" }).closest(".cv-user");
+        const receipt = steer?.querySelector('.cv-user__read[data-read="true"]');
+        if (!receipt) throw new Error("the read steer shows no read check");
+        receipt.setAttribute("data-gallery-target", "steer-read");
+        // The read steer sits above a frame-tall transcript that settles at its end after the
+        // stage is ready. Bring the steer into view and wait until the transcript has stopped
+        // scrolling: a scroll puts a title tooltip away (ui/titleTooltips.ts), so a hover that
+        // landed while it still moved never showed one.
+        steer?.scrollIntoView({ block: "center" });
+        const scroller = ctx.document.querySelector(".acpmux-scroll");
+        let top = Number.NaN;
+        let still = performance.now();
+        await ctx.waitFor(() => {
+          const now = performance.now();
+          if (scroller?.scrollTop !== top) {
+            top = scroller?.scrollTop ?? 0;
+            still = now;
+          }
+          return now - still > 300;
+        });
+        await ctx.hover({ selector: '[data-gallery-target="steer-read"]' });
+        await ctx.waitFor(
+          () =>
+            ctx.document.querySelector(".ui-title-tooltip:not([hidden])")?.textContent?.startsWith("Read by") ?? false,
+        );
+        const transcript = ctx.document.querySelector(".acpmux-scroll")?.textContent ?? "";
+        if (/Steered|Steering/.test(transcript)) throw new Error("a steer is labeled in the transcript");
+      },
+    },
+    "queued-long": {
+      note: 'Many queued prompts fold: the next two show, then one "3 more queued" row. The cut-off one shows a tooltip on hover and opens whole on click.',
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          { id: "q1", prompt: "Then add a test for the 429 path" },
+          {
+            id: "q2",
+            prompt:
+              "Once the retries land, go through every caller of the fetch helper and make sure none of them retries on its own as well, then check the upload path and the sync worker for the same pattern, write down which ones you changed and why, and summarize what changed",
+          },
+          { id: "q3", prompt: "And update the README" },
+          { id: "q4", prompt: "Run the whole suite" },
+          { id: "q5", prompt: "Open a PR" },
+        ],
+      }),
+      play: async (ctx) => {
+        // Target the queue row itself so the pointer enters the span that owns the truncation
+        // check; a text target can resolve to the row or a parent in the gallery driver.
+        await ctx.hover({ selector: '.acpmux-queued[data-prompt-id="q2"] .acpmux-queued-text' });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-queued-text[title]"));
+      },
+    },
+    "queued-long-open": {
+      note: 'Play: "3 more queued" opens the whole queue in place, in order, and reads Show less; it closes back the same way.',
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          { id: "q1", prompt: "Then add a test for the 429 path" },
+          { id: "q2", prompt: "Check every caller of the fetch helper for its own retries" },
+          { id: "q3", prompt: "And update the README" },
+          { id: "q4", prompt: "Run the whole suite" },
+          { id: "q5", prompt: "Open a PR" },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-queue-fold" });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued").length === 5);
+      },
+    },
+    "queued-long-open-glass": {
+      note: 'Play: the opened long queue in the tray strip over a see-through window (layout pass, 2026-10-20). The band and its "Show less" line are one glass surface, the card\'s tone at its 60%, inset as the tray, and the last row shows whole.',
+      snapshot: chat(working, {
+        isWorking: true,
+        queue: [
+          { id: "q1", prompt: "Then add a test for the 429 path" },
+          { id: "q2", prompt: "Check every caller of the fetch helper for its own retries" },
+          { id: "q3", prompt: "And update the README" },
+          { id: "q4", prompt: "Run the whole suite" },
+          { id: "q5", prompt: "Open a PR" },
+        ],
+      }),
+      play: async (ctx) => {
+        const root = ctx.document.documentElement;
+        root.setAttribute("data-top-strip", "tray");
+        root.setAttribute("data-cmux-see-through", "");
+        await ctx.click({ selector: ".acpmux-queue-fold" });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued").length === 5);
+      },
+    },
+    "queued-send-remove": {
+      note: "Play: remove the first waiting prompt from its row, then Stop: the turn ends and the next prompt is sent. Neither moves the composer, the transcript or the rows below.",
+      snapshot: chat(working, { isWorking: true, queue: waiting }),
+      native: { "chat.queue.remove": { removed: true }, "chat.queue.edit": { ok: true } },
+      afterCall: {
+        // acpmux ends the turn and starts the next queued prompt (q2): its rows join the transcript.
+        "chat.cancel": chat(
+          [
+            working[0]!,
+            { ...working[1]!, version: 2, streaming: false },
+            user("And update the README", 0),
+            assistant("Looking at the README…", 0, { streaming: true }),
+          ],
+          { isWorking: true, queue: waiting.slice(2) },
+        ),
+      },
+      play: async (ctx) => {
+        await ctx.hover({ text: "Then add a test for the 429 path" });
+        await ctx.click({ selector: '.acpmux-queued[data-prompt-id="q1"] [data-action="delete"]' });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued").length === 2);
+        await ctx.click({ role: "button", name: "Stop" });
+        await ctx.waitFor(() => ctx.document.querySelectorAll(".acpmux-queued").length === 1);
+      },
+    },
+    "codex-model": {
+      note: "Another harness and model in the chips.",
+      snapshot: chat(finished, { harness: "codex", model: "gpt-6-astra", title: "Codex chat" }),
+    },
+    // The location row is a new chat's only (locationRow.ts): these show it before the first send.
+    "tray-long-branch": {
+      note: "A new chat's location row keeps a long branch readable without moving the composer.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: onBranch("feature/composer-location-tray"),
+    },
+    "docked-400": {
+      note: "A new chat's location row at a 400px dock width.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: onBranch("feature/composer-location-tray"),
+    },
+    "wide-760": {
+      note: "The composer card and a new chat's location row at the 760px wide proof width.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: onBranch("feature/composer-location-tray"),
+    },
+    "folder-menu": {
+      note: "Play: open the footer's folder menu; it draws above the whole card, opaque, rows legible.",
+      ready: { newSession: true, cwd: CWD },
+      snapshot: noChat([session({ sessionId: "older", title: "An older chat" })], {
+        summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-context .acpmux-location-button" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-location-menu, [role='dialog']"));
+      },
+    },
+    "add-menu": {
+      note: "Play: open +; Attach files or images comes first and opens the file chooser, and the menu rises out of +.",
+      snapshot: chat(finished, {
+        commands: [{ name: "compact", description: "Clear conversation history but keep a summary in context" }],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-plus .acpmux-picker-button" });
+        await ctx.waitFor(() => ctx.document.querySelector('.acpmux-composer-plus [data-value="attach"]'));
+      },
+    },
+    // cx-ncc.71 (Codex parity): + > Attach Screenshot… and Attach Window… take a capture through the
+    // host (macOS screencapture's own region or window pick) and attach it as an image chip.
+    "attach-screenshot": {
+      note: "Play: + > Attach Screenshot… asks the host for a region capture, attaches the image it returns and puts focus back in the prompt.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      checks: {
+        anchorMovePx: {
+          value: 78,
+          reason:
+            "The attached image's compact thumbnail row (a 64 px thumbnail 8 px under the top, the text 6 px under it; Leo, 2026-10-18) opens above the prompt, the same growth a pasted image makes.",
+        },
+        layoutShiftMax: { value: 0.07, reason: "The thumbnail row the capture adds above the prompt." },
+      },
+      native: {
+        "composer.capture": {
+          name: "Screenshot.png",
+          mimeType: "image/png",
+          data: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+        },
+      },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-plus .acpmux-picker-button" });
+        await ctx.click({ selector: '.acpmux-composer-plus [data-value="screenshot"]' });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-attachment-image img[src^='data:image/png']"));
+        // Back in the prompt, to type about the capture (the + menu does not take focus back).
+        await ctx.waitFor(() => ctx.document.activeElement?.closest(".acpmux-composer-prompt"));
+        const log = (ctx.document.defaultView as unknown as { cmuxGalleryLog: { method: string; params?: unknown }[] })
+          .cmuxGalleryLog;
+        const asked = log.find(({ method }) => method === "composer.capture");
+        if ((asked?.params as { mode?: string } | undefined)?.mode !== "screen")
+          throw new Error(`capture asked ${JSON.stringify(asked)}`);
+      },
+    },
+    "attach-window-cancelled": {
+      note: "Play: + > Attach Window… that the person cancels attaches nothing, shows no error and puts focus back in the prompt.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      native: { "composer.capture": null },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-plus .acpmux-picker-button" });
+        await ctx.click({ selector: '.acpmux-composer-plus [data-value="window"]' });
+        const log = (ctx.document.defaultView as unknown as { cmuxGalleryLog: { method: string; params?: unknown }[] })
+          .cmuxGalleryLog;
+        await ctx.waitFor(() =>
+          log.some(
+            ({ method, params }) => method === "composer.capture" && (params as { mode?: string })?.mode === "window",
+          ),
+        );
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        if (ctx.document.querySelector(".acpmux-attachment-image, .acpmux-attachment-note"))
+          throw new Error("a cancelled capture attached something or showed a note");
+        if (!ctx.document.activeElement?.closest(".acpmux-composer-prompt"))
+          throw new Error("a cancelled capture left focus off the prompt");
+      },
+    },
+    "attach-screenshot-too-large": {
+      note: "Play: + > Attach Screenshot… of a capture too large to attach shows the composer's note naming it, not nothing.",
+      snapshot: ((base) => ({ ...base, summary: { ...base.summary!, promptCapabilities: { image: true } } }))(
+        chat(finished),
+      ),
+      checks: {
+        anchorMovePx: {
+          value: 40,
+          reason: "The note row opens above the prompt, as a pasted file that is too large does.",
+        },
+        layoutShiftMax: { value: 0.05, reason: "The note row the refused capture adds above the prompt." },
+      },
+      native: { "composer.capture": { tooLarge: true, name: "Screenshot 2026-10-11 14.32.05.png" } },
+      play: async (ctx) => {
+        await ctx.click({ selector: ".acpmux-composer-plus .acpmux-picker-button" });
+        await ctx.click({ selector: '.acpmux-composer-plus [data-value="screenshot"]' });
+        await ctx.waitFor(() =>
+          ctx.document
+            .querySelector(".acpmux-attachment-note")
+            ?.textContent?.includes("Screenshot 2026-10-11 14.32.05.png"),
+        );
+        if (ctx.document.querySelector(".acpmux-attachment-image"))
+          throw new Error("a refused capture attached an image");
+      },
+    },
+    "context-breakdown": {
+      note: "Play: rest the pointer on the context ring after a first message on Codex; the glass card shows the share and tokens used and the window as a bar.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-context",
+          harness: "codex",
+          model: "gpt-5.5",
+          cwd: CWD,
+          turnCount: 1,
+          usage: { used: 25_300, size: 258_400 },
+        },
+      }),
+      play: async (ctx) => {
+        await ctx.hover({ selector: "button.acpmux-context-ring" });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-context-card"));
+      },
+    },
+    "slash-menu": {
+      note: "Play: type / in the prompt; the agent's command menu opens.",
+      snapshot: chat(finished, {
+        commands: [
+          { name: "compact", description: "Clear conversation history but keep a summary in context" },
+          { name: "init", description: "Initialize a new CLAUDE.md file with codebase documentation" },
+          { name: "review", description: "Review a pull request" },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.type("/");
+        await ctx.waitFor(() => ctx.document.querySelector("[role='listbox'], [role='menu']"));
+      },
+    },
+    // Leo 2026-10-22 (relayed by claude-sr2): "Match theirs: icon, plain name, a sentence saying what
+    // selecting it does in the current state." Claude Code's `/fast` row as ChatGPT's Fast row.
+    "slash-menu-fast-on": {
+      note: "Play: type /fast in a Claude chat with Fast on; the row is the bolt, Fast, and what picking it does now: turn Fast off.",
+      snapshot: fastChat("on"),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.type("/fast");
+        await ctx.waitFor(() => ctx.document.querySelector("#acpmux-slash-menu [role='option']"));
+      },
+    },
+    "slash-menu-fast-off": {
+      note: "Play: type / in a Claude chat with Fast off; the Fast row says picking it turns Fast on, among the other commands.",
+      snapshot: fastChat("off"),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.type("/");
+        await ctx.waitFor(() => ctx.document.querySelector("#acpmux-slash-menu [role='option']"));
+      },
+    },
+    "slash-menu-full": {
+      note: "Play: type / with an agent's full command list; in a small window the list goes past the window's edge (cx-6k6cg).",
+      snapshot: chat(finished, {
+        commands: [
+          { name: "add-dir", description: "Add a new working directory" },
+          { name: "agents", description: "Manage agent configurations" },
+          { name: "clear", description: "Clear conversation history and free up context" },
+          { name: "compact", description: "Clear conversation history but keep a summary in context" },
+          { name: "config", description: "Open the config panel" },
+          { name: "cost", description: "Show the total cost and duration of the current session" },
+          { name: "doctor", description: "Diagnose and verify your installation" },
+          { name: "init", description: "Initialize a new CLAUDE.md file with codebase documentation" },
+          { name: "memory", description: "Edit memory files" },
+          { name: "permissions", description: "Manage allow and deny tool permission rules" },
+          { name: "review", description: "Review a pull request" },
+          { name: "status", description: "Show the version, model, account and connectivity" },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.type("/");
+        await ctx.waitFor(() => ctx.document.querySelector("#acpmux-slash-menu [role='option']"));
+      },
+    },
+    "slash-menu-keyboard": {
+      note: "Play: Ctrl-J/Ctrl-K and arrows move the slash-command highlight, Enter picks it, and focus stays in the prompt.",
+      snapshot: chat(finished, {
+        commands: [
+          { name: "compact", description: "Clear conversation history but keep a summary in context" },
+          { name: "init", description: "Initialize a new CLAUDE.md file with codebase documentation" },
+          { name: "review", description: "Review a pull request" },
+        ],
+      }),
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("/");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "true");
+        await ctx.waitFor(() => {
+          const active = ctx.find(prompt).getAttribute("aria-activedescendant");
+          return Boolean(active && ctx.document.getElementById(active));
+        });
+        const before = ctx.find(prompt).getAttribute("aria-activedescendant");
+        await ctx.press("Control+j");
+        await ctx.waitFor(() => {
+          const active = ctx.find(prompt).getAttribute("aria-activedescendant");
+          const option = active ? ctx.document.getElementById(active) : null;
+          return Boolean(active && active !== before && option?.getAttribute("aria-selected") === "true");
+        });
+        await ctx.press("Control+k");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-activedescendant") === before);
+        const active = ctx.find(prompt).getAttribute("aria-activedescendant");
+        const selected = active ? ctx.document.getElementById(active)?.querySelector(".acpmux-slash-name") : null;
+        const command = selected?.textContent?.trim();
+        if (!command) throw new Error("slash command highlight has no command label");
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "false");
+        if (ctx.document.activeElement !== ctx.find(prompt)) throw new Error("slash command pick lost prompt focus");
+        if (!ctx.find(prompt).textContent?.includes(`${command} `))
+          throw new Error("slash command pick did not update prompt");
+      },
+    },
+    "slash-menu-skills-and-input": {
+      note: "Play: the shared slash picker combines harness commands, skills and prompts; Shift-Enter keeps editing and Enter sends.",
+      snapshot: chat(finished, {
+        commands: [
+          { name: "review", description: "Review the current changes", source: "agent" },
+          { name: "$cmux-browser", description: "Use cmux browser controls", source: "skill" },
+          { name: "daily-plan", description: "Plan the next work block", source: "prompt" },
+        ],
+      }),
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("/");
+        // cmux's own commands (at least /import) share the menu, so find the fixture rows by name.
+        const row = (name: string) =>
+          [...ctx.document.querySelectorAll("#acpmux-slash-menu [role='option']")].find(
+            (option) => option.querySelector(".acpmux-slash-name")?.textContent === `/${name}`,
+          );
+        const label = (name: string) => row(name)?.querySelector(".acpmux-slash-source")?.textContent ?? "";
+        await ctx.waitFor(() => !!row("review") && !!row("$cmux-browser") && !!row("daily-plan"));
+        if (label("$cmux-browser") !== "Skill") throw new Error("the skill row has no Skill label");
+        if (label("daily-plan") !== "Prompt") throw new Error("the prompt row has no Prompt label");
+        if (label("review") !== "") throw new Error("a harness command is labeled");
+        await ctx.press("Escape");
+        await ctx.press("Backspace");
+        await ctx.waitFor(() => (ctx.find(prompt).textContent ?? "").trim() === "");
+        await ctx.type("first line");
+        await ctx.press("Shift+Enter");
+        await ctx.type("second line");
+        if (!ctx.find(prompt).textContent?.includes("first line"))
+          throw new Error("Shift-Enter did not keep the draft");
+        await ctx.press("Enter");
+        await ctx.waitFor(() => (ctx.find(prompt).textContent ?? "").trim() === "");
+      },
+    },
+    "search-files-key": {
+      note: "Play: Search Files… (from the command palette in an agent chat, cx-ncc.69) opens the chat folder's file search with the keyboard in its field.",
+      snapshot: chat(finished),
+      play: async (ctx) => {
+        // The prompt has the keyboard when the key comes in, as in a chat.
+        await ctx.focus({ selector: "[contenteditable='true']" });
+        const page = ctx.document.defaultView as unknown as { cmuxAcpmuxBridge?: { command?(name: string): void } };
+        page.cmuxAcpmuxBridge?.command?.("searchFiles");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-file-search") !== null);
+        await ctx.waitFor(() => ctx.document.activeElement === ctx.document.querySelector(".acpmux-file-search input"));
+      },
+    },
+    "mention-picker": {
+      checks: SEND_ARRIVES,
+      note: "Play: type @rea in the prompt; Ctrl-J/Ctrl-K move the file highlight, and Return writes @README.md into the prompt.",
+      snapshot: chat(finished),
+      native: {
+        "file.search": {
+          root: CWD,
+          results: [
+            { path: "README.md", matches: [0, 1, 2] },
+            { path: "src/reader.ts", matches: [4, 5, 6] },
+          ],
+        },
+      },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("Fix @rea");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "true");
+        await ctx.waitFor(() =>
+          Array.from(ctx.document.querySelectorAll(".acpmux-mention-row")).some((row) =>
+            row.textContent?.includes("README.md"),
+          ),
+        );
+        const before = ctx.find(prompt).getAttribute("aria-activedescendant");
+        await ctx.press("Control+j");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-activedescendant") !== before);
+        await ctx.press("Control+k");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-activedescendant") === before);
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "false");
+        if (!ctx.find(prompt).textContent?.includes("Fix @README.md"))
+          throw new Error(`mention pick did not write the path: ${ctx.find(prompt).textContent}`);
+        if (ctx.document.activeElement !== ctx.find(prompt)) throw new Error("mention pick lost prompt focus");
+      },
+    },
+    "mention-escaped-path": {
+      checks: SEND_ARRIVES,
+      note: "Play: pick a path markdown escapes (src/__init__.py), then keep typing; the picker stays closed after the space it wrote.",
+      snapshot: chat(finished),
+      native: { "file.search": { root: CWD, results: [{ path: "src/__init__.py", matches: [6, 7, 8] }] } },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("Read @ini");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mention-row") !== null);
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "false");
+        await ctx.type("now");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (!ctx.find(prompt).textContent?.includes("Read @src/__init__.py now"))
+          throw new Error(`mention pick did not write the path: ${ctx.find(prompt).textContent}`);
+        if (
+          ctx.document.querySelector(".acpmux-mention-row") ||
+          ctx.find(prompt).getAttribute("aria-expanded") === "true"
+        )
+          throw new Error("the picker reopened after the picked path's space");
+      },
+    },
+    "mention-mid-word": {
+      checks: SEND_ARRIVES,
+      note: "Play: an @ inside a word (an email address) opens no file picker.",
+      snapshot: chat(finished),
+      native: { "file.search": { root: CWD, results: [{ path: "README.md" }] } },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("mail me@rea");
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        if (ctx.document.querySelector(".acpmux-mention-row")) throw new Error("an @ inside a word opened the picker");
+      },
+    },
+    "mention-mixed": {
+      checks: SEND_ARRIVES,
+      note: "Play: type @proje; other chats list first with their project muted, then folders, then the chat folder's files, matched letters bold.",
+      snapshot: mentionChat(),
+      native: { "file.search": MENTION_FILES },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("hey @proje");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mention-row[data-mention-kind='file']") !== null);
+        const kinds = Array.from(
+          ctx.document.querySelectorAll<HTMLElement>(".acpmux-mention-row"),
+          (row) => row.dataset.mentionKind,
+        );
+        if (kinds.join(",") !== "session,folder,file,file,file,file,file,file")
+          throw new Error(`the picker listed ${kinds.join(",")}`);
+      },
+    },
+    "mention-session-pick": {
+      note: "Play: type @coord and press Return; the chat's title and id replace the @word, which an agent looks up with cmux.",
+      snapshot: mentionChat(),
+      native: { "file.search": { root: CWD, results: [] } },
+      checks: {
+        anchorMovePx: {
+          value: 24,
+          reason:
+            "A chat's title and full id wrap the prompt to a second line; the composer grows one line, as for typed text.",
+        },
+        layoutShiftMax: { value: 0.01, reason: "The same one-line growth of the prompt." },
+      },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("Read @coord");
+        await ctx.waitFor(
+          () => ctx.document.querySelector(".acpmux-mention-row[data-mention-kind='session']") !== null,
+        );
+        // A chat is the pick once the word's files are in (none here), not while they are on their way.
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-activedescendant") === "acpmux-mention-0");
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "false");
+        const written = ctx.find(prompt).textContent ?? "";
+        if (
+          !written.includes(
+            'Read cmux session "Resume: projects-70 coordinator (0cfd5322)" (0cfd5322-a913-4e01-b71c-aaf0edfb4de8)',
+          )
+        )
+          throw new Error(`the chat pick wrote ${written}`);
+      },
+    },
+    "mention-file-over-prompt-chat": {
+      checks: SEND_ARRIVES,
+      note: "Play: type @app beside a chat named for a long prompt; the prompt's letters do not list the chat, and Return writes the file.",
+      snapshot: (() => {
+        const base = chat(finished);
+        return {
+          ...base,
+          sessions: [
+            ...base.sessions,
+            session({
+              sessionId: "5e6f7a8b-9c0d-4e1f-8a2b-3c4d5e6f7a8b",
+              title:
+                "Can you add a parser for the plist files and make sure the tests pass on every platform we support, then update the app docs",
+              updatedAt: minutesAgo(5),
+            }),
+          ],
+        };
+      })(),
+      native: { "file.search": { root: CWD, results: [{ path: "src/app.ts", matches: [4, 5, 6] }] } },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("Open @app");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mention-row[data-mention-kind='file']") !== null);
+        if (ctx.document.querySelector(".acpmux-mention-row[data-mention-kind='session']"))
+          throw new Error("a chat matched @app by its prompt's letters");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-activedescendant") === "acpmux-mention-0");
+        await ctx.press("Enter");
+        await ctx.waitFor(() => ctx.find(prompt).getAttribute("aria-expanded") === "false");
+        if (!ctx.find(prompt).textContent?.includes("Open @src/app.ts"))
+          throw new Error(`the pick wrote ${ctx.find(prompt).textContent}`);
+      },
+    },
+    "mention-recent-chats": {
+      checks: SEND_ARRIVES,
+      note: "Play: a bare @ lists the most recent other chats before a word is typed.",
+      snapshot: mentionChat(),
+      native: { "file.search": MENTION_FILES },
+      play: async (ctx) => {
+        const prompt = { selector: "[contenteditable='true']" } as const;
+        await ctx.focus(prompt);
+        await ctx.type("@");
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-mention-row") !== null);
+        const first = ctx.document.querySelector(".acpmux-mention-row .acpmux-slash-name")?.textContent;
+        if (first !== "Fix the dock") throw new Error(`the newest other chat is not first: ${first}`);
+      },
+    },
+    "slash-fork": {
+      note: "Play: type /fork; the cmux-owned fork command appears with the harness commands.",
+      snapshot: chat([...finished.slice(0, -1), summary(9, { status: "completed", seq: 12 })], {
+        commands: [
+          { name: "compact", description: "Clear conversation history but keep a summary in context" },
+          { name: "review", description: "Review a pull request" },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: "[contenteditable='true']" });
+        await ctx.type("/fork");
+        await ctx.waitFor(() =>
+          Array.from(ctx.document.querySelectorAll(".acpmux-slash-name")).some((node) => node.textContent === "/fork"),
+        );
+      },
+    },
+    "reasoning-claude": {
+      note: "Play: the model button reads Medium with no Fast word; its menu ends on a checked Fast mode row, and its Effort submenu lists the levels Opus 5.5 offers (Low, Medium, High, Max) and no Fast.",
+      snapshot: withSummary(chat(finished, { title: "Claude reasoning" }), {
+        configOptions: [
+          {
+            id: "effort",
+            name: "Reasoning",
+            category: "thought_level",
+            currentValue: "medium",
+            options: [
+              { value: "default", name: "Default" },
+              { value: "low", name: "Low" },
+              { value: "medium", name: "Medium" },
+              { value: "high", name: "High" },
+              { value: "xhigh", name: "Extra High" },
+              { value: "max", name: "Max" },
+            ],
+          },
+          CLAUDE_ULTRACODE_OFF,
+          {
+            id: "fast-mode",
+            name: "Fast mode",
+            category: "model_config",
+            currentValue: "on",
+            options: [
+              { value: "off", name: "Off" },
+              { value: "on", name: "On" },
+            ],
+          },
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector(MODEL_DETAIL)?.textContent?.trim() === "Medium");
+        if (ctx.document.querySelector(".acpmux-fast")) throw new Error("the composer must draw no speed bolt");
+        await openModelMenu(ctx);
+        const fast = ctx.document.querySelector(".acpmux-quick-menu .acpmux-quick-fast");
+        if (fast?.getAttribute("aria-checked") !== "true")
+          throw new Error("Fast mode must be a checked row of the menu");
+        // The menu is open: a second press on the model button would close it.
+        const levels = await openEffortSubmenu(ctx);
+        const names = [...levels.querySelectorAll(".acpmux-menu-label")].map((node) => node.textContent?.trim());
+        // The fixture's Opus 5.5 offers Low, Medium, High and Max (no Extra High, so no Ultracode).
+        const expected = ["Low", "Medium", "High", "Max"];
+        if (names.join("|") !== expected.join("|")) throw new Error(`Effort lists ${names.join(", ")}`);
+        if (levels.textContent?.includes("Fast")) throw new Error("Fast mode must live in one place, not in Effort");
+      },
+    },
+    "reasoning-claude-default": {
+      note: "Play: a chat on Claude Code's own level (default) on Opus 5.5 [1m]: the model button names the level it resolves to, Medium; the Effort submenu checks Medium and lists no Ultrathink.",
+      snapshot: withSummary(chat(finished, { title: "Claude default reasoning" }), {
+        model: "claude-opus-5-5[1m]",
+        configOptions: [
+          {
+            id: "effort",
+            name: "Reasoning",
+            category: "thought_level",
+            currentValue: "default",
+            // An older acpmux still lists Ultrathink, a prompt keyword: the menu drops it.
+            options: ["default", "low", "medium", "high", "xhigh", "max", "ultrathink"].map((value) => ({ value })),
+          },
+          CLAUDE_ULTRACODE_OFF,
+        ],
+      }),
+      play: async (ctx) => {
+        await ctx.waitFor(() => ctx.document.querySelector(MODEL_DETAIL)?.textContent?.trim() === "Medium");
+        const levels = await openEffortMenu(ctx);
+        await ctx.waitFor(() =>
+          levels.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent?.includes("Medium"),
+        );
+        if (levels.textContent?.includes("Ultrathink")) throw new Error("Effort lists Ultrathink");
+      },
+    },
+    "reasoning-codex": {
+      note: "Play: Codex keeps its bolt just left of the mic (Leo 2026-10-21), an outline glyph; the model button's menu has no Fast mode row; a click on the bolt sends Fast.",
+      snapshot: withSummary(chat(finished, { harness: "codex", model: "gpt-6-astra", title: "Codex reasoning" }), {
+        configOptions: [
+          {
+            id: "reasoning_effort",
+            category: "thought_level",
+            currentValue: "medium",
+            options: ["low", "medium", "high", "xhigh", "max", "ultra"].map((value) => ({ value })),
+          },
+          {
+            id: "fast-mode",
+            category: "model_config",
+            currentValue: "off",
+            options: [
+              { value: "off", name: "Off", description: "Default speed, normal usage" },
+              { value: "on", name: "On", description: "1.5x speed, increased usage" },
+            ],
+          },
+        ],
+      }),
+      play: async (ctx) => {
+        const bolt = { selector: ".acpmux-composer-actions .acpmux-fast" };
+        await ctx.waitFor(() => ctx.document.querySelector(bolt.selector));
+        if (ctx.find(bolt).getAttribute("aria-pressed") !== "false") throw new Error("the bolt must start off");
+        if (!ctx.find(bolt).nextElementSibling?.querySelector(".acpmux-mic"))
+          throw new Error("the bolt must sit just left of the mic");
+        await openModelMenu(ctx);
+        if (ctx.document.querySelector(".acpmux-quick-menu .acpmux-quick-fast"))
+          throw new Error("Codex's Fast mode is the bolt, not a menu row as well");
+        await ctx.press("Escape");
+        await ctx.waitFor(() => !ctx.document.querySelector(".acpmux-quick-menu"));
+        await ctx.click(bolt);
+      },
+    },
+    "model-menu-keyboard": {
+      note: "Play: open the model button's menu, then More models (the full picker), and move its highlight with the keyboard.",
+      checks: {
+        layoutShiftMax: {
+          value: 0.03,
+          reason:
+            "Opening the Older models fold inserts rows inside the fixed-height popup; the transcript and composer anchors must remain fixed.",
+        },
+      },
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Model picker interaction",
+      }),
+      play: async (ctx) => {
+        // A started chat's menu has no rail, so More models opens the full picker (Leo 2026-10-20).
+        await openModelMenu(ctx);
+        await ctx.click({ role: "menuitem", name: /^More models/ });
+        await ctx.waitFor(() => ctx.document.querySelector(".acpmux-model .acpmux-mp"));
+        const search = ctx.find({ selector: ".acpmux-mp input[role=combobox]" });
+        await ctx.waitFor(() => ctx.document.activeElement === search);
+        const previous = search.getAttribute("aria-activedescendant");
+        await ctx.press("ArrowDown");
+        await ctx.waitFor(() => {
+          const current = search.getAttribute("aria-activedescendant");
+          return current !== previous && Boolean(current && ctx.document.getElementById(current));
+        });
+        // Past the visible rows the list follows the highlight (Lawrence 2026-10-09: it did not scroll).
+        for (let step = 0; step < 14; step++) await ctx.press("ArrowDown");
+        await ctx.waitFor(() => {
+          const row = ctx.document.getElementById(search.getAttribute("aria-activedescendant") ?? "");
+          const list = row?.closest(".acpmux-mp-models")?.parentElement;
+          if (!row || !list) return false;
+          const r = row.getBoundingClientRect();
+          const v = list.getBoundingClientRect();
+          return r.top >= v.top - 1 && r.bottom <= v.bottom + 1;
+        });
+      },
+    },
+    "picker-toggle": {
+      note: "Play: open the permission picker, then press its trigger again; the menu closes and does not reopen on the same WebKit click.",
+      snapshot: withSummary(chat(finished, { title: "Picker toggle" }), {
+        sessionId: "gallery-picker-toggle",
+        harness: "claude",
+        model: "claude-opus-5-5",
+        cwd: CWD,
+        turnCount: 1,
+        modes: composerControls.modes,
+      }),
+      play: async (ctx) => {
+        const trigger = '[aria-label="Mode"]';
+        await ctx.click({ selector: trigger });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitemradio"]'));
+        await ctx.click({ selector: trigger });
+        await ctx.waitFor(() => !ctx.document.querySelector('[role="menu"]'));
+      },
+    },
+    "reasoning-menu": {
+      note: "Play: open the model button's Effort submenu; it lists only the model's levels and checks the current one.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-reasoning",
+          harness: "codex",
+          model: "gpt-5.5",
+          cwd: CWD,
+          turnCount: 1,
+          configOptions: [
+            {
+              id: "reasoning_effort",
+              name: "Reasoning",
+              category: "thought_level",
+              currentValue: "high",
+              options: [
+                { value: "low", name: "Low" },
+                { value: "medium", name: "Medium" },
+                { value: "high", name: "High" },
+                { value: "xhigh", name: "Extra high" },
+              ],
+            },
+          ],
+        },
+      }),
+      play: async (ctx) => {
+        const levels = await openEffortMenu(ctx);
+        await ctx.waitFor(() =>
+          levels.querySelector('[role="menuitemradio"][aria-checked="true"]')?.textContent?.includes("High"),
+        );
+      },
+    },
+    "reasoning-none": {
+      note: "A model whose only level is the agent's default: the model button names the model alone and its menu has no Effort row, never Default / Default.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-reasoning-none",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          cwd: CWD,
+          turnCount: 1,
+          configOptions: [
+            {
+              id: "effort",
+              name: "Effort",
+              category: "thought_level",
+              currentValue: "default",
+              options: [{ value: "default", name: "Default" }],
+            },
+          ],
+        },
+      }),
+    },
+    "model-menu-starred": {
+      note: "Play: open the model button's menu before the first send: its harness rail lists each harness, and a tab shows that harness's models in place.",
+      checks: {
+        layoutShiftMax: {
+          value: 0.055,
+          reason:
+            "Filtering the model catalog reflows rows inside the fixed-height popup; the transcript and composer anchors must remain fixed.",
+        },
+      },
+      // A chat before its first send: a started chat's model menu has no harness rail, so no
+      // Starred tab (75bc9406caf7, #22226).
+      ready: { newSession: true, cwd: CWD },
+      snapshot: noChat([], {
+        summary: { sessionId: "", cwd: CWD, harness: "claude", model: "claude-opus-5-5", effort: "high" },
+      }),
+      play: async (ctx) => {
+        await openModelMenu(ctx);
+        // The rail's tabs draw a mark alone; each names its harness.
+        await ctx.click({ selector: '.acpmux-quick-rail-tab[aria-label="Codex"]' });
+        await ctx.waitFor(
+          () =>
+            ctx.find({ selector: '.acpmux-quick-rail-tab[aria-label="Codex"]' }).getAttribute("aria-pressed") ===
+              "true" && ctx.document.querySelector('.acpmux-quick-body [role="menuitemradio"]') !== null,
+        );
+      },
+    },
+    "model-switching": {
+      note: "A switch from Claude Code to Codex is starting: the chip draws the Codex mark with its name, never one harness's mark beside another's name.",
+      snapshot: chat(finished, {
+        harness: "claude",
+        model: "claude-opus-5-5",
+        title: "Switching harness",
+        switching: { harness: "codex", name: "Codex", phase: "starting" },
+      }),
+    },
+    "access-menu": {
+      note: "A Claude chat's mode menu is Claude Code's own: Mode, then Auto (Recommended), Manual, Accept edits, Plan and Bypass permissions with their descriptions and keys 1 to 5, tight rows, the accent check on the chosen one. The button is the mode's symbol and its name, no pill at rest.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-access",
+          harness: "claude",
+          family: "claude",
+          model: "claude-opus-5-5",
+          effort: "high",
+          cwd: CWD,
+          host: "This Mac",
+          hostKind: "local",
+          branch: "main",
+          turnCount: 1,
+          usage: { used: 48_000, size: 200_000 },
+          promptCapabilities: { image: true },
+          modes: {
+            currentModeId: "bypassPermissions",
+            // As acpmux reports a Claude chat (claude_stdio MODES).
+            availableModes: [
+              { id: "auto", name: "Auto", description: "Claude handles permission decisions" },
+              { id: "default", name: "Manual", description: "Always ask before making changes" },
+              { id: "acceptEdits", name: "Accept edits", description: "Automatically accept all file edits" },
+              { id: "plan", name: "Plan", description: "Create a plan before making changes" },
+              { id: "bypassPermissions", name: "Bypass permissions", description: "Accepts all permissions" },
+            ],
+          },
+        },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Mode"]' });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitemradio"]'));
+      },
+    },
+    "access-menu-codex": {
+      note: "A Codex chat's mode menu is Codex's own: How should actions be approved?, then Ask for approval (hand), Approve for me (terminal shield) and Full access (shield with !) with their descriptions. The button is the shield and Full access.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-access-codex",
+          harness: "codex",
+          family: "codex",
+          model: "gpt-6-astra",
+          cwd: CWD,
+          host: "This Mac",
+          hostKind: "local",
+          branch: "main",
+          turnCount: 1,
+          usage: { used: 48_000, size: 200_000 },
+          promptCapabilities: { image: true },
+          modes: {
+            currentModeId: "agent-full-access",
+            // As the Codex bridge reports it (cmux-codex-acp config.rs MODES), plus Codex's auto review.
+            availableModes: [
+              { id: "ask", name: "Ask", description: "Asks before every command and every edit" },
+              {
+                id: "read-only",
+                name: "Read Only",
+                description: "Reads files; asks before any edit or command that needs more",
+              },
+              {
+                id: "agent",
+                name: "Agent",
+                description: "Edits and runs commands in the workspace; asks to go outside it",
+              },
+              { id: "auto-review", name: "Auto review" },
+              {
+                id: "agent-full-access",
+                name: "Agent (full access)",
+                description: "Edits and runs anything without asking",
+              },
+            ],
+          },
+        },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Mode"]' });
+        await ctx.waitFor(() => ctx.document.querySelector('[role="menu"] [role="menuitemradio"]'));
+      },
+    },
+    "popup-surface": {
+      note: "Every composer popup uses the shared glass surface: anchored above its chip, keyboard focus only, and the highlight remains visible while moving through rows.",
+      snapshot: chat(finished, {
+        summary: {
+          sessionId: "gallery-popup-surface",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "high",
+          cwd: CWD,
+          host: "This Mac",
+          hostKind: "local",
+          branch: "main",
+          turnCount: 1,
+          ...composerControls,
+        },
+      }),
+      play: async (ctx) => {
+        await ctx.click({ selector: '[aria-label="Mode"]' });
+        await ctx.waitFor(() => ctx.document.querySelector('.ui-popup[role="menu"]'));
+        const popup = ctx.document.querySelector<HTMLElement>('.ui-popup[role="menu"]');
+        if (!popup) throw new Error("shared popup did not open");
+        const style = ctx.document.defaultView!.getComputedStyle(popup);
+        if (style.backdropFilter === "none" && style.getPropertyValue("-webkit-backdrop-filter") === "none")
+          throw new Error("shared popup is missing glass material");
+        if (!style.backgroundColor || style.backgroundColor === "rgba(0, 0, 0, 0)")
+          throw new Error("shared popup is missing its themed surface fill");
+        const box = ctx.find({ selector: ".acpmux-composer-box" });
+        const boxStyle = ctx.document.defaultView!.getComputedStyle(box);
+        if (!boxStyle.boxShadow || boxStyle.boxShadow === "none") throw new Error("composer surface has no soft edge");
+        // The chat has a turn: no location strip at all (locationRow.ts), so nothing over the card.
+        if (ctx.document.querySelector(".acpmux-composer-context"))
+          throw new Error("a started chat still draws the location strip");
+        if (ctx.document.querySelector(".acpmux-separator")) throw new Error("composer still has a stray divider");
+        // The free space sits only between the left cluster and mic/Send (hq#1957 item 15).
+        const actions = ctx.find({ selector: ".acpmux-composer-actions" });
+        if (ctx.document.defaultView!.getComputedStyle(actions).marginLeft === "0px")
+          throw new Error("composer controls lost the flexible gap between left and right groups");
+        await ctx.press("ArrowDown");
+        await ctx.press("Escape");
+        await ctx.waitFor(() => !ctx.document.querySelector('.ui-popup[role="menu"]'));
+        await openModelMenu(ctx);
+        await ctx.waitFor(() => ctx.document.querySelector('.ui-popup[role="menu"] [role="menuitemradio"]'));
+      },
+    },
+    disconnected: {
+      note: "The daemon connection dropped.",
+      snapshot: chat(finished, { connection: "disconnected" }),
+    },
+  },
+});
+
+/// A chat snapshot with extra summary fields (the agent's config options).
+function withSummary(
+  snapshot: ReturnType<typeof chat>,
+  summary: Partial<NonNullable<ReturnType<typeof chat>["summary"]>>,
+): ReturnType<typeof chat> {
+  return { ...snapshot, summary: { ...snapshot.summary!, ...summary } };
+}
+
+/// Every footer button (+, the one model button with its effort, the mode; Fast mode on, which only
+/// the model button's menu shows), for the quiet-chips and composer-state variants.
+function quietChips(): ReturnType<typeof chat> {
+  return withSummary(chat(finished, { title: "Quiet chips" }), {
+    modes: {
+      currentModeId: "default",
+      availableModes: [
+        { id: "default", name: "Default", description: "Ask before sensitive actions." },
+        { id: "full-access", name: "Full access", description: "Run actions without asking." },
+      ],
+    },
+    configOptions: [
+      {
+        id: "effort",
+        name: "Reasoning",
+        category: "thought_level",
+        currentValue: "medium",
+        options: [
+          { value: "low", name: "Low" },
+          { value: "medium", name: "Medium" },
+          { value: "high", name: "High" },
+        ],
+      },
+      {
+        id: "fast-mode",
+        name: "Fast mode",
+        category: "model_config",
+        currentValue: "on",
+        options: [
+          { value: "off", name: "Off" },
+          { value: "on", name: "On" },
+        ],
+      },
+    ],
+  });
+}

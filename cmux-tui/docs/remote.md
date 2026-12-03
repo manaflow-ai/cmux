@@ -36,14 +36,14 @@ Configure the reverse proxy to send `wss://cmux.example/v1/link` to `ws://127.0.
 `npx cmux` exposes the same commands when using the npm distribution:
 
 ```sh
-npx cmux server start --session dev --iroh
+npx cmux daemon start --session dev --iroh
 ```
 
-Use `cmux server stop --session dev` to stop the local owner, its workspaces,
-and the authenticated remote listeners embedded by `server start`. `cmux
+Use `cmux daemon stop --session dev` to stop the local owner, its workspaces,
+and the authenticated remote listeners embedded by `daemon start`. `cmux
 remote stop --session dev` stops only a replaceable SSH sidecar; it refuses to
 stop an embedded listener because that action would also terminate the local
-owner and its workspaces. Use `cmux server status|reload-config|stop` for the
+owner and its workspaces. Use `cmux daemon status|reload-config|stop` for the
 local owner. An absent local stop succeeds, but an absent local status fails.
 
 Bare `cmux-tui` keeps normal tmux-style local behavior. Outbound remote-client
@@ -86,28 +86,6 @@ cmux-tui remote enroll disconnect <device-id> <session-id> --session dev
 
 Revocation closes an enrolled device's live sessions and rejects its key in the future. Carrier sessions have synthetic `carrier:*` device IDs and no persistent device record, so use `connections` followed by `disconnect` for a live carrier session. Other devices remain connected. Every enrolled device has full daemon authority, including all workspaces.
 
-## Decide what paired machines may do here
-
-Enrollment says two machines belong to the same user. It doesn't say what one may do on the other. Each machine keeps its own trust record for every peer, keyed by the peer's device fingerprint, and a peer without a record gets nothing.
-
-```sh
-cmux remote trust set FINGERPRINT --tier folders --folder ~/src/api --agent claude
-cmux remote trust set FINGERPRINT --tier ask --folder ~/src/api --agent claude --agent codex --expires-in-hours 24
-cmux remote trust list --json
-cmux remote trust forget FINGERPRINT
-cmux remote trust audit --limit 20
-```
-
-| Tier | The peer may |
-| --- | --- |
-| `none` | Nothing. Same as no record. |
-| `ask` | Request a session for a listed agent in a listed folder; each request waits for approval on this machine. |
-| `folders` | Start sessions for listed agents in listed folders without asking. |
-
-Folders are stored resolved through symlinks. A request's working directory is resolved too, so a link inside an allowed folder can't lead out of it, and a stored folder that's later replaced by a symlink admits nothing. `/`, the home folder and any folder above it can't be allowed. Records are written to `peer-trust.json` (updated under a lock) and requests to the append-only `peer-audit.jsonl` (rotated to `.1` past 4 MiB; oversized peer fields are cut, never dropped), both owner-only files in the remote state root (`--state-dir`, `CMUX_REMOTE_STATE_DIR`, or the platform default). A peer can't change them. There's no shell tier: opening a terminal for a peer needs its own design and review.
-
-Nothing remote consults these records yet. The next step, `machine.session.request`, will admit or refuse through them and log every decision ([design](../../docs/multi-machine-sessions.md#per-host-trust)).
-
 ## Connect directly or over SSH
 
 Connect through any route printed by the daemon:
@@ -136,31 +114,6 @@ If the binary is absent or reports an understood incompatible probe, an npm-back
 
 Every command that selects SSH as its initial route performs the same probe and automatic install before starting its authenticated connection. This includes a raw `ssh://` route passed to `connect`, `forward`, or `rpc`. The bootstrap runs outside the short carrier-reattachment deadline, so installation can finish without making later keystroke-path reconnects wait on package setup. A later SSH fallback is expected to use the binary installed by an earlier SSH connection or by the server owner. These commands accept `--session`, `--ssh-binary`, `--remote-binary`, `--remote-state-dir`, repeated `--ssh-arg` values, `--upgrade`, and `--no-install`. Repeat `--session dev` on later connections to a non-main SSH session; the known-daemon record stores routes and keys, not the remote session name.
 
-## Diagnose SSH reachability
-
-`cmux remote doctor HOST` explains why this machine can't reach HOST over SSH. It changes nothing on either machine.
-
-```sh
-cmux remote doctor cosmic-gray
-cmux remote doctor cosmic-gray --user leoli --port 22 --timeout-seconds 5 --json
-```
-
-HOST may be an SSH config alias or `user@host`; the probes aim at the `HostName` and `Port` that `ssh -G HOST` reports. It runs three probes in order: a Tailscale TSMP ping (`tailscale ping --tsmp`), a TCP connect to the SSH port, and, only when TCP connects, `ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes HOST true` with agent, X11 and port forwarding disabled. The combined result is one diagnosis:
-
-| `diagnosis` | Probes | Meaning |
-| --- | --- | --- |
-| `ok` | TCP open, SSH works | cmux can use the host directly. |
-| `key-not-authorized` | TCP open, `Permission denied` | No offered key is in the target user's `authorized_keys`, or the login name differs (`--user`). |
-| `host-key-unknown` | TCP open, host key check failed | Connect once with plain `ssh` to verify and trust the key. |
-| `host-key-changed` | TCP open, `REMOTE HOST IDENTIFICATION HAS CHANGED` | Don't accept the new key until it's checked on the host itself. |
-| `ssh-failed` | TCP open, other SSH error | Run `ssh -v` for details. |
-| `ssh-off` | TCP refused | Nothing listens on the port. On a Mac, turn on Remote Login. |
-| `tailnet-policy-blocks` | TSMP answers, TCP times out | The tailnet access policy drops this direction. TSMP is answered before the packet filter, so it still works. Ask a tailnet admin for a rule, or connect from the other machine. cmux never edits the policy. |
-| `unreachable` | No TSMP answer, TCP times out | The host is offline or not on this tailnet. |
-| `unresolved` | Name lookup failed | Use the tailnet name or the 100.x address. |
-
-When the SSH config routes HOST through `ProxyJump` or `ProxyCommand`, the TCP and tailnet probes are skipped (`tcp: proxied`, `tailnet: not-tried`) and only the SSH probe runs. The SSH probe also overrides config options that could change state or skip the test: `UpdateHostKeys`, `ControlMaster`/`ControlPath`, `RemoteCommand` and `PermitLocalCommand`. `tailnet` is `unavailable` when the `tailscale` CLI is missing or not running; the TCP and SSH probes still run. The command exits 0 only for `ok`. HOST and `--user` must not start with `-` or contain spaces or control characters.
-
 ## Share one WireGuard tunnel between clients
 
 One WireGuard key supports one live session: the server keeps the endpoint of the last authenticated sender, so two processes handshaking with the same key steal each other's traffic. When several `remote connect` processes on one machine must reach the same private network, run one hub and point each client at it:
@@ -171,6 +124,10 @@ cmux-tui remote connect 'ws://[fd7a::10]:1337/v1/link' --wireguard-hub ~/.cmuxte
 ```
 
 The hub owns the tunnel and serves SOCKS5 CONNECT with no authentication on an owner-only Unix socket (parent directory `0700`, socket `0600`, peer uid checked). It dials literal IP targets inside the tunnel's `AllowedIPs` only: other addresses get reply `0x02` (not allowed by ruleset), names get `0x08` (address type not supported). It prints one JSON line `{"event":"hub-ready","socket":"<path>","routes":[...]}` when listening, exits non-zero with a clear error otherwise, and removes the socket on SIGTERM or SIGINT. `remote-probe --json` lists `wireguard-hub` in `capabilities` when a client supports both halves.
+
+## Keep a machine's cmux current
+
+`cmux remote-probe --json` names the build: `build_identity` (its source commit) and `build_time` (unix seconds of that commit, 0 when unknown; a fleet build that reuses the cached binary of the same cmux-tui source tree reports the first build of that tree, never the app's own commit); with `--build-facts` it also lists `daemon_capabilities` (the daemon capabilities the build serves on any machine; host-dependent ones such as apps, file ops, the browser runtime and image paste are left out). The plain output stays under the 4096 bytes an SSH bootstrap reads. `cmux remote update-need --probe-json <FILE|->` reads another machine's probe and prints `{"need":"older|none|newer","reason":"same_commit|capabilities|build_time|incomparable|unknown","remote":{...},"local":{...}}`, with a `warning` when the two builds are incomparable. The rule: the same commit needs nothing; a remote whose capability set is a strict subset of this build's is older, a strict superset newer, neither a subset of the other needs nothing; with equal sets the build time decides (a remote time of 0 is older, the same time with another commit needs nothing, and this build's own unknown time needs nothing); a probe without `daemon_capabilities` predates the rule and is older. The exit status is 0 for every answer. Known limit (dev builds): with equal capability sets, an old branch whose cmux-tui source tree is first built late gets a later `build_time` and replaces a machine's newer tree; the order stays total, so two Macs never replace each other in turn. NIGHTLY and release builds come from one line, so this does not happen there. The cmux app installs its bundled build on an SSH machine only when the answer is `older`, then hands the running session daemon and agent daemon over to it, keeping terminals and hosted agents.
 
 ## Client option reference
 

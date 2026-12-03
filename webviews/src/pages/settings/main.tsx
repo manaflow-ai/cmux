@@ -1,0 +1,25 @@
+// Boots the Settings page (`cmux-page://cmux.settings/`). In the app the host installs the
+// `cmuxPage` bridge (pageClient.ts); in the browser dev loop (vite.config.settings-page.mjs, or
+// `?mock`) the in-memory mock provider stands in for the app.
+// DESKTOP-FEEL (R139): the shared desktop layer loads first.
+import "../shared/desktop";
+import "../../ui/ui.css";
+import { createPageClient } from "../shared/pageClient";
+import { createMockClient } from "./mockProvider";
+import { mountSettingsPage } from "./mount";
+import "./page.css";
+import "./tailwind.css";
+import { installCatalog } from "./strings";
+
+// The dev server has no locales/*.js: install the full table there. The production bundle drops
+// this branch (NODE_ENV is defined as production), so the 21-locale table never ships inline.
+if (process.env.NODE_ENV !== "production" && !globalThis.__cmuxStrings) {
+  installCatalog((await import("./generated/strings.json")).default as Record<string, Record<string, string>>);
+}
+
+const search = new URLSearchParams(location.search);
+const bridge = search.has("mock") ? null : createPageClient();
+let mock = bridge ? undefined : createMockClient().client;
+// The dev server and tests can give the mock the app's timing (mockTiming.ts); production drops this.
+if (mock && process.env.NODE_ENV !== "production") mock = (await import("./mockTiming")).withMockTiming(mock, search);
+void mountSettingsPage(document.getElementById("root")!, bridge ?? mock!);

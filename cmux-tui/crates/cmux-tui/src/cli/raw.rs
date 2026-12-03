@@ -23,28 +23,22 @@ pub(super) fn run(global: GlobalArgs, plan: RawCommandPlan) -> i32 {
     let encoded = match serde_json::to_vec(&plan.request) {
         Ok(encoded) if encoded.len() <= MAX_MESSAGE_BYTES => encoded,
         Ok(_) => {
-            eprintln!(
-                "{}: raw request exceeds the 4 MiB protocol limit",
-                crate::cli::program_name()
-            );
+            eprintln!("cmux: raw request exceeds the 4 MiB protocol limit");
             return 2;
         }
         Err(error) => {
-            eprintln!("{}: cannot encode raw request: {error}", crate::cli::program_name());
+            eprintln!("cmux: cannot encode raw request: {error}");
             return 2;
         }
     };
-    let (socket, socket_is_derived) = match super::wire::resolve_socket_with_origin(&global) {
+    let (socket, socket_is_derived) = match super::wire::resolve_socket_or_report(&global) {
         Ok(resolved) => resolved,
-        Err(_) => {
-            eprintln!("{}", crate::localization::catalog().startup.invalid_session_name);
-            return 2;
-        }
+        Err(code) => return code,
     };
     let stream = match cmux_tui_core::server::connect_session_socket(&socket, socket_is_derived) {
         Ok(stream) => stream,
         Err(error) => {
-            eprintln!("cannot connect to session socket {}: {error}", socket.display());
+            eprintln!("{}", super::wire::connect_failure(&socket, &error));
             return 3;
         }
     };

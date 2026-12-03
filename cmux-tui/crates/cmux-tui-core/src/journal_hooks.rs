@@ -1,3 +1,4 @@
+use crate::panic_free::RecoverPoison;
 use std::collections::{BTreeMap, HashMap, HashSet};
 #[cfg(all(test, target_os = "linux"))]
 use std::io::Read;
@@ -73,7 +74,7 @@ pub(crate) struct JournalHookRuntime {
 
 impl JournalHookRuntime {
     fn begin(&self) -> bool {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().recover_poison();
         if state.shutdown || state.running {
             return false;
         }
@@ -83,7 +84,7 @@ impl JournalHookRuntime {
     }
 
     fn finish(&self) {
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().recover_poison();
         state.running = false;
         self.changed.notify_all();
     }
@@ -94,14 +95,14 @@ impl JournalHookRuntime {
 
     pub(crate) fn shutdown_until(&self, deadline: Instant) -> bool {
         self.cancelled.store(true, Ordering::Release);
-        let mut state = self.state.lock().unwrap();
+        let mut state = self.state.lock().recover_poison();
         state.shutdown = true;
         while state.running {
             let remaining = deadline.saturating_duration_since(Instant::now());
             if remaining.is_zero() {
                 return false;
             }
-            let (next, timeout) = self.changed.wait_timeout(state, remaining).unwrap();
+            let (next, timeout) = self.changed.wait_timeout(state, remaining).recover_poison();
             state = next;
             if timeout.timed_out() && state.running {
                 return false;
@@ -394,7 +395,7 @@ fn run_delivery_worker(
     runtime: &JournalHookRuntime,
 ) {
     loop {
-        let job = match jobs.lock().unwrap().recv() {
+        let job = match jobs.lock().recover_poison().recv() {
             Ok(job) => job,
             Err(_) => return,
         };
@@ -487,14 +488,21 @@ fn run_dispatcher(mux: Weak<Mux>, claim: &mut DispatcherClaim, runtime: Arc<Jour
             return;
         }
 
+        // A failed scan schedules a retry through the failure backoff below;
+        // the wait has no other deadline that would bring it back.
+        let mut start_failed = false;
         if scan_hooks(&mux, &mut hooks, &mut catch_up_reader, &runtime).is_err() {
             catch_up_reader = None;
+            start_failed = true;
         }
         if runtime.is_cancelled() || mux.daemon_shutdown_requested() {
             continue;
         }
 
-        let mut start_failed = false;
+        // Taken before the pending query: a retry that comes due after this
+        // instant was invisible to the query, and its deadline must stay in
+        // the future of `now` so the wait below returns for it.
+        let now = Instant::now();
         if active.len() < workers.capacity {
             let capacity = workers.capacity - active.len();
             // The query includes executing rows so a replacement dispatcher
@@ -570,7 +578,6 @@ fn run_dispatcher(mux: Weak<Mux>, claim: &mut DispatcherClaim, runtime: Arc<Jour
         // that is already due but waits for a worker or a per-hook slot
         // starts when a completion wakes the journal, so a past deadline
         // must not become an immediate re-loop.
-        let now = Instant::now();
         if !start_failed {
             failure_backoff.reset();
         }
@@ -660,7 +667,10 @@ fn scan_hooks(
             if page.records.is_empty() {
                 continue;
             }
-            let scanned_to = page.records.last().expect("non-empty page").record.sequence;
+            let Some(scanned_to) = page.records.last().map(|document| document.record.sequence)
+            else {
+                continue;
+            };
             anyhow::ensure!(scanned_to > cursor, "journal hook scan did not advance its cursor");
             let causal_candidates = page
                 .records
@@ -759,7 +769,9 @@ impl CompiledHookFilter {
         }
         let mut classes = [false; 4];
         for class in &manifest.filter.classes {
-            classes[class_index(*class)] = true;
+            if let Some(slot) = classes.get_mut(class_index(*class)) {
+                *slot = true;
+            }
         }
         let has_class_filter = !manifest.filter.classes.is_empty();
         let subject_kinds = manifest.filter.subject_kinds.iter().cloned().collect();
@@ -814,7 +826,9 @@ impl CompiledHookFilter {
         {
             return false;
         }
-        if self.has_class_filter && !self.classes[class_index(record.class)] {
+        if self.has_class_filter
+            && !self.classes.get(class_index(record.class)).copied().unwrap_or(false)
+        {
             return false;
         }
         if !self.subject_kinds.is_empty()
@@ -1037,7 +1051,7 @@ fn execute_hook_child_unix(
         if now >= deadline {
             return Err((None, Some(format!("hook timed out after {} ms", timeout.as_millis()))));
         }
-        match stdin.write(&input[offset..]) {
+        match stdin.write(input.get(offset..).unwrap_or_default()) {
             Ok(0) => {
                 return hook_stdin_closed_result(
                     child_exit,
@@ -1500,67 +1514,6 @@ mod tests {
             );
             let _ = std::fs::remove_dir_all(root);
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn unix_process_scope_repeats_a_final_scan_after_a_late_fork() {
-        const HELPER: &str = "CMUX_TEST_DETACHED_JOURNAL_HOOK";
-        const SIGNAL_PATH: &str = "CMUX_TEST_DETACHED_JOURNAL_HOOK_SIGNAL";
-        let root = std::env::temp_dir().join(format!(
-            "cmux-jh-final-scan-{}-{:x}",
-            std::process::id(),
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let signal_path = root.join("detached.sock");
-        let listener = std::os::unix::net::UnixListener::bind(&signal_path).unwrap();
-        let executable = std::env::current_exe().unwrap();
-        let test_name =
-            "journal_hooks::tests::unix_hook_tree_kills_a_descendant_that_created_a_new_session";
-        let mut tree = UnixProcessScope::prepare().unwrap();
-        let (scan_completed, resume_cleanup) = tree.final_scan_gate_for_test();
-        let mut command = UnixProcessScope::suspended_command("/bin/sh");
-        command
-            .args(["-c", "\"$1\" --exact \"$2\" --nocapture &", "cmux-journal-hook-final-scan"])
-            .arg(&executable)
-            .arg(test_name)
-            .env(HELPER, "fork-during-cleanup")
-            .env(SIGNAL_PATH, &signal_path)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .process_group(0);
-        tree.configure(&mut command);
-        let mut root_child = command.spawn().unwrap();
-        tree.bind(root_child.id()).unwrap();
-        let (mut signal, _) = listener.accept().unwrap();
-        let mut parent = [0_u8; size_of::<u32>()];
-        signal.read_exact(&mut parent).unwrap();
-
-        let cleanup = std::thread::spawn(move || {
-            tree.terminate();
-            let _ = root_child.kill();
-            let _ = root_child.wait();
-        });
-        scan_completed
-            .recv_timeout(Duration::from_secs(5))
-            .expect("final process-scope scan did not reach its signal fence");
-        signal.write_all(b"f").unwrap();
-        let mut child = [0_u8; size_of::<u32>()];
-        signal.read_exact(&mut child).unwrap();
-        resume_cleanup.send(()).unwrap();
-
-        signal.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        let mut trailing = [0_u8; 1];
-        assert_eq!(
-            signal.read(&mut trailing).unwrap(),
-            0,
-            "late process-scope child {} survived the repeated scan",
-            u32::from_ne_bytes(child),
-        );
-        cleanup.join().unwrap();
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[cfg(target_os = "linux")]

@@ -26,10 +26,7 @@ so every unreadable, empty or unrecognised payload has to raise instead.
 from __future__ import annotations
 
 import importlib.util
-import json
 import sys
-import os
-import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -158,138 +155,6 @@ class ReportedContexts(unittest.TestCase):
             [{"merged_at": "2026-10-12T00:00:00Z", "head": {"sha": "merged-head"}}],
         ]):
             self.assertEqual(client.merged_heads("main", 1), ["merged-head"])
-
-
-class QuotaOutcome(unittest.TestCase):
-    """Run 46302705482: both tokens' budgets were spent and the red read as drift."""
-
-    @staticmethod
-    def refusal(status: int, remaining: str | None, reset: str = "1795984200"):
-        import email.message
-        import io
-        import urllib.error
-        headers = email.message.Message()
-        if remaining is not None:
-            headers["x-ratelimit-remaining"] = remaining
-            headers["x-ratelimit-reset"] = reset
-        return urllib.error.HTTPError(
-            "https://api.github.com/x", status, "Forbidden", headers,
-            io.BytesIO(b'{"message": "API rate limit exceeded for installation"}'),
-        )
-
-    def run_get(self, *errors):
-        client = checks.GitHub("example/repo", "app", "workflow")
-        with mock.patch.object(client, "_get", side_effect=list(errors)):
-            with self.assertRaises(checks.DriftCheckError) as caught:
-                client.get("/repos/example/repo/pulls?state=closed")
-        return str(caught.exception)
-
-    def test_both_budgets_spent_names_the_quota_and_its_reset(self) -> None:
-        text = self.run_get(self.refusal(403, "0"), self.refusal(403, "0"))
-        self.assertTrue(text.startswith("required-checks.rate-limited "), text)
-        marker = json.loads(text.splitlines()[0].split(" ", 1)[1])
-        self.assertEqual(
-            marker, {"endpoint": "/repos/example/repo/pulls", "status": 403, "reset": 1795984200, "graded": False}
-        )
-
-    def test_a_403_with_budget_left_is_not_a_quota_outcome(self) -> None:
-        text = self.run_get(self.refusal(403, "0"), self.refusal(403, "4999"))
-        self.assertNotIn("rate-limited", text)
-
-    def test_quota_text_in_a_body_without_the_header_is_not_a_quota_outcome(self) -> None:
-        text = self.run_get(self.refusal(403, "0"), self.refusal(403, None))
-        self.assertNotIn("rate-limited", text)
-
-    def test_the_quota_outcome_still_fails_the_step(self) -> None:
-        def refuse(*_a, **_k):
-            raise checks.DriftCheckError("required-checks.rate-limited {}")
-        with mock.patch.dict("os.environ", {"GH_REPO": "example/repo"}), \
-                mock.patch.object(checks.GitHub, "branch_rules", side_effect=refuse):
-            self.assertEqual(checks.main(), 1)
-
-
-class Reads(unittest.TestCase):
-    """Run 46302705482 (2026-11-29 19:46Z) went red on an installation rate-limit 403 on both tokens that reset
-    minutes later. The last token's read waits out a named reset inside JOB_END_EPOCH; the first token's limit
-    goes to the fallback at once; a permission 403 and a limit that outlasts the waits still fail closed."""
-
-    LIMIT = b'{"message": "API rate limit exceeded for installation"}'
-
-    @staticmethod
-    def refused(code=403, body=LIMIT, **headers):
-        import email.message
-        import io
-        import urllib.error
-        message = email.message.Message()
-        for name, value in headers.items():
-            message[name.replace("_", "-")] = value
-        return urllib.error.HTTPError("https://api.github.com/x", code, "refused", message, io.BytesIO(body))
-
-    @staticmethod
-    def ok(payload=b"[]"):
-        response = mock.MagicMock()
-        response.__enter__.return_value.read.return_value = payload
-        return response
-
-    def limit(self):
-        return self.refused(x_ratelimit_remaining="0", x_ratelimit_reset="1000")
-
-    def read(self, client, answers):
-        slept = []
-        with mock.patch.object(checks.urllib.request, "urlopen", side_effect=answers) as urlopen, \
-                mock.patch.object(checks.time, "time", return_value=900.0), \
-                mock.patch.object(checks.time, "sleep", side_effect=slept.append):
-            try:
-                return client.get("/repos/example/repo/pulls"), slept, urlopen.call_count
-            except checks.DriftCheckError as error:
-                return error, slept, urlopen.call_count
-
-    def test_the_last_token_waits_out_a_named_reset_and_reads_again(self) -> None:
-        got, slept, calls = self.read(checks.GitHub("example/repo", "token"), [self.limit(), self.ok()])
-        self.assertEqual((got, slept, calls), ([], [100.0 + checks.GitHub.RESET_SLACK_S], 2))
-
-    def test_the_first_token_hands_a_limit_to_the_fallback_without_waiting(self) -> None:
-        got, slept, calls = self.read(checks.GitHub("example/repo", "bot", "workflow"), [self.limit(), self.ok()])
-        self.assertEqual((got, slept, calls), ([], [], 2))
-
-    def test_both_tokens_limited_waits_on_the_fallback(self) -> None:
-        got, slept, calls = self.read(checks.GitHub("example/repo", "bot", "workflow"),
-                                      [self.limit(), self.limit(), self.ok()])
-        self.assertEqual((got, len(slept), calls), ([], 1, 3))
-
-    def test_a_permission_refusal_is_never_waited_on(self) -> None:
-        got, slept, calls = self.read(checks.GitHub("example/repo", "token"),
-                                      [self.refused(body=b'{"message": "Resource not accessible"}')])
-        self.assertIsInstance(got, checks.DriftCheckError)
-        self.assertEqual((slept, calls), ([], 1))
-
-    def test_a_limit_that_outlasts_the_waits_still_fails_closed(self) -> None:
-        got, slept, calls = self.read(checks.GitHub("example/repo", "token"), [self.limit()] * 3)
-        self.assertRegex(str(got), "HTTP 403: .*rate limit")
-        self.assertTrue(str(got).startswith("required-checks.rate-limited "), got)  # #69132's marker still names it
-        self.assertEqual((len(slept), calls), (checks.GitHub.RATE_LIMIT_WAITS, 3))
-
-    def test_a_reset_past_the_job_deadline_fails_at_once_naming_it(self) -> None:
-        # Review finding F1 on #69147: with the real time.sleep, a reset past JOB_END_EPOCH must not sleep into
-        # the runner's kill. job_deadline.sleep prints the named ::error and raises SystemExit(1), which passes
-        # get()'s HTTPError handling on purpose: the ::error already names the limit and its reset, and the step
-        # fails now with nothing left that could still read the budget.
-        import contextlib
-        import io
-        now = time.time()
-        limit = self.refused(x_ratelimit_remaining="0", x_ratelimit_reset=str(int(now) + 3600))
-        stderr = io.StringIO()
-        with mock.patch.dict(os.environ, {"JOB_END_EPOCH": str(int(now) + 120)}), \
-                mock.patch.object(checks.urllib.request, "urlopen", side_effect=[limit]) as urlopen, \
-                contextlib.redirect_stderr(stderr), contextlib.redirect_stdout(io.StringIO()), \
-                self.assertRaises(SystemExit) as raised:
-            checks.GitHub("example/repo", "token").get("/repos/example/repo/pulls")
-        self.assertEqual((raised.exception.code, urlopen.call_count), (1, 1))
-        self.assertRegex(stderr.getvalue(), r"::error title=GitHub rate limit::GET /repos/example/repo/pulls: "
-                                            r"rate-limited until \d\d:\d\dZ; not waiting")
-
-    def test_the_job_records_its_deadline_inside_its_timeout(self) -> None:
-        self.assertIn('JOB_END_EPOCH=$(( $(date +%s) + 10 * 60 - 60 ))', WORKFLOW.read_text())
 
 
 class Findings(unittest.TestCase):

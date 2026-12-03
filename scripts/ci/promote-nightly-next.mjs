@@ -5,34 +5,19 @@
 //
 // decide() checks, in order:
 //   G1  the SHA is on feat-cmux-next (not a fork-network or dropped commit);
-//   G2  only with requireReleaseCompile (off by default since 2026-10-26): a
-//       cmux-next.yml push run of this repository on feat-cmux-next for that
+//   G2  a cmux-next.yml push run of this repository on feat-cmux-next for that
 //       exact SHA has a successful "cmux-next Release compile (Xcode 26)" job;
-//       the gate workflow is itself on the release surface. Off, the nightly
-//       build of the promoted commit is the compile gate: nightly.yml compiles
-//       the app itself and a failed compile publishes nothing, so the feed
-//       keeps its last good build. Leo, 2026-10-26: "SKIP THE OLD FUCKING
-//       NIGHTLY BUILDS THEN WE'RE JSUT BUILDING FROM THE TIP OR FUKCING / JUST
-//       FUCKING USE MORE LINUX FIX THE FUCKING BUILDS". The cost: a tip that
-//       does not compile is promoted and its nightly fails, where G2 refused it
-//       up front;
-//   G3  only with requireApproval (off by default since 2026-10-27): the
-//       files changed from the current nightly-next to the SHA. If none
+//       the gate workflow is itself on the release surface;
+//   G3  the files changed from the current nightly-next to the SHA. If none
 //       matches the release surface the promotion goes ahead ("promote");
 //       otherwise it needs a release approver ("needs-ack");
-//   G4  only with requireApproval: for "needs-ack", the landers of every
-//       commit in the range (all parents, from the compare API) that touches
-//       the surface: the push actor
+//   G4  for "needs-ack", the landers of every commit in the range (all parents,
+//       from the compare API) that touches the surface: the push actor
 //       (repository activity, compare before...after of each push), the
 //       PR author and merger, and the commit author and committer. With the
 //       policy line `@require_non_lander_approver on` the approval must come
 //       from someone who is not a lander (ackDecision()); off, any approval in
 //       the approval environment counts.
-//   Approval is retired: nightly.yml's approval jobs never run and
-//   promote-nightly-next moves a "needs-ack" decision like a "promote" one.
-//   So without requireApproval, G3 and G4 are skipped ("skipped: no approval
-//   needed"): G4 reads every commit of the range, and on a long range that
-//   alone could run the 10-minute promote job out of time.
 // A train commit (nightly-next-train.yml; docs/ci/nightly-next-train.md) is
 // checked by G1'/G2' in place of G1/G2:
 //   G1' its second parent is on feat-cmux-next, and its tree is that parent
@@ -42,24 +27,6 @@
 //       nightly-train/* ref for that exact SHA has a successful
 //       "nightly-next train Release compile" job;
 // and its first parent must be the current nightly-next. G3/G4 are unchanged.
-//   G5  the cmux-tui tree of the SHA (of a train commit's second parent) is
-//       published and daemon-tested: its tree-commit marker
-//       (files.cmux.com/cmux-tui/tree-commits/<sha>.json, written by
-//       cmux-tui-artifacts.yml on feat-cmux-next; contract in
-//       scripts/cmux-next/tree-commit-marker.sh there) reads 200 and names the
-//       SHA. A 404 refuses with the backfill command; any other answer is a
-//       marker read failure, never "no tree". Nightly-next run 40445128409
-//       failed when a direct promote moved nightly-next to 5d81874b while its
-//       tree was still building. Main needs no tree key and no API call for it.
-//       One exception, for a feat-cmux-next commit (not a train commit) whose
-//       marker reads 404: when that commit's own nightly.yml carries the line
-//       TREE_AT_INSTALL_LINE, its nightly builds the app at once, waits for
-//       the commit's own attested tree before it installs the client, and
-//       publishes only once the commit's marker exists (the same check, moved
-//       into the run). Then the 404 does not refuse: the landing's build
-//       starts while its tree compiles instead of after. The file is read
-//       through the contents API at the SHA; a read failure, or a file without
-//       the line (every commit before that nightly.yml), refuses as before.
 // Anything it cannot establish is a "refuse" (fail closed).
 //
 // The functions take injected clients so tests drive them with a fake API.
@@ -69,148 +36,8 @@ export const TARGET = 'nightly-next';
 export const GATE_WORKFLOW = '.github/workflows/cmux-next.yml';
 export const GATE_JOB = 'cmux-next Release compile (Xcode 26)';
 export const ACK_ENVIRONMENT = 'release-surface-ack';
-export const G3_G4_SKIPPED = 'skipped: no approval needed';
 const BOT_LOGINS = new Set(['web-flow', 'github-actions[bot]', 'GitHub']);
 const MAX_ACTIVITY_PAGES = 20;
-
-// One installation's hourly core budget is shared by every job that mints its
-// token. The promote job reads with the release App's own pool first and moves
-// to a spare token (another App's pool) at once when a read is refused
-// (budgetRequest). When the last token is refused too, wait briefly for the
-// server's reset once per decision, without probing an empty bucket. A long
-// reset is surfaced after three minutes instead of holding the promotion until
-// a later hourly window. Never retry a write or a permission failure.
-export const QUOTA_RESET_WAIT_MS = 3 * 60 * 1000;
-
-// One bounded wait per hook for a spent pool's reset (x-ratelimit-reset),
-// then one retry of `request`; otherwise `error` is thrown again.
-function quotaResetWait({
-  core, now = () => Date.now(), sleep = ms => new Promise(resolve => setTimeout(resolve, ms)), maxWaitMs = QUOTA_RESET_WAIT_MS,
-} = {}) {
-  let waited = false;
-  return async (request, options, error) => {
-    const headers = error.response?.headers || {};
-    const reset = Number(headers['x-ratelimit-reset']);
-    const delay = Math.max(1000, reset * 1000 - now() + 1000);
-    if (waited || options.method !== 'GET' || error.status !== 403 ||
-        String(headers['x-ratelimit-remaining']) !== '0' || !Number.isFinite(reset) || reset <= 0 ||
-        delay > maxWaitMs) throw error;
-    waited = true;
-    core?.warning?.(`Installation quota exhausted on every read token; waiting ${Math.ceil(delay / 1000)}s until ${new Date(reset * 1000).toISOString()} before one read retry.`);
-    await sleep(delay);
-    return request(options);
-  };
-}
-
-export function quotaResetRetry(options = {}) {
-  const wait = quotaResetWait(options);
-  return async (request, requestOptions) => {
-    try {
-      return await request(requestOptions);
-    } catch (error) {
-      return wait(request, requestOptions, error);
-    }
-  };
-}
-
-// Every token the promote job reads with, primary first: the release App's own
-// installation pool (GH_TOKEN_PRIMARY), then the spares, each another pool
-// (GH_TOKEN_SPARE: the cmux-bot App; GH_TOKEN_SPARE_ROUTE: the glaeda-route
-// App; GH_TOKEN_FALLBACK: github.token, which every workflow in the repository
-// shares). Empty (a failed mint) and repeated tokens are dropped. nightly.yml's
-// `github-token:` is the same chain's head, so `github` is tokens[0]'s client.
-export const READ_TOKEN_CHAIN = ['GH_TOKEN_PRIMARY', 'GH_TOKEN_SPARE', 'GH_TOKEN_SPARE_ROUTE', 'GH_TOKEN_FALLBACK'];
-export function readTokens(env = {}) {
-  return [...new Set(READ_TOKEN_CHAIN.map((name) => String(env[name] || '').trim()).filter(Boolean))];
-}
-
-// Why a token's request was refused, or null. 'rate limit': its installation
-// pool (or GitHub's secondary limit) is spent, which another installation's
-// token does not share. 'unreachable': a read this token's App may not make
-// (the release App holds Contents and Workflows only; this repository is
-// public, so most reads need no permission, and any it refuses go to the
-// spare). A refused request did nothing on GitHub's side, so sending it again
-// is safe.
-export function refusal(error, options = {}) {
-  const status = error?.status;
-  const headers = error?.response?.headers || {};
-  const message = `${error?.message || ''} ${error?.response?.data?.message || ''}`;
-  if (status === 429) return 'rate limit';
-  if (status === 403 && (String(headers['x-ratelimit-remaining']) === '0' || /rate limit|abuse detection/i.test(message))) {
-    return 'rate limit';
-  }
-  if (status === 403 && (options.method || 'GET') === 'GET' && /not accessible by integration/i.test(message)) {
-    return 'unreachable';
-  }
-  return null;
-}
-
-// A GET whose answer cannot change while one decision is made: refs, compares,
-// commits, trees, contents at a commit, a commit's pull requests, annotations.
-// Never an /actions/ read (admittedTrain polls those until a run shows up).
-const UNKEYED = new Set(['method', 'url', 'baseUrl', 'headers', 'request', 'mediaType']);
-function memoKey(options) {
-  if ((options.method || 'GET') !== 'GET' || /\/actions\/|\/rate_limit/.test(String(options.url))) return null;
-  const params = Object.keys(options).filter((key) => !UNKEYED.has(key)).sort().map((key) => [key, options[key]]);
-  return JSON.stringify([options.url, options.mediaType?.format || '', params]);
-}
-
-// The hook's options carry its own client's request hook (Octokit's
-// request.hook) and may carry an authorization header: a spare's client gets
-// neither, so the call goes out through the spare's own auth.
-function forward(client, options) {
-  const { request: { hook, ...request } = {}, headers: { authorization, ...headers } = {}, ...rest } = options;
-  return client.request({ ...rest, headers, request });
-}
-
-// The promote job's request hook (github.hook.wrap('request', ...)), so no read
-// runs on one token alone (cmux#44171's gh_budget_wait.sh GH_TOKEN_SPARE, for
-// Octokit). The first refusal for the rate limit (or a read the token cannot
-// make) sends the call again at once on the next spare's client, which then
-// takes every later call (a spent pool stays spent until its reset). When the
-// last token is refused too, one bounded wait (quotaResetWait) applies.
-// `memo` answers a repeated snapshot GET (memoKey) from the first answer:
-// decideNewest decides each candidate through decide(), whose ranges overlap,
-// and every decide() read the same refs, compares and commits again. A failed
-// read is not kept, so retrying() still sends it again.
-export function budgetRequest({ core, spares = [], memo = true, now, sleep, maxWaitMs } = {}) {
-  const wait = quotaResetWait({ core, now, sleep, maxWaitMs });
-  let active = 0; // 0: the hook's own client (the primary token); n: spares[n - 1]
-  const cache = new Map();
-  const send = async (request, options) => {
-    for (;;) {
-      const at = active;
-      const go = at === 0 ? request : (o) => forward(spares[at - 1], o);
-      try {
-        return await go(options);
-      } catch (error) {
-        const why = refusal(error, options);
-        if (!why) throw error;
-        if (at < spares.length) {
-          if (active === at) {
-            active = at + 1;
-            core?.notice?.(`${options.method || 'GET'} ${options.url} was refused on read token ${at + 1} of ${spares.length + 1} (${why}); it and every later call go out on token ${at + 2} now.`);
-          }
-          continue;
-        }
-        if (why !== 'rate limit') throw error;
-        return wait(go, options, error);
-      }
-    }
-  };
-  return async (request, options) => {
-    const key = memo ? memoKey(options) : null;
-    if (!key) return send(request, options);
-    if (!cache.has(key)) {
-      const pending = send(request, options);
-      cache.set(key, pending);
-      pending.catch(() => {
-        if (cache.get(key) === pending) cache.delete(key);
-      });
-    }
-    return cache.get(key);
-  };
-}
 
 export function parseSurface(text) {
   return text
@@ -263,119 +90,6 @@ export function surfaceMatcher(globs) {
 
 const refuse = (reason, extra = {}) => ({ action: 'refuse', reason, ...extra });
 
-// G5: the tree-commit marker (feat-cmux-next's scripts/cmux-next/tree-commit-marker.sh).
-export const TREE_MARKER_BASE = 'https://files.cmux.com/cmux-tui/tree-commits';
-export const TREE_BACKFILL = 'gh workflow run cmux-tui-artifacts.yml -R manaflow-ai/cmux --ref feat-cmux-next';
-export const TREE_REQUEST_AGAIN = 'gh workflow run nightly-next-tick.yml -R manaflow-ai/cmux --ref main';
-
-// Reads one marker: { url, status, body } or { url, status, error }. The query
-// string bypasses a cached 404 at the CDN edge. Status 0 is no complete
-// response. Redirects are not followed (a 3xx is a read failure, as in the
-// shell check), and a 404 counts only once its body has been read in full.
-export async function fetchTreeMarker(sha, { fetchImpl = globalThis.fetch, now = () => Date.now(), timeoutMs = 30_000 } = {}) {
-  const url = `${TREE_MARKER_BASE}/${sha}.json`;
-  let response;
-  try {
-    response = await fetchImpl(`${url}?t=${now()}`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'manual' });
-  } catch (error) {
-    return { url, status: 0, error: error.message };
-  }
-  if (response.status === 404) {
-    try {
-      await response.text();
-    } catch (error) {
-      return { url, status: 0, error: `the 404 was cut off (${error.message})` };
-    }
-    return { url, status: 404 };
-  }
-  if (response.status !== 200) return { url, status: response.status };
-  try {
-    return { url, status: 200, body: await response.json() };
-  } catch (error) {
-    return { url, status: 200, error: `the body does not parse (${error.message})` };
-  }
-}
-
-// The line (trimmed, whole) in a commit's .github/workflows/nightly.yml that
-// says its nightly waits for its own tree at install and gates publication on
-// the commit's tree-commit marker (feat-cmux-next's nightly.yml, top-level env).
-export const TREE_AT_INSTALL_LINE = 'NIGHTLY_NEXT_TREE_AT_INSTALL: v1';
-export const NIGHTLY_WORKFLOW_PATH = '.github/workflows/nightly.yml';
-
-// Reads <sha>'s nightly.yml: its text, or throws.
-export function workflowReader(github, owner, repo) {
-  return async (sha) => {
-    const { data } = await github.rest.repos.getContent({
-      owner, repo, path: NIGHTLY_WORKFLOW_PATH, ref: sha, mediaType: { format: 'raw' },
-    });
-    if (typeof data !== 'string') throw new Error(`${NIGHTLY_WORKFLOW_PATH} at ${sha} is not a file`);
-    return data;
-  };
-}
-
-// GitHub refuses to parse a workflow file over this many bytes.
-export const WORKFLOW_BYTE_LIMIT = 512_000;
-
-// Calls read(key) once per key; later calls share its promise.
-function onceEach(read) {
-  const seen = new Map();
-  return (key) => {
-    if (!seen.has(key)) seen.set(key, read(key));
-    return seen.get(key);
-  };
-}
-
-// The UTF-8 byte size of <sha>'s nightly.yml, or null when it cannot be read.
-export async function nightlyWorkflowBytes(readWorkflow, sha) {
-  try {
-    return Buffer.byteLength(String(await readWorkflow(sha)), 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-// true when <sha>'s nightly.yml has TREE_AT_INSTALL_LINE, false when it
-// does not, and { error } when it cannot be read.
-export async function waitsForTreeAtInstall(readWorkflow, sha) {
-  let text;
-  try {
-    text = await readWorkflow(sha);
-  } catch (error) {
-    return { error: `${NIGHTLY_WORKFLOW_PATH} at ${sha} could not be read (${error.status || error.message})` };
-  }
-  return String(text).split('\n').some((line) => line.trim() === TREE_AT_INSTALL_LINE);
-}
-
-// null when the marker says the tree of `sha` is ready, else the refusal reason.
-export async function treeMarkerGate(readTreeMarker, sha) {
-  return (await treeMarkerCheck(readTreeMarker, sha)).reason;
-}
-
-// { reason: null } when ready; else { reason, missing }, where missing is true
-// only for a clean 404 (never a read failure or a malformed marker).
-export async function treeMarkerCheck(readTreeMarker, sha) {
-  let marker;
-  try {
-    marker = await readTreeMarker(sha);
-  } catch (error) {
-    marker = { status: 0, error: error.message };
-  }
-  const url = marker?.url || `${TREE_MARKER_BASE}/${sha}.json`;
-  if (marker?.status === 404 && !marker.error) {
-    return { missing: true, reason: `${sha} has no cmux-tui tree-commit marker (${url}): its tree is not published and daemon-tested yet, or the marker was never written; nothing promoted. Backfill: ${TREE_BACKFILL} (marks every recent feat-cmux-next commit whose tree is ready), then request again: ${TREE_REQUEST_AGAIN}` };
-  }
-  if (marker?.status !== 200 || marker.error) {
-    return { missing: false, reason: `tree marker read failed for ${sha} (${url}: ${marker?.error || `HTTP ${marker?.status}`}); nothing promoted. A read failure, not a missing tree: request again once files.cmux.com answers (${TREE_REQUEST_AGAIN})` };
-  }
-  const body = marker.body;
-  const hex40 = (v) => typeof v === 'string' && /^[0-9a-f]{40}$/.test(v);
-  if (body?.commit !== sha || !hex40(body?.key) || !hex40(body?.publishedBy)
-      || typeof body?.markedBy !== 'string' || !body.markedBy.trim()) {
-    return { missing: false, reason: `tree marker read failed for ${sha} (${url}): it is not a complete marker of ${sha} (commit ${body?.commit || 'none'}, key ${body?.key || 'none'}, publishedBy ${body?.publishedBy || 'none'}, markedBy ${body?.markedBy ? 'set' : 'none'}); nothing promoted` };
-  }
-  return { reason: null };
-}
-
 async function admitted(github, owner, repo, sha, { attempts, delayMs, sleep, core }) {
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
@@ -398,55 +112,6 @@ async function admitted(github, owner, repo, sha, { attempts, delayMs, sleep, co
     }
   }
   return false;
-}
-
-// A tip can still be compiling while an older commit has already finished its
-// exact Release compile. Keep the safety gate, but promote the newest green
-// source commit instead of waiting for the tip. This scan is bounded by the
-// workflow-run API page and only accepts same-repository push runs on the
-// source branch with the exact gate job green.
-async function newestGreenSourceCommit(github, owner, repo, targetSha, excludeSha) {
-  const runs = await github.paginate(github.rest.actions.listWorkflowRuns, {
-    owner, repo, workflow_id: 'cmux-next.yml', event: 'push', branch: SOURCE, per_page: 100,
-  });
-  const ordered = [...runs].sort((a, b) => Date.parse(b.created_at || 0) - Date.parse(a.created_at || 0) || Number(b.id) - Number(a.id));
-  const green = [];
-  for (const run of ordered) {
-    const candidate = run.head_sha;
-    if (!candidate || candidate === excludeSha || run.event !== 'push' || run.head_branch !== SOURCE ||
-        run.path !== GATE_WORKFLOW || run.head_repository?.full_name !== `${owner}/${repo}`) continue;
-    let lineage;
-    try {
-      lineage = (await github.rest.repos.compareCommitsWithBasehead({
-        owner, repo, basehead: `${candidate}...${targetSha}`,
-      })).data.status;
-    } catch {
-      continue;
-    }
-    if (lineage !== 'ahead' && lineage !== 'identical') continue;
-    const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
-      owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
-    });
-    if (jobs.some((job) => job.status === 'completed' && job.name === GATE_JOB && job.conclusion === 'success')) green.push(candidate);
-  }
-  if (green.length === 0) return null;
-  // Run creation time is not commit order: reruns and delayed workflow runs
-  // can make an older commit appear newer. Prefer the candidate that is a
-  // descendant of every other green candidate; keep the first candidate only
-  // when GitHub cannot relate two merge-shaped histories.
-  let newest = green[0];
-  for (const candidate of green.slice(1)) {
-    try {
-      const relation = (await github.rest.repos.compareCommitsWithBasehead({
-        owner, repo, basehead: `${newest}...${candidate}`,
-      })).data.status;
-      if (relation === 'ahead') newest = candidate;
-    } catch {
-      // The candidate was already proven on the source branch; leave the
-      // deterministic run-order winner when the pairwise comparison fails.
-    }
-  }
-  return newest;
 }
 
 // A train commit (scripts/ci/nightly_next_train.py): two parents, the
@@ -722,8 +387,7 @@ async function landersOf(github, owner, repo, commit, actors) {
 export async function decide({
   github, owner, repo, sha, surfaceText, core, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   debounce = false, minIntervalHours = 0, admissionAttempts = 6, admissionDelayMs = 5000, now = () => Date.now(),
-  verifyTrain = null, requireReleaseCompile = false, requireApproval = false, readTreeMarker = fetchTreeMarker,
-  readWorkflow = null,
+  verifyTrain = null,
 }) {
   if (!/^[0-9a-f]{40}$/.test(sha)) return refuse(`promote_nightly_next_sha must be 40 lowercase hex characters, got ${sha}`);
 
@@ -767,51 +431,10 @@ export async function decide({
       return refuse(`${sha} is not on ${SOURCE} (compare status ${onSource})`);
     }
 
-    // G2 (requireReleaseCompile only): the trusted gate. If the requested tip
-    // is still compiling, use the newest earlier source commit whose exact
-    // Release compile is already green. Off, the tip goes to its own nightly
-    // build, which compiles it and publishes nothing when that fails.
-    if (requireReleaseCompile && !(await admitted(github, owner, repo, sha, { attempts: admissionAttempts, delayMs: admissionDelayMs, sleep, core }))) {
-      const fallback = await newestGreenSourceCommit(github, owner, repo, sha, sha);
-      if (!fallback) {
-        return refuse(`${sha} has no ${GATE_WORKFLOW} push run on ${SOURCE} in ${owner}/${repo} with a successful "${GATE_JOB}" job, and no earlier green source commit was found`);
-      }
-      core?.notice?.(`The requested tip ${sha} is not Release-green; promoting the newest green source commit ${fallback}.`);
-      sha = fallback;
-      if (!(await admitted(github, owner, repo, sha, { attempts: 1, delayMs: 0, sleep, core }))) {
-        return refuse(`${sha} lost its successful "${GATE_JOB}" result while promotion was being decided`);
-      }
+    // G2: the trusted gate.
+    if (!(await admitted(github, owner, repo, sha, { attempts: admissionAttempts, delayMs: admissionDelayMs, sleep, core }))) {
+      return refuse(`${sha} has no ${GATE_WORKFLOW} push run on ${SOURCE} in ${owner}/${repo} with a successful "${GATE_JOB}" job`);
     }
-  }
-
-  // G6: GitHub will start its nightly. GitHub does not parse a workflow file
-  // over WORKFLOW_BYTE_LIMIT: the push records a run named after the file's
-  // path that fails with no jobs, and nightly-next sits on a commit that never
-  // builds. 2026-11-26: 711b39cb7 (18:25Z) and a94af7249 had a 512,450-byte
-  // nightly.yml (two PRs each under the limit merged over it); this guard
-  // reported "Promoted ... its push run publishes it" and nothing published
-  // for five hours. An unreadable file promotes as before (G5 decides).
-  // One read per commit serves G6 and G5.
-  const readOnce = onceEach(readWorkflow || workflowReader(github, owner, repo));
-  const workflowSize = await nightlyWorkflowBytes(readOnce, sha);
-  if (workflowSize > WORKFLOW_BYTE_LIMIT) {
-    return refuse(`${NIGHTLY_WORKFLOW_PATH} at ${sha} is ${workflowSize} bytes, over GitHub's ${WORKFLOW_BYTE_LIMIT}-byte workflow limit: GitHub would not start its nightly, so ${TARGET} stays where it is; bring the file under the limit on ${SOURCE}`);
-  }
-
-  // G5: the tree is published and daemon-tested. A train commit carries its
-  // second parent's tree minus its listed reverts; the parent's marker stands
-  // for it (the train is off unless vars.NIGHTLY_NEXT_TRAIN is on).
-  const { reason: treeRefusal, missing: treeMissing } = await treeMarkerCheck(readTreeMarker, train ? train.tip : sha);
-  if (treeRefusal) {
-    // Only "no marker yet" (a clean 404, never a read failure or a malformed
-    // marker) of a feat-cmux-next commit whose own nightly waits for its tree
-    // at install (TREE_AT_INSTALL_LINE).
-    if (train || treeMissing !== true) return refuse(treeRefusal);
-    const waits = await waitsForTreeAtInstall(readOnce, sha);
-    if (waits !== true) {
-      return refuse(waits?.error ? `${treeRefusal} (and ${waits.error}, so whether its nightly waits for its tree is unknown)` : treeRefusal);
-    }
-    core?.notice?.(`${sha} has no tree-commit marker yet; its nightly.yml waits for its own tree at install and publishes only once the marker exists (${TREE_AT_INSTALL_LINE}).`);
   }
 
   if (debounce && Number.isFinite(minIntervalHours) && minIntervalHours > 0) {
@@ -832,32 +455,17 @@ export async function decide({
     if (error.status !== 404) throw error;
   }
   if (current === sha) return { action: 'skip', reason: `${TARGET} is already at ${sha}.`, sha, current };
-  const compare = comparer(github, owner, repo);
-  const supersededBy = async () => {
-    if (!current) return null;
-    const { status } = await compare(`${current}...${sha}`);
-    if (status !== 'behind') return { status };
-    return { status, decision: { action: 'skip', reason: `superseded by newer target: ${TARGET} is already at ${current}, which contains ${sha}; nothing promoted`, sha, current } };
-  };
   if (trainFirstParent !== null && trainFirstParent !== current) {
-    // A train already contained by a later nightly-next (a delayed or
-    // duplicate request) is a no-op like any other contained commit.
-    const contained = await supersededBy();
-    if (contained?.decision) return contained.decision;
     return refuse(`train commit ${sha} was made on ${trainFirstParent}, but ${TARGET} is at ${current || 'nothing'}; the next train starts from the new head`, { sha, current });
   }
 
   // The current nightly-next must be an ancestor of the target: compare
-  // status "ahead". "identical" was handled above. "behind" means nightly-next
-  // already contains the target: a request that arrived after a newer one
-  // promoted (2026-10-27: requests for 00:30Z landings dispatched at 04:41Z
-  // failed with "is not an ancestor"). It is a no-op, not a failure. Anything
-  // else ("diverged") refuses.
+  // status "ahead". "identical" was handled above; anything else refuses.
+  const compare = comparer(github, owner, repo);
   if (current) {
-    const contained = await supersededBy();
-    if (contained.decision) return contained.decision;
-    if (contained.status !== 'ahead') {
-      return refuse(`${current} (${TARGET}) is not an ancestor of ${sha} (compare status ${contained.status}); nothing promoted`, { sha, current });
+    const data = await compare(`${current}...${sha}`);
+    if (data.status !== 'ahead') {
+      return refuse(`${current} (${TARGET}) is not an ancestor of ${sha} (compare status ${data.status}); nothing promoted`, { sha, current });
     }
   }
 
@@ -867,11 +475,6 @@ export async function decide({
     policy = parsePolicy(surfaceText);
   } catch (error) {
     return refuse(error.message);
-  }
-  if (!requireApproval) {
-    return {
-      action: 'promote', reason: `G3 and G4 ${G3_G4_SKIPPED}`, sha, current, surfaceFiles: [], landers: [], gates: { G3: G3_G4_SKIPPED, G4: G3_G4_SKIPPED },
-    };
   }
   const matches = surfaceMatcher(parseSurface(surfaceText));
   if (!current) {
@@ -946,6 +549,38 @@ export async function decide({
   };
 }
 
+// The job that waits for the release-surface-ack approval
+// (await-release-surface-ack in nightly.yml) is named after its decision, so a
+// later request can read what an earlier one waits to promote and from where.
+// Keep this pattern and the job's `name:` in nightly.yml in step.
+const WAITER_NAME = /^nightly-next promotion ([0-9a-f]{40}) from ([0-9a-f]{40}|none)$/;
+const WAITER_RUN_STATUSES = ['waiting', 'queued', 'in_progress'];
+
+// Every other promotion request on main whose await-release-surface-ack job has
+// not finished: { runId, sha, current, status }.
+export async function pendingPromotions({ github, owner, repo, runId }) {
+  const pending = [];
+  const seen = new Set();
+  for (const status of WAITER_RUN_STATUSES) {
+    const { data } = await github.rest.actions.listWorkflowRuns({
+      owner, repo, workflow_id: 'nightly.yml', event: 'workflow_dispatch', branch: 'main', status, per_page: 50,
+    });
+    for (const run of data.workflow_runs || []) {
+      if (run.id === runId || seen.has(run.id)) continue;
+      seen.add(run.id);
+      const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
+        owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
+      });
+      for (const job of jobs) {
+        const match = WAITER_NAME.exec(job.name || '');
+        if (!match || job.status === 'completed') continue;
+        pending.push({ runId: run.id, sha: match[1], current: match[2] === 'none' ? null : match[2], status: job.status });
+      }
+    }
+  }
+  return pending;
+}
+
 // The promote job runs in one concurrency group (nightly-next-promote) without
 // cancel-in-progress, so there is one writer. GitHub keeps only one waiting job
 // in that group and cancels it when another request arrives, so a late request
@@ -954,7 +589,7 @@ export async function decide({
 // REQUEST_TITLE and that expression in step. QUEUE_EVICTED is the annotation
 // GitHub leaves on an evicted job; a request a person cancelled gets a
 // different one and stays cancelled.
-const REQUEST_TITLE = /^Promote nightly-next to (tick:)?([0-9a-f]{40})$/;
+const REQUEST_TITLE = /^Promote nightly-next to ([0-9a-f]{40})$/;
 const QUEUE_EVICTED = 'Canceling since a higher priority waiting request for nightly-next-promote exists';
 const PROMOTE_JOB = 'promote-nightly-next';
 const EVICTED_MAX_AGE_MS = 24 * 3_600_000;
@@ -968,11 +603,8 @@ export async function evictedPromotions({ github, owner, repo, runId, now = () =
   });
   const evicted = [];
   for (const run of data.workflow_runs || []) {
-    const title = REQUEST_TITLE.exec(run.display_title || '');
-    const sha = title?.[2];
+    const sha = REQUEST_TITLE.exec(run.display_title || '')?.[1];
     if (!sha || run.id === runId || evicted.some((other) => other.sha === sha)) continue;
-    // A landing's evicted request is no more admitted than the request itself.
-    if (!onCadence({ tick: Boolean(title[1]), actor: run.triggering_actor?.login })) continue;
     if (now() - Date.parse(run.created_at) > EVICTED_MAX_AGE_MS) continue;
     const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {
       owner, repo, run_id: run.id, filter: 'latest', per_page: 100,
@@ -996,153 +628,96 @@ export async function evictedPromotions({ github, owner, repo, runId, now = () =
   return evicted;
 }
 
-// Newest request wins. Requests arrive out of order (an older commit's Release
-// compile or cmux-tui tree can finish after a newer one's), and GitHub evicts
-// the waiting request from the promote queue when another arrives. Before
-// deciding, read the requests GitHub evicted (evictedPromotions): a newer
-// evicted commit that contains this request's commit is decided before this
-// request's own, through the same decide() guard, and a refused one falls back
-// to the next newest. It shares this request's debounce. An evicted commit that
-// diverges from this request's (neither contains the other) is decided only
-// when this request's own commit is refused, newest request first, so the
-// evicting request can still move nightly-next to it. An error reading them
-// leaves a warning and decides without them; an evicted commit that cannot be
-// compared is skipped. The scan runs once: a request evicted while this one
-// decides was evicted by a newer arrival, which waits behind this job and
-// scans again when it runs. If ordering the evicted commits fails,
-// `scanFailed` is set and this request decides its own commit alone.
-// (The release-surface-ack waiter that this also read is retired: its jobs in
-// nightly.yml never run.)
-async function evictedCandidates({ github, core, owner, repo, sha, runId, now }) {
+// Newest request wins. A request is cheap to repeat but an approval is not, and
+// requests arrive out of order (an older commit's Release compile or cmux-tui
+// tree can finish after a newer one's). Before deciding, read the requests that
+// wait for (or just got) the release-surface-ack approval:
+// - when one of them was decided against the current nightly-next and either
+//   targets a commit that contains this request's commit or is already
+//   approved (its wait job runs), it stays and this request steps aside
+//   ("superseded"): that approval promotes everything here, or is about to move
+//   nightly-next, and the next request asks again;
+// - otherwise this request decides the newest commit among its own and theirs
+//   that is not refused (a later request never moves nightly-next to less than
+//   a waiting one), and its await-release-surface-ack job, in the shared
+//   cancel-in-progress group, cancels the older waiters. A waiter decided
+//   against an older nightly-next is dead (ackDecision refuses it), so it never
+//   makes this request step aside.
+// - requests GitHub evicted from the promote queue (evictedPromotions) count
+//   like dead waiters: a newer evicted commit is decided before this request's
+//   own, through the same decide() guard, and a refused one falls back to the
+//   next newest. It shares this request's debounce. An error reading them
+//   leaves a warning and decides without them.
+// The scan runs again after deciding, because the previous request's wait job
+// is named only a few seconds after its decide job ends. If the scan fails,
+// `scanFailed` is set and the workflow waits in a per-run group, which cancels
+// nothing (the behavior before this rule). A waiter whose commit cannot be
+// compared is skipped.
+async function scanWaiters({ github, core, owner, repo, sha, runId, now }) {
+  const pending = await pendingPromotions({ github, owner, repo, runId });
   let evicted = [];
   try {
     evicted = await evictedPromotions({ github, owner, repo, runId, now, warn: (message) => core?.warning?.(message) });
   } catch (error) {
     core?.warning?.(`Could not read the promotion requests cancelled in the promote queue (${error.status || error.message}); deciding without them.`);
   }
-  // Commits that contain the request's commit, newest first, and commits that
-  // diverge from it, in the order GitHub lists their runs (newest first).
+  let current = null;
+  try {
+    current = (await github.rest.git.getRef({ owner, repo, ref: `heads/${TARGET}` })).data.object.sha;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+  const live = pending.filter((waiter) => waiter.current === current);
+  // Commits that contain the request's commit, newest first.
   const containing = [];
-  const diverged = [];
-  for (const request of evicted) {
-    if (request.sha === sha || containing.some((other) => other.sha === request.sha)) continue;
+  for (const waiter of [...pending, ...evicted]) {
+    if (waiter.sha === sha || containing.some((other) => other.sha === waiter.sha)) continue;
     let status;
     try {
-      status = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${sha}...${request.sha}` })).data.status;
+      status = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${sha}...${waiter.sha}` })).data.status;
     } catch (error) {
-      core?.notice?.(`Skipping the evicted request for ${request.sha} (run ${request.runId}): it cannot be compared with ${sha} (${error.status || error.message}).`);
+      core?.notice?.(`Skipping the ${waiter.status === 'evicted' ? 'evicted' : 'waiting'} request for ${waiter.sha} (run ${waiter.runId}): it cannot be compared with ${sha} (${error.status || error.message}).`);
       continue;
     }
-    if (status === 'diverged' && !diverged.includes(request.sha)) diverged.push(request.sha);
     if (status !== 'ahead') continue;
     let at = containing.length;
     for (let i = 0; i < containing.length; i += 1) {
-      const order = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${containing[i].sha}...${request.sha}` })).data.status;
+      const order = (await github.rest.repos.compareCommitsWithBasehead({ owner, repo, basehead: `${containing[i].sha}...${waiter.sha}` })).data.status;
       if (order === 'ahead') { at = i; break; }
     }
-    containing.splice(at, 0, request);
+    containing.splice(at, 0, waiter);
   }
-  return { containing: containing.map((request) => request.sha), diverged };
-}
-
-// The nightly-next cadence: only the 30-minute tick (nightly-next-tick.yml)
-// promotes, so a burst of landings starts one build. The tick's dispatch
-// carries TICK_PREFIX on the SHA (the dispatch has its maximum of inputs). A
-// request without it from LANDING_ACTOR, the GITHUB_TOKEN a feat-cmux-next
-// workflow dispatches with, is a landing's: older revisions of
-// request-nightly-next.sh (each cmux-tui artifacts run checks out its own
-// commit) still send one on every landing, and it is skipped here. A person's
-// dispatch (any other actor) is decided as before. The promote job's `if:` in
-// nightly.yml applies the same rule first, so a landing's request never joins
-// the promote queue, where it would evict the tick's waiting request.
-export const TICK_PREFIX = 'tick:';
-export const LANDING_ACTOR = 'github-actions[bot]';
-
-export function onCadence({ tick, actor }) {
-  return tick || actor !== LANDING_ACTOR;
-}
-
-// promote_nightly_next_sha: [dry-run:][tick:]<sha>, the prefixes in either order.
-export function parseRequest(requested) {
-  let rest = (requested || '').trim();
-  let dryRun = false;
-  let tick = false;
-  for (;;) {
-    if (rest.startsWith('dry-run:')) { dryRun = true; rest = rest.slice('dry-run:'.length).trim(); }
-    else if (rest.startsWith(TICK_PREFIX)) { tick = true; rest = rest.slice(TICK_PREFIX.length).trim(); }
-    else break;
-  }
-  return { sha: rest, dryRun, tick };
-}
-
-// The promote job's decision for one dispatch: the cadence gate, then
-// decideNewest().
-export async function decideRequest({ requested, actor, minGapMinutes = 0, ...rest }) {
-  const { sha, dryRun, tick } = parseRequest(requested);
-  if (!onCadence({ tick, actor })) {
-    return {
-      decision: { action: 'skip', reason: `per-landing request for ${sha}; the 30-minute nightly-next tick (nightly-next-tick.yml) promotes`, sha },
-      requested: sha, scanFailed: false, dryRun, tick,
-    };
-  }
-  if (tick) {
-    const wait = await tickGapWait({ ...rest, minGapMinutes });
-    if (wait) return { decision: { action: 'skip', reason: wait, sha }, requested: sha, scanFailed: false, dryRun, tick };
-  }
-  return { ...(await decideNewest({ ...rest, sha })), dryRun, tick };
-}
-
-// The tick's even cadence, held in the one writer. The rolling rule in
-// nightly-next-tick.yml spaces the starts, but a one-commit tick dispatch
-// (inputs.sha) skips it and runs in its own concurrency group, so its request
-// could land right behind the regular tick's: on 2026-11-30 nightly-next moved
-// to db279424 at 13:21:33 and to 6666eeb9 at 13:22:09, two builds 30 s apart
-// (Leo: "at least evenly space them out a bit instead of nothing for 3 hours
-// then 3 at once?"). Every tick request is serialized here, so this job skips
-// one when nightly-next last moved under minGapMinutes ago (the activity API
-// stamps the ref update itself; the push run is created up to a minute later).
-// The next tick asks again for the newest buildable commit. A person's
-// dispatch is not held. A failed read does not hold the request either.
-export async function tickGapWait({ github, core, owner, repo, minGapMinutes = 0, now = () => Date.now() }) {
-  if (!Number.isFinite(minGapMinutes) || minGapMinutes <= 0) return '';
-  let last;
-  try {
-    const { data } = await github.request('GET /repos/{owner}/{repo}/activity', {
-      owner, repo, ref: `refs/heads/${TARGET}`, per_page: 1,
-    });
-    last = (data || [])[0];
-  } catch (error) {
-    core?.warning?.(`Could not read when ${TARGET} last moved (${error.status || error.message}); deciding without the tick gap.`);
-    return '';
-  }
-  const at = Date.parse(last?.timestamp || '');
-  if (!Number.isFinite(at)) return '';
-  const minutes = (now() - at) / 60_000;
-  if (minutes >= minGapMinutes) return '';
-  return `${TARGET} moved ${minutes.toFixed(1)} min ago (to ${(last.after || '').slice(0, 12)}), under the tick gap of ${minGapMinutes} min; the next tick promotes the newest buildable commit`;
+  const keep = live.find((waiter) => waiter.sha === sha || waiter.status === 'in_progress' || containing.some((other) => other.sha === waiter.sha && other.runId === waiter.runId));
+  return { current, keep, candidates: containing.map((waiter) => waiter.sha) };
 }
 
 export async function decideNewest({ github, core, owner, repo, sha, runId, ...rest }) {
-  let candidates;
-  try {
-    candidates = await evictedCandidates({ github, core, owner, repo, sha, runId, now: rest.now });
-  } catch (error) {
-    core?.warning?.(`Could not order the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without them.`);
-    return { decision: await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
-  }
-  for (const target of candidates.containing) {
-    core?.notice?.(`An evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
-    const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-    if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
-    core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
-  }
-  const decision = await decide({ github, core, owner, repo, sha, ...rest });
-  if (decision.action === 'refuse') {
-    for (const target of candidates.diverged) {
-      core?.notice?.(`${sha} is refused; an evicted request targets ${target}, which diverges from it; deciding ${target}.`);
+  const superseded = (keep, current) => ({
+    action: 'superseded',
+    reason: `run ${keep.runId} already waits to promote ${keep.sha} from ${current || 'nothing'}${keep.status === 'in_progress' ? ' and is approved' : `, which contains ${sha}`}; that request stays`,
+    sha: keep.sha, current,
+  });
+  let decision = null;
+  let seen = new Set();
+  for (let round = 0; round < 2; round += 1) {
+    let scan;
+    try {
+      scan = await scanWaiters({ github, core, owner, repo, sha, runId, now: rest.now });
+    } catch (error) {
+      core?.warning?.(`Could not read the other nightly-next promotion requests (${error.status || error.message}); deciding ${sha} without cancelling them.`);
+      return { decision: decision || await decide({ github, core, owner, repo, sha, ...rest }), requested: sha, scanFailed: true };
+    }
+    if (scan.keep) return { decision: superseded(scan.keep, scan.current), requested: sha, scanFailed: false };
+    const order = [...scan.candidates, sha];
+    // Round two re-decides only when a waiter commit appeared since round one.
+    if (decision && order.every((target) => seen.has(target))) break;
+    seen = new Set(order);
+    decision = null;
+    for (const target of order) {
+      if (target !== sha) core?.notice?.(`A waiting or evicted request targets ${target}, which contains ${sha}; deciding ${target}.`);
       const attempt = await decide({ github, core, owner, repo, sha: target, ...rest });
-      if (attempt.action !== 'refuse') return { decision: attempt, requested: sha, scanFailed: false };
-      core?.notice?.(`${target} is refused (${attempt.reason}).`);
+      if (attempt.action !== 'refuse' || target === sha) { decision = attempt; break; }
+      core?.notice?.(`${target} is refused (${attempt.reason}); trying the next commit.`);
     }
   }
   return { decision, requested: sha, scanFailed: false };
@@ -1204,9 +779,6 @@ export function summary(decision) {
     `- current nightly-next: \`${decision.current || 'none'}\``,
     `- reason: ${decision.reason}`,
   ];
-  if (decision.gates) {
-    lines.push(...Object.entries(decision.gates).map(([gate, result]) => `- ${gate}: ${result}`));
-  }
   if (decision.surfaceFiles?.length) {
     lines.push('- release surface files changed:', ...decision.surfaceFiles.map((file) => `  - \`${file}\``));
   }

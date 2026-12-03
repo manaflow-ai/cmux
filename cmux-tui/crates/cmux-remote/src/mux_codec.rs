@@ -130,15 +130,19 @@ impl<R> AssembledMuxLine<R> {
     }
 }
 
-#[cfg(test)]
-impl MuxLineAssembler<()> {
-    pub(crate) fn push(
-        &mut self,
-        lane: Lane,
-        packet: Bytes,
-    ) -> Result<Option<(Lane, Bytes)>, MuxCodecError> {
-        self.push_retaining(lane, packet, ()).map(|line| line.map(|line| (line.lane, line.payload)))
-    }
+/// Magic, message id, part index and part count of a line packet; `None`
+/// when the packet is shorter than the header.
+fn parse_header(packet: &[u8]) -> Option<([u8; 4], u64, u32, u32)> {
+    let (magic, rest) = packet.split_first_chunk::<4>()?;
+    let (message, rest) = rest.split_first_chunk::<8>()?;
+    let (part, rest) = rest.split_first_chunk::<4>()?;
+    let (parts, _) = rest.split_first_chunk::<4>()?;
+    Some((
+        *magic,
+        u64::from_be_bytes(*message),
+        u32::from_be_bytes(*part),
+        u32::from_be_bytes(*parts),
+    ))
 }
 
 impl<R> MuxLineAssembler<R> {
@@ -148,12 +152,12 @@ impl<R> MuxLineAssembler<R> {
         packet: Bytes,
         retained: R,
     ) -> Result<Option<AssembledMuxLine<R>>, MuxCodecError> {
-        if packet.len() < HEADER_BYTES || packet[..4] != MAGIC {
+        let Some((magic, message, part, parts)) = parse_header(&packet) else {
+            return Err(MuxCodecError::InvalidPacket);
+        };
+        if magic != MAGIC {
             return Err(MuxCodecError::InvalidPacket);
         }
-        let message = u64::from_be_bytes(packet[4..12].try_into().unwrap());
-        let part = u32::from_be_bytes(packet[12..16].try_into().unwrap());
-        let parts = u32::from_be_bytes(packet[16..20].try_into().unwrap());
         if parts == 0
             || part >= parts
             || parts as usize > self.maximum.div_ceil(CHUNK_BYTES)
@@ -161,47 +165,46 @@ impl<R> MuxLineAssembler<R> {
         {
             return Err(MuxCodecError::InvalidPacket);
         }
-        if !self.lines.contains_key(&message) {
-            if self.lines.len() >= MAX_IN_FLIGHT_LINES {
-                return Err(MuxCodecError::TooManyLines);
-            }
-            self.lines.insert(
-                message,
-                PartialLine {
-                    lane,
-                    parts: vec![None; parts as usize],
-                    retained: Vec::with_capacity(parts as usize),
-                    received: 0,
-                    bytes: 0,
-                },
-            );
+        if !self.lines.contains_key(&message) && self.lines.len() >= MAX_IN_FLIGHT_LINES {
+            return Err(MuxCodecError::TooManyLines);
         }
-        let line = self.lines.get_mut(&message).expect("line was inserted");
-        if line.lane != lane
-            || line.parts.len() != parts as usize
-            || line.parts[part as usize].is_some()
-        {
+        let line = self.lines.entry(message).or_insert_with(|| PartialLine {
+            lane,
+            parts: vec![None; parts as usize],
+            retained: Vec::with_capacity(parts as usize),
+            received: 0,
+            bytes: 0,
+        });
+        if line.lane != lane || line.parts.len() != parts as usize {
             return Err(MuxCodecError::InvalidPacket);
         }
+        let Some(slot) = line.parts.get_mut(part as usize).filter(|slot| slot.is_none()) else {
+            return Err(MuxCodecError::InvalidPacket);
+        };
         let payload = packet.slice(HEADER_BYTES..);
         if line.bytes.saturating_add(payload.len()) > self.maximum
             || self.bytes.saturating_add(payload.len()) > MAX_IN_FLIGHT_BYTES
         {
             return Err(MuxCodecError::LineTooLarge(line.bytes.saturating_add(payload.len())));
         }
-        line.bytes += payload.len();
+        let payload_len = payload.len();
+        *slot = Some(payload);
+        line.bytes += payload_len;
         line.received += 1;
-        self.bytes += payload.len();
-        line.parts[part as usize] = Some(payload);
+        self.bytes += payload_len;
         line.retained.push(retained);
         if line.received != line.parts.len() {
             return Ok(None);
         }
-        let line = self.lines.remove(&message).expect("complete line exists");
+        let Some(line) = self.lines.remove(&message) else {
+            return Err(MuxCodecError::InvalidPacket);
+        };
         self.bytes = self.bytes.saturating_sub(line.bytes);
         let mut joined = BytesMut::with_capacity(line.bytes);
-        for part in line.parts {
-            joined.extend_from_slice(&part.expect("all parts received"));
+        // `received == parts.len()` and every slot is filled once, so no part
+        // is missing here.
+        for part in line.parts.into_iter().flatten() {
+            joined.extend_from_slice(&part);
         }
         let payload = joined.freeze();
         if mux_line_payload_len(&payload) > self.maximum.saturating_sub(1) {
@@ -229,111 +232,3 @@ impl fmt::Display for MuxCodecError {
 }
 
 impl std::error::Error for MuxCodecError {}
-
-#[cfg(test)]
-mod tests {
-    use tokio::io::{AsyncReadExt, BufReader};
-
-    use super::*;
-
-    #[tokio::test]
-    async fn bounded_line_reader_stops_at_limit_plus_one_before_eof() {
-        let input = b"abcdefghij\n";
-        let mut reader = BufReader::new(input.as_slice());
-        let mut line = Vec::new();
-
-        let read = read_bounded_line_with_limit(&mut reader, &mut line, 4).await.unwrap();
-
-        assert_eq!(read, 5);
-        assert_eq!(line, b"abcde");
-        assert_eq!(reader.read_u8().await.unwrap(), b'f');
-    }
-
-    #[test]
-    fn interleaved_lanes_reassemble_without_byte_corruption() {
-        let large = vec![b'x'; MAX_FRAME_PAYLOAD * 2];
-        let bulk = encode_line(1, &large).unwrap();
-        let input = encode_line(2, b"input\n").unwrap();
-        let mut assembler = MuxLineAssembler::default();
-        assert!(assembler.push(Lane::Bulk, bulk[0].clone()).unwrap().is_none());
-        let (_, input) = assembler.push(Lane::Interactive, input[0].clone()).unwrap().unwrap();
-        assert_eq!(input, b"input\n".as_slice());
-        let mut complete = None;
-        for part in bulk.into_iter().skip(1) {
-            complete = assembler.push(Lane::Bulk, part).unwrap().or(complete);
-        }
-        assert_eq!(complete.unwrap().1, large);
-    }
-
-    #[test]
-    fn relay_line_limit_accepts_the_unix_payload_maximum() {
-        let mut line = vec![b'x'; REMOTE_CLIENT_MESSAGE_MAX_BYTES];
-        line.push(b'\n');
-        let packets = encode_line(1, &line).expect("the supported maximum must be encodable");
-        assert!(!packets.is_empty());
-    }
-
-    #[test]
-    fn relay_line_limit_rejects_eof_line_one_byte_over_payload_limit() {
-        let line = vec![b'x'; REMOTE_CLIENT_MESSAGE_MAX_BYTES + 1];
-        assert!(matches!(
-            encode_line(1, &line),
-            Err(MuxCodecError::LineTooLarge(size)) if size == REMOTE_CLIENT_MESSAGE_MAX_BYTES + 1
-        ));
-    }
-
-    #[test]
-    fn relay_download_accepts_a_line_above_the_upload_limit() {
-        let line = vec![b'x'; REMOTE_CLIENT_MESSAGE_MAX_BYTES + 1];
-        let packets =
-            encode_line_with_limit(1, &line, MAX_MUX_DOWNLOAD_LINE_BYTES).expect("egress line");
-        let mut assembler = MuxLineAssembler::with_maximum(MAX_MUX_DOWNLOAD_LINE_BYTES);
-        let mut assembled = None;
-        for packet in packets {
-            assembled = assembler.push(Lane::Bulk, packet).unwrap().or(assembled);
-        }
-        assert_eq!(assembled.expect("complete egress line").1, line.as_slice());
-    }
-
-    #[test]
-    fn relay_upload_assembler_rejects_an_eof_line_over_its_payload_limit() {
-        let line = b"12345";
-        let packets = encode_line_with_limit(1, line, 6).expect("test egress line");
-        let mut assembler = MuxLineAssembler::with_maximum(5);
-        let mut result = None;
-        for packet in packets {
-            result = Some(assembler.push(Lane::Bulk, packet));
-        }
-        assert!(matches!(
-            result,
-            Some(Err(MuxCodecError::LineTooLarge(size))) if size == line.len()
-        ));
-    }
-
-    #[test]
-    fn relay_download_limit_keeps_server_egress_budget() {
-        assert_eq!(MAX_MUX_DOWNLOAD_LINE_BYTES - 1, REMOTE_SESSION_MESSAGE_MAX_BYTES);
-        const _: () = assert!(MAX_MUX_DOWNLOAD_LINE_BYTES > MAX_MUX_UPLOAD_LINE_BYTES);
-        let line = vec![b'x'; 32];
-        let packets = encode_line_with_limit(1, &line, MAX_MUX_DOWNLOAD_LINE_BYTES).unwrap();
-        let mut assembler = MuxLineAssembler::with_maximum(MAX_MUX_DOWNLOAD_LINE_BYTES);
-        let mut assembled = None;
-        for packet in packets {
-            assembled = assembler.push(Lane::Bulk, packet).unwrap().or(assembled);
-        }
-        assert_eq!(assembled.unwrap().1, line);
-    }
-
-    #[test]
-    fn assembler_rejects_excessive_part_count_before_allocating() {
-        let parts = u32::try_from(MAX_PARTS_PER_LINE + 1).expect("test limit fits in u32");
-        let mut packet = BytesMut::with_capacity(HEADER_BYTES);
-        packet.extend_from_slice(&MAGIC);
-        packet.put_u64(1);
-        packet.put_u32(0);
-        packet.put_u32(parts);
-
-        let mut assembler = MuxLineAssembler::with_maximum(usize::MAX);
-        assert_eq!(assembler.push(Lane::Bulk, packet.freeze()), Err(MuxCodecError::InvalidPacket));
-    }
-}

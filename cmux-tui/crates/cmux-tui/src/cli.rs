@@ -4,27 +4,93 @@
 //! is deliberately isolated in `cli/wire.rs`, so public commands cannot
 //! accidentally fall back to the private command protocol.
 
-mod agent_list;
-mod agent_names;
-mod agent_start;
-mod agent_vocabulary;
-mod attention;
+#[cfg(unix)]
+mod action_hint;
+mod agent_input_hint;
+mod agent_message;
+#[cfg(unix)]
+mod agent_view;
+#[cfg(unix)]
+mod agents;
+#[cfg(unix)]
+mod agents_doctor;
+#[cfg(unix)]
+mod app;
+#[cfg(unix)]
+mod app_browser_route;
+#[cfg(unix)]
+mod app_focus;
+#[cfg(unix)]
+mod apps_run;
+#[cfg(unix)]
+mod billing;
+mod capability_cache;
+#[cfg(unix)]
+mod chief;
+mod chief_target;
+#[cfg(unix)]
+mod cloud_machines;
+mod code_mode;
+#[cfg(unix)]
+mod coderouter;
+mod codex_app_server;
 mod command;
+mod docs;
+mod extra_help;
+mod federation;
+mod fix_command;
+#[cfg(unix)]
+mod frontend_browser;
+#[cfg(unix)]
+mod host_mount;
+mod launch_credential;
 mod lifecycle;
-mod pane_identify;
-mod pane_move;
+#[cfg(unix)]
+pub(crate) use chief::home_for_adopt as chief_home_for_adopt;
+#[cfg(unix)]
+#[cfg(unix)]
+pub(crate) use host_mount::early_unix_scope;
+
+/// `cmux host enable|disable|status|serve|allow|deny|list|dial` (remote
+/// hosting, every platform), on the `cmux` surface only, like the other
+/// `host` verbs.
+pub(crate) fn remote_host_requested(raw_args: &[String]) -> bool {
+    Surface::current() == Surface::Cmux && crate::remote_host::handles(raw_args)
+}
+mod machine_server;
+#[cfg(test)]
+use machine_server::ServerRoute;
+pub(crate) use machine_server::is_lifecycle_scope;
+#[cfg(unix)]
+mod mcp;
 mod raw;
+mod resolve;
+mod scope_help;
+mod screen_help;
+#[cfg(unix)]
+mod script;
+#[cfg(unix)]
+mod setup;
 mod shorthand;
-mod skill;
+#[cfg(unix)]
+mod skew;
+#[cfg(unix)]
+mod status;
+mod surface;
+#[cfg(unix)]
+mod terminal_talk;
+mod topology_help;
 mod wire;
+use surface::MACHINE_CATALOG_HELP;
+pub(super) use surface::{BIN, Surface};
 
 use std::borrow::Cow;
-use std::ffi::OsStr;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::path::PathBuf;
 
 use command::{CommandPlan, ParsedCommand};
+use screen_help::SCREEN_HELP;
+use topology_help::{PANE_HELP, TAB_HELP, TERMINAL_HELP, WORKSPACE_HELP};
 
 const PUBLIC_SCOPES: &[&str] = &[
     "machine",
@@ -38,14 +104,24 @@ const PUBLIC_SCOPES: &[&str] = &[
     "terminal",
     "browser",
     "notification",
-    "agent",
     "attention",
+    "agent",
+    "room",
+    "closed",
+    "git",
+    "conversation",
     "sidebar",
     "pairing",
     "projection",
     "provider",
     "raw",
 ];
+
+/// Scopes only the `cmux-tui` name accepts. Cloud VM guest scripts
+/// (`raw command`, `session current snapshot`), the app's daemon launcher and
+/// SSH remotes run the binary as `cmux-tui`, so these keep working there.
+const CMUX_TUI_ONLY_SCOPES: &[&str] =
+    &["session", "client", "sidebar", "pairing", "projection", "provider", "raw", "conversation"];
 
 const REMOTE_COMMANDS: &[&str] = &[
     "remote",
@@ -60,8 +136,7 @@ const REMOTE_COMMANDS: &[&str] = &[
     "remote-link",
     "remote-sidecar",
     "remote-stop",
-    "remote-doctor",
-    "remote-trust",
+    "remote-update-need",
     "install-self",
     "wg",
 ];
@@ -79,8 +154,7 @@ pub(super) fn remote_action_command(action: &str) -> Option<&'static str> {
         "enroll" => Some("enroll"),
         "known-daemons" => Some("known-daemons"),
         "stop" => Some("remote-stop"),
-        "doctor" => Some("remote-doctor"),
-        "trust" => Some("remote-trust"),
+        "update-need" => Some("remote-update-need"),
         _ => None,
     }
 }
@@ -94,7 +168,7 @@ pub(super) fn is_remote_invocation(args: &[String]) -> bool {
     while index < args.len() {
         match args[index].as_str() {
             "--" => return false,
-            "--socket" | "--session" | "--machine" => {
+            "--socket" | "--session" | "--machine" | "--app-socket" => {
                 if args.get(index + 1).is_none_or(|value| value.starts_with("--")) {
                     return false;
                 }
@@ -104,7 +178,8 @@ pub(super) fn is_remote_invocation(args: &[String]) -> bool {
             value
                 if value.starts_with("--socket=")
                     || value.starts_with("--session=")
-                    || value.starts_with("--machine=") =>
+                    || value.starts_with("--machine=")
+                    || value.starts_with("--app-socket=") =>
             {
                 if value.split_once('=').is_some_and(|(_, value)| value.is_empty()) {
                     return false;
@@ -132,6 +207,13 @@ pub(super) struct GlobalArgs {
     pub socket: Option<PathBuf>,
     pub session: Option<String>,
     pub machine: Option<String>,
+    /// The cmux app's control socket, for the scopes the app owns.
+    pub app_socket: Option<PathBuf>,
+    /// `--idempotency-key`: the key a failed mutation printed, reused so a
+    /// retry cannot apply the change twice.
+    pub idempotency_key: Option<String>,
+    /// `--all-sessions`: a list runs on every local session (cli/federation.rs).
+    pub all_sessions: bool,
     pub output: OutputMode,
 }
 
@@ -166,121 +248,124 @@ pub(super) fn canonical_scope(value: &str) -> &str {
     shorthand::scope(value)
 }
 
-/// The name this binary was invoked as. Help, errors, and the version show
-/// it, so a command copied from them runs here: `cmux` through the npm
-/// launcher, `cmux-tui` where the binary is installed under that name.
-pub(crate) fn program_name() -> String {
-    static NAME: OnceLock<String> = OnceLock::new();
-    NAME.get_or_init(|| program_name_from(std::env::args_os().next().as_deref())).clone()
-}
-
-fn program_name_from(argv0: Option<&OsStr>) -> String {
-    argv0
-        .and_then(|argv0| Path::new(argv0).file_name())
-        .map(|name| name.to_string_lossy())
-        .map(|name| strip_exe_suffix(&name).to_owned())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| "cmux".to_owned())
-}
-
-/// Windows file names are case-insensitive, so `CMUX-TUI.EXE` names `CMUX-TUI`.
-fn strip_exe_suffix(name: &str) -> &str {
-    name.len()
-        .checked_sub(4)
-        .filter(|&cut| name.is_char_boundary(cut) && name[cut..].eq_ignore_ascii_case(".exe"))
-        .map_or(name, |cut| &name[..cut])
-}
-
-/// Help text spells commands `cmux ...`. Rewrite each command, at the start
-/// of a line (after indentation or a `usage:` label) or in backticks, to the
-/// invoked program name. Prose that mentions cmux is left alone.
-pub(crate) fn with_program_name<'a>(text: &'a str, program: &str) -> Cow<'a, str> {
-    if program == "cmux" {
-        return Cow::Borrowed(text);
+/// Rewrites a pre-D1 `cmux server <lifecycle verb>` to `cmux daemon <verb>`
+/// (with the deprecation hint), so `main` routes `server start` to the
+/// headless startup like `daemon start`. No-op elsewhere.
+pub(crate) fn rewrite_deprecated_server_lifecycle(args: &mut Vec<String>) {
+    if let Some(rewritten) = machine_server::deprecated_lifecycle(args, Surface::current()) {
+        *args = rewritten;
     }
-    let mut out = String::with_capacity(text.len());
-    for line in text.split_inclusive('\n') {
-        let body = line.trim_start();
-        out.push_str(&line[..line.len() - body.len()]);
-        let label = ["USAGE: ", "usage: "]
-            .into_iter()
-            .find(|label| body.starts_with(label))
-            .unwrap_or_default();
-        out.push_str(label);
-        let body = &body[label.len()..];
-        // A command continues with an argument (`tab`, `<scope>`, `[OPTIONS]`,
-        // `--help`) or ends; prose continues with a capitalized word.
-        let command = |rest: &str| {
-            rest.is_empty()
-                || rest.starts_with('\n')
-                || rest
-                    .strip_prefix(' ')
-                    .and_then(|rest| rest.chars().next())
-                    .is_some_and(|next| !next.is_uppercase())
-        };
-        let body = match body.strip_prefix("cmux") {
-            Some(rest) if command(rest) => {
-                out.push_str(program);
-                rest
-            }
-            _ => body,
-        };
-        out.push_str(&body.replace("`cmux ", &format!("`{program} ")));
-    }
-    Cow::Owned(out)
 }
 
-fn write_stdout(text: &str) {
-    let text = with_program_name(text, &program_name());
-    let mut stdout = io::stdout().lock();
-    let _ = stdout.write_all(text.as_bytes());
-    let _ = stdout.flush();
+/// The agent-caller refusal of a plan that writes a Chief by the raw or
+/// typed protocol path (`cmux raw operation chief.profile.update`, a
+/// `cmux raw command` frame naming one): the same refusal as
+/// `cmux chief new|edit|delete` (chief/registry.rs).
+#[cfg(unix)]
+fn chief_write_refusal(plan: &CommandPlan) -> Option<serde_json::Value> {
+    let operation = match plan {
+        CommandPlan::Protocol(request) => request.operation.name().ok()?,
+        CommandPlan::RawCommand(command) => {
+            command.request.get("operation").and_then(serde_json::Value::as_str)?.to_owned()
+        }
+        _ => return None,
+    };
+    chief::registry::agent_operation_refusal(&operation)
+}
+
+#[cfg(not(unix))]
+fn chief_write_refusal(_plan: &CommandPlan) -> Option<serde_json::Value> {
+    None
 }
 
 pub fn run(args: &[String], startup_usage: &str) -> i32 {
-    // `terminal alpha write …`: an agent name or a unique tab name becomes
-    // its id before any command reads the words (agent_names.rs).
-    let named_args;
-    let args = match agent_names::rewrite_args(args) {
-        Ok(Some(rewritten)) => {
-            named_args = rewritten;
-            named_args.as_slice()
+    let surface = Surface::current();
+    let lifecycle_args;
+    let args = match machine_server::run_if_requested(args, surface) {
+        Some(machine_server::Mount::Exit(code)) => return code,
+        Some(machine_server::Mount::Lifecycle(rewritten)) => {
+            lifecycle_args = rewritten;
+            lifecycle_args.as_slice()
         }
-        Ok(None) => args,
-        Err(code) => return code,
+        None => args,
     };
-    match parse(args) {
+    #[cfg(unix)]
+    if let Some(code) = mcp::run_if_requested(args)
+        .or_else(|| agents::run_if_requested(args))
+        .or_else(|| chief::run_if_requested(args))
+        .or_else(|| chief::run_avatar_if_requested(args))
+        .or_else(|| coderouter::run_if_requested(args))
+        .or_else(|| billing::run_if_requested(args))
+        .or_else(|| apps_run::run_if_requested(args))
+        .or_else(|| script::run_if_requested(args))
+        .or_else(|| setup::run_if_requested(args))
+        .or_else(|| status::run_args(args))
+    {
+        return code;
+    }
+    #[cfg(unix)]
+    if let Some(code) = run_app_scope(args) {
+        return code;
+    }
+    let parsed = parse(args, surface);
+    if let Ok(ParsedCommand::Command { global, plan }) = &parsed
+        && let Some(refusal) = chief_write_refusal(plan)
+    {
+        return wire::print_operation_error(&refusal, global.output);
+    }
+    match parsed {
         Ok(ParsedCommand::Help(scope)) => {
             if scope.as_deref() == Some("start") {
-                write_stdout(startup_usage);
+                let mut stdout = io::stdout().lock();
+                let _ = stdout.write_all(startup_usage.as_bytes());
+                let _ = stdout.flush();
             } else {
-                print_scope_help(scope.as_deref());
+                print_scope_help(scope.as_deref(), surface);
             }
             0
         }
+        Ok(ParsedCommand::Docs(plan)) => docs::run(plan),
+        Ok(ParsedCommand::CodeMode(plan)) => code_mode::run(plan),
         Ok(ParsedCommand::Command { global, plan }) => match plan {
             CommandPlan::Server(server) => lifecycle::run(global, server),
             CommandPlan::AgentHooks(plan) => command::run_agent_hooks(global, plan),
-            CommandPlan::Protocol(request) => wire::run(global, request),
+            CommandPlan::Protocol(request) if global.all_sessions => {
+                federation::run_all_sessions(&global, *request)
+            }
+            CommandPlan::Protocol(request) => wire::run(global, *request),
             CommandPlan::SessionResetState(plan) => command::run_session_reset_state(global, plan),
             CommandPlan::Plugin(plugin) => command::run_plugin(global, plugin),
             CommandPlan::ProviderAuthority(authority) => {
                 command::run_provider_authority(global, authority)
             }
             CommandPlan::RawCommand(command) => raw::run(global, command),
-            CommandPlan::Attention(plan) => attention::run(global, plan),
-            CommandPlan::AgentList(plan) => agent_list::run(global, *plan),
-            CommandPlan::PaneMove(request) => pane_move::run(global, *request),
-            CommandPlan::Identify => pane_identify::run(&global),
-            CommandPlan::SkillShow => skill::run(&global),
-            CommandPlan::Agent(command) => agent_start::run(&global, &command),
+            CommandPlan::AgentMessage(plan) => agent_message::run_message(global, *plan),
+            CommandPlan::AgentInbox(plan) => agent_message::run_inbox(global, plan),
         },
         Err(failure) => {
+            // Words the mux grammar does not know may name an app action
+            // (`cmux workspace move-to-window …`). Only an action the app
+            // reports replaces the usage error.
+            #[cfg(unix)]
+            if let Some(code) = run_app_action_fallback(args) {
+                return code;
+            }
+            // A command this build does not know may be one the daemon's
+            // build knows: run that daemon's CLI (cli/skew.rs).
+            #[cfg(unix)]
+            let skew = parse_globals(args)
+                .ok()
+                .and_then(|(global, _)| skew::reexec_at_dead_end(&global).err().flatten());
+            #[cfg(not(unix))]
+            let skew: Option<String> = None;
             let message = if matches!(failure.output, OutputMode::Quiet | OutputMode::Human) {
-                let program = program_name();
-                format!("{program}: {}", with_program_name(&failure.error.0, &program))
+                format!("cmux: {}", failure.error)
             } else {
                 failure.error.to_string()
+            };
+            let message = match skew {
+                Some(skew) => format!("{message}\n{skew}"),
+                None => message,
             };
             wire::print_local_error(
                 &serde_json::json!({
@@ -296,20 +381,86 @@ pub fn run(args: &[String], startup_usage: &str) -> i32 {
     }
 }
 
-fn parse(args: &[String]) -> Result<ParsedCommand, ParseFailure> {
+/// The scopes the cmux app owns (`app`, `action`, `settings`, `window`,
+/// `events`). `None` when `args` names a mux scope.
+#[cfg(unix)]
+fn run_app_scope(args: &[String]) -> Option<i32> {
+    let (global, command_args) = parse_globals(args).ok()?;
+    if has_help_option(&command_args) || command_args.first().is_some_and(|word| word == "help") {
+        return extra_help::print(&command_args);
+    }
+    match app::parse(&command_args) {
+        Ok(Some(_)) if global.all_sessions => Some(app::failure(
+            "usage.invalid",
+            "cmux: --all-sessions applies only to the session list commands",
+            global.output,
+            2,
+        )),
+        Ok(Some(command)) => Some(app::run(&global, command)),
+        Ok(None) => None,
+        Err(error) => Some(wire::print_local_error(
+            &serde_json::json!({
+                "code":"usage.invalid",
+                "message":format!("cmux: {error}"),
+                "details":{},
+                "retryable":false,
+            }),
+            global.output,
+            2,
+        )),
+    }
+}
+
+/// Runs `<noun> <verb…> [--flags]` as the app action with that CLI name when
+/// the app marks one for the CLI. `None` when it does not, or no app answers.
+#[cfg(unix)]
+fn run_app_action_fallback(args: &[String]) -> Option<i32> {
+    let (global, command_args) = parse_action_globals(args).ok()?;
+    if let Some((name, action_args)) = agent_view::action(&command_args) {
+        return app::run_cli_action(&global, &name, &action_args);
+    }
+    let words = command_args.iter().take_while(|arg| !arg.starts_with('-')).count();
+    if words < 2 {
+        return None;
+    }
+    let name = command_args[..words].join(" ");
+    // `<noun> move-to-window --new` is `<noun> move-to-new-window`.
+    let (name, rest) = app::new_window_spelling(&name, &command_args[words..])
+        .unwrap_or_else(|| (name, command_args[words..].to_vec()));
+    app::run_cli_action(&global, &name, &rest).or_else(|| action_hint::report(&name, global.output))
+}
+
+fn parse(args: &[String], surface: Surface) -> Result<ParsedCommand, ParseFailure> {
     let (global, command_args) =
         parse_globals(args).map_err(|(error, output)| ParseFailure { error, output })?;
     let output = global.output;
-    parse_command(global, command_args).map_err(|error| ParseFailure { error, output })
+    parse_command(global, command_args, surface).map_err(|error| ParseFailure { error, output })
 }
 
 fn parse_command(
-    global: GlobalArgs,
+    mut global: GlobalArgs,
     command_args: Vec<String>,
+    surface: Surface,
 ) -> Result<ParsedCommand, UsageError> {
-    let command_args = shorthand::normalize(&command_args)?;
+    if let Some(decided) = machine_server::cmux_words(&command_args, surface) {
+        return decided;
+    }
+    let mut command_args = shorthand::normalize(&command_args, surface)?;
+    federation::apply_qualifiers(&mut global, &mut command_args)?;
     if command_args.is_empty() {
         return Err(UsageError::new("missing resource scope; use --help to list scopes"));
+    }
+    // `help <scope>` and `<scope> --help` name the scope too, so the check
+    // covers every spelling (shorthands are already lowered).
+    let named_scope = match command_args[0].as_str() {
+        "help" => command_args.get(1).map(|scope| shorthand::scope(scope)),
+        scope => Some(scope),
+    };
+    if let Some(scope) = named_scope
+        && surface == Surface::Cmux
+        && CMUX_TUI_ONLY_SCOPES.contains(&scope)
+    {
+        return Err(not_in_cmux(scope));
     }
     // Public resource parsing owns option values and forwarded payloads. The
     // pre-scan is only for startup grammar that reached this parser through a
@@ -322,29 +473,50 @@ fn parse_command(
             crate::localization::catalog().remote_client.inline_relay_ticket_rejected,
         ));
     }
-    if command_args[0] == "daemon" {
-        return Err(UsageError::new(crate::localization::catalog().local_server.daemon_removed));
+    if let Some(error) = extra_help::own_options_scope(&command_args[0]) {
+        return Err(error);
     }
     if command_args[0] == "help" {
         return match command_args.get(1) {
             None => Ok(ParsedCommand::Help(None)),
-            Some(scope)
-                if matches!(scope.as_str(), "start" | "shorthands")
-                    || LOCAL_COMMANDS.contains(&scope.as_str()) =>
-            {
+            Some(scope) if matches!(scope.as_str(), "start" | "shorthands" | "docs" | "run") => {
                 Ok(ParsedCommand::Help(Some(scope.clone())))
             }
-            Some(scope) if PUBLIC_SCOPES.contains(&shorthand::scope(scope)) => {
-                Ok(ParsedCommand::Help(help_topic(&command_args[1..])))
+            Some(scope) if surface.accepts(shorthand::scope(scope)) => {
+                Ok(ParsedCommand::Help(Some(shorthand::scope(scope).to_string())))
             }
-            Some(scope) => Err(unknown_scope(scope)),
+            Some(scope) => Err(unknown_scope(scope, surface)),
         };
     }
-    if let Some(parsed) = parse_local_command(&global, &command_args)? {
-        return Ok(parsed);
+    if let Some(command) = docs::command(&command_args, global.clone())? {
+        return Ok(command);
+    }
+    if let Some(command) = code_mode::command(&command_args, global.clone())? {
+        return Ok(command);
     }
     if has_help_option(&command_args) {
-        return Ok(ParsedCommand::Help(help_topic(&command_args)));
+        let words = command_args
+            .iter()
+            .take_while(|value| value.as_str() != "--")
+            .filter(|value| !value.starts_with('-'))
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let topic = match words.as_slice() {
+            ["server", action, ..]
+                if matches!(
+                    *action,
+                    "start" | "ensure" | "status" | "stats" | "stop" | "reload-config"
+                ) =>
+            {
+                Some(format!("server {action}"))
+            }
+            [scope @ ("workspace" | "screen" | "pane" | "tab"), .., "rename"] => {
+                Some(format!("{scope} rename"))
+            }
+            [scope, ..] if surface.accepts(scope) => Some((*scope).to_string()),
+            _ => None,
+        };
+        return Ok(ParsedCommand::Help(topic));
     }
     if command_args.first().map(String::as_str) == Some("server")
         && command_args.get(1).map(String::as_str) == Some("start")
@@ -354,79 +526,30 @@ fn parse_command(
             crate::localization::catalog().local_server.start_rejects_output_mode,
         ));
     }
-    let plan = command::parse(&command_args)?;
+    let mut plan = command::parse(&command_args, surface)?;
+    apply_idempotency_key(&mut plan, global.idempotency_key.as_deref())?;
+    if global.all_sessions {
+        match &plan {
+            CommandPlan::Protocol(request) => federation::validate_all_sessions(&global, request)?,
+            _ => return Err(UsageError::new("--all-sessions applies only to list commands")),
+        }
+    }
     Ok(ParsedCommand::Command { global, plan })
 }
 
-/// Commands this CLI answers itself, beside the resource scopes.
-const LOCAL_COMMANDS: &[&str] = &["identify", "skill"];
-
-/// `identify` and `skill [show]`, with `--help` as their own help topic;
-/// `None` for every other command.
-fn parse_local_command(
-    global: &GlobalArgs,
-    command_args: &[String],
-) -> Result<Option<ParsedCommand>, UsageError> {
-    let Some((first, rest)) = command_args.split_first() else { return Ok(None) };
-    let help = || rest.iter().any(|word| matches!(word.as_str(), "-h" | "--help"));
-    // `agent start|resume`, `terminal <t> resume` and `terminal <t> wait`
-    // read their own options (and `-- ARGS`); `--help` shows the catalog's.
-    if !has_help_option(command_args)
-        && let Some(command) = agent_start::parse(command_args)
-    {
-        let command = command?;
-        return Ok(Some(ParsedCommand::Command {
-            global: global.clone(),
-            plan: CommandPlan::Agent(Box::new(command)),
-        }));
-    }
-    let plan = match first.as_str() {
-        "identify" if help() => return Ok(Some(ParsedCommand::Help(Some("identify".into())))),
-        "identify" if rest.is_empty() => CommandPlan::Identify,
-        "identify" => {
-            let message = crate::localization::catalog().pane_cli.identify_arguments;
-            return Err(UsageError::new(message.replace("{words}", &rest.join(" "))));
-        }
-        "skill" if help() => return Ok(Some(ParsedCommand::Help(Some("skill".into())))),
-        "skill" if rest.is_empty() || rest == ["show"] => CommandPlan::SkillShow,
-        "skill" => {
-            let message = crate::localization::catalog().pane_cli.skill_arguments;
-            return Err(UsageError::new(message.replace("{words}", &rest.join(" "))));
-        }
-        _ => return Ok(None),
-    };
-    Ok(Some(ParsedCommand::Command { global: global.clone(), plan }))
-}
-
-/// Help topic prefix for one action, followed by its catalog path.
-const ACTION_TOPIC: &str = "action:";
-
-/// The most specific help for a command path: a server action's own help,
-/// then the action's flags, then its scope.
-fn help_topic(args: &[String]) -> Option<String> {
-    let words = command::help_words(args);
-    match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
-        ["server", action, ..]
-            if matches!(
-                *action,
-                "start" | "ensure" | "status" | "stats" | "stop" | "reload-config"
-            ) =>
-        {
-            return Some(format!("server {action}"));
-        }
-        _ => {}
-    }
-    if let Some(path) = command::action_help_topic(&words) {
-        return Some(format!("{ACTION_TOPIC}{path}"));
-    }
-    words.first().filter(|scope| PUBLIC_SCOPES.contains(&scope.as_str())).cloned()
-}
-
-fn unknown_scope(scope: &str) -> UsageError {
+fn unknown_scope(scope: &str, surface: Surface) -> UsageError {
     UsageError::new(
         crate::localization::catalog()
             .local_server
-            .unknown_scope(scope, suggestion(scope, PUBLIC_SCOPES)),
+            .unknown_scope(scope, suggestion(scope, surface.scopes())),
+    )
+}
+
+/// A `cmux-tui` scope named through `cmux`, which refuses it by name
+/// instead of calling it unknown.
+fn not_in_cmux(scope: &str) -> UsageError {
+    UsageError::new(
+        crate::localization::catalog().local_server.scope_not_in_cmux.replace("{scope}", scope),
     )
 }
 
@@ -434,7 +557,7 @@ pub(super) fn suggestion<'a>(value: &str, candidates: &'a [&str]) -> Option<&'a 
     candidates
         .iter()
         .copied()
-        .map(|candidate| (edit_distance(value, candidate), candidate))
+        .map(|candidate| (scope_help::edit_distance(value, candidate), candidate))
         .min_by_key(|(distance, _)| *distance)
         .filter(|(distance, candidate)| {
             *distance <= 2 || (*distance == 3 && candidate.len().max(value.len()) >= 8)
@@ -442,24 +565,39 @@ pub(super) fn suggestion<'a>(value: &str, candidates: &'a [&str]) -> Option<&'a 
         .map(|(_, candidate)| candidate)
 }
 
-fn edit_distance(left: &str, right: &str) -> usize {
-    let right = right.chars().collect::<Vec<_>>();
-    let mut previous = (0..=right.len()).collect::<Vec<_>>();
-    for (row, left) in left.chars().enumerate() {
-        let mut current = vec![row + 1];
-        for (column, right) in right.iter().enumerate() {
-            current.push(
-                (current[column] + 1)
-                    .min(previous[column + 1] + 1)
-                    .min(previous[column] + usize::from(left != *right)),
-            );
-        }
-        previous = current;
-    }
-    previous[right.len()]
+fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
+    scan_globals(args, MachineFlag::Global)
 }
 
-fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
+/// Who owns a `--machine` that follows the command's first word.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum MachineFlag {
+    /// The global option anywhere before `--` (the mux grammar's routing:
+    /// `cmux workspace list --machine m` lists on machine `m`).
+    Global,
+    /// The command's own argument once a command word came: an app action
+    /// run by its CLI name (`cmux workspace new-on-machine --machine m`)
+    /// gets it as its `machine` argument. Before the first command word it
+    /// is still the global option.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    Command,
+}
+
+/// [`parse_globals`] for an app action run by its CLI name: a `--machine`
+/// after the action's words is the action's own argument
+/// (`workspace.newOnMachine`'s `machine`), which the global option
+/// swallowed, so the app answered "requires --machine".
+#[cfg(unix)]
+fn parse_action_globals(
+    args: &[String],
+) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
+    scan_globals(args, MachineFlag::Command)
+}
+
+fn scan_globals(
+    args: &[String],
+    machine_flag: MachineFlag,
+) -> Result<(GlobalArgs, Vec<String>), (UsageError, OutputMode)> {
     let mut global = GlobalArgs::default();
     let mut command = Vec::new();
     let mut index = 0;
@@ -477,12 +615,42 @@ fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageErr
             index += 1;
             continue;
         }
+        // After `action run <id>`, `--session` and `--machine` are the
+        // action's arguments (`agent.openSessionWorkspace --session`): they
+        // name a daemon, which an app action never reaches.
+        if command.len() >= 3
+            && command[..2] == ["action", "run"]
+            && ["--session", "--machine"].iter().any(|flag| {
+                value == flag || value.strip_prefix(flag).is_some_and(|rest| rest.starts_with('='))
+            })
+        {
+            command.push(value.clone());
+            index += 1;
+            continue;
+        }
+        if machine_flag == MachineFlag::Command
+            && !command.is_empty()
+            && (value == "--machine" || value.starts_with("--machine="))
+        {
+            command.push(value.clone());
+            if value == "--machine"
+                && let Some(next) = args.get(index + 1)
+            {
+                command.push(next.clone());
+                index += 1;
+            }
+            index += 1;
+            continue;
+        }
         // Match clap's standard long-option form, where an option value can
         // follow an equals sign (for example, `--socket=/tmp/cmux.sock`).
         // This keeps one-token invocations convenient without changing the
         // existing separated-value grammar.
         if let Some((flag, inline_value)) = value.split_once('=')
-            && matches!(flag, "--socket" | "--session" | "--machine")
+            && matches!(
+                flag,
+                "--socket" | "--session" | "--machine" | "--app-socket" | "--idempotency-key"
+            )
         {
             if inline_value.is_empty() {
                 return Err((UsageError::new(format!("{flag} needs a value")), global.output));
@@ -491,6 +659,12 @@ fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageErr
                 "--socket" => global.socket = Some(PathBuf::from(inline_value)),
                 "--session" => global.session = Some(inline_value.to_owned()),
                 "--machine" => global.machine = Some(inline_value.to_owned()),
+                "--app-socket" => global.app_socket = Some(PathBuf::from(inline_value)),
+                "--idempotency-key" => {
+                    global.idempotency_key = Some(
+                        idempotency_key(inline_value).map_err(|error| (error, global.output))?,
+                    );
+                }
                 _ => unreachable!(),
             }
             index += 1;
@@ -512,6 +686,23 @@ fn parse_globals(args: &[String]) -> Result<(GlobalArgs, Vec<String>), (UsageErr
                 global.machine =
                     Some(global_value(args, index, value).map_err(|error| (error, global.output))?);
                 index += 2;
+            }
+            "--app-socket" => {
+                global.app_socket = Some(PathBuf::from(
+                    global_value(args, index, value).map_err(|error| (error, global.output))?,
+                ));
+                index += 2;
+            }
+            "--idempotency-key" => {
+                let key =
+                    global_value(args, index, value).map_err(|error| (error, global.output))?;
+                global.idempotency_key =
+                    Some(idempotency_key(&key).map_err(|error| (error, global.output))?);
+                index += 2;
+            }
+            "--all-sessions" => {
+                global.all_sessions = true;
+                index += 1;
             }
             "--json" | "--jsonl" | "--quiet" => {
                 let output = match value.as_str() {
@@ -545,7 +736,17 @@ fn option_takes_value(value: &str) -> bool {
     shorthand::short_value_option(value)
         || (value.starts_with("--")
             && !value.contains('=')
-            && command::flag_takes_value(value.trim_start_matches("--")))
+            && !matches!(
+                value,
+                "--help"
+                    | "--json"
+                    | "--jsonl"
+                    | "--quiet"
+                    | "--literal"
+                    | "--print"
+                    | "--all-sessions"
+            )
+            && !command::is_boolean_flag(value.trim_start_matches("--")))
 }
 
 fn has_help_option(args: &[String]) -> bool {
@@ -561,6 +762,31 @@ fn has_help_option(args: &[String]) -> bool {
         index += if option_takes_value(value) { 2 } else { 1 };
     }
     false
+}
+
+fn idempotency_key(value: &str) -> Result<String, UsageError> {
+    cmux_tui_core::resource::validate_idempotency_key(value)
+        .map_err(|error| UsageError::new(error.message))?;
+    Ok(value.to_owned())
+}
+
+/// Moves a global `--idempotency-key` onto the one daemon mutation the
+/// command sends. Anything else has no key to reuse.
+fn apply_idempotency_key(plan: &mut CommandPlan, key: Option<&str>) -> Result<(), UsageError> {
+    let Some(key) = key else { return Ok(()) };
+    match plan {
+        CommandPlan::Protocol(request)
+            if request.operation.class() == cmux_tui_core::resource::OperationClass::Mutation =>
+        {
+            request.idempotency_key = Some(key.to_owned());
+            Ok(())
+        }
+        CommandPlan::AgentMessage(message) => {
+            message.idempotency_key = Some(key.to_owned());
+            Ok(())
+        }
+        _ => Err(UsageError::new("--idempotency-key is accepted only for mutations")),
+    }
 }
 
 fn global_value(args: &[String], index: usize, flag: &str) -> Result<String, UsageError> {
@@ -582,11 +808,17 @@ fn set_output_mode(
     Ok(())
 }
 
-fn print_scope_help(scope: Option<&str>) {
-    let text = scope
-        .map(scope_help)
-        .unwrap_or_else(|| Cow::Owned(root_help(crate::localization::catalog())));
-    write_stdout(&text);
+fn print_scope_help(scope: Option<&str>, surface: Surface) {
+    let catalog = crate::localization::catalog();
+    let text = match (scope, surface) {
+        (Some("machine"), Surface::Cmux) => Cow::Borrowed(MACHINE_CATALOG_HELP),
+        (Some(scope), _) => scope_help(scope),
+        (None, Surface::Cmux) => Cow::Borrowed(catalog.local_server.cmux_root_help),
+        (None, Surface::CmuxTui) => Cow::Owned(root_help(&catalog.local_server)),
+    };
+    let mut stdout = io::stdout().lock();
+    let _ = stdout.write_all(text.as_bytes());
+    let _ = stdout.flush();
 }
 
 fn scope_help(scope: &str) -> Cow<'static, str> {
@@ -597,13 +829,10 @@ fn scope_help_for(
     scope: &str,
     catalog: &'static crate::localization::Catalog,
 ) -> Cow<'static, str> {
-    if let Some(path) = scope.strip_prefix(ACTION_TOPIC)
-        && let Some(help) = command::action_help(path, "cmux")
-    {
-        return Cow::Owned(help);
-    }
-    let help = match scope {
+    let text = code_mode::scope_help(scope).unwrap_or_else(|| match scope {
         "shorthands" => Cow::Owned(shorthand::help(&catalog.local_server)),
+        machine_server::HELP_TOPIC => Cow::Owned(machine_server::help()),
+        "docs" => Cow::Borrowed(docs::help()),
         "server" => Cow::Borrowed(catalog.local_server.help),
         "server start" => Cow::Borrowed(catalog.local_server.start_help),
         "server ensure" => Cow::Borrowed(catalog.local_server.ensure_help),
@@ -619,23 +848,25 @@ fn scope_help_for(
         "pane" => Cow::Borrowed(PANE_HELP),
         "tab" => Cow::Borrowed(TAB_HELP),
         "terminal" => Cow::Borrowed(TERMINAL_HELP),
-        "browser" => Cow::Borrowed(BROWSER_HELP),
-        "notification" => Cow::Borrowed(NOTIFICATION_HELP),
+        "workspace rename" | "screen rename" | "pane rename" | "tab rename" => {
+            Cow::Owned(topology_help::rename_help(scope))
+        }
+        "browser" => Cow::Borrowed(scope_help::BROWSER_HELP),
+        "notification" => Cow::Borrowed(scope_help::NOTIFICATION_HELP),
+        "attention" => Cow::Borrowed(scope_help::ATTENTION_HELP),
         "agent" => Cow::Borrowed(AGENT_HELP),
-        "attention" => Cow::Borrowed(ATTENTION_HELP),
+        "room" => Cow::Borrowed(scope_help::ROOM_HELP),
+        "closed" => Cow::Borrowed(scope_help::CLOSED_HELP),
+        "git" => Cow::Borrowed(scope_help::GIT_HELP),
+        "conversation" => Cow::Borrowed(scope_help::CONVERSATION_HELP),
         "sidebar" => Cow::Borrowed(SIDEBAR_HELP),
         "pairing" => Cow::Borrowed(PAIRING_HELP),
         "projection" => Cow::Borrowed(PROJECTION_HELP),
         "provider" => Cow::Borrowed(PROVIDER_HELP),
         "raw" => Cow::Borrowed(RAW_HELP),
-        "identify" => Cow::Borrowed(catalog.pane_cli.identify_help),
-        "skill" => Cow::Borrowed(catalog.pane_cli.skill_help),
-        _ => return Cow::Owned(root_help(catalog)),
-    };
-    if scope == "server" || !PUBLIC_SCOPES.contains(&scope) {
-        return help;
-    }
-    Cow::Owned(format!("{help}\nAdd --help to an action to list its options.\n"))
+        _ => Cow::Owned(root_help(&catalog.local_server)),
+    });
+    docs::append_scope_help(scope, text)
 }
 
 const ROOT_HELP_PROCESS_PREFIX: &str = "\
@@ -648,10 +879,12 @@ USAGE
   cmux wg hub --config <wg-quick file> --socket <unix socket>
 ";
 
-const ROOT_HELP_PROCESS_SUFFIX: &str = "  cmux machine-agent [OPTIONS]
+const ROOT_HELP_PROCESS_SUFFIX: &str = "\
+  cmux machine-agent [OPTIONS]
 ";
 
-const ROOT_HELP_GLOBALS: &str = "  cmux [GLOBAL OPTIONS] <scope> <action>
+const ROOT_HELP_GLOBALS: &str = "\
+  cmux [GLOBAL OPTIONS] <scope> <action>
 
 GLOBAL OPTIONS
   --socket <path>    Connect to an exact local session socket
@@ -673,7 +906,8 @@ PROCESS HELP
 RESOURCE SCOPES
 ";
 
-const ROOT_HELP_SCOPES_SUFFIX: &str = "  machine       Inspect the local machine and session route
+const ROOT_HELP_SCOPES_SUFFIX: &str = "\
+  machine       Inspect the local machine and session route
   session       Inspect and control a session
   client        Inspect connected clients
   workspace     Create and organize workspaces
@@ -683,26 +917,30 @@ const ROOT_HELP_SCOPES_SUFFIX: &str = "  machine       Inspect the local machine
   terminal      Read, write, and attach to terminals
   browser       Navigate and attach to browsers
   notification  List and create notifications
-  agent         Start, resume, list and report agents
-  attention     Find the tabs that need you
+  attention     Mark the tab where the person must act (no focus change)
+  agent         List and report agent state
+  room          Organize workspaces into rooms
+  closed        List and reopen closed tabs, screens, workspaces
+  git           Read a repository's status and changes; capture checkpoints
+  status        Show loading indicators for scripts and agents
+  setup         Set up cmux from an agent: list tasks, trust, machines, harnesses (JSON)
   sidebar       Manage sidebar views and local plugins
   pairing       Resolve pairing requests
   projection    Read and update frontend projections
   provider      Install private provider authority
   raw           Send an explicit low-level operation
 
-Run `cmux <scope> --help` for scope-specific paths, and add --help to an
-action for its options.
+Run `cmux <scope> --help` for scope-specific paths.
 ";
 
-fn root_help(catalog: &crate::localization::Catalog) -> String {
-    let messages = &catalog.local_server;
+fn root_help(messages: &crate::localization::LocalServerMessages) -> String {
     format!(
-        "{ROOT_HELP_PROCESS_PREFIX}{}\n{ROOT_HELP_PROCESS_SUFFIX}{}\n{ROOT_HELP_GLOBALS}{}\n{ROOT_HELP_SCOPES_SUFFIX}{}",
+        "{ROOT_HELP_PROCESS_PREFIX}{}\n{ROOT_HELP_PROCESS_SUFFIX}{}\n{ROOT_HELP_GLOBALS}{}\n{}\n{ROOT_HELP_SCOPES_SUFFIX}\n{}",
         messages.root_remote_usage,
         messages.root_server_usage,
         messages.root_server_scope,
-        catalog.pane_cli.root_agent_commands,
+        messages.root_acp_scope,
+        crate::localization::catalog().app_control.root_scopes,
     )
 }
 
@@ -720,7 +958,8 @@ USAGE
   cmux session <selector> open|show|snapshot|ping|shutdown
 ";
 
-const SESSION_HELP_SUFFIX: &str = "  cmux session <selector> creation <correlation-key> resolve
+const SESSION_HELP_SUFFIX: &str = "\
+  cmux session <selector> creation <correlation-key> resolve
   cmux session <selector> events [--generation <value> --revision <decimal>]
   cmux session <selector> journal subscribe [--from tail|beginning] [FILTERS]
     [--cursor-session <session-id> --sequence <decimal>]
@@ -764,130 +1003,16 @@ USAGE
   cmux client <selector> cell pixels set --width-px <n> --height-px <n>
 ";
 
-const WORKSPACE_HELP: &str = "\
-USAGE
-  cmux workspace list
-  cmux workspace create [--name <value>] [--empty] [--correlation-key <value>] [--expected-revision <revision>]
-  cmux workspace <selector> show|rename|move|focus|close
-  cmux workspace <selector> run [--on-exit <close|keep>] [--correlation-key <value>] -- <argv...>
-  cmux workspace <selector> run [--on-exit <close|keep>] [--correlation-key <value>] shell <script>
-  cmux workspace <selector> layout apply [OPTIONS]
-  cmux workspace <selector> screen ...
-  Nested panes support split --right or --down.
-";
-
-const SCREEN_HELP: &str = "\
-USAGE
-  cmux screen list
-  cmux screen create [--workspace <selector>] [--name <value>] [--focus]
-    [--correlation-key <value>]
-  cmux screen <selector> show|rename|focus|close
-  cmux screen <selector> layout export
-  cmux screen <selector> layout undo [--confirm-close]
-    [--confirmation-token <value>]
-  cmux screen <selector> pane ...
-
-create adds the screen to the current workspace (or --workspace) and keeps
-the focus where it is unless --focus is given.
-";
-
-const PANE_HELP: &str = "\
-USAGE
-  cmux pane list
-  cmux pane create [--correlation-key <value>]
-  cmux pane <selector> show|rename|focus|close
-  cmux pane <selector> split [--right|--down] [--ratio <value>]
-    [--viewport-width <fraction>] [--correlation-key <value>]
-  cmux pane <selector> focus direction <left|right|up|down>
-  cmux pane <selector> neighbor <left|right|up|down>
-  cmux pane <selector> swap --other-workspace <selector>
-    --other-screen <selector> --other-pane <selector>
-  cmux pane <selector> zoom [--enabled <bool>]
-  cmux pane <selector> split ratio set --split <id> --ratio <value>
-  cmux pane <selector> viewport width set --columns <value>
-  cmux pane <selector> run [--on-exit <close|keep>] [--correlation-key <value>] -- <argv...>
-  cmux pane <selector> move --to-pane <selector> [--split right|down|left|up] [--focus]
-  cmux pane <selector> move --to-tab <selector> [--focus]
-  cmux pane <selector> move --to-workspace <selector> [--name <value>] [--focus]
-  cmux pane <selector> move --new-screen|--new-tab [--name <value>] [--focus]
-  cmux pane <selector> tab ...
-
-move moves the whole pane, all its tabs in order (tmux join-pane and
-break-pane): --to-pane puts them at the end of that pane, or with --split
-into a new pane split off it; --to-tab puts them after that tab in its pane;
---to-workspace into a new screen in that workspace; --new-screen (--new-tab is
-the same) into a new screen in the pane's own workspace. The emptied pane
-closes. The focus stays where it is unless --focus is given (when the moved
-pane had the focus, the focus goes with it). --json prints pane, moved_tabs,
-destination {workspace, screen, pane, index}, created and focused_pane. A
-failed step is not resumed: details.made names what already moved.
-";
-
-const TAB_HELP: &str = "\
-USAGE
-  cmux tab list
-  cmux tab <selector> show|rename|move|focus|close
-  cmux tab create terminal [--correlation-key <value>] [OPTIONS]
-  cmux tab create browser --url <value> [--correlation-key <value>] [OPTIONS]
-  cmux tab <selector> terminal|browser ...
-";
-
-const TERMINAL_HELP: &str = "\
-USAGE
-  cmux terminal list
-  cmux terminal <selector> show
-  cmux terminal <selector> write [--text <value>|--bytes-base64 <base64>]
-  cmux terminal <selector> keys <key...>
-  cmux terminal <selector> mouse <kind> [OPTIONS]
-  cmux terminal <selector> focus <in|out>
-  cmux terminal <selector> screen read [--details]
-  cmux terminal <selector> screen wait --pattern <regex> [--timeout-ms <n>]
-  cmux terminal <selector> state read
-  cmux terminal <selector> history read|clear
-  cmux terminal <selector> output read [--after <offset>] [--max-bytes <n>]
-  cmux terminal <selector> copy|process show [OPTIONS]
-  cmux terminal <selector> process wait [--timeout-ms <n>]
-  cmux terminal <selector> wait --until ready [--timeout <duration>]
-  cmux terminal <selector> resume [OPTIONS] [-- ARGS...]
-  cmux terminal <selector> viewport scroll --delta-rows <n>
-  cmux terminal <selector> move|project|attach|close [OPTIONS]
-
-screen wait prints its result either way and exits 1 when the timeout
-passes without a match. --pattern is a regular expression matched line by
-line: ^ and $ match at the start and end of each line, as in grep, so
---pattern '^BENCH_OK$' matches a line that is only BENCH_OK. Start the
-pattern with (?-m) to match the whole text instead.
-
-screen read prints the screen's text; --details (or --json) prints the
-whole record. wait --until ready waits until the terminal's agent can take
-a message: exit 0 ready, 4 blocked on a startup dialog, 1 exited, 124
-timeout. resume starts an agent that exited again with its harness session
-(as cmux agent resume does).
-";
-
-const BROWSER_HELP: &str = "\
-USAGE
-  cmux browser list
-  cmux browser <selector> show|navigate|back|forward|reload|activate
-  cmux browser <selector> key|text [OPTIONS]
-  cmux browser <selector> mouse|wheel --pointer-frame-seq <decimal> [OPTIONS]
-  cmux browser <selector> attach|close [OPTIONS]
-";
-
-const NOTIFICATION_HELP: &str = "\
-USAGE
-  cmux notification list
-  cmux notification create --title <value> --body <value> [OPTIONS]
-";
-
 const AGENT_HELP: &str = "\
 USAGE
-  cmux agent start <name> [OPTIONS] [-- ARGS...]
-  cmux agent resume <name> [OPTIONS] [-- ARGS...]
-  cmux agent list [--state working|blocked|done|idle|unknown|ended]
-                  [--terminal <id>]
-                  (done: idle with an unread notification; ended: the session
-                  ended, which --state done selected before)
+  cmux agent message <agent> [--from <name>] [--thread <id>] [--] <text...|->
+  cmux agent message --reply-to <message-id> [--from <name>] [--] <text...|->
+  cmux agent message release <message-id> --recipient <agent> --approve|--decline
+  cmux agent message unsend <message-id> [--recipient <agent>]
+  cmux agent inbox [<agent>] [--state <state>] [--limit <n>] [--ack]
+  cmux agent list [--needs-me] [--state <state>] [--terminal <id>]
+                  [--sort needs-me|recent|none] [--limit <n>] [--counts]
+  cmux agent <agent> focus
   cmux agent report --terminal <selector> --state <value> --source <value>
   cmux agent hook install|uninstall|status [provider...]
   cmux agent hook emit --source <agent> --event <native-event> [--terminal <id>]
@@ -895,26 +1020,6 @@ USAGE
   cmux agent plugin install <git-url> [--name <value>] [--force]
   cmux agent plugin use|update|remove <name-or-id>
   cmux agent plugin use --builtin
-
-agent start runs a coding agent (--cmd, else $CMUX_AGENT_COMMAND, else
-claude) in a new tab named <name> and waits until it can take a message:
-exit 0 ready, 4 blocked on a startup dialog (cmux never answers it), 1
-exited, 124 timeout. The name then selects that terminal, tab or pane.
-agent resume starts the exited agent <name> again with its harness session.
-";
-
-const ATTENTION_HELP: &str = "\
-USAGE
-  cmux attention next [--after <tab_id>] [--focus]
-  cmux attention list
-
-next answers the tab the person should go to next, as JSON {target,
-queue_length, focused}: tabs whose agent waits on them (blocked) first, then
-unread error and warning notifications, then other unread ones, each oldest
-first. target is the entry after the focused tab (or after --after), wrapping
-to the first, or null. It moves focus only with --focus. list answers the
-whole queue as {queue}. The TUI key `Ctrl-b a` (next-attention) visits the
-same order; `Ctrl-b A` lists it.
 ";
 
 const SIDEBAR_HELP: &str = "\
@@ -926,12 +1031,16 @@ USAGE
   cmux sidebar plugin use <name-or-id>
   cmux sidebar plugin use --builtin
   cmux sidebar plugin update|remove <name-or-id>
+  cmux sidebar section-scroll <section> fixed|flow
+  cmux sidebar section-max-rows <section> <1-50>|none
 ";
 
 const PAIRING_HELP: &str = "\
 USAGE
   cmux pairing request list
   cmux pairing request <selector> respond <accept|reject>
+
+  accept works only from the cmux app or the TUI that runs the daemon.
 ";
 
 const PROJECTION_HELP: &str = "\
@@ -957,409 +1066,4 @@ escape for the legacy control protocol and provides no compatibility promise.
 ";
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strings(values: &[&str]) -> Vec<String> {
-        values.iter().map(|value| (*value).to_string()).collect()
-    }
-
-    #[test]
-    fn global_modes_are_mutually_exclusive() {
-        let error =
-            parse_globals(&strings(&["--json", "--quiet", "workspace", "list"])).unwrap_err();
-        assert!(error.0.0.contains("another output mode"));
-        assert_eq!(error.1, OutputMode::Json);
-    }
-
-    #[test]
-    fn separator_stops_global_flag_extraction() {
-        let (global, command) = parse_globals(&strings(&[
-            "--json",
-            "workspace",
-            "current",
-            "run",
-            "--",
-            "tool",
-            "--session",
-            "literal",
-        ]))
-        .unwrap();
-        assert_eq!(global.output, OutputMode::Json);
-        assert_eq!(
-            command,
-            strings(&["workspace", "current", "run", "--", "tool", "--session", "literal",])
-        );
-    }
-
-    #[test]
-    fn global_value_options_accept_inline_equals_values() {
-        let (global, command) = parse_globals(&strings(&[
-            "--socket=/tmp/review.sock",
-            "--session=review-session",
-            "--machine=builder",
-            "workspace",
-            "list",
-        ]))
-        .unwrap();
-        assert_eq!(global.socket, Some(PathBuf::from("/tmp/review.sock")));
-        assert_eq!(global.session.as_deref(), Some("review-session"));
-        assert_eq!(global.machine.as_deref(), Some("builder"));
-        assert_eq!(command, strings(&["workspace", "list"]));
-    }
-
-    #[test]
-    fn global_value_options_reject_empty_inline_values() {
-        let error = parse_globals(&strings(&["--socket=", "workspace", "list"])).unwrap_err();
-        assert!(error.0.0.contains("--socket needs a value"));
-    }
-
-    #[test]
-    fn global_value_options_reject_following_option() {
-        let error =
-            parse_globals(&strings(&["--session", "--json", "workspace", "list"])).unwrap_err();
-        assert!(error.0.0.contains("--session needs a value"));
-    }
-
-    #[test]
-    fn global_value_options_accept_hyphen_prefixed_values() {
-        let (global, command) =
-            parse_globals(&strings(&["--session", "-1", "--socket", "-tmp/socket"])).unwrap();
-        assert_eq!(global.session.as_deref(), Some("-1"));
-        assert_eq!(global.socket, Some(PathBuf::from("-tmp/socket")));
-        assert!(command.is_empty());
-    }
-
-    #[test]
-    fn server_lifecycle_routing_flags_follow_action() {
-        let ParsedCommand::Command { global, plan: CommandPlan::Server(plan) } =
-            parse(&strings(&["server", "status", "--session", "review-session"])).unwrap()
-        else {
-            panic!("server status must produce a server plan");
-        };
-        assert_eq!(global.session.as_deref(), Some("review-session"));
-        assert!(global.socket.is_none());
-        assert!(matches!(plan.action, lifecycle::ServerAction::Status));
-
-        let ParsedCommand::Command { global, plan: CommandPlan::Server(plan) } =
-            parse(&strings(&["server", "stop", "--socket", "/tmp/review.sock", "--force"]))
-                .unwrap()
-        else {
-            panic!("server stop must produce a server plan");
-        };
-        assert_eq!(global.socket, Some(PathBuf::from("/tmp/review.sock")));
-        assert!(global.session.is_none());
-        assert!(matches!(plan.action, lifecycle::ServerAction::Stop { force: true }));
-
-        let ParsedCommand::Command { global, plan: CommandPlan::Server(plan) } =
-            parse(&strings(&[
-                "server",
-                "reload-config",
-                "--session",
-                "review-session",
-                "--socket",
-                "/tmp/review.sock",
-            ]))
-            .unwrap()
-        else {
-            panic!("server reload-config must produce a server plan");
-        };
-        assert_eq!(global.session.as_deref(), Some("review-session"));
-        assert_eq!(global.socket, Some(PathBuf::from("/tmp/review.sock")));
-        assert!(matches!(plan.action, lifecycle::ServerAction::ReloadConfig));
-    }
-
-    #[test]
-    fn server_stats_parses_with_routing_options() {
-        let ParsedCommand::Command { global, plan: CommandPlan::Server(plan) } =
-            parse(&strings(&["server", "stats", "--session", "review-session"])).unwrap()
-        else {
-            panic!("server stats must produce a server plan");
-        };
-        assert_eq!(global.session.as_deref(), Some("review-session"));
-        assert!(matches!(plan.action, lifecycle::ServerAction::Stats));
-        assert!(
-            scope_help_for("server stats", crate::localization::catalog()).contains("server stats")
-        );
-    }
-
-    /// `pane <p> move --new-screen --help` prints the pane move help:
-    /// `--new-screen` takes no value, so it does not swallow `--help`, and
-    /// `--json` after it is the output mode.
-    #[test]
-    fn w4j_pane_move_help_is_the_pane_move_help() {
-        for args in [
-            &["pane", "current", "move", "--new-screen", "--help"][..],
-            &["pane", "move", "--new-tab", "--help"],
-            &["pane", "pane_1", "move", "--to-pane", "x", "--focus", "--help"],
-        ] {
-            let Ok(ParsedCommand::Help(Some(topic))) = parse(&strings(args)) else {
-                panic!("{args:?} is not help");
-            };
-            assert_eq!(topic, "action:pane <selector> move", "{args:?}");
-            let help = scope_help_for(&topic, crate::localization::catalog());
-            assert!(help.contains("--to-pane"), "{help}");
-        }
-        let (global, _) =
-            parse_globals(&strings(&["pane", "move", "--new-screen", "--json"])).unwrap();
-        assert_eq!(global.output, OutputMode::Json);
-    }
-
-    #[test]
-    fn server_stats_help_routes_to_the_stats_topic() {
-        let ParsedCommand::Help(Some(topic)) =
-            parse(&strings(&["server", "stats", "--help"])).unwrap()
-        else {
-            panic!("server stats help must produce a scoped help topic");
-        };
-        assert_eq!(topic, "server stats");
-        assert!(scope_help_for(&topic, crate::localization::catalog()).contains("--json"));
-    }
-
-    #[test]
-    fn every_scope_has_dedicated_help() {
-        let english_catalog = crate::localization::catalog_for_locale("en_US.UTF-8");
-        for scope in PUBLIC_SCOPES {
-            let help = scope_help_for(scope, english_catalog);
-            assert!(help.contains("USAGE"));
-            assert!(help.contains(scope));
-        }
-        let japanese_catalog = crate::localization::catalog_for_locale("ja_JP.UTF-8");
-        let english = session_help(&english_catalog.session_reset, &english_catalog.local_server);
-        let japanese =
-            session_help(&japanese_catalog.session_reset, &japanese_catalog.local_server);
-        assert!(english.contains("creation <correlation-key> resolve"));
-        assert!(english.contains("session <name> reset-state"));
-        assert!(japanese.contains("session <name> reset-state"));
-        assert!(japanese.contains("保存状態のリセット"));
-        assert!(TERMINAL_HELP.contains("screen wait --pattern <regex>"));
-        assert!(TERMINAL_HELP.contains("process wait [--timeout-ms <n>]"));
-        assert!(TERMINAL_HELP.contains("move|project|attach|close"));
-    }
-
-    #[test]
-    fn startup_help_is_explicitly_discoverable() {
-        let help = root_help(crate::localization::catalog_for_locale("en_US.UTF-8"));
-        assert!(help.contains("cmux help start"));
-        assert!(help.starts_with("cmux - "));
-        assert!(!help.contains("cmux-tui"));
-        assert!(matches!(
-            parse(&strings(&["help", "start"])).unwrap(),
-            ParsedCommand::Help(Some(scope)) if scope == "start"
-        ));
-    }
-
-    #[test]
-    fn program_name_is_the_invoked_file_name() {
-        assert_eq!(program_name_from(Some(OsStr::new("/usr/local/bin/cmux-tui"))), "cmux-tui");
-        assert_eq!(program_name_from(Some(OsStr::new("cmux"))), "cmux");
-        assert_eq!(program_name_from(Some(OsStr::new("C:/bin/cmux-tui.exe"))), "cmux-tui");
-        assert_eq!(program_name_from(Some(OsStr::new("C:/bin/CMUX-TUI.EXE"))), "CMUX-TUI");
-        assert_eq!(program_name_from(Some(OsStr::new(""))), "cmux");
-        assert_eq!(program_name_from(None), "cmux");
-    }
-
-    #[test]
-    fn help_commands_use_the_program_name_and_prose_keeps_cmux() {
-        let help = "cmux - terminal multiplexer\n\nUSAGE\n  cmux tab list\n  cmux\n\
-                    USAGE: cmux remote trust\nRun `cmux tab --help`; cmux.protocol/2 and cmux-tui stay.\n\
-                    \x20 cmux Cloud machine prose stays.\n";
-        assert_eq!(
-            with_program_name(help, "cmux-tui"),
-            "cmux-tui - terminal multiplexer\n\nUSAGE\n  cmux-tui tab list\n  cmux-tui\n\
-             USAGE: cmux-tui remote trust\nRun `cmux-tui tab --help`; cmux.protocol/2 and cmux-tui stay.\n\
-             \x20 cmux Cloud machine prose stays.\n"
-        );
-        assert!(matches!(with_program_name(help, "cmux"), Cow::Borrowed(_)));
-    }
-
-    #[test]
-    fn action_help_topics_resolve_through_shorthand_and_nesting() {
-        for (args, topic) in [
-            (vec!["tab", "create", "terminal", "--help"], "action:tab create terminal"),
-            (
-                vec!["tab", "tab_x", "move", "--pane", "pane_x", "--help"],
-                "action:tab <selector> move",
-            ),
-            (vec!["tab", "move", "--help"], "action:tab <selector> move"),
-            (
-                vec!["ws", "current", "win", "current", "p", "current", "split", "--help"],
-                "action:pane <selector> split",
-            ),
-            (vec!["help", "terminal", "current", "move"], "action:terminal <selector> move"),
-            (vec!["tab", "create", "--help"], "tab"),
-            (vec!["server", "stats", "--help"], "server stats"),
-        ] {
-            let ParsedCommand::Help(Some(found)) = parse(&strings(&args)).unwrap() else {
-                panic!("{args:?} must print help");
-            };
-            assert_eq!(found, topic, "{args:?}");
-        }
-    }
-
-    #[test]
-    fn unknown_flags_are_reported_before_taking_a_value() {
-        for args in [
-            vec!["tab", "create", "terminal", "--bogus"],
-            vec!["tab", "create", "terminal", "--bogus", "1"],
-            vec!["tab", "create", "terminal", "--bogus", "--cwd", "/tmp"],
-        ] {
-            let Err(failure) = parse(&strings(&args)) else { panic!("{args:?} must fail") };
-            assert!(
-                failure.error.0.starts_with("unknown flag --bogus"),
-                "{args:?}: {}",
-                failure.error
-            );
-        }
-    }
-
-    #[test]
-    fn forwarded_server_start_does_not_hide_an_unknown_flag() {
-        let Err(failure) =
-            parse(&strings(&["tab", "create", "terminal", "--name", "server", "start", "--bogus"]))
-        else {
-            panic!("an unknown flag must fail");
-        };
-        assert!(failure.error.0.starts_with("unknown flag --bogus"), "{}", failure.error);
-        let Err(failure) = parse(&strings(&["--term", "xterm-256color", "server", "start"])) else {
-            panic!("startup options before server start must fail");
-        };
-        assert!(failure.error.0.contains("after `server start`"), "{}", failure.error);
-        let Err(failure) = parse(&strings(&[
-            "workspace",
-            "current",
-            "run",
-            "--bogus",
-            "--",
-            "cmux",
-            "server",
-            "start",
-        ])) else {
-            panic!("an unknown flag must fail");
-        };
-        assert!(failure.error.0.starts_with("unknown flag --bogus"), "{}", failure.error);
-    }
-
-    #[test]
-    fn remote_invocation_allows_leading_global_options() {
-        assert!(is_remote_invocation(&strings(&["remote", "connect"])));
-        assert!(is_remote_invocation(&strings(&["--json", "remote", "connect"])));
-        assert!(is_remote_invocation(&strings(&["--session", "-1", "remote", "connect"])));
-        assert!(is_remote_invocation(&strings(&["--socket", "-tmp/socket", "remote", "connect"])));
-        assert!(is_remote_invocation(&strings(&["--session=dev", "remote", "connect"])));
-        assert!(is_remote_invocation(&strings(&[
-            "--session",
-            "dev",
-            "--socket",
-            "/tmp/cmux.sock",
-            "remote",
-            "rpc",
-        ])));
-        assert!(!is_remote_invocation(&strings(&["--session", "remote", "workspace", "list"])));
-    }
-
-    #[test]
-    fn remote_invocation_rejects_missing_global_option_values_and_terminator() {
-        assert!(!is_remote_invocation(&strings(&["--session"])));
-        assert!(!is_remote_invocation(&strings(&["--socket"])));
-        assert!(!is_remote_invocation(&strings(&["--session", "--json", "remote", "connect",])));
-        assert!(!is_remote_invocation(&strings(&[
-            "--socket",
-            "--session=dev",
-            "remote",
-            "connect",
-        ])));
-        assert!(!is_remote_invocation(&strings(&["--session=", "remote", "connect",])));
-        assert!(!is_remote_invocation(&strings(&["--session", "--", "remote", "connect",])));
-        assert!(!is_remote_invocation(&strings(&["--session", "dev", "--", "remote", "connect",])));
-        assert!(!is_remote_invocation(&strings(&["--", "remote", "connect"])));
-    }
-
-    #[test]
-    fn shorthand_resource_paths_preserve_selectors_and_payloads() {
-        for (short, canonical) in [
-            (vec!["ws", "ls"], vec!["workspace", "list"]),
-            (vec!["ws", "new", "--name", "term"], vec!["workspace", "create", "--name", "term"]),
-            (vec!["pane", "split", "--down"], vec!["pane", "current", "split", "--down"]),
-            (
-                vec!["ws", "name:ls", "win", "current", "p", "current", "get"],
-                vec!["workspace", "name:ls", "screen", "current", "pane", "current", "show"],
-            ),
-            (
-                vec!["term", "current", "write", "--text", "--json"],
-                vec!["terminal", "current", "write", "--text=--json"],
-            ),
-            (
-                vec!["term", "current", "write", "--text", "--help"],
-                vec!["terminal", "current", "write", "--text=--help"],
-            ),
-            (
-                vec!["ws", "current", "run", "--", "echo", "--json", "neww"],
-                vec!["workspace", "current", "run", "--", "echo", "--json", "neww"],
-            ),
-        ] {
-            let plan = |args: Vec<&str>| {
-                let ParsedCommand::Command { global, plan: CommandPlan::Protocol(request) } =
-                    parse(&strings(&args)).unwrap()
-                else {
-                    panic!("expected typed request")
-                };
-                (global.output, request.operation.name().unwrap(), request.params)
-            };
-            assert_eq!(plan(short), plan(canonical));
-        }
-    }
-
-    #[test]
-    fn shorthand_tmux_commands_share_canonical_operations() {
-        for (short, canonical) in [
-            (vec!["ls"], vec!["session", "list"]),
-            (vec!["lsw"], vec!["screen", "list"]),
-            (vec!["lsp"], vec!["pane", "list"]),
-            (vec!["neww", "-n", "api"], vec!["screen", "create", "--name", "api"]),
-            (vec!["splitw", "-h"], vec!["pane", "current", "split", "--right"]),
-            (vec!["splitw"], vec!["pane", "current", "split", "--down"]),
-            (vec!["selectp", "-L"], vec!["pane", "current", "focus", "direction", "left"]),
-            (vec!["selectw", "-t", "api"], vec!["screen", "api", "focus"]),
-            (
-                vec!["renamew", "-t", "api", "backend"],
-                vec!["screen", "api", "rename", "--name", "backend"],
-            ),
-            (vec!["capturep"], vec!["terminal", "current", "screen", "read"]),
-            (
-                vec!["send-keys", "C-c", "Enter"],
-                vec!["terminal", "current", "keys", "ctrl+c", "enter"],
-            ),
-            (
-                vec!["send-keys", "-l", "hello", "世界"],
-                vec!["terminal", "current", "write", "--text", "hello世界"],
-            ),
-        ] {
-            let plan = |args: Vec<&str>| {
-                let ParsedCommand::Command { plan: CommandPlan::Protocol(request), .. } =
-                    parse(&strings(&args)).unwrap()
-                else {
-                    panic!("expected typed request")
-                };
-                (request.operation.name().unwrap(), request.params)
-            };
-            assert_eq!(plan(short), plan(canonical));
-        }
-    }
-
-    #[test]
-    fn shorthand_rejects_unsupported_or_conflicting_flags_before_execution() {
-        for args in [
-            vec!["splitw", "-h", "-v"],
-            vec!["splitw", "-d"],
-            vec!["selectp", "-L", "-R"],
-            vec!["neww", "-n", "one", "--name", "two"],
-            vec!["selectw", "-t"],
-            vec!["capturep", "-t", "one", "--target", "two"],
-            vec!["send-keys", "hello world"],
-            vec!["new-session"],
-        ] {
-            assert!(parse(&strings(&args)).is_err(), "accepted {args:?}");
-        }
-    }
-}
+mod tests;

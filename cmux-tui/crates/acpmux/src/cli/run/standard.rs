@@ -1,0 +1,734 @@
+//! Owns the primary session and prompt command dispatch arms.
+
+use super::*;
+
+pub(super) fn handles(cmd: &Command) -> bool {
+    matches!(
+        cmd,
+        Command::Wait { .. }
+            | Command::Ensure { .. }
+            | Command::Continue(..)
+            | Command::History { .. }
+            | Command::TagCmd { .. }
+            | Command::RulesCmd { .. }
+            | Command::Compare { .. }
+            | Command::Preset { .. }
+            | Command::Models { .. }
+            | Command::Reload
+            | Command::Schema
+            | Command::Defaults { .. }
+            | Command::Skill
+            | Command::Last { .. }
+            | Command::Pending
+            | Command::Ls { .. }
+            | Command::New(..)
+            | Command::Send { .. }
+            | Command::Chats(..)
+            | Command::Process(..)
+            | Command::Worktree(..)
+            | Command::Attach { .. }
+            | Command::Tail { .. }
+            | Command::Info { .. }
+    )
+}
+
+pub(super) async fn run(cmd: Command, json_out: bool, suppress_reads: bool) -> Result<()> {
+    match cmd {
+        Command::Wait {
+            sessions,
+            timeout,
+            all,
+            any: _,
+            print,
+            until,
+            match_text,
+            regex,
+            notify,
+        } => {
+            let client = connect(true).await?;
+            let matcher = match (match_text, regex) {
+                (Some(t), _) => Some(orchestrate::Matcher::Text(t)),
+                (None, Some(r)) => {
+                    Some(orchestrate::Matcher::Regex(regex::Regex::new(&r).map_err(|e| {
+                        errors::AppError::new(errors::Code::Usage, "invalid_regex", e.to_string())
+                    })?))
+                }
+                _ => None,
+            };
+            orchestrate::wait(
+                client,
+                orchestrate::WaitOpts { sessions, until, all, timeout, print, notify, matcher },
+                json_out,
+            )
+            .await
+        }
+        Command::Ensure { name, model, preset, host, cwd, policy, effort } => {
+            orchestrate::ensure(
+                connect(true).await?,
+                &name,
+                model,
+                preset,
+                host,
+                cwd,
+                policy,
+                effort,
+                json_out,
+            )
+            .await
+        }
+        Command::Continue(args) => {
+            crate::cli::handoff::run(connect(true).await?, args, json_out).await
+        }
+        Command::History { session, limit } => {
+            orchestrate::history(connect(true).await?, &session, limit, json_out).await
+        }
+        Command::TagCmd { session, assignments, remove, ttl } => {
+            orchestrate::tag(connect(true).await?, &session, assignments, remove, ttl, json_out)
+                .await
+        }
+        Command::RulesCmd { session, rules, clear } => {
+            orchestrate::rules(connect(true).await?, &session, rules, clear, json_out).await
+        }
+        Command::Compare { harnesses: agents, prompt, cwd, policy, timeout } => {
+            let prompt = arg_or_stdin(&prompt)?;
+            orchestrate::compare(
+                connect(true).await?,
+                agents,
+                prompt,
+                cwd,
+                policy,
+                timeout,
+                json_out,
+            )
+            .await
+        }
+        Command::Preset { name, pairs, clear } => {
+            orchestrate::preset(connect(true).await?, name, pairs, clear, json_out).await
+        }
+        Command::Models { refresh } => {
+            let client = connect(true).await?;
+            let v = client.request("_acpmux/models", json!({"refresh": refresh})).await?;
+            if json_out {
+                print_json(&v);
+                return Ok(());
+            }
+            for h in v.get("harnesses").and_then(Value::as_array).into_iter().flatten() {
+                let agent = h.get("harness").and_then(Value::as_str).unwrap_or("?");
+                let ids: Vec<&str> = h
+                    .get("models")
+                    .and_then(Value::as_array)
+                    .map(|a| a.iter().filter_map(|m| m.get("id").and_then(Value::as_str)).collect())
+                    .unwrap_or_default();
+                println!("{agent} ({})", ids.len());
+                for id in ids {
+                    println!("  {id}");
+                }
+            }
+            Ok(())
+        }
+        Command::Reload => {
+            let client = connect(true).await?;
+            let v = client.request(method::MUX_RELOAD_CONFIG, json!({})).await?;
+            if json_out {
+                print_json(&v);
+            } else {
+                let count = v.get("harnesses").and_then(Value::as_array).map(Vec::len).unwrap_or(0);
+                println!("reloaded catalog ({count} harnesses; existing sessions kept running)");
+            }
+            Ok(())
+        }
+        Command::Schema => {
+            use std::io::Write;
+            let _ = std::io::stdout().write_all(crate::schema::SCHEMA.as_bytes());
+            Ok(())
+        }
+        Command::Defaults { family, pairs, clear } => {
+            orchestrate::defaults(connect(true).await?, family, pairs, clear, json_out).await
+        }
+        Command::Skill => {
+            use std::io::Write;
+            let _ = std::io::stdout().write_all(orchestrate::guide().as_bytes());
+            Ok(())
+        }
+        Command::Last { session, count } => {
+            let client = connect(true).await?;
+            let id = resolve_id(&client, &session).await?;
+            let replies = last_replies(&client, &id, count).await?;
+            if json_out {
+                print_json(&json!({"sessionId": id, "replies": replies}));
+            } else {
+                for (i, r) in replies.iter().enumerate() {
+                    if i > 0 {
+                        println!("\n---\n");
+                    }
+                    println!("{r}");
+                }
+            }
+            Ok(())
+        }
+        Command::Pending => {
+            let client = connect(true).await?;
+            let v = client.request(method::MUX_SESSIONS, json!({})).await?;
+            let mut out = Vec::new();
+            for s in v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default() {
+                if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) == 0 {
+                    continue;
+                }
+                let id = s.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned();
+                let name = s.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                let d = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+                for p in d.get("pending").and_then(Value::as_array).cloned().unwrap_or_default() {
+                    let req = p.get("request").cloned().unwrap_or(Value::Null);
+                    let title = req
+                        .pointer("/toolCall/title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("permission")
+                        .to_owned();
+                    let kind = req
+                        .pointer("/toolCall/kind")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned();
+                    let options: Vec<Value> =
+                        req.get("options").and_then(Value::as_array).cloned().unwrap_or_default();
+                    let hint = crate::question_answer::pending_hint(&req, &name);
+                    let is_question = crate::question_answer::question(&req).is_some();
+                    // The ask's Needs you link: an agent writes it in a reply instead of restating
+                    // the ask, and the pane draws it as a chip that opens the list on this ask.
+                    let needs_you = p
+                        .get("permissionId")
+                        .and_then(Value::as_str)
+                        .map(|pid| format!("cmux://needs-you/{pid}"));
+                    out.push(json!({"session": name, "sessionId": id, "permissionId": p.get("permissionId"), "title": title, "kind": kind, "options": options, "question": is_question, "answer": hint, "needsYou": needs_you}));
+                }
+            }
+            if json_out {
+                print_json(&json!({"pending": out}));
+            } else if out.is_empty() {
+                println!("no pending permissions");
+            } else {
+                for p in &out {
+                    let g = |k: &str| p.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+                    println!(
+                        "{:<24} {} [{}]  answer: {}",
+                        g("session"),
+                        g("title"),
+                        g("kind"),
+                        g("answer")
+                    );
+                }
+            }
+            Ok(())
+        }
+        Command::Ls { status, pending, tag } => {
+            let client = connect(true).await?;
+            let mut v = client.request(method::MUX_SESSIONS, json!({})).await?;
+            if status.is_some() || pending || tag.is_some() {
+                let keep: Vec<Value> = v
+                    .get("sessions")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|s| {
+                        let pend =
+                            s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0;
+                        let st = s.get("status").and_then(Value::as_str).unwrap_or("");
+                        let status_ok = match status.as_deref() {
+                            None => true,
+                            Some("waiting") => pend,
+                            Some(want) => st == want,
+                        };
+                        let tag_ok = match tag.as_deref() {
+                            None => true,
+                            Some(t) => {
+                                let (k, want) = t
+                                    .split_once('=')
+                                    .map(|(k, v)| (k, Some(v)))
+                                    .unwrap_or((t, None));
+                                s.get("tags")
+                                    .and_then(|m| m.get(k))
+                                    .map(|v| want.map(|w| v.as_str() == Some(w)).unwrap_or(true))
+                                    .unwrap_or(false)
+                            }
+                        };
+                        status_ok && (!pending || pend) && tag_ok
+                    })
+                    .collect();
+                v["sessions"] = Value::Array(keep);
+            }
+            if json_out {
+                print_json(&v);
+                return Ok(());
+            }
+            let sessions = v.get("sessions").and_then(Value::as_array).cloned().unwrap_or_default();
+            if sessions.is_empty() {
+                println!("no sessions (create one: acpmux new -m codex -n my-task)");
+                return Ok(());
+            }
+            println!(
+                "{:<24} {:<8} {:<13} {:>5} {:<6} LAST",
+                "NAME", "AGENT", "STATUS", "TURNS", "AGE"
+            );
+            for s in sessions {
+                let g = |k: &str| s.get(k).and_then(Value::as_str).unwrap_or("").to_owned();
+                let mut status = g("status");
+                if s.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0) > 0 {
+                    status = "waiting!".into();
+                }
+                println!(
+                    "{:<24} {:<8} {:<13} {:>5} {:<6} {}",
+                    short(&g("name"), 24),
+                    short(&g("harness"), 8),
+                    status,
+                    s.get("turnCount").and_then(Value::as_u64).unwrap_or(0),
+                    age(s.get("updatedAt").and_then(Value::as_u64).unwrap_or(0)),
+                    short(s.get("lastPrompt").and_then(Value::as_str).unwrap_or(""), 50)
+                );
+            }
+            Ok(())
+        }
+        Command::New(args) => {
+            // Checked before connecting, so the error needs no daemon.
+            let launch = launch::Launch::prepare(&args)?;
+            let cwd = match &launch.worktree {
+                Some((_, repo)) => repo.clone(),
+                None => new_session_cwd(args.host.as_deref(), args.cwd.clone())?,
+            };
+            let client = connect(true).await?;
+            let mut meta = json!({});
+            if let Some(spec) = &args.model {
+                let (h, m) = orchestrate::split_target(spec);
+                meta["harness"] = json!(h);
+                if let Some(m) = m {
+                    meta["model"] = json!(m);
+                }
+            }
+            if let Some(p) = &args.preset {
+                meta["preset"] = json!(p);
+            }
+            if let Some(h) = &args.host {
+                meta["peer"] = json!(h);
+            }
+            if let Some(n) = &launch.name {
+                meta["name"] = json!(n);
+            }
+            if let Some(p) = &args.policy {
+                meta["policy"] = json!(p);
+            }
+            if let Some(m) = &args.mode {
+                meta["mode"] = json!(m);
+            }
+            if let Some(e) = &args.effort {
+                meta["effort"] = json!(e);
+            }
+            // A detached launch only queues its prompt, with --json too. Known
+            // before the create (a prompt file or words make the first prompt).
+            let one_shot = launch.first_prompt(&args, &Value::Null).is_some()
+                && (args.quiet || json_out || args.ephemeral)
+                && !(args.detach && launch.launches());
+            // Checked before the session exists, so a bad value leaves none behind.
+            let on_permission = OnPermission::parse(&args.on_permission)?;
+            // A route check an agent runs from its shell ("Reply with only: OK",
+            // `probe_prompt.rs`) is a throwaway, never the agent's subagent: a one-shot
+            // one goes as an ephemeral chat does once its reply is printed. A named
+            // one is kept, since the agent may check a worker is up before giving it
+            // its task; only `--ephemeral` purges that.
+            let probe = std::env::var("ACPMUX_SESSION_ID").is_ok_and(|id| !id.is_empty())
+                && crate::probe_prompt::is_probe(&args.prompt.join(" "));
+            let ephemeral = one_shot && (args.ephemeral || (probe && args.name.is_none()));
+            // The daemon purges an ephemeral session when this connection ends
+            // (`server/ephemeral.rs`), however the CLI exits: killed during the
+            // turn, by a caller's timeout, or a lost connection. The kill after
+            // the reply below stays the normal path.
+            if ephemeral {
+                meta["ephemeral"] = json!(true);
+            }
+            if let Some((w, _)) = &launch.worktree {
+                meta["worktree"] = w.clone();
+            }
+            if let Some(tools) = launch.disallowed_tools() {
+                meta["disallowedTools"] = tools;
+            }
+            // A session of this name already running is the one asked for:
+            // found before the create, or after losing the create to another
+            // launcher with the same name.
+            let key = launch.name.as_ref().map(|n| match &args.host {
+                Some(h) => format!("{h}/{n}"),
+                None => n.clone(),
+            });
+            let mut reused = None;
+            // Found after a lost create: the winner sends the first prompt.
+            let mut lost_race = false;
+            if launch.reuse
+                && let Some(key) = &key
+            {
+                reused = launch::existing(&client, key).await?;
+            }
+            let mut p = json!({"mcpServers": [], "_meta": {"acpmux": meta}});
+            p["cwd"] = json!(cwd);
+            let v = match reused.clone() {
+                Some(info) => info,
+                None => match if ephemeral || probe {
+                    client.request_parentless(method::SESSION_NEW, p).await
+                } else {
+                    client.request(method::SESSION_NEW, p).await
+                } {
+                    Ok(v) => v,
+                    Err(e) => {
+                        let found = match &key {
+                            Some(key) if launch.reuse && launch::name_taken(&e) => {
+                                launch::existing(&client, key).await?
+                            }
+                            _ => None,
+                        };
+                        reused = Some(found.ok_or(e)?);
+                        lost_race = true;
+                        reused.clone().unwrap_or_default()
+                    }
+                },
+            };
+            let id = v.get("sessionId").and_then(Value::as_str).unwrap_or("").to_owned();
+            let name = v
+                .pointer("/_meta/acpmux/name")
+                .or_else(|| v.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or(&id)
+                .to_owned();
+            // A failed sidebar step only warns: the prompt is still sent.
+            let show = || {
+                if let Some(group) = &args.group {
+                    let title = launch.title.as_deref().unwrap_or(&name);
+                    if let Err(e) = launch::show_in_group(&id, title, group) {
+                        eprintln!("acpmux: {e:#}");
+                    }
+                }
+            };
+            if let Some(info) = &reused {
+                launch::check_reusable(
+                    info,
+                    &name,
+                    launch.worktree.as_ref().map(|(_, r)| r.as_path()),
+                )?;
+                // Its first prompt went with the first run and is not sent
+                // twice, unless that run stopped before sending it.
+                let first = launch
+                    .first_prompt(&args, &v)
+                    .filter(|_| !lost_race && launch::never_prompted(info));
+                if let Some(text) = &first {
+                    let prompt = PromptId::new(args.prompt_id.clone());
+                    let accepted = queue_prompt(client, &id, text, false, None, &prompt).await?;
+                    if !json_out {
+                        warn_host_pressure(&accepted);
+                    }
+                }
+                show();
+                if json_out {
+                    let mut info = info.clone();
+                    info["reused"] = json!(true);
+                    info["prompted"] = json!(first.is_some());
+                    print_json(&info);
+                } else if first.is_some() {
+                    println!(
+                        "reused {name} ({}): it had no prompt yet, so its first prompt is queued",
+                        &id[..8.min(id.len())]
+                    );
+                } else {
+                    println!(
+                        "reused {name} ({}): it already runs, so the prompt was not sent again; \
+                         use `acpmux send {name}` to give it more",
+                        &id[..8.min(id.len())]
+                    );
+                }
+                return Ok(());
+            }
+            let first = launch.first_prompt(&args, &v);
+            if json_out && !one_shot {
+                let mut info = client
+                    .request(method::MUX_INFO, json!({"sessionId": id}))
+                    .await
+                    .unwrap_or(v.clone());
+                if let Some(w) = v.pointer("/_meta/acpmux/worktree") {
+                    info["worktree"] = w.clone();
+                }
+                print_json(&info);
+            } else if !one_shot {
+                println!("created {name} ({})", &id[..8.min(id.len())]);
+                if let Some(w) = v.pointer("/_meta/acpmux/worktree") {
+                    let g = |k: &str| w.get(k).and_then(Value::as_str).unwrap_or_default();
+                    println!("  worktree {} on {} from {}", g("root"), g("branch"), g("base"));
+                }
+            }
+            if let Some(text) = first {
+                let prompt = PromptId::new(args.prompt_id.clone());
+                if one_shot {
+                    let opts = CollectOpts {
+                        timeout: args.timeout,
+                        on_permission,
+                        stall_secs: args.stall,
+                        retries: args.retries,
+                    };
+                    show();
+                    let outcome = collect_reply(client.clone(), &id, &text, opts, &prompt).await;
+                    if ephemeral {
+                        let _ = client
+                            .request(method::MUX_KILL, json!({"sessionId": id, "purge": true}))
+                            .await;
+                    }
+                    let r = outcome?;
+                    if json_out {
+                        print_json(
+                            &json!({"sessionId": id, "name": name, "reply": r.reply, "stopReason": r.stop_reason, "permissions": r.permissions_asked, "permissionsDenied": r.permissions_denied, "ephemeral": ephemeral}),
+                        );
+                    } else {
+                        println!("{}", r.reply);
+                    }
+                    return Ok(());
+                }
+                if args.detach {
+                    // The prompt is queued before the sidebar step, so a
+                    // session never runs without its instructions.
+                    let accepted = queue_prompt(client, &id, &text, false, None, &prompt).await?;
+                    if !json_out {
+                        warn_host_pressure(&accepted);
+                    }
+                    show();
+                    return Ok(());
+                }
+                let opts = CollectOpts {
+                    timeout: args.timeout,
+                    on_permission,
+                    stall_secs: args.stall,
+                    retries: args.retries,
+                };
+                show();
+                return stream_prompt(
+                    client,
+                    &id,
+                    &text,
+                    false,
+                    false,
+                    json_out,
+                    opts,
+                    suppress_reads,
+                    &prompt,
+                )
+                .await;
+            }
+            show();
+            if args.detach || json_out {
+                return Ok(());
+            }
+            crate::tui::run(client, Some(id)).await
+        }
+        Command::Send {
+            session,
+            prompt,
+            steer,
+            no_steer,
+            no_wait,
+            quiet,
+            timeout,
+            on_permission,
+            stall,
+            prompt_id,
+            from,
+            status,
+            supersede,
+        } => {
+            let client = connect(true).await?;
+            if let Some(delivery) = status {
+                return super::send_async::status(&client, &delivery, json_out).await;
+            }
+            let session = session.ok_or_else(|| anyhow!("a session is required"))?;
+            let mut prompt_id = PromptId::new(prompt_id);
+            prompt_id.from_agent = from;
+            let superseding = supersede.is_some();
+            prompt_id.supersede = supersede;
+            // A message (--no-wait) steers; a send that waits for its reply queues.
+            let steer = send_steers(steer, no_steer, no_wait);
+            let text = arg_or_stdin(&prompt)?;
+            if no_wait {
+                return super::send_async::queue(
+                    &client,
+                    &session,
+                    &text,
+                    steer,
+                    &prompt_id,
+                    superseding,
+                    json_out,
+                )
+                .await;
+            }
+            let id = resolve_id(&client, &session).await?;
+            let on_permission = OnPermission::parse(&on_permission)?;
+            // Never refuse: report what the prompt queues behind.
+            let info = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+            let running = info.get("status").and_then(Value::as_str) == Some("running")
+                || info.get("turn").map(|t| !t.is_null()).unwrap_or(false);
+            let pending = info.get("pendingPermissions").and_then(Value::as_u64).unwrap_or(0);
+            let queued = info.get("queued").and_then(Value::as_u64).unwrap_or(0);
+            let behind =
+                json!({"permissions": pending, "turns": if running { 1 + queued } else { queued }});
+            // As the hub decides: a running turn of an agent that steers, pending permission or not.
+            let steers_now = steer && running && steering(&info);
+            if (running || pending > 0) && !steers_now {
+                let mut parts = Vec::new();
+                if pending > 0 {
+                    parts.push(format!(
+                        "{pending} pending permission{}",
+                        if pending == 1 { "" } else { "s" }
+                    ));
+                }
+                if running {
+                    parts.push(format!(
+                        "{} running turn{}",
+                        1 + queued,
+                        if queued == 0 { "" } else { "s" }
+                    ));
+                }
+                eprintln!("queued behind {}", parts.join(" and "));
+            }
+            let opts = CollectOpts { timeout, on_permission, stall_secs: stall, retries: 0 };
+            if quiet || json_out {
+                let r = collect_reply(client, &id, &text, opts, &prompt_id).await?;
+                if json_out {
+                    print_json(
+                        &json!({"sessionId": id, "reply": r.reply, "stopReason": r.stop_reason, "queuedBehind": behind, "permissions": r.permissions_asked, "permissionsDenied": r.permissions_denied}),
+                    );
+                } else {
+                    println!("{}", r.reply);
+                }
+                return Ok(());
+            }
+            stream_prompt(
+                client,
+                &id,
+                &text,
+                steer,
+                quiet,
+                json_out,
+                opts,
+                suppress_reads,
+                &prompt_id,
+            )
+            .await
+        }
+        Command::Chats(cmd) => crate::cli::chats::run(cmd, json_out).await,
+        Command::Process(cmd) => crate::cli::process::run(cmd, json_out).await,
+        Command::Worktree(cmd) => crate::cli::worktree::run(cmd, json_out),
+        Command::Attach { session, plain } => {
+            let client = connect(true).await?;
+            let id = match &session {
+                Some(s) => Some(resolve_id(&client, s).await?),
+                None => None,
+            };
+            if plain {
+                let id = id.ok_or_else(|| anyhow!("--plain needs a session"))?;
+                return plain_attach(client, &id).await;
+            }
+            crate::tui::run(client, id).await
+        }
+        Command::Tail { session, last, follow, since } => {
+            orchestrate::tail(connect(true).await?, &session, last, since, follow, suppress_reads)
+                .await
+        }
+        Command::Info { session } => {
+            let client = connect(true).await?;
+            let id = resolve_id(&client, &session).await?;
+            let v = client.request(method::MUX_INFO, json!({"sessionId": id})).await?;
+            if json_out {
+                print_json(&v);
+                return Ok(());
+            }
+            let g = |k: &str| {
+                v.get(k)
+                    .map(|x| match x {
+                        Value::String(s) => s.clone(),
+                        Value::Null => "-".into(),
+                        o => o.to_string(),
+                    })
+                    .unwrap_or_default()
+            };
+            println!("name:      {}", g("name"));
+            println!("id:        {}", g("sessionId"));
+            println!("agent:     {}  (agent session {})", g("harness"), g("agentSessionId"));
+            println!("cwd:       {}", g("cwd"));
+            println!("status:    {}", g("status"));
+            println!("mode:      {}", g("currentModeId"));
+            println!("model:     {}", g("model"));
+            println!("policy:    {}", g("policy"));
+            println!(
+                "turns:     {}   events: {}   last seq: {}",
+                g("turnCount"),
+                g("eventCount"),
+                g("lastSeq")
+            );
+            if let Some(modes) = v.pointer("/modes/availableModes").and_then(Value::as_array) {
+                let names: Vec<String> = modes
+                    .iter()
+                    .filter_map(|m| m.get("id").and_then(Value::as_str).map(str::to_owned))
+                    .collect();
+                println!("modes:     {}", names.join(", "));
+            }
+            if let Some(opts) = v.get("configOptions").and_then(Value::as_array) {
+                for o in opts {
+                    let id = o.get("id").and_then(Value::as_str).unwrap_or("?");
+                    let cur = o.get("currentValue").map(|x| x.to_string()).unwrap_or_default();
+                    let choices: Vec<String> = o
+                        .get("options")
+                        .and_then(Value::as_array)
+                        .map(|a| {
+                            a.iter()
+                                .filter_map(|c| {
+                                    c.get("value").and_then(Value::as_str).map(str::to_owned)
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    println!("config:    {id} = {cur}   [{}]", choices.join(", "));
+                }
+            }
+            if let Some(p) = v.get("pending").and_then(Value::as_array) {
+                for perm in p {
+                    println!(
+                        "PENDING:   {} ({})",
+                        perm.pointer("/request/toolCall/title")
+                            .and_then(Value::as_str)
+                            .unwrap_or("permission"),
+                        perm.get("permissionId").and_then(Value::as_str).unwrap_or("")
+                    );
+                }
+            }
+            Ok(())
+        }
+        _ => Err(anyhow!("command routed to the wrong dispatch family")),
+    }
+}
+
+/// Whether `acpmux send` steers: `--steer` always, `--no-steer` never, else a message sent
+/// with `--no-wait` does (inter-session messages land in the running turn instead of waiting
+/// minutes for it to end), while a send that waits for its reply queues: a steer is answered
+/// `steered` as soon as the agent reads it, before the reply. A steer never stops a turn: the
+/// agent reads it at its next tool boundary, and to an agent that does not steer it queues.
+fn send_steers(steer: bool, no_steer: bool, no_wait: bool) -> bool {
+    !no_steer && (steer || no_wait)
+}
+
+/// The agent of the session `info` describes takes a prompt mid-turn.
+fn steering(info: &Value) -> bool {
+    info.get("steering").and_then(Value::as_bool) == Some(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::send_steers;
+
+    #[test]
+    fn send_steers_messages_by_default_and_queues_waiting_sends() {
+        assert!(send_steers(false, false, true), "--no-wait steers by default");
+        assert!(!send_steers(false, true, true), "--no-steer opts out");
+        assert!(!send_steers(false, false, false), "a send that waits queues");
+        assert!(send_steers(true, false, false), "--steer steers a waiting send");
+    }
+}

@@ -1,6 +1,6 @@
 ---
 name: cmux-dev-workflow
-description: "Contributor workflow for native cmux setup, tagged dev builds, Xcode project normalization and sidebar extensions. Use for native build inputs, setup or tagged app verification."
+description: "Contributor workflow for native cmux setup, tagged dev builds and Xcode project normalization. Use for native build inputs, setup or tagged app verification."
 ---
 
 # cmux Dev Workflow
@@ -25,7 +25,7 @@ When local native execution is authorized:
 
 ```sh
 ./scripts/reload.sh --tag <short-tag>
-CMUX_TAG=<short-tag> scripts/cmux-debug-cli.sh list-workspaces
+CMUX_TAG=<short-tag> scripts/cmux-debug-cli.sh workspace list
 ```
 
 Reload builds without launching; add `--launch` when live verification is needed.
@@ -40,20 +40,13 @@ An app build does not establish test-target compilation or execution. Follow
 
 ## Toolchain and project files
 
-`.xcode-version` owns the Xcode major; `cmux.xcodeproj/project.pbxproj` currently
-uses objectVersion 60. The Intel/macOS 14 fallback uses Xcode 16.2/Swift 6.0;
-keep app-linked code compatible as specified in
-[Swift 6.0 compatibility](../cmux-architecture/references/swift-6-0-compatibility.md).
+`.xcode-version` owns the Xcode major. `cmux.xcodeproj/project.pbxproj` uses
+objectVersion 77 because it has synchronized folders; `scripts/check-pbxproj.sh`
+pins 60 for Xcode 26 and accepts 77 only with a `PBXFileSystemSynchronizedRootGroup`.
+The app package needs Swift tools 6.2; see
+[toolchain and macOS 14 compatibility](../cmux-architecture/references/swift-6-0-compatibility.md).
 
 The installed pre-commit hook normalizes staged project files and registers new
 Python tests in `tests/test-execution.toml`. Preserve it and
 run `python3 scripts/verify-local.py --only project` after project edits. Toolchain
 pin changes are deliberate team decisions; see [project normalization](references/xcode-project-normalization.md).
-
-## Sidebar extension tags
-
-Keep the extension-point ID, bundle-ID suffix and display-name suffix distinct
-for each tag. Build extensions through `scripts/reload-extension.sh --tag <tag>`
-with the matching host; do not repair a mismatched tag by re-signing. The exact
-settings, helper arguments and verification checklist live in
-[sidebar extension tagging](references/sidebar-extension-tagging.md).

@@ -36,22 +36,14 @@ permissions:
   actions: read
   contents: read
 
-# Per source run: a group per channel and variant let a newer recovery replace
-# a waiting one for another source run, whose accepted DMG then never
-# published. Every recovery of one source run (its first and outer DMG
-# artifacts, and retries) still takes turns.
 concurrency:
-  group: notarization-recovery-${{ inputs.channel }}-${{ inputs.variant }}-${{ inputs.source_run_id }}
+  group: notarization-recovery-${{ inputs.channel }}-${{ inputs.variant }}
   cancel-in-progress: false
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   resume:
     environment: release
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 180
     # Secrets and the job token are set only on the steps that use them, so the
     # steps that launch the recovered app do not inherit them.
@@ -63,33 +55,10 @@ jobs:
       REQUESTED_VARIANT: ${{ inputs.variant }}
     steps:
       - name: Checkout trusted continuation tools
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: refs/heads/main
-
-      # gh reads (run views, artifact downloads) spend the cmux-bot App's quota first, not the
-      # github.token quota every workflow in the repo shares (2026-11-25: core 0/5000 refused
-      # this workflow's downloads and its publish for three hours). scripts/ci/gh_app_token.sh
-      # --reads-only sends only reads as the App, github.token when the App is refused; with no
-      # App token (a failed mint, or no CMUX_BOT_APP_ID) nothing is installed.
-      - name: Mint the cmux-bot token for this job's reads
-        id: read-token
-        if: vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: read
-          permission-contents: read
-
-      - name: Send this job's gh reads as the cmux-bot App, github.token as the fallback
-        env:
-          GH_APP_TOKEN: ${{ steps.read-token.outputs.token }}
-          GH_FALLBACK_TOKEN: ${{ github.token }}
-        run: bash scripts/ci/gh_app_token.sh --install --reads-only
 
       - name: Select pinned Xcode
         run: ./scripts/select-ci-xcode.sh
@@ -97,7 +66,7 @@ jobs:
       - name: Set up Node for recovered DMG packaging
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: "20"
+          node-version: "22.23.4"
 
       - name: Install recovered DMG packaging tools
         env:
@@ -312,11 +281,11 @@ jobs:
     needs: resume
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: macos-26
     timeout-minutes: 30
     steps:
       - name: Checkout trusted continuation tools
-        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
           ref: refs/heads/main

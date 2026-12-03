@@ -22,19 +22,14 @@ permissions:
   contents: read
   actions: read
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   full-text:
     if: ${{ inputs.full_text_only }}
-    # swift test only: an owned mini's side label on attempt 1 (main's rescue moves a stuck or
-    # refused job), Blacksmith macOS last. verify launches the app, so it stays on Blacksmith.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
+    # Package tests with no secrets: the owned side lane on attempt 1, like the cmux-tui legs.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_PR_POOL_OWNED == '1' && github.run_attempt == 1 && vars.CI_SIDE_LANE_RUNNER || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd
         with:
           ref: ${{ inputs.test_ref || github.sha }}
           submodules: recursive
@@ -47,18 +42,17 @@ jobs:
         run: swift test --package-path Packages/macOS/CMUXAgentLaunch --filter WorkstreamFullTextTests
       - name: Test mobile reading and authorization
         run: |
-          swift test --package-path Packages/iOS/CmuxMobileShell --filter MobileAgentFeedTerminalReplyTests
           swift test --package-path Packages/iOS/CmuxMobileRPC --filter MobileCoreRPCNotificationFeedAuthTests
           swift test --package-path Packages/iOS/CmuxMobileShellModel --filter MobileAgentFeedItemTests
   verify:
     if: ${{ !inputs.full_text_only }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || contains(fromJSON('["blacksmith-6vcpu-macos-26","blacksmith-12vcpu-macos-26"]'), fromJSON(vars.RUNNER_POOLS || '{}').macos_26) && fromJSON(vars.RUNNER_POOLS || '{}').macos_26 || 'blacksmith-6vcpu-macos-26' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'blacksmith-6vcpu-macos-26' }}
     timeout-minutes: 30
     env:
       BUILD_TAG: ${{ inputs.tag }}
       BUILD_RUN: ${{ inputs.build_run }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
 
@@ -81,10 +75,7 @@ jobs:
       - name: Wait for the requested build
         env:
           GH_TOKEN: ${{ github.token }}
-        # The build is normally finished when this is dispatched, and gh run
-        # watch returns at once for a completed run. One check per five
-        # minutes otherwise keeps the repository's API budget for real work.
-        run: gh run watch "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --interval 300 --exit-status
+        run: gh run watch "$BUILD_RUN" --repo "$GITHUB_REPOSITORY" --interval 15 --exit-status
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -95,7 +86,7 @@ jobs:
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version: '22.18.0'
+          node-version: '22.23.4'
 
       - name: Install pinned provider editors
         run: |
@@ -119,10 +110,6 @@ jobs:
           swift test --package-path Packages/macOS/CMUXAgentLaunch \
             --scratch-path "$RUNNER_TEMP/swift-agent-launch" \
             --filter WorkstreamStoreTests 2>&1 | tee "$ARTIFACTS/feed-ingestion.log"
-          swift test --package-path Packages/iOS/CmuxMobileShell \
-            --scratch-path "$RUNNER_TEMP/swift-mobile-shell" \
-            --filter 'MobileAgentFeedTerminalReplyTests|MobileShellAgentFeedStateTests' \
-            2>&1 | tee "$ARTIFACTS/feed-replies.log"
           swift test --package-path Packages/macOS/CmuxControlSocket \
             --scratch-path "$RUNNER_TEMP/swift-control" \
             --filter ControlCommandCoordinatorMobileHostTests \

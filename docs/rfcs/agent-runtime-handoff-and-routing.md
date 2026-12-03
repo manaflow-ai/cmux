@@ -19,7 +19,8 @@ source of truth for all the others:
   [`agent-chat/README.md`](../../agent-chat/README.md);
 - CodeRouter's account selection, request IDs, cooldowns, and route telemetry
   in [`web/services/coderouter/README.md`](../../web/services/coderouter/README.md);
-- the sticky, load-aware machine routing that `cmux vm run` ships.
+- the sticky, load-aware machine routing model in
+  [`docs/internal/machine-router.md`](../internal/machine-router.md).
 
 ## User outcome
 
@@ -486,8 +487,9 @@ include route IDs in the session status detail view.
 
 Move lease and packet authority to the control plane for cloud or multi-device
 handoffs. Use presence as a live hint only; reconnect always pulls the
-authoritative session snapshot. Add server-side routing ahead of the cwd hash,
-server-side bindings, and per-team coordination.
+authoritative session snapshot. Add machine-router work keys ahead of cwd hash,
+server-side bindings, and per-team coordination as described in the machine
+router design.
 
 ### Phase 5: hardening and rollout
 

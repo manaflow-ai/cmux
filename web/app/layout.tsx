@@ -2,9 +2,6 @@ import { Geist, Geist_Mono } from "next/font/google";
 import { headers } from "next/headers";
 import { getTranslations } from "next-intl/server";
 import { routing, type Locale } from "../i18n/routing";
-import { serializeJsonLd, siteIdentityJsonLd } from "./lib/site-identity";
-import { homeSeoCopy } from "../i18n/audited-seo";
-import { defaultOpenGraphImage } from "../i18n/seo";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -42,11 +39,6 @@ export default async function RootLayout({
   const locale = localeFromHeader((await headers()).get(nextIntlLocaleHeader));
   const dir = directionForLocale(locale);
   const blogTranslations = await getTranslations({ locale, namespace: "blog" });
-  const meta = await getTranslations({ locale, namespace: "meta" });
-  const siteIdentity = siteIdentityJsonLd({
-    description: homeSeoCopy(locale, meta).description,
-    image: defaultOpenGraphImage.url,
-  });
   const feedUrl =
     locale === routing.defaultLocale
       ? "https://cmux.com/feed.xml"
@@ -60,12 +52,6 @@ export default async function RootLayout({
           type="application/rss+xml"
           title={blogTranslations("layoutTitle")}
           href={feedUrl}
-        />
-        <script
-          type="application/ld+json"
-          dangerouslySetInnerHTML={{
-            __html: serializeJsonLd(siteIdentity),
-          }}
         />
       </head>
       <body

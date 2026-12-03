@@ -16,23 +16,12 @@ request and one run of another, and requires:
 - the two pull requests do not, and
 - cancel-in-progress is true for that event.
 
-A pull request event whose `types:` filter leaves out `synchronize` (a
-labeled-only tour) gets no run from a push, so it is not judged either.
-
 Push, schedule and dispatch runs are not judged: workflows that also run on a
 push to feat-cmux-next or main keep their own policy there, usually
 `cancel-in-progress: ${{ github.event_name == 'pull_request' }}`.
 
 A workflow that must not cancel a superseded pull request run goes in ALLOWED
 with the reason. Entries that stop being needed fail the test.
-
-A merged or closed pull request's run is the same waste, and a push never
-replaces it. A closed-cancel twin (CLOSED_TWINS) ends it: a workflow on
-`pull_request: types: [closed]` whose concurrency group, on that closed event,
-is the group its target gives the pull request's synchronize runs, with
-cancel-in-progress. Its group is checked against the target's, so a change to
-either one's group that stops them matching goes red here; a `no-janitor` label
-must keep the run (a group of its own).
 
 Run: python3 tests/test_ci_pr_runs_cancel_superseded.py
 """
@@ -46,8 +35,6 @@ from pathlib import Path
 from typing import Any
 
 import yaml
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts" / "ci"))
-import gh_expressions  # noqa: E402  (finds each ${{ }}: a regex cuts at a }} in a string)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,6 +43,10 @@ PR_EVENTS = ("pull_request", "pull_request_target")
 
 # Workflows whose superseded pull request runs are deliberately not cancelled.
 ALLOWED = {
+    # Debounce runs supersede themselves and exit 0 (next_batch.py
+    # `superseded`); a cancel would read as a red run. The batch job is never
+    # cancelled. See OWN_SUPERSESSION in test_ci_required_checks_are_bounded.py.
+    "cmux-next-batch.yml": "debounce runs supersede themselves; the batch is never cancelled",
     # Serialised per pull request so two signature events never write the CLA
     # ledger from different snapshots (comment on the CLAAssistant job).
     "cla.yml": "one ledger writer at a time per pull request",
@@ -63,18 +54,19 @@ ALLOWED = {
     # leave a cancelled required verdict (test_cla_guard_metadata_routing.py
     # asserts it has no concurrency).
     "cla-policy-guard.yml": "metadata events must not cancel required verdicts",
+    # Runs once, on `opened`; there is no newer run to supersede it.
+    "contributor-welcome.yml": "runs only on opened",
+    # Runs once, on `closed` (after the merge); nothing supersedes it.
+    "merge-receipt.yml": "runs only on closed",
     # The apply jobs migrate the staging and production databases; a cancel
     # could stop one between applying a migration and recording it.
     "backend-migrations.yml": "applies database migrations; never cancelled mid-apply",
+    # Deploys preview, staging and production backends; deploy workflows
+    # serialise instead of cancelling.
+    "backend.yml": "deploy workflow",
     # Writes to the nightly R2 bucket; serialising is the safe answer there.
     "repair-nightly-appcast-content-types.yml": "writes nightly R2 objects; serialised",
 }
-
-
-# Closed-cancel twins: each ends its target's run for a pull request when that
-# pull request closes, by joining the target's per-pull-request group.
-# main has none yet; feat-cmux-next's copy of this test lists its own.
-CLOSED_TWINS: dict[str, str] = {}
 
 
 # --- A small evaluator for GitHub Actions expressions -----------------------
@@ -223,21 +215,12 @@ class _Parser:
 
     def postfix(self) -> Any:
         value = self.primary()
-        star = False
         while self.peek() in (".", "["):
             if self.take()[1] == ".":
                 key = self.take()[1]
             else:
                 key = _text(self.or_())
                 self.take("]")
-            if key == "*":
-                # An object filter: `labels.*.name` is every label's name.
-                value = list(value.values()) if isinstance(value, dict) else value if isinstance(value, list) else None
-                star = True
-                continue
-            if star and isinstance(value, list):
-                value = [item.get(key) if isinstance(item, dict) else None for item in value]
-                continue
             value = value.get(key) if isinstance(value, dict) else None
         return value
 
@@ -279,10 +262,10 @@ def resolve(value: Any, context: dict[str, Any]) -> Any:
     """A workflow field: a literal, one `${{ }}`, or a string with several."""
     if not isinstance(value, str):
         return value
-    whole = gh_expressions.EXPRESSION.fullmatch(value.strip())
+    whole = re.fullmatch(r"\s*\$\{\{(.*?)\}\}\s*", value, re.S)
     if whole and value.count("${{") == 1:
         return evaluate(whole.group(1), context)
-    return gh_expressions.EXPRESSION.sub(lambda m: _text(evaluate(m.group(1), context)), value)
+    return re.sub(r"\$\{\{(.*?)\}\}", lambda m: _text(evaluate(m.group(1), context)), value, flags=re.S)
 
 
 def condition(value: Any, context: dict[str, Any]) -> bool:
@@ -291,7 +274,7 @@ def condition(value: Any, context: dict[str, Any]) -> bool:
     if isinstance(value, bool):
         return value
     text = str(value).strip()
-    whole = gh_expressions.EXPRESSION.fullmatch(text) if text.count("${{") == 1 else None
+    whole = re.fullmatch(r"\$\{\{(.*?)\}\}", text, re.S) if text.count("${{") == 1 else None
     if text.count("${{") > 1:
         return _truthy(resolve(text, context))
     return _truthy(evaluate(whole.group(1) if whole else text, context))
@@ -316,7 +299,7 @@ def triggers(workflow: dict) -> dict[str, Any]:
 
 def pr_context(workflow: dict, event: str, number: int, run: int) -> dict[str, Any]:
     """The contexts of a `synchronize` run of pull request `number`."""
-    base = "main"
+    base = "feat-cmux-next"
     ref = f"refs/pull/{number}/merge" if event == "pull_request" else f"refs/heads/{base}"
     sha = f"{number:04d}{run:036d}"
     pull_request = {
@@ -324,9 +307,6 @@ def pr_context(workflow: dict, event: str, number: int, run: int) -> dict[str, A
         "head": {"sha": sha, "ref": f"topic-{number}", "repo": {"full_name": "manaflow-ai/cmux", "fork": False}},
         "base": {"ref": base, "sha": "b" * 40},
         "draft": False,
-        "state": "open",
-        # An agent PR: a person's PR runs no agent-gate job (risk evidence, merge freeze) at all.
-        "user": {"login": "cmux-agents-lander[bot]", "type": "Bot"},
         "labels": [],
         "body": "",
         "title": f"PR {number}",
@@ -400,29 +380,9 @@ def jobs_on(workflow: dict, event: str) -> dict[str, dict]:
     return out
 
 
-# Activity types a push to a pull request's head produces. GitHub's default
-# pull_request types (opened, synchronize, reopened) include it.
-PUSH_TYPES = {"synchronize"}
-
-
-def push_starts_a_run(trigger: Any) -> bool:
-    """False when the event's `types:` filter leaves out every push activity type.
-
-    A workflow that runs only on `labeled` (cmux-next-media.yml) gets no run
-    from a push, so there is no superseded push run to cancel.
-    """
-    if not isinstance(trigger, dict) or "types" not in trigger:
-        return True
-    types = trigger.get("types")
-    types = [types] if isinstance(types, str) else list(types or [])
-    return bool(PUSH_TYPES & set(types))
-
-
 def workflow_problem(workflow: dict) -> str | None:
     for event in PR_EVENTS:
         if event not in triggers(workflow):
-            continue
-        if not push_starts_a_run(triggers(workflow)[event]):
             continue
         reason = problem(workflow.get("concurrency"), workflow, event)
         if reason is None:
@@ -433,39 +393,6 @@ def workflow_problem(workflow: dict) -> str | None:
             continue
         bad_jobs = ", ".join(f"{j}: {r}" for j, r in job_reasons.items() if r)
         return f"{event}: {reason}" + (f" (jobs: {bad_jobs})" if workflow.get("jobs") and not workflow.get("concurrency") else "")
-    return None
-
-
-def closed_context(workflow: dict, number: int, labels: list[str]) -> dict[str, Any]:
-    """The contexts of the `closed` run of pull request `number`."""
-    context = pr_context(workflow, "pull_request", number, 1)
-    context["github"]["event"]["action"] = "closed"
-    context["github"]["event"]["pull_request"]["labels"] = [{"name": name} for name in labels]
-    return context
-
-
-def twin_problem(twin: dict, target: dict) -> str | None:
-    """Why `twin` does not cancel `target`'s run when a pull request closes, or None."""
-    twin_concurrency, target_concurrency = twin.get("concurrency"), target.get("concurrency")
-    if not isinstance(twin_concurrency, dict) or not isinstance(target_concurrency, dict):
-        return "the twin or its target has no workflow concurrency block"
-    trigger = triggers(twin).get("pull_request")
-    types = trigger.get("types") if isinstance(trigger, dict) else None
-    if list(types or []) != ["closed"]:
-        return f"the twin must run only on pull_request closed, not {types!r}"
-    try:
-        closed = _text(resolve(twin_concurrency.get("group"), closed_context(twin, 101, [])))
-        kept = _text(resolve(twin_concurrency.get("group"), closed_context(twin, 101, ["no-janitor"])))
-        target_group = _text(resolve(target_concurrency.get("group"), pr_context(target, "pull_request", 101, 1)))
-        cancels = _truthy(resolve(twin_concurrency.get("cancel-in-progress", False), closed_context(twin, 101, [])))
-    except (ExpressionError, KeyError, IndexError, TypeError, ValueError) as error:
-        return f"cannot evaluate a group: {error}"
-    if closed != target_group:
-        return f"its closed group {closed!r} is not the target's pull request group {target_group!r}"
-    if kept == target_group:
-        return "a no-janitor pull request's run is cancelled too; give it a group of its own"
-    if not cancels:
-        return "cancel-in-progress is false"
     return None
 
 
@@ -487,21 +414,9 @@ def self_check() -> list[str]:
         verdict = problem(concurrency, on, "pull_request") is None
         if verdict != ok:
             failures.append(f"self-check {name!r}: expected {'pass' if ok else 'fail'}")
-    if workflow_problem({"on": {"pull_request": {"types": ["labeled"]}}, "concurrency": {"group": "w-${{ github.run_id }}"}}) is not None:
-        failures.append("self-check: a labeled-only workflow gets no push run to cancel")
-    if workflow_problem({"on": {"pull_request": {"types": ["labeled", "synchronize"]}}, "concurrency": {"group": "w-${{ github.run_id }}"}}) is None:
-        failures.append("self-check: a workflow whose types include synchronize is still judged")
     # pull_request_target runs carry the base branch in github.ref.
     if problem({"group": "w-${{ github.ref }}", "cancel-in-progress": True}, on, "pull_request_target") is None:
         failures.append("self-check: a github.ref group must not count as per-PR for pull_request_target")
-    target = {"name": "W", "concurrency": {"group": "${{ github.workflow }}-${{ github.ref }}"}}
-    twin = {"on": {"pull_request": {"types": ["closed"]}}, "concurrency": {
-        "group": "${{ contains(github.event.pull_request.labels.*.name, 'no-janitor') && 'kept' || format('W-refs/pull/{0}/merge', github.event.pull_request.number) }}",
-        "cancel-in-progress": True}}
-    if twin_problem(twin, target) is not None:
-        failures.append(f"self-check: a matching closed twin fails: {twin_problem(twin, target)}")
-    if twin_problem({**twin, "concurrency": {"group": "W-other", "cancel-in-progress": True}}, target) is None:
-        failures.append("self-check: a closed twin with another group passes")
     return failures
 
 
@@ -520,13 +435,6 @@ def main() -> int:
             continue
         if reason:
             failures.append(f"{path.relative_to(ROOT)}: {reason}")
-    for twin_name, target_name in sorted(CLOSED_TWINS.items()):
-        if not (WORKFLOWS / twin_name).exists() or not (WORKFLOWS / target_name).exists():
-            failures.append(f"CLOSED_TWINS names {twin_name} -> {target_name}, and one of them no longer exists")
-            continue
-        reason = twin_problem(load(WORKFLOWS / twin_name), load(WORKFLOWS / target_name))
-        if reason:
-            failures.append(f".github/workflows/{twin_name} (closes {target_name}'s runs): {reason}")
     for name, why in sorted(ALLOWED.items()):
         if not why.strip() or not (WORKFLOWS / name).exists():
             failures.append(f"ALLOWED names {name}, which no longer exists or has no reason")
@@ -535,8 +443,7 @@ def main() -> int:
         for failure in failures:
             print(f"  - {failure}", file=sys.stderr)
         return 1
-    print(f"{checked} pull request workflows cancel a superseded run ({len(ALLOWED)} allowed exceptions); "
-          f"{len(CLOSED_TWINS)} closed-cancel twins match their targets")
+    print(f"{checked} pull request workflows cancel a superseded run ({len(ALLOWED)} allowed exceptions)")
     return 0
 
 

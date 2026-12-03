@@ -12,12 +12,14 @@ Implemented event lines can appear on subscribe, attach, or control lifecycle st
 
 | Stream | How to start | Event names |
 | --- | --- | --- |
-| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `terminal-registry-changed`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `bell`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
+| Subscribe stream | `subscribe` command | `tree-changed`, all workspace/screen/pane/tab deltas, `frontend-projection-changed`, `personal-changed`, `conversation-changed`, `conversation-typing`, `conversation-inbox-changed`, `conversation-run-changed`, `conversation-live`, `cloud-conversation-changed`, `cloud-conversation-resynced`, `cloud-conversation-run-changed`, `cloud-conversation-live`, `cloud-conversation-typing`, `cloud-inbox-changed`, `cloud-inbox-reset`, `cloud-subscription-state`, `cloud-session-needed`, `cloud-host-replica-needed`, `bookmarks-changed`, `settings-changed`, `keybindings-changed`, `history-changed`, `terminal-registry-changed`, `terminal-reaped`, `layout-changed`, `surface-output`, `scroll-changed`, `surface-resized`, `surface-resize-failed`, `surface-exited`, `title-changed`, `agent-changed`, `agent-presence-changed`, `bell`, `program-status-changed`, `notification`, `status`, `config-reload-requested`, `window-title-requested`, `machine-usage-changed`, `client-attached`, `client-changed`, `client-detached`, `client-list-invalidated`, `pairing-requested`, `pairing-resolved`, `empty`, `overflow` |
 | Attach stream v5 | `attach-surface` command | `vt-state`, `output`, `detached`, `overflow` |
 | Attach stream v6 PTY | `attach-surface` command | `vt-state`, `resized`, `output`, `colors-changed`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Attach stream v7 render mode | `attach-surface` command | `render-state`, `render-delta`, `scroll-changed`, `detached`, `overflow` |
 | Browser attach v6 | `attach-surface` command on a browser | `browser-state`, `frame`, `notification`, `scroll-changed`, `detached`, `overflow` |
 | Control lifecycle notice | No command; sent after a successful `shutdown-daemon` or `session.shutdown` acknowledgment | `daemon-shutdown` |
+| Control input notice | No command; sent to a connection whose queued input for a creating terminal was not written | `terminal-input-unclaimed` |
+| Native owner inventory watch | Trusted Unix `agent-inventory-watch` with `agent-inventory-watch-v1` | `agent-inventory-changed`, `agent-inventory-watch-ended` |
 
 Events and command responses share one full-duplex connection. Each event or response is a complete transport message: a JSON line on Unix or a text frame on WebSocket. Clients must route messages by checking for `event`. If `event` is absent, the message is a command response and should be matched by `id`.
 
@@ -35,38 +37,70 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 | `workspace-closed` | subscribe (`deltas`) | `workspace` | protocol 7 |
 | `workspace-renamed` | subscribe (`deltas`) | `workspace` | protocol 7 |
 | `workspace-moved` | subscribe (`deltas`) | `workspace` | protocol 7 |
+| `workspace-changed` | subscribe (`deltas`) | `workspace` | protocol 12 additive extension; capability `workspace-metadata-v1` |
 | `frontend-projection-changed` | subscribe | projection subject | protocol 7 |
+| `personal-changed` | subscribe | session | protocol 12; capability `profiles-v1` |
+| `bookmarks-changed` | subscribe | `browser_profile_id` | protocol 12; capability `bookmarks-v1` |
+| `history-changed` | subscribe | none | protocol 12; capability `history-v1` |
+| `settings-changed` | subscribe | machine settings | protocol 12; capability `settings-v1` |
+| `keybindings-changed` | subscribe | machine keybindings | protocol 12; capability `keybindings-v1` |
+| `conversation-changed` | subscribe | `conversation` | protocol 12 additive extension; capability `local-conversations-v1` |
+| `conversation-typing` | subscribe | `conversation` | protocol 12 additive extension; capability `local-conversations-v1` |
+| `conversation-inbox-changed` | subscribe | `conversation`, `participant` | protocol 12 additive extension; capability `conversation-inbox-state-v1` |
+| `conversation-run-changed` | subscribe | `conversation` | protocol 12 additive extension; capability `conversation-runs-v1` |
+| `conversation-live` | subscribe | `conversation` | protocol 12 additive extension; capability `chief-live-v1` |
+| `participant-avatar-changed` | subscribe | `participant` | protocol 12 additive extension; capability `participant-avatars-v1` |
+| `chief-changed` | subscribe | `chief` | protocol 12 additive extension; capability `chief-events-v1` |
+| `cloud-conversation-changed` | subscribe | `conversation` | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-conversation-resynced` | subscribe | `conversation` | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-conversation-run-changed` | subscribe | `conversation` | protocol 12 additive extension; capability `cloud-conversation-runs-v1` |
+| `cloud-conversation-live` | subscribe | `conversation` | protocol 12 additive extension; capability `cloud-chief-live-v1` |
+| `cloud-conversation-typing` | subscribe | `conversation` | protocol 12 additive extension; capability `cloud-conversation-typing-v1` |
+| `cloud-inbox-changed` | subscribe | inbox | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-inbox-reset` | subscribe | inbox | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-subscription-state` | subscribe | `scope`, `conversation` | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-session-needed` | subscribe | session lease | protocol 12 additive extension; capability `cloud-conversations-v1` |
+| `cloud-host-replica-needed` | subscribe | host replica lease | protocol 12 additive extension; capability `cloud-host-replica-v1` |
 | `screen-added` | subscribe (`deltas`) | `screen` | protocol 7; parent `workspace` |
 | `screen-closed` | subscribe (`deltas`) | `screen` | protocol 7; parent `workspace` |
 | `screen-renamed` | subscribe (`deltas`) | `screen` | protocol 7; parent `workspace` |
+| `screen-changed` | subscribe (`deltas`) | `screen` | protocol 12 additive extension; capability `screen-metadata-v1`; parent `workspace` |
 | `pane-added` | subscribe (`deltas`) | `pane` | protocol 7; parents `workspace`, `screen` |
 | `pane-closed` | subscribe (`deltas`) | `pane` | protocol 7; parents `workspace`, `screen` |
 | `tab-added` | subscribe (`deltas`) | `surface` | protocol 7; parents `workspace`, `screen`, `pane` |
 | `tab-closed` | subscribe (`deltas`) | `surface` | protocol 7; parents `workspace`, `screen`, `pane` |
 | `tab-renamed` | subscribe (`deltas`) | `surface` | protocol 7; parents `workspace`, `screen`, `pane` |
+| `tab-changed` | subscribe (`deltas`) | `surface` | protocol 12 additive extension; capability `tab-metadata-v1`; parents `workspace`, `screen`, `pane` |
 | `tree-changed` | subscribe (`coarse`; `deltas` fallback) | session | protocol 5; `coarse` is the default and exact v6 behavior |
-| `layout-changed` | subscribe | `screen` | protocol 6 |
+| `layout-changed` | subscribe | `screen` | protocol 6; `workspace`, the screen layout fields and `transaction` are a protocol 12 additive extension, capability `layout-delta-v1` |
 | `surface-output` | subscribe | `surface` | protocol 5 |
 | `surface-resized` | subscribe | `surface` | protocol 5 |
 | `surface-exited` | subscribe | `surface` | protocol 5 |
 | `title-changed` | subscribe | `surface` | protocol 5 |
 | `bell` | subscribe | `surface` | protocol 5 |
+| `program-status-changed` | subscribe | `surface` | protocol 12 additive |
 | `notification` | subscribe, byte attach, browser attach | `notification` | protocol 6; optional related `surface` |
 | `config-reload-requested` | subscribe | session | protocol 6 |
 | `daemon-shutdown` | control | session | protocol 12; sent after the successful `shutdown-daemon` or `session.shutdown` response |
+| `terminal-input-unclaimed` | control | `terminal_id` | `terminal-input-while-creating-v1`; only to the connection that queued the bytes |
+| `terminal-clipboard-read` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the one frontend subscribed to the terminal |
+| `terminal-clipboard-read-cancelled` | control (targeted) | `request_id` | protocol 12 additive; capability `terminal-clipboard-read-v1`; only to the frontend that got the read |
 | `window-title-requested` | subscribe | session | protocol 6 |
 | `machine-usage-changed` | subscribe | session | protocol 12 additive extension; capability `machine-usage-v1` |
+| `activity-changed` | control (targeted) | session | protocol 12 additive extension; capability `vm-activity-v1`; only to `subscribe-activity` connections |
 | `client-attached` | subscribe | `client` | protocol 6 |
 | `client-changed` | subscribe | `client` | protocol 6 |
 | `client-detached` | subscribe | `client` | protocol 6 |
 | `client-list-invalidated` | subscribe | session | protocol 9 reserved serializer; core currently emits no instance |
 | `size-state` | subscribe, byte/render attach | `surface` | protocol 12 additive; client capability `shared-sizing-v1` |
 | `terminal-registry-changed` | subscribe | terminal registry | protocol 9 |
+| `terminal-reaped` | subscribe | `terminal_id` | protocol 12 additive extension; capability `terminal-reap-v1` |
 | `pairing-requested` | trusted Unix subscribe | `request` | protocol 7 |
 | `pairing-resolved` | trusted Unix subscribe | `request` | protocol 7 |
 | `status` | subscribe | session | protocol 5 internal status line |
 | `empty` | subscribe | session | protocol 5 |
 | `agent-changed` | subscribe | `surface` | protocol 11; `agent` is optional since protocol 12 |
+| `agent-presence-changed` | subscribe | `surface` | protocol 12 additive extension; capability `agent-presence-v1` |
 | `vt-state` | byte attach | `surface` | protocol 5 |
 | `resized` | byte attach | `surface` | protocol 6 |
 | `output` | byte attach | `surface` | protocol 5 |
@@ -81,6 +115,8 @@ Control lifecycle notices are sent on the authenticated control queue. They do n
 ## Ordering Guarantees
 
 The server writes each response or event as one complete transport message. JSON lines and WebSocket text frames are not interleaved at the byte level.
+
+Requests on one connection are executed in the order they arrive, with two exceptions that may answer after later requests. `clear-history` waits for its surface's output stream. Commands that create a terminal (`new-tab`, `new-pane`, `new-pane-right`, `split`, `new-screen`, `new-workspace`, `create-terminal`) run on the owner's bounded terminal worker pool, which launches the hosts of several `new-tab` requests in parallel. Creates of one connection still commit and reply in request order, so the tabs of a pane land in the order they were requested, but a later non-creating request can be answered first. Match every response by its `id`. A client that needs a created terminal's topology waits for that create's response.
 
 For a single subscription, ordinary events are delivered in the order the mux broadcasts them. The server does not create a total order across unrelated producer threads beyond the order in which events enter the mux broadcaster.
 
@@ -315,7 +351,23 @@ object{event:"workspace-renamed",workspace:Id,entity:Workspace,workspace_revisio
 object{event:"workspace-moved",workspace:Id,index:usize,entity:Workspace,workspace_revision:uint64,registry_id:string,generation:string,origin?:string,mutation_id?:string}
 ```
 
-For all four workspace delta events, `origin` and `mutation_id` are either both
+### workspace-changed
+
+| Field | Value |
+| --- | --- |
+| event | `workspace-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `workspace-metadata-v1` |
+
+Emitted after `set-workspace-metadata` commits. It carries a workspace
+registry revision like the other workspace deltas; clients that do not know
+the event name must still advance their revision cursor or refetch on the gap.
+
+```text
+object{event:"workspace-changed",workspace:Id,index:usize,entity:Workspace,workspace_revision:uint64,registry_id:string,generation:string,origin?:string,mutation_id?:string}
+```
+
+For all workspace delta events, `origin` and `mutation_id` are either both
 present or both absent.
 
 ### frontend-projection-changed
@@ -331,6 +383,300 @@ contains `frontend`, `scope`, `subject_key`, `projection_revision`, `origin`,
 and `mutation_id`. It does not contain the opaque projection; interested
 frontends fetch it with `get-frontend-projection`. Projection changes do not
 advance `workspace_revision`.
+
+### personal-changed
+
+| Field | Value |
+| --- | --- |
+| event | `personal-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `profiles-v1` |
+
+Published after a personal-state command (commands.md, `list-personal` and
+the commands after it) commits a change. The payload is
+`{event:"personal-changed", personal_revision:uint64}`; interested frontends
+refetch `list-personal`. An unchanged retry publishes nothing. Personal state
+does not advance `workspace_revision`.
+
+### bookmarks-changed
+
+| Field | Value |
+| --- | --- |
+| event | `bookmarks-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `bookmarks-v1` |
+
+Published after a bookmark command (commands.md, `list-bookmarks` and the
+commands after it) or a `delete-browser-profile` that deleted bookmarks
+commits a change. The payload is
+`{event:"bookmarks-changed", browser_profile_id:string, bookmarks_revision:uint64}`;
+interested frontends refetch `list-bookmarks` for that browser profile. An
+unchanged retry publishes nothing. Bookmarks advance neither
+`personal_revision` nor `workspace_revision`.
+### history-changed
+
+| Field | Value |
+| --- | --- |
+| event | `history-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `history-v1` |
+
+Published by the session's history module when the merged history changes:
+a committed `history.entries.remove`, `history.site.remove`, `history.clear`,
+`history.restore`, `history.visit.record`, `history.visit.title`,
+`history.visit.remove` or `history.trail.record` that changed something,
+agent and command journal records the module newly folded, or terminal
+command rows the command worker stored or a client deleted. The payload is
+`{event:"history-changed", revision:uint64, kinds:[string]}`, where `kinds`
+names the entry kinds that changed (`page`, `location`, `command`, `agent`, and
+`closed` when a history remove or clear deleted closed groups, or when a
+committed change closed or deleted a workspace, tab, screen or group in the
+closed-history store, after the module's journal feed started with a history
+read); interested frontends re-read `history.entries.list`. A replayed
+mutation publishes nothing, and a deletion can publish `closed` twice (the
+mutation and its journal record). The daemon owns the location trail
+(cx-hnmbt.12), so its changes are announced here with kind `location`. A page relay hears this event when
+its page lists it in page-router.json (`page-events-v1`). Page visits are shared
+by the sessions of a machine; the event goes to the session that served the
+change.
+
+### settings-changed
+
+| Field | Value |
+| --- | --- |
+| event | `settings-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `settings-v1` |
+
+Published by the daemon's settings owner after a `settings.*` mutation that
+changed something, and after it found a change in the settings file
+(`cmux-next.json`) or a managed layer on disk (a hand edit, an MDM profile).
+The payload is `{event:"settings-changed", revision:uint64, keys:[string],
+origin:string}`: `revision` advances once per change, `keys` lists the dotted
+keys whose effective or file value changed (empty when only diagnostics
+changed), and `origin` is `user`, `cli`, `mcp`, `script`, `remote`, `app` or
+`file` (found on disk). A comment-only edit or an unchanged write publishes
+nothing. Clients refetch `settings.snapshot`.
+### keybindings-changed
+
+| Field | Value |
+| --- | --- |
+| event | `keybindings-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `keybindings-v1` |
+
+Published by the daemon's keybindings owner after a `keybindings.*` mutation
+that changed the file, and after it found a change in `keybindings.json` on
+disk (a hand edit, including one that only changes comments). The payload is
+`{event:"keybindings-changed", revision:uint64, origin:string}`: `revision`
+advances once per change and is the `revision` of `keybindings.get`, and
+`origin` is `user`, `cli`, `mcp`, `script`, `remote`, `app` or `file` (found
+on disk). A write that leaves the text unchanged publishes nothing. Clients
+refetch `keybindings.get`.
+### conversation-changed
+
+| Field | Value |
+| --- | --- |
+| event | `conversation-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `local-conversations-v1` |
+
+Published after a `conversation-create` or `conversation-op` commits, never
+for a replay, and only to trusted local connections and (with
+`ws-conversations-v1`) authenticated WebSocket connections. Payload:
+
+```text
+object{
+  event:"conversation-changed",
+  conversation:string,
+  rev:uint64,
+  transaction:string|null,
+  change:Change
+}
+Change = object{kind:"message", message:Message}
+       | object{kind:"message-updated", message:Message}
+       | object{kind:"read-cursor", participant:string, seq:uint64}
+       | object{kind:"conversation", conversation:Summary}
+```
+
+`Message` and `Summary` are defined under `conversation-list` in
+commands.md. `rev` increases by exactly one per committed op, so a mirror
+that sees a gap refetches `conversation-snapshot`. `transaction` is the
+request's `transaction`, or null.
+
+### cloud-conversation-changed
+
+| Field | Value |
+| --- | --- |
+| event | `cloud-conversation-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `cloud-conversations-v1` |
+
+Relays one committed cloud conversation event to trusted local connections:
+`object{event:"cloud-conversation-changed", conversation:string, rev:uint64,
+seq:uint64, transaction:string, change:Change, account?:string}` with the
+`conversation-changed` `Change` shapes plus
+`object{kind:"invite", conversation, invite}`. The related events
+`cloud-conversation-resynced` (`summary`, `messages`, `account?`),
+`cloud-inbox-changed` (`entries`, `account?`), `cloud-inbox-reset`
+(`account?`), `cloud-subscription-state` (`scope`, `state`, `reason?`,
+`account?`) and `cloud-session-needed` (`reason`, `expires_at?`) are specified
+in plans/cmux-next/home-cloud-proxy.md section 5. `cloud-host-replica-needed`
+(`reason`: `expiring` or `unauthenticated`, `expires_at?`) asks the verified
+app for a new `cloud-host-replica-set` lease (spec/commands.md); only the
+verified app connection hears it. A refused token is asked for again every 30
+seconds until a new lease comes, also while a purge waits for one. Asks with
+the same `reason` come at most every 30 seconds across leases (a Mac clock
+ahead of the cloud's would otherwise find every new token expiring, and a cloud
+that refuses every new token would otherwise cause a loop of token mints). `account` is the cloud user
+id (the JWT `sub`) of the lease the daemon used for the upstream socket that
+produced the event, absent when that lease has no readable `sub`; a client
+drops an event whose `account` is present and differs from the account
+signed in now. The daemon also sends `cloud-inbox-reset` with `seq` 0 when the
+verified app sets a new lease (a sign-in or another account, not a renewal),
+so the person's other clients (a page, `ws-cloud-conversations-v1`) list the
+inbox again. With `ws-cloud-conversations-v1` these events also reach a paired
+WebSocket connection while the app holds the lease.
+
+### conversation-typing
+
+| Field | Value |
+| --- | --- |
+| event | `conversation-typing` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `local-conversations-v1` |
+
+`object{event:"conversation-typing", conversation:string, participant:string, on:bool}`,
+published for `conversation-typing` to trusted local connections and (with
+`ws-conversations-v1`) authenticated WebSocket connections. Ephemeral:
+never stored or replayed.
+
+### conversation-inbox-changed
+
+| Field | Value |
+| --- | --- |
+| event | `conversation-inbox-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `conversation-inbox-state-v1` |
+
+`object{event:"conversation-inbox-changed", conversation:string, participant:string, pinned:bool, pin_position?:uint64, marked_unread:bool}`,
+published after a `conversation-inbox-op` commit, only to the connections
+whose principal is `participant` (the person's own clients; an agent never
+sees the person's pins). Not a conversation change: it carries no `rev` and
+never reaches `conversation.events` or the remote relay.
+
+### conversation-run-changed
+
+| Field | Value |
+| --- | --- |
+| event | `conversation-run-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `conversation-runs-v1` |
+
+`object{event:"conversation-run-changed", conversation:string, run:Run, steps:[Step]}`,
+published after a `conversation-run-append` commit (the run after the append
+and the steps it wrote; see `commands.md`), only to trusted local connections
+that echoed `conversation-runs-v1` in `set-client-info`. Not a conversation
+change: it carries no conversation `rev` and never reaches
+`conversation.events` or the remote relay.
+
+### conversation-live
+
+| Field | Value |
+| --- | --- |
+| event | `conversation-live` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `chief-live-v1` |
+
+`object{event:"conversation-live", conversation:string, frame:object}`, one
+accepted `conversation-live-publish` frame of a running run (`step.delta` or
+`run.activity`, unchanged; see `commands.md`), only to trusted local
+connections that echoed `chief-live-v1` in `set-client-info`. Never stored and
+never replayed: a client that missed a frame (a `seq` gap) reads
+`conversation-live`. It never reaches `conversation.events` or the remote
+relay.
+
+### participant-avatar-changed
+
+| Field | Value |
+| --- | --- |
+| event | `participant-avatar-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `participant-avatars-v1` |
+
+`object{event:"participant-avatar-changed", participant:string, avatar:AvatarRef|null}`
+(`AvatarRef = object{sha256, media_type, bytes}`), published after a committed
+`participant.avatar.set` or `chief.profile.avatar.set` change, only to trusted
+local connections that echoed `participant-avatars-v1` in `set-client-info`.
+A client reads the bytes with `participant.avatar.get` (once per `sha256`). Not
+a conversation change: it carries no conversation or `rev` and never reaches
+`conversation.events` or the remote relay.
+
+### chief-changed
+
+| Field | Value |
+| --- | --- |
+| event | `chief-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `chief-events-v1` |
+
+`object{event:"chief-changed", chief:string, change:"created"|"updated"|"deleted"}`,
+published after a committed `chief.profile.create`, `chief.profile.update`,
+`chief.profile.avatar.set` (also through `participant.avatar.set`) or
+`chief.profile.delete` (a replayed request, and an edit that leaves the
+Chief's `rev` as it was, publish nothing), only to the person's own trusted
+local connections (acting as `user_local`; never a bound agent or Chief) that
+echoed `chief-events-v1` in `set-client-info`, including the Channels page on
+its page-bound credential. A client
+reads the record with `chief.profile.get` or `chief.profile.list`. Home and
+the Channels page redraw their Chiefs on it instead of polling. Not a
+conversation change: it carries no conversation or `rev` and never reaches
+`conversation.events` or the remote relay.
+
+### cloud-conversation-run-changed
+
+| Field | Value |
+| --- | --- |
+| event | `cloud-conversation-run-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `cloud-conversation-runs-v1` |
+
+`object{event:"cloud-conversation-run-changed", conversation:string, run:Run, steps:[Step], account?:string}`,
+a Cloud Chief's run change in a subscribed Cloud conversation (the owner's
+`conversation-run-changed` frame), only to the person's connections that
+echoed `conversation-runs-v1`. Never replayed.
+
+### cloud-conversation-live
+
+| Field | Value |
+| --- | --- |
+| event | `cloud-conversation-live` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `cloud-chief-live-v1` |
+
+`object{event:"cloud-conversation-live", conversation:string, frame:object, account?:string}`,
+a Cloud Chief's live frame in a subscribed Cloud conversation (the owner's
+`step.delta`, `run.activity` or `run.live`, with both `type` and `t`, unchanged), only to
+the person's connections that echoed `chief-live-v1`. Never stored or
+replayed.
+
+### cloud-conversation-typing
+
+| Field | Value |
+| --- | --- |
+| event | `cloud-conversation-typing` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `cloud-conversation-typing-v1` |
+
+`object{event:"cloud-conversation-typing", conversation:string, participant:string, on:bool, account?:string}`,
+someone in a subscribed Cloud conversation started or stopped typing (the
+owner's `conversation-typing` broadcast: a Cloud Chief's reply, or another
+person), only to the person's connections that echoed
+`cloud-conversation-typing-v1`. A frame without a participant or a boolean
+`on` is dropped. Ephemeral: never stored or replayed. The owner turns the
+sender's typing off when the sender's socket closes; when the daemon's own
+socket for the conversation ends, the daemon sends `on: false` for everyone
+that socket heard typing, because their `off` can no longer come on it.
 
 ### terminal-registry-changed
 
@@ -353,6 +699,33 @@ object{
 ```
 
 This event is a durable commit barrier. Fetch `terminal-events` from the last applied revision or replace state from `list-terminals`.
+
+
+### terminal-reaped
+
+| Field | Value |
+| --- | --- |
+| event | `terminal-reaped` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `terminal-reap-v1` |
+
+Payload:
+
+```text
+object{event:"terminal-reaped",terminal_id:string,terminal:string|null,grace_ms:uint64}
+```
+
+Meaning: The owner ended a terminal that had no tab placement for the reap
+grace period and was not marked kept (see `set-terminal-keep`). `terminal_id`
+is the stable host id and `terminal` the public `term_` id when it had one.
+The end already committed through the `close-terminal` path, so the terminal
+registry and resource events report it too.
+
+Example:
+
+```json
+{"event":"terminal-reaped","terminal_id":"0f1e...","terminal":"term_0f1e...","grace_ms":30000}
+```
 
 ### screen-added
 
@@ -470,6 +843,48 @@ object{event:"tab-renamed",workspace:Id,screen:Id,pane:Id,surface:Id,entity:Tab}
 
 `tab-renamed` reports a user-visible tab-name mutation such as `rename-surface`. Application title changes remain `title-changed`.
 
+### screen-changed
+
+| Field | Value |
+| --- | --- |
+| event | `screen-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `screen-metadata-v1` |
+
+Emitted when a screen's color, icon, pin, or group changed, when it moved
+(within its workspace or into another one), or, with `dock-columns-v1`, when
+`set-column-dock` changed a column's `dock` flag. That delta carries the
+request's numeric `transaction` as a decimal string. `entity` is the full refreshed
+`Screen` and `index` its position in the workspace. Commands that reorder
+screens also emit `tree-changed` first. It carries no workspace revision.
+
+```text
+object{event:"screen-changed",workspace:Id,screen:Id,index:usize,entity:Screen,transaction?:string}
+```
+
+### tab-changed
+
+| Field | Value |
+| --- | --- |
+| event | `tab-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `tab-metadata-v1` |
+
+Emitted when a tab's metadata changes without a structural change: its
+pinned flag, its presented directory (and so its git HEAD), or its unread
+notification marker. `entity` is the full refreshed `Tab`. It carries no
+workspace revision.
+
+```text
+object{event:"tab-changed",workspace:Id,screen:Id,pane:Id,surface:Id,index:usize,entity:Tab,transaction?:string}
+```
+
+After a tab drag command (`move-tab`, `move-tab-to-workspace`,
+`move-tab-to-split`, `move-tab-to-column`, `move-tab-to-new-workspace`), the
+moved tab's `tab-changed` carries the request's `transaction` so the frontend
+that dropped the tab can reconcile its optimistic layout. It follows the
+drag's `tree-changed`.
+
 ### tree-changed
 
 | Field | Value |
@@ -488,6 +903,8 @@ Meaning: The workspace, screen, pane, tab, active selection, names, split layout
 
 Protocol v7 retains this event in two negotiated roles. A `tree_events:"coarse"` subscription receives the exact protocol-v6 behavior: `tree-changed` is emitted wherever v6 emits it, and no lifecycle deltas are emitted. A `tree_events:"deltas"` subscription receives it only as an authoritative resync fallback under churn, for a mutation not represented by the delta set, or when coalescing makes an exact delta ambiguous. A delta client MUST NOT rely on `tree-changed` for ordinary mutations, but it must handle the fallback by re-fetching the tree and may discard buffered deltas older than the replacement snapshot. The server may emit it after earlier deltas when a later mutation invalidates them.
 
+Resource API v2 content mutations that add or move a tab (`terminal.project`, `terminal.move`) emit it on both subscription kinds once their commit lands (not on an idempotent replay), because the delta set has no entry for them; before, only resource API v2 subscribers learned about the new tab.
+
 Example:
 
 ```json
@@ -505,15 +922,17 @@ Example:
 Payload:
 
 ```text
-object{event:"layout-changed",screen:Id}
+object{event:"layout-changed",screen:Id,workspace?:Id,active_pane?:Id,zoomed_pane?:Id|null,layout?:Layout,viewport_splits?:array,viewport_base_width?:number,columns?:array,transaction?:string}
 ```
 
-Meaning: A screen's pane geometry changed through split, close/collapse, ratio update, apply-layout, swap, or zoom. The event is emitted once per settled command and does not include the new layout. Clients should re-fetch `export-layout` or `list-workspaces`.
+Meaning: A screen's pane geometry changed through split, close/collapse, ratio update, viewport column width, row heights, dock, apply-layout, swap, undo, tab drag, or zoom. The event is emitted once per settled command.
+
+A server that advertises `layout-delta-v1` includes the screen's new layout in the event: `workspace`, and the layout fields of that `Screen` exactly as `list-workspaces` reports them at the commit (`active_pane`, `zoomed_pane`, `layout`, and when present `viewport_splits`, `viewport_base_width`, `columns`). It does not include `panes` or tabs; the pane and tab deltas carry those. Like `Screen`, the SDK schema does not list `viewport_splits`, `viewport_base_width` and `columns` yet. `transaction` is the numeric `transaction` of the request that caused the change (`set-split-ratio`, `set-viewport-pane-width`, `set-column-dock`, `set-row-heights`), as a decimal string, so the frontend that sent it can recognize the echo of its own gesture. A client patches that one screen's layout. When the event carries no layout (an older server), or names a pane the client does not have, clients re-fetch `export-layout` or `list-workspaces`.
 
 Example:
 
 ```json
-{"event":"layout-changed","screen":3}
+{"event":"layout-changed","screen":3,"workspace":1,"active_pane":7,"zoomed_pane":null,"layout":{"type":"split","split":4,"dir":"right","ratio":0.42,"a":{"type":"leaf","pane":7},"b":{"type":"leaf","pane":8}},"transaction":"1729150000000256"}
 ```
 
 ### surface-output
@@ -677,6 +1096,35 @@ Example:
 {"event":"bell","surface":1}
 ```
 
+### program-status-changed
+
+| Field | Value |
+| --- | --- |
+| event | `program-status-changed` |
+| status | implemented |
+| since | protocol 12 additive |
+
+Payload:
+
+```text
+object{event:"program-status-changed",surface:Id,program_status:ShownProgramStatus|null}
+```
+
+Meaning: The status a PTY surface's tab shows for its programs' OSC 7501
+reports changed. `program_status` is the strongest non-idle record
+(`blocked`, then `error`, `working`, `done`; the newest wins a tie), with
+`progress` 0-100 or null, or null when nothing is shown. The same value is the
+tab's `program_status` field in `list-workspaces`. Coalesced per surface; the
+full records stay on the terminal resource's `extra.program_status`. A
+terminal's exit hides its `working` and `blocked` records without this event;
+clients re-read the tab on `surface-exited`.
+
+Example:
+
+```json
+{"event":"program-status-changed","surface":1,"program_status":{"state":"working","progress":40}}
+```
+
 ### notification
 
 | Field | Value |
@@ -688,10 +1136,10 @@ Example:
 Payload:
 
 ```text
-object{event:"notification",notification:Id,title:string,body:string,level:"info"|"warning"|"error",surface:Id|null}
+object{event:"notification",notification:Id,title:string,body:string,level:"info"|"warning"|"error",surface:Id|null,source?:"cli"|"terminal"|"agent"|"daemon",desktop?:boolean,reply?:boolean}
 ```
 
-Meaning: A notification was posted. An inactive target surface receives one retained unread marker in the tree; a later notification overwrites it. Active-surface and session-wide notifications remain event-only. Selecting the target clears its marker without a notification lifecycle event.
+Meaning: A notification was posted. With `notification-source-v1`, `source` names who posted it (`notify`'s `source`, `terminal` for OSC 9/777/99 the daemon parsed from terminal output, `agent` for agent hooks); the tab's retained `notification` marker carries the same `source`. With `notification-desktop-v1`, `desktop` is false when the poster asked for no desktop banner (`notification.create` `desktop: false`, `cmux notify --desktop false`); the sidebar marker still shows. With `notification-reply-v1`, `reply` is true when the poster asked for a typed reply (`notification.create` `reply: true`, `cmux notify --reply`): the app's banner takes text and pastes it into the notifying terminal, then submits it. An inactive target surface receives one retained unread marker in the tree; a later notification overwrites it. Active-surface and session-wide notifications remain event-only. Selecting the target clears its marker without a notification lifecycle event.
 
 Example:
 
@@ -755,6 +1203,28 @@ Example:
 
 ```json
 {"event":"window-title-requested","title":"hello"}
+```
+
+### activity-changed
+
+| Field | Value |
+| --- | --- |
+| event | `activity-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `vm-activity-v1` |
+
+Payload:
+
+```text
+object{event:"activity-changed",activity:ActivitySnapshot}
+```
+
+Meaning: The daemon's activity facts changed (a person's input, an agent action, a person's client attached or detached, an agent became live or not live). Sent only to `subscribe-activity` connections, at most one per second; the body is the same object the `subscribe-activity` reply carries.
+
+Example:
+
+```json
+{"event":"activity-changed","activity":{"attached_clients":0,"live_agents":1,"last_user_input_at_ms":1791246114793,"last_agent_action_at_ms":1791246120001}}
 ```
 
 ### machine-usage-changed
@@ -826,6 +1296,92 @@ Example:
 
 ```json
 {"event":"daemon-shutdown"}
+```
+
+### terminal-input-unclaimed
+
+| Field | Value |
+| --- | --- |
+| event | `terminal-input-unclaimed` |
+| status | implemented control event |
+| since | protocol 12, capability `terminal-input-while-creating-v1` |
+
+Payload:
+
+```text
+object{event:"terminal-input-unclaimed",terminal_id:string,bytes_base64:Base64,reason:string}
+```
+
+Meaning: Input that a connection queued for a terminal still being created (`send` with `terminal_id`,
+[commands.md](commands.md#send)) was not written, because the creation failed (`failed`), its connection
+closed first (`cancelled`), it did not end within 10 seconds of the first queued byte (`expired`), or the
+terminal refused a write of the queue (`write-failed`; the bytes before it were written). `bytes_base64` holds
+this connection's bytes that were not written, in the order they were queued. A frame whose write timed out
+may have reached the terminal in part, so after `write-failed` the first bytes can repeat input it got. It is sent on the control queue of the connection that queued them, also without a
+subscription. The client should give the bytes to the terminal that has focus.
+
+Example:
+
+```json
+{"event":"terminal-input-unclaimed","terminal_id":"51000000000040008000000000000001","bytes_base64":"bHMNCg==","reason":"failed"}
+```
+
+### terminal-clipboard-read
+
+| Field | Value |
+| --- | --- |
+| event | `terminal-clipboard-read` |
+| status | implemented targeted control event |
+| since | protocol 12, capability `terminal-clipboard-read-v1` |
+
+Payload:
+
+```text
+object{event:"terminal-clipboard-read", request_id:string, terminal_id:string,
+       location:"standard"|"selection"|"primary",
+       host:object{kind:"local"|"remote"|"cloud", name?:string}}
+```
+
+Meaning: A program in `terminal_id` sent an OSC 52 clipboard read and the
+terminal host is waiting for the user's answer. It goes only to the single
+frontend connection subscribed to that terminal with
+`terminal-clipboard-subscribe` (see commands.md, "Terminal clipboard reads").
+`request_id` is an unguessable UUID that only this connection can answer, once,
+with `terminal-clipboard-reply`. `host` names where the terminal runs; this
+daemon's terminal hosts are local to it, so it sends `{kind:"local"}`, and a
+frontend that reached the daemon over a remote or Cloud transport shows that
+machine instead. The event never carries clipboard text.
+
+Example:
+
+```json
+{"event":"terminal-clipboard-read","request_id":"6f1c2b9e-3d4a-4e5f-8a7b-1c2d3e4f5a6b","terminal_id":"term_0123456789abcdef0123456789abcdef","location":"standard","host":{"kind":"local"}}
+```
+
+### terminal-clipboard-read-cancelled
+
+| Field | Value |
+| --- | --- |
+| event | `terminal-clipboard-read-cancelled` |
+| status | implemented targeted control event |
+| since | protocol 12, capability `terminal-clipboard-read-v1` |
+
+Payload:
+
+```text
+object{event:"terminal-clipboard-read-cancelled", request_id:string}
+```
+
+Meaning: The read is over before the user answered: the terminal host refused
+it itself (its 60-second timeout, or the terminal ended), its host connection
+ended, or a newer read from the same terminal replaced it. The frontend
+dismisses its question; a later reply to `request_id` returns
+`{accepted:false}`.
+
+Example:
+
+```json
+{"event":"terminal-clipboard-read-cancelled","request_id":"6f1c2b9e-3d4a-4e5f-8a7b-1c2d3e4f5a6b"}
 ```
 
 ## Attach Events
@@ -1141,7 +1697,9 @@ Meaning: A terminal's shared sizing state changed. The server emits it to
 every subscriber and on every legacy attach stream of each placement of the
 terminal, only for connections that sent `shared-sizing-v1` through
 `set-client-info`. `self_participant` is the receiving connection's own view
-id when that view participates. `generation` increases by one per change;
+id when that view participates. `device_kind` is `linux` or `windows` only for
+connections that sent `open-device-kinds-v1`; others receive `unknown` for
+them. `generation` increases by one per change;
 deliveries on different routes may interleave, so ignore a state whose
 generation is not newer than the last one applied.
 
@@ -1169,22 +1727,74 @@ object{
   source:"plugin"|"detected"|"socket"|"hook",
   session:string|null,
   agent?:string|null,
-  updated_at_ms:uint64
+  agent_session_id?:string|null,
+  updated_at_ms:uint64,
+  since_ms?:uint64,
+  last_prompt?:string|null
 }
 ```
 
+`last_prompt` is the agent's last prompt (at most 200 characters, memory only; see
+`list-agents`). `agent_session_id` is the harness's own session id its hooks reported
+(see `list-agents`).
+
 Meaning: The current agent state for a surface changed. `agent` is the
-adapter identity when the producer knows it. Hook authority and source
+adapter identity when the producer knows it. `since_ms` is when the agent
+entered `state` (a report that keeps the state keeps it; after a daemon restart it is the
+last report's time; senders before it omit it, so use `updated_at_ms`). Hook authority and source
 precedence follow `commands.md`.
 
 Example:
 
 ```json
-{"event":"agent-changed","surface":1,"state":"blocked","source":"hook","session":"abc","agent":"claude","updated_at_ms":1710000000000}
+{"event":"agent-changed","surface":1,"state":"blocked","source":"hook","session":"abc","agent":"claude","updated_at_ms":1710000000000,"since_ms":1709999940000}
 ```
 
 The earlier draft name `agent-state-changed` is not emitted. Clients must
 subscribe to `agent-changed`.
+
+### agent-presence-changed
+
+| Field | Value |
+| --- | --- |
+| event | `agent-presence-changed` |
+| status | implemented |
+| since | protocol 12 additive extension; capability `agent-presence-v1` |
+
+Payload:
+
+```text
+object{
+  event:"agent-presence-changed",
+  surface:Id,
+  activity:"thinking"|"editing"|"reading"|"running"|"browsing"|"computer_use"|"waiting"|null,
+  agent:string|null,
+  session:string|null,
+  tool:string|null,
+  path:string|null,
+  line:uint64|null,
+  updated_at_ms:uint64|null
+}
+```
+
+Meaning: What the agent in a surface's terminal is touching right now,
+reduced from its committed hook events. A pre-tool event sets `activity`,
+`tool`, and the `path` and `line` the tool input names (the only part of the
+tool input the journal keeps). A post-tool event keeps the target with
+`activity:"thinking"`. An approval, question or plan review sets
+`"waiting"`. Turn end, session start or end, terminal close, and the
+surface's agent going idle or done by any path clear it:
+`activity` and every other field are `null`. Presence is live-only. It is
+not persisted, replayed journal commits do not emit it, a hook event that
+commits after a newer one for the same terminal is ignored, and there is no
+snapshot, so a client that reconnects waits for the next event. A client
+should fade a presence that has not updated for a while.
+
+Example:
+
+```json
+{"event":"agent-presence-changed","surface":1,"activity":"editing","agent":"claude","session":"abc","tool":"Edit","path":"/repo/src/app.rs","line":null,"updated_at_ms":1710000000000}
+```
 
 ## Proposed Events
 
@@ -1238,3 +1848,21 @@ Request:
 ```
 
 Filtering applies only to events produced after the subscription is registered. Non-surface events are included only when their event name matches `events` or when `events` is absent.
+
+## agent-inventory-changed
+
+A targeted invalidation on the control connection that enabled the watch:
+`{event:"agent-inventory-changed", machine:"machine_…", watch_id:"inventory_watch_…", revision:2}`.
+The canonical owner, opaque lease ID and unsigned revision identify the current
+subscription. Rows, account labels, paths and commands are not included. Match
+the receipt and captured connection epoch before re-reading an admitted owner's
+cache. Tree snapshots do not supersede this event.
+
+## agent-inventory-watch-ended
+
+`{event:"agent-inventory-watch-ended", machine:"machine_…", watch_id:"inventory_watch_…", reason:"agent_inventory.unavailable"}`
+retires that lease after owner-feed loss, socket replacement or an invalid feed.
+Disable/disconnect also retire the lease; disable does not send an ended event.
+A new connection must negotiate and enable a new watch. See
+[the native inventory carrier](../../docs/cmux-next-agent-inventory.md) for
+admission, bounds and cancellation ordering.

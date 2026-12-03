@@ -1,5 +1,4 @@
 import { useTranslations } from "next-intl";
-import { officialProfiles } from "../../lib/site-identity";
 
 function CommunityLink({
   href,
@@ -53,7 +52,7 @@ export function OfficialLinks({ heading = true }: { heading?: boolean }) {
       )}
       <div className="grid gap-4 sm:grid-cols-2">
         <CommunityLink
-          href={officialProfiles.discord}
+          href="https://discord.gg/xsgFEVrWCZ"
           name={t("discord")}
           action={t("discordAction")}
           description={t("discordDesc")}
@@ -65,7 +64,7 @@ export function OfficialLinks({ heading = true }: { heading?: boolean }) {
         />
 
         <CommunityLink
-          href={officialProfiles.github}
+          href="https://github.com/manaflow-ai/cmux"
           name="GitHub"
           action={t("githubAction")}
           description={t("githubDesc")}
@@ -77,7 +76,7 @@ export function OfficialLinks({ heading = true }: { heading?: boolean }) {
         />
 
         <CommunityLink
-          href={officialProfiles.x}
+          href="https://twitter.com/manaflowai"
           name={t("twitter")}
           action={t("twitterAction")}
           description={t("twitterDesc")}
@@ -89,7 +88,7 @@ export function OfficialLinks({ heading = true }: { heading?: boolean }) {
         />
 
         <CommunityLink
-          href={officialProfiles.youtube}
+          href="https://www.youtube.com/channel/UCAa89_j-TWkrXfk9A3CbASw"
           name={t("youtube")}
           action={t("youtubeAction")}
           description={t("youtubeDesc")}
@@ -101,7 +100,7 @@ export function OfficialLinks({ heading = true }: { heading?: boolean }) {
         />
 
         <CommunityLink
-          href={officialProfiles.linkedin}
+          href="https://www.linkedin.com/company/manaflow-ai/"
           name={t("linkedin")}
           action={t("linkedinAction")}
           description={t("linkedinDesc")}

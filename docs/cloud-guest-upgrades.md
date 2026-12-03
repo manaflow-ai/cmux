@@ -1,5 +1,8 @@
 # Upgrading running Cloud machines
 
+> **CLI note (2026-09-30):** the Mac-side `cmux vm push`, `vm pull` and exec verbs named
+> below were removed in the Rust CLI cutover.
+
 A cmux Cloud machine keeps the software its image baked for its whole life.
 Nothing on the guest updates itself, so every change to guest software, the
 daemon's command line, or the attach contract reaches only machines created
@@ -61,6 +64,19 @@ else is image-only: design it so old machines keep working without it.
   adoptable. Never kill hosts on shutdown, and never move them into a path
   where `systemctl restart cmux-tui-daemon` is the only restart (the unit's
   `KillMode=control-group` kills every host).
+  Each terminal host runs in its own transient scope
+  (`cmux-terminal-host-<pid>.scope` in `cmuxhosts.slice`) when the
+  unit sets `CMUX_TUI_HOST_SCOPES=systemd` (baked units do; the daemon moves
+  each host it starts with `StartTransientUnit`, through `sudo -n busctl`
+  with a fixed argv when it runs as the Cloud user). A `systemctl stop` or
+  `restart` of the daemon unit then keeps every terminal, and the next daemon
+  adopts them. The move fails open: hosts on a machine whose unit predates
+  the variable, or whose `StartTransientUnit` call failed (logged once),
+  keep running unscoped in the unit's cgroup, and a unit stop ends them. A
+  scope is a lifetime boundary, not an isolation guarantee. A host ignores a stray SIGTERM, SIGHUP, SIGINT or SIGQUIT (it is the
+  only holder of its PTY) but honors a SIGTERM from PID 1, so a machine
+  shutdown ends each terminal promptly through the host's normal exit path
+  (exit record written), never after the stop timeout.
 - **Journal and registry migrations are forward-only and one-way.** The new
   daemon must open every older on-disk schema. After it migrates, the old
   binary may not start, so a rollback is only safe before the new daemon runs.
@@ -98,7 +114,7 @@ not the default image, so they keep its older cmux-tui and belong in the
 inventory like any other running machine.
 
 1. **Inventory.** List running machines and their owners (read-only):
-   `select provider_vm_id, provider_metadata->>'cmuxTuiContract', image_version from cloud_vms where destroyed_at is null and provider = 'freestyle' and status = 'running'`.
+   `select provider_vm_id, provider_metadata->>'cmuxTuiContract', provider_metadata->>'cmuxRemoteAuth', image_version from cloud_vms where destroyed_at is null and provider = 'freestyle' and status = 'running'`.
 2. **Canary.** Run one machine you own, then attach to it from the Mac:
 
    ```bash
@@ -113,7 +129,7 @@ inventory like any other running machine.
 
    ```sql
    update cloud_vms
-      set provider_metadata = provider_metadata || '{"cmuxTuiContract":"snapshot-v2"}'::jsonb,
+      set provider_metadata = provider_metadata || '{"cmuxTuiContract":"snapshot-v2","cmuxRemoteAuth":"trusted-carrier"}'::jsonb,
           updated_at = now()
     where provider_vm_id = any($1)
       and destroyed_at is null
@@ -135,8 +151,9 @@ runs its `ensure` path, so a running machine receives the bounded state-image
 growth fix even when its daemon is crash-looping. If the daemon upgrade needs
 to roll back, the previous helper is restored with the binary.
 
-- `SKIP no-trusted-carrier`: the supervisor starts a pre-carrier daemon. A new
-  binary would not make it attachable; the machine is image-only (below).
+- `SKIP unsupported-cloud-auth`: the supervisor starts neither a trusted-carrier
+  daemon nor a `freestyle-edge-grant` host-configured daemon. A new binary
+  would not make it attachable; the machine is image-only (below).
 - `SKIP disk-free=<n>MB`, `SKIP no-daemon`, `SKIP daemon-not-listening`:
   nothing changed. A no-daemon machine usually crash-loops or has a full
   disk; inspect it.

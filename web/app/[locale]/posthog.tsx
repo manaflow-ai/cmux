@@ -4,7 +4,7 @@ import { PostHogProvider as PHProvider } from "posthog-js/react";
 import type { CaptureResult } from "posthog-js";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useLayoutEffect, useRef, Suspense } from "react";
-import { analyticsRefusedEarlier, markAnalyticsCaptureBuffered, posthog } from "../lib/posthog-client";
+import { markAnalyticsCaptureBuffered, posthog } from "../lib/posthog-client";
 import {
   STACK_AUTH_CHANGED_EVENT,
   STACK_IDENTITY_STORAGE_KEY,
@@ -21,9 +21,6 @@ function PageviewTracker() {
 
   useLayoutEffect(() => {
     if (!pathname || !posthog) return;
-    // A browser that refused analytics earlier (see posthog-client) gets no
-    // identity lookup, identify or stored account id either.
-    if (analyticsRefusedEarlier) return;
 
     let activeController: AbortController | null = null;
     let generation = 0;

@@ -23,6 +23,7 @@ axum.workspace = true
 base64.workspace = true
 bytes.workspace = true
 cmux-pty.workspace = true
+cmux-link.workspace = true
 cmux-remote-protocol.workspace = true
 cmux-tui-core.workspace = true
 cmux-wg = { workspace = true, optional = true }
@@ -52,14 +53,11 @@ uuid.workspace = true
 x25519-dalek.workspace = true
 zeroize.workspace = true
 
-[build-dependencies]
-# This root package uses Cargo's Git-aware default fingerprint to notice new
-# workspace-root files without recursively walking target/.
-cmux-tui-source-watch = { path = "../.." }
-
 [dev-dependencies]
-cmux-test-exec.workspace = true
+# The tests bootstrap with this build's real identity, as the binary does.
+cmux-build-identity.workspace = true
 cmux-relay = { path = "../cmux-relay" }
+cmux-unix-socket = { workspace = true, features = ["test-support"] }
 cmux-wg.workspace = true
 rcgen = "0.14"
 tempfile = "3"

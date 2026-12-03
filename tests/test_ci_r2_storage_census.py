@@ -78,46 +78,6 @@ class Listing(unittest.TestCase):
         self.assertTrue(all("prefix" not in query for _, query in calls))
         self.assertTrue(all(path == "/bin" for path, _ in calls))
 
-    def test_a_page_cut_short_is_read_again(self):
-        # Run 46370356259: an IncompleteRead on one page failed the whole weekly census.
-        import http.client
-        pages = {None: page([("a/x", 1, 1)], token="t1"), "t1": page([("b/y", 2, 1)])}
-        failures = {"t1": 2}
-
-        def lister(endpoint, bucket, token):
-            if failures.get(token, 0):
-                failures[token] -= 1
-                raise http.client.IncompleteRead(b"x", 10)
-            return pages[token]
-
-        objects, complete = census.census.collect("https://r2.example", "bin", lister=lister, sleep=lambda s: None)
-        self.assertTrue(complete)
-        self.assertEqual([o["key"] for o in objects], ["a/x", "b/y"])
-
-    def test_a_refused_page_is_not_retried(self):
-        import urllib.error
-        calls = []
-
-        def lister(endpoint, bucket, token):
-            calls.append(token)
-            raise urllib.error.HTTPError("u", 403, "Forbidden", {}, None)
-
-        with self.assertRaises(urllib.error.HTTPError):
-            census.census.collect("https://r2.example", "bin", lister=lister, sleep=lambda s: None)
-        self.assertEqual(calls, [None])
-
-    def test_a_page_that_keeps_failing_raises(self):
-        import http.client
-        calls = []
-
-        def lister(endpoint, bucket, token):
-            calls.append(token)
-            raise http.client.IncompleteRead(b"", 5)
-
-        with self.assertRaises(http.client.IncompleteRead):
-            census.census.collect("https://r2.example", "bin", lister=lister, sleep=lambda s: None)
-        self.assertEqual(len(calls), census.census.PAGE_ATTEMPTS)
-
     def test_a_key_that_cannot_list_buckets_falls_back(self):
         def refused(endpoint, path, query):
             raise urllib.error.HTTPError("https://r2.example/", 403, "denied", {}, None)
