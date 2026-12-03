@@ -671,6 +671,15 @@ final class ListStressRig: NSObject {
         if let line = homeHUD?.line(changes: liveChanges) {
             // The list's update and hosting costs over the run (I9-4), for listperf's console.
             log.notice("FRAMELOG list-stress hud \(line, privacy: .public)")
+            // The unified log cuts a line at about 1 KB: the HUD again in parts.
+            var rest = Substring(line)
+            var part = 0
+            while !rest.isEmpty {
+                let chunk = rest.prefix(700)
+                rest = rest.dropFirst(700)
+                log.notice("FRAMELOG list-stress hudpart \(part, privacy: .public) \(String(chunk), privacy: .public)")
+                part += 1
+            }
         }
         log.notice("FRAMELOG list-stress-done \(self.settings.screen ?? "-", privacy: .public) passes=\(self.pass, privacy: .public)")
         if settings.exitsWhenDone {
