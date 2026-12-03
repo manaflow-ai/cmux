@@ -1,5 +1,6 @@
 // swift-tools-version: 6.2
 
+import Foundation
 import PackageDescription
 
 // CmuxMobileKit: every module of the cmux-next-ios app. See ../PLAN.md.
@@ -310,3 +311,32 @@ let package = Package(
     ],
     swiftLanguageModes: [.v6]
 )
+
+#if os(Linux)
+// RFD 0051 route 2: the Swift binding over the Linux build of the Rust FFI (ios-link-ffi-linux.yml).
+// rust/scripts/build-linux-ffi.sh builds libcmux_mobile_link_ffi.a, generates the uniffi header into the
+// system-library directory and sets both variables; nothing else sets the second, so every other build
+// (iOS, macOS, the Linux package jobs, the fleet reading this manifest on Linux) keeps the package above.
+// The graph is only the binding and its test: no Apple framework linker settings, no package
+// dependencies, and the binary target stays the Apple platforms' module.
+if ProcessInfo.processInfo.environment["CMUX_SWIFTPM_TARGET_LINUX"] == "1",
+   ProcessInfo.processInfo.environment["CMUX_MOBILE_LINK_FFI_LINUX"] == "1" {
+    package.products.removeAll()
+    package.dependencies.removeAll()
+    package.targets = [
+        .systemLibrary(name: "CmuxMobileLinkFFIFFI", path: "Sources/CmuxMobileLinkFFIFFILinux"),
+        .target(
+            name: "CmuxMobileLinkFFI",
+            dependencies: ["CmuxMobileLinkFFIFFI"],
+            path: "Sources/CmuxMobileLinkFFI",
+            // uniffi's generated Swift is not Swift 6 concurrency-clean.
+            swiftSettings: [.swiftLanguageMode(.v5)]
+        ),
+        .testTarget(
+            name: "CmuxMobileLinkFFILinuxTests",
+            dependencies: ["CmuxMobileLinkFFI"],
+            path: "Tests/CmuxMobileLinkFFILinuxTests"
+        ),
+    ]
+}
+#endif
