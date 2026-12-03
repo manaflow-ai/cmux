@@ -130,7 +130,8 @@ struct AndroidEmulatorToolbar: View {
 
     private func button(_ symbol: String, _ label: String, _ key: AndroidEmulatorKey) -> some View {
         Button {
-            Task { try? await coordinator.press(key) }
+            // Through the ordered input pump, so it never overtakes buffered typing or drags.
+            coordinator.pressFromKeyboard(key)
         } label: {
             Image(systemName: symbol)
                 .frame(width: 22, height: 22)
