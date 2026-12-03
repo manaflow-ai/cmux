@@ -59,6 +59,9 @@ public final class WorkspaceTabsSource: TabsDataSource {
     /// Leaves the workspace (back to the list).
     @ObservationIgnored public var exit: @MainActor () -> Void = {}
     @ObservationIgnored var surfaces: [String: AgentChatSurface] = [:]
+    /// Move to Cloud / Bring Back Local asked for from a chat tab's menu, not landed yet
+    /// (WorkspaceTabsSource+ChatMove.swift).
+    @ObservationIgnored var chatMoves = AgentChatMoves()
     /// Each chat tab's composer draft, kept across rebuilds and launches (nil: not kept).
     @ObservationIgnored var drafts: ComposerDraftStore? = .shared
     /// Toggle Terminal and Chat (WorkspaceTabsSource+TerminalChat.swift): the face each paired tab
@@ -2328,7 +2331,7 @@ public final class WorkspaceTabsSource: TabsDataSource {
                     ? [TabsKitMenuItem(title: "Checkpoints", systemImage: "clock.arrow.circlepath") { surface.parityRoute = .checkpoints }]
                     : []) + [
                     TabsKitMenuItem(title: "Continue in…", systemImage: "arrow.triangle.branch") { surface.parityRoute = .handoff },
-                ] + chatItems(tab) + muteItems(tab),
+                ] + chatItems(tab) + chatMoveItems(tab, in: workspace) + muteItems(tab),
                 [
                     TabsKitMenuItem(title: "Find in Chat…", systemImage: "magnifyingglass", isEnabled: !store.turns.isEmpty) {
                         surface.openFind()

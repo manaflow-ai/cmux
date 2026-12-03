@@ -3,6 +3,10 @@ import CmuxNextCompat
 import CmuxNextWakeups
 import os
 
+/// The app's Move to Cloud (`toCloud`) or Bring Back Local of acpmux chat `session` for a phone
+/// (`need_chat_move`): nil when it started, else why not (said on the phone).
+public typealias MobileHostChatMove = @MainActor @Sendable (_ session: String, _ toCloud: Bool) async -> String?
+
 /// Runs `cmux-mobile-host` for the signed-in account and keeps it running: hands it
 /// an access token and the app's acpmux endpoint over stdin at start and again
 /// whenever it asks (`need_token`, `need_acpmux`: hostd asks when its token is
@@ -34,13 +38,18 @@ public actor MobileHostSupervisor {
         public var surfaceHosts: (any MobileHostSurfaceHosting)?
         /// Current new-architecture carriers and the plan's Cloud flag; fetched for every phone request, never cached here.
         public var cloudLinks: @Sendable () async -> MobileHostCloudLinks
+        /// Runs a phone's Move to Cloud / Bring Back Local (`need_chat_move`) as the app's own action:
+        /// nil when the move started, else why not. Nil: this app moves no chats from a phone.
+        public var chatMove: MobileHostChatMove?
 
         public init(launch: MobileHostLaunch, accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String,
                     acpmux: @escaping @Sendable () async -> (url: URL, token: String)?, log: URL?,
                     inherited: [String: String] = ProcessInfo.processInfo.environment,
                     browserHosts: (any MobileHostBrowserHosting)? = nil, macIdentity: MobileHostMacIdentity? = nil,
                     surfaceHosts: (any MobileHostSurfaceHosting)? = nil,
-                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil) {
+                    cloudLinks: (@Sendable () async -> MobileHostCloudLinks)? = nil,
+                    chatMove: MobileHostChatMove? = nil) {
+            self.chatMove = chatMove
             self.macIdentity = macIdentity
             self.surfaceHosts = surfaceHosts
             self.cloudLinks = cloudLinks ?? { MobileHostCloudLinks() }
@@ -92,6 +101,9 @@ public actor MobileHostSupervisor {
     private var exposureTimeouts: [UInt64: DemandTimer] = [:]
     /// Bumped by every start and stop; an older call that resumes late drops out.
     private var generation: UInt64 = 0
+
+    /// The answer to a phone's chat move when the app wired no ``Inputs/chatMove``.
+    static let chatMoveUnwired = "This Mac can't move chats from iPhone yet"
 
     /// hostd's exit status after the owner removed this Mac (`host.rs` `EXIT_REMOVED`).
     static let exitRemoved: Int32 = 78
@@ -448,6 +460,14 @@ public actor MobileHostSupervisor {
                 Task {
                     let links = await inputs.cloudLinks()
                     if let line = MobileHostLaunch.cloudLinksLine(request: request, links: links) { child.send(line) }
+                }
+            case let .needChatMove(request, session, toCloud):
+                // task-owner: one bounded hostd request (hostd waits 10 s); sends only to the child that asked.
+                let move = inputs.chatMove, unwired = Self.chatMoveUnwired
+                Task { @MainActor in
+                    var refusal: String? = unwired
+                    if let move { refusal = await move(session, toCloud) }
+                    child.send(MobileHostLaunch.chatMoveLine(request: request, refusal: refusal))
                 }
             case .pairRequest, .unpaired:
                 await pairingQueue.send(event)

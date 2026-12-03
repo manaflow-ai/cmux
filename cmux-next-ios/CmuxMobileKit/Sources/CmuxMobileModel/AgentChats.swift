@@ -21,9 +21,16 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
     /// a person started (`rollingSummary`): the row's summary line, as the Mac sidebar's hover card.
     public var summary: String?
     public var nextAction: String?
+    /// Where the chat runs now when it was moved off this Mac (acpmux `movedTo.host`, a Cloud
+    /// machine); nil while it runs on this Mac.
+    public var movedTo: String?
+    /// acpmux `moveEpoch`: counts the chat's moves, so a list read after Move to Cloud or Bring
+    /// Back Local shows the move landed when it is higher than before.
+    public var moveEpoch: UInt64
 
     public init(id: String, title: String?, harness: String, cwd: String, status: String, updatedAt: Date?,
-                archived: Bool, lastPrompt: String? = nil, summary: String? = nil, nextAction: String? = nil) {
+                archived: Bool, lastPrompt: String? = nil, summary: String? = nil, nextAction: String? = nil,
+                movedTo: String? = nil, moveEpoch: UInt64 = 0) {
         self.id = id
         self.title = title
         self.harness = harness
@@ -34,7 +41,12 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
         self.lastPrompt = lastPrompt
         self.summary = summary
         self.nextAction = nextAction
+        self.movedTo = movedTo.flatMap { $0.isEmpty ? nil : $0 }
+        self.moveEpoch = moveEpoch
     }
+
+    /// It runs in the Cloud now (moved off this Mac): Bring Back Local, not Move to Cloud.
+    public var isOnCloud: Bool { movedTo != nil }
 
     /// The row's summary line: the rolling summary, then its next action after an arrow, as the
     /// Mac's expanded sidebar row reads it; nil before the chat's first summary.
@@ -113,6 +125,14 @@ public protocol AgentChatsBackend: AnyObject {
     /// Mac lists it.
     func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                           in workspace: Workspace) async throws -> WorkspaceTab
+    /// Whether the Mac moves its chats when the phone asks (its hostd says `chat-move-v1`).
+    func canMoveAgentChats(on macID: String) -> Bool
+    /// Move to Cloud (`toCloud`) or Bring Back Local: the Mac's hostd `chat-move` starts the move
+    /// and answers once it started; the move itself lands later (a list read then shows the
+    /// chat's higher `moveEpoch`). The Mac's refusal is thrown in its own words.
+    func moveAgentChat(_ chat: AgentChatListing, toCloud: Bool, on macID: String) async throws
+    /// The chat a workspace's agent tab shows, as the Chats list would list it (nil: unknown).
+    func agentChatListing(for tab: WorkspaceTab, in workspace: Workspace) -> AgentChatListing?
 }
 
 /// One of the Mac's acpmux chats as Toggle Terminal and Chat pairs it with a terminal: the harness
@@ -190,6 +210,12 @@ extension TerminalChatKeeping {
 }
 
 extension AgentChatsBackend {
+    public func canMoveAgentChats(on macID: String) -> Bool { false }
+    public func moveAgentChat(_ chat: AgentChatListing, toCloud: Bool, on macID: String) async throws {
+        throw WorkspaceCreationError(AgentChatMove.olderMac, isForPerson: true)
+    }
+    public func agentChatListing(for tab: WorkspaceTab, in workspace: Workspace) -> AgentChatListing? { nil }
+
     public func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                                  in workspace: Workspace) async throws -> WorkspaceTab {
         throw WorkspaceCreationError(String(localized: "This Mac can't open a terminal from iPhone."), isForPerson: true)
@@ -281,5 +307,84 @@ extension AgentChatsBackend {
             }
         }
         return result
+    }
+}
+
+/// Move to Cloud or Bring Back Local, asked for from the phone and not landed yet.
+public enum AgentChatMove: Hashable, Sendable {
+    case toCloud
+    case toLocal
+
+    /// The move a chat's menu offers: Bring Back Local for a chat in the Cloud, else Move to Cloud.
+    public static func offered(for chat: AgentChatListing) -> AgentChatMove { chat.isOnCloud ? .toLocal : .toCloud }
+
+    public var toCloud: Bool { self == .toCloud }
+
+    /// The menu item (the Mac's agentChat right-click Move items).
+    public var title: String {
+        switch self {
+        case .toCloud: String(localized: "Move to Cloud")
+        case .toLocal: String(localized: "Bring Back Local")
+        }
+    }
+
+    public var systemImage: String {
+        switch self {
+        case .toCloud: "icloud.and.arrow.up"
+        case .toLocal: "icloud.and.arrow.down"
+        }
+    }
+
+    /// The row's line while the move runs.
+    public var progressTitle: String {
+        switch self {
+        case .toCloud: String(localized: "Moving to Cloud…")
+        case .toLocal: String(localized: "Bringing Back…")
+        }
+    }
+
+    /// An older Mac's hostd has no `chat-move` (`unknown_service`).
+    public static let olderMac = String(localized: "Update cmux on your Mac to move chats from iPhone.")
+    /// How long a started move shows as moving at most when no list shows it landed.
+    public static let ceiling: Duration = .seconds(180)
+}
+
+/// The moves asked for from this phone that have not shown up in a list yet: each is set the
+/// moment it is tapped, and clears once a listing of its chat shows a higher `moveEpoch` or a
+/// changed place, when the Mac refuses it, or past ``AgentChatMove/ceiling``.
+public struct AgentChatMoves: Sendable {
+    public struct Pending: Hashable, Sendable {
+        public var move: AgentChatMove
+        public var epoch: UInt64
+        public var movedTo: String?
+        public var since: ContinuousClock.Instant
+    }
+
+    public private(set) var pending: [String: Pending] = [:]
+
+    public init() {}
+
+    public subscript(_ id: String) -> AgentChatMove? { pending[id]?.move }
+
+    public var isEmpty: Bool { pending.isEmpty }
+
+    /// Marks `chat` moving; false when it already is (a second tap starts nothing).
+    @discardableResult
+    public mutating func begin(_ chat: AgentChatListing, _ move: AgentChatMove, at now: ContinuousClock.Instant) -> Bool {
+        guard pending[chat.id] == nil else { return false }
+        pending[chat.id] = Pending(move: move, epoch: chat.moveEpoch, movedTo: chat.movedTo, since: now)
+        return true
+    }
+
+    public mutating func clear(_ id: String) { pending[id] = nil }
+
+    /// Clears the moves the listed chats show landed, and those past the ceiling.
+    public mutating func settle(_ chats: [AgentChatListing], at now: ContinuousClock.Instant) {
+        guard !pending.isEmpty else { return }
+        for chat in chats {
+            guard let move = pending[chat.id] else { continue }
+            if chat.moveEpoch > move.epoch || chat.movedTo != move.movedTo { pending[chat.id] = nil }
+        }
+        pending = pending.filter { $0.value.since.duration(to: now) < AgentChatMove.ceiling }
     }
 }

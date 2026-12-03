@@ -247,6 +247,10 @@ public struct AcpmuxSession: Hashable, Sendable {
     public var agentSessionID: String?
     /// `watching`: a View Only chat of a conversation another app (a terminal) runs.
     public var watching = false
+    /// `movedTo.host`: the machine the chat was moved to (Move to Cloud); nil while it runs here.
+    public var movedTo: String?
+    /// `moveEpoch`: counts the chat's moves.
+    public var moveEpoch: UInt64 = 0
 
     /// The name a person gave the chat, or nil when it is an id the system made: the Chief's own
     /// sessions (optchat-chief names them `optchat-<home>-<n>`, `optchat-sub-<home>-a<n>`,
@@ -280,6 +284,8 @@ public struct AcpmuxSession: Hashable, Sendable {
         agentSessionID = value["agentSessionId"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
         watching = value["watching"]?.stringValue.map { !$0.isEmpty } ?? false
         updatedAt = value["updatedAt"]?.numberValue.map { Date(timeIntervalSince1970: $0 / 1000) }
+        movedTo = LiveWorkspaceCreationBackend.movedToHost(value)
+        moveEpoch = LiveWorkspaceCreationBackend.moveEpoch(value)
     }
 
     public var summaryStatus: AgentSessionSummary.Status {

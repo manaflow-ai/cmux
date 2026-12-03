@@ -1821,10 +1821,35 @@ Phone opens odd channel ids, Mac even. Services exposed by `cmux-mobile-host`
   browser tab: a phone tab shows as a simulator tab, and other page tabs
   (Settings, the App Store) are not shown on the phone.
 
+- `chat-move` (`chat-move-v1`): move one chat to Cloud or back to this Mac; see
+  "Chat move" below.
+
 A service that ends normally closes its channel with `{code:"eof"}`; a
 refusal uses `unknown_service`, `forbidden`, `bad_request`, `not_found` or
 `unavailable`. When the link itself drops, local channels see
 `link_closed`.
+
+### Chat move (`chat-move-v1`; added 2026-12-03, backward compatible)
+
+A phone's Move to Cloud / Bring Back Local of one chat. hostd lists `chat-move-v1`
+in `version` only when it runs under the Mac app (`CMUX_MOBILE_CONTROL=stdio`); a
+phone offers the action only to a Mac that lists it (an older Mac answers
+`unknown_service`).
+
+- Args: `{"session":"<acpmux session id>","to":"cloud"|"local"}` and nothing else.
+  `session` is 1-128 ASCII letters, digits, `-` or `_`.
+- hostd checks the chat's per-chat iPhone exposure (as `acpmux` does), then asks
+  the app (control line `need_chat_move`), which runs its own Move to Cloud
+  (`cloudMove`) or Bring Back Local (`cloudBringBack`) action as the person, and
+  answers within 10 s (`chat_move`).
+- Started: one data frame `{"state":"started","to":"cloud"|"local"}`, then `eof`.
+  The move's progress shows on the chat itself, as for a move started on the Mac.
+- Refusals: `bad_request` (other keys, a bad `session` or `to`); `forbidden` ("This
+  chat is not exposed to iPhone Remote Control"); `unavailable` (hostd not run by
+  the app, too many pending moves, or the app did not answer); `refused` with the
+  app's reason, at most 300 characters (no tab for the chat on this Mac, already
+  moving, already there, or the move's own checks).
+- Machines (`peer.rs`) are never offered it: `not_offered`.
 
 ### Capabilities
 
