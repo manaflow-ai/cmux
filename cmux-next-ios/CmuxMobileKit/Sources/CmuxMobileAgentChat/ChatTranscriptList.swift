@@ -574,6 +574,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// The last stamp given: stamps only grow, so a row that left and came back while PagedList
     /// held an update never matches the stamp it held for it.
     private var lastStamp = 0
+    /// Rows stamped afresh with no change of their own (they left and came back): PagedList may
+    /// still hold one at an older stamp, and then asks `redraw` for it.
+    private var restamped: Set<String> = []
     /// Rows shown before the session was replaced (`show(store:)`): redrawn with a new cell.
     private var switched: Set<String> = []
     /// The first reload after a session was replaced drops the old session's stamps.
@@ -1271,7 +1274,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             let live = Set(ids).union(heldRows)
             rows = rows.filter { live.contains($0.key) }
             contentKeys = contentKeys.filter { live.contains($0.key) }
-            // A row that comes back starts at stamp 0: PagedList takes it as a new row.
+            // A row that comes back gets a fresh stamp (`reload`): PagedList may still hold it.
             stamps = stamps.filter { live.contains($0.key) }
             revisions.retain(live)
             lookup.layouts.retain(live)
@@ -1357,6 +1360,13 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // unseen until the reader follows the newest turn.
         if surface.following, store.showsNewest { store.newestSeen() }
         paged.beyondWindow = source.pagesHistory ? store.arrivedBehindWindow : 0
+        // A row with no stamp is new, or left and came back: a fresh stamp, never one PagedList
+        // holds for it (an update held off screen can still hold its old one).
+        for id in ids where stamps[id] == nil {
+            lastStamp &+= 1
+            stamps[id] = lastStamp
+            if pagedApplied { restamped.insert(id) }
+        }
         paged.update(items: ids.map { ChatTranscriptRowItem(id: $0, stamp: stamps[$0] ?? 0) }, edge: olderEdge, newerEdge: newerEdge)
         // A held update keeps its items staged for the apply on return (`willApply`): the layout
         // must keep counting the rows the collection view still holds.
@@ -1446,6 +1456,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func willApply() {
+        restamped = []
         layout.installStaged()
         redrawHeld = false
         pagedApplied = true
@@ -1458,7 +1469,14 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func redraw(_ changed: [String]) -> PagedListRedraw<String> {
-        pendingRedraw
+        // A row PagedList held that came back with a fresh stamp gets a new cell (its old one shows
+        // what it was before it left).
+        let back = changed.filter(restamped.contains)
+        guard !back.isEmpty else { return pendingRedraw }
+        let listed = Set(pendingRedraw.reconfigure).union(pendingRedraw.reload)
+        var redraw = pendingRedraw
+        redraw.reload += back.filter { !listed.contains($0) }
+        return redraw
     }
 
     /// A subagent frame row's generation: the same while its content is (negative, so never one

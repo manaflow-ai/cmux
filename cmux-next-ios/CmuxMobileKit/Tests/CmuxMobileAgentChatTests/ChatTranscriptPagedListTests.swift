@@ -121,14 +121,18 @@ import UIKit
         transcript.window.rootViewController = cover
         await transcript.settle()
         try #require(list.collectionView.window == nil)
-        // Turns stream in, then the session is replaced (a replay of the turns shown before, the
-        // same ids): two reloads while away.
+        // Turns stream in, the session is replaced (a replay of the turns shown before, the same
+        // ids), then a reload that changes nothing: three reloads while away.
         transcript.store.apply(.batch((60..<63).flatMap { SmoothChatTests.turn($0) }))
         await transcript.settle()
         let replay = AgentChatStore(source: SmoothChatTests.Silent())
         replay.nextFrame = nil
         replay.apply(.batch((0..<60).flatMap { SmoothChatTests.turn($0) }))
         list.show(store: replay)
+        await transcript.settle()
+        // Then a reload that changes nothing: the last update while away redraws no row itself, so
+        // only the redraws kept from the replay's reload can draw the rows on screen.
+        list.reload()
         await transcript.settle()
         #expect(list.layout.items.count == list.collectionView.numberOfItems(inSection: 0),
                 "off screen the layout counts \(list.layout.items.count) rows, the collection view \(list.collectionView.numberOfItems(inSection: 0))")
