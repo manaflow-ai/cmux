@@ -72,8 +72,8 @@ struct CatalogColorPage: View {
                     .padding(12)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color(catalogRGBA: palette.bg), in: RoundedRectangle(cornerRadius: t.radiusCodeBox, style: .continuous))
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 4) {
-                    ForEach(Array(palette.ansi.enumerated()), id: \.offset) { index, value in
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 30), spacing: 4)], spacing: 4) {
+                    ForEach(Array(palette.ansi.enumerated()), id: \.offset) { index, value in // visible-only: a fixed catalog sample of at most 30 items
                         VStack(spacing: 2) {
                             RoundedRectangle(cornerRadius: 4).fill(Color(catalogRGBA: value)).frame(height: 28)
                                 .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(t.cardStroke, lineWidth: 0.5))
@@ -318,7 +318,7 @@ struct CatalogIconsPage: View {
     var body: some View {
         CatalogGroup(id: "symbols", title: "SF Symbols in use", note: "Monochrome in label; filled only when selected", t: t) {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], spacing: 12) {
-                ForEach(Self.symbols, id: \.self) { name in
+                ForEach(Self.symbols, id: \.self) { name in // visible-only: a fixed catalog sample of at most 30 items
                     VStack(spacing: 4) {
                         Image(systemName: name).font(.system(.body)).foregroundStyle(t.label).frame(height: 24)
                         Text(verbatim: name).font(.system(size: 9).monospaced()).foregroundStyle(t.label3).lineLimit(1) // design-literal: catalog caption

@@ -105,7 +105,7 @@ struct CatalogBackdrop: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            ForEach(Array(CatalogColors.team.prefix(7).enumerated()), id: \.offset) { _, entry in
+            ForEach(Array(CatalogColors.team.prefix(7).enumerated()), id: \.offset) { _, entry in // visible-only: a fixed catalog sample of at most 30 items
                 t.color(entry.1).opacity(0.55)
             }
         }

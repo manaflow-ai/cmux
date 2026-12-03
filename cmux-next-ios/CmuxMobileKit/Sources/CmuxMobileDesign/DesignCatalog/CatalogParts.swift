@@ -317,7 +317,7 @@ struct CatList<Content: View>: View {
         let shape = RoundedRectangle(cornerRadius: grouped ? t.radiusGroup : 0, style: .continuous)
         Group(subviews: content()) { rows in
             VStack(spacing: 0) {
-                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in
+                ForEach(Array(rows.enumerated()), id: \.offset) { index, row in // visible-only: a fixed catalog sample of at most 30 items
                     row
                     if index < rows.count - 1 {
                         Rectangle().fill(t.separator).frame(height: t.hairline).padding(.leading, grouped ? 52 : 60)

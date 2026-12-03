@@ -92,7 +92,7 @@ struct CatMenuList: View {
                 Text(verbatim: header).font(.footnote).foregroundStyle(t.label2).padding(.horizontal, 16).padding(.vertical, 8)
                 Divider()
             }
-            ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+            ForEach(Array(items.enumerated()), id: \.offset) { index, item in // visible-only: a fixed catalog sample of at most 30 items
                 if item.3 && index > 0 { Rectangle().fill(t.separator).frame(height: 6).opacity(0.4) }
                 HStack(spacing: 10) {
                     Image(systemName: "checkmark").opacity(item.2 ? 1 : 0).frame(width: 16)
