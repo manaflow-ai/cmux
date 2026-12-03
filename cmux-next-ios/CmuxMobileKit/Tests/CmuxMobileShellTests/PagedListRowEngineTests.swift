@@ -206,8 +206,29 @@ import UIKit
         host.settle()
         #expect(host.list.newest.unseen == 3)
         #expect(host.list.newest.isAway)
+        // The host's jump: it follows again, moves to the newest row and says it moved the reader.
+        // Flipping `follows` alone is read at no update, layout pass or scroll step (the red at
+        // d28df55a): the jump is what the list hears.
         host.following = true
+        host.collectionView.contentOffset.y = max(0, host.collectionView.contentSize.height - host.collectionView.bounds.height)
+        host.list.readerMoved()
         host.settle()
+        #expect(host.list.newest.unseen == 0)
+    }
+
+    @Test func aJumpThatMovesNoOffsetStillClearsTheArrivals() {
+        let host = Host()
+        defer { host.close() }
+        // The reader stays at the newest end while the host stops following (a find held the rows),
+        // and rows arrive: the host's jump back moves no offset, so no scroll step reads it.
+        host.following = false
+        host.list.readerMoved()
+        host.rows += (0 ..< 2).map { Row(id: 4000 + $0) }
+        host.show()
+        host.settle()
+        #expect(host.list.newest.unseen == 2)
+        host.following = true
+        host.list.readerMoved()
         #expect(host.list.newest.unseen == 0)
     }
 
