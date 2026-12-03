@@ -217,7 +217,8 @@ plain list's rows with the screen's own UIKit content configuration (its content
 place as rows scroll) at the height the screen gives for the width, with no hosting view and no
 SwiftUI sizing pass per row; a nil height is measured by Auto Layout. For rows the screen lays out
 itself, off the main thread (the Feed's TextKit rows). `row` is not used for them, the rows draw their
-own pressed state, and an `.insetGrouped` list ignores it. Swipe actions, the context menu and edit mode
+own pressed state, and an `.insetGrouped` list ignores it. `height` gets the cell's width (a list that
+edits shows the delete control inside it: give a nil height there, or a height that fits both). Swipe actions, the context menu and edit mode
 work as for SwiftUI rows.
 
 ## Holding updates
