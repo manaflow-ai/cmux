@@ -27,6 +27,11 @@ $HOME/.gemini/antigravity-cli (`rj-login` there), it reports to the hooks as `an
 (`model`), and it writes each turn's model label into its conversation file
 (`conversations/<id>.db`, table `gen_metadata`, protobuf field 1.21), the file a resume after a
 reboot reads the conversation's own model from.
+With RJ_NO_HOOKS set (`restore-journey.py --agy-no-hooks`), it reports to no hook: the daemon must
+learn its session as it does for an agy whose hooks were never installed, from the presence lock
+the agy process holds open (`presence/<id>.lock`). The journey's `agy` wrapper is then that
+process: it holds the lock and runs this stand-in as its child, with RJ_SESSION naming the
+conversation it locked.
 Each start and answer is also one JSON line in RJ_AGENT_LOG (the journey reads that, not the
 screen, whose lines wrap): {"event": "start"|"answer", "provider", "session", "resumed",
 "flags", "signed_in", "hook", "pid", "text"}.
@@ -169,7 +174,7 @@ def main():
             signed_in=True, missing=True, pid=os.getpid())
         print(f"No conversation found with session ID: {session}", flush=True)
         return 1
-    session = session or str(uuid.uuid4())
+    session = session or os.environ.get("RJ_SESSION") or str(uuid.uuid4())
     path = os.path.join(store, session)
     if not resumed:
         open(path, "a").close()
@@ -178,7 +183,10 @@ def main():
     if provider == "agy":
         payload["conversation_id"] = session
         agy_turn(session, model)
-    hook = report_session_start("antigravity" if provider == "agy" else provider, payload)
+    if os.environ.get("RJ_NO_HOOKS"):
+        hook = "off (RJ_NO_HOOKS)"
+    else:
+        hook = report_session_start("antigravity" if provider == "agy" else provider, payload)
     log(event="start", provider=provider, session=session, resumed=resumed, flags=" ".join(flags),
         signed_in=True, hook=hook, pid=os.getpid(), model=model)
     if resumed:
