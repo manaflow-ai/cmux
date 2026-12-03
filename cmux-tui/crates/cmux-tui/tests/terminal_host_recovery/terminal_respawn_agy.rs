@@ -56,7 +56,7 @@ fn write_conversation(home: &Path, older: &str, newest: &str) {
 fn a_respawned_terminal_resumes_its_agy_session_on_its_own_model() {
     use std::os::unix::fs::PermissionsExt as _;
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("respawn-agy");
+    let mut harness = respawn_harness_unstarted("respawn-agy");
     let home = harness.dir.join("agy-home");
     write_conversation(&home, "Gemini 4 Carbon (Low)", "Gemini 4 Neon (High)");
     let bin_dir = harness.dir.join("agent-bin");

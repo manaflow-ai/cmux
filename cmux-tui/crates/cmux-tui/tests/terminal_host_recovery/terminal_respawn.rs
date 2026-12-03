@@ -13,6 +13,23 @@ use super::*;
 
 const MARKER: &str = "session restored (previous process ended)";
 
+/// A harness not started yet whose daemon runs with lazy start off
+/// (`CMUX_TUI_LAZY_START=0`). On by default since #62069, lazy start starts
+/// a new workspace's shell only when it is shown, with a `user_restart`
+/// respawn line, and these tests count respawn lines from the first shell.
+fn respawn_harness_unstarted(name: &str) -> RecoveryHarness {
+    let mut harness = RecoveryHarness::start_unstarted(name);
+    harness.extra_env.push(("CMUX_TUI_LAZY_START".into(), "0".into()));
+    harness
+}
+
+/// [`respawn_harness_unstarted`], started.
+fn respawn_harness(name: &str) -> RecoveryHarness {
+    let mut harness = respawn_harness_unstarted(name);
+    harness.restart();
+    harness
+}
+
 /// A terminal running the user's default shell, with shell integration, in
 /// a new workspace named `name`: (internal terminal id, incarnation,
 /// surface).
@@ -134,7 +151,7 @@ fn kill_current_shell_and_host(harness: &RecoveryHarness, terminal_id: &str) {
 #[test]
 fn a_killed_shell_and_host_respawn_the_terminal_in_place() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("respawn-live");
+    let harness = respawn_harness("respawn-live");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "live");
     // Short, so `echo` of it never wraps on an 80-column screen.
     let cwd = PathBuf::from(format!("/tmp/cmux-rsp-{}", std::process::id()));
@@ -176,7 +193,7 @@ fn a_killed_shell_and_host_respawn_the_terminal_in_place() {
 #[test]
 fn a_host_that_died_without_a_daemon_is_respawned_at_the_next_start() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("respawn-restart");
+    let mut harness = respawn_harness("respawn-restart");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "reboot");
     send_line(&harness.socket, surface, "echo checkpoint-marker");
     wait_for_screen(&harness.socket, surface, "checkpoint-marker\n");
@@ -225,7 +242,7 @@ fn a_host_that_died_without_a_daemon_is_respawned_at_the_next_start() {
 #[test]
 fn a_terminated_daemon_keeps_the_screen_for_a_respawn_after_a_reboot() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("respawn-reboot-screen");
+    let mut harness = respawn_harness("respawn-reboot-screen");
     let (_, _, busy) = start_default_shell(&harness, "busy");
     send_line(&harness.socket, busy, "while :; do echo busy; sleep 0.005; done");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "reboot");
@@ -264,7 +281,7 @@ fn rename_tab(harness: &RecoveryHarness, surface: u64, workspace: &str, name: &s
 #[test]
 fn a_renamed_tab_keeps_its_name_when_its_terminal_respawns_after_a_reboot() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("respawn-reboot-name");
+    let mut harness = respawn_harness("respawn-reboot-name");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "renamed-reboot");
     rename_tab(&harness, surface, "renamed-reboot", "rj-renamed");
     let (_, record) = wait_for_host_records(&harness.host_root(), 1).remove(0);
@@ -284,7 +301,7 @@ fn a_renamed_tab_keeps_its_name_when_its_terminal_respawns_after_a_reboot() {
 #[test]
 fn a_renamed_tab_keeps_its_name_when_its_terminal_respawns_in_place() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("respawn-live-name");
+    let harness = respawn_harness("respawn-live-name");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "renamed-live");
     rename_tab(&harness, surface, "renamed-live", "rj-renamed");
 
@@ -318,7 +335,7 @@ fn host_running(pid: u32) -> bool {
 #[test]
 fn a_host_that_ended_at_the_orphan_grace_is_respawned_at_the_next_start() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("respawn-orphan");
+    let mut harness = respawn_harness_unstarted("respawn-orphan");
     harness.extra_env.push(("CMUX_TUI_HOST_ORPHAN_GRACE_SECS".into(), "2".into()));
     harness.restart();
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "orphan");
@@ -348,7 +365,7 @@ fn a_host_that_ended_at_the_orphan_grace_is_respawned_at_the_next_start() {
 #[test]
 fn an_unadoptable_host_that_dies_without_a_record_is_respawned() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("respawn-unadoptable");
+    let mut harness = respawn_harness("respawn-unadoptable");
     let (terminal_id, incarnation, _) = start_default_shell(&harness, "unadoptable");
     let (record_path, record) = wait_for_host_records(&harness.host_root(), 1).remove(0);
     harness.sigkill();
@@ -392,7 +409,7 @@ fn an_unadoptable_host_that_dies_without_a_record_is_respawned() {
 /// PATH that prints `resumed:` and its arguments.
 fn agent_harness(name: &str, settings: Option<&str>) -> RecoveryHarness {
     use std::os::unix::fs::PermissionsExt as _;
-    let mut harness = RecoveryHarness::start_unstarted(name);
+    let mut harness = respawn_harness_unstarted(name);
     let bin_dir = harness.dir.join("agent-bin");
     fs::create_dir_all(&bin_dir).expect("agent bin dir");
     let claude = bin_dir.join("claude");
@@ -533,7 +550,7 @@ fn a_non_interactive_run_whose_first_applied_hook_is_a_prompt_is_not_resumed() {
 fn non_interactive_run_is_not_resumed(name: &str, hooks: &[(&str, &str)]) {
     use std::os::unix::fs::PermissionsExt as _;
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start(&format!("respawn-{name}"));
+    let harness = respawn_harness(&format!("respawn-{name}"));
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, name);
     let public_id = tab_named(&harness, name)["terminal_resource_id"]
         .as_str()
@@ -602,7 +619,7 @@ const MUSE_SESSION: &str = "01a14ec1-9cca-7b72-832c-5148ab7bcd41";
 fn a_respawned_terminal_resumes_its_muse_session_without_its_input_frame() {
     use std::os::unix::fs::PermissionsExt as _;
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("respawn-muse");
+    let mut harness = respawn_harness_unstarted("respawn-muse");
     let bin_dir = harness.dir.join("agent-bin");
     fs::create_dir_all(&bin_dir).expect("agent bin dir");
     let path = std::env::var("PATH").unwrap_or_default();
@@ -680,7 +697,7 @@ fn a_respawned_terminal_resumes_its_muse_session_without_its_input_frame() {
 #[test]
 fn a_command_tab_names_its_command_after_a_daemon_restart_without_secrets() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start("respawn-argv");
+    let mut harness = respawn_harness("respawn-argv");
     let entropy = "Zx9Qw2Lp7Rt4Vb8Nm3Kj6Hg1Fd5Sa0YcXeUiOo";
     let tabs = [
         ("argv", serde_json::json!(["/bin/sh", "-c", "echo ran-$((6*7)); sleep 600", "cmuxargv"])),
@@ -813,7 +830,7 @@ fn a_command_tab_names_its_command_after_a_daemon_restart_without_secrets() {
 #[test]
 fn a_shell_that_exits_is_not_respawned() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("respawn-exit");
+    let harness = respawn_harness("respawn-exit");
     let created = request(
         &harness.socket,
         serde_json::json!({"id":1,"cmd":"run","argv":["/bin/sh"],"new_workspace":true,"name":"exit"}),
@@ -854,7 +871,7 @@ fn a_shell_that_exits_is_not_respawned() {
 #[test]
 fn a_close_after_a_host_loss_is_never_respawned() {
     let _exclusive = exclusive_process_test();
-    let mut harness = RecoveryHarness::start_unstarted("respawn-close");
+    let mut harness = respawn_harness_unstarted("respawn-close");
     let mut command = harness.daemon_command();
     command.env("CMUX_TUI_TEST_RESPAWN_DELAY_MS", "2000");
     harness.child = Some(command.spawn().expect("spawn the daemon"));
@@ -889,7 +906,7 @@ mod tab_restart;
 #[test]
 fn a_respawned_terminal_offers_the_resume_command_a_person_set() {
     let _exclusive = exclusive_process_test();
-    let harness = RecoveryHarness::start("respawn-resume");
+    let harness = respawn_harness("respawn-resume");
     let (terminal_id, incarnation, surface) = start_default_shell(&harness, "resume");
     let identify = request(&harness.socket, serde_json::json!({"cmd":"identify"}));
     assert!(
