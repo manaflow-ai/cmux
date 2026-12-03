@@ -73,7 +73,8 @@ extension AcpmuxHub {
         }
         guard next != previous else { return }
         sessions = next
-        onWatchEvent?(.sessionsLoaded(Array(next.values)))
+        capSessions()
+        onWatchEvent?(.sessionsLoaded(Array(sessions.values)))
     }
 }
 

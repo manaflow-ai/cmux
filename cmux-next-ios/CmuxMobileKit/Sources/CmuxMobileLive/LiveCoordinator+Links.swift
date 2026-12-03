@@ -172,6 +172,8 @@ extension LiveCoordinator {
                 session.schedulePendingSync(chats: [changed.id])
             case .sessionsChanged(let followed):
                 session.schedulePendingSync(chats: Set(followed.changed.keys).union(followed.gone))
+            case .sessionsRead(let read):
+                session.schedulePendingSync(chats: Set(read.map(\.id)))
             case .permissionPending(let id, _, _), .permissionResolved(let id):
                 session.schedulePendingSync(chats: [id])
             }
