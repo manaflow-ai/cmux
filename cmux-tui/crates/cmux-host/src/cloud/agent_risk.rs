@@ -75,6 +75,12 @@ pub const ACTIONS: &[Action] = &[
         what: "Message your agent",
     },
     Action {
+        id: "web-browser",
+        verb: Some("web-browser"),
+        class: Class::Free,
+        what: "Browse with the machine's own Chrome",
+    },
+    Action {
         id: "keep-awake-long",
         verb: Some("keep-awake"),
         class: Class::Money,
