@@ -227,6 +227,8 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
         // move by `delta`. Move the viewport with it.
         let readerTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         guard original.frame.minY < readerTop - 0.5 else { return context }
+        // SCRATCH (I8 mutation check): the layout's own correction is off too.
+        if ProcessInfo.processInfo.environment["NEVER_SET_I8"] == nil { return context }
         context.contentOffsetAdjustment = CGPoint(x: 0, y: delta)
         corrections += 1
         corrected?(delta, preferred)
@@ -1505,6 +1507,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A move that cancels a shift (putting the reader back): not explained, so a correction that
     /// misses shows up in the measure.
     private func correctOffset(by delta: CGFloat) {
+        // SCRATCH (I8 mutation check, never merged): no correction puts the reader back.
+        return
         corrections += 1
         collectionView.contentOffset.y += delta
         corrections -= 1
