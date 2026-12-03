@@ -326,6 +326,47 @@ import UIKit
         #expect(worst <= 0.5, "older pages laid out late moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
     }
 
+    /// A memory warning while older pages land above a reader and a turn streams below (a loaded
+    /// host's simulator sends them, and the stream-and-prepend test moved the reader 161 to 165 pt
+    /// only on slow runs): the turns above the reader go to disk, and the row being read stays.
+    @Test func aMemoryWarningWhilePagesLandAndATurnStreamsMovesNothingTheReaderReads() async throws {
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
+        defer { transcript.window.isHidden = true }
+        let list = transcript.controller.transcriptList
+        transcript.store.apply(.batch(SmoothChatTests.turn(90, finished: false)))
+        await transcript.settle()
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        let before = try #require(transcript.reading())
+        var log: [String] = []
+        func moved(_ step: String) -> CGFloat {
+            let y = list.layout.top(of: before.id).map { $0 - transcript.scroll.contentOffset.y }
+            log.append("\(step): readerY=\(y.map { String(format: "%.2f", $0) } ?? "gone") offset=\(String(format: "%.1f", transcript.scroll.contentOffset.y)) "
+                + "applies=\(list.applies) layout=\(list.layout.items.count) turns=\(transcript.store.turns.first?.id ?? "-")..\(transcript.store.turns.last?.id ?? "-") "
+                + "disk=\(transcript.store.turnsOnDisk) loadingEarlier=\(transcript.store.isLoadingEarlier)")
+            return y.map { abs($0 - before.y) } ?? .infinity
+        }
+        var worst: CGFloat = 0
+        var spilled = 0
+        for page in 0 ..< 3 {
+            for n in 0 ..< 20 {
+                transcript.store.apply(.update(.agentMessageChunk(text: " token \(page)-\(n)\n\n- item \(n)", messageId: "m90")))
+            }
+            let first = 30 - (page + 1) * 10
+            transcript.store.apply(.earlierPage((first ..< first + 10).flatMap { SmoothChatTests.turn($0) }, hasEarlier: page < 2))
+            worst = max(worst, moved("page \(page) landed in the store"))
+            let disk = transcript.store.turnsOnDisk
+            list.relieveMemoryPressure()
+            spilled += transcript.store.turnsOnDisk - disk
+            worst = max(worst, moved("page \(page) memory warning"))
+            await transcript.settle()
+            worst = max(worst, moved("page \(page) settled"))
+        }
+        Attachment.record(log.joined(separator: "\n"), named: "memory-warning-trace.txt")
+        try #require(spilled > 0, "the memory warnings sent no turn to disk: the test changes nothing\n\(log.joined(separator: "\n"))")
+        #expect(worst <= 0.5, "a memory warning while pages landed moved the row being read \(worst) pt\n\(log.joined(separator: "\n"))")
+    }
+
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
     /// streams below them. The layout's own correction and PagedList's anchor both run then.
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
