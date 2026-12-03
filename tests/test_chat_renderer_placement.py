@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -67,6 +68,34 @@ class SignedNightlyTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "invalid seal"):
                     PROBE.run(Mock(), Mock(), {}, app)
                 verify.assert_called_once_with(app)
+
+    def test_signed_candidate_commit_must_match_before_launch(self):
+        expected = "a123456789" * 4
+        with tempfile.TemporaryDirectory() as root, patch.object(PROBE, "signed_nightly", return_value={}):
+            app = Path(root) / "Candidate.app"
+            (app / "Contents").mkdir(parents=True)
+            info_path = app / "Contents/Info.plist"
+            fleet, smoke = Mock(), Mock()
+            for mismatched in ("b123456789" * 4, "a12345", "unknown"):
+                with self.subTest(mismatched=mismatched):
+                    info_path.write_bytes(plistlib.dumps({"CMUXCommit": mismatched}))
+                    with self.assertRaisesRegex(RuntimeError, "signed Nightly has CMUXCommit"):
+                        PROBE.run(fleet, smoke, {}, app, expected_commit=expected)
+            fleet.load.assert_not_called()
+            smoke.live_copies.assert_not_called()
+
+            info_path.write_bytes(plistlib.dumps({"CMUXCommit": expected[:7], "CFBundleVersion": "1"}))
+            with self.assertRaisesRegex(RuntimeError, "Nightly does not bundle acpmux"):
+                PROBE.run(fleet, smoke, {}, app, expected_commit=expected)
+
+    def test_dmg_requires_a_full_expected_app_commit(self):
+        for commit_args, message in (([], "--dmg requires --expected-app-commit"),
+                                     (["--expected-app-commit", "a" * 7], "full 40-character")):
+            with self.subTest(commit_args=commit_args), patch("sys.stderr", new_callable=io.StringIO) as stderr:
+                with self.assertRaises(SystemExit) as thrown:
+                    PROBE.main(["--dmg", "sha256:" + "a" * 64, *commit_args])
+                self.assertEqual(thrown.exception.code, 2)
+                self.assertIn(message, stderr.getvalue())
 
     def test_digest_is_validated_and_mount_is_detached_when_probe_fails(self):
         smoke = Mock()
@@ -173,7 +202,7 @@ class PlacementExitTests(unittest.TestCase):
             with self.subTest(phases=phases), patch.object(PROBE.sys, "platform", "darwin"), \
                     patch.object(PROBE.importlib.util, "module_from_spec") as loader, \
                     patch.object(PROBE.importlib.util, "spec_from_file_location"), \
-                    patch.object(PROBE, "run", side_effect=lambda _fleet, _smoke, receipt, _app: receipt.update(phases)), \
+                    patch.object(PROBE, "run", side_effect=lambda _fleet, _smoke, receipt, _app, **_kw: receipt.update(phases)), \
                     patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 loader.return_value.fleet_refusal.return_value = None
                 self.assertEqual(PROBE.main([]), int(bool(error)))

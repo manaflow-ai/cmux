@@ -6,7 +6,8 @@ candidate already in the fleet artifact store, use the reviewed probe ref:
 
     cmux-ci run --class light --measurement --display \
       --script scripts/measure/chat-renderer-placement.sh --ref SHA \
-      --arg=--dmg=sha256:HEX --arg=--reserve-measured --timeout 2400
+      --arg=--dmg=sha256:HEX --arg=--expected-app-commit=APP_SHA \
+      --arg=--reserve-measured --timeout 2400
 
 Omit --reserve-measured for the stock control. Stage the measured chats
 unfocused, then focus the composer and start four synthetic peer streams, as
@@ -331,12 +332,17 @@ def nightly_app(app=None):
     raise RuntimeError("Nightly is not installed on this worker")
 
 
-def run(fleet, smoke, receipt, app=None):
+def run(fleet, smoke, receipt, app=None, *, expected_commit=None):
     app = nightly_app(app)
     signature = signed_nightly(app)
     with (app / "Contents/Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     stamp = (info.get("CMUXCommit"), info.get("CFBundleVersion"))
+    if expected_commit is not None:
+        actual_commit = stamp[0]
+        if (not isinstance(actual_commit, str) or not re.fullmatch(r"[0-9a-f]{7,40}", actual_commit)
+                or not expected_commit.startswith(actual_commit)):
+            raise RuntimeError(f"signed Nightly has CMUXCommit {actual_commit!r}, expected {expected_commit}")
     if not all(stamp):
         raise RuntimeError("Nightly is missing its commit or version stamp")
     acpmux = next((app / path for path in ("Contents/Resources/bin/acpmux", "Contents/MacOS/acpmux", "Contents/Helpers/acpmux")
@@ -392,8 +398,13 @@ def main(argv=None):
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--app", type=Path, help="read one explicit signed Nightly bundle instead of the installed Nightly")
     source.add_argument("--dmg", help="read a signed Nightly from an exact sha256:<digest> fleet artifact")
+    parser.add_argument("--expected-app-commit", help="full source commit from the candidate's build receipt (required with --dmg)")
     parser.add_argument("--reserve-measured", action="store_true", help="try the reservation fixture only on the scratch copy")
     args = parser.parse_args(argv)
+    if args.dmg is not None and args.expected_app_commit is None:
+        parser.error("--dmg requires --expected-app-commit")
+    if args.expected_app_commit is not None and not re.fullmatch(r"[0-9a-f]{40}", args.expected_app_commit):
+        parser.error("--expected-app-commit takes a full 40-character lowercase Git SHA")
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
     fleet = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fleet)
@@ -406,8 +417,10 @@ def main(argv=None):
         smoke = fleet.load("fresh_home_launch_smoke", ROOT / "scripts/ci/fresh_home_launch_smoke.py")
         if args.dmg is not None:
             receipt["dmg_digest"] = args.dmg
+        if args.expected_app_commit is not None:
+            receipt["expected_app_commit"] = args.expected_app_commit
         with mounted_nightly(args.dmg, smoke) if args.dmg is not None else nullcontext(args.app) as app:
-            run(fleet, smoke, receipt, app)
+            run(fleet, smoke, receipt, app, expected_commit=args.expected_app_commit)
         no_load = [phase for phase in ("pair", "all_tabs")
                    if receipt.get(phase, {}).get("streams_advanced") is not True]
         if no_load:
