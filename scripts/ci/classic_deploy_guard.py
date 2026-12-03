@@ -34,17 +34,18 @@ included). The live commit is read from Vercel (`deploy_guard.production_domain`
 READY, was deployed from an edited tree, belongs to another Vercel project, is not older than the push, or is not
 newer than the green baseline, the green baseline stays. Anyone who can set it can deploy production directly, so
 trusting it grants nothing new; it also means a hand deploy of a main commit approves every commit up to it (a CLI
-deploy names its checkout's commit, prebuilt or not).
+deploy names its checkout's commit, prebuilt or not). While the live commit's own push run has not finished (it may
+still refuse it), the green baseline stays. Accepted trade-off: a refused commit whose deploy went live before the
+cancel step reached it passes the next push unless production is rolled back first (the cancel step's failure says
+so).
 
 The docs role (docs-channels.yml) judges from its own last green docs-channels run (`--baseline-workflow`), which a
 green push run cannot move, and reads the same live cmux.com commit: what classic production serves is approved for
 the docs projects too, which build the same tree. So the docs projects never get a commit that is neither approved
-nor already served by cmux.com. Without that read (2026-11-15 to 2026-12-02) the docs role judged every commit
-since the seed, and refused commits production had long served blocked every docs deploy for good; one,
-d421b4bf6c6d, was a direct push that no label can approve. While the live
-commit's own push run has not finished (it may still refuse it), the green baseline stays. Accepted trade-off: a
-refused commit whose deploy went live before the cancel step reached it passes the next push unless production is
-rolled back first (the cancel step's failure says so).
+nor already served by cmux.com; served includes a hand deploy and a refused commit that went live before its cancel
+(the trade-off above holds for the docs projects too). Without that read (2026-11-15 to 2026-12-02) the docs role
+judged every commit since the seed, and refused commits production had long served blocked every docs deploy for
+good; one, d421b4bf6c6d, was a direct push that no label can approve.
 
 A push that does not contain the baseline (a history rewrite) is refused, since its commits cannot all be listed.
 
