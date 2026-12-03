@@ -369,6 +369,7 @@ jobs:
           sparse-checkout: |
             /scripts/ci/nightly-publication-marker.py
             /scripts/ci/app_input_digest.py
+            /scripts/ci/result_key.py
             /scripts/ci/nightly-steps/decide-shadow-app-input-digest.sh
             /scripts/ci/timeout.sh
             /.node-version

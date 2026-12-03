@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""The one result key (scripts/ci/result_key.py, cmuxterm-hq RFD 0217 part 2).
+
+ci_steps.step_key and compile_rust_inputs_key.py key with it, so one encoding covers the `ci/run` steps and the
+fast-gates compile. Moving step_key onto it keeps every stored key; the compile's declared inputs (its step in
+ci/steps.d) are the job files compile_rust_inputs_key.py listed in code before.
+"""
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts/ci"))
+
+
+def load(name: str):
+    spec = importlib.util.spec_from_file_location(name, ROOT / f"scripts/ci/{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+result_key = load("result_key")
+ci_steps = load("ci_steps")
+compile_key = load("compile_rust_inputs_key")
+git_tree = compile_key.git_tree
+
+# compile_rust_inputs_key.py's JOB_FILES before its inputs moved into the step table (#70885).
+JOB_FILES_BEFORE = (
+    ".github/workflows/cmux-next-fast-gates.yml",
+    ".github/scripts/cmux-tui-clippy-changed.py",
+    ".github/scripts/cmux-tui-fmt-changed.py",
+    "scripts/cmux-next/rust_panic_ratchet.py",
+    "scripts/ci/compile_rust_inputs_key.py",
+    "scripts/ci/cargo_test_verdict.py",
+    "scripts/ci/affected-jobs.json",
+    ".github/actions/tree-result",
+    "scripts/ci/tree_result.py",
+)
+
+
+class DigestTest(unittest.TestCase):
+    def test_the_encoding_is_step_keys_own(self):
+        # ci_steps.step_key hashed exactly this before it moved here: the store's keys stay valid.
+        doc = {"v": 1, "step": {"name": "x", "inputs": ("a/**",)}, "files": [["a/b", "100644", "f" * 40]],
+               "changed": None, "machine": {"RUNNER_OS": "Linux"}}
+        raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
+        self.assertEqual(result_key.digest(doc), hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest())
+
+    def test_literal_paths(self):
+        self.assertEqual(result_key.literal_paths(["a/b.py", "dir/**", "d/"]), ["a/b.py", "dir", "d"])
+        for bad in ("a/*.py", "**", "a/[x]"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                result_key.literal_paths([bad])
+
+    def test_every_part_of_the_key_moves_it(self):
+        files = [["a", "100644", "1" * 40]]
+        base = result_key.result_key("s", files, version="1")
+        for other in (result_key.result_key("t", files, version="1"),
+                      result_key.result_key("s", [["a", "100644", "2" * 40]], version="1"),
+                      result_key.result_key("s", files, version="2"),
+                      result_key.result_key("s", files, version="1", extra={"packages": ["p"]}),
+                      result_key.result_key("s", files, version="1", machine={"RUNNER_ARCH": "ARM64"})):
+            self.assertNotEqual(other, base)
+
+
+class TreeFilesTest(unittest.TestCase):
+    def test_a_symlink_is_its_targets_content_and_a_missing_path_is_absent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            git = lambda *a: subprocess.run(["git", "-C", tmp, *a], check=True, capture_output=True)  # noqa: E731
+            git("init", "-q", "-b", "main")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "t")
+            (root / "target.txt").write_text("one\n")
+            (root / "link").symlink_to("target.txt")
+            git("add", "-A")
+            git("commit", "-q", "-m", "x")
+            with git_tree.GitTree(root) as tree:
+                before = result_key.tree_files(tree, ["link", "gone"])
+            self.assertEqual(before[0][0], "gone")
+            self.assertEqual(before[0][1], "absent")
+            self.assertEqual(before[1][1], "100644")
+            (root / "target.txt").write_text("two\n")
+            git("commit", "-q", "-am", "y")
+            with git_tree.GitTree(root) as tree:
+                self.assertNotEqual(result_key.tree_files(tree, ["link", "gone"]), before)
+
+
+class DeclaredStepTest(unittest.TestCase):
+    def test_the_compile_step_declares_the_job_files_it_listed_in_code(self):
+        declared = set(compile_key.job_files())
+        self.assertLessEqual(set(JOB_FILES_BEFORE), declared)
+        self.assertEqual(declared - set(JOB_FILES_BEFORE), {"scripts/ci/result_key.py"})
+
+    def test_the_compile_step_is_its_workflows_and_names_a_real_job(self):
+        step = ci_steps.load().steps[compile_key.STEP]
+        self.assertEqual(step.workflow, ".github/workflows/cmux-next-fast-gates.yml")
+        self.assertIn("compile-rust:", (ROOT / step.workflow).read_text(encoding="utf-8"))
+        for path in result_key.literal_paths(step.inputs):
+            self.assertTrue((ROOT / path).exists(), path)
+
+    def test_a_table_that_does_not_load_is_no_key(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = Path(tmp) / "steps.toml"
+            bad.write_text("[jobs]\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                compile_key.job_files(bad)
+
+
+class MovedCallersTest(unittest.TestCase):
+    """Per-crate keys and the app input digest key through result_key too (RFD 0217 part 2)."""
+
+    def test_a_crate_key_keeps_its_stored_value(self):
+        crate_results = load("crate_results")
+
+        class Ws:
+            files = {"cmux-tui/crates/a/src/lib.rs": ("100644", "1" * 40), "cmux-tui/Cargo.lock": ("100644", "2" * 40)}
+
+            def inputs(self, _folder):
+                return sorted(self.files)
+
+        context = {"step": {"name": "x"}, "machine": {}}
+        doc = {"v": crate_results.CRATE_KEY_VERSION, "crate": "a", "targets": {"flags": ["--lib"], "tests": ["t"]},
+               "context": context, "files": [[p, *Ws.files[p]] for p in sorted(Ws.files)]}
+        before = hashlib.sha256(json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
+                                .encode("utf-8", "surrogateescape")).hexdigest()
+        self.assertEqual(crate_results.crate_key(Ws(), "cmux-tui/crates/a", "a", ["--lib"], ["t"], context), before)
+        self.assertIn("scripts/ci/result_key.py", crate_results.SHARED)
+
+    def test_the_app_input_digest_is_the_app_build_steps_result_key(self):
+        app = load("app_input_digest")
+        entries = {"Sources/a.swift": ("100644", "blob", "3" * 40), "docs/x.md": ("100644", "blob", "4" * 40),
+                   "ghostty": ("160000", "commit", "5" * 40)}
+        original = app.tree_entries
+        try:
+            app.tree_entries = lambda _rev: entries
+            got = app.digest_for("HEAD", fixed_ci=set())
+        finally:
+            app.tree_entries = original
+        want = result_key.result_key("app-build", [["Sources/a.swift", "100644", "3" * 40],
+                                                   ["ghostty", "160000", "5" * 40]], version=app.SCHEMA)
+        self.assertEqual(got, want)  # docs/ is denied: not an input
+
+
+class SizeColumnTest(unittest.TestCase):
+    """The `size` column (RFD 0217 part 4) is filled in from the autocloud step-sizing path: filling it in must reuse
+    every stored green, so it is not in the key; a malformed size is refused when the table loads."""
+
+    def test_size_is_not_in_the_key(self):
+        from dataclasses import replace
+
+        table = ci_steps.load()
+        step = next(s for s in table.steps.values() if not s.workflow)
+        files = [("a", "100644", "0" * 40)]
+        keys = {ci_steps.step_key(replace(step, size=size), table, files, "t", None, {}) for size in ("", "8c32g")}
+        self.assertEqual(len(keys), 1)
+        self.assertIn("size", result_key.UNKEYED_FIELDS)
+
+    def test_a_bad_size_is_refused(self):
+        path = ROOT / "ci/steps.toml"
+        doc = ci_steps.merge_entries(ci_steps.tomllib.loads(path.read_text(encoding="utf-8")),
+                                     ci_steps.entry_texts(path))
+        name = next(iter(doc["step"]))
+        doc["step"][name]["size"] = "big"
+        with self.assertRaises(ci_steps.TableError):
+            ci_steps.parse(doc)
+
+
+if __name__ == "__main__":
+    unittest.main()

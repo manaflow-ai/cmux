@@ -211,6 +211,14 @@ class Step:
     # A repo file of globs, one a line (`#` comments), added to `inputs`: a list a check keeps exact because it is
     # derived (ci/test-reads.txt, scripts/ci/python_tests_reading_changes.py --write), not kept by hand.
     inputs_from: str = ""
+    # The workflow that runs this step in a job of its own, until the step moves into `ci/run` (RFD 0217: the table
+    # declares every step's inputs, so one result key covers it). `ci/run` never routes, shards or runs such a step;
+    # its workflow computes its key (scripts/ci/result_key.py) from the inputs declared here.
+    workflow: str = ""
+    # The machine size the step asks the scheduler for (RFD 0217 part 4; sizes come from the autocloud step-sizing
+    # path, 2026-11-29). Empty: the job's default machine. Not in the result key (result_key.UNKEYED_FIELDS): a bigger
+    # machine gives the same result, so filling this column in reuses every stored green.
+    size: str = ""
 
 
 TIERS = ("pr", "push")
@@ -293,6 +301,8 @@ def parse(doc: dict) -> Table:
             nightly=tuple(raw.get("nightly", ())),
             land_gate=raw.get("land_gate", False),
             inputs_from=raw.get("inputs_from", ""),
+            workflow=raw.get("workflow", ""),
+            size=raw.get("size", ""),
         )
         if step.inputs_from:
             listed = ROOT / step.inputs_from
@@ -301,6 +311,11 @@ def parse(doc: dict) -> Table:
             step = replace(step, inputs=step.inputs + tuple(
                 line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
                 if line.strip() and not line.startswith("#")))
+        if step.workflow and (not isinstance(step.workflow, str) or not re.fullmatch(
+                r"\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml", step.workflow)):
+            raise TableError(f"step {name}: `workflow` names the .github/workflows/ file that runs it")
+        if step.size and (not isinstance(step.size, str) or not re.fullmatch(r"[0-9]+c[0-9]+g", step.size)):
+            raise TableError(f"step {name}: `size` is COREScRAMg, e.g. 8c32g")
         if step.tier not in TIERS:
             raise TableError(f"step {name}: `tier` is one of {TIERS}")
         if step.job not in jobs:
@@ -416,7 +431,7 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
     """The steps with a `nightly` counterpart or `land_gate` a diff of PATHS routes (every input kept), in JOBS when
     given."""
     return [step.name for step in table.steps.values()
-            if (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
+            if not step.workflow and (step.nightly or step.land_gate) and (not jobs or step.job in jobs) and routed(step, paths, pr_scope=True)]
 
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
@@ -424,6 +439,8 @@ def route(table: Table, paths: list[str] | None, label: str | None = None,
     """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"`; "full" keeps every step."""
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
+        if step.workflow:
+            continue  # its own workflow runs it (Step.workflow)
         if tier == "pr" and step.tier == "push":
             continue
         if label is not None and label not in step.labels:
@@ -528,10 +545,26 @@ def job_blocks(root: Path, env: Mapping[str, str], jobs: Iterable[str]) -> dict[
     return {j: h for j in sorted(set(jobs)) if (h := job_block_hash(text, j))}
 
 
+def _result_key():
+    """scripts/ci/result_key.py, beside this file: the one key encoding. Loaded on first use, by path (`python3 -I`
+    puts no script folder on sys.path); every sparse checkout that holds this file holds it too
+    (tests/test_ci_step_table.py)."""
+    import importlib.util
+
+    if "result_key" in sys.modules:
+        return sys.modules["result_key"]
+    spec = importlib.util.spec_from_file_location("result_key", Path(__file__).resolve().parent / "result_key.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    sys.modules["result_key"] = module
+    return module
+
+
 def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: str, paths: list[str] | None,
              env: dict[str, str], blocks: Mapping[str, str] | None = None) -> str:
     """The step's input hash: what it runs, where, and every tracked file its inputs match. BLOCKS (job_blocks)
     keys pr-pipeline.yml by the step's job block instead of the file's blob id."""
+    result_key = _result_key()
     oids = {path: oid for path, _mode, oid in files}
     pipeline = {p: oids.get(p, "") for p in PIPELINE_PATHS if p != "ci/steps.toml"}
     if blocks and step.job in blocks:
@@ -545,7 +578,8 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         changed = None if paths is None else sorted(paths)
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "remote", "inputs_from")},
+        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__
+                 if f not in ("pr_scope", "remote", *result_key.UNKEYED_FIELDS)},
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
@@ -553,8 +587,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         "files": matched,
         "changed": changed,
     }
-    raw = json.dumps(doc, sort_keys=True, separators=(",", ":"), default=list)
-    return hashlib.sha256(raw.encode("utf-8", "surrogateescape")).hexdigest()
+    return result_key.digest(doc)
 
 
 class StepResults:
@@ -862,7 +895,7 @@ def parse_shard(text: str | None) -> tuple[int, int] | None:
 def shard_of(table: Table, job: str, count: int) -> dict[str, int]:
     """Each of job's steps to its shard, 1..count: longest bound first onto the shard with the least bound so far
     (ties: the lower shard), parallel, alone and remote steps each balanced on their own. Deterministic."""
-    steps = [s for s in table.steps.values() if s.job == job]
+    steps = [s for s in table.steps.values() if s.job == job and not s.workflow]
     out: dict[str, int] = {}
     for kind in ("parallel", "alone", "remote"):
         group = [s for s in steps if (s.remote and kind == "remote") or (not s.remote and s.alone and kind == "alone")
@@ -1158,6 +1191,9 @@ def run_named_step(table: Table, name: str, out=sys.stdout, workers: int | None 
         return 2
     if step.job in NO_MACHINE_JOBS:
         print(f"ci/run step: step {name} is in job {step.job}, which runs on no machine", file=out)
+        return 2
+    if step.workflow:
+        print(f"ci/run step: step {name} runs in {step.workflow}, not through ci/run", file=out)
         return 2
     want = STEP_JOB_OS.get(step.job, "Linux")
     here = system or platform.system()

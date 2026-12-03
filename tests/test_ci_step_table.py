@@ -2344,7 +2344,8 @@ class PipelineTest(unittest.TestCase):
                 # job on linux's.
                 if name not in ("mac", "ios"):
                     self.assertEqual(job["runs-on"], wf["jobs"]["linux"]["runs-on"])
-                steps = [s for s in ci_steps.load().steps.values() if s.job == name and s.name not in elsewhere]
+                steps = [s for s in ci_steps.load().steps.values()
+                         if s.job == name and s.name not in elsewhere and not s.workflow]
                 shared = [s for s in steps if not s.alone]
                 need = (ci_steps.SETUP_TIMEOUT + ci_steps.TOOL_TIMEOUT
                         + -(-len(shared) // 2) * max((s.timeout for s in shared), default=0)
@@ -2422,6 +2423,47 @@ class PipelineTest(unittest.TestCase):
                                           f"{wf_path.name} {job_name}: the sparse checkout holds ci/steps.toml "
                                           f"but not {table_step.inputs_from}, so ci_steps.load raises there")
         self.assertGreaterEqual(found, 5)
+
+    def test_every_sparse_checkout_of_the_runner_holds_the_key(self) -> None:
+        # ci_steps.step_key encodes with scripts/ci/result_key.py (RFD 0217 part 2, one result key): a sparse checkout
+        # with the runner and not the key would fail the first reusable step's lookup.
+        found = 0
+        for wf_path in sorted((ROOT / ".github/workflows").glob("*.yml")):
+            wf = yaml.safe_load(wf_path.read_text()) or {}
+            for job_name, job in (wf.get("jobs") or {}).items():
+                for step in job.get("steps") or []:
+                    sparse = ((step.get("with") or {}).get("sparse-checkout") or "").split()
+                    if "scripts/ci/ci_steps.py" not in sparse:
+                        continue
+                    found += 1
+                    with self.subTest(workflow=wf_path.name, job=job_name):
+                        self.assertIn("scripts/ci/result_key.py", sparse)
+        self.assertGreaterEqual(found, 5)
+
+    def test_a_step_its_own_workflow_runs_is_never_routed_sharded_or_run(self) -> None:
+        # Step.workflow: the table declares the step's inputs (its one result key) while its workflow still runs it.
+        table = ci_steps.load()
+        own = [s for s in table.steps.values() if s.workflow]
+        self.assertTrue(own, "no step names its workflow: this check checks nothing")
+        for step in own:
+            with self.subTest(step=step.name):
+                self.assertTrue((ROOT / step.workflow).is_file(), step.workflow)
+                for tier in ("pr", "full"):
+                    self.assertNotIn(step.name, sum(ci_steps.route(table, None, tier=tier).values(), []))
+                self.assertNotIn(step.name, ci_steps.nightly_gate_steps(table, None))
+                self.assertNotIn(step.name, ci_steps.shard_of(table, step.job, 3))
+                out = io.StringIO()
+                self.assertEqual(ci_steps.run_named_step(table, step.name, out=out, system="Linux"), 2)
+                self.assertIn("not through ci/run", out.getvalue())
+
+    def test_the_workflow_field_keeps_every_other_steps_key(self) -> None:
+        # Adding Step.workflow must not move a stored key: it is left out of the key like the step's prose.
+        table = ci_steps.load()
+        step = next(s for s in table.steps.values() if not s.workflow and ci_steps.reusable(s))
+        files = [["a", "100644", "1" * 40]]
+        key = ci_steps.step_key(step, table, files, "t" * 40, None, {})
+        self.assertEqual(ci_steps.step_key(ci_steps.replace(step, workflow=".github/workflows/x.yml"), table, files,
+                                           "t" * 40, None, {}), key)
 
     def test_an_unreadable_table_runs_the_whole_gate_route(self) -> None:
         sys.path.insert(0, str(ROOT / "scripts" / "ci"))
@@ -2807,7 +2849,7 @@ class PipelineTest(unittest.TestCase):
 
     def test_the_job_timeout_covers_setup_and_every_wave(self) -> None:
         # Setup, the tools a routed step needs, then the linux steps two at once (a 2 vCPU runner), each wave as long as the longest step.
-        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux"]
+        linux = [s for s in ci_steps.load().steps.values() if s.job == "linux" and not s.workflow]
         # An `alone` step is a wave of its own; a `remote` one runs beside every wave, on a thread of its own.
         shared = [s for s in linux if not s.alone and not s.remote]
         waves = (-(-len(shared) // 2) * max((s.timeout for s in shared), default=0)

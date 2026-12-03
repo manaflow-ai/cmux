@@ -1252,6 +1252,11 @@ path = "tests/test_ci_reset_needs_repo.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_result_key.py"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_ci_result_key.py"
+
+[[test]]
 path = "tests/test_ci_reusable_job_name_lookups.py"
 lane = "linux-guard"
 
