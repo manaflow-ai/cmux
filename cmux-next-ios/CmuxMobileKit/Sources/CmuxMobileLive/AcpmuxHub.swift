@@ -2179,6 +2179,25 @@ public final class AcpmuxSessionSource: AgentSessionSource {
         return AgentChatPermissions(allowedForChat: reply["chatAllowance"]?["active"] == .bool(true), openGroups: open.count)
     }
 
+    /// One step of Codex's device code sign-in on this chat's machine. The relay, the machine's
+    /// cmux-tui and acpmux each hold it to Codex's device step on a machine of the person's own;
+    /// their refusal comes back as the card's reason.
+    public func signIn(_ step: AgentSignInStep) async throws -> AgentSignInReply {
+        var params: [String: JSONValue] = ["sessionId": .string(sessionID)]
+        let method: String
+        switch step {
+        case .start:
+            method = "_acpmux/agent_login/start"
+        case .finish(let loginID):
+            method = "_acpmux/agent_login/finish"
+            params["loginId"] = .string(loginID)
+        case .cancel(let loginID):
+            method = "_acpmux/agent_login/cancel"
+            params["loginId"] = .string(loginID)
+        }
+        return AgentSignInReply.parse(step, try await call(method, params))
+    }
+
     public func revokeChatPermission() async throws {
         let reply = try await call("_acpmux/permission_chat_revoke", ["sessionId": .string(sessionID)])
         // acpmux answers `{active: false}` and nothing else (the Mac's client checks the same).

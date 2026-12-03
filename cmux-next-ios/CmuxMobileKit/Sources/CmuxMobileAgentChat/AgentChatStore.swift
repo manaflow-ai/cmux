@@ -28,6 +28,8 @@ public struct AgentTurn: Identifiable, Hashable, Sendable, Codable {
     public var startedAt: Date?
     public var endedAt: Date?
     public var errorText: String?
+    /// The sign-in a failed turn offers (its agent is signed out on the chat's machine).
+    public var signIn: AgentSignInOffer?
     /// The model request is being retried (attempt, of at most), while the turn runs.
     public var retry: Retry?
     /// Tool calls drawn by something else (the subagent row that a spawn call started).
@@ -1135,9 +1137,12 @@ public final class AgentChatStore {
         case .queuePaused(let paused, let reason):
             queuePaused = paused
             queuePauseReason = paused ? reason : nil
+        case .turnSignIn(let turnId, let offer):
+            mutateTurn(turnId) { $0.signIn = offer }
         case .turnResult(let turnId, let status, let errorText, let at):
             mutateTurn(turnId) { turn in
                 turn.retry = nil
+                if status != .failed { turn.signIn = nil }
                 turn.status = status
                 turn.endedAt = at
                 turn.errorText = errorText
@@ -1511,6 +1516,7 @@ public final class AgentChatStore {
             inSpilledTurn = spilledTurnIDs.contains(turnId)
             return inSpilledTurn
         case .turnStarted(let turnId, _), .turnResult(let turnId, _, _, _), .turnSeq(let turnId, _),
+             .turnSignIn(let turnId, _),
              .promptSeq(let turnId, _), .promptFrom(let turnId, _):
             return spilledTurnIDs.contains(turnId)
         case .update:

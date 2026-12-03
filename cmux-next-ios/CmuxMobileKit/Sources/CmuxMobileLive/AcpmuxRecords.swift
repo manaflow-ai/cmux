@@ -144,7 +144,13 @@ struct AcpmuxRecords {
             case "failed": .failed
             default: .completed
             }
-            return [.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)]
+            let result = AgentSessionEvent.turnResult(turnId: turnID, status: status, errorText: msg["errorText"]?.stringValue ?? msg["error"]?.stringValue, at: at)
+            // A signed-out Codex turn names its device code sign-in (acpmux `recovery::fields`
+            // keeps `signIn`): the card offers it. No other agent's sign-in runs from a phone.
+            if status == .failed, let offer = signInOffer(msg["signIn"]) {
+                return [.turnSignIn(turnId: turnID, offer: offer), result]
+            }
+            return [result]
         case "permission_request":
             guard let permissionID = msg["permissionId"]?.stringValue, let request = msg["request"] else { return [] }
             return permission(permissionID, request: request).map { [$0] } ?? []
@@ -175,6 +181,15 @@ struct AcpmuxRecords {
     /// The videos a `user_message` sent (`AgentVideo.sentVideos`): its text and its recorded
     /// parts' text give the frames notes, its file parts (`inlineParts`, acpmux
     /// prompt_images.rs) the links, `recorded` (its kept images) the posters.
+    /// A turn record's `signIn` when it is Codex's device code step (acpmux
+    /// `codex_device_sign_in::action`: agent `codex`, kind `device_code`); nil for any other.
+    static func signInOffer(_ value: JSONValue?) -> AgentSignInOffer? {
+        guard let value, value["agent"]?.stringValue == "codex",
+              value["kind"]?.stringValue == "device_code"
+        else { return nil }
+        return .codexDeviceCode
+    }
+
     static func sentVideos(_ msg: JSONValue, recorded: [JSONValue]) -> [AgentAttachment] {
         let parts = msg["inlineParts"]?.arrayValue ?? []
         let texts = [msg["text"]?.stringValue ?? ""] + parts.compactMap { part in

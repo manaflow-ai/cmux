@@ -95,6 +95,8 @@ public struct RecoveryGalleryRoot: View {
                     }
             case "favicons":
                 SiteMonogramGallery()
+            case "codexsignin":
+                CodexSignInGallery()
             case "agentmark":
                 AgentAvatarHostGallery(variant: variant)
             default:

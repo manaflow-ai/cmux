@@ -1180,6 +1180,49 @@ fn phone_device_step(params: &LoginParams) -> bool {
     }
 }
 
+#[cfg(test)]
+mod phone_device_step_tests {
+    use super::{LoginParams, phone_device_step};
+    use serde_json::{Value, json};
+
+    fn step(body: Value) -> bool {
+        let mut body = body;
+        body["surface"] = json!(7);
+        phone_device_step(&serde_json::from_value::<LoginParams>(body).unwrap())
+    }
+
+    /// The owner's phone may start Codex's device code sign-in, wait on it and stop it.
+    #[test]
+    fn a_phone_starts_waits_on_and_stops_codex_device_sign_in() {
+        assert!(step(json!({"op": "start", "agent": "codex"})));
+        assert!(step(json!({"op": "finish", "login_id": "l1"})));
+        assert!(step(json!({"op": "cancel", "login_id": "l1"})));
+    }
+
+    /// Nothing else on the sign-in surface: no other agent, pasted code, key, forced re-sign-in,
+    /// recovery, status, sign-out or vm_kind word of the phone's own.
+    #[test]
+    fn a_phone_asks_for_nothing_else() {
+        for body in [
+            json!({"op": "start", "agent": "claude"}),
+            json!({"op": "start", "agent": "antigravity"}),
+            json!({"op": "start"}),
+            json!({"op": "start", "agent": "codex", "login_id": "l1"}),
+            json!({"op": "start", "agent": "codex", "reauthenticate": true}),
+            json!({"op": "start", "agent": "codex", "vm_kind": "personal"}),
+            json!({"op": "finish", "login_id": "l1", "code": "abcd"}),
+            json!({"op": "finish", "login_id": "l1", "agent": "codex"}),
+            json!({"op": "finish"}),
+            json!({"op": "api_key", "agent": "codex", "key": "sk-x"}),
+            json!({"op": "recover_start", "agent": "codex", "recovery_session": "s1"}),
+            json!({"op": "status", "agent": "codex"}),
+            json!({"op": "logout", "agent": "codex"}),
+        ] {
+            assert!(!step(body.clone()), "{body}");
+        }
+    }
+}
+
 fn settings_login_step(params: &LoginParams) -> bool {
     if let Some(session) = params.recovery_session.as_deref() {
         return !session.is_empty()

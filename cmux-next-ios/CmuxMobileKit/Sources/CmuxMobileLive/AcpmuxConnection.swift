@@ -104,7 +104,13 @@ public actor AcpmuxConnection {
     /// Prompts resolve when the turn ends, which can include a person answering an
     /// approval. Other requests are short reads or mutations; both have finite bounds.
     static func replyTimeout(for method: String) -> Duration {
-        method == "session/prompt" ? .seconds(24 * 60 * 60) : .seconds(30)
+        switch method {
+        case "session/prompt": .seconds(24 * 60 * 60)
+        // The wait on a device code's approval on its provider's page: the machine waits up to
+        // 15 min (cmux-tui `LOGIN_FINISH_TIMEOUT`), the Cloud relay a little past that.
+        case "_acpmux/agent_login/finish": .seconds(16 * 60)
+        default: .seconds(30)
+        }
     }
 
     public func request(_ method: String, _ params: JSONValue = .object([:])) async throws -> JSONValue {

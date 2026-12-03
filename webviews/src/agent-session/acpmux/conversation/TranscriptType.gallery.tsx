@@ -87,7 +87,17 @@ function galleryGitHub(reply: GitHubReply) {
   return cloudGitHubSignIn({ sessionId: "gallery-session", currentClient: () => client, openURL: () => {} });
 }
 
-function gallerySignIn(agent: LoginAgent, approve: boolean, fail?: LoginFailure, github?: GitHubReply): CloudSignIn {
+/// How the wait on the provider's page ends: still waiting (no value), approved, or a failure the
+/// card words (expired, declined on the page, device sign-in off for the account).
+type FinishReply = "signedIn" | LoginFailure;
+
+function gallerySignIn(
+  agent: LoginAgent,
+  approve: boolean,
+  fail?: LoginFailure,
+  github?: GitHubReply,
+  finish?: FinishReply,
+): CloudSignIn {
   return {
     agent,
     ...(github ? { github: galleryGitHub(github) } : {}),
@@ -112,7 +122,11 @@ function gallerySignIn(agent: LoginAgent, approve: boolean, fail?: LoginFailure,
     },
     open: () => {},
     openOnMachine: async () => true,
-    finish: () => new Promise<boolean>(() => {}),
+    finish: () => {
+      if (finish === "signedIn") return new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 300));
+      if (finish) return new Promise<boolean>((_, reject) => setTimeout(() => reject(new LoginStepError(finish)), 300));
+      return new Promise<boolean>(() => {});
+    },
     apiKey: async () => true,
     gateway: async () => true,
     cancel: () => {},
@@ -129,19 +143,21 @@ function CloudSignInStates({
   fail,
   ownMachine,
   github,
+  finish,
 }: {
   agent: LoginAgent;
   approve: boolean;
   fail?: LoginFailure;
   ownMachine: boolean;
   github?: GitHubReply;
+  finish?: FinishReply;
 }) {
   return (
     <main className="acpmux-scroll" style={{ padding: 18, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
       <TurnActionsContext.Provider
         value={{
           switchModel: () => {},
-          cloudSignIn: gallerySignIn(agent, approve, fail, github),
+          cloudSignIn: gallerySignIn(agent, approve, fail, github, finish),
           route: ownMachine
             ? { name: AGENT_NAMES[agent], harness: agent }
             : { name: AGENT_NAMES[agent], harness: agent, hostKind: "cloud" },
@@ -170,15 +186,26 @@ function TranscriptType({
   fail,
   ownMachine = false,
   github,
+  finish,
 }: {
   signIn?: LoginAgent;
   approve?: boolean;
   fail?: LoginFailure;
   ownMachine?: boolean;
   github?: GitHubReply;
+  finish?: FinishReply;
 }) {
   if (signIn)
-    return <CloudSignInStates agent={signIn} approve={approve} fail={fail} ownMachine={ownMachine} github={github} />;
+    return (
+      <CloudSignInStates
+        agent={signIn}
+        approve={approve}
+        fail={fail}
+        ownMachine={ownMachine}
+        github={github}
+        finish={finish}
+      />
+    );
   const [viewer, setViewer] = useState(false);
   return (
     <main className="acpmux-scroll" style={{ padding: 18, overflow: "auto", height: "100%", boxSizing: "border-box" }}>
@@ -340,6 +367,54 @@ export default componentEntry({
       play: async (ctx) => {
         await ctx.click({ selector: ".cv-turn-error__primary" });
         await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin .signin-code"));
+      },
+    },
+    "codex-sign-in": {
+      props: { signIn: "codex" },
+      note: "A Cloud chat whose Codex is not signed in on its machine (the first Cloud Codex chat): one Sign in to Codex button in the chat, no terminal.",
+    },
+    "codex-signed-in": {
+      props: { signIn: "codex", finish: "signedIn" },
+      note: "Codex approved on its page: the card says it is signed in, with Send again for the failed prompt; later Cloud Codex chats on this machine need no sign-in.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(
+          () =>
+            !ctx.document.querySelector(".signin-code") &&
+            ctx.document.querySelector(".cv-turn-signin .cv-turn-error__primary:not([disabled])"),
+        );
+      },
+    },
+    "codex-expired": {
+      props: { signIn: "codex", finish: "expired" },
+      note: "The device code ran out before the approval: the card says so, with Try again for a new code.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin__error"));
+      },
+    },
+    "codex-denied": {
+      props: { signIn: "codex", finish: "denied" },
+      note: "The approval was declined on OpenAI's page: the card says the sign-in was cancelled there, with Try again.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin__error"));
+      },
+    },
+    "codex-device-auth-off": {
+      props: { signIn: "codex", finish: "device_auth_off" },
+      note: "The account has device code sign-in turned off: the card names that setting, so the person knows what to turn on.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin__error"));
+      },
+    },
+    "codex-team-machine": {
+      props: { signIn: "codex", fail: "shared_machine" },
+      note: "Sign in to Codex on a team Cloud machine: refused (every member runs as the same user), and the card says so with no Retry.",
+      play: async (ctx) => {
+        await ctx.click({ selector: ".cv-turn-error__primary" });
+        await ctx.waitFor(() => ctx.document.querySelector(".cv-turn-signin__error"));
       },
     },
     "gemini-sign-in": {

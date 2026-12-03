@@ -200,6 +200,13 @@ struct ChatRowView: View {
                         leadsWithContinue: turn?.continuesAfterFailure ?? false) {
                 if let turn { store.retryFailedTurn(turn) }
             }
+            // Codex is signed out on the chat's Cloud machine: its device code sign-in, here in the
+            // chat (CodexSignIn.swift), with Send again once approved.
+            if let turn, turn.signIn == .codexDeviceCode, !store.source.isReadOnly {
+                CodexSignInCard.live(source: store.source, openURL: context.openURL,
+                                     sendAgain: store.canRetryFailedTurn(turn) ? { store.retryFailedTurn(turn) } : nil)
+                    .id("codex-sign-in-\(turn.id)")
+            }
         case .nextStep(let ask, let answer, let canAnswer):
             NextStepCard(ask: ask, answer: answer, canAnswer: canAnswer) { option in
                 // The answer goes as the next prompt (`session/prompt`), in the agent's own words,

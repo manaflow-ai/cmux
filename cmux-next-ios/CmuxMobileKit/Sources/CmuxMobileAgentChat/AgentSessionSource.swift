@@ -75,6 +75,9 @@ public enum AgentSessionEvent: Hashable, Sendable {
     case turnRetried(previousTurnID: String, turnID: String)
     case turnStarted(turnId: String, at: Date)
     case turnResult(turnId: String, status: AgentTurn.Status, errorText: String?, at: Date)
+    /// A failed turn whose agent is signed out on the chat's machine names the sign-in to start
+    /// there (acpmux's `signIn` on the turn record): Codex's device code (CodexSignIn.swift).
+    case turnSignIn(turnId: String, offer: AgentSignInOffer)
     /// The record seq of a turn's `turn_result`: the turn a fork through it keeps
     /// (`acp.session.fork {throughSeq}`, the Mac's Edit and Resend of an earlier prompt).
     case turnSeq(turnId: String, seq: Int)
@@ -340,6 +343,8 @@ public protocol AgentSessionSource: AnyObject {
     func chatPermissions() async throws -> AgentChatPermissions
     /// Revoke Chat Permission (`_acpmux/permission_chat_revoke`).
     func revokeChatPermission() async throws
+    /// One step of Codex's device code sign-in on the chat's machine (`_acpmux/agent_login/*`).
+    func signIn(_ step: AgentSignInStep) async throws -> AgentSignInReply
     /// Refresh Permissions: reads the open asks again from the Mac.
     func refreshPermissions()
     /// The raw records this phone received for the chat (the Event Inspector), when kept.
@@ -379,6 +384,11 @@ extension AgentSessionSource {
 
     public func sessionStatus() async throws -> AgentSessionStatus {
         throw AgentFeatureUnavailable("Status is unavailable for this chat.")
+    }
+
+    /// Off unless the source reaches the chat's machine (a Cloud chat's link does).
+    public func signIn(_ step: AgentSignInStep) async throws -> AgentSignInReply {
+        .refused(.unsupported)
     }
 
     public func handoffTargets() async throws -> [AgentHandoffTarget] {

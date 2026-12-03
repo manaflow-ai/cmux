@@ -33,6 +33,14 @@ const PROMPT_DEADLINE: Duration = Duration::from_secs(35);
 /// The only agent a phone starts on a Cloud machine: its default mode asks before acting,
 /// so the prompt preflight below admits the new chat.
 const PHONE_START_HARNESS: &str = "claude";
+/// The one agent a phone signs in on its Cloud machine: Codex, by its device code (the phone shows
+/// the code and the page; the approval happens on OpenAI's own page). cmux-tui and acpmux hold the
+/// step to that shape again (`agent_session_attach.rs` and `server/agent_login.rs`
+/// `phone_device_step`), so this adapter never names another agent.
+const PHONE_SIGN_IN_AGENT: &str = "codex";
+/// The wait on the device code's approval: the daemon waits up to 15 min (cmux-tui
+/// `LOGIN_FINISH_TIMEOUT`), so the phone waits a little past that.
+const SIGN_IN_WAIT_DEADLINE: Duration = Duration::from_secs(16 * 60);
 
 #[derive(Default)]
 pub struct Effects {
@@ -80,6 +88,9 @@ enum Simple {
     Cancel,
     Detach,
     Events,
+    /// Codex's device code step: `start`, the wait (`finish`) or `cancel`.
+    SignIn,
+    SignInWait,
 }
 
 struct Pending {
@@ -130,6 +141,8 @@ impl Adapter {
         let deadline = match reply {
             Reply::Start { .. } => START_DEADLINE,
             Reply::Simple { kind: Simple::Prompt, .. } => PROMPT_DEADLINE,
+            Reply::Simple { kind: Simple::SignInWait, .. }
+            | Reply::Prepare { kind: Simple::SignInWait, .. } => SIGN_IN_WAIT_DEADLINE,
             _ => DEADLINE,
         };
         self.next += 1;
@@ -173,8 +186,15 @@ impl Adapter {
                 }
                 return Ok(self.call(json!({"cmd":"list-workspaces"}), id, Reply::NewTree));
             }
-            "_acpmux/attach" | "_acpmux/events" | "_acpmux/info" | "_acpmux/detach"
-            | "session/prompt" | "session/cancel" => {}
+            "_acpmux/attach"
+            | "_acpmux/events"
+            | "_acpmux/info"
+            | "_acpmux/detach"
+            | "session/prompt"
+            | "session/cancel"
+            | "_acpmux/agent_login/start"
+            | "_acpmux/agent_login/finish"
+            | "_acpmux/agent_login/cancel" => {}
             _ => {
                 return Ok(error(
                     id,
@@ -214,6 +234,12 @@ impl Adapter {
             "session/cancel" => {
                 (json!({"cmd":"agent-session-cancel","surface":surface}), Simple::Cancel)
             }
+            "_acpmux/agent_login/start"
+            | "_acpmux/agent_login/finish"
+            | "_acpmux/agent_login/cancel" => match sign_in_command(method, surface, params) {
+                Ok(step) => step,
+                Err(refusal) => return Ok(error(id, -32602, refusal)),
+            },
             "session/prompt" => {
                 let Some(blocks) = params.get("prompt").and_then(Value::as_array) else {
                     return Ok(error(id, -32602, "A text prompt is required"));
@@ -564,6 +590,60 @@ fn new_session_refusal(params: &Value) -> Option<&'static str> {
 
 /// The workspace a phone's new chat goes in: the active ordinary workspace (`kind` `normal`, or
 /// none from an older daemon), else the first ordinary one; a home or app workspace is skipped.
+/// The phone's sign-in step as the daemon's `agent-session-login`: Codex's device code only. `start`
+/// names no agent of the phone's (it is always Codex), `finish` waits with no pasted code, and
+/// `cancel` stops it; any other field (a code, key, recovery, forced re-sign-in or machine kind) is
+/// refused here before it reaches the machine.
+fn sign_in_command(
+    method: &str,
+    surface: u64,
+    params: &Value,
+) -> Result<(Value, Simple), &'static str> {
+    let fields = params.as_object().ok_or("ACP params must be an object")?;
+    let only = |keys: &[&str]| {
+        fields
+            .keys()
+            .all(|key| key == "_meta" || key == "sessionId" || keys.contains(&key.as_str()))
+    };
+    let login_id = || {
+        params
+            .get("loginId")
+            .and_then(Value::as_str)
+            .filter(|id| !id.is_empty() && id.len() <= 160)
+            .ok_or("A loginId is required")
+    };
+    match method {
+        "_acpmux/agent_login/start" => {
+            let agent = params.get("agent").and_then(Value::as_str).unwrap_or(PHONE_SIGN_IN_AGENT);
+            if !only(&["agent"]) || agent != PHONE_SIGN_IN_AGENT {
+                return Err("A phone signs in only Codex, by its device code");
+            }
+            Ok((
+                json!({"cmd":"agent-session-login","surface":surface,"op":"start","agent":PHONE_SIGN_IN_AGENT}),
+                Simple::SignIn,
+            ))
+        }
+        "_acpmux/agent_login/finish" => {
+            if !only(&["loginId"]) {
+                return Err("A phone waits on the device code's approval only");
+            }
+            Ok((
+                json!({"cmd":"agent-session-login","surface":surface,"op":"finish","login_id":login_id()?}),
+                Simple::SignInWait,
+            ))
+        }
+        _ => {
+            if !only(&["loginId"]) {
+                return Err("A phone stops its own device code sign-in only");
+            }
+            Ok((
+                json!({"cmd":"agent-session-login","surface":surface,"op":"cancel","login_id":login_id()?}),
+                Simple::SignIn,
+            ))
+        }
+    }
+}
+
 fn chat_workspace(tree: &Value) -> Option<u64> {
     let ordinary = tree
         .get("workspaces")?
@@ -713,6 +793,83 @@ mod tests {
         );
         assert_eq!(out.to_phone[0]["result"]["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(out.to_phone[0]["result"]["sessions"][0]["sessionId"], "sess_a");
+    }
+
+    /// The phone's in-chat card starts Codex's device code sign-in on the chat's own machine, waits
+    /// on the approval and stops it: each step reaches the daemon as `agent-session-login` for the
+    /// chat's tab, after an attach, and the daemon's answer (the code and page, or a refusal) goes
+    /// back to the phone as is.
+    #[test]
+    fn a_phone_starts_waits_on_and_stops_codex_device_sign_in_for_its_chat() {
+        let mut a = adapter();
+        directory(&mut a);
+        let asked = phone(&mut a, 2, "_acpmux/agent_login/start", json!({"sessionId":"sess_a"}));
+        assert_eq!(asked.to_native[0]["cmd"], "agent-session-attach");
+        let ready = respond(&mut a, &asked.to_native[0], json!({"session":{"sessionId":"sess_a"}}));
+        let start = &ready.to_native[0];
+        assert_eq!(start["cmd"], "agent-session-login");
+        assert_eq!(start["surface"], 7);
+        assert_eq!(start["op"], "start");
+        assert_eq!(start["agent"], "codex");
+        let code = json!({"loginId":"l1","url":"https://auth.openai.com/codex/device","userCode":"ABCD-1234"});
+        let reply = respond(&mut a, start, code.clone());
+        assert_eq!(reply.to_phone[0]["result"], code);
+
+        let wait = phone(
+            &mut a,
+            3,
+            "_acpmux/agent_login/finish",
+            json!({"sessionId":"sess_a","loginId":"l1"}),
+        );
+        assert_eq!(
+            wait.to_native[0],
+            json!({"cmd":"agent-session-login","surface":7,"op":"finish","login_id":"l1","id":wait.to_native[0]["id"]})
+        );
+        // The wait outlives an ordinary call: the person approves on another page.
+        assert!(a.expire_at(Instant::now() + Duration::from_secs(10 * 60)).to_phone.is_empty());
+        let done = respond(&mut a, &wait.to_native[0], json!({"signedIn":true}));
+        assert_eq!(done.to_phone[0]["result"]["signedIn"], true);
+
+        let stop = phone(
+            &mut a,
+            4,
+            "_acpmux/agent_login/cancel",
+            json!({"sessionId":"sess_a","loginId":"l1"}),
+        );
+        assert_eq!(stop.to_native[0]["op"], "cancel");
+        assert_eq!(stop.to_native[0]["login_id"], "l1");
+    }
+
+    /// Nothing else of the sign-in surface goes through: another agent, a pasted code, a key, a
+    /// recovery, a forced re-sign-in, a machine kind, a status or sign-out, or a chat not listed.
+    #[test]
+    fn a_phone_reaches_no_other_sign_in_step() {
+        let mut a = adapter();
+        directory(&mut a);
+        for (method, params) in [
+            ("_acpmux/agent_login/start", json!({"sessionId":"sess_a","agent":"claude"})),
+            ("_acpmux/agent_login/start", json!({"sessionId":"sess_a","agent":"antigravity"})),
+            ("_acpmux/agent_login/start", json!({"sessionId":"sess_a","reauthenticate":true})),
+            ("_acpmux/agent_login/start", json!({"sessionId":"sess_a","vmKind":"owner"})),
+            (
+                "_acpmux/agent_login/finish",
+                json!({"sessionId":"sess_a","loginId":"l1","code":"abcd"}),
+            ),
+            ("_acpmux/agent_login/finish", json!({"sessionId":"sess_a"})),
+            ("_acpmux/agent_login/cancel", json!({"sessionId":"sess_a"})),
+            (
+                "_acpmux/agent_login/api_key",
+                json!({"sessionId":"sess_a","agent":"codex","key":"sk-x"}),
+            ),
+            ("_acpmux/agent_login/status", json!({"sessionId":"sess_a","agent":"codex"})),
+            ("_acpmux/agent_login/logout", json!({"sessionId":"sess_a","agent":"codex"})),
+            ("_acpmux/agent_login/recover_start", json!({"sessionId":"sess_a","agent":"codex"})),
+            ("_acpmux/agent_login/start", json!({"sessionId":"sess_other"})),
+        ] {
+            let reply = phone(&mut a, 2, method, params.clone());
+            assert!(reply.to_native.is_empty(), "{method} {params}");
+            assert!(reply.to_phone[0].get("error").is_some(), "{method} {params}");
+        }
     }
 
     #[test]
