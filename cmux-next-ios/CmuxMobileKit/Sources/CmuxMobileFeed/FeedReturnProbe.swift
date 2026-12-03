@@ -141,7 +141,10 @@ final class FeedReturnProbe {
         await pause(1)
         let d = deepest()
         let newer = spillCounts().newer
-        let flag = d < depth ? " shallow" : (newer == 0 ? " no-newer-on-disk" : "")
+        // `extended`: read past `depth` because nothing had gone to disk above yet (compare only rounds
+        // where neither side is extended); `n/a` on a store that spilled older rows may also mean the
+        // reflection lost `newerOnDisk` (the head has it).
+        let flag = d < depth ? " shallow" : (newer == 0 ? " no-newer-on-disk" : "") + (d > depth + 100 && newer != nil ? " extended" : "")
         note("MEMCAP-DEEP round=\(round) steps=\(steps) deepest=#\(d)\(flag) \(spillLabel()) seconds=\(Int(Date().timeIntervalSince(t0)))")
     }
 
@@ -156,9 +159,9 @@ final class FeedReturnProbe {
         let via: String
         if table.responds(to: selector), let imp = table.method(for: selector) {
             // A BOOL argument: called through its C signature (`perform(_:with:)` passes an object).
-            typealias ScrollToTop = @convention(c) (AnyObject, Selector, Bool) -> Void
-            unsafeBitCast(imp, to: ScrollToTop.self)(table, selector, true)
-            via = "uikit"
+            typealias ScrollToTop = @convention(c) (AnyObject, Selector, Bool) -> Bool
+            let scrolled = unsafeBitCast(imp, to: ScrollToTop.self)(table, selector, true)
+            via = scrolled ? "uikit" : "uikit-declined"
         } else {
             let scrolls = table.delegate?.scrollViewShouldScrollToTop?(table) ?? true
             if scrolls { table.setContentOffset(CGPoint(x: table.contentOffset.x, y: topOffset), animated: true) }
