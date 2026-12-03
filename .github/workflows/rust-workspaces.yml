@@ -962,8 +962,11 @@ jobs:
       - name: cargo clippy --all-targets and cargo test
         env:
           ROOT: ${{ matrix.root }}
+          # A --reads-only plan (a pull request into feat-cmux-next) names the packages that read the change and
+          # the members using them; empty (push, post-merge batch, full-ci): the whole workspace (CMUX-1165).
+          PACKAGES: ${{ matrix.packages || '' }}
           RUST_WORKSPACES_PARALLEL_TESTS: ${{ vars.CI_RUST_WORKSPACES_PARALLEL_TESTS }}
-        run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT"
+        run: PATH="$HOME/.cargo/bin:$PATH" python3 .github/scripts/rust-workspaces.py run "$ROOT" --packages "$PACKAGES"
 
   # One stable check name for the whole matrix (a skipped matrix is green). A plan or matrix that judged nothing
   # (cancelled, abandoned) is no verdict, never a pass and never this change's red (scripts/ci/needs_verdict.py).
