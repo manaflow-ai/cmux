@@ -7,7 +7,7 @@ import exported from "../../../../schemas/settings/settings-schema.json";
 
 const restore = installDom();
 afterAll(() => restore());
-const { changeValue, click, fire, ops, renderPage, rowElement, run } = await import("./testing");
+const { changeValue, click, fire, markedTexts, ops, renderPage, rowElement, run } = await import("./testing");
 
 let page: Rendered | null = null;
 afterEach(() => {
@@ -37,7 +37,7 @@ test("search finds rows by keyword across sections, highlighted and editable", a
   const keys = resultKeys(page);
   expect(keys).toContain("terminal.fontFamily");
   expect(keys).toContain("appearance.metrics.chromeFontSize");
-  expect(page.container.querySelector("[data-search-results] mark")?.textContent?.toLowerCase()).toBe("font");
+  expect(markedTexts(page.container.querySelector("[data-search-results]")!)[0]?.toLowerCase()).toBe("font");
   expect(
     page.container.querySelector('[data-search-results] [data-row-key="terminal.fontSize"] select.field'),
   ).not.toBeNull();

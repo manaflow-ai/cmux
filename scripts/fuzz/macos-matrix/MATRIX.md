@@ -117,44 +117,33 @@ release as well as the newest 14.x: a fix release changes AppKit too.
 
 ### The nightly gate
 
-`scripts/ci/nightly-steps/macos-matrix-gate.sh` runs the basics suite on the DMG that the nightly would
-publish, in nightly.yml's `nightly-next-one`, `verify-final-dmg-nightly` and `verify-recovered-nightly-next`,
-after the fresh-home launch smoke and before publish. It runs two VMs at a time, two attempts for a failing
-major, bounded by `NIGHTLY_MATRIX_SECONDS` (2400) inside a 45 minute step.
+nightly.yml's `macos-matrix-nightly` job runs `scripts/ci/nightly-steps/macos-matrix-gate.sh` on the VM host's own
+runner. The job starts with the run and fetches the largest image while the build is compiled and signed. The job
+that builds the DMG uploads the exact DMG it publishes as an artifact ("Hand the final DMG to the macOS matrix job"),
+and the gate then checks it one macOS at a time:
 
-**It blocks on a gate host** (Lawrence, 2026-12-03: "a blocking check, not a warning"). A gate host is a
-nightly Mac that holds the Tart home `NIGHTLY_MATRIX_TART_HOME` (default
-`/Users/Shared/cmux-macos-matrix/tart-home`). There, anything but a pass of every pinned major fails the job,
-so nothing of the build is published: a failed check, a crash report, a pinned image it does not hold, a VM
-that did not boot, a harness fault, the time bound. A Mac without the Tart home is not a gate host: it warns
-and holds nothing, so no nightly stops on a Mac nobody provisioned. Tart comes from `NIGHTLY_MATRIX_TART_BIN`,
-PATH, or `/Users/Shared/cmux-macos-matrix/tools/tart-*/`. Provision a gate host with
+1. fetch the major's pinned image (`ref@digest` from `images.json`) into a Tart home of its own,
+   `/Users/Shared/cmux-macos-matrix/cache/<major>`, with 4 download streams. The fetch is refused when the free disk
+   would go under 100 GB with the image on it (`macos_matrix_gate.py need-gb`: the measured unpacked size in
+   `images_disk_on_host_kb`, plus 8 GB for the clone's writes);
+2. run the basics suite on it; a FAIL runs a second time on the same image;
+3. delete the clone and that Tart home, then go on to the next major.
 
-```bash
-root=/Users/Shared/cmux-macos-matrix; mkdir -p "$root/tools" "$root/tart-home"
-# Tart: the release images.json names, unpacked to $root/tools/tart-<version>/
-for ref in $(python3 -c 'import json; [print(i["ref"] + "@" + i["digest"]) for i in json.load(open("images.json"))["images"]]'); do
-  TART_HOME="$root/tart-home" "$root"/tools/tart-*/tart.app/Contents/MacOS/tart pull --concurrency 12 "$ref"
-done
-```
+Tart is the `images.json` release, downloaded once to `/Users/Shared/cmux-macos-matrix/tools/tart-<version>/` and
+checked against its sha256. Nothing else on the host needs provisioning.
 
-The five pins are about 120 GB compressed (14.0 15.4, 14.8.7 22.6, 15.7.7 25.5, 26.6.2 27.0, 27.2 30.0), and
-about the same on disk. Pull every pin before the Tart home exists in its final place: a Tart home that is
-missing a pin holds every nightly on that Mac. A gate host must also run macOS 27 or later (the 27 guest).
+**Publication waits for a pass** (Lawrence, 2026-12-03: "nightly publish waits on that job's verdict").
+nightly-next-one's "Wait for the macOS matrix job's verdict" runs before the Sparkle key and every publish step, and
+publish-nightly needs the job's `verdict` output to be `pass` (and the build it publishes to be the one checked).
+Anything else publishes nothing: a FAIL on both attempts, a crash report, an image that could not be fetched or would
+cross the disk floor, a VM that did not boot, a harness fault, the 120-minute bound, a matrix job that failed, was
+cancelled or skipped, or is not in the run, and no verdict within the wait's 180 minutes. A cannot-run stops the
+remaining majors; a FAIL does not, so one nightly names every macOS it breaks. Evidence (a screenshot per check,
+`result.json`, the vm.sh log, crash reports) is the run's `macos-matrix-<attempt>` artifact.
 
-#### Where the gate can run (measured 2026-12-03)
-
-No host qualified, so no Mac is a gate host yet and the gate still only warns:
-
-| Host | Free disk | Its own floor | After about 120 GB of images | Other blockers |
-| --- | --- | --- | --- | --- |
-| cmux-lawrence-2 | 151 GB | nx-remote refuses every job under 100 GB (`min_free_gb`, the critical level) | about 31 GB: the GUI lane stops | a MacBook Pro for Lawrence only; its tailnet tag `tag:lawrence-private` lets no nightly Mac reach it; its three GitHub runners were offline |
-| cmux15 | 147 GiB | its fleet worker cleans below 120 GiB and pauses jobs near its 30 GiB floor (`disk-policy.json`) | about 27 GiB: builds pause | 6 of its 10 runners were offline, and SSH dropped under load 11 to 13 |
-| cmux30 | not read | | | refuses SSH from the operator's laptop |
-
-`nightly-next-one` runs on `glaeda-trusted-next-signing` (cmux15 or cmux30), so both signing Macs must be
-gate hosts before every live nightly is checked. A Mac with about 250 GB free beyond its own floor (or an
-external disk for the Tart home) is the host plan; the fleet's Tart class stays removed (Leo, 2026-10-19).
+The 27.2 image unpacks to 34.7 GB (`images_disk_on_host_kb`). One checked nightly downloads about 120 GB and takes
+about 90 minutes, so the matrix bounds how often a nightly can publish. The decisions, the limits and the trade-off
+are in `docs/ci/nightly-workflow-notes/2026-12-03-macos-matrix-nightly.md`.
 
 ### Onboarding suite (ON1)
 
