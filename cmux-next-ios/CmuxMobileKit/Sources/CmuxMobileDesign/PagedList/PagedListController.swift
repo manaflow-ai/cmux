@@ -1129,12 +1129,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 continue
             }
             let spent = CACurrentMediaTime() - start
-            // A row expected to overrun the budget waits for a frame with more to spare. One row goes
-            // anyway in a frame with half a row to spare after 3 that sized nothing: rows dearer than any
-            // frame's spare time still get sized. A frame with none sizes nothing (the move goes
-            // unsized at the window's end rather than adding to a busy frame).
-            let starved = sized == 0 && budget >= sizingRowCost / 2 && sizingStarved >= 3
-            if spent + sizingRowCost > budget, !starved { break }
+            guard Self.sizesRow(spent: spent, budget: budget, rowCost: sizingRowCost,
+                                starvedFrames: sized == 0 ? sizingStarved : 0) else { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
             sizingNext += 1
@@ -1146,6 +1142,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         sizingStarved = sized == 0 ? sizingStarved + 1 : 0
         if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
+        // About two seconds (at 120 Hz) with no time to spare: given up, the link stopped; the
+        // model's move goes unsized at the window's end and asks again with its next rows.
+        if sizingStarved > 240 { return finishSizing(false) }
         guard sizingNext >= sizingQueue.count else { return }
         finishSizing(true)
     }
@@ -1179,6 +1178,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizingDone = nil
     }
 
+    /// Whether a frame with `budget` to spare, `spent` of it used, sizes one more row costing about
+    /// `rowCost`. A row expected to overrun the budget waits for a frame with more to spare, except
+    /// the first of a frame after 3 that sized nothing (`starvedFrames`), given half a row (at most
+    /// half a ``sizingSlice``) to spare: rows dearer than any frame's spare time still get sized. A
+    /// frame with none sizes nothing (the move goes unsized at the window's end rather than adding
+    /// to a busy frame).
+    static func sizesRow(spent: CFTimeInterval, budget: CFTimeInterval, rowCost: CFTimeInterval,
+                         starvedFrames: Int) -> Bool {
+        if spent + rowCost <= budget { return true }
+        return starvedFrames >= 3 && budget > 0 && budget >= min(rowCost, sizingSlice) / 2
+    }
+
     private func finishSizing(_ sized: Bool) {
         stopSizing()
         sizingQueue = []
@@ -1186,6 +1197,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let done = sizingDone
         sizingDone = nil
         done?(sized)
+        // Called after the frame's commit, before the run loop sleeps: a move it lets go (a new
+        // update) runs now, not on the next event.
+        CFRunLoopWakeUp(CFRunLoopGetMain())
     }
 
     /// Sizes `item` as its cell would at `width` (a cell off screen with the list's traits) and keeps
