@@ -20,6 +20,8 @@ final class FeedListControl {
     var newAbove = 0
     /// A jump to the top (the pill's) is under way: the pill stays until it lands.
     var jumpingToTop = false
+    /// The stacks shown open (`FeedStacks`), by their newest event's id. Folded is the default.
+    @ObservationIgnored var expandedStacks: Set<String> = []
     @ObservationIgnored fileprivate weak var controller: FeedListController?
 
     func scrollToTop(animated: Bool = true) { controller?.scrollToTop(animated: animated) }
@@ -214,6 +216,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var lastWalk: (inputs: Int, width: Int, textSize: String, keys: [(String, FeedRowKey)], unchanged: Set<String>)?
     /// The walk whose missing layouts a background batch has since stored (all of them).
     private var walkLaidOut: Int?
+    /// The store's events as last given (before stacking): a fold line's tap stacks them again.
+    private var latest: [FeedItem] = []
+    /// The stacks among `latest` (`FeedStacks`): each fold line by its row id, and the stacks' newest events.
+    private var folds: [String: FeedFold] = [:] { didSet { walkInputs &+= 1 } }
+    private var stackHeads: Set<String> = []
+    /// The next commit is a fold line's toggle: its rows come and go with the table's own row animation.
+    private var animatesNextCommit = false
     private var applyScheduled = false
     /// FEED-15: rows that arrived while the person dragged or the list decelerated wait for rest
     /// (one apply then, with the reader's row kept in place): a correction set while UIKit moves the
@@ -325,6 +334,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         view.sectionFooterHeight = 0
         view.delegate = self
         view.register(UITableViewCell.self, forCellReuseIdentifier: Self.headerID)
+        view.register(FeedFoldCell.self, forCellReuseIdentifier: FeedFoldCell.reuseID)
         // Row cells are not registered: the provider takes one from the reuse pool, else the spare
         // made before the first scroll (`spare`), else a new one.
         let refresh = UIRefreshControl()
@@ -354,11 +364,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     if let self { cell.contentConfiguration = UIHostingConfiguration { self.header }.margins(.all, 0) }
                     return cell
                 }
+                if FeedStacks.isFold(id) {
+                    let cell = tableView.dequeueReusableCell(withIdentifier: FeedFoldCell.reuseID, for: indexPath)
+                    guard let self, let fold = cell as? FeedFoldCell, let layout = self.layout(for: id) else { return cell }
+                    fold.onToggle = { [weak self] id in self?.toggleStack(fold: id) }
+                    fold.apply(layout)
+                    return fold
+                }
                 let row = (tableView.dequeueReusableCell(withIdentifier: FeedRowCell.reuseID) as? FeedRowCell)
                     ?? self?.takeSpare(for: id, at: indexPath) ?? self?.newRowCell() ?? FeedRowCell(style: .default, reuseIdentifier: FeedRowCell.reuseID)
                 guard let self, let layout = self.layout(for: id) else { return row }
                 row.delegate = self
                 row.apply(layout, item: self.items[id])
+                row.leadsStack = self.stackHeads.contains(id)
                 return row
             }
         }
@@ -439,16 +457,49 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         // The diffable source refuses a repeated id: keep the first (the store's order is newest first).
         var seen = Set<String>()
-        pending = next.filter { seen.insert($0.id).inserted }
-        // An event read back from disk at the end (`loadOlder`) is known, not new: it was spilled
-        // before the list showed it, so the "N new" pill never counts it.
-        everShown.formUnion(store.takeReadBack())
+        latest = next.filter { seen.insert($0.id).inserted }
+        stack()
         guard !applyScheduled else { return }
         applyScheduled = true
         // Every write of this run-loop turn (a burst from the Mac) becomes one snapshot.
         RunLoop.main.perform(inModes: [.common]) { [weak self] in
             MainActor.assumeIsolated { self?.applyPending() }
         }
+    }
+
+    /// Folds each chat's run of events in `latest` into its newest event and a fold line; the result is `pending`.
+    private func stack() {
+        // A row whose reply is being written, or could not be sent, is never folded away.
+        let open = Set(states.lazy.filter { $0.value.replying || $0.value.replyFailure != nil }.map(\.key))
+        let stacks = FeedStacks(latest, expanded: &control.expandedStacks, open: open)
+        folds = stacks.folds
+        stackHeads = stacks.heads
+        // A folded event is known, not new: showing it later (the stack opened) never counts for the "N new" pill.
+        everShown.formUnion(stacks.hidden)
+        // So is an event read back from disk at the end (`loadOlder`): it was spilled before the list showed it.
+        everShown.formUnion(store.takeReadBack())
+        pending = stacks.rows
+    }
+
+    /// A fold line was tapped: its stack's older events show under it, or fold away again.
+    private func toggleStack(fold id: String) {
+        guard let head = FeedStacks.head(ofFold: id) else { return }
+        setStack(head: head, expanded: !control.expandedStacks.contains(head))
+        UISelectionFeedbackGenerator().selectionChanged()
+    }
+
+    func setStack(head: String, expanded: Bool) {
+        guard stackHeads.contains(head), control.expandedStacks.contains(head) != expanded else { return }
+        // Rows that waited for rest show first, with the reader's row kept: the toggle's own commit
+        // animates and keeps no anchor, so rows it carried in above would move the list (SH-11).
+        if heldUntilRest, let view = collectionView, !isMoving(view) { releaseHeld() }
+        if expanded { control.expandedStacks.insert(head) } else { control.expandedStacks.remove(head) }
+        stack()
+        animatesNextCommit = true
+        applyScheduled = true
+        applyPending()
+        // Held for rest: it applies with the rest, its rows kept in place, not animated.
+        if heldUntilRest { animatesNextCommit = false }
     }
 
     private func measureHeader() {
@@ -493,7 +544,13 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         var laidOut = item
         laidOut.isRead = false
         laidOut.createdAt = .distantPast
-        return FeedRowKey(item: laidOut, state: states[item.id] ?? FeedRowState(), width: Int(width.rounded()), textSize: textSize)
+        return FeedRowKey(item: laidOut, state: state(for: item.id), width: Int(width.rounded()), textSize: textSize)
+    }
+
+    /// The row's state as its layout reads it: the person's, or for a fold line its stack's count and whether it is open.
+    private func state(for id: String) -> FeedRowState {
+        if let fold = folds[id] { return FeedRowState(fold: fold) }
+        return states[id] ?? FeedRowState()
     }
 
     private var styles: NativeTextStyles { NativeTextStyles(category: UIContentSizeCategory(rawValue: textSize)) }
@@ -559,7 +616,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         } else {
             keys = next.map { item in
                 if !relayingOut, let shown = shownKeys[item.id], let old = items[item.id], shown.width == widthKey, shown.textSize == size,
-                   shown.state == (states[item.id] ?? FeedRowState()), old == item {
+                   shown.state == state(for: item.id), old == item {
                     unchanged.insert(item.id)
                     return (item.id, shown)
                 }
@@ -657,12 +714,19 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if !reconfiguring.contains(item.id), let was = previousRead[item.id], was != item.isRead { redraw.append(item.id) }
             previousRead[item.id] = item.isRead
         }
-        defer { for id in redraw { if let item = items[id] { cell(id)?.redraw(item) } } }
+        defer {
+            for id in redraw { if let item = items[id] { cell(id)?.redraw(item) } }
+            // A row that now leads a stack (or no longer does) hides or shows its divider in place.
+            for cell in visibleCells { if let id = cell.layout?.key.item.id { cell.leadsStack = stackHeads.contains(id) } }
+        }
+        let animated = animatesNextCommit && !reducesMotion() && !reconfigureAll
+        animatesNextCommit = false
         guard !plan.isEmpty || dataSource.snapshot().numberOfSections == 0 else { return }
         listPlaced = true
         // A jump to the top in flight keeps no anchor: restoring one would set the offset and cut the
         // jump's animation short wherever it was (the pill then left the person mid-list).
-        let keepsPlace = !(syncAtTop() || jumpingToTop)
+        // A fold line's toggle keeps no anchor either: its rows come and go below it, under the table's animation.
+        let keepsPlace = !(syncAtTop() || jumpingToTop || animated)
         // The reader's row is kept (``readerRow(changing:)``): a changed row the top edge cuts grows or shrinks
         // above it (keeping that row's top moved every row on screen by its change, FEED-15: 210 pt, "apply +0 re1").
         var anchor = keepsPlace ? readerRow(changing: reconfiguring) : nil
@@ -715,19 +779,25 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             rowsReconfigured += reconfigure.count
         }
         applyCount += 1
-        UIView.performWithoutAnimation {
-            moveForChangesAbove(shift)
-            keptAnchor = anchor
-            dataSource.apply(snapshot, animatingDifferences: false)
-            // A shown row has a new height: the table reads the heights again.
-            if heightChanged { collectionView.performBatchUpdates(nil) { [weak self] _ in self?.restoreAfterUpdate() } }
-            if let anchor { restore(anchor) }
-            continueJumpToTop()
+        if animated {
+            // The stack's rows slide in under its fold line (or out), as the system inserts rows.
+            keptAnchor = nil
+            dataSource.apply(snapshot, animatingDifferences: true)
+        } else {
+            UIView.performWithoutAnimation {
+                moveForChangesAbove(shift)
+                keptAnchor = anchor
+                dataSource.apply(snapshot, animatingDifferences: false)
+                // A shown row has a new height: the table reads the heights again.
+                if heightChanged { collectionView.performBatchUpdates(nil) { [weak self] _ in self?.restoreAfterUpdate() } }
+                if let anchor { restore(anchor) }
+                continueJumpToTop()
+            }
         }
         if let anchor {
             // Only events never shown before count as new (an undone Done or a filter switch does not).
             let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
-            let above = shownOrder.prefix { $0 != anchor.id }.count { fresh.contains($0) }
+            let above = shownOrder.prefix { $0 != anchor.id }.count { fresh.contains($0) && !FeedStacks.isFold($0) }
             if above > 0 { control.newAbove += above }
         } else {
             let fresh = FeedListPlan.fresh(plan.inserted, seen: &everShown)
@@ -916,7 +986,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         var question: FeedRowLayout?
         var permission = false
         for id in shownOrder.prefix(200) {
-            guard let key = shownKeys[id], let layout = layouts.cached(key) else { continue }
+            // A fold line is its own cell (FeedFoldCell), never a row cell's shape.
+            guard let key = shownKeys[id], let layout = layouts.cached(key), layout.fold == nil else { continue }
             if case .question = key.item.kind, question == nil { question = layout }
             if case .permission = key.item.kind, !permission {
                 best = layout
@@ -1032,7 +1103,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// Queues a warm-up draw for the shapes among `ids` (the rows just added or changed) not seen yet.
     private func scheduleWarmUp(_ ids: [String]) {
         for id in ids {
-            guard let key = shownKeys[id], let layout = layouts.cached(key) else { continue }
+            guard let key = shownKeys[id], let layout = layouts.cached(key), layout.fold == nil else { continue }
             let shape = Self.shape(layout)
             if warmed.insert(shape).inserted { warmQueue.append(layout) }
         }
@@ -1962,7 +2033,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for (id, body) in held {
             // A row whose body changed since it drew takes the next measurement instead.
             guard let item = items[id], item.markdown == body.markdown else { continue }
-            var rowState = states[id] ?? FeedRowState()
+            var rowState = state(for: id)
             rowState.webHeight = Double(body.height)
             var laidOut = item
             laidOut.isRead = false
@@ -2251,7 +2322,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 
     /// The row's trailing actions, UIKit's own: the outermost is the full swipe.
     func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard indexPath.section != 0, let id = dataSource?.itemIdentifier(for: indexPath), let item = items[id] else {
+        guard indexPath.section != 0, let id = dataSource?.itemIdentifier(for: indexPath), !FeedStacks.isFold(id), let item = items[id] else {
             return UISwipeActionsConfiguration(actions: [])
         }
         let context = context
@@ -2657,6 +2728,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         switch command {
         case .feedExpand(let id):
             mutateState(id) { $0.expanded = true }
+        case .feedStack(let id, let expanded):
+            setStack(head: id, expanded: expanded)
         case .feedReply(let id, let text):
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -2701,7 +2774,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
 /// header row no.
 final class FeedTableDataSource: UITableViewDiffableDataSource<FeedListController.Section, String> {
     override func tableView(_ tableView: UITableView, canEditRowAt indexPath: IndexPath) -> Bool {
-        indexPath.section != 0
+        // A stack's fold line has no swipe actions.
+        indexPath.section != 0 && itemIdentifier(for: indexPath).map { !FeedStacks.isFold($0) } ?? true
     }
 }
 #endif

@@ -345,7 +345,7 @@ final class FeedShiftProbe {
         // pass, so the probe would move what it measures (the list keeps its reader in that pass).
         let source = table.dataSource as? FeedTableDataSource
         let cells = (table.indexPathsForVisibleRows ?? []).compactMap { path -> (String, CGFloat)? in
-            guard path.section == 1, let id = source?.itemIdentifier(for: path) else { return nil }
+            guard path.section == 1, let id = source?.itemIdentifier(for: path), !FeedStacks.isFold(id) else { return nil }
             return ("feed.row.\(id)", table.rectForRow(at: path).minY)
         }
         // The rows that can be read, by the list's rule (FeedListController.readerRow): those whose top is on
