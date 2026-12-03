@@ -298,7 +298,9 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
 
     const repo = {
       findUserVm: () => Effect.succeed(row),
-      reservePausedResume: () => Effect.succeed({ ...row, status: "running" as const }),
+      // Mirrors the live account filter (repository.ts accountScopeWhere): ownerTeamId must equal the billing team.
+      reservePausedResume: (input: { userId: string; billingTeamId?: string | null }) =>
+        Effect.succeed(row.ownerTeamId === (input.billingTeamId?.trim() || input.userId) ? { ...row, status: "running" as const } : null),
       rollbackPausedResume: () => Effect.void,
       teamNeverSleepOverrides: (args?: { teamIds?: readonly string[] }) => Effect.suspend(() => {
         overrideReads.push(args?.teamIds);
@@ -478,10 +480,11 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     expect(h.idlePauseWrites).toEqual([]);
   });
 
-  test("a failed settings read at wake writes no never-sleep state when owner and billing teams differ", async () => {
-    // The owner team is on the built-in list but may have opted out; its explicit setting is unreadable.
+  test("a failed settings read at wake writes no never-sleep state when only the owner team names the machine", async () => {
+    // Owner and billing differ the only way a paused machine can still be woken: no billing team, so the
+    // owner team alone decides. It is on the built-in list but may have opted out, and its setting is unreadable.
     const h = wakeHarness({
-      row: makeRow({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: "team-billing", status: "paused" }),
+      row: makeRow({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: null, status: "paused" }),
       statuses: ["paused"],
       overridesFail: true,
       resumeBehavior: () =>
@@ -489,9 +492,10 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     });
 
     const result = await Effect.runPromise(
-      resumeVm({ userId: "user-1", billingTeamId: "team-billing", teamIds: [DEFAULT_NEVER_SLEEP_TEAM_ID, "team-billing"], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
+      resumeVm({ userId: "user-1", billingTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, teamIds: [DEFAULT_NEVER_SLEEP_TEAM_ID], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
     );
     expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect(h.overrideReads).toEqual([[DEFAULT_NEVER_SLEEP_TEAM_ID]]);
     expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBeUndefined();
     expect(h.idlePauseWrites).toEqual([]);
   });

@@ -33,8 +33,11 @@ MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
 VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|'))", re.I)
+# Case-insensitive like VAR: Actions expression function names are, and a literal list may hold JSON whitespace.
 OVERFLOW_SWITCH = re.compile(
-    r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|fromJSON\('\[\"cmux-linux\"(?:\s*,\s*\"[^\"']+\")*\]'\))\s*}}\s*$"
+    r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*"
+    r"""(?:'cmux-linux'|fromjson\('\[\s*"cmux-linux"(?:\s*,\s*"[^"']+")*\s*\]'\))\s*}}\s*$""",
+    re.I,
 )
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
@@ -174,6 +177,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
             "", fork + "vars.CI_OVERFLOW_LINUX || fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}")))
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || fromJSON(vars.POOLS) }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
+            "", fork + "vars.CI_OVERFLOW_LINUX || fromJson('[ \"cmux-linux\" , \"cmux-has-netem\" ]') }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || fromJSON('[\"\"]') }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         # The scan reads real workflows: at REMAINING == {} it must still see Linux runs-on lines to judge.
