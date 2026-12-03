@@ -11,11 +11,13 @@ extension AgentResumeOffers {
         offer(agent: payload["agent"]?.stringValue, name: payload["name"]?.stringValue)
     }
 
-    /// Takes every `agent-resume-offer` the daemon behind `store` sends (pushed; no polling).
+    /// Takes every `agent-resume-offer` the daemon behind `store` sends (pushed; no polling). The
+    /// store's subscription keeps these offers for the store's life: the composition root needs no
+    /// other owner.
     public func follow(_ store: DaemonStore) {
-        store.sideEvents.subscribe { [weak self] event in
+        store.sideEvents.subscribe { event in
             guard case .unknown(name: Self.eventName, let payload) = event, let offer = Self.offer(from: payload) else { return }
-            self?.take(offer)
+            self.take(offer)
         }
     }
 
