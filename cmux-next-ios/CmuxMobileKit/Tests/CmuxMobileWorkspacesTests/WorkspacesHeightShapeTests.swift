@@ -6,7 +6,7 @@ import Testing
 import UIKit
 @testable import CmuxMobileWorkspaces
 
-/// The Workspaces list's height shape (``WorkspacesListEntry/heightShape(accessibility:)``): the list
+/// The Workspaces list's height shape (``WorkspacesListEntry/heightShape(_:)``): the list
 /// gives a row never shown the height its shape's first row measured, so every row of one shape must
 /// draw at one height. Rows that differ in title, branch, folder, Mac, status and glow but share a
 /// shape draw at the same height; one-line and two-line rows differ in shape and in height; other
@@ -44,7 +44,10 @@ import UIKit
             // Two lines, no icon.
             [model("api", branch: "main"), model(long, branch: String(repeating: "feature/x-", count: 12)),
              model("docs", directory: "~/notes"), model("ops", macName: "Mac Studio"),
-             model("w", status: .needsYou), model("x", status: .working, glows: true), model("y", status: .done)],
+             model("w", status: .needsYou), model("x", status: .working, glows: true), model("y", status: .done),
+             // Titles outside Latin text: emoji, CJK, Arabic (taller glyphs on the same line).
+             model("🚀🔥 deploy", branch: "main"), model("日本語のワークスペース", branch: "main"),
+             model("مساحة العمل", branch: "main")],
             // One line, no icon: idle with nothing to say, or compact.
             [model("scratch"), model(long), model("api", branch: "main", compact: true),
              model("z", status: .working, compact: true), model("off", status: .offline)],
