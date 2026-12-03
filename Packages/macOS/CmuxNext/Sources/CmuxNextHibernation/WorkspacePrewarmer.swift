@@ -186,6 +186,7 @@ package final class WorkspacePrewarmer<View: AnyObject> {
         let workspaces = ids("workspace:"), tabs = ids("tab:")
         let budget = self.budget
         guard budget.attaches > 0 else { return }
+        counts["hold", default: 0] += 1 // one per hold, whether or not a target still needed its attach
         var left = budget.attaches
         let shown = hooks.shown()
         for id in workspaces where id != shown && left > 0 {
@@ -197,7 +198,6 @@ package final class WorkspacePrewarmer<View: AnyObject> {
             left -= 1
             started([key])
         }
-        if left < budget.attaches { counts["hold", default: 0] += 1 }
     }
 
     /// Terminal tab `key` asked for attention while not on screen (a finished turn, a question, a bell): a click on its
