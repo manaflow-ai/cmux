@@ -139,7 +139,7 @@ export async function SiteFooter() {
               ·
             </span>
             <a
-              href="https://github.com/manaflow-ai/cmux"
+              href={officialProfiles.github}
               target="_blank"
               rel="noopener noreferrer"
               className="hover:text-foreground transition-colors"

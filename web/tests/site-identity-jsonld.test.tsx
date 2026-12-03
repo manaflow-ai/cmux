@@ -65,7 +65,7 @@ describe("site identity JSON-LD", () => {
     expect((organization.logo as Node).url).toBe("https://cmux.com/logo.png");
     expect(typeof organization.description).toBe("string");
     expect(
-      (organization.founders as Node[]).map((founder) => founder.name),
+      (organization.founder as Node[]).map((founder) => founder.name),
     ).toEqual(["Lawrence Chen", "Austin Wang"]);
     expect(organization.sameAs).toEqual(organizationSameAs);
   });

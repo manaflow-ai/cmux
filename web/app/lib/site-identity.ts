@@ -59,7 +59,7 @@ export const organizationSameAs: readonly string[] = [
 
 export const applicationSameAs: readonly string[] = applicationProfiles;
 
-const founders = [
+const founder = [
   {
     "@type": "Person",
     name: "Lawrence Chen",
@@ -121,7 +121,7 @@ export function organizationJsonLd() {
       postalCode: companyContact.postalCode,
       addressCountry: companyContact.addressCountry,
     },
-    founders,
+    founder,
     sameAs: organizationSameAs,
   };
 }
