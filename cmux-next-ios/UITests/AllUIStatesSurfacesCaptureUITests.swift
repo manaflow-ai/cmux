@@ -98,8 +98,8 @@ final class AllUIStatesSurfacesCaptureUITests: UIStateCaptureCase {
         ]
         let s = "9 Screen Sharing"
         scenes += [
-            Scene(group: s, id: "settings-finding-macs", args: ["-cmux-mobile-settings-page", "screenSharing"], settle: 1.5),
-            Scene(group: s, id: "settings-after-wait", args: ["-cmux-mobile-settings-page", "screenSharing"], settle: 12),
+            Scene(group: s, id: "settings-finding-macs", args: ["-cmux-mobile-settings-page", "screenSharing", "-devswitch.features.screenSharing", "on"], settle: 1.5),
+            Scene(group: s, id: "settings-after-wait", args: ["-cmux-mobile-settings-page", "screenSharing", "-devswitch.features.screenSharing", "on"], settle: 12),
             Scene(group: s, id: "viewer-streaming", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false, settle: 6),
             Scene(group: s, id: "viewer-trackpad", args: ["-CmuxMobileScreenSharingDemo", "-cmux-mobile-no-restore"], signedIn: false, settle: 6) { app in
                 C.tap(app.buttons["screen.trackpad.show"], "Trackpad button")

@@ -73,6 +73,16 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // Unfinished features (UnfinishedFeature): hidden as v1 ships; release builds ignore these.
+        DevSwitch("features.screenSharing", title: "Screen Sharing", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.claudeTeams", title: "Launch Claude Teams", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
+        DevSwitch("features.codexTeams", title: "Launch Codex Teams", default: "off", [
+            "off": "Hidden (as v1 ships)", "on": "Shown",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."

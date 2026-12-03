@@ -240,6 +240,11 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
             }
             // The count follows the account's Macs as discovery finds them.
             .task(id: store.accountMacCount) { await deviceList.load(directory) }
+            // Screen Sharing hidden while its page shows (its DEV switch, UnfinishedFeature): the
+            // page goes rather than stand empty.
+            .onChange(of: screenSharing == nil) { _, gone in
+                if gone { path.removeAll { $0 == .screenSharing } }
+            }
             .onAppear { Task { notificationPermission = await NotificationPermission.current() } }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -354,6 +359,8 @@ public enum SettingsRoute: Hashable, Sendable {
                                     .acknowledgements, .chiefCalls, .screenSharing, .accentColor, .cloudMachines, .automations,
                                     .longPressMenus, .devSwitches]
         guard let route = all.first(where: { "\($0)" == name }) else { return nil }
+        // Screen Sharing's page only while the feature shows (UnfinishedFeature, hidden for v1).
+        if route == .screenSharing, !UnfinishedFeature.screenSharing.isEnabled() { return nil }
         self = route
     }
 }
