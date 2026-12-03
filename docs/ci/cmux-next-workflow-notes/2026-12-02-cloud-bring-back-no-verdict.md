@@ -12,7 +12,8 @@ The cases need this tree's cmux-tui (`SameTreeDaemonBinary`). `swift-test-cloud-
 Without a binary, the suite's trait skips every case. A run in which no case ran gives no verdict, and it is never a pass. The same holds for:
 
 - a run whose cases did not fit before the job's deadline (`JOB_END_EPOCH`) or the step's own timeout (`CLOUD_BRING_BACK_STEP_SECONDS`);
-- a `swift test list` that still fails on SwiftPM's package state after two more tries (the signature `swift-test-with-hang-sampler.sh` retries).
+- a `swift test list` that still fails on SwiftPM's package state after two more tries (the signature `swift-test-with-hang-sampler.sh` retries);
+- a case that hung at startup when there was no room for the sampler's retry, with no real red beside it.
 
 In these cases the script writes the reason to `CLOUD_BRING_BACK_NO_VERDICT` (`GITHUB_ENV`) and ends its own step green, and this step fails with:
 
@@ -45,7 +46,8 @@ The fleet suite lanes print the same line for a suite whose cases skipped for th
 A case starts only when its hang limit and the margin (`JOB_DEADLINE_LEAVE_SECONDS`) fit before the earlier of the job's deadline and the step's timeout:
 
 - The limit is 300 s, except for a test that takes arguments: it runs every argument case in one process, so it keeps 900 s (`CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS`).
-- `swift-test-with-hang-sampler.sh` runs a startup hang once more with at least 300 s. When the limit fits but the limit plus that retry does not, the case starts with the retry off (`CMUX_NEXT_TEST_STARTUP_RETRY=0`).
+- `swift-test-with-hang-sampler.sh` runs a startup hang once more with at least 300 s, after about 30 s of sampling the first run. When the limit fits but the limit plus those 330 s does not, the case starts with the retry off (`CMUX_NEXT_TEST_STARTUP_RETRY=0`). A startup hang it then has is no verdict for that case, as the retry would have been, never a red on the code.
+- Cases that take arguments run first, while the step has the most room.
 
 ## Known gap: the fleet route
 

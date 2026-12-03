@@ -42,9 +42,12 @@
 #   - A test that takes arguments (an ID with a label, name(_:)) runs every argument case in its one process, each
 #     with the 3-minute limit, so it keeps 900 s (CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS);
 #     aCLIBringBackKeepsTheChatOnScreenOnlyWhereItWasDrawn(_:) has four.
-#   - swift-test-with-hang-sampler.sh runs a startup hang once more with at least 300 s, so a case can take its
-#     limit plus 300 s. A case starts with that retry only when both fit; when only its limit fits, it starts with
-#     the retry off (CMUX_NEXT_TEST_STARTUP_RETRY=0), so the step's timeout never cuts it short.
+#   - swift-test-with-hang-sampler.sh runs a startup hang once more with at least 300 s, after sampling the first
+#     run (about 5 s for each test helper and daemon: 30 s), so a case can take its limit plus 330 s. A case starts
+#     with that retry only when both fit; when only its limit fits, it starts with the retry off
+#     (CMUX_NEXT_TEST_STARTUP_RETRY=0), so the step's timeout never cuts it short. A startup hang it then has is no
+#     verdict for that case, as the retry would have been, never a red on the code.
+#   - Cases that take arguments run first, while the step has the most room.
 #
 # `swift test list` that fails on SwiftPM's package state (the signature swift-test-with-hang-sampler.sh retries) is
 # tried twice more, 5 and 20 s later; still failing, it is no verdict, not a red on the code. Any other failed list,
@@ -165,7 +168,10 @@ if [[ -n "$tree_job" ]]; then
   [[ "$fetched" != partial ]] || tree_path=/dev/null/no-same-tree-here
 fi
 if [[ -n "$tree_path" && -x "$tree_path" ]]; then
-  groups=("${cases[@]}")
+  # The longest cases (those that take arguments) first, while the step has the most room.
+  groups=()
+  for id in "${cases[@]}"; do [[ "$id" != *:\) ]] || groups+=("$id"); done
+  for id in "${cases[@]}"; do [[ "$id" == *:\) ]] || groups+=("$id"); done
   echo "CloudBringBack cases: ${#cases[@]} from swift test list, each in its own process (same-tree cmux-tui $tree_path)"
 else
   # SameTreeDaemonBinary reads a path that is no binary as "looked, none here" and does not look again.
@@ -179,7 +185,7 @@ export CMUX_NEXT_TUI_TREE_PATH="$tree_path"
 # shellcheck source=../job_deadline.sh
 source ../../../scripts/ci/job_deadline.sh
 status=0
-failed=() not_run=()
+failed=() not_run=() hung=()
 ran_total=0 skipped_total=0 tree_skipped=0 stop_at="" stop_why=""
 for group in "${groups[@]}"; do
   IFS='|' read -ra members <<< "$group"
@@ -197,8 +203,8 @@ for group in "${groups[@]}"; do
     not_run+=("${members[@]}")
     continue
   fi
-  # The sampler's startup-hang retry gets at least 300 s more.
-  (( now + hang + (hang > 300 ? hang : 300) + leave <= end )) || retry=0
+  # The sampler's startup-hang retry: at least 300 s more, after about 30 s of sampling the first run.
+  (( now + hang + 330 + leave <= end )) || retry=0
   # Each whole ID, and nothing after it but Swift Testing's source-location part: those tests, never another
   # whose name starts with one of theirs.
   filter="${group//./\\.}"
@@ -214,6 +220,13 @@ for group in "${groups[@]}"; do
   CMUX_NEXT_TEST_HANG_SECONDS=$hang CMUX_NEXT_TEST_STARTUP_RETRY="${retry:-${CMUX_NEXT_TEST_STARTUP_RETRY:-1}}" \
     ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$filter" \
     | tee "$log" || case_status=$?
+  # With the retry off, a startup hang (no test ran) had no second run: no verdict for it, as the retry would have
+  # been, never a red on the code.
+  if [[ "$retry" == 0 ]] && grep -q 'title=cmux-next swift test startup hang::' "$log"; then
+    hung+=("${members[@]}")
+    echo "CloudBringBack: $group hung at startup with no room for the sampler's retry; no verdict for it"
+    continue
+  fi
   # A test that ran or that its traits skipped is a result; a test the process never reported is not.
   if (( case_status == 0 )); then
     reported=0
@@ -236,9 +249,13 @@ for group in "${groups[@]}"; do
   fi
 done
 total=${#cases[@]}
-no_verdict=""
-if (( ${#failed[@]} == 0 && ${#not_run[@]} > 0 )); then
-  no_verdict="required tests did not run: ${#not_run[@]} of $total did not fit before $stop_why at $(job_deadline_hhmm "$stop_at"): ${not_run[*]}; no verdict, never a pass"
+no_verdict="" not_whole=""
+(( ${#not_run[@]} == 0 )) \
+  || not_whole="${#not_run[@]} of $total did not fit before $stop_why at $(job_deadline_hhmm "$stop_at"): ${not_run[*]}"
+(( ${#hung[@]} == 0 )) \
+  || not_whole="${not_whole:+$not_whole; }${#hung[@]} of $total hung at startup with no room for the sampler's retry: ${hung[*]}"
+if (( ${#failed[@]} == 0 )) && [[ -n "$not_whole" ]]; then
+  no_verdict="required tests did not run: $not_whole; no verdict, never a pass"
 elif (( ${#failed[@]} == 0 && ran_total == 0 )); then
   if (( tree_skipped > 0 )); then
     no_verdict="required tests did not run: $tree_skipped of $total skipped: no same-tree cmux-tui (CMUX_NEXT_TUI_TREE_PATH=$tree_path); no verdict, never a pass"
@@ -251,13 +268,16 @@ fi
   echo
   echo "$total from swift test list: $ran_total ran, $skipped_total skipped, ${#failed[@]} red."
   (( ${#not_run[@]} == 0 )) || echo "${#not_run[@]} of $total did not run: past $stop_why."
+  (( ${#hung[@]} == 0 )) || echo "${#hung[@]} of $total hung at startup with no room for the sampler's retry."
   (( tree_skipped == 0 )) || echo "$tree_skipped of $total skipped: no same-tree cmux-tui (CMUX_NEXT_TUI_TREE_PATH=$tree_path)."
-  [[ -z "$no_verdict" ]] || echo "No verdict: no case ran."
+  if [[ -n "$no_verdict" ]]; then
+    if [[ -n "$not_whole" ]]; then echo "No verdict: not every case ran."; else echo "No verdict: no case ran."; fi
+  fi
 } >> "$summary"
 if (( ${#failed[@]} > 0 )); then
   echo "::error title=CloudBringBack cases red::${#failed[@]} of $total: ${failed[*]}"
   # A red beside cases that never started: the red is the verdict, and the rest are named.
-  (( ${#not_run[@]} == 0 )) || echo "::error title=CloudBringBack cases not run::${#not_run[@]} of $total did not fit before $stop_why: ${not_run[*]}"
+  [[ -z "$not_whole" ]] || echo "::error title=CloudBringBack cases not run::$not_whole"
 fi
 if [[ -n "$no_verdict" ]]; then
   hand_on_no_verdict "$no_verdict" || status=1
