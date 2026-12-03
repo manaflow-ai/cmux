@@ -10204,6 +10204,13 @@
       "additionalProperties": false,
       "description": "Also the page fields of `_acpmux/watch` (`hub::session_pages`).",
       "properties": {
+        "archived": {
+          "description": "`_acpmux/sessions` only (a watch refuses it): `true` only the chats archived on this\nmachine (an `archived` tag), `false` only the others, before pagination (capability\n`session-list-query-v1`).",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
         "cursor": {
           "description": "A previous reply's `nextCursor`: the page starts after that session.",
           "type": [
@@ -10218,6 +10225,23 @@
           },
           "type": [
             "array",
+            "null"
+          ]
+        },
+        "ids": {
+          "description": "`_acpmux/sessions` only (a watch refuses it): the rows of these chats alone (1 to 64 ids),\nnewest first, with the ids it has no row for as `missing`; takes `localOnly` and no other\nfilter, page or `withTools`, and has no cursor (capability `session-list-ids-v1`).",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "idsOnly": {
+          "description": "`_acpmux/sessions` only (a watch refuses it), with `limit` (at most 4096): the page's ids\nalone, in its order, as `sessionIds` with `more` and `nextCursor`, no row built or sent\n(capability `session-list-query-v1`).",
+          "type": [
+            "boolean",
             "null"
           ]
         },
@@ -10255,6 +10279,13 @@
           "description": "`_acpmux/sessions` only (a watch refuses it): only the sessions with a pending permission\nor question, local and peer, summarized alone and answered without the list's pace.\nTakes no other filter; the reply is never paged (capability `session-list-pending-v1`).",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "query": {
+          "description": "`_acpmux/sessions` only (a watch refuses it): only the chats with every word of it (any\ncase and order) in their title, last prompt, folder or harness, before pagination, in the\nlist's order (capability `session-list-query-v1`). Empty is no filter.",
+          "type": [
+            "string",
             "null"
           ]
         },
@@ -10324,6 +10355,16 @@
             "null"
           ]
         },
+        "missing": {
+          "description": "With `ids`: the ids asked that this daemon has no row for (a chat purged, or never\nlisted here), in the order asked.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
         "more": {
           "description": "With `follow`: cut at the page's size; `listSeq` is the last position it holds, and the\nclient follows again from there.",
           "type": [
@@ -10342,6 +10383,16 @@
           "description": "A watch whose `afterSeq` the log could not follow (another daemon run, or older than its\noldest removal): this is the list's first page, and the client drops the rows it held.",
           "type": [
             "boolean",
+            "null"
+          ]
+        },
+        "sessionIds": {
+          "description": "With `idsOnly`: the page's ids, in its order (`sessions` is then empty); `more` says\nwhether its `nextCursor` reads more.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
             "null"
           ]
         },
