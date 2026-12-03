@@ -43,7 +43,8 @@ final class CloudChatsFlowUITests: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "home", "-cmux-mobile-no-restore"]
         app.launch()
         defer { app.terminate() }
-        app.passFirstRunSetup()
+        let choose = app.scrollViews["setup.teams.choose"]
+        if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 30), "shell\n\(app.debugDescription)")
         shot(app, "01-home")
 
