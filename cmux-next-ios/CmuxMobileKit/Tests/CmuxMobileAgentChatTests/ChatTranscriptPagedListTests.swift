@@ -248,30 +248,34 @@ import UIKit
     /// so the layout takes the row's real height outside PagedList's update and must keep the row
     /// being read itself. It moved by the row's height difference on slow hosts (165 pt, review r5).
     @Test func aRowAboveTheReaderLaidOutLateMovesNothingTheyRead() async throws {
-        let transcript = try await transcript(turns: 0 ..< 90)
+        let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
-        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 2, animated: false)
+        let layouts = list.lookup.layouts
+        transcript.controller.scrollTranscript(toContentY: transcript.scroll.contentSize.height / 3, animated: false)
+        await transcript.settle()
+        // The older page's rows wait for their off-main layouts, as on a slow host: they land at
+        // their estimates, PagedList keeps the reader through that apply, then the layouts land.
+        layouts.hold = { _ in true }
+        transcript.store.apply(.earlierPage((0 ..< 30).flatMap { SmoothChatTests.turn($0) }, hasEarlier: false))
         await transcript.settle()
         let before = try #require(transcript.reading())
         let readerTop = try #require(list.layout.top(of: before.id))
-        // Rows above the reader still at their estimate, whose native layout can be made now.
-        let waiting = list.layout.items.filter { item in
-            !item.exact && list.canLayOut(item.id) && (list.layout.top(of: item.id) ?? .infinity) < readerTop
-        }
-        try #require(!waiting.isEmpty, "no row above the reader waits for its layout")
-        var worst: CGFloat = 0
-        var grew: CGFloat = 0
-        for item in waiting.suffix(12) {
-            let height = list.layout.height(of: item.id) ?? 0
-            list.layOutNow(item.id)
-            await transcript.settle()
-            grew += abs((list.layout.height(of: item.id) ?? height) - height)
-            let top = try #require(list.layout.top(of: before.id))
-            worst = max(worst, abs((top - transcript.scroll.contentOffset.y) - before.y))
-        }
-        try #require(grew > 1, "the rows laid out kept their estimated heights: the test changes nothing")
-        #expect(worst <= 0.5, "rows above the reader taking their real height (\(grew) pt in all) moved the row being read \(worst) pt")
+        let waiting = list.layout.items.filter { !$0.exact && (list.layout.top(of: $0.id) ?? .infinity) < readerTop }
+        try #require(layouts.heldCount > 0 && !waiting.isEmpty,
+                     "no row above the reader waits for its layout (held \(layouts.heldCount), estimated \(waiting.count))")
+        let size = transcript.scroll.contentSize.height
+        let applies = list.applies
+        layouts.releaseHeld()
+        // The transcript's own signal: every held layout landed (`pending` empties when a batch lands).
+        for _ in 0 ..< 300 where layouts.pending > 0 { try? await Task.sleep(for: .milliseconds(10)) }
+        try #require(layouts.pending == 0, "the held layouts never landed")
+        await transcript.settle()
+        let grew = transcript.scroll.contentSize.height - size
+        try #require(abs(grew) > 1, "the rows laid out kept their estimated heights: the test changes nothing")
+        let top = try #require(list.layout.top(of: before.id), "the row being read left the list")
+        let moved = abs((top - transcript.scroll.contentOffset.y) - before.y)
+        #expect(moved <= 0.5, "rows above the reader taking their real height (\(grew) pt, PagedList applies \(list.applies - applies), keeps \(list.layout.readerKeeps)) moved the row being read \(moved) pt")
     }
 
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
