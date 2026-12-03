@@ -183,6 +183,11 @@ extension DebugSettingsModel {
             "applies": .bool(applies),
         ]
         if let launchValue { fields["launch_value"] = json(launchValue) }
+        // A choice's options and the help, so a script (`cmux debug variants`) can name what a key takes.
+        if case .choice(let options) = descriptor.kind {
+            fields["options"] = .array(options.map { ["value": .string($0.value), "title": .string($0.title)] })
+            fields["help"] = .string(descriptor.help)
+        }
         if !applies {
             fields["applies_why"] = .string(read
                 ? "\(descriptor.key) is read once while the app starts, so this launch keeps the value it started with (see launch_value); relaunch to use the stored one"
