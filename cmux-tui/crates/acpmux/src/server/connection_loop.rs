@@ -72,6 +72,7 @@ pub(super) async fn serve_connection_from(
         subs: StdMutex::new(HashMap::new()),
         stream_cursors: Default::default(),
         held_rows: Default::default(),
+        frame_rows: Default::default(),
         follows: Default::default(),
         message_notices: StdMutex::new(MessageNoticeBook::default()),
         mailbox_bindings: StdMutex::new(HashMap::new()),
