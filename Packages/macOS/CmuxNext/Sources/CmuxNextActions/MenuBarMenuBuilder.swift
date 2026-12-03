@@ -192,7 +192,8 @@ public import AppKit
 }
 
 /// Runs the menu bar's per-session rows (``MenuBarMenuSpec/Command``): a chat to open, a Computer
-/// Use session to resume or whose cursor to show. The menu's owner keeps it (a row's target is weak).
+/// Use session to resume or whose cursor to show, in the cmux item's menu and in the Computer Use
+/// item's, so the two run one path. The menu's owner keeps it (a row's target is weak).
 @MainActor public final class MenuBarCommandTarget: NSObject {
     private let run: @MainActor (MenuBarMenuSpec.Command) -> Void
 
@@ -200,7 +201,8 @@ public import AppKit
         self.run = run
     }
 
-    func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
+    /// A row that runs `command` (titled `title`) through this target.
+    public func item(_ command: MenuBarMenuSpec.Command, title: String) -> NSMenuItem {
         let item = NSMenuItem(title: title, action: #selector(runCommand(_:)), keyEquivalent: "")
         item.target = self
         item.representedObject = command

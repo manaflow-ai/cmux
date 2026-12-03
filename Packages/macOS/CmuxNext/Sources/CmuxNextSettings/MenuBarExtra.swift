@@ -62,7 +62,8 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         badgedIcon?.isTemplate = true
         badgedIcon?.accessibilityDescription = MenuBarExtraStrings.computerUseActive(NSRunningApplication.current.localizedName ?? "cmux")
         super.init()
-        computerUseItem = ComputerUseStatusItem(registry: registry, icon: MenuBarIcon().computerUseImage(), host: host) { [weak self] in
+        computerUseItem = ComputerUseStatusItem(registry: registry, icon: MenuBarIcon().computerUseImage(), host: host,
+                                                commands: commands) { [weak self] in
             self?.floatingPreview
         }
     }
@@ -217,7 +218,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         return [host.menuBarUnread, host.menuBarRunning]
     }
 
-    /// A chat row opens its chat in front.
+    /// A chat row opens its chat in front; the Computer Use item's rows (``ComputerUseStatusItem``) run here too.
     private func run(_ command: MenuBarMenuSpec.Command) {
         guard let host else { return }
         switch command {
@@ -230,6 +231,12 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
             host.menuBarShowComputerUseCursor(session)
         case .computerUseFloatingPreview(let shown):
             floatingPreview?.setShown(shown)
+        case .focusCmux:
+            WindowActivation.activateApp()
+            _ = registry.perform("showMainWindow", invocation: ActionInvocation(origin: .user))
+            if !host.menuBarComputerUseSessions.isEmpty {
+                _ = registry.perform("computerUseFocusCallingTerminal", invocation: ActionInvocation(origin: .user))
+            }
         }
     }
 

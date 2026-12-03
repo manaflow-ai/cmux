@@ -325,6 +325,8 @@ pub const WORKSPACE_MORE: &[Entry] = &[
     A("workspace.duplicate"), A("moveWorkspaceToNewWindow"), S,
     A("workspace.setIcon"), A("editWorkspaceDescription"), A("palette.workspaceStatus"),
     A("markWorkspaceDone"), S,
+    // Dismiss Highlight shows only while the row rings (SidebarContextMenus, cx-epgo); #67066 had left it out.
+    A("notifications.dismissHighlight"),
     A("notifications.toggleWorkspaceMute"), A("workspace.toggleKeepAwake"), A("workspace.hibernate"), S,
     A("reconnectWorkspace"), S,
     A("palette.closeOtherWorkspaces"), A("palette.closeWorkspacesBelow"),
@@ -351,7 +353,7 @@ fn generated(entry: &Entry, entries: &[Entry], flat: bool) -> Option<Entry> {
     let plain = collapsing_separators(
         children.into_iter().filter(|e| matches!(e, Entry::Action(_) | Entry::Separator)).collect(),
     );
-    (!plain.is_empty()).then(|| Entry::Folder(folder, plain))
+    (!plain.is_empty()).then_some(Entry::Folder(folder, plain))
 }
 
 /// More's top-level folders with at most [`INLINE_FOLDER_LIMIT`] rows as sections. Copy ▸ stays

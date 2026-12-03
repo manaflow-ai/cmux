@@ -373,6 +373,7 @@ browser.import.cookieBanner
 browser.import.cookieSync
 browser.import.enabled
 browser.keepNeighborTabsAwake
+browser.learnedWebKitSites
 browser.links.cmdClick
 browser.links.cmdShiftClick
 browser.links.middleClick

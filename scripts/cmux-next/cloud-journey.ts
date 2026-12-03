@@ -547,7 +547,8 @@ export class Journey {
   /** Earlier runs' useful-work samples (--useful-work-log), folded into the summary's p50 and p95. */
   usefulPast: UsefulWorkSample[] = [];
   constructor(readonly backend: Backend, private readonly outDir: string | null, readonly meta: Record<string, string>, private readonly publicSafe = false) {}
-  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env): Promise<T> {
+  /** `unrecorded`: a throw the caller records itself (as a skip), so the step leaves no fail row for it. */
+  async step<T>(name: string, fn: () => Promise<{ value: T; detail: string }>, env: Record<string, string | undefined> = process.env, unrecorded?: (error: unknown) => boolean): Promise<T> {
     const t0 = Date.now();
     // Notes the API client adds while this step runs (a retried answer), so a retry stays visible in the step's detail.
     const notes: string[] = [];
@@ -573,6 +574,7 @@ export class Journey {
       this.record({ step: name, status: "pass", ms: Date.now() - t0, detail: withNotes(detail) });
       return value;
     } catch (error) {
+      if (unrecorded?.(error)) throw error;
       const call = stepCall(error, env);
       const said = withNotes(String((error as Error)?.message ?? error)).slice(0, 1000 - (call ? 80 : 0));
       this.record({ step: name, status: "fail", ms: Date.now() - t0, detail: call ? `${said}${callSuffix(call)}` : said, ...(call ? { call } : {}) });
@@ -3255,6 +3257,16 @@ export function rpcFailureReason(reason: unknown): string {
   return reason === "overloaded" || reason === "restarted" || reason === "unreachable" ? ` (${reason})` : "";
 }
 
+/** Bound recovery requests for one keyed machine exec. */
+export const EXEC_RECOVERY_TRIES = 4;
+
+/** These transient failures permit reading the same keyed exec back, not starting another command.
+ * Neither reason proves that the original command was undelivered. */
+export function execRecoveryAllowed(status: number, value: any): boolean {
+  const reason = value?.error?.reason;
+  return status === 503 && value?.error?.code === "vm_unavailable" && (reason === "overloaded" || reason === "unreachable");
+}
+
 /** The CLI's exec (cloud_client_session.rs): mint a client session, then the provider's exec-await. */
 export type PremintExec = Exec & {
   /** Mint the client session now, before the first exec: the probe starts it when create answers, so the mint runs
@@ -3262,7 +3274,7 @@ export type PremintExec = Exec & {
    * failed (the first exec then mints again and reports that failure itself). */
   premint: () => Promise<number | null>;
 };
-export function directExec(api: Api, machine: string, journey: Pick<Journey, "secrets">, backgroundPollMs = 2_000): PremintExec {
+export function directExec(api: Api, machine: string, journey: Pick<Journey, "secrets">, backgroundPollMs = 2_000, recoveryWaitMs = 5_000): PremintExec {
   let session: { token: string; vm_id: string; linux_user: string; api_base_url: string; expires_at: number } | null = null;
   let guestRoute = false;
   // Calls that start together (the agent's start and its first-text observer) share one mint.
@@ -3271,8 +3283,15 @@ export function directExec(api: Api, machine: string, journey: Pick<Journey, "se
     // A VM API machine has no client sessions: the machine exec route (MachineGuest.ts) runs it instead.
     // The HTTP request waits as long as the command may run, plus room for the answer to travel.
     const runMs = Math.min(timeoutMs, 300_000);
-    const g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, { command, timeoutMs: runMs }, runMs + 15_000);
-    const v: any = g.body?.value ?? g.body;
+    // The server deduplicates by execId: a lost answer must read the first run back.
+    const body = { command, timeoutMs: runMs, execId: randomUUID() };
+    let g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, body, runMs + 15_000);
+    let v: any = g.body?.value ?? g.body;
+    for (let tries = 1; tries < EXEC_RECOVERY_TRIES && execRecoveryAllowed(g.status, v); tries++) {
+      await sleep(recoveryWaitMs * 2 ** (tries - 1));
+      g = await api.raw("POST", `/v1/cloud/machines/${machine}/exec`, body, runMs + 15_000);
+      v = g.body?.value ?? g.body;
+    }
     if (g.status < 200 || g.status >= 300 || v?.ok === false) throw new Error(`exec: HTTP ${g.status} ${short(v?.error?.code ?? v?.error ?? v)}${rpcFailureReason(v?.error?.reason)}`);
     return { code: Number(v.exitCode ?? v.exit_code ?? 1), stdout: String(v.stdout ?? ""), stderr: String(v.stderr ?? "") };
   };
@@ -5686,8 +5705,8 @@ export async function sessionModelVerdict(exec: Exec, session: string, asked: st
 /** --machine: stop an earlier run's model stub and drop its endpoint from Claude Code's settings (and Codex's stub provider). */
 export const REUSE_RESET =
   // Only the stub an earlier run recorded (its launch writes journey-model-stub.pid), and only while that pid still runs it.
-  `p=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
-  `[ -n "$p" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null && kill "$p" 2>/dev/null; ` +
+  `stub=$(cat /home/cmux/.cmux/journey-model-stub.pid 2>/dev/null); ` +
+  `[ -n "$stub" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null && kill "$stub" 2>/dev/null; ` +
   `rm -f /home/cmux/.cmux/journey-model-stub.*; ` +
   `python3 - <<'PY'\nimport json, pathlib\np = pathlib.Path('/home/cmux/.claude/settings.json')\nif p.exists() and not p.is_symlink():\n    c = json.loads(p.read_text())\n    if c.get('env', {}).pop('ANTHROPIC_BASE_URL', None) is not None:\n        p.write_text(json.dumps(c)); print('dropped the stub endpoint')\nPY`;
 
@@ -5701,11 +5720,11 @@ export const REUSE_RESET =
 export function modelStubStop(dir = "/home/cmux/.cmux"): string {
   const d = `${dir}/journey-model-stub`;
   return (
-    `p=$(cat ${d}.pid 2>/dev/null); ` +
+    `stub=$(cat ${d}.pid 2>/dev/null); ` +
     `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${d}.ready 2>/dev/null); ` +
-    `{ [ -n "$p" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$p/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
-    `kill "$p"; for i in $(seq 50); do [ -d "/proc/$p" ] || break; sleep 0.2; done; ` +
-    `[ -d "/proc/$p" ] && { echo "@@stuck $p"; exit 1; }; echo "@@stopped $port"`
+    `{ [ -n "$stub" ] && [ -n "$port" ] && grep -qa journey-model-stub.py "/proc/$stub/cmdline" 2>/dev/null; } || { echo "@@nostub"; exit 1; }; ` +
+    `kill "$stub"; for i in $(seq 50); do [ -d "/proc/$stub" ] || break; sleep 0.2; done; ` +
+    `[ -d "/proc/$stub" ] && { echo "@@stuck $stub"; exit 1; }; echo "@@stopped $port"`
   );
 }
 
@@ -8304,7 +8323,11 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
           // (machines/Auth.ts), not the Stack session the sign-in holds: run 46159895648 forked every case with that
           // and got 401 "a cmux access token with a team claim is required", so every routed side ran here. The
           // journey's install signs one naming the team, fresh for each case (it lives 600 s).
-          const forkTeam = api.team ?? scopedTeam ?? install.team;
+          // The fork's token names the team the machine was made in (the create's own: --team, the install's, else the
+          // personal team), not the account's shared team: run 46623829893 forked in the shared team (scopedTeam) while
+          // the machine lived in the personal team, so every case got 404 machine.not_found and cmux-platform's
+          // adopt-on-miss logged why=missing (log read run 46648064116).
+          const forkTeam = api.team ?? install.team ?? (String(user?.personal_team ?? user?.team ?? "") || undefined);
           const forkToken = () => teamAccessToken(backend.api, install, install.user ?? user.id ?? user.user?.id, forkTeam, J.secrets);
           const rows: ReturnType<typeof parseRows> = [];
           for (const name of cases) {

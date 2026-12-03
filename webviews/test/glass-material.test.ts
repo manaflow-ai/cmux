@@ -58,10 +58,19 @@ await requireBrowserLane("glass-material.test.ts", async () => {
     await page.evaluate((attributes) => {
       for (const [name, value] of Object.entries(attributes)) document.documentElement.setAttribute(name, value);
     }, attributes);
+    await settle(page);
     return page;
   }
 
+  /** The card's box-shadow eases between looks (composerStates.css, the focused hairline's transition), so a
+   *  read right after an attribute flip sees an interpolated list (oklab colors, scaled offsets) whose layers
+   *  match no geometry here: read the look the card settles on. */
+  async function settle(page: Page): Promise<void> {
+    await page.evaluate(() => Promise.all(document.getAnimations().map((animation) => animation.finished)));
+  }
+
   async function look(page: Page, id = "composer"): Promise<Look> {
+    await settle(page);
     const raw = await page.evaluate((id) => {
       const style = getComputedStyle(document.getElementById(id)!);
       return { fill: style.backgroundColor, backdrop: style.backdropFilter, shadow: style.boxShadow };
@@ -91,6 +100,16 @@ await requireBrowserLane("glass-material.test.ts", async () => {
   // (Leo 2026-11-21: "our shitty multi layer glass + web view"). Still subtle (Leo 2026-11-06: "maybe less
   // shadow?"), never the floating glass's 0 12px 32px -12px at 22% / 55%. Before: 0 6px 18px -8px.
   const DEPTH = "0px 2px 6px 0px";
+  /** A solid card's depth: the floating card draws none. The docked card is the borderless composer
+   *  (composerStates.css BORDERLESS COMPOSER, 31f529fef30; Lucas 2026-11-26: "remove the border from the agent
+   *  chat, and make it have a shadow instead"), so its depth is all that outlines it and it keeps it, solid
+   *  or not; still never the floating glass's drop. */
+  function expectSolidDepth(shadow: string, id: string): void {
+    if (id === "docked-composer") {
+      expect(layerAlpha(shadow, DEPTH), `${id} depth`).toBeGreaterThan(0.05);
+      expect(layerAlpha(shadow, FLOATING_DEPTH), `${id} floating glass's depth`).toBe(-1);
+    } else expect(layerAlpha(shadow, DEPTH), `${id} depth`).toBe(-1);
+  }
   const FLOATING_DEPTH = "0px 12px 32px -12px";
   const windows: { name: string; attributes: Record<string, string> }[] = [
     { name: "an opaque window", attributes: {} },
@@ -128,8 +147,10 @@ await requireBrowserLane("glass-material.test.ts", async () => {
       expect(backdrop).toContain("blur(32px)");
       expect(backdrop).toContain("saturate(1.6)");
       // Chromium's underlay (glass.css) is the fill's color layer: under floating glass it hides
-      // crisp text at the design scale's 40% (design/glass-system.md, rule 6). A card outside the dock keeps it.
-      expect(fill, "a card outside the dock keeps Chromium's 40% underlay").toBeCloseTo(0.4, 2);
+      // crisp text at the design scale's 40%, 57% in dark (design/glass-system.md, rule 6;
+      // pages/shared/desktop.css --ds-glass-underlay). A card outside the dock keeps it.
+      const underlay = colorScheme === "dark" ? 0.57 : 0.4;
+      expect(fill, `a card outside the dock keeps Chromium's ${underlay * 100}% underlay`).toBeCloseTo(underlay, 2);
       await page.close();
     });
 
@@ -191,7 +212,7 @@ await requireBrowserLane("glass-material.test.ts", async () => {
           expect(backdrop, `${id} backdrop`).toBe("none");
           expect(layerAlpha(shadow, SPECULAR_BAND), `${id} specular band`).toBe(-1);
           expect(layerAlpha(shadow, SHEEN), `${id} sheen`).toBe(-1);
-          expect(layerAlpha(shadow, DEPTH), `${id} depth`).toBe(-1);
+          expectSolidDepth(shadow, id);
         }
         await page.close();
       });
@@ -211,7 +232,7 @@ await requireBrowserLane("glass-material.test.ts", async () => {
         expect(backdrop, `${id} backdrop`).toBe("none");
         expect(layerAlpha(shadow, SPECULAR_BAND), `${id} specular band`).toBe(-1);
         expect(layerAlpha(shadow, SHEEN), `${id} sheen`).toBe(-1);
-        expect(layerAlpha(shadow, DEPTH), `${id} depth`).toBe(-1);
+        expectSolidDepth(shadow, id);
       }
       await page.close();
     });

@@ -34,7 +34,7 @@ const connected: PeerLink = { machine: MACHINE, link: "connected" };
 const connecting: PeerLink = { machine: MACHINE, link: "connecting" };
 const reconnecting: PeerLink = { machine: MACHINE, link: "connecting", reconnecting: true };
 const offline: PeerLink = { machine: MACHINE, link: "offline" };
-const longName: PeerLink = { machine: "gcp-codex-lane-12-us-central1-a", link: "offline" };
+const longName: PeerLink = { machine: "box-codex-lane-12-us-central1-a", link: "offline" };
 
 function Row({ link, look, before = false, quietMs = 0 }: Props) {
   return (

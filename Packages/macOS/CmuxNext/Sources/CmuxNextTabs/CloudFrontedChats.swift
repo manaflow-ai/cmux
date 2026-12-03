@@ -1,3 +1,4 @@
+import CmuxNextDesign
 public import Foundation
 public import Observation
 
@@ -32,14 +33,22 @@ public final class CloudFrontedChats {
     @ObservationIgnored public var closeCloud: @MainActor (Front) -> Void = { _ in }
     /// Draws Mac tab `mac` again (its panes' `showSelected`) once Cloud tab `cloud`, the chat it showed, went.
     @ObservationIgnored public var reshow: @MainActor (_ mac: AgentTabKey, _ cloud: AgentTabKey) -> Void = { _, _ in }
-    /// Machines that already received one automatic tab-show retry for an ended link (cleared once connected).
-    @ObservationIgnored private var autoRetriedMachines: Set<String> = []
+    /// Each fronted machine whose ended link connects again on its own (``CloudFrontedReconnect``), until it is up.
+    @ObservationIgnored private var reconnects: [String: CloudFrontedReconnect] = [:]
+    /// The clock the reconnects' backoff and quiet bound run on (a test's manual clock).
+    @ObservationIgnored private let clock: any Clock<Duration>
     /// Observes fronted Cloud machines' connection and live-tab-list changes to redraw fronted Mac tabs.
     @ObservationIgnored private var machineObserver: Task<Void, Never>?
     /// One-shot observer that prunes stale persisted fronts once this Mac's live tree loads.
     @ObservationIgnored private var pruneObserver: Task<Void, Never>?
 
-    public init() {}
+    /// Opens a tool on a Cloud chat's machine (the app's `CloudFrontedChats.openTool`); a test records the opens here.
+    /// `browser`: the Browser, else the Terminal; `typing`: text the terminal types once made.
+    @ObservationIgnored public var openToolOverride: (@MainActor (_ browser: Bool, _ chat: AgentTabKey, _ cwd: String?, _ typing: String?) -> Bool?)?
+    /// The Cloud chat each native New Tab page was opened from, by page tab: its picks open on that chat's machine (cmux#57249).
+    @ObservationIgnored public var pageOrigins: [String: AgentTabKey] = [:]
+
+    public init(clock: any Clock<Duration> = ContinuousClock()) { self.clock = clock }
 
     public var isEmpty: Bool { fronts.isEmpty && making.isEmpty }
 
@@ -70,14 +79,35 @@ public final class CloudFrontedChats {
             .sorted { ($0.mac.machine, $0.mac.key) < ($1.mac.machine, $1.mac.key) }
     }
 
-    /// Claims the one automatic tab-show retry for `machine` (returns true once until ``clearAutoRetry(machine:)``).
-    public func claimAutoRetry(machine: String) -> Bool {
-        autoRetriedMachines.insert(machine).inserted
+    /// The Cloud tab keys fronted on `machine`, each once: two Mac tabs can front the same Cloud tab (a retried
+    /// start, a stale kept entry), so a per-front list repeats keys and a dictionary built from it would trap.
+    public func cloudTabKeys(onMachine machine: String) -> Set<String> {
+        Set(fronts.values.lazy.filter { $0.machine == machine }.map(\.key))
     }
 
-    /// Clears auto-retry tracking for `machine` once its link is healthy again.
+    /// `machine`'s link ended and nothing refused it for good: `attempt` connects again on its own after the shared
+    /// backoff (``CloudFrontedReconnect``) until the link is up. A redraw only hands it the newest `attempt`. No
+    /// Reconnect: Leo, 2026-11-22, "vacuous decisions like that should be just done".
+    public func reconnect(machine: String, attempt: @escaping @MainActor () -> Void) {
+        if let entry = reconnects[machine] { return entry.attempt(attempt) }
+        let entry = CloudFrontedReconnect(clock: clock)
+        reconnects[machine] = entry
+        entry.attempt(attempt)
+        entry.retry.failed()
+    }
+
+    /// `machine`'s reconnect while its link is down and connects again on its own; nil otherwise.
+    public func reconnecting(_ machine: String) -> CloudFrontedReconnect? { reconnects.isEmpty ? nil : reconnects[machine] }
+
+    /// Ends `machine`'s reconnect: its link is up again, refused for good, or the machine went. The next one starts over
+    /// from the shortest spacing.
     public func clearAutoRetry(machine: String) {
-        autoRetriedMachines.remove(machine)
+        reconnects.removeValue(forKey: machine)?.retry.stop()
+    }
+
+    /// Ends the reconnect of each machine no Mac tab fronts any more.
+    private func dropUnfrontedReconnects() {
+        for machine in reconnects.keys where fronts(onMachine: machine).isEmpty { clearAutoRetry(machine: machine) }
     }
 
     /// Drops persisted fronts for Mac tabs on `machine` that no longer exist in its live tree.
@@ -86,6 +116,7 @@ public final class CloudFrontedChats {
         let stale = fronts.keys.filter { $0.machine == machine && !existing($0.key) }
         guard !stale.isEmpty else { return 0 }
         for mac in stale { fronts.removeValue(forKey: mac) }
+        dropUnfrontedReconnects()
         persist()
         return stale.count
     }
@@ -95,7 +126,7 @@ public final class CloudFrontedChats {
         let affected = fronts(onMachine: machine)
         guard !affected.isEmpty else { return }
         for (mac, _) in affected { fronts.removeValue(forKey: mac) }
-        autoRetriedMachines.remove(machine)
+        clearAutoRetry(machine: machine)
         persist()
         for (mac, front) in affected { reshow(mac, front.tab) }
     }
@@ -123,10 +154,12 @@ public final class CloudFrontedChats {
     public func gone(_ tab: AgentTabKey) {
         if let front = fronts.removeValue(forKey: tab) {
             persist()
+            dropUnfrontedReconnects()
             closeCloud(front)
         } else if let mac = mac(showing: tab) {
             fronts[mac] = nil
             persist()
+            dropUnfrontedReconnects()
             reshow(mac, tab)
         }
     }
@@ -141,5 +174,42 @@ public final class CloudFrontedChats {
         guard let defaults = defaults() else { return }
         let entries = fronts.map { Entry(machine: $0.key.machine, key: $0.key.key, front: $0.value) }.sorted { ($0.machine, $0.key) < ($1.machine, $1.key) }
         if entries.isEmpty { defaults.removeObject(forKey: Self.defaultsKey) } else if let data = Kept.data(entries) { defaults.set(data, forKey: Self.defaultsKey) }
+    }
+}
+
+/// A fronted Cloud machine's ended link, connected again on its own: an ``AutoRetry`` (the shared jittered backoff,
+/// only while a notice of the machine is in sight). Each attempt counts as failed until the link is up. Its notices say the link is
+/// down only once the failures lasted the shared bound (``showsNotice``), with no button: it keeps trying.
+@MainActor
+public final class CloudFrontedReconnect {
+    let retry: AutoRetry
+    private var noticesInSight = 0
+
+    init(clock: any Clock<Duration>) { retry = AutoRetry(owner: "cloud.frontedChat.reconnect", clock: clock) }
+
+    /// The failures lasted the shared bound: the notice says the link is down.
+    public var showsNotice: Bool { retry.showsNotice }
+
+    /// A notice of the machine came into sight or left it. One coming into sight runs a paused reconnect at once; the
+    /// last one leaving pauses it only when its next attempt is due (``attempt(_:)``), so a redraw that swaps one
+    /// notice for another neither pauses the reconnect nor runs an attempt early.
+    public func sight(_ visible: Bool) {
+        noticesInSight = max(0, noticesInSight + (visible ? 1 : -1))
+        if visible { retry.setInSight(true) }
+    }
+
+    /// What its notices tell their sight to (``sight(_:)``), holding it weakly.
+    public var sightChanged: @MainActor (Bool) -> Void { { [weak self] visible in self?.sight(visible) } }
+
+    /// Its attempt: `connect` while a notice of the machine is in sight, and the next attempt scheduled at once, so a
+    /// connect that fails late or never starts (refused while one runs) never ends the loop; the link coming up ends it
+    /// (``CloudFrontedChats/clearAutoRetry(machine:)``). With no notice in sight the reconnect pauses until one is.
+    func attempt(_ connect: @escaping @MainActor () -> Void) {
+        retry.setAttempt { [weak self] in
+            guard let self else { return }
+            guard noticesInSight > 0 else { return retry.setInSight(false) }
+            connect()
+            retry.failed()
+        }
     }
 }

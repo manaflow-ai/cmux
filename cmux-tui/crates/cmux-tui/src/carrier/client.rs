@@ -755,7 +755,7 @@ impl RouteAttempt<'_> {
                 let gone = connection.session_unavailable();
                 multiplexer.shutdown().await;
                 let _ = connection.close().await;
-                return Err(contract::mux_open_failure(&error, gone));
+                return Err(super::contract::mux_open_failure(&error, gone));
             }
         };
         step.mark(|marks| {

@@ -29,6 +29,16 @@ OLD_KEY = "c" * 40
 OLD_COMMIT = "d" * 40
 
 
+# A stand-in for scripts/ci/app_client_contract.py: `serves` exits STUB_CONTRACT_RC (1: the client lacks a subcommand
+# this app spawns), `digest` prints one, and each call is recorded in CONTRACT_RECORD.
+CONTRACT_STUB = r"""import os, sys
+open(os.environ.get("CONTRACT_RECORD") or os.devnull, "a").write("contract " + " ".join(sys.argv[1:]) + "\n")
+if sys.argv[1] == "digest":
+    print("d" * 64)
+sys.exit(int(os.environ.get("STUB_CONTRACT_RC") or 0) if sys.argv[1] == "serves" else 0)
+"""
+
+
 class BundleTimeFallback(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = Path(tempfile.mkdtemp(prefix="nightly-bundle-fallback."))
@@ -44,6 +54,9 @@ class BundleTimeFallback(unittest.TestCase):
             "scripts/strip-release-bundle.sh": "#!/bin/sh\n",
             "scripts/cmux-next/write-cmux-tui-version.sh": '#!/usr/bin/env bash\necho "version $*" >> "$RECORD"\n',
             "scripts/cmux-next/check-daemon-capabilities.sh": "#!/bin/sh\n",
+            # The contract check (scripts/ci/app_client_contract.py): STUB_CONTRACT_RC=1 is a client that lacks a
+            # subcommand this app spawns.
+            "scripts/ci/app_client_contract.py": CONTRACT_STUB,
             # The tip's tree never publishes: its artifacts run failed.
             "scripts/cmux-next/await-tree-client.sh":
                 '#!/usr/bin/env bash\necho "await $*" >> "$RECORD"\n'
@@ -97,6 +110,35 @@ class BundleTimeFallback(unittest.TestCase):
         # The build log says an older tree shipped and why.
         self.assertIn("resolve had no fallback tree; found tree " + OLD_KEY, log)
         self.assertIn("::warning title=cmux-tui client::the build commit's tree " + TIP_KEY, log)
+
+    def test_a_fallback_tree_is_kept_only_with_the_contracts_proof(self) -> None:
+        version = self.repo / "build-universal/Build/Products/Release/cmux.app/Contents/Resources/bin"
+        version.mkdir(parents=True, exist_ok=True)
+        result, record, out = self.run_step(SEARCH_OUT=self.found, CONTRACT_RECORD=str(self.record))
+        log = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, log)
+        self.assertIn("tree=fallback", out)
+        self.assertTrue(any(line.startswith("contract serves ") for line in record), record)
+        self.assertEqual((version / "cmux-tui.version").read_text(), "contract_serves=" + "d" * 64 + "\n")
+        self.assertIn("serves every cmux subcommand this app spawns", log)
+        self.assertIn("serves every cmux subcommand this app spawns", (self.tmp / "summary").read_text())
+
+    def test_a_fallback_client_that_lacks_a_spawned_subcommand_is_refused(self) -> None:
+        # NIGHTLY 4633054079301: the older tree passed the capability check and lacked `carrier supervise-hub`.
+        result, record, out = self.run_step(SEARCH_OUT=self.found, STUB_CONTRACT_RC="1")
+        log = result.stdout + result.stderr
+        self.assertNotEqual(result.returncode, 0, log)
+        self.assertNotIn("tree=fallback", out)
+        self.assertIn("did not install or lacks a needed capability", log)
+        # With the build commit's tree published in the wait that follows, that tree is bundled.
+        flag = self.tmp / "awaited"
+        wait = self.repo / "scripts/cmux-next/await-tree-client.sh"
+        wait.write_text(wait.read_text().replace(
+            'if [ -n "${AWAIT_PUBLISHES:-}" ]',
+            f'if [ ! -e {flag} ]; then touch {flag}; echo "error: not yet" >&2; exit 1; fi\nif [ -n "${{AWAIT_PUBLISHES:-}}" ]'))
+        result, record, out = self.run_step(SEARCH_OUT=self.found, STUB_CONTRACT_RC="1", AWAIT_PUBLISHES=TIP_COMMIT)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn("tree=exact", out)
 
     def test_the_tips_tree_still_wins_when_it_publishes_within_the_bounded_wait(self) -> None:
         result, record, out = self.run_step(SEARCH_OUT=self.found, AWAIT_PUBLISHES=TIP_COMMIT)

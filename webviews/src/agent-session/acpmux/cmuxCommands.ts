@@ -283,11 +283,14 @@ export function continueTargets<T extends HarnessTarget>(
 /// family too, since a switch forks the chat in place rather than handing it off (Leo 2026-11-11:
 /// "across any and all conditions of workspaces/folders/models/provides/harnesses").
 export function switchTargets<T extends HarnessTarget>(
-  catalog: readonly (T & { pickable?: boolean; unavailable?: string })[],
+  catalog: readonly (T & { pickable?: boolean; unavailable?: string; probeFailed?: boolean })[],
   currentHarness: string | undefined,
 ): T[] {
   if (!currentHarness) return [];
-  return catalog.filter((target) => target.id !== currentHarness && target.pickable !== false && !target.unavailable);
+  return catalog.filter(
+    (target) =>
+      target.id !== currentHarness && target.pickable !== false && (!target.unavailable || target.probeFailed === true),
+  );
 }
 
 /** Resolves the target typed after `/continue` by id or its visible catalog name. */

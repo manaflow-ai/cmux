@@ -42,6 +42,9 @@ test("Plus locks Large, XL, and 2XL; Pro unlocks Large and locks XL/2XL; Max unl
     memory_options_mb: [4096, 8192, 16384, 32768, 65536],
   });
   expect(max.options.every((o) => !o.locked)).toBe(true);
+  expect(max.selectedLockedPlan).toBeUndefined();
+  expect(defaultMachineSizeOptions("auto", { plan_id: "next_max" }).options.every((o) => !o.locked)).toBe(true);
+  expect(defaultMachineSizeOptions("auto", { plan_id: "max", max_cpu: 32 }).options.every((o) => !o.locked)).toBe(true);
 
   const downgraded = defaultMachineSizeOptions("xl", { plan_id: "next_pro", max_cpu: 8 });
   expect(downgraded.selected).toBe("xl");
