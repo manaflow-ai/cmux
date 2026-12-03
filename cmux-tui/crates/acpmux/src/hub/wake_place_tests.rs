@@ -106,3 +106,31 @@ fn the_line_names_what_was_read_and_decided() {
     assert_eq!(l["to"], "roomy");
     assert!(l["stays"].is_null());
 }
+
+#[test]
+fn wake_place_never_picks_a_host_the_fleet_pause_refuses() {
+    let paused = |name: &str| name == "roomy";
+    let d = decide_with(&facts(6), &verdict(), Some(&registry()), "here", paused);
+    assert_eq!(d.to.as_deref(), Some("some"), "next most room, the paused host skipped");
+    let all = |_: &str| true;
+    let d = decide_with(&facts(6), &verdict(), Some(&registry()), "here", all);
+    assert_eq!((d.to, d.stays), (None, Some("no other host has room")), "starts here, never moved");
+}
+
+#[test]
+fn wake_place_keeps_a_chat_created_with_a_machine_pin_where_it_started() {
+    use crate::place_mode::PlaceMode;
+    // `acpmux new --machine X` sends pinHere: the chat's stored pin is that machine.
+    let pin = crate::place_pin::for_create(true, "here");
+    assert_eq!(pin, Some(PlaceMode::Machine { id: "here".into() }));
+    assert_eq!(
+        crate::place_pin::for_create(false, "here"),
+        None,
+        "Auto and no choice stay movable"
+    );
+    let mode = crate::place_pin::effective(pin, "here", 2, 1);
+    let f = Facts { pinned: !matches!(mode, PlaceMode::Auto), ..facts(7) };
+    let d = decide(&f, &verdict(), Some(&registry()), "here");
+    assert!(d.past_cap, "7 live against a cap of 6");
+    assert_eq!((d.to, d.stays), (None, Some("pinned to this machine")));
+}
