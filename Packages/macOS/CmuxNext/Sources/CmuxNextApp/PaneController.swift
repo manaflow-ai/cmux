@@ -466,7 +466,6 @@ final class PaneController: SurfacePresenter, PresentablePane {
             guard let key else { return nil }
             return elsewhere ? self.elsewhereContent(key) : self.content(for: key, preparesPresentation: false)
         }
-        }
         // Creating a page may finish asynchronously. Until it exists, keep the outgoing view and its rendering ownership: withdrawing it already hides Chromium's window.
         // No selected tab still clears the pane, and an initially empty pane keeps its launch path.
         if let selected = stripModel.selectedID, stripModel.tab(selected) != nil, content == nil, view.hostsContent { return }
