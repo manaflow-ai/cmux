@@ -930,13 +930,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func revealFindBlock(_ findBlock: String, position: Double, animated: Bool) {
         // A jump ends the reader's own drag and fling first, before its layout pass.
         scrollView.haltScrollMomentum()
-        var id = ChatTranscriptList.rowID(findBlock: findBlock)
-        // A match in a turn's folded work opens its "Worked for", and the reader goes to its line.
-        var position = position
-        if let fold = list.openFold(holding: id) {
-            id = fold
-            position = 0
-        }
+        let id = ChatTranscriptList.rowID(findBlock: findBlock)
         list.layOutNow(id)
         view.layoutIfNeeded()
         guard let top = list.layout.top(of: id) else { return }
@@ -1130,7 +1124,7 @@ struct ChatTranscriptRepresentable: UIViewControllerRepresentable {
         // Read here so SwiftUI calls update when the chat's Text and Width change.
         controller.applyDisplay(ChatDisplayPreferences.shared.settings(for: store.summary))
         // Read here so SwiftUI calls update when the Mac's chat look changes.
-        controller.applyChatLook(CmuxMobileMacTheme.shared.chatLook)
+        controller.applyChatLook(CmuxMobileChatLook.current)
     }
 }
 
