@@ -72,7 +72,8 @@ final class HomeStressUITests: XCTestCase {
         let lab = launch(count: count, hz: hz)
         let name = "STRESS-\(direction)-\(speed.rawValue)-\(load)"
         XCTAssertTrue(lab.list.cells.firstMatch.waitForExistence(timeout: 20), "\(name): no rows")
-        let gestures = speed == .slow ? 14 : 12
+        // 5000 rows: far enough down for many window moves (I9-4).
+        let gestures = count > 300 ? 40 : speed == .slow ? 14 : 12
         for _ in 0..<gestures { lab.scroll(towardOlder: true, direction: direction, speed: speed) }
         lab.attach("\(name)-deep")
         for _ in 0..<(gestures / 2) { lab.scroll(towardOlder: false, direction: direction, speed: speed) }
