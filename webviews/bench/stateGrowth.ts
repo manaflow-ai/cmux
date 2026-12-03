@@ -110,7 +110,7 @@ function promptIndexMsg(msg: unknown): Record<string, unknown> {
   const from = (msg ?? {}) as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const key of ["promptId", "steer", "turnId", "continues"]) if (key in from) out[key] = from[key];
-  if (typeof from.text === "string") out.text = [...from.text].slice(0, 240).join("");
+  if (typeof from.text === "string") out.text = Array.from(from.text).slice(0, 240).join("");
   return out;
 }
 
