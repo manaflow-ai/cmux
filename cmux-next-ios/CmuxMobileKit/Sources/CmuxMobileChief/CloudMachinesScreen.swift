@@ -241,28 +241,63 @@ struct CloudMachineAlerts: ViewModifier {
     }
 }
 
-/// New Cloud Machine: a name and a memory size the plan allows (the Mac's New Cloud Machine sheet).
+/// New Cloud Machine: a name, a memory size the plan allows (larger ones shown locked, naming the plan that includes
+/// them) and what it starts from (a fresh machine or a ready snapshot): the Mac's New Cloud Machine sheet and its
+/// composer's Cloud options (machine size, snapshot). With no plan, Cloud is locked and Create is off.
 struct NewCloudMachineSheet: View {
     let model: CloudMachinesModel
     @State private var name = ""
     @State private var memoryMB: Int?
+    /// The snapshot it is restored from; nil: a fresh machine.
+    @State private var snapshot: String?
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
+                if locked {
+                    Section {
+                        Label("Cloud machines need a cmux NEXT plan: Plus, Pro or Max.", systemImage: "lock.fill")
+                            .accessibilityIdentifier("cloudMachines.new.locked")
+                    }
+                }
                 Section {
                     TextField("Name (optional)", text: $name)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .accessibilityIdentifier("cloudMachines.new.name")
                 }
+                .disabled(locked)
                 Section {
                     Picker("Memory", selection: Binding(get: { memoryMB ?? choices.first ?? 4096 }, set: { memoryMB = $0 })) {
                         ForEach(choices, id: \.self) { mb in Text(CloudMachine.Size.gigabytes(mb)).tag(mb) }
                     }
+                    .disabled(locked)
+                    .accessibilityIdentifier("cloudMachines.new.memory")
+                    // Larger sizes: shown, locked, each naming the smallest plan that includes it (no purchase here).
+                    ForEach(lockedChoices, id: \.self) { mb in
+                        LabeledContent {
+                            if let plan = CloudMachinePlan.planIncluding(memoryMB: mb) { Text("Needs \(plan)") } else { Text("Not on any plan") }
+                        } label: {
+                            Label(CloudMachine.Size.gigabytes(mb), systemImage: "lock.fill")
+                        }
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("cloudMachines.new.locked.\(mb)")
+                    }
                 } footer: {
                     Text("2 vCPU and a 16 GB disk. You pay while it runs; it pauses when idle.")
+                }
+                if !readySnapshots.isEmpty {
+                    Section {
+                        Picker("Start From", selection: $snapshot) {
+                            Text("Fresh Machine").tag(String?.none)
+                            ForEach(readySnapshots) { row in Text(row.title).tag(Optional(row.id)) }
+                        }
+                        .disabled(locked)
+                        .accessibilityIdentifier("cloudMachines.new.snapshot")
+                    } footer: {
+                        Text("A snapshot brings back its files and setup. Take one from a machine's page.")
+                    }
                 }
             }
             .navigationTitle("New Cloud Machine")
@@ -272,18 +307,25 @@ struct NewCloudMachineSheet: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Create") {
                         let size = memoryMB ?? choices.first
+                        let from = snapshot
                         dismiss()
-                        Task { await model.create(name: name, memoryMB: size) }
+                        Task { await model.create(name: name, memoryMB: size, fromSnapshot: from) }
                     }
-                    .disabled(!model.canAct)
+                    .disabled(!model.canAct || locked)
                     .accessibilityIdentifier("cloudMachines.new.create")
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
+    private var locked: Bool { model.plan?.isLocked == true }
     private var choices: [Int] { model.plan?.memoryChoicesMB ?? [CloudMachine.Size.newMachine.memoryMB ?? 4096] }
+    private var lockedChoices: [Int] { model.plan?.lockedChoicesMB ?? [] }
+    /// The ready snapshots and archives a machine may start from, newest first.
+    private var readySnapshots: [CloudMachineSnapshot] {
+        model.snapshots.filter(\.ready).sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    }
 }
 
 /// One machine's page: its state and cost, then every action the Mac has for it.

@@ -49,6 +49,13 @@ final class CloudMachinesCaptureUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["Cloud Machines"].waitForExistence(timeout: 10))
         app.buttons["cloudMachines.new"].tap()
         XCTAssertTrue(app.navigationBars["New Cloud Machine"].waitForExistence(timeout: 10), "sheet\n\(app.debugDescription)")
+        // Cloud options: sizes above the plan locked, naming the plan that includes them; start from a snapshot.
+        XCTAssertTrue(app.staticTexts["Needs cmux NEXT Pro"].waitForExistence(timeout: 5), "locked 32 GB\n\(app.debugDescription)")
+        XCTAssertTrue(app.staticTexts["Needs cmux NEXT Max"].exists, "locked 64 GB")
         shot(app, "\(name)-04-new")
+        app.swipeUp()
+        XCTAssertTrue(app.descendants(matching: .any)["cloudMachines.new.snapshot"].waitForExistence(timeout: 5),
+                      "Start From\n\(app.debugDescription)")
+        shot(app, "\(name)-05-new-start-from")
     }
 }
