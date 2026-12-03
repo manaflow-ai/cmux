@@ -319,7 +319,13 @@ struct TabsScreen<Source: TabsDataSource>: View {
         // closed) is offered as a static card too, so it rides the reflow
         // with the other cards instead of appearing as the live page.
         .onChange(of: activeID) { old, new in
-            if let new { StripProbe.note { log, now in log.newTabOpened(id: new, at: now) } }
+            if let new {
+                let viewID = tabs.first { $0.id == new }?.viewID ?? new
+                StripProbe.note { log, now in
+                    log.newTabOpened(id: new, at: now)
+                    log.activated(new, viewID: viewID, at: now)
+                }
+            }
             // The tab a kind picked in the New Tab menu made: it slides in beside the one it was
             // picked over. Any other tab becoming active just takes the strip off the chip.
             if let from = newTabPickedFrom, old == from, let new { slideIntoNewTab(from: from, to: new) }
@@ -590,7 +596,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     }
                     .equatable()
                         .offset(y: -contentOffset)
-                        .modifier(StripProbeMount(id: tab.id))
+                        .modifier(StripProbeMount(id: tab.viewID))
                     // Until the content is ready, and while a new tab grows from
                     // the screen's centre, its card stands in (a web view that
                     // was just created draws nothing for about 300 ms).
@@ -1261,6 +1267,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         newTabMenuOpen = false
         let from = activeID
         newTabPickedFrom = from
+        StripProbe.note { log, now in log.newTabPicked(option.id, from: from, at: now) }
         Task {
             _ = await source.createTab(option)
             try? await Task.sleep(for: .seconds(12))
@@ -1336,7 +1343,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             switch entries[index] {
             case .tab(let tab):
                 StripProbe.note { log, now in
-                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.id, at: now) }
+                    // Pages are mounted under their view identity (`TabsKitTab.viewID`).
+                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.viewID, at: now) }
                 }
                 var t = Transaction()
                 t.disablesAnimations = true
@@ -1349,7 +1357,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             case .newTab where newTabIsPage:
                 // The chip opens its menu over the tab on screen, which stays as it was; nothing
                 // is built for the landing (the menu's rows are the source's options).
-                StripProbe.shared?.keptID = activeID
+                StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
                 endStripSwipe()
                 parkedOnNewTab = true
                 newTabMenuOpen = true

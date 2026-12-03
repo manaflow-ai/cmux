@@ -92,4 +92,25 @@ struct TabViewIdentityTests {
         #expect(real.id == "t-9")
         #expect(real.viewID == local.viewID)
     }
+
+    @Test func aPickIsTimedToItsTabAndItsBind() {
+        var log = StripLandingLog()
+        log.mounted("t-last", at: 0.5)
+        log.newTabPicked("terminal", from: "t-last", at: 1.0)
+        log.mounted("pending-1", at: 1.02)
+        log.activated("pending-1", viewID: "pending-1", at: 1.05)
+        log.activated("t-9", viewID: "pending-1", at: 4.0)
+        let pick = log.picks[0]
+        #expect(pick.opened == "pending-1")
+        // Mounted before it was active: its page was up when it became active.
+        #expect(abs((pick.mountedMs ?? 0) - 50) < 0.001)
+        #expect(abs((pick.activeMs ?? 0) - 50) < 0.001)
+        #expect(pick.bound == "t-9")
+        #expect(abs((pick.boundMs ?? 0) - 3000) < 0.001)
+        #expect(!pick.pageRebuilt)
+        // A page rebuilt after it opened is caught.
+        log.unmounted("pending-1")
+        #expect(log.picks[0].pageRebuilt)
+        #expect(log.json.contains("\"picks\""))
+    }
 }
