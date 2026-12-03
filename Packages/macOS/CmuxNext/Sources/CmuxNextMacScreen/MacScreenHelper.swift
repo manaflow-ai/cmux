@@ -118,7 +118,8 @@ public nonisolated final class MacScreenHelper: Sendable {
     /// before). A directory read, off the main actor.
     @concurrent public static func pageCaptureHelper() async -> BrowserCaptureHelper? {
         guard let helper = bundled() else { return nil }
-        return BrowserCaptureHelper(name: helper.name) { await helper.startPageCapture(channel: $0) }
+        let readsLocation = Bundle(url: helper.app)?.object(forInfoDictionaryKey: "NSLocationUsageDescription") is String
+        return BrowserCaptureHelper(name: helper.name, readsLocation: readsLocation) { await helper.startPageCapture(channel: $0) }
     }
 
     /// Starts the helper's capture worker for pages' screen shares (`__browser-capture`,

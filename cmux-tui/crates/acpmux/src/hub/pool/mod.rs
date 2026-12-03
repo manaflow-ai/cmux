@@ -90,6 +90,7 @@ const RSS_TICK: Duration = Duration::from_secs(60);
 // beyond the old 90-second pooled-start cutoff.
 pub(crate) const SESSION_NEW_BUDGET: Duration = Duration::from_secs(9 * 60);
 /// How long an ended entry's host gets before it is ended by nonce proof.
+// timeout: a grace for an entry already ended; past it the host is ended by nonce proof.
 const END_GRACE: Duration = Duration::from_secs(2);
 
 /// Measures a pooled host's process tree RSS in bytes.

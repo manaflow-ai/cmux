@@ -38,7 +38,13 @@
 # (CLOUD_BRING_BACK_STEP_SECONDS: timeout-minutes 40 in cmux-next.yml and swift-test-fleet-step.sh), which would
 # otherwise kill a case mid-run with no summary. The cases that do not fit did not run: no verdict too, never a pass.
 # The hang limit is 300 s on both routes: one case per process, and the suite's own limit is 3 minutes a test
-# (.timeLimit), so 900 s only kept the step from starting cases it had room for.
+# (.timeLimit), so 900 s only kept the step from starting cases it had room for. Two kinds of case need more:
+#   - A test that takes arguments (an ID with a label, name(_:)) runs every argument case in its one process, each
+#     with the 3-minute limit, so it keeps 900 s (CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS);
+#     aCLIBringBackKeepsTheChatOnScreenOnlyWhereItWasDrawn(_:) has four.
+#   - swift-test-with-hang-sampler.sh runs a startup hang once more with at least 300 s, so a case can take its
+#     limit plus 300 s. A case starts with that retry only when both fit; when only its limit fits, it starts with
+#     the retry off (CMUX_NEXT_TEST_STARTUP_RETRY=0), so the step's timeout never cuts it short.
 #
 # `swift test list` that fails on SwiftPM's package state (the signature swift-test-with-hang-sampler.sh retries) is
 # tried twice more, 5 and 20 s later; still failing, it is no verdict, not a red on the code. Any other failed list,
@@ -64,9 +70,9 @@ trap clean_up EXIT
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 
 # No verdict: the job's next step ("CloudBringBack cases gave no verdict") reports it; run by hand, the red is here.
+# A GITHUB_ENV it cannot write is no hand-off: the red is here then too (callers run it with set -e off).
 hand_on_no_verdict() {
-  if [[ -n "${GITHUB_ENV:-}" ]]; then
-    echo "CLOUD_BRING_BACK_NO_VERDICT=$1" >> "$GITHUB_ENV"
+  if [[ -n "${GITHUB_ENV:-}" ]] && echo "CLOUD_BRING_BACK_NO_VERDICT=$1" >> "$GITHUB_ENV"; then
     echo "CloudBringBack: no verdict, which the next step reports: $1"
     return 0
   fi
@@ -176,16 +182,23 @@ status=0
 failed=() not_run=()
 ran_total=0 skipped_total=0 tree_skipped=0 stop_at="" stop_why=""
 for group in "${groups[@]}"; do
-  IFS='|' read -ra members <<< "$group"
+  IFS='|' read -ra members < <(printf '%s\n' "$group")
   end="$(job_deadline_epoch)" why="the job's deadline"
   if [[ -z "$end" ]] || (( step_end < end )); then
     end=$step_end why="the step's timeout"
   fi
-  if (( $(date +%s) + ${CMUX_NEXT_TEST_HANG_SECONDS:-900} + ${JOB_DEADLINE_LEAVE_SECONDS:-90} > end )); then
+  hang=${CMUX_NEXT_TEST_HANG_SECONDS:-900}
+  if (( ${#members[@]} == 1 )) && [[ "$group" == *:\) ]]; then
+    (( hang >= ${CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS:-900} )) || hang=${CLOUD_BRING_BACK_ARGUMENTS_HANG_SECONDS:-900}
+  fi
+  now=$(date +%s) leave=${JOB_DEADLINE_LEAVE_SECONDS:-90} retry=""
+  if (( now + hang + leave > end )); then
     [[ -n "$stop_why" ]] || stop_at=$end stop_why=$why
     not_run+=("${members[@]}")
     continue
   fi
+  # The sampler's startup-hang retry gets at least 300 s more.
+  (( now + hang + (hang > 300 ? hang : 300) + leave <= end )) || retry=0
   # Each whole ID, and nothing after it but Swift Testing's source-location part: those tests, never another
   # whose name starts with one of theirs.
   filter="${group//./\\.}"
@@ -196,8 +209,10 @@ for group in "${groups[@]}"; do
   else
     echo "Running ${#members[@]} CloudBringBack cases in one process: ${members[*]}"
   fi
+  [[ -z "$retry" ]] || echo "CloudBringBack: no startup-hang retry for this case: it and a retry do not both fit before $why"
   case_status=0
-  ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$filter" \
+  CMUX_NEXT_TEST_HANG_SECONDS=$hang CMUX_NEXT_TEST_STARTUP_RETRY="${retry:-${CMUX_NEXT_TEST_STARTUP_RETRY:-1}}" \
+    ../../../scripts/cmux-next/swift-test-with-hang-sampler.sh --skip-build --no-parallel --filter "$filter" \
     | tee "$log" || case_status=$?
   # A test that ran or that its traits skipped is a result; a test the process never reported is not.
   if (( case_status == 0 )); then

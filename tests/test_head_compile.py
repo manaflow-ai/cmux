@@ -19,6 +19,13 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "scripts" / "ci" / "head_compile.py"
@@ -239,6 +246,18 @@ controller: pool-overflow ci-step ended failure
 cmux-ci: step 9f2c41 failed on pool-step-overflow: pool-overflow ci-step ended failure
 """
 SPILL_LOG_RED = "".join(f"2026-12-02T21:12:58.{i:07d}Z {line}\n" for i, line in enumerate(RAN_RED.splitlines()[1:-2]))
+
+
+def lock_only_red(lock: str) -> str:
+    """head-check's log when cargo-locks found LOCK stale and cargo check of cmux-tui passed."""
+    return RAN_RED.replace(
+        "every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)").replace(
+        "cargo check --workspace --all-targets --locked (cmux-tui) FAIL (exit 101)",
+        "cargo check --workspace --all-targets --locked (cmux-tui) pass").replace(
+        "crates/cmux-cloud-api/src/lib.rs:240:31: error[E0308]: mismatched types\n", "").replace(
+        "error: could not compile `cmux-cloud-api` (lib) due to 1 previous error\n", "").replace(
+        "=== step cargo check",
+        f"stale: {lock}: does not match its manifests (cargo update --workspace --locked: drift)\n=== step cargo check")
 # A fake cmux-ci, logging each call's first two words to FAKE_CALLS: `run` (the linux leg) and `compile-check` (the
 # app leg) each print their FAKE_* file and exit with its FAKE_*_CODE; `wait ID --full-log PATH` writes FAKE_LOG to
 # PATH when FAKE_FULL is 1 (else exits 74, no whole log), after hanging FAKE_WAIT_HANG seconds when set; `log ID`
@@ -301,6 +320,7 @@ class HeadCompileReadsTheClient(unittest.TestCase):
     def compile_beside(self, env: dict[str, str]) -> tuple[subprocess.CompletedProcess, str]:
         """cmux-tui-compile-beside.sh with the real head-compile.sh beside it: red=true is what cancels the tree run's
         Linux build legs (stop-linux-legs-on-compile-red in cmux-tui-artifacts.yml)."""
+        (self.dir / "github-output").unlink(missing_ok=True)
         done = subprocess.run(["bash", str(ROOT / "scripts/ci/cmux-tui-compile-beside.sh"), "f" * 40, "a" * 40],
                               capture_output=True, text=True, env=env, timeout=60)
         return done, (self.dir / "github-output").read_text().strip()
@@ -566,6 +586,11 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         self.assertIn('step "cargo check --workspace --all-targets --locked (cmux-tui)"', head_check)
         self.assertIn("/^feat-parity-check: RED /", reader)
         self.assertIn("/^stale: ([^ ]*\\/)?Cargo\\.lock: does not match its manifests/", reader)
+        # A lock-only red outside HEAD_COMPILE_LOCKS passes only when every other row of finish's summary passed.
+        self.assertIn('echo "=== feat-parity-check summary (mode $mode', script)
+        self.assertIn("/^=== feat-parity-check summary /", reader)
+        self.assertIn("!/^every Cargo\\.lock matches its manifests /", reader)
+        self.assertIn("summary && /^cargo check .* pass +[0-9]+$/", reader)
         self.assertIn("""print(f"stale: {root + '/' if root else ''}Cargo.lock: does not match its manifests ({why})")""",
                       (ROOT / "scripts/cmux-next/cargo-locks.py").read_text())
         retry = (ROOT / "scripts/ci/cmux_tui_linux_retry_plan.py").read_text()
@@ -584,6 +609,99 @@ class HeadCompileReadsTheClient(unittest.TestCase):
         done, output = self.compile_beside(self.env((1, RAN_RED)))
         self.assertEqual((done.returncode, output), (0, "red=true"), done.stdout)
         self.assertIn("error[E0308]: mismatched types", done.stdout)
+
+    # A stale lock reds head-check in whatever workspace it is (head_compile.py still blames the merge for it), but the
+    # Linux build legs build only some workspaces with --locked: a stale lock none of them reads would fail none of
+    # them, so it must not cancel them. Before, any stale lock in the tree (30 workspaces) cancelled every Linux leg of
+    # the tree run, and no cmux-tui tree was published for a lock the legs never read.
+    def test_a_stale_lock_no_build_leg_reads_cancels_no_build_leg(self):
+        # The cloud server builds only on the macOS legs (cmux-tui-build-package.yml "Build cmux-cloud app server",
+        # macos-cross.sh), which this never cancels. Review of #73223 at bf4aeacc (FIX): it was in LEG_LOCKS.
+        for lock in ("Native/DiffSidecar/Cargo.lock", "first-party-apps/cloud/server/Cargo.lock"):
+            with self.subTest(lock=lock):
+                env = self.env((1, lock_only_red(lock)))
+                self.assertEqual(self.head_compile("linux", env).returncode, 1)  # head_compile.py's red, as before
+                done, output = self.compile_beside(env)
+                self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)
+                self.assertNotIn("::error", done.stdout)
+                self.assertIn(f"the only red is a stale lock outside HEAD_COMPILE_LOCKS ({lock})", done.stdout)
+
+    def test_a_stale_lock_a_build_leg_reads_cancels_the_legs(self):
+        for lock in ("cmux-tui/Cargo.lock", "cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock"):
+            with self.subTest(lock=lock):
+                done, output = self.compile_beside(self.env((1, lock_only_red(lock))))
+                self.assertEqual((done.returncode, output), (0, "red=true"), done.stdout)
+                self.assertIn(f"::error title=cmux-tui does not compile::{'f' * 12}: stale: {lock}", done.stdout)
+
+    def test_the_annotation_names_the_lock_a_leg_reads_not_the_first_stale_one(self):
+        # cargo-locks prints its stale locks sorted: one no leg reads can come first.
+        both = lock_only_red("cmux-tui/Cargo.lock").replace(
+            "stale: cmux-tui/Cargo.lock", "stale: Native/DiffSidecar/Cargo.lock: does not match its manifests (drift)\n"
+            "stale: cmux-tui/Cargo.lock")
+        done, output = self.compile_beside(self.env((1, both)))
+        self.assertEqual(output, "red=true", done.stdout)
+        self.assertIn(f"::error title=cmux-tui does not compile::{'f' * 12}: stale: cmux-tui/Cargo.lock", done.stdout)
+
+    def test_the_lock_list_may_be_split_by_any_whitespace(self):
+        env = {**self.env((1, lock_only_red("cmux-tui/Cargo.lock"))),
+               "HEAD_COMPILE_LOCKS": "first-party-apps/x/Cargo.lock\n\tcmux-tui/Cargo.lock\n"}
+        self.assertEqual(self.head_compile("linux", env).returncode, 1)
+
+    def test_a_stale_lock_no_leg_reads_passes_only_beside_a_passing_cargo_check_row(self):
+        # Exit 13 ("compiles") on positive evidence: finish's summary says cargo check passed, not just that no row failed.
+        rowless = lock_only_red("Native/DiffSidecar/Cargo.lock").replace(
+            "cargo check --workspace --all-targets --locked (cmux-tui) pass  212\n", "")
+        self.assertNotIn("(cmux-tui) pass", rowless)
+        env = {**self.env((1, rowless)), "HEAD_COMPILE_LOCKS": "cmux-tui/Cargo.lock"}
+        self.assertEqual(self.head_compile("linux", env).returncode, 75)
+
+    def test_a_stale_lock_no_leg_reads_beside_a_runner_fault_is_no_verdict_for_the_legs(self):
+        # cargo check failed with no source error (a killed rustc): what the legs build has no verdict, and a lock they
+        # do not read is no evidence about it.
+        stale = KILLED_RED.replace(
+            "every Cargo.lock matches its manifests pass", "every Cargo.lock matches its manifests FAIL (exit 1)").replace(
+            "=== step cargo check", "stale: Native/DiffSidecar/Cargo.lock: does not match its manifests (drift)\n=== step cargo check")
+        done, output = self.compile_beside(self.env((1, stale)))
+        self.assertEqual((done.returncode, output), (0, "red=false"), done.stdout)
+        self.assertIn("no fast compile verdict", done.stdout)
+
+    def test_the_locks_that_cancel_the_legs_are_the_ones_the_legs_build(self):
+        # cmux-tui-compile-beside.sh's LEG_LOCKS is every Cargo.lock of a workspace that a step of
+        # cmux-tui-build-package.yml's build job a Linux leg runs builds (its working directory and the manifests it
+        # names, relative to cmux-tui), so a workspace a Linux leg starts to build joins the list. A step whose `if:`
+        # needs macOS or a darwin_on_linux leg never runs on the Linux legs stop-linux-legs-on-compile-red cancels.
+        # cmux-rd's own build (build-channel.sh) is optional: a red there is a warning.
+        wf = (ROOT / ".github/workflows/cmux-tui-build-package.yml").read_text()
+        build = wf[wf.index("\n  build:\n"):wf.index("\n  cross-build-windows:\n")]
+        dirs: set[str] = set()
+        for step in build.split("\n      - name: ")[1:]:
+            cond = re.search(r"^        if: (.*(?:\n {10,}.*)*)", step, re.M)
+            cond = cond.group(1) if cond else ""
+            # Only a condition every leg of which must hold (no ||) can rule a Linux leg out.
+            conjuncts = [c.strip().strip("()") for c in cond.replace("${{", "").replace("}}", "").split("&&")]
+            if "||" not in cond and {"runner.os == 'macOS'", "matrix.darwin_on_linux"} & set(conjuncts):
+                continue
+            dirs |= set(re.findall(r"working-directory: (\S+)", step))
+            for manifest in re.findall(r"([\w./-]*)Cargo\.toml", step):
+                d = manifest.rstrip("/")
+                dirs.add(d if d and (ROOT / d).is_dir() else f"cmux-tui/{d}".rstrip("/"))
+        built = sorted(f"{d}/Cargo.lock" for d in dirs if (ROOT / d / "Cargo.lock").is_file())
+        self.assertIn("cmux-tui/bindings/examples/rust-agent-screen-detection/Cargo.lock", built)
+        self.assertNotIn("first-party-apps/cloud/server/Cargo.lock", built)
+        beside = (ROOT / "scripts/ci/cmux-tui-compile-beside.sh").read_text()
+        listed = re.search(r'^LEG_LOCKS="([^"]*)"$', beside, re.M)
+        self.assertIsNotNone(listed, "cmux-tui-compile-beside.sh names the locks the legs build (LEG_LOCKS)")
+        self.assertEqual(sorted(listed.group(1).split()), built)
+
+    def test_a_spill_wait_of_zero_reads_no_spill_log(self):
+        # HEAD_COMPILE_SPILL_WAIT=0 means do not wait. It was perl's alarm 0: no limit at all.
+        for zero in ("0", "00"):
+            with self.subTest(wait=zero):
+                (self.dir / "calls.txt").unlink(missing_ok=True)
+                env = {**self.env((1, SPILLED), log=SPILL_LOG_RED), "HEAD_COMPILE_SPILL_WAIT": zero}
+                done = self.head_compile("linux", env)
+                self.assertEqual([c for c in self.calls() if not c.startswith("run ")], [], done.stdout)
+                self.assertEqual(done.returncode, 75, done.stdout)
 
 
 if __name__ == "__main__":

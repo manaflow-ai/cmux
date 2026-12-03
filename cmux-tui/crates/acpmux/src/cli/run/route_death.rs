@@ -11,6 +11,7 @@ use tokio::time::{Instant, timeout_at};
 
 const HUB_READ_BUDGET: Duration = Duration::from_secs(3);
 /// How long the other-routes probe (`reach HOST true`) gets before the link's reading stands.
+// timeout: a second opinion only; past it the link's reading stands (`OtherRoutes::Unrun`).
 const OTHER_ROUTES_BUDGET: Duration = Duration::from_secs(20);
 
 /// What the other routes said of a host this hub's link reads down.
@@ -61,6 +62,7 @@ async fn reach_answers(host: &str) -> OtherRoutes {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .kill_on_drop(true);
+    // timeout: reach's own --timeout plus room to exit; a reach that outlives it is `Unrun`.
     match tokio::time::timeout(OTHER_ROUTES_BUDGET + Duration::from_secs(5), cmd.status()).await {
         Ok(Ok(st)) if st.success() => OtherRoutes::Answered,
         Ok(Ok(_)) => OtherRoutes::Silent,

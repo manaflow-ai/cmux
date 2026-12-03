@@ -11,6 +11,7 @@ the same run on the same simulator.
 
 `--arg cases=idle-home,stream-chat`, `--arg seconds=60` and `--arg reps=3` narrow or lengthen it;
 `cases=drift-30m` is the 30-minute idle run (memory at its start and end), left out by default.
+`idle-ws-10000` and `scroll-ws-10000` also run only when named; `scroll-ws-10000` always samples 120 s.
 
 ## What a case does
 
@@ -32,6 +33,8 @@ user), and runs `top` beside it as a cross-check of CPU (`top_cpu_pct` in the ru
 | --- | --- | --- |
 | `idle-home` | Home, 20 rows | holds the screen, foreground |
 | `idle-home-5000` | Home, 5,000 rows | holds the screen, foreground |
+| `idle-ws-10000` | Workspaces, 10,000 workspaces | holds the screen, foreground (the list's memory cap: memory flat) |
+| `scroll-ws-10000` | Workspaces, 10,000 workspaces | the rig scrolls it top to bottom and back once at 8000 pt/s (rows held stay under the cap: memory flat as it scrolls) |
 | `idle-chat-400` | a chat with 400 replayed turns | holds the screen (one long chat) |
 | `tabs-10` | a workspace with 10 tabs (agents, terminals and browsers in turn), grid shown | holds the screen (many sessions) |
 | `scroll-chat-200` | a chat with 200 turns | the rig scrolls it top to bottom and back |

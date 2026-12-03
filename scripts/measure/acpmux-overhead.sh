@@ -247,7 +247,7 @@ if [[ ",$harness," == *,antigravity,* ]]; then
     agy_version=" antigravity $("$agy_bin" --version 2>/dev/null | head -n1)"
   else
     echo "ACPMUX-OVERHEAD-SKIP antigravity: $agy_bin is not on PATH; install the Antigravity CLI (agy) on this worker to measure it" >&2
-    harness="$(tr ',' '\n' <<<"$harness" | { grep -vx antigravity || true; } | paste -sd, -)"
+    harness="$(tr ',' '\n' < <(printf '%s\n' "$harness") | { grep -vx antigravity || true; } | paste -sd, -)"
     [[ -n "$harness" ]] || { echo "ACPMUX-OVERHEAD-MISSING-TOOL agy: harness=antigravity needs agy on PATH; run the step on a worker that has it" >&2; exit 2; }
   fi
 fi

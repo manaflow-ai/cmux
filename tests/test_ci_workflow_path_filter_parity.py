@@ -111,7 +111,7 @@ PUSH_ONLY_PATTERNS: dict[str, tuple[str, frozenset[str], str]] = {
             # requests admit them through scripts/ci/** and scripts/cmux-next/**, which pushes do not take.
             "scripts/ci/cmux_tui_tree_key.py", "scripts/ci/fleet-rust-cache.sh",
             "scripts/ci/lib/signing-runtime-guard.sh", "scripts/ci/macho_minos.py",
-            "scripts/ci/macos-floor/swift-exports-15.bin",
+            "scripts/ci/macos-floor/swift-exports-14.bin", "scripts/ci/macos-floor/swift-exports-15.bin",
             "scripts/ci/swift_incremental_diagnostics.py", "scripts/cmux-next/cef-license/LICENSE.txt",
             "scripts/cmux-next/cmux-tui-tree-inputs.txt",
         }),

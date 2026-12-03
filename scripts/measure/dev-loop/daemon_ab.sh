@@ -32,7 +32,7 @@ if [ ! -f GhosttyKit.xcframework/Info.plist ]; then
   ./scripts/download-prebuilt-ghosttykit.sh || { echo "daemon_ab: GhosttyKit download failed" >&2; exit 1; }
 fi
 names=()
-IFS='|' read -ra list <<<"$arms"
+IFS='|' read -ra list < <(printf '%s\n' "$arms")
 for arm in "${list[@]}"; do
   name="${arm%%=*}"
   envs="${arm#*=}"
