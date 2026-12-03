@@ -444,8 +444,6 @@ final class WindowOverlayLayer {
 
     /// The window's agent cursor layer (`WindowOverlayHost.agentCursorLayer`): y-down, content-view coordinates.
     var agentCursorLayer: CALayer { host.agentCursorLayer }
-    /// The mask of the agent cursor's behind-window glass (`WindowOverlayHost.agentCursorGlassLayer`).
-    var agentCursorGlassLayer: CALayer { host.agentCursorGlassLayer }
     /// The window's clickable agent cursor tags (`WindowOverlayHost.agentCursorTags`, held weakly).
     func setAgentCursorTags(_ tags: AgentCursorWindowTags) {
         if host.agentCursorTags !== tags { host.agentCursorTags = tags }

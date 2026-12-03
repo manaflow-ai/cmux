@@ -291,10 +291,14 @@ checkout() {
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
     # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
+    # GitHub not answering (the tip read or its fetch) is said, never read as no tip; the build then goes on from this
+    # checkout's origin/$branch.
     local gh_tip
-    gh_tip="$(GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" 2>/dev/null | cut -f1)" || gh_tip=""
+    gh_tip="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+      || { echo "ios-live: GitHub did not answer for the tip of $branch; building this checkout's origin/$branch, which may lag" >&2; gh_tip=""; }
     if [[ -n "$gh_tip" && "$gh_tip" != "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]]; then
-      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" || true
+      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" \
+        || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
     fi
   fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
@@ -991,7 +995,7 @@ print("done", open(sys.argv[1]+"/rc").read().strip(), t["wait_s"], t["run_s"])' 
     out="${1:-$root/shot.png}"; [[ "$out" == /* ]] || out="$HOME/$out"
     ensure_device; mkdir -p "$(dirname "$out")"; rm -f "$out"
     if ! err="$(simctl io "$udid" screenshot "$out" 2>&1)" || ! test -s "$out"; then
-      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 <<<"$err" | tr '\n' ' ')"
+      msg="ios-live: simctl screenshot of $device_name ($udid) wrote no $out: $(tail -n 3 < <(printf '%s\n' "$err") | tr '\n' ' ')"
       echo "$msg"; echo "$msg" >&2; exit 1
     fi
     echo "$out" ;;

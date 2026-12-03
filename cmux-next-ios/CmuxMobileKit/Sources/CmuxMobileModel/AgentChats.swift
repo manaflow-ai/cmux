@@ -17,9 +17,13 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
     public var archived: Bool
     /// The last prompt, for search and the row's second line.
     public var lastPrompt: String?
+    /// Where the chat stands and its next action, as the Mac's acpmux keeps them after each turn
+    /// a person started (`rollingSummary`): the row's summary line, as the Mac sidebar's hover card.
+    public var summary: String?
+    public var nextAction: String?
 
     public init(id: String, title: String?, harness: String, cwd: String, status: String, updatedAt: Date?,
-                archived: Bool, lastPrompt: String? = nil) {
+                archived: Bool, lastPrompt: String? = nil, summary: String? = nil, nextAction: String? = nil) {
         self.id = id
         self.title = title
         self.harness = harness
@@ -28,6 +32,16 @@ public struct AgentChatListing: Identifiable, Hashable, Sendable {
         self.updatedAt = updatedAt
         self.archived = archived
         self.lastPrompt = lastPrompt
+        self.summary = summary
+        self.nextAction = nextAction
+    }
+
+    /// The row's summary line: the rolling summary, then its next action after an arrow, as the
+    /// Mac's expanded sidebar row reads it; nil before the chat's first summary.
+    public var summaryLine: String? {
+        guard let summary = summary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty else { return nil }
+        guard let next = nextAction?.trimmingCharacters(in: .whitespacesAndNewlines), !next.isEmpty else { return summary }
+        return "\(summary) → \(next)"
     }
 
     /// The title the list shows (the Mac's `handlers.agentChats.untitled`).
@@ -66,60 +80,9 @@ extension AgentChatListing {
         return chats.filter { chat in
             guard chat.archived == (scope == .archived) else { return false }
             guard !words.isEmpty else { return true }
-            let haystack = [chat.displayTitle, chat.cwd, chat.harness, chat.lastPrompt ?? ""].joined(separator: "\n")
+            let haystack = [chat.displayTitle, chat.cwd, chat.harness, chat.lastPrompt ?? "", chat.summaryLine ?? ""].joined(separator: "\n")
             return words.allSatisfy { haystack.range(of: $0, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
         }
-    }
-}
-
-/// A chat's state as the Mac's acpmux last told this phone (no request): what a row shown takes
-/// in place while the Chats list is open (``AgentChatsBackend/liveAgentChat(_:on:)``).
-public struct AgentChatLive: Hashable, Sendable {
-    public var id: String
-    public var title: String?
-    public var status: String
-    public var updatedAt: Date?
-    public var lastPrompt: String?
-    public var archived: Bool
-    /// One of this Mac's own chats, not a peer's (another machine's): only those are listed.
-    public var local: Bool
-
-    public init(id: String, title: String?, status: String, updatedAt: Date?, lastPrompt: String?, archived: Bool, local: Bool) {
-        self.id = id
-        self.title = title
-        self.status = status
-        self.updatedAt = updatedAt
-        self.lastPrompt = lastPrompt
-        self.archived = archived
-        self.local = local
-    }
-}
-
-/// Which chats the Mac told this phone about since a revision
-/// (``AgentChatsBackend/agentChatChanges(on:since:)``).
-public struct AgentChatChanges: Hashable, Sendable {
-    /// The revision these changes run to: the next call passes it.
-    public var revision: Int
-    /// The chats told changed, by id. Nil: the backend can't say which (a page of the list landed,
-    /// or more changed than it keeps), so every row shown takes its state again.
-    public var ids: Set<String>?
-
-    public init(revision: Int, ids: Set<String>?) {
-        self.revision = revision
-        self.ids = ids
-    }
-}
-
-extension AgentChatListing {
-    /// This chat with the state the Mac told live; its place in the list stays.
-    public func applying(_ live: AgentChatLive) -> AgentChatListing {
-        var chat = self
-        chat.title = live.title
-        chat.status = live.status
-        chat.updatedAt = live.updatedAt ?? updatedAt
-        chat.lastPrompt = live.lastPrompt
-        chat.archived = live.archived
-        return chat
     }
 }
 
@@ -150,22 +113,6 @@ public protocol AgentChatsBackend: AnyObject {
     /// Mac lists it.
     func launchAgentTeams(_ teams: AgentTeamsLaunch, beside tab: WorkspaceTab?, folder: String?,
                           in workspace: Workspace) async throws -> WorkspaceTab
-    /// Moves each time the Mac tells this phone a chat changed (no request). A view or a loop that
-    /// reads it under observation hears every change; 0 from a backend told nothing live.
-    func agentChatsRevision(on macID: String) -> Int
-    /// The chats told changed after `revision` (a previous ``agentChatsRevision(on:)`` or
-    /// ``AgentChatChanges/revision``).
-    func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges
-    /// A chat's state as the Mac last told it; nil when this phone holds none.
-    func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive?
-}
-
-extension AgentChatsBackend {
-    public func agentChatsRevision(on macID: String) -> Int { 0 }
-    public func agentChatChanges(on macID: String, since revision: Int) -> AgentChatChanges {
-        AgentChatChanges(revision: revision, ids: [])
-    }
-    public func liveAgentChat(_ id: String, on macID: String) -> AgentChatLive? { nil }
 }
 
 /// One of the Mac's acpmux chats as Toggle Terminal and Chat pairs it with a terminal: the harness
