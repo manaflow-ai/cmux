@@ -1042,8 +1042,13 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     if let Some(f) = &profile.family {
         return f.clone();
     }
+    program_agent(profile).map(str::to_owned).unwrap_or_else(|| name_agent(name))
+}
+
+/// The agent a profile's harness kind or argv basenames name, if any.
+fn program_agent(profile: &HarnessProfile) -> Option<&'static str> {
     if profile.kind == HarnessKind::ClaudeStdio {
-        return "claude".into();
+        return Some("claude");
     }
     let words: Vec<String> = profile
         .argv
@@ -1063,10 +1068,10 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
         ("claude", "claude"),
     ] {
         if words.iter().any(|w| w.contains(needle)) {
-            return family.into();
+            return Some(family);
         }
     }
-    name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
+    None
 }
 
 /// The agent program a profile runs, whatever `family` it declares for itself (`claude-router`
@@ -1074,13 +1079,7 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
 /// family. Where a moved chat lands on another machine (`hub/transfer_in.rs`): that machine's
 /// profile for the same agent, under the owner's login there.
 pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
-    let mut bare = profile.clone();
-    bare.family = None;
-    match derive_family(name, &bare) {
-        // No kind or program said which: the declared family, else the name's first word.
-        f if f == name_agent(name) => derive_family(name, profile),
-        f => f,
-    }
+    program_agent(profile).map(str::to_owned).unwrap_or_else(|| derive_family(name, profile))
 }
 
 /// The agent a harness name says by its first word (`claude-router` -> `claude`), for a machine
