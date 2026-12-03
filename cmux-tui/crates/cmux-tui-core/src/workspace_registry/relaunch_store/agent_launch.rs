@@ -123,7 +123,13 @@ pub(crate) fn kept_wrapper(
             == Some(harness_program(harness))
     });
     let interpreter = |word: &String| {
-        let name = Path::new(word).file_name().and_then(|name| name.to_str()).unwrap_or_default();
+        // macOS's python3 runs a script as `.../Python.app/Contents/MacOS/Python`.
+        let name = Path::new(word)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+        let name = name.as_str();
         INTERPRETERS.contains(&name)
             || name.starts_with("python")
             || name.starts_with("node")
