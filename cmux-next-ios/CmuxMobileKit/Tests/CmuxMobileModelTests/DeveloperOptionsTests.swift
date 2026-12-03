@@ -24,14 +24,46 @@ import Testing
         defaults.set(true, forKey: DeveloperOptions.relayOnlyKey)
         defaults.set("scroll,tui", forKey: DeveloperOptions.terminalDemoPhasesKey)
         defaults.set(true, forKey: "cmuxMobile.setupComplete")
+        defaults.set("today", forKey: "devswitch.tabs.history")
+        defaults.set("b", forKey: "devswitch.some.lane")
+        defaults.set("today", forKey: "tabs-history-style")
 
         DeveloperOptions.removeStoredValues(from: defaults)
+
+        // Every developer switch goes too, catalog or not: feature code reads them in any build.
+        #expect(DevSwitches.storedKeys(in: defaults).isEmpty)
+        #expect(defaults.object(forKey: "tabs-history-style") == nil)
 
         for key in DeveloperOptions.storedKeys {
             #expect(defaults.object(forKey: key) == nil, "\(key) survived")
         }
         // Only developer settings go; the person's own state stays.
         #expect(defaults.bool(forKey: "cmuxMobile.setupComplete"))
+    }
+
+    /// A launch argument's switch is stored and leaves the argument domain, so a later link or pick
+    /// is not hidden behind it. Apple's argument domain only (the seeding test's rule); in this serialized suite because the argument domain is process-wide.
+    @Test(.enabled(if: Self.appleUserDefaults)) func launchArgumentIsStoredNotPinned() throws {
+        let suite = "cmuxMobile.tests.devswitch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        do {
+            let key = "devswitch.tests.\(UUID().uuidString.prefix(8))"
+            let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+            defer {
+                defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+                defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
+            }
+            var arguments = original
+            arguments[key] = "b"
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
+            DevSwitches.storeLaunchArguments(defaults)
+            #expect(defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] == nil)
+            #expect(defaults.string(forKey: key) == "b")
+            defaults.set("c", forKey: key)
+            #expect(defaults.string(forKey: key) == "c")
+        }
     }
 
     /// A launch argument starts setup and setup can still finish it: before
