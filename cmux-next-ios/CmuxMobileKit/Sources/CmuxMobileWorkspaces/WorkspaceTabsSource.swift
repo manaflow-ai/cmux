@@ -1426,6 +1426,20 @@ public final class WorkspaceTabsSource: TabsDataSource {
         return !model.coversWithSnapshot
     }
 
+    /// A card touched or lifted, or a toolbar swipe heading to `id`: a terminal tab starts its
+    /// Mac attach now (`TerminalTabContent.attachAhead`), so its page shows the Mac's screen
+    /// in its first frames. A tab that shows its chat face needs no terminal attach.
+    public func warmAhead(_ id: TabsKitTab.ID) {
+        guard let workspace, let tab = workspaceTab(id), tab.kind == .terminal,
+              !showsChatFace(tab, in: workspace) else { return }
+        terminal.attachAhead(for: tab, in: workspace)
+    }
+
+    /// The overview scrolled under the finger that touched a card: that tab is not opening.
+    public func letGoWarmAhead() {
+        terminal.letGoAttachAhead()
+    }
+
     public func overviewVisibilityChanged(_ visible: Bool) {
         setCardsFollow(shown: visible)
         if !visible {
