@@ -393,7 +393,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
+        run: &select-ci-pool-token |
           best=""; most=-1
           for t in $POOL_TOKENS; do
             left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
@@ -1634,7 +1634,7 @@ jobs:
 
       - name: Set up Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
+        with: &nightly-bun-setup
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
           bun-version: "1.4.4"
 
@@ -1794,14 +1794,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: *select-ci-pool-token
       - name: Mint the glaeda read token
         id: snapshot-read-token-mint
         if: ${{ (github.repository == 'manaflow-ai/cmux' && vars.CI_PR_POOL_OWNED == '1' && vars.GLAEDA_ROUTE_APP_ID != '' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/nightly-next' && (inputs.verify_xcode_27_2 || !(github.run_attempt == 1 && vars.CI_NIGHTLY_ONLY_RUNNER == 'glaeda-nightly-only-m4pro' && vars.CI_NIGHTLY_ONLY_BUILDER_RUNNER == ''))) && steps.snapshot-read-token-pool.outputs.token == '' }}
@@ -1919,14 +1912,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: *select-ci-pool-token
       - name: Mint the glaeda read token for the unsigned restore
         id: resume-read-token-mint
         if: ${{ (inputs.nightly_next_unsigned_run != '' && github.repository == 'manaflow-ai/cmux' && vars.GLAEDA_ROUTE_APP_ID != '') && steps.resume-read-token-pool.outputs.token == '' }}
@@ -3162,9 +3148,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-          bun-version: "1.4.4"
+        with: *nightly-bun-setup
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -3293,9 +3277,7 @@ jobs:
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-          bun-version: "1.4.4"
+        with: *nightly-bun-setup
       - name: Restore pinned Node from the CI cache bucket
         shell: bash
         continue-on-error: true
@@ -4501,6 +4483,7 @@ jobs:
       # The same DMG in a VM of each supported macOS (14, 15, 26, 27): a fail holds the build; a host without
       # the VM images checks nothing and holds nothing (scripts/ci/nightly-steps/macos-matrix-gate.sh).
       - name: macOS matrix from the DMG (VMs of each supported macOS)
+        id: macos-matrix
         if: needs.decide.outputs.fast_build != 'true' && needs.decide.outputs.notary_paused != 'true' && needs.build-sign-notarize-nightly.outputs.notary_pending != 'true' && env.TRACK == 'nightly-next' && matrix.variant == 'arm64'
         # Inside the job's own timeout (150 or 30 minutes): past its bound the gate is a cannot-run.
         timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 12 }}
@@ -4508,7 +4491,7 @@ jobs:
           NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 420 }}
         run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Upload macOS matrix evidence
-        if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        if: always() && !cancelled() && (steps.macos-matrix.outcome == 'success' || steps.macos-matrix.outcome == 'failure')
         continue-on-error: true
         uses: *a-upload
         with:
@@ -4776,12 +4759,13 @@ jobs:
 
       # The same DMG in a VM of each supported macOS (macos-matrix-gate.sh); inside the job's 160 or 40 minutes.
       - name: macOS matrix from the DMG (VMs of each supported macOS)
+        id: macos-matrix
         timeout-minutes: ${{ vars.CI_NIGHTLY_MINI != '' && 45 || 15 }}
         env:
           NIGHTLY_MATRIX_SECONDS: ${{ vars.CI_NIGHTLY_MINI != '' && 2400 || 600 }}
         run: bash scripts/ci/nightly-steps/macos-matrix-gate.sh "recovered/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Upload macOS matrix evidence
-        if: always() && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        if: always() && !cancelled() && (steps.macos-matrix.outcome == 'success' || steps.macos-matrix.outcome == 'failure')
         continue-on-error: true
         uses: *a-upload
         with:
@@ -5042,9 +5026,7 @@ jobs:
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-          bun-version: "1.4.4"
+        with: *nightly-bun-setup
 
       - *legacy-route-shared-6
       - name: Restore pinned Node from the CI cache bucket
@@ -5615,7 +5597,7 @@ jobs:
       - name: Publish verified nightly release metadata
         id: publish_metadata
         if: needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && needs.decide.outputs.track != 'nightly-next'
-        env:
+        env: &release-metadata-env
           GH_TOKEN: ${{ needs.decide.outputs.track == 'nightly-next' && steps.release-tag-token.outputs.token || github.token }}
           GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
           RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
@@ -5660,7 +5642,7 @@ jobs:
         name: Publish the nightly-next download to R2
         id: next_downloads
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
-        env:
+        env: &nightly-next-r2-env
           AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
           AWS_DEFAULT_REGION: auto
@@ -5696,11 +5678,7 @@ jobs:
       - &x92
         name: Publish the Chromium runtime pack
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.cef == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash "$PUBLISH_TOOLING/cmux-next/publish-cef-runtime.sh" cef-runtime
 
       # Why: docs/ci/nightly-workflow-notes/2026-11-26-publish-nightly-download-the-language-packs.md
@@ -5716,11 +5694,7 @@ jobs:
       - &x92b
         name: Publish the language packs
         if: needs.decide.outputs.should_publish == 'true' && needs.decide.outputs.track == 'nightly-next' && steps.source.outputs.language_packs == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && !env.LEFT_SLOT
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash "$PUBLISH_TOOLING/cmux-next/publish-language-packs.sh" language-packs
 
       - &x93
@@ -5774,21 +5748,7 @@ jobs:
 
       - name: Record verified nightly publication
         if: needs.decide.outputs.should_publish == 'true' && steps.recheck.outputs.already_published != 'true' && steps.gate.outputs.refused != 'true' && needs.decide.outputs.track != 'nightly-next'
-        env:
-          GH_TOKEN: ${{ needs.decide.outputs.track == 'nightly-next' && steps.release-tag-token.outputs.token || github.token }}
-          GH_APP_TOKEN: ${{ needs.decide.outputs.track != 'nightly-next' && steps.gh-app-token.outputs.token || '' }} # App first, GH_TOKEN as fallback
-          RELEASE_ID: ${{ steps.publish_assets.outputs.release_id }}
-          UPLOADED_ASSETS: ${{ steps.publish_assets.outputs.asset_names }}
-          RELEASE_TAG: ${{ needs.decide.outputs.release_tag }}
-          RELEASE_NAME: ${{ needs.decide.outputs.release_name }}
-          BUILD_SHA: ${{ steps.source.outputs.build_sha }}
-          BUILD_SHORT_SHA: ${{ steps.source.outputs.build_short_sha }}
-          CHANNEL: ${{ needs.decide.outputs.channel }}
-          REF_NAME: ${{ github.ref_name }}
-          TIP_SHA: ${{ steps.source.outputs.tip_sha }}
-          BEHIND: ${{ steps.source.outputs.behind }}
-          BEHIND_HOURS: ${{ steps.source.outputs.behind_hours }}
-          DOWNLOADS: ${{ steps.notes.outputs.downloads }}
+        env: *release-metadata-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/publish-record-verified.sh
 
       - name: Move channel release tag to built commit
@@ -6162,11 +6122,7 @@ jobs:
           path: ${{ runner.temp }}/published-dsyms/dSYMs
 
       - name: Keep the published build's dSYMs on R2
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/dsyms-keep-on-r2.sh
 
       - *wipe-owned-credentials
@@ -6420,7 +6376,7 @@ jobs:
       - &checkout-the-gh-token-wrapper
         name: Checkout the gh token wrapper at the workflow commit
         uses: *a-checkout
-        with:
+        with: &release-notes-publish-tooling
           fetch-depth: 1
           persist-credentials: false
           ref: ${{ github.sha }}
@@ -6626,11 +6582,7 @@ jobs:
 
       - name: Upload revised nightly-next appcasts to R2
         if: steps.republish.outputs.publish == 'true' && needs.published-build.outputs.track == 'nightly-next'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/republish-deltas-upload-next-appcasts.sh
 
       - *wipe-owned-credentials
@@ -6677,14 +6629,7 @@ jobs:
           # Why: docs/ci/nightly-workflow-notes/2026-11-30-ci-pool-tokens.md
           POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           POOL_FLOOR: "1000"
-        run: |
-          best=""; most=-1
-          for t in $POOL_TOKENS; do
-            left=$(curl -fsS --max-time 10 -H "Authorization: Bearer $t" https://api.github.com/rate_limit 2>/dev/null \
-              | tr -d ' \n' | sed -n 's/.*"core":{[^}]*"remaining":\([0-9]*\).*/\1/p')
-            if [ "${left:--1}" -gt "$POOL_FLOOR" ] && [ "$left" -gt "$most" ]; then best=$t; most=$left; fi
-          done
-          if [ -n "$best" ]; then echo "::add-mask::$best"; echo "token=$best" >> "$GITHUB_OUTPUT"; echo "CI pool token: $most core calls left"; fi
+        run: *select-ci-pool-token
       - name: Mint a spare read token for the pick
         id: pick-spare-token-mint
         if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/nightly-next') && steps.pick-spare-token-pool.outputs.token == '' }}
@@ -7213,13 +7158,14 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/launch-smoke-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       # The same DMG in a VM of each supported macOS: a fail holds the build (macos-matrix-gate.sh).
       - name: macOS matrix from the DMG (VMs of each supported macOS)
+        id: macos-matrix
         if: ${{ !env.LEFT_SLOT }}
         timeout-minutes: 45
         env:
           NIGHTLY_MATRIX_SECONDS: 2400
         run: bash .publish-tooling/scripts/ci/nightly-steps/macos-matrix-gate.sh "final-dmg/${CHANNEL_DMG_PREFIX}-arm64.dmg"
       - name: Upload macOS matrix evidence
-        if: (always() && !env.LEFT_SLOT) && hashFiles(format('{0}/macos-matrix/**', runner.temp)) != ''
+        if: always() && !cancelled() && !env.LEFT_SLOT && (steps.macos-matrix.outcome == 'success' || steps.macos-matrix.outcome == 'failure')
         continue-on-error: true
         uses: *a-upload
         with:
@@ -7990,11 +7936,7 @@ jobs:
         if: always()
         run: ./scripts/ci/signing-keychain.sh delete
       - name: Publish the variant and its module outputs
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash scripts/ci/nightly-steps/live-code-variant.sh publish "$BUILD" "$COMMIT" "$LIVE_CODE_DMG_IMMUTABLE" "$RUNNER_TEMP/live-code/live-code-modules-$COMMIT.tar.gz" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Why: docs/ci/nightly-workflow-notes.md#note-22
@@ -8465,24 +8407,7 @@ jobs:
       - name: Checkout the gh token wrapper at the workflow commit
         if: steps.mirror-2.outputs.served != 'true'
         uses: *a-checkout
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .publish-tooling
-          sparse-checkout: |
-            scripts/ci/gh_app_token.sh
-            scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
-            scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
-            scripts/ci/nightly-steps/publish-lease.sh
-            scripts/ci/nightly-next-guard.py
-            scripts/ci/r2_cas.py
-            scripts/ci/upload-r2-object.py
-            scripts/ci/signing-runner-claim.sh
-            scripts/ci/download-run-artifact.py
-            scripts/ci/deadline_http.py
-            .gitmodules
-          sparse-checkout-cone-mode: false
+        with: *release-notes-publish-tooling
 
       - *gh-app-token-read
 
@@ -8511,11 +8436,7 @@ jobs:
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-recheck-publication-head.sh
       - name: Upload the signed release notes to R2
         if: steps.current.outputs.current == 'true'
-        env:
-          AWS_ACCESS_KEY_ID: ${{ secrets.NIGHTLY_NEXT_R2_ACCESS_KEY_ID }}
-          AWS_SECRET_ACCESS_KEY: ${{ secrets.NIGHTLY_NEXT_R2_SECRET_ACCESS_KEY }}
-          AWS_DEFAULT_REGION: auto
-          R2_ENDPOINT: "https://${{ secrets.NIGHTLY_NEXT_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
+        env: *nightly-next-r2-env
         run: bash .publish-tooling/scripts/ci/nightly-steps/release-notes-upload-to-r2.sh
       - *release-the-nightly-next-publi
 
