@@ -251,6 +251,31 @@ class DecideTests(unittest.TestCase):
         d = cron.decide(state, at(1), None, None, lambda sha: FLEET, busy)
         self.assertEqual((d["action"], d["worker"]), ("part", cron.BENCH_WORKER))
 
+    def test_a_busy_github_fleet_asks_an_idle_bench_host_not_only_the_first(self):
+        # 2026-12-03 01:18Z to 10:37Z (hq#47805): no perf-cron Mac job ran. Each unpinned tip asked only cmux20-bench,
+        # which was avoided and ran agent and person steps, while cmux18-bench (bench, measure) sat idle.
+        busy = "nightly.yml waits for a runner"
+        other = cron.BENCH_HOSTS[1]
+        state = cron.empty_state(T0)
+        state.setdefault("hosts", {})[cron.BENCH_WORKER] = {"waited_at": cron.iso(T0)}
+        d = cron.decide(state, at(0.1), "a" * 40, None, lambda sha: FLEET, busy)
+        self.assertEqual((d["action"], d["worker"]), ("part", other))
+        self.assertIn(f"only on {other}", d["reason"])
+        self.assertEqual(state["current"]["bench_asked"], other)
+        cron.note_host_refusal(state["current"], {other: "no room", cron.BENCH_WORKER: "idle"}, at(0.1))
+        self.assertEqual(state["current"]["host_refused_why"], "no room", "the refusal is read for the host asked")
+        # Not avoided: the hosts feed picks the idle one; with no feed, BENCH_WORKER (its app cache) first.
+        state["hosts"][cron.BENCH_WORKER] = {}
+        whys = {cron.BENCH_WORKER: "running a step", other: "idle"}
+        self.assertEqual(cron.decide(state, at(0.2), None, None, lambda sha: FLEET, busy, host_whys=whys)["worker"], other)
+        self.assertEqual(cron.decide(state, at(0.3), None, None, lambda sha: FLEET, busy)["worker"], cron.BENCH_WORKER)
+        # Pinned to a bench host: it keeps it; pinned to a runner host: no bench host, the Mac part waits.
+        state["current"]["host"] = other
+        self.assertEqual(cron.decide(state, at(0.4), None, None, lambda sha: FLEET, busy, host_whys=whys)["worker"], other)
+        self.assertNotIn("bench_asked", state["current"])
+        state["current"]["host"] = "aws-m4pro-9"
+        self.assertEqual(cron.decide(state, at(0.5), None, None, lambda sha: FLEET, busy)["action"], "none")
+
     def test_a_measurement_that_gave_the_bench_host_up_still_asks_it_while_github_is_busy(self):
         # 2026-11-15 00:54Z: the measurement gave cmux20-bench up after 2 h without a part (two results were lost to
         # the rate limit and the host ran other steps). The give-up kept the bench host from the "only on the bench

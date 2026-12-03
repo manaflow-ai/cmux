@@ -74,6 +74,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 ISSUE_TITLE = "cmux-next perf regression"
 ISSUE_MARK = "<!-- cmux-next-perf-cron -->"
 BENCH_WORKER = "cmux20-bench"
+# Every bench host: a controller worker (labels bench, measure) that runs no CI job. BENCH_WORKER first (its app cache).
+BENCH_HOSTS = (BENCH_WORKER, "cmux18-bench")
 # A row's name carries the host that measured it ("panes.1x2.split.frame@cmux20-bench"): the controller runs a part on
 # any idle measure worker (lead decision 2026-10-24), every part of one measurement on the host that built its app, and
 # a row is only ever compared with values of the same host. A diff row carries the GitHub runner class instead.
@@ -2352,7 +2354,7 @@ def note_host_refusal(cur, host_whys, t):
     request in flight. Untouched when the feed was not read (host_whys None). Pure on cur."""
     if host_whys is None:
         return
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     if cur.get("host_asked_since") and host_whys.get(host) in HOST_REFUSING_WHYS:
         cur.setdefault("host_refused_since", iso(t))
         cur["host_refused_why"] = host_whys[host]
@@ -2379,8 +2381,24 @@ def refused_note(cur, t):
     """The give-up reason's note when the host refused the step all along (host_refused_long), else '' (pure)."""
     if not host_refused_long(cur, t):
         return ""
-    host = cur.get("host") or BENCH_WORKER
+    host = cur.get("host") or cur.get("bench_asked") or BENCH_WORKER
     return f" ({host} read \"{cur.get('host_refused_why') or 'refusing'}\" on the controller since {cur['host_refused_since']})"
+
+
+def bench_host(state, cur, t, host_whys=None):
+    """The bench host (BENCH_HOSTS) a Mac part goes to while GitHub is busy, or None (pure). A measurement pinned to a
+    bench host keeps it; one pinned elsewhere gets none. Unpinned, the first that is not unreachable or retired, best
+    first: idle on the hosts feed and not avoided (host_avoided) nor given up by this measurement, then not avoided,
+    then any. A given-up host is still asked when no other is left: the give-up is for trying another host."""
+    pinned = cur.get("host")
+    hosts = [h for h in ((pinned,) if pinned else BENCH_HOSTS) if h in BENCH_HOSTS
+             and not host_unreachable(state, h, t) and not host_retired(state, h)]
+    if len(hosts) < 2:
+        return hosts[0] if hosts else None
+    gave_up = {g.get("host") for g in cur.get("gave_up") or [] if isinstance(g, dict)}
+    rank = lambda h: (host_avoided(state, h, t) or h in gave_up,
+                      host_whys is not None and host_whys.get(h) != "idle", BENCH_HOSTS.index(h))
+    return min(hosts, key=rank)
 
 
 def give_up_host(state, t):
@@ -2612,8 +2630,15 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     # HOST_GONE_HOURS clause assumes Mac parts ran elsewhere meanwhile, and with the bench host the only measure host
     # none did. From 2026-11-18 cmux20-bench refused every claim (not isolated) for 3.5 days; once repaired, it was
     # "gone" by silence, so every tick a nightly waited for a Mac held its parts back and no Mac row could refresh.
-    bench_only = bool(github_busy and fleet and cur.get("host") in (None, BENCH_WORKER)
-                      and not host_unreachable(state, BENCH_WORKER, t) and not host_retired(state, BENCH_WORKER))
+    # Any bench host, not only BENCH_WORKER (bench_host). 2026-12-03 01:18Z to 10:37Z no perf-cron Mac job ran: an
+    # unpinned tip asked only cmux20-bench, which ran agent and person steps and was avoided, while cmux18-bench sat
+    # idle (hq#47805).
+    bench = bench_host(state, cur, t, host_whys) if github_busy and fleet else None
+    bench_only = bool(bench)
+    if bench and not cur.get("host"):
+        cur["bench_asked"] = bench  # note_host_refusal reads the host asked
+    else:
+        cur.pop("bench_asked", None)
     if github_busy and fleet and not bench_only:
         fleet = ""
         start_yield(cur, t)  # the wait does not count against ABANDON_HOURS
@@ -2628,11 +2653,11 @@ def decide(state, t, candidate, bisect, supported_parts, github_busy, measurable
     what = " and ".join(x for x in (fleet, ", ".join(linux)) if x)
     waits = f"; {tree_wait}" if tree_wait else ""
     if github_busy and bench_only:
-        waits = f"; only on {BENCH_WORKER}, which runs no CI job: {github_busy}"
+        waits = f"; only on {bench}, which runs no CI job: {github_busy}"
     elif github_busy and linux:
         waits = f"; the Mac parts wait: {github_busy}"
     return {"action": "part", "sha": cur["sha"], "kind": cur["kind"], "part": fleet, "linux_parts": linux,
-            "worker": (BENCH_WORKER if bench_only else cur.get("host") or "") if fleet else "",
+            "worker": (bench if bench_only else cur.get("host") or "") if fleet else "",
             "reason": f"{cur['kind']} measurement of {cur['sha'][:12]}: part {what} ({done})" + waits}
 
 
