@@ -821,6 +821,14 @@ class WiringTest(unittest.TestCase):
                 self.assertIn(f"inputs.only == '{job_id}'", gate, f"{key}/{job_id}")
             self.assertIn("inputs.sha", (WORKFLOW.parent / suite.workflow).read_text(), key)
 
+    def test_tui_spec_probes_target_each_selectable_job(self) -> None:
+        suite = self.suites["cmux-tui-spec"]
+        callee = yaml.safe_load((WORKFLOW.parent / suite.workflow).read_text())
+        for job_id, job in callee["jobs"].items():
+            if f"inputs.only == '{job_id}'" in job.get("if", ""):
+                with self.subTest(job=job_id):
+                    self.assertEqual(suite.probe_only(job.get("name", job_id)), job_id)
+
     def test_root_probe_runs_the_red_workspace_alone(self) -> None:
         """A probe of `rust-workspaces / cmux-tui/crates/cmux-app-ffi` runs only=workspace=ROOT, and rust-workspaces.yml
         plans that root alone (the detector for a red workspace's probe running all ~21: run 46200410373, 11-28)."""
