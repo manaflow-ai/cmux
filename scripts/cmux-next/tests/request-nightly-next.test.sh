@@ -656,8 +656,8 @@ git_q -C "$src" checkout -q --detach "$ffi_stale"
 RUN_ID=40 request --sha "$ffi_stale" --release-compile-green
 [[ "$status" == 0 ]] && ! dispatched "$ffi_stale" \
   || fail "a commit whose app FFI pin lags its FFI sources must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
-grep -q "not promoting ${ffi_stale:0:12}: its app FFI pin" <<<"$out" || fail "the refusal must name the lagging app FFI pin:" "$out"
-grep -q "cloud_launch_create_params" <<<"$out" || fail "the refusal must name an op the pin lags on:" "$out"
+grep -q "not promoting ${ffi_stale:0:12}: its app FFI pin" < <(printf '%s\n' "$out") || fail "the refusal must name the lagging app FFI pin:" "$out"
+grep -q "cloud_launch_create_params" < <(printf '%s\n' "$out") || fail "the refusal must name an op the pin lags on:" "$out"
 # The tick walks the first-parent commits newest first (nightly-next-tick.yml): the older one whose pin is
 # current is promotable.
 git_q -C "$src" checkout -q --detach "$ffi_current"
