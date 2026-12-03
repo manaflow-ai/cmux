@@ -239,6 +239,14 @@ class Quiet(unittest.TestCase):
             }
             #[cfg(feature = "extra")]
             fn h() { optdep::go(); }
+            fn k() {
+                #[cfg(unix)]
+                if let Ok(args) =
+                    std::env::args_os().map(|a| a.into_string()).collect::<Result<Vec<_>, _>>()
+                {
+                    unixonly::take(&args);
+                }
+            }
         """), [])
 
     def test_module_files_behind_cfg_unix(self):

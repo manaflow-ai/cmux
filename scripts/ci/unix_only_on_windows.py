@@ -107,7 +107,7 @@ STRIP_RE = re.compile(
     re.S,
 )
 CFG_ATTR_RE = re.compile(r"#\s*(!)?\s*\[\s*cfg\s*\(")
-TOKEN_RE = re.compile(r"\bwhere\b|->|=>|==|!=|<=|>=|<<|>>|[{}()\[\];,<>=]")
+TOKEN_RE = re.compile(r"\bwhere\b|::<|->|=>|==|!=|<=|>=|<<|>>|[{}()\[\];,<>=]")
 NEXT_RE = re.compile(r"\s*(else\b|as\b|if\b|=>|\.|\?|[-+*/%&|^<>=!]|\S)")
 MAIN_RE = re.compile(r"\bfn\s+main\s*\(")
 NO_MAIN_RE = re.compile(r"#!\[\s*(?:no_main|cfg_attr\s*\((.*?),\s*no_main\s*\))\s*\]", re.S)
@@ -207,6 +207,10 @@ def item_end(code: str, start: int) -> int:
     angle = 0
     track_angle = True
     where = False  # in a `where` clause, whose commas list bounds, not items
+    # A turbofish's angles, tracked after `=` too: the `,` of `collect::<Result<Vec<_>, _>>()` in
+    # `#[cfg(unix)] if let Ok(a) = x.collect::<Result<Vec<_>, _>>() { .. }` does not end the
+    # statement (cmux-tui startup_env.rs read as Windows-compiled, base red 2026-12-03).
+    turbo = 0
     for m in TOKEN_RE.finditer(code, start):
         t = m.group()
         if t == "where":
@@ -233,6 +237,12 @@ def item_end(code: str, start: int) -> int:
                 return m.end()
             continue
         if level:
+            continue
+        if t == "::<":
+            turbo += 1
+            continue
+        if turbo > 0:
+            turbo += {"<": 1, "<<": 2, ">": -1, ">>": -2}.get(t, 0)
             continue
         if t == ";":
             return m.end()
