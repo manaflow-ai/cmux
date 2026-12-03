@@ -3027,19 +3027,18 @@ class CancelledRunSupersededByLaterGreen(unittest.TestCase):
 
 
 class FreshRunGitHub(FakeGitHub):
-    """Each run's event (EVENTS, default pull_request) and head on `actions/runs/ID`, as GitHub's run record has them."""
+    """The head's run list with each run's event (EVENTS, default pull_request), as GitHub's run records have them."""
 
     def __init__(self):
         super().__init__()
         self.events: dict[int, str] = {}
-        self.run_heads: dict[int, str] = {}
 
     def json(self, route, *, paginate=False):
         found = super().json(route, paginate=paginate)
-        if re.search(r"/actions/runs/\d+$", route) and isinstance(found, dict):
-            run = int(route.rsplit("/", 1)[1])
-            found = {**found, "event": self.events.get(run, "pull_request"),
-                     "head_sha": self.run_heads.get(run, HEAD)}
+        if "/actions/runs?head_sha=" in route:
+            for page in found:
+                for run in page.get("workflow_runs") or []:
+                    run["event"] = self.events.get(run["id"], "pull_request")
         return found
 
 

@@ -5769,19 +5769,22 @@ FRESH_RUN_EVENTS = frozenset({"pull_request", "pull_request_target"})
 def fresh_run_green(repo: str, sha: str, job: dict, github, seen: dict) -> dict | None:
     """The newer green check run of failed JOB's name on SHA, in a newer run of JOB's workflow (by id), from the same
     pull_request(_target) event, at SHA (FRESH_RUN_EVENTS above), with its job id and run; None when there is none or
-    any part cannot be read (fail closed: the failure is judged as before)."""
-    mine = rest_run(repo, job["run_id"], github, seen)
+    any part cannot be read (fail closed: the failure is judged as before). The head's run list (head_runs, one read
+    per head) is asked first; the head's check runs only when it lists such a newer run."""
+    runs = head_runs(repo, sha, github, seen)
+    mine = runs.get(job.get("run_id"))
     if (not isinstance(mine, dict) or mine.get("event") not in FRESH_RUN_EVENTS
             or not isinstance(mine.get("workflow_id"), int)):
         return None
+    newer = {run for run, found in runs.items()
+             if isinstance(run, int) and run > job["run_id"] and isinstance(found, dict)
+             and found.get("workflow_id") == mine["workflow_id"] and found.get("event") == mine["event"]
+             and found.get("head_sha") == sha}
+    if not newer:
+        return None
     for job_id, run, check in linked_checks(repo, sha, job.get("name", ""), github, seen):
-        if job_id <= job["id"] or run <= job["run_id"]:
-            continue  # older, or an attempt of the same run (last_real_jobs reads those)
-        if check.get("status") != "completed" or check.get("conclusion") not in GREEN:
-            continue
-        other = rest_run(repo, run, github, seen)
-        if (isinstance(other, dict) and other.get("workflow_id") == mine["workflow_id"]
-                and other.get("event") == mine["event"] and other.get("head_sha") == sha):
+        if (job_id > job["id"] and run in newer and check.get("status") == "completed"
+                and check.get("conclusion") in GREEN):
             return {**check, "job_id": job_id, "run": run}
     return None
 
