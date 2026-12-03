@@ -94,6 +94,7 @@ struct WorkspacesScreen: View {
                     shell.tab = .settings
                     shell.settingsPath = [.account]
                 },
+                terminal: shell.terminalTabs,
                 filter: shell.macFilter
             ) { shell.workspacesPath.append($0) }
                 .background(theme.colors.bg.color.ignoresSafeArea())

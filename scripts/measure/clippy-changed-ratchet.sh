@@ -38,7 +38,7 @@ cp "$s/cmux-tui-clippy-changed.py" "$s/cmux-tui-fmt-changed.py" "$out/new/"
 git show "$old:$s/cmux-tui-clippy-changed.py" >"$out/old.py" || exit 2
 mkdir -p "$out/old" && cp "$out/old.py" "$out/old/cmux-tui-clippy-changed.py" && git show "$old:$s/cmux-tui-fmt-changed.py" >"$out/old/cmux-tui-fmt-changed.py"
 changed=$(git diff --name-only "$base" HEAD -- 'cmux-tui/*.rs')
-echo "nproc=$(nproc) mem=$(free -g | awk '/Mem/{print $2}')G base=$base old=$old changed=$(wc -w <<<"$changed") .rs"
+echo "nproc=$(nproc) mem=$(free -g | awk '/Mem/{print $2}')G base=$base old=$old changed=$(wc -w < <(printf '%s\n' "$changed")) .rs"
 run() {
   local tag="$1" which="$2" t0 t1 t2 rc1=0 rc2=0
   # shellcheck disable=SC2086
