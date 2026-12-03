@@ -4192,13 +4192,17 @@ function recoverFromResumeError(
   originalError: VmProviderOperationError,
 ): Effect.Effect<void, VmWorkflowError> {
   return Effect.gen(function* () {
-    const observed = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
+    let observed = yield* probeProviderStatusBestEffort(providers, vm, providerVmId);
     if (observed === "running") return;
     if (observed === "creating") {
-      const settled = yield* waitForRunningStatus(providers, vm, providerVmId);
-      if (settled) return;
-      yield* bestEffortPause(providers, vm, providerVmId);
-      return yield* Effect.fail(originalError);
+      const outcome = yield* waitForRunningOutcome(providers, vm, providerVmId);
+      if (outcome.settled) return;
+      // A start that fell back to paused gets the same single retry below.
+      if (outcome.lastStatus !== "paused") {
+        yield* bestEffortPause(providers, vm, providerVmId);
+        return yield* Effect.fail(originalError);
+      }
+      observed = "paused";
     }
     if (observed === "paused" && providers.resume) {
       yield* Effect.sleep(RESUME_RETRY_BACKOFF);
@@ -4215,6 +4219,29 @@ function recoverFromResumeError(
     yield* bestEffortPause(providers, vm, providerVmId);
     return yield* Effect.fail(originalError);
   });
+}
+
+/**
+ * Whether a wake keeps this machine awake. Reads the owner and billing teams'
+ * explicit settings, like the idle cron, so an owner team that opted out stays
+ * out. A failed read falls back to the billing deal and the built-in list: the
+ * wake must not fail on it, and the cron reconciles on its next run.
+ */
+function vmNeverSleepAtWake(
+  repo: VmRepositoryShape,
+  vm: CloudVmRow,
+  override: TeamEntitlementOverride | null | undefined,
+): Effect.Effect<boolean, never> {
+  const scope = { ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, override };
+  const teamIds = [...new Set([vm.ownerTeamId, vm.billingTeamId].filter((id): id is string => typeof id === "string" && id.length > 0))];
+  if (!repo.teamNeverSleepOverrides || teamIds.length === 0) return Effect.succeed(isVmNeverSleep(scope));
+  return repo.teamNeverSleepOverrides({ teamIds }).pipe(
+    Effect.map((overrides) => isVmNeverSleep({ ...scope, overrides })),
+    Effect.catchAll((error) => Effect.sync(() => {
+      console.error("[VM] never-sleep settings read failed at wake", { vmId: vm.id, error });
+      return isVmNeverSleep(scope);
+    })),
+  );
 }
 
 /** Never fails: a running machine stays up; the idle cron reapplies a failed policy (idlePauseJob.ts). */
@@ -4607,7 +4634,7 @@ function preflightResumeIfSuspended(
     if (status !== "paused") return false;
     if (options.allowPausedSnapshot) return false;
 
-    const neverSleep = isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, override: options.entitlementOverride });
+    const neverSleep = yield* vmNeverSleepAtWake(repo, vm, options.entitlementOverride);
     const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, options.maxActiveVms, options.callerPlanId, options.entitlementOverride);
     yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
       Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),
@@ -4696,7 +4723,7 @@ function withResumeOnSuspendedAfterFailure<A>(
           return yield* Effect.fail(originalError);
         }
 
-        const neverSleep = isVmNeverSleep({ ownerTeamId: vm.ownerTeamId, billingTeamId: vm.billingTeamId, override: entitlementOverride });
+        const neverSleep = yield* vmNeverSleepAtWake(repo, vm, entitlementOverride);
         const reserved = yield* reservePausedResumeIfTeam(repo, vm, providerVmId, maxActiveVms, callerPlanId, entitlementOverride);
         yield* resumeUntilRunning(providers, vm, providerVmId, neverSleep).pipe(
           Effect.tapError(() => rollbackPausedResumeReservation(repo, vm, providerVmId, reserved)),

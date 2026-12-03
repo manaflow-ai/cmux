@@ -56,7 +56,7 @@ export type VmIdlePauseSummary = {
 };
 
 type Outcome = VmIdleOutcome;
-type CheckDecision = Pick<VmIdleLastDecision, "outcome" | "reason">;
+type CheckDecision = Pick<VmIdleLastDecision, "outcome" | "reason" | "policyAppliedAt">;
 
 /**
  * The `vm-idle-pause` cron body (services/vms/idlePause.ts): probe each running
@@ -152,13 +152,16 @@ export const NEVER_SLEEP_POLICY_REAPPLY_MS = 60 * 60_000;
  * idle timeout, no runtime caps) is reapplied when this cron first sees it, a
  * run after a failed apply, and hourly, so a wake whose own apply failed or
  * was skipped (a start answered with an error, then found running) is repaired.
+ * The hour counts from the last successful apply (`policyAppliedAt`), not from
+ * the last check: the cron checks every few minutes and moves `at` each time.
  */
 function keepNeverSleepMachineAwake(vm: CloudVmRow, providerVmId: string, at: number) {
   return Effect.gen(function* () {
     const providers = yield* VmProviderGateway;
-    const last = vmIdlePauseDiagnosticsFromRow(vm).lastDecision;
-    const fresh = last?.reason === "team_never_sleep" && at - last.at < NEVER_SLEEP_POLICY_REAPPLY_MS;
-    if (fresh || !providers.applyNeverSleepPolicy) return { outcome: "off", reason: "team_never_sleep" } as const;
+    const appliedAt = vmIdlePauseDiagnosticsFromRow(vm).lastDecision?.policyAppliedAt;
+    const fresh = appliedAt !== undefined && at - appliedAt < NEVER_SLEEP_POLICY_REAPPLY_MS;
+    if (fresh) return { outcome: "off", reason: "team_never_sleep", policyAppliedAt: appliedAt } as const;
+    if (!providers.applyNeverSleepPolicy) return { outcome: "off", reason: "team_never_sleep" } as const;
     const applied = yield* providers.applyNeverSleepPolicy(vm.provider, providerVmId).pipe(
       Effect.as(true),
       Effect.catchAll((error) => Effect.sync(() => {
@@ -167,7 +170,7 @@ function keepNeverSleepMachineAwake(vm: CloudVmRow, providerVmId: string, at: nu
       })),
     );
     return applied
-      ? { outcome: "off", reason: "team_never_sleep" } as const
+      ? { outcome: "off", reason: "team_never_sleep", policyAppliedAt: at } as const
       : { outcome: "off", reason: "team_never_sleep_policy_pending" } as const;
   });
 }

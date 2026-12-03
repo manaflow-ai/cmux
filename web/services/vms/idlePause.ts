@@ -71,6 +71,11 @@ export type VmIdleLastDecision = {
   readonly outcome: VmIdleOutcome;
   readonly reason: string;
   readonly run: { readonly checked: number; readonly elapsedMs: number };
+  /**
+   * Never-sleep machines: when the provider policy was last applied
+   * successfully, epoch ms. Separate from `at`, which every check moves.
+   */
+  readonly policyAppliedAt?: number;
 };
 export type VmIdlePauseDiagnostics = {
   readonly minutes: VmIdlePauseMinutes;
@@ -274,12 +279,18 @@ export function vmIdlePauseDiagnosticsFromRow(row: MetadataRow & { readonly prov
 
 function lastDecisionFromMetadata(raw: unknown): VmIdleLastDecision | null {
   if (!raw || typeof raw !== "object") return null;
-  const { at, outcome, reason, run } = raw as Record<string, unknown>;
+  const { at, outcome, reason, run, policyAppliedAt } = raw as Record<string, unknown>;
   if (!isTime(at) || typeof outcome !== "string" || typeof reason !== "string" || !run || typeof run !== "object") return null;
   if (!["paused", "idle", "active", "unknown", "off", "aborted", "error", "claim_refused"].includes(outcome)) return null;
   const { checked, elapsedMs } = run as Record<string, unknown>;
   if (count(checked) === null || count(elapsedMs) === null) return null;
-  return { at, outcome: outcome as VmIdleOutcome, reason, run: { checked: checked as number, elapsedMs: elapsedMs as number } };
+  return {
+    at,
+    outcome: outcome as VmIdleOutcome,
+    reason,
+    run: { checked: checked as number, elapsedMs: elapsedMs as number },
+    ...(isTime(policyAppliedAt) ? { policyAppliedAt } : {}),
+  };
 }
 
 /** The daemon's `subscribe-activity` snapshot. */
