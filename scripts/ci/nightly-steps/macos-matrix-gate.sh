@@ -8,7 +8,7 @@
 # Why (Lawrence, 2026-12-02): NIGHTLY 4690968277401 stopped in dyld before main on every macOS 15 Mac
 # (a strong import of os.Logger.isEnabled, 898dc173). The fresh-home launch smoke runs on the nightly
 # Mac's own macOS (27), so it could not see it. This gate runs scripts/fuzz/macos-matrix/vm.sh
-# --suite basics on the DMG in a Tart VM per major (14, 15, 26, 27 from images.json): launch, Home and
+# --suite basics on the DMG in a Tart VM per major (14, 15, 26, 27 and the 14.0 floor, from images.json): launch, Home and
 # Chief, a terminal that runs a command, a browser tab that loads a page, Cmd+T and typing in the
 # omnibar, a split, Settings, quit and relaunch restores the session, with a screenshot per check.
 #
@@ -48,7 +48,7 @@ summary() { printf '%s\n' "$@" >> "${GITHUB_STEP_SUMMARY:-/dev/null}"; }
 reap_vms() {
   [ -n "${tart:-}" ] && [ -d "$home" ] || return 0
   local vm
-  for vm in $(TART_HOME="$home" bounded 30 "$tart" list --source local --quiet 2>/dev/null | grep -E '^fuzz-[0-9]+-[0-9]+$'); do
+  for vm in $(TART_HOME="$home" bounded 30 "$tart" list --source local --quiet 2>/dev/null | grep -E '^fuzz-[0-9.]+-[0-9]+$'); do
     TART_HOME="$home" bounded 60 "$tart" stop "$vm" --timeout 20 >/dev/null 2>&1
     TART_HOME="$home" bounded 60 "$tart" delete "$vm" >/dev/null 2>&1
   done
