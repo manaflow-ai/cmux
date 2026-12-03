@@ -11,7 +11,7 @@ private let noSlide: @Sendable () async -> Bool = { await MainActor.run { UIAcce
 /// link) is the reader's (I8-3): the list stops following its newest row when the move leaves it, and
 /// keeps the place the move put it at.
 @MainActor
-@Suite(.serialized) struct PagedListOutsideMoveTests {
+@Suite(.serialized, .timeLimit(.minutes(1))) struct PagedListOutsideMoveTests {
     struct Row: Identifiable, Equatable {
         let id: Int
     }

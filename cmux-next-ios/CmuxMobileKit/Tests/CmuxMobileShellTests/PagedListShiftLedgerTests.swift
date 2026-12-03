@@ -8,7 +8,7 @@ import Testing
 /// moved the offset by the same amount to keep the reader still (the row did not move on screen),
 /// and the measure took that move for the person's drag: `trail=m+86.3,d-20.0 moved=0.0
 /// explained=-20.0`, a 20 pt shift no one saw.
-struct PagedListShiftLedgerTests {
+@Suite(.timeLimit(.minutes(1))) struct PagedListShiftLedgerTests {
     /// The probe's shift for an interval: how far the row moved on screen plus what the scroll explains.
     private func shift(_ ledger: PagedListShiftLedger, moved: CGFloat) -> CGFloat { moved + ledger.explained }
 
