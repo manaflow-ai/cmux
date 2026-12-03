@@ -341,6 +341,37 @@ class RustCacheKeyFollowsLockfile(unittest.TestCase):
             "restored forever:\n" + "\n".join(bad)
         ))
 
+    def test_turn_build_caches_use_stable_inputs(self) -> None:
+        workflows = {
+            "agent-turn-cloud.yml": (
+                "'cmux-tui/rust-toolchain.toml'", "'measured/cmux-tui/rust-toolchain.toml'",
+                "'measured/cmux-tui/Cargo.lock'", "'measured/.cargo/config.toml'",
+            ),
+            "cloud-chief-turn-proof.yml": (
+                "steps.rust.outputs.cachekey", "'Native/OptChat/optchat-chief/Cargo.lock'",
+            ),
+        }
+        for workflow, key_inputs in workflows.items():
+            with self.subTest(workflow=workflow):
+                doc = yaml.safe_load((WORKFLOWS / workflow).read_text())
+                caches = [
+                    step.get("with") or {} for step in _steps(doc)
+                    if str(step.get("uses", "")).startswith("Swatinem/rust-cache@")
+                ]
+                self.assertTrue(caches, "no Rust cache step found")
+                for inputs in caches:
+                    self.assertEqual(str(inputs.get("add-rust-environment-hash-key")).lower(), "false")
+                    keys = f"{inputs.get('key', '')} {inputs.get('shared-key', '')}"
+                    for key_input in (*key_inputs, "'.cargo/config.toml'"):
+                        self.assertIn(key_input, keys)
+                    if workflow == "agent-turn-cloud.yml":
+                        self.assertIn("workflow_dispatch", _triggers(doc))
+                        self.assertEqual(
+                            inputs.get("save-if"),
+                            "${{ github.event_name == 'workflow_dispatch' && "
+                            "github.ref == 'refs/heads/feat-cmux-next' && inputs.ref == '' }}",
+                        )
+
 
 if __name__ == "__main__":
     unittest.main(argv=sys.argv[:1] + sys.argv[1:], verbosity=1)

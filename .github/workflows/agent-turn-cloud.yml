@@ -94,8 +94,11 @@ jobs:
         with:
           cache-bin: false
           workspaces: measured/cmux-tui -> target
-          shared-key: cmux-tui-acpmux-tests
-          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' }}
+          add-rust-environment-hash-key: false
+          # The setup action reads the workflow checkout's pin, and Cargo builds the measured checkout.
+          shared-key: cmux-tui-agent-turn-cloud-release-${{ hashFiles('cmux-tui/rust-toolchain.toml', '.cargo/config.toml', 'measured/cmux-tui/rust-toolchain.toml', 'measured/cmux-tui/Cargo.lock', 'measured/.cargo/config.toml') }}
+          # Seed the shared cache only when a dispatch measures the NEXT branch itself.
+          save-if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' && inputs.ref == '' }}
 
       - name: Build acpmux (release) and the turn bench
         id: build
