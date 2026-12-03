@@ -392,7 +392,7 @@ public final class PagedListCollectionView: UICollectionView {
         onWindow?()
     }
 
-    override func willMove(toWindow newWindow: UIWindow?) {
+    public override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil { handBackContentScrollView() }
     }
@@ -1386,7 +1386,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // anchors it from the bottom as before.
         let keepsNewestBottom = direction == .up && followsNewest
             && (collectionView.isTracking || collectionView.isDecelerating || spring.isRunning)
-        if loaded, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged, !keepsNewestBottom {
+        // Not on a row engine list: the engine draws its own rows in place (`engine.redraw`).
+        if loaded, engine == nil, !rowsChanged, !slides, changedHeads.isEmpty, !edgeChanged, !newerEdgeChanged, !keepsNewestBottom {
             items = next
             applies += 1
             inPlaceApplies += 1
