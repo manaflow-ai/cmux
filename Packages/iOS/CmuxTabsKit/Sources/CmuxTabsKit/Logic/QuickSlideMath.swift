@@ -182,6 +182,21 @@ struct QuickSlideFisheye: Equatable {
 struct QuickSlideFrameStats: Equatable {
     var intervals: [Double] = []
     var budget: Double = 0
+    /// The main thread's busy time in each display frame (the run loop awake, not waiting).
+    var busy: [Double] = []
+    /// View body evaluations during the hold, by view (`layer`, `row`, `card`).
+    var bodies: [String: Int] = [:]
+
+    mutating func addBusy(_ seconds: Double) {
+        guard seconds >= 0, seconds < 1 else { return }
+        busy.append(seconds)
+    }
+
+    static func percentile(_ values: [Double], _ p: Double) -> Double {
+        guard !values.isEmpty else { return 0 }
+        let sorted = values.sorted()
+        return sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))]
+    }
 
     mutating func add(_ interval: Double, budget: Double) {
         guard interval > 0, interval < 1 else { return }
@@ -189,18 +204,23 @@ struct QuickSlideFrameStats: Equatable {
         if budget > 0 { self.budget = budget }
     }
 
-    func percentile(_ p: Double) -> Double {
-        guard !intervals.isEmpty else { return 0 }
-        let sorted = intervals.sorted()
-        return sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))]
-    }
+    func percentile(_ p: Double) -> Double { Self.percentile(intervals, p) }
 
     var hitches: Int { budget > 0 ? intervals.filter { $0 > budget * 1.5 }.count : 0 }
 
-    /// `frames 240 p50 8.3 p95 8.4 max 16.7 budget 8.3 hitches 1 fps 120` (milliseconds).
+    /// `frames 240 p50 8.3 p95 8.4 max 16.7 budget 8.3 hitches 1 fps 120 main p50 3.1 p95 6.0 max 9.2 over 0
+    /// bodies card 4 layer 60 row 240` (milliseconds; `over`: frames whose main-thread time passed the budget).
     var summary: String {
         let ms = { (v: Double) in String(format: "%.1f", v * 1000) }
         let fps = percentile(0.5) > 0 ? Int((1 / percentile(0.5)).rounded()) : 0
-        return "frames \(intervals.count) p50 \(ms(percentile(0.5))) p95 \(ms(percentile(0.95))) max \(ms(intervals.max() ?? 0)) budget \(ms(budget)) hitches \(hitches) fps \(fps)"
+        var line = "frames \(intervals.count) p50 \(ms(percentile(0.5))) p95 \(ms(percentile(0.95))) max \(ms(intervals.max() ?? 0)) budget \(ms(budget)) hitches \(hitches) fps \(fps)"
+        if !busy.isEmpty {
+            let over = budget > 0 ? busy.filter { $0 > budget }.count : 0
+            line += " main p50 \(ms(Self.percentile(busy, 0.5))) p95 \(ms(Self.percentile(busy, 0.95))) max \(ms(busy.max() ?? 0)) over \(over)"
+        }
+        if !bodies.isEmpty {
+            line += " bodies " + bodies.keys.sorted().map { "\($0) \(bodies[$0] ?? 0)" }.joined(separator: " ")
+        }
+        return line
     }
 }

@@ -73,6 +73,12 @@ public enum DevSwitches {
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
         ]),
+        // One gesture to any tab of the strip, the last tab and New Tab included (CmuxTabsKit
+        // `TabsKitQuickSlide`; WorkspaceScreen reads it). Release builds default to off in code.
+        DevSwitch("tabs.quickSlide", title: "Quick Slide", default: "dock", [
+            "dock": "Fisheye dock", "scrub": "Hold-and-scrub strip", "rail": "Edge index rail",
+            "drop": "Pull-down tab drawer", "fling": "Momentum fling", "off": "Off",
+        ]),
     ]
 
     public static let keyPrefix = "devswitch."
