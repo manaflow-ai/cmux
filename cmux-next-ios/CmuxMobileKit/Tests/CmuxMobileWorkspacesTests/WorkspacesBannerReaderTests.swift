@@ -80,7 +80,7 @@ import UIKit
     }
 
     /// The first visible item's index path whose top is at or below `y` (window coordinates).
-    private func reader(_ tops: [IndexPath: CGFloat], below y: CGFloat) -> IndexPath? {
+    private func readingRow(_ tops: [IndexPath: CGFloat], below y: CGFloat) -> IndexPath? {
         tops.filter { $0.value >= y - 0.5 }.min { $0.value < $1.value }?.key
     }
 
@@ -95,7 +95,7 @@ import UIKit
         defer { host.window.isHidden = true }
         let before = tops(host)
         let barBottom = host.list.adjustedContentInset.top
-        let reader = try #require(reader(before, below: barBottom), "no row under the bars: \(before)")
+        let reader = try #require(readingRow(before, below: barBottom), "no row under the bars: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()
@@ -111,7 +111,7 @@ import UIKit
         host.list.contentOffset.y = 1200
         settle(0.2)
         let before = tops(host)
-        let reader = try #require(reader(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
+        let reader = try #require(readingRow(before, below: host.list.adjustedContentInset.top + 120), "no row on screen: \(before)")
         let top = try #require(before[reader])
         host.banner.state = .offline
         settle()

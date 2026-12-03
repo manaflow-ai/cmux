@@ -1,0 +1,279 @@
+import Foundation
+import Testing
+@testable import CmuxMobileDesign
+#if os(iOS)
+import SwiftUI
+import UIKit
+#endif
+
+/// The hooks the screens ported onto PagedList asked for (verify/paged-list.md, "Moving the reader",
+/// "A finger began dragging", "Bottom accessory" and "UIKit rows"): a windowed model's reader the
+/// screen reads and moves, a drag-began callback, a host that leaves the screen's own bottom inset
+/// alone without an accessory, and rows drawn in UIKit at the screen's height.
+
+@MainActor
+struct PagedListFocusTests {
+    struct Row: Identifiable, Equatable, Sendable, Codable {
+        let id: Int
+        var text = ""
+    }
+
+    static func rows(_ range: ClosedRange<Int>) -> [Row] { range.map { Row(id: $0) } }
+
+    /// Lets every disk read queued so far land (as PagedListModelGuardTests does).
+    func drain(_ model: PagedListModel<Row>) async {
+        for _ in 0..<4 {
+            await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+                model.spillStats { _, _, _ in done.resume() }
+            }
+        }
+    }
+
+    func windowed(_ count: Int, window: Int = 120) async -> PagedListModel<Row> {
+        let all = Self.rows(0...(count - 1))
+        let model = PagedListModel<Row>(direction: .down, memory: .window(window)) { _ in
+            PagedListPage(items: all, nextCursor: nil)
+        }
+        await model.loadFirst()
+        await drain(model)
+        return model
+    }
+
+    /// I7-1: a row far down the list, on disk, comes back with its value and the window centers on it.
+    @Test func focusOnASpilledRowBringsItBackCentered() async {
+        let model = await windowed(1000)
+        #expect(model.items.first?.id == 0)
+        #expect(!model.items.contains { $0.id == 700 }, "row 700 should be on disk before the focus")
+        #expect(model.focus(on: 700))
+        await drain(model)
+        #expect(model.items.first { $0.id == 700 } == Row(id: 700), "row 700's value did not come back from disk")
+        let at = model.items.firstIndex { $0.id == 700 }
+        #expect(at == 60, "row 700 at \(String(describing: at)) of a window of 120, not its middle")
+        #expect(model.readingID == 700)
+        #expect(model.valuesInMemory <= 120)
+    }
+
+    /// I7-1: a row the model hasn't read is refused, and nothing moves.
+    @Test func focusOnAnUnreadRowIsFalse() async {
+        let model = await windowed(400)
+        let shown = model.items.map(\.id)
+        #expect(!model.focus(on: 5000))
+        await drain(model)
+        #expect(model.items.map(\.id) == shown)
+        #expect(model.readingID == nil)
+    }
+
+    /// I7-1: an unbounded model holds every row: true for a row it has, nothing to move.
+    @Test func focusWithoutAWindowIsTrue() async {
+        let all = Self.rows(0...299)
+        let model = PagedListModel<Row>(direction: .down) { _ in PagedListPage(items: all, nextCursor: nil) }
+        await model.loadFirst()
+        #expect(model.focus(on: 250))
+        #expect(!model.focus(on: 5000))
+        #expect(model.items.count == 300)
+        #expect(model.readingID == nil, "an unbounded model keeps no reader")
+    }
+
+    /// I7-1: readingID is the row the list last reported, and the newest jump clears it.
+    @Test func readingIDFollowsTheReader() async {
+        let model = await windowed(400)
+        #expect(model.readingID == nil)
+        model.reading(50)
+        #expect(model.readingID == 50)
+        model.reading(80)
+        #expect(model.readingID == 80)
+        model.showNewest()
+        #expect(model.readingID == nil)
+    }
+}
+
+#if os(iOS) && DEBUG
+@MainActor
+@Suite(.serialized) struct PagedListPortHooksTests {
+    struct Row: Identifiable, Equatable {
+        let id: Int
+    }
+
+    struct RowView: View {
+        let row: Row
+        var body: some View {
+            Text("Row \(row.id)").padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// A list in a window (or in a host, with `hosted`).
+    @MainActor final class Host {
+        let window: UIWindow
+        let controller: PagedListController<Row, RowView>
+        let host: PagedListHostController?
+        var list: PagedListCollectionView { controller.collectionView }
+
+        init(hosted: Bool = false, setUp: (PagedListController<Row, RowView>) -> Void = { _ in }) {
+            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+            controller = PagedListController(direction: .down, appearance: .plain, row: { RowView(row: $0) },
+                                             edgeView: { _, _ in AnyView(EmptyView()) })
+            controller.animatesNewest = false
+            setUp(controller)
+            if hosted {
+                let host = PagedListHostController(list: controller.collectionView, newest: controller.newest)
+                window.rootViewController = host
+                self.host = host
+            } else {
+                let root = UIViewController()
+                window.rootViewController = root
+                controller.collectionView.frame = root.view.bounds
+                root.view.addSubview(controller.collectionView)
+                host = nil
+            }
+            window.makeKeyAndVisible()
+        }
+
+        isolated deinit {
+            // A finished case leaves no visible window behind for the next one.
+            window.isHidden = true
+        }
+
+        func settle() {
+            for _ in 0 ..< 6 {
+                host?.view.setNeedsLayout()
+                host?.view.layoutIfNeeded()
+                list.layoutIfNeeded()
+                CATransaction.flush()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            }
+        }
+
+        func indexPath(of id: Int) -> IndexPath? {
+            for section in 0 ..< list.numberOfSections {
+                for item in 0 ..< list.numberOfItems(inSection: section) {
+                    let path = IndexPath(item: item, section: section)
+                    if controller.rowID(at: path) == id { return path }
+                }
+            }
+            return nil
+        }
+
+        static func rows(_ ids: some Sequence<Int>) -> [Row] { ids.map { Row(id: $0) } }
+    }
+
+    // MARK: I7-2
+
+    /// Every drag the person starts calls the screen's hook, once.
+    @Test func aDragCallsTheDragBeganHook() {
+        var began = 0
+        let host = Host { $0.onDragBegan = { began += 1 } }
+        host.controller.update(items: Host.rows(0 ..< 40), edge: .end)
+        host.settle()
+        #expect(began == 0, "the list's own updates called the drag hook")
+        host.controller.scrollViewWillBeginDragging(host.list)
+        #expect(began == 1)
+        host.controller.scrollViewDidEndDragging(host.list, willDecelerate: false)
+        host.controller.scrollViewWillBeginDragging(host.list)
+        #expect(began == 2)
+    }
+
+    /// The modifier reaches the list's controller.
+    @Test func theDragBeganModifierReachesTheController() {
+        var began = 0
+        let view = PagedList(direction: .down, items: Host.rows(0 ..< 3), phase: .loaded, edge: .end,
+                             loadMore: {}, retry: {}, row: { RowView(row: $0) }, empty: { EmptyView() })
+            .pagedOnDragBegan { began += 1 }
+        #expect(view.onDragBegan != nil)
+        let controller = PagedListController<Row, RowView>(direction: .down, appearance: .plain, row: { RowView(row: $0) },
+                                                           edgeView: { _, _ in AnyView(EmptyView()) })
+        controller.onDragBegan = view.onDragBegan
+        controller.scrollViewWillBeginDragging(controller.collectionView)
+        #expect(began == 1)
+    }
+
+    // MARK: I8-1
+
+    /// A host with only an indicator keeps the screen's own bottom inset (the Feed's keyboard inset);
+    /// with an accessory the host's inset wins; removing the accessory gives the inset back (0) once,
+    /// and then the screen's inset stays again.
+    @Test func theHostOwnsTheBottomInsetOnlyWithAnAccessory() throws {
+        let host = Host(hosted: true)
+        let pagedHost = try #require(host.host)
+        pagedHost.loadViewIfNeeded()
+        pagedHost.setIndicator({ newest in AnyView(PagedListNewestPill(newest, direction: .down)) }, direction: .down)
+        host.controller.update(items: Host.rows(0 ..< 60), edge: .end)
+        host.settle()
+
+        host.list.contentInset.bottom = 300
+        host.settle()
+        #expect(host.list.contentInset.bottom == 300, "a host with no accessory reset the screen's bottom inset")
+        #expect(!pagedHost.ownsBottomInset)
+
+        pagedHost.setAccessory(AnyView(Color.red.frame(height: 60)), followsKeyboard: true)
+        for _ in 0 ..< 10 where pagedHost.accessoryHeight < 1 { host.settle() }
+        host.settle()
+        #expect(pagedHost.ownsBottomInset)
+        #expect(pagedHost.accessoryHeight > 50, "the accessory never measured (\(pagedHost.accessoryHeight))")
+        #expect(abs(host.list.contentInset.bottom - pagedHost.accessoryHeight) < 1,
+                "inset \(host.list.contentInset.bottom), accessory \(pagedHost.accessoryHeight): the host's inset did not win")
+
+        pagedHost.setAccessory(nil, followsKeyboard: true)
+        host.settle()
+        #expect(host.list.contentInset.bottom == 0, "the host kept the inset it set after its accessory went")
+        #expect(!pagedHost.ownsBottomInset)
+
+        host.list.contentInset.bottom = 120
+        host.settle()
+        #expect(host.list.contentInset.bottom == 120, "the host reset the screen's inset again")
+    }
+
+    // MARK: I8-2
+
+    /// A plain list with UIKit rows draws each row with the screen's content view at the screen's
+    /// height: no hosting configuration, no Auto Layout measure.
+    @Test func uikitRowsDrawTheScreensContentAtItsHeight() throws {
+        var asked: [CGFloat] = []
+        let host = Host { controller in
+            controller.uikitContent = { row in
+                var content = UIListContentConfiguration.cell()
+                content.text = "UIKit \(row.id)"
+                return content
+            }
+            controller.uikitHeight = { row, width in
+                asked.append(width)
+                return row.id.isMultiple(of: 2) ? 77 : 55
+            }
+        }
+        host.controller.update(items: Host.rows(0 ..< 20), edge: .end)
+        host.settle()
+        #expect(host.controller.rowMeasures == 0, "a UIKit row with a known height was measured by Auto Layout")
+        #expect(!asked.isEmpty)
+        #expect(asked.allSatisfy { abs($0 - 402) < 1 }, "heights asked at widths \(Set(asked))")
+        for id in [0, 1, 2, 3] {
+            let path = try #require(host.indexPath(of: id))
+            let cell = try #require(host.list.cellForItem(at: path))
+            let content = cell.contentConfiguration as? UIListContentConfiguration
+            #expect(content?.text == "UIKit \(id)", "row \(id) is not the screen's UIKit content")
+            let height = host.list.layoutAttributesForItem(at: path)?.frame.height
+            #expect(height == (id.isMultiple(of: 2) ? 77 : 55), "row \(id) is \(String(describing: height)) tall")
+            // The cell gives the layout the screen's height without an Auto Layout pass.
+            let attributes = UICollectionViewLayoutAttributes(forCellWith: path)
+            attributes.size = CGSize(width: 402, height: 10)
+            let fitted = cell.preferredLayoutAttributesFitting(attributes)
+            #expect(fitted.size.height == (id.isMultiple(of: 2) ? 77 : 55))
+        }
+        #expect(host.controller.rowMeasures == 0)
+    }
+
+    /// A UIKit row whose height the screen leaves to Auto Layout (nil) is measured.
+    @Test func aUIKitRowWithNoHeightIsMeasured() {
+        let host = Host { controller in
+            controller.uikitContent = { row in
+                var content = UIListContentConfiguration.cell()
+                content.text = "UIKit \(row.id)"
+                return content
+            }
+            controller.uikitHeight = { _, _ in nil }
+        }
+        host.controller.update(items: Host.rows(0 ..< 5), edge: .end)
+        host.settle()
+        #expect(host.controller.rowMeasures > 0)
+        #expect(host.indexPath(of: 0).flatMap { host.list.layoutAttributesForItem(at: $0)?.frame.height }.map { $0 > 20 } == true)
+    }
+}
+#endif

@@ -38,6 +38,13 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var onDragBegan: (@MainActor () -> Void)?
+    var contextMenu: ((Item) -> UIMenu?)?
+    var canEdit: ((Item) -> Bool)?
+    var holdsReorders = false
+    var control: PagedListControl<Item.ID>?
+    /// The screen's EditButton (``pagedEditable(_:)``).
+    @Environment(\.editMode) private var editMode
     var endLabel: LocalizedStringKey?
     // placeholder-ok: the first page of a list with nothing kept to draw (a screen with kept rows passes `.loaded`).
     var loadingLabel: LocalizedStringKey = "Loading…"
@@ -59,6 +66,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var animatesNewest = true
     var prefetch: (([Item]) -> Void)?
     var cancelPrefetch: (([Item]) -> Void)?
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
     /// Reads a first page that failed again on its own (``AutoRetry``): a list never asks Try Again
     /// for a read whose only answer is yes.
     @State private var autoRetry = AutoRetry()
@@ -185,7 +194,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
-                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway)
+                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
+                        onDragBegan: onDragBegan, contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
+                        holdsReorders: holdsReorders, control: control, uikitContent: uikitContent, uikitHeight: uikitHeight)
     }
 
     @ViewBuilder private var plain: some View {
@@ -298,6 +309,52 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         return copy
     }
 
+    /// A finger began to drag the list (UIKit's `scrollViewWillBeginDragging`): a screen that started
+    /// work on a row's touch-down (a terminal's attach ahead) lets it go when the press turns into a
+    /// scroll. Every drag calls it, the list's own slides and scrolls the screen asked for do not.
+    public func pagedOnDragBegan(_ action: @escaping @MainActor () -> Void) -> Self {
+        var copy = self
+        copy.onDragBegan = action
+        return copy
+    }
+
+    /// A long press on a row opens this menu, built from the row's value as the menu opens (nil: no
+    /// menu for that row). The lifted preview is the row's cell, and the menu goes back to it.
+    public func pagedContextMenu(_ menu: @escaping (Item) -> UIMenu?) -> Self {
+        var copy = self
+        copy.contextMenu = menu
+        return copy
+    }
+
+    /// The list edits with the screen's `EditButton` (the environment's edit mode): rows `canEdit`
+    /// accepts show the delete control, which reveals their trailing swipe actions
+    /// (``pagedSwipeActions(allowsFullSwipe:_:)``, where the screen's Delete or Remove lives), as a
+    /// SwiftUI `List` row with `onDelete` does.
+    public func pagedEditable(_ canEdit: @escaping (Item) -> Bool = { _ in true }) -> Self {
+        var copy = self
+        copy.canEdit = canEdit
+        return copy
+    }
+
+    /// A reorder (the rows shown, in another order or other sections: a row into or out of Needs You,
+    /// a pin) waits while the person scrolls, and lands in one pass when the list rests: a list never
+    /// reorders under the finger. At rest at the top the rows slide to their new places (none with
+    /// Reduce Motion); below it the row being read stays put. Rows that arrive or leave, and new
+    /// values for rows shown, apply at once.
+    public func pagedHoldsReorders(_ holds: Bool = true) -> Self {
+        var copy = self
+        copy.holdsReorders = holds
+        return copy
+    }
+
+    /// Lets the screen scroll the list to a row and read where its visible area ends
+    /// (``PagedListControl``).
+    public func pagedControl(_ control: PagedListControl<Item.ID>) -> Self {
+        var copy = self
+        copy.control = control
+        return copy
+    }
+
     /// The label at the edge once the oldest row shows (none by default).
     public func pagedEndLabel(_ label: LocalizedStringKey?) -> Self {
         var copy = self
@@ -390,6 +447,19 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
         var copy = self
         copy.prefetch = prefetch
         copy.cancelPrefetch = cancel
+        return copy
+    }
+
+    /// Rows drawn in UIKit by the screen (a plain list only; an `.insetGrouped` list keeps `row`):
+    /// `content` is each row's content configuration (its content view is reused in place as rows
+    /// scroll), `height` its height at a width (nil: measured by Auto Layout). No hosting view and no
+    /// SwiftUI sizing pass per row: for rows the screen lays out itself, off the main thread (the
+    /// Feed). `row` is not used for them, and the rows draw their own pressed state.
+    public func pagedUIKitRows(_ content: @escaping (Item) -> any UIContentConfiguration,
+                               height: @escaping (Item, CGFloat) -> CGFloat?) -> Self {
+        var copy = self
+        copy.uikitContent = content
+        copy.uikitHeight = height
         return copy
     }
 
@@ -580,6 +650,14 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
+    var onDragBegan: (@MainActor () -> Void)?
+    var contextMenu: ((Item) -> UIMenu?)?
+    var canEdit: ((Item) -> Bool)?
+    var isEditing = false
+    var holdsReorders = false
+    var control: PagedListControl<Item.ID>?
+    var uikitContent: ((Item) -> any UIContentConfiguration)?
+    var uikitHeight: ((Item, CGFloat) -> CGFloat?)?
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -611,12 +689,19 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway
+        controller.onDragBegan = onDragBegan
+        controller.contextMenu = contextMenu
+        controller.canEdit = canEdit
+        controller.holdsReorders = holdsReorders
+        controller.attach(control)
         controller.loadMore = loadMore
         controller.loadNewer = loadNewer ?? {}
         controller.onReading = onReading
         controller.showNewest = showNewest
         controller.probe = probe
         controller.cachesHeights = cachesHeights
+        controller.uikitContent = uikitContent
+        controller.uikitHeight = uikitHeight
         controller.pinning = pinning ?? (direction == .up ? .ridesBottomEdge : .keepsRows)
         controller.animatesNewest = animatesNewest
         controller.prefetch = prefetch
@@ -625,6 +710,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.setRefresh(refresh)
         if listHeader != nil || listFooter != nil { controller.redrawChrome() }
         controller.update(sections: sections, edge: edge, newerEdge: newerEdge)
+        controller.setEditing(isEditing)
     }
 }
 
