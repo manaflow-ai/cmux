@@ -320,6 +320,7 @@ scripts/cmux-next/check-cmux-scheme-compile.sh
 scripts/cmux-next/check-daemon-capabilities.sh
 scripts/cmux-next/check-no-bench-hooks.sh
 scripts/cmux-next/check-release-compile.sh
+scripts/cmux-next/check_app_ffi_ops.py
 scripts/cmux-next/clear-stale-scheme-build-state.sh
 scripts/cmux-next/cmux-next.dogfood.conf
 scripts/cmux-next/cmux-tui-build-profiles.json
