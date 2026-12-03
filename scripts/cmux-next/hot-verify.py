@@ -307,14 +307,21 @@ def fetch_remotes(repo: Path) -> list[str]:
     return ([f"{proxy}/manaflow-ai/cmux.git"] if proxy else []) + [PUBLIC_URL]
 
 
-def fetch_upstream(repo: Path, *refspecs: str, check: bool = True) -> None:
+def fetch_upstream(repo: Path, *refspecs: str, check: bool = True, one_commit: bool = False) -> None:
     """`git fetch -q --no-tags REMOTE REFSPECS` from each of fetch_remotes until one answers; each attempt is bounded
     (FETCH_STALL_S with no byte moved, FETCH_SECONDS in all). When every remote failed: Usage naming each one's
-    error, or nothing when not CHECK."""
+    error, or nothing when not CHECK.
+
+    ONE_COMMIT (a look at one commit, `--source sha:`) in a shallow clone fetches that commit alone (--depth=1):
+    2026-12-02 a NIGHTLY look on cmux26 fetched def23940 into a step's shallow source with no depth, git negotiated
+    the history behind it, and the fetch ran out its 600 s with no shot. A look reads that commit's tree, not its
+    history."""
+    depth = ["--depth=1"] if one_commit and git(repo, "rev-parse", "--is-shallow-repository",
+                                                check=False) == "true" else []
     errors = []
     for remote in fetch_remotes(repo):
         try:
-            git(repo, "fetch", "-q", "--no-tags", remote, *refspecs, timeout=FETCH_SECONDS,
+            git(repo, "fetch", "-q", "--no-tags", *depth, remote, *refspecs, timeout=FETCH_SECONDS,
                 env={"GIT_HTTP_LOW_SPEED_LIMIT": "1", "GIT_HTTP_LOW_SPEED_TIME": FETCH_STALL_S})
             return
         except (Usage, subprocess.TimeoutExpired) as error:
@@ -553,7 +560,7 @@ def resolve_source(repo: Path, spec: str) -> dict:
         if not has_commit(repo, value):
             if not SHA.fullmatch(value):
                 raise Usage(f"{value} is not in {repo}: give the full 40-hex commit so it can be fetched")
-            fetch_upstream(repo, value)
+            fetch_upstream(repo, value, one_commit=True)
         return {"kind": "sha", "head": git(repo, "rev-parse", f"{value}^{{commit}}"), "marker_source": "pr",
                 "tree": None, "notes": notes}
     if kind == "dir":

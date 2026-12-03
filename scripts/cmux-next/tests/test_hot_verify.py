@@ -1913,16 +1913,21 @@ class FetchRemotesTest(unittest.TestCase):
     step's source), stalled 600 s and took no shot. A step with no origin goes through the fleet git cache
     (CMUX_CI_GIT_PROXY) first, then GitHub, each attempt bounded."""
 
-    def fetches(self, origin, proxy, fail):
+    def fetches(self, origin, proxy, fail, shallow=False, one_commit=False, argvs=None):
         seen = []
 
         def fake(argv, **kwargs):
             args = argv[3:]
             if args[:2] == ["remote", "get-url"]:
                 return subprocess.CompletedProcess(argv, 0 if origin else 2, stdout="x\n" if origin else "", stderr="")
+            if args[:2] == ["rev-parse", "--is-shallow-repository"]:
+                return subprocess.CompletedProcess(argv, 0, stdout="true\n" if shallow else "false\n", stderr="")
             if args[0] == "fetch":
-                seen.append((args[3], kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
-                code = 128 if any(f in args[3] for f in fail) else 0
+                remote = next(a for a in args[1:] if not a.startswith("-"))
+                if argvs is not None:
+                    argvs.append(args)
+                seen.append((remote, kwargs.get("timeout"), kwargs["env"].get("GIT_HTTP_LOW_SPEED_TIME")))
+                code = 128 if any(f in remote for f in fail) else 0
                 return subprocess.CompletedProcess(argv, code, stdout="", stderr="fatal: bad\n" if code else "")
             raise AssertionError(argv)
 
@@ -1930,7 +1935,7 @@ class FetchRemotesTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.subprocess, "run", side_effect=fake), \
                 contextlib.redirect_stderr(io.StringIO()):
             try:
-                hv.fetch_upstream(Path("/repo"), "afaeee23")
+                hv.fetch_upstream(Path("/repo"), "afaeee23", one_commit=one_commit)
                 error = None
             except hv.Usage as caught:
                 error = caught
@@ -1959,6 +1964,19 @@ class FetchRemotesTest(unittest.TestCase):
     def test_no_cache_named_goes_to_github(self):
         seen, _ = self.fetches(False, "", [])
         self.assertEqual([s[0] for s in seen], [hv.PUBLIC_URL])
+
+    def test_one_commit_in_a_shallow_source_fetches_that_commit_alone(self):
+        # 2026-12-02 cmux26: def23940 fetched into a shallow step source with no depth ran out its 600 s.
+        argvs = []
+        _, error = self.fetches(False, "http://cache:18765/v1/git", [], shallow=True, one_commit=True, argvs=argvs)
+        self.assertIsNone(error)
+        self.assertIn("--depth=1", argvs[0])
+
+    def test_a_full_clone_or_a_ref_fetch_keeps_its_history(self):
+        for shallow, one in ((False, True), (True, False)):
+            argvs = []
+            self.fetches(False, "http://cache:18765/v1/git", [], shallow=shallow, one_commit=one, argvs=argvs)
+            self.assertNotIn("--depth=1", argvs[0])
 
 
 class WidenSparseTest(unittest.TestCase):
