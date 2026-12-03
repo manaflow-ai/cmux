@@ -116,19 +116,50 @@ public nonisolated final class AcpmuxLocalDaemons: Sendable {
     /// When this launch started each home's daemon (standardized paths), within the window.
     private let starts = Mutex<[String: [ContinuousClock.Instant]]>([:])
 
+    /// The person stop (by its time) whose one start outside ``startLimit`` a launch used, per home.
+    private let personStartsTaken = Mutex<[String: ContinuousClock.Instant]>([:])
+
     /// Starts `environment`'s daemon (``AcpmuxDaemonLauncher/launchReporting(_:deadline:adoption:)``)
     /// within ``startLimit``: past it, throws ``AcpmuxDaemonLauncher/Failure/refused(_:)`` and starts
-    /// nothing. A start a person's restart asked for (``stoppedByPerson(home:at:)``) always runs.
+    /// nothing. A person's restart (``noteStoppedByPerson(home:at:)``) allows one start outside it. A
+    /// launch that spawned nothing (it failed first, or another client's daemon won the lock) counts
+    /// nothing; one whose daemon exited before it was ready counts, as a daemon that keeps crashing does.
     func launch(_ environment: AcpmuxEnvironment, adoption: AcpmuxAdoptionGate,
                 at now: ContinuousClock.Instant = .now) async throws -> AcpmuxDaemonLauncher.Launched {
-        // A person's start is neither refused nor counted.
-        guard stoppedByPerson(home: environment.home, at: now)
-            || claimTime(in: starts, home: environment.home, limit: Self.startLimit, at: now) else {
+        let home = environment.home
+        let byPerson = takePersonStart(home: home, at: now)
+        guard byPerson || claimTime(in: starts, home: home, limit: Self.startLimit, at: now) else {
             let why = "this app started it \(Self.startLimit) times in 10 minutes; it starts again later, or on Restart acpmux"
-            Self.logger.error("acpmux of \(environment.home.path, privacy: .public) not started: \(why, privacy: .public)")
+            Self.logger.error("acpmux of \(home.path, privacy: .public) not started: \(why, privacy: .public)")
             throw AcpmuxDaemonLauncher.Failure.refused(why)
         }
-        return try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
+        do {
+            let launched = try await AcpmuxDaemonLauncher.launchReporting(environment, adoption: adoption)
+            if !launched.startedHere, !byPerson { releaseTime(in: starts, home: home, at: now) }
+            return launched
+        } catch {
+            switch error as? AcpmuxDaemonLauncher.Failure {
+            case .spawnFailed?, .untrustedExecutable?:
+                if !byPerson { releaseTime(in: starts, home: home, at: now) }
+            default:
+                break
+            }
+            throw error
+        }
+    }
+
+    /// Takes the one start a person's restart of `home` allows outside ``startLimit``: true once per
+    /// restart, within ``personRestartWindow`` of it.
+    private func takePersonStart(home: URL, at now: ContinuousClock.Instant) -> Bool {
+        let path = home.standardizedFileURL.path
+        guard let stoppedAt = personStops.withLock({ $0[path] }), now - stoppedAt < Self.personRestartWindow else {
+            return false
+        }
+        return personStartsTaken.withLock { taken in
+            guard taken[path] != stoppedAt else { return false }
+            taken[path] = stoppedAt
+            return true
+        }
     }
 
     private static let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "agent-pane.acpmux")
@@ -157,5 +188,16 @@ nonisolated private func claimTime(in table: borrowing Mutex<[String: [Continuou
         guard recent.count < limit else { return false }
         recent.append(now)
         return true
+    }
+}
+
+/// Takes back one `now` that ``claimTime(in:home:limit:at:)`` added for `home`: that claim started nothing.
+nonisolated private func releaseTime(in table: borrowing Mutex<[String: [ContinuousClock.Instant]]>, home: URL,
+                                     at now: ContinuousClock.Instant) {
+    let path = home.standardizedFileURL.path
+    table.withLock { times in
+        guard var recent = times[path], let index = recent.lastIndex(of: now) else { return }
+        recent.remove(at: index)
+        times[path] = recent.isEmpty ? nil : recent
     }
 }
