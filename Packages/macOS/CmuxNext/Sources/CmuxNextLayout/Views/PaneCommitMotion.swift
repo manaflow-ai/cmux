@@ -96,6 +96,8 @@ final class PaneCommitMotion {
     var serial = 0
     /// Each animation in flight.
     var moved: [(layer: CALayer, key: String)] = []
+    /// The clips that a mask rounds while they move (`PaneCommitMotion+ClipMask`).
+    var clipMasks: [CALayer] = []
     /// The pane hosts that show ground strips, and the largest size each showed in this motion.
     var grounds: [ObjectIdentifier: (layer: CALayer, extent: CGSize)] = [:]
     /// The contents that keep their own old picture until the motion's end (``PaneCommitMotionHolding``), by pane host,
@@ -271,7 +273,7 @@ final class PaneCommitMotion {
             move(layer, act.spring, origin: change.origin, size: change.size)
             showGround(beside: change)
             moveRing(of: change, act.spring)
-            moveClip(of: change, act.spring)
+            moveClip(of: change, act.spring, showsOldPicture: act == .unzoom && last?.host === change.host)
         }
         // The panes under the one pane that moves over them: a zoom's covered panes, an unzoom's others, a close's
         // panes taken out when one neighbour takes their room. Several moving panes have no one hole: those show as before.
@@ -362,7 +364,7 @@ final class PaneCommitMotion {
         // Between the begin of a close's pass and its panes' placement, what it took out shows.
         let departs = passBegan ? nil : self.departs
         if departs != nil { self.departs = nil }
-        if !moved.isEmpty || !grounds.isEmpty || !under.isEmpty || !cuts.isEmpty || lastFrame != nil || raised != nil || departs != nil {
+        if !moved.isEmpty || !clipMasks.isEmpty || !grounds.isEmpty || !under.isEmpty || !cuts.isEmpty || lastFrame != nil || raised != nil || departs != nil {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
             // The panes taken out hide first, in this transaction: a pane put back at its own `zPosition` while it still
@@ -372,6 +374,7 @@ final class PaneCommitMotion {
             departs?()
             for (layer, key) in moved { layer.removeAnimation(forKey: key) }
             moved = []
+            unmaskClips()
             for ground in grounds.values { Self.strips(of: ground.layer).forEach { $0.removeFromSuperlayer() } }
             grounds = [:]
             for (host, z) in under { host.layer?.zPosition = z }

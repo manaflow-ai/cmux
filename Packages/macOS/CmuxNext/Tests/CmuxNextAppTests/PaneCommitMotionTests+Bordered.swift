@@ -39,15 +39,16 @@ extension PaneCommitMotionTests {
     }
 
     /// `before` rests in a harness of `separation`, `after` comes, and the first display frame after it is stepped.
+    /// `header`: each pane's content has a tab strip that high and rounds its own content area (``Commit/Chrome``).
     static func padded(_ separation: PaneSeparation, _ before: [LayoutScreen], _ after: [LayoutScreen],
-                       focused: PaneID) throws -> (harness: Commit.Harness, screen: ScreenContentView) {
-        let harness = Commit.Harness(before, focused: focused, holds: false, configure: padded(separation))
+                       focused: PaneID, header: CGFloat = 0, flush: Bool = false) throws -> (harness: Commit.Harness, screen: ScreenContentView) {
+        let harness = Commit.Harness(before, focused: focused, holds: false, header: header, configure: padded(separation, flush: flush))
         var begun = false
         defer { if !begun { harness.window.closeAfterTest() } }
         movePanes(harness)
         Commit.rest(harness)
         let screen = try #require(harness.screen, "SETUP: the shown screen has no view")
-        try #require(harness.root.context.style.panePadding == (separation == .dividers ? 0 : padding),
+        try #require(harness.root.context.style.panePadding == (separation == .dividers || flush ? 0 : padding),
                      "SETUP: the screen's style has padding \(harness.root.context.style.panePadding)")
         harness.model.apply(screens: after)
         harness.root.syncWithModel()
