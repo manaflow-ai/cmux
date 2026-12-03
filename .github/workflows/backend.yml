@@ -2108,8 +2108,7 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     # cmux-next-cloud-journey holds the production agent test account as CMUX_DOGFOOD_STACK_*, shadowing the
     # repository's pair (the dev Stack account, which production rejects with EMAIL_PASSWORD_MISMATCH).
-    # CLAUDE_CODE_OAUTH_TOKEN (the login machine-vault-e2e.yml gives its daemons) is the journey's "pass Claude
-    # login": the Mac's login copy, so a chat reply comes back.
+    # The journey runs on the model stub (tests/fixtures/model-stub): no Claude login is read here.
     environment:
       name: cmux-next-cloud-journey
       deployment: false
@@ -2197,16 +2196,15 @@ jobs:
           curl -fsS https://cloud-api.cmux.dev/v1/health
           echo "::error title=cmux-api rolled back automatically::${CANDIDATE:0:12} turned production's stub journey red (green before it); automatic promotes hold it and take the next newer staging-proven commit after the 6 h spacing."
           exit 1
-      # The real-model journey proves the deploy (its verdict annotation); it never rolls back.
-      - name: Cloud journey (prod)
-        if: always()
+      # A deploy with no promote (the stub step above skipped) still gets the journey, on the model stub: a test uses
+      # the stub, never a Claude login (Leo 2026-12-03: "we use stub, not an account").
+      - name: Cloud journey (prod, model stub)
+        if: always() && steps.stub.conclusion == 'skipped'
         env:
           CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
           CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          # The journey's own Claude login first: the repository's is shared by claude.yml, cloud-chat-proof and
-          # every journey, and its weekly limit turned run 44764045780's after-promote reply red.
-          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN || secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           PRODUCT_TEAM: ${{ vars.CMUX_JOURNEY_PRODUCT_TEAM }}
+          JOURNEY_MODEL: stub
           TARGET: prod
         run: bash scripts/cmux-next/cloud-journey-ci.sh
 
