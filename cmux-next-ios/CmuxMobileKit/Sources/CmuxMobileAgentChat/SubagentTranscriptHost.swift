@@ -1,4 +1,5 @@
 #if os(iOS)
+import CmuxMobileDiff
 import SwiftUI
 import UIKit
 
@@ -205,6 +206,7 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     let store: AgentChatStore
     let subagentID: String
     var probe: FollowProbe?
+    var openFile = OpenFileAction { _, _ in }
     /// The "↓ N new" pill's state, drawn by the screen.
     let newRows: SubagentNewRows
     /// A subagent row tapped in a nested-subagent card.
@@ -212,11 +214,13 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
 
     func makeUIViewController(context: Context) -> SubagentTranscriptHost {
         let host = SubagentTranscriptHost(store: store, subagentID: subagentID, probe: probe, newRows: newRows)
+        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
         return host
     }
 
     func updateUIViewController(_ host: SubagentTranscriptHost, context: Context) {
+        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
     }
 }

@@ -600,8 +600,11 @@ extension WorkspaceCreator {
         return pick
     }
 
-    /// The drafts list's rows: the saved drafts but the one the composer holds.
-    public var otherTaskDrafts: [SavedTaskDraft] { taskDrafts.drafts.filter { $0.id != taskDraft.id } }
+    /// How many rows the drafts list has: the saved drafts but the one the composer holds. The
+    /// list itself reads them a page at a time (``TaskDraftStore/page(after:limit:excluding:)``).
+    public var otherTaskDraftCount: Int {
+        max(0, taskDrafts.count - (taskDrafts.entry(taskDraft.id) == nil ? 0 : 1))
+    }
 
     /// "Claude", "Codex", else the harness capitalized; "Agent" for the Mac's default.
     public static func agentTitle(_ harness: String) -> String {
