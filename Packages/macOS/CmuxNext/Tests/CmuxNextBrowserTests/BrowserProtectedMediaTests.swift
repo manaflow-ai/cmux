@@ -75,6 +75,108 @@ import WebKit
         #expect(attribute as? String == "none")
     }
 
+    /// T5: Spotify's licence server refuses our Chromium's key (no VMP): the page posts the session's
+    /// challenge and gets a 4xx. The probe matches the request by its body (the challenge bytes) and
+    /// reports the status; no site list is involved.
+    @MainActor @Test func theProbeReportsALicenceRequestThatFails() async throws {
+        let reported = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitMessage(challenge);
+            await fetch("https://licence.example/widevine", { method: "POST", body: challenge.buffer });
+            """, fetchStatus: 403)
+        #expect(reported == "com.widevine.alpha|license-http-403")
+    }
+
+    /// A licence carried as base64 inside a JSON body (how many players wrap it) is matched too.
+    @MainActor @Test func theProbeMatchesABase64Challenge() async throws {
+        let reported = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitMessage(challenge);
+            let text = ""; for (const byte of challenge) text += String.fromCharCode(byte);
+            await fetch("https://licence.example/rights", { method: "POST", body: JSON.stringify({ challenge: btoa(text) }) });
+            """, fetchStatus: 500)
+        #expect(reported == "com.widevine.alpha|license-http-500")
+    }
+
+    @MainActor @Test func theProbeReportsARejectedLicenceAndBadKeyStatuses() async throws {
+        let rejected = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitMessage(challenge);
+            await session.update(new Uint8Array([1])).catch(() => {});
+            """, updateRejects: true)
+        #expect(rejected == "com.widevine.alpha|update-rejected")
+        let restricted = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitStatuses(["output-restricted"]);
+            """)
+        #expect(restricted == "com.widevine.alpha|key-status-output-restricted")
+    }
+
+    /// A player that waits for a key no licence brings (the licence request hung) is reported after
+    /// the bound; the clear lead played until then.
+    @MainActor @Test func theProbeReportsAPlayerWaitingForAKeyThatNeverComes() async throws {
+        let reported = try await Self.licenceScenario("""
+            await Self.session();
+            const video = document.createElement("video");
+            document.body.appendChild(video);
+            video.dispatchEvent(new Event("waitingforkey"));
+            """)
+        #expect(reported == "com.widevine.alpha|waiting-for-key")
+    }
+
+    /// A site whose licence works (a usable key) is never reported, even when a later request of it
+    /// fails: Chromium plays it and the tab stays.
+    @MainActor @Test func theProbeStaysQuietOnceAKeyIsUsable() async throws {
+        let reported = try await Self.licenceScenario("""
+            const session = await Self.session();
+            session.emitMessage(challenge);
+            session.emitStatuses(["usable", "output-restricted"]);
+            await fetch("https://licence.example/widevine", { method: "POST", body: challenge });
+            await session.update(new Uint8Array([1])).catch(() => {});
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            return "settled";
+            """, fetchStatus: 403, updateRejects: true)
+        #expect(reported == "none")
+    }
+
+    /// Runs `body` (an async JS function body; `challenge` and `Self.session()` in scope) in a page
+    /// whose EME is a fake granting Widevine and whose `fetch` answers `fetchStatus`, after the probe.
+    /// Returns what the probe wrote to `<html>`, or "none" when it reported nothing (by the body's
+    /// end when it returns a value, else within 8 s).
+    @MainActor private static func licenceScenario(_ body: String, fetchStatus: Int = 200, updateRejects: Bool = false) async throws -> String {
+        let view = try await fixturePage()
+        _ = try await view.callAsyncJavaScript("""
+            class FakeSession extends EventTarget {
+              constructor() { super(); this.keyStatuses = new Map(); }
+              update() { return \(updateRejects ? "Promise.reject(new DOMException('bad licence', 'InvalidStateError'))" : "Promise.resolve()"); }
+              emitMessage(bytes) { const event = new Event("message"); event.messageType = "license-request"; event.message = bytes.buffer.slice(0); this.dispatchEvent(event); }
+              emitStatuses(list) { this.keyStatuses = new Map(list.map((status, at) => [new Uint8Array([at]), status])); this.dispatchEvent(new Event("keystatuseschange")); }
+            }
+            const keys = { createSession() { return new FakeSession(); } };
+            const access = { keySystem: "com.widevine.alpha", createMediaKeys() { return Promise.resolve(keys); } };
+            Navigator.prototype.requestMediaKeySystemAccess = function () { return Promise.resolve(access); };
+            window.fetch = async () => new Response("", { status: \(fetchStatus) });
+            return true;
+            """, contentWorld: .page)
+        _ = try await view.evaluateJavaScript(BrowserProtectedMedia.probeScript + ";true")
+        let reported = try await view.callAsyncJavaScript("""
+            const heard = new Promise((resolve) => document.addEventListener("\(BrowserProtectedMedia.event)", () => resolve("heard"), { once: true }));
+            const challenge = new Uint8Array(64).map((_, at) => (at * 7 + 3) % 251);
+            const Self = {
+              session: async () => {
+                const access = await navigator.requestMediaKeySystemAccess("com.widevine.alpha", [{}]);
+                const keys = await access.createMediaKeys();
+                return keys.createSession();
+              },
+            };
+            const run = (async () => { \(body) })();
+            const ended = await Promise.race([heard, run.then((value) => value === undefined ? heard : "ended"),
+                                             new Promise((resolve) => setTimeout(() => resolve("timeout"), 8000))]);
+            return document.documentElement.getAttribute("\(BrowserProtectedMedia.attribute)") ?? "none";
+            """, contentWorld: .page)
+        return reported as? String ?? "none"
+    }
+
     /// The suite's own document: CmuxNextBrowser carries a built bundle, so a probe never runs in one
     /// (the bundle-input routing guard). The title is read too, since the empty initial document is
     /// already `complete` before the HTML load commits.
