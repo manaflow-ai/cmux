@@ -1599,6 +1599,16 @@ impl Brain {
             self.tool_stopped = true;
             outcome.error = None;
         }
+        // The Chief ended its own turn (`stop`, `sleep`, `nothing`, `ask`):
+        // the cancel that ended it was its own, so it is no failure. Without
+        // this a wake run that ended with `sleep` was recorded as failed,
+        // "the turn stopped early (cancelled)" (2026-12-02, turn 57418).
+        // A turn stopped for asking again for what it was denied ends the
+        // same way (it says so in its own line).
+        let by_chief = self.tool_stopped || self.denial_stopped.is_some();
+        if by_chief && crate::fold::is_cancelled(outcome.error.as_deref()) {
+            outcome.error = None;
+        }
         let ran_before = std::mem::take(&mut self.cut_ran);
         if ran_before {
             outcome.unstarted = false;
