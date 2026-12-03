@@ -103,9 +103,13 @@ ALLOWED = {
 
 # Workflows whose every job's `if:` rules out a push (synchronize) run with its repository variables unset, so a
 # superseded push run holds no runner: heavy-at-land, the job runs only on the land's labeled event, in a group of its
-# own per pull request. A job that starts on a push again fails here (jobs_on is no longer empty).
+# own per pull request; or the work moved to a dispatched run that supersedes its own. A job that starts on a push again
+# fails here (jobs_on is no longer empty).
 PUSH_STARTS_NO_JOB = {
     "cmux-next-ios-verify-auto.yml": "request runs only on the ready-to-land or full-ci labeled event (CI_IOS_VERIFY_AT_LAND)",
+    # #71075: pr-router.yml dispatches the advisory run on feat-cmux-next; the pull_request run skips its one job and
+    # takes a group of its own, and a newer push's dispatch cancels the older dispatch (group pr-checks-dispatch-PR-push).
+    "pr-checks.yml": "advisory runs only on workflow_dispatch (pr-router.yml's route job dispatches it)",
 }
 
 
@@ -1117,6 +1121,9 @@ def same_head_problems(workflow: dict, router_callee: bool = False) -> list[str]
     for event, action, label in events:
         earlier = same_head_context(workflow, event, "opened", True)
         later = same_head_context(workflow, event, action, False, label)
+        # The later event starts a run of its own at the same head: a new run id, never the opened run's.
+        later["github"]["run_id"] += 1
+        later["github"]["run_number"] += 1
         if label is not None:
             earlier["github"]["event"]["pull_request"]["draft"] = False
             action = f"{action} {label}"
@@ -1176,6 +1183,8 @@ def same_head_self_check() -> list[str]:
                         "CALLER_GROUP_SUFFIX")
     if same_head_problems({"on": {"pull_request": None}, "concurrency": {"group": group, "cancel-in-progress": True}}):
         failures.append("self-check: a workflow with no ready_for_review type gets no ready run")
+    if same_head_problems({**on, "concurrency": {"group": "w-${{ github.run_id }}", "cancel-in-progress": True}}):
+        failures.append("self-check: a ready run is a new run: a group keyed by the run id is never the draft run's")
     return failures
 
 

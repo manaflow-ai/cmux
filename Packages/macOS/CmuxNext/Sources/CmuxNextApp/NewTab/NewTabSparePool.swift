@@ -17,7 +17,7 @@ import CmuxNextWakeups
 /// parked at the size of the pane content Cmd-T fills (the target window's focused pane) and follows it in one fit once the
 /// layout is still, never in a motion's frames (RESIZE MAIN BUDGET: in a key resize's spring that fit cost a frame); a Cmd-T
 /// during a motion puts it in its pane, whose layout sizes it (`debug.new_tab` records that as `Opening.refit`). Memory
-/// pressure drops the spare until a warm reads a normal level. A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
+/// pressure drops the spare; each warm asks the app's events first (``MemoryPressureEvents/allowsWarming()``). A spare exists while the new tab page is likely: a person's Cmd-T always opens it.
 @MainActor
 final class NewTabSparePool {
     typealias Opening = AgentPaneSpareOpening
@@ -40,16 +40,16 @@ final class NewTabSparePool {
         get { slot.capacity }
         set { slot.capacity = newValue; scheduleWarm() }
     }
-    /// Memory pressure dropped the spares: none is made until the level is normal again (`debug.new_tab memory_pressure`).
-    private(set) var pressured = false
+    /// The app's level (``MemoryPressureEvents``, no copy here) is not normal: no spare until a normal reading (`debug.new_tab memory_pressure`).
+    var pressured: Bool { memoryPressure.isPressured }
     /// The chat renderer recycle holds the pool empty while the old renderer exits (``holdEmpty()``).
     private var held = false
     private let parking = PageOffscreenParking()
     /// The main window the spare parks in (the key one, or the last key one).
     private(set) weak var target: NSWindow?
-    private let warmTimer = DemandTimer(owner: "NewTabSparePool.warm")
-    private var inputMonitor: Any?
-    /// The app's memory pressure events; a warning or critical level drops the spare.
+    /// The pool's own warm after quiet input (one warm per arm: a fire an arm replaced does nothing).
+    private let warm = AgentPaneSpareWarm()
+    /// The app's memory pressure events: a warning or critical level drops the spare, and each warm asks them first.
     private let memoryPressure: MemoryPressureEvents
     private var pressureObservation: MainActorHandlerRegistration<MemoryPressureLevel>?
     private var usedThisSession = false
@@ -84,7 +84,7 @@ final class NewTabSparePool {
     /// The parked native spare for the new tab `key`, out of the parking view, or nil (the page is made
     /// cold). The pane's view for `key` claims it (``claimNative(_:)``); the next spare follows when input is quiet.
     func takeNative(for key: String) -> NativeNewTabHostingView? {
-        guard let host = nativeSpare else { if pressured { scheduleWarm() }; return nil } // the warm reads the level again
+        guard let host = nativeSpare else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         defer { refills.afterOpen(shown: nil, still: nil) }
         nativeSpare = nil
         host.removeFromSuperview()
@@ -240,7 +240,7 @@ final class NewTabSparePool {
         if refill != .idle { usedThisSession = true } // idle work (Cmd-N's reservation) served no open: a launch keeps one page
         observeWindows()
         if target == nil, let window { retarget(window) }
-        guard let view = slot.take() else { if pressured { scheduleWarm() }; return nil } // the warm reads the level again
+        guard let view = slot.take() else { if pressured { scheduleWarm() }; return nil } // the warm asks the level again
         spareFrames.cancel()
         // Hand the parked page out now; its replacement comes once this open settled (`still`), the quiet-input warm
         // as the backstop. The next spare already has its own cover: the key's turn captures nothing.
@@ -291,9 +291,9 @@ final class NewTabSparePool {
         if slot.all.contains(where: { $0 === view }) { return .spare }
         return returns.holds(view) ? .returning : nil
     }
-    private func refusal(of view: AgentPaneView) -> String? {
-        pressured ? "memory pressure" : held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.shouldWarm ? "slot full" : view.model.newTab == nil ? "became a chat"
-            : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")" : target == nil ? "no target window" : nil
+    private func refusal(of view: AgentPaneView) -> String? { // memory pressure last: under it the question reads the level, once per close (a page `keepInWindow` let go is out of the window by `recycle`)
+        held ? "renderer recycle" : view.model.neverPooled ? "another machine's page" : !slot.shouldWarm ? "slot full" : view.model.newTab == nil ? "became a chat" : view.model.userTouched ? "touched by \(view.model.touchedBy ?? view.model.hostTouch.by ?? "?")"
+            : target == nil ? "no target window" : view.superview !== parking && view.window !== target ? "not in the window" : !memoryPressure.allowsWarming() ? "memory pressure" : nil
     }
     /// A closed tab's page the pool can take back waits for `recycle` in the parking view, inside its window (`AgentPaneSpareReturns`).
     func keepInWindow(_ view: NSView) -> Bool {
@@ -341,19 +341,13 @@ final class NewTabSparePool {
 
     // MARK: Warming
 
-    /// Arms the quiet-input deadline; each key or click pushes it back. Under memory pressure too: the warm reads the level.
+    /// Arms the quiet-input deadline; each key or click pushes it back. Under memory pressure too: the warm asks the level again.
     private func scheduleWarm() {
         guard !held else { return }
         let web = services.agentTabs.canHostChat && wantsPage
         guard target != nil, web || (wantsNative && nativeSpare == nil) else { return }
         watchMemoryPressure()
-        if inputMonitor == nil {
-            inputMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel]) {
-                [weak self] event in
-                self?.armWarmTimer()
-                return event
-            }
-        }
+        warm.watchInput { [weak self] in self?.armWarmTimer() }
         armWarmTimer()
     }
 
@@ -371,21 +365,20 @@ final class NewTabSparePool {
         let launch = !warmedOnce && !usedThisSession
         if launch, shownChats.holds({ AgentPaneShownChatsWait.loading(services.agentTabs.views.values) + shownChats.home(shown: services.windows.shownWorkspaceIDs.allSatisfy { services.workspace(id: $0).map { $0.kind == "home" } ?? true }) }, then: { [weak self] in self?.armWarmTimer() }) { return } // Home's page too (none shown yet: it may come)
         warmedOnce = warmedOnce || launch
-        warmTimer.schedule(after: launch ? Self.openSettle : idleInput) { @MainActor [weak self] in self?.warmNow() }
+        warm.arm(after: launch ? Self.openSettle : idleInput) { [weak self] in self?.warmNow() }
     }
 
     private var wantsPage: Bool { slot.count < (usedThisSession ? slot.capacity : 1) } // a launch loads one page
 
     private func warmNow() {
         if refills.settled() { schedulePrepare() } // the backstop ends an open whose page never reported its frame
-        if let inputMonitor { NSEvent.removeMonitor(inputMonitor) }
-        inputMonitor = nil
-        if pressured { memoryPressure.refresh() } // the kernel's normal event can miss the app (MemoryPressureEvents.refresh): read the level, at a quiet moment
+        warm.stopWatchingInput()
+        let allowed = warm.reading { memoryPressure.allowsWarming() } // under pressure a read (the kernel's normal event can miss the app); normal ends every hold at once
         warmNative()
         guard services.agentTabs.canHostChat else { return }
         returns.expire(after: AgentPaneSpareReturns.limit, in: parking)
         guard webKit.state == .ready else { return webKit.probe { [weak self] in self?.scheduleWarm() } }
-        guard wantsPage, !pressured, !held, let content = target?.contentView else { return }
+        guard wantsPage, allowed, !held, let content = target?.contentView else { return }
         let start = ContinuousClock.now, page = NewTabPage.sparePage(services)
         let made = BenchSpans.measure("pool.makeSpare") { makeSpare?(page) ?? services.agentTabs.makeSpare(page) }
         if ContinuousClock.now - start > .seconds(1) { webKit.markSlow() } // it held the main thread
@@ -404,8 +397,7 @@ final class NewTabSparePool {
     private func watchMemoryPressure() {
         guard pressureObservation == nil else { return }
         pressureObservation = memoryPressure.observe { [weak self] level in
-            self?.pressured = level != .normal
-            if level != .normal { self?.dropAll() } else { self?.scheduleWarm() }
+            if level != .normal { self?.dropAll() } else if self?.warm.isReading == false { self?.scheduleWarm() } // a normal the warm read: it makes the spare itself
         }
     }
 }

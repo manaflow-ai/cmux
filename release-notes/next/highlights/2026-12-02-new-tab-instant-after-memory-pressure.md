@@ -1,5 +1,5 @@
-title: New Tab opens instantly after your Mac was low on memory
+title: New Tab is ready again after your Mac was low on memory
 category: fixed
 action: newTab.default | Open a New Tab
 
-When your Mac ran low on memory, cmux let go of the New Tab page it keeps ready, and every later New Tab loaded from scratch until you quit. It is ready again once memory is back to normal.
+When your Mac ran low on memory, cmux stopped keeping a New Tab page ready until you quit. Now the first New Tab after memory recovers can still load from scratch, and the page is ready again at the next quiet moment.

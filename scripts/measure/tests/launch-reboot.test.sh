@@ -92,20 +92,6 @@ grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
 
 # The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
 set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
-grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot$" <<<"$out" || die "default root: $out"
-
-# Before on a host whose sudoers refuse the shutdown: the step user and the rules, then LB-FAIL, nothing installed.
-: >"$calls"
-set +e; out="$(FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; rc=$?; set -e
-if [[ $rc != 3 ]] || ! grep -q "^LB-SUDO user=$(id -un) uid=$(id -u) rules:$" <<<"$out" \
-  || ! grep -q '^LB-SUDO  *(root) NOPASSWD: /usr/sbin/purge$' <<<"$out" \
-  || [[ "$(tail -1 <<<"$out")" != "LB-FAIL reboot=1 no passwordless sudo for /sbin/shutdown -r now" ]]; then
-  die "sudo refused: want LB-SUDO rows, LB-FAIL and exit 3, got $rc: $out"
-fi
-grep -q '^curl' "$calls" && die "sudo refused: fetched the DMG anyway"
-
-# The default root is outside the step's HOME (a fleet step's HOME is removed when the step ends).
-set +e; out="$(LB_ROOT='' FAKE_SUDO_REFUSE=1 bash "$script" phase=before reboot=1)"; set -e
 grep -q "^LB host .* root=/Users/Shared/cmux-launch-reboot-$(id -u)$" <<<"$out" || die "default root: $out"
 
 # Before: installs the copy (reboot=1), primes it, exits 0, then the detached shutdown.

@@ -40,6 +40,7 @@ import http.server as _hs; _hs.HTTPServer.server_bind = lambda s: (_hs.socketser
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
+from tab_popup_shown import focused, new_tab, show_popup  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", default=os.environ.get("NX_APP_TAG"))
@@ -151,6 +152,23 @@ def js(expression, tab=None):
 
 def title():
     return js("document.title")
+
+
+def select_tab(tab):
+    """Shows `tab` by id, as a person's click on its strip tab (`tab.focus`)."""
+    rpc("action.run", {"action": "tab.focus", "target": f"tab:{tab}", "focus": True})
+
+
+# The popup steps' calls (tab_popup_shown.py): which tab shows comes from the tab list, by id.
+POPUP_CALLS = argparse.Namespace(tabs=lambda: tabs(), select=select_tab, until=lambda predicate, seconds: until(predicate, seconds))
+
+
+def close_shown_popup(popup, what):
+    """Cmd-W closes the shown tab: only when it is the popup's (else it would close another tab, and the popup stays)."""
+    if not check(focused(tabs()) == popup, f"{what}the popup's tab shows as Cmd-W closes it"):
+        return False
+    key("w", ["command"])
+    return True
 
 
 def read_a(tab):
@@ -339,23 +357,20 @@ def popup_round(name, modifiers, tab_a, before):
     lag a window move: up to 3 clicks, and no Cmd-W unless B shows (it would close A)."""
     what = f"{name}: " if name != "popup" else ""
     js("(() => { window.__vis.length = 0; return true })()", tab_a)
-    opened = False
+    before_ids = {t.get("id") for t in tabs()}
+    tab_b = None
     for attempt in range(3):
         real_click_element("open", modifiers)
-        if until(lambda: title() == "page-b", 3):
-            opened = True
+        tab_b = until(lambda: new_tab(before_ids, tabs()), 3)
+        if tab_b:
             break
-        if title() == "page-a" and any(t.get("title") == "page-b" for t in tabs()):  # a Cmd-click may open B behind A
-            key("]", ["command", "shift"])
-            if until(lambda: title() == "page-b", 5):
-                opened = True
-                break
+    opened = bool(tab_b) and show_popup(POPUP_CALLS, tab_b)  # a Cmd-click may open B behind A
     check(opened, f"{what}the popup page B opens and shows as a tab")
     if opened:
-        check(js("window.opener ? 'yes' : 'no'") == "yes", f"{what}page B keeps its opener (as Gmail's popout)")
+        check(js("window.opener ? 'yes' : 'no'", tab_b) == "yes", f"{what}page B keeps its opener (as Gmail's popout)")
         until(lambda: None, 1.5)  # the person reads B for a moment
         mark(f"{name} closed with Cmd-W")
-        key("w", ["command"])
+        close_shown_popup(tab_b, what)
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
         until(lambda: None, 2.5)  # a reload would land in this time
         same_document(before, read_a(tab_a), f"{name} closed with Cmd-W")
@@ -369,23 +384,20 @@ def video_round(name, close_after, tab_a, before, pressure_notice):
     what = f"{name}: "
     rpc("debug.hibernation.pressure", {"level": "warning"})
     js("(() => { window.__vis.length = 0; return true })()", tab_a)
-    count = len(tabs())
-    opened = False
+    before_ids = {t.get("id") for t in tabs()}
+    tab_b = None
     for attempt in range(3):
         real_click_element("open", ["cmd"])
-        if until(lambda: len(tabs()) > count, 3):
-            opened = True
+        tab_b = until(lambda: new_tab(before_ids, tabs()), 3)
+        if tab_b:
             break
-    check(opened, f"{what}the popup's tab opens")
-    if opened:
-        if title() == "page-a":  # a Cmd-click may open B behind A, as Chrome does: show it
-            key("]", ["command", "shift"])
-        until(lambda: title() != "page-a", 3)
+    check(bool(tab_b), f"{what}the popup's tab opens")
+    if tab_b and check(show_popup(POPUP_CALLS, tab_b), f"{what}the pane shows the popup's tab B"):  # it may open behind A
         pressure_notice("moderate")  # A is hidden now
         until(lambda: None, close_after)
-        safe_print(f"{name}: closing B while it shows {title()!r}", flush=True)
+        safe_print(f"{name}: closing B while it shows {js('document.title', tab_b)!r}", flush=True)
         mark(f"{name} closed with Cmd-W {close_after:g} s after it opened")
-        key("w", ["command"])
+        close_shown_popup(tab_b, what)
         check(bool(until(lambda: title() == "page-a", 20)), f"{what}Cmd-W closes B and page A shows again")
         until(lambda: None, 3.0)  # a reload would land in this time
         left = [(t.get("title"), t.get("url"), t.get("id")) for t in tabs() if "/b.html" in str(t.get("url"))]
@@ -443,22 +455,23 @@ def gmail_popouts(name, site_title):
             return
         r = json.loads(rect)
         ox, oy = page_origin()
-        count = len(tabs())
+        before_ids = {t.get("id") for t in tabs()}
         front_window()
         cua("click", {"x": round((ox + r["x"]) * SCALE), "y": round((oy + r["y"]) * SCALE), "scope": "desktop",
                       "modifier": ["cmd"]})
-        if not check(bool(until(lambda: len(tabs()) > count, 8)), f"{name}: Cmd-click opens the mail's popout tab"):
+        popout = until(lambda: new_tab(before_ids, tabs()), 8)
+        if not check(bool(popout), f"{name}: Cmd-click opens the mail's popout tab"):
             continue
-        if title() == site_title:  # opened behind Gmail, as Chrome does: show it
-            key("]", ["command", "shift"])
-        until(lambda: title() != site_title, 3)
+        if not check(show_popup(POPUP_CALLS, popout), f"{name}: the pane shows the popout's tab"):  # it may open behind Gmail
+            continue
         page = cmux_page_browser()
         if page is not None:
             rpc("debug.cef_page_devtools", {"browser": page, "method": "Memory.simulatePressureNotification",
                                             "params": {"level": "moderate"}})
         until(lambda: None, close_after)
         mark(f"{name}: popout closed with Cmd-W {close_after:g} s after it opened")
-        key("w", ["command"])
+        if not close_shown_popup(popout, f"{name}: "):
+            continue
         until(lambda: None, 3.0)
         check(title() == site_title, f"{name}: Cmd-W {close_after:g} s after the popout opened shows Gmail again ({title()!r})")
         left = [t.get("url") for t in tabs() if "popout" in str(t.get("url"))]

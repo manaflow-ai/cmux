@@ -574,6 +574,11 @@ openaccess-api.clevelandart.org
 # when: when you search for background art
 # off: don't search for art (`appearance.background`)
 openaccess-cdn.clevelandart.org
+# the OpenClaw installer's script (`openclaw.ai/install.sh`), which Install runs on a Mac without npm (with npm, Install uses the npm registry); a failed install also asks openclaw.ai whether the network is back
+# sends: a plain download request, no account data
+# when: when you install OpenClaw from the agent picker or the Harnesses page
+# off: don't install OpenClaw
+openclaw.ai
 # OpenCode's config schema and installer, when you install OpenCode
 # sends: a download request for the schema and installer
 # when: when you install OpenCode
