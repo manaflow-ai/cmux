@@ -197,9 +197,10 @@ rig's display link, a UI test's scroll) is the reader's move, as a finger's is: 
 its newest row is taken again from where it now is, and the next layout pass takes the place again
 instead of putting the old one back, so rows that arrive next leave the reader where they moved to (I8-3).
 Not counted: a move while the newest-rows slide, a screen scroll or the list's own reads run, and UIKit's
-moves for a geometry change (the list's size or insets differ from its last pass), which keep the reader
+moves for a geometry change (the list's size or insets differ from its last own layout pass), which keep the reader
 as before. Not counted either: a move while the list is off screen or not loaded yet, or one that lands in the
-same turn as a size, inset or content-size change (that pass keeps the reader). Tests:
+same turn as a size or inset change (that pass keeps the reader); and a move at rest in the same pass as a
+bottom-edge move (the keyboard) takes the new place without riding the edge. Tests:
 `PagedListOutsideMoveTests`.
 
 ## Holding updates

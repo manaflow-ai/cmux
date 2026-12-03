@@ -1400,6 +1400,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // can carry the row the last pass read past the top edge) or inside a pass (before the pass's
         // own reading) would keep a row the restore no longer reads.
         takePassReading()
+        placeStale = false
         kept = followsNewest ? nil : captureAnchor()
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
@@ -1532,7 +1533,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // out (rows above that sized outside a pass): holding them against the corrected offset
         // would correct a second time.
         let drawnOffset = ledger.takeDrawnOffset(collectionView.contentOffset.y)
-        let scrolling = collectionView.isTracking || collectionView.isDecelerating
+        // A move at rest the reader made (``placeStale``) is held across this pass like a scroll's step.
+        let scrolling = collectionView.isTracking || collectionView.isDecelerating || placeStale
         let sliding = direction == .down && spring.isRunning
         guard loaded, !updating, !keeping, !laying,
               sliding || (scrolling && !followsNewest && !spring.isRunning) else { return }
@@ -1576,7 +1578,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // Only a pass of the list's own layout: a pass run from the inset callback comes before
             // UIKit's own follow-up move of the offset.
             if collectionView.laying > 0 {
-                geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset, collectionView.contentSize)
+                geometryAtPass = (collectionView.bounds.size, collectionView.adjustedContentInset)
             }
         }
         // Inside an update that keeps the reader with its own anchor, the update places them once its
@@ -1868,6 +1870,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let delta = y - lastOffsetY
         lastOffsetY = y
         let userMove = scrollView.isTracking || scrollView.isDecelerating || scrollingToTop
+        var movedAtRest = false
         let personMoves = (scrollView.isTracking || scrollView.isDecelerating) && corrections == 0 && ownMoves == 0
             && !updating && collectionView.laying == 0 && collectionView.layingLayer == 0 && !spring.isRunning
         if corrections > 0 {
@@ -1908,13 +1911,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // list follows its newest row is taken again now, and the place it keeps at its next pass.
             ledger.explain(delta)
             explainedMoves += 1
-            readerMovedAtRest = true
+            movedAtRest = true
             note("r", delta)
         } else {
             note("n", delta)
         }
-        let moved = readerMovedAtRest
-        readerMovedAtRest = false
+        let moved = movedAtRest
         // The place kept is where the reader moved the list: the next pass takes it, not puts back the
         // old one (marked before pull-to-refresh, whose inset change can run a pass at once).
         if moved { placeStale = true }
@@ -1935,20 +1937,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     }
 
     /// A move of the offset at rest that the list didn't make and UIKit didn't make for a geometry
-    /// change: the list's size, insets or content size differ from its last pass (a row above that
-    /// sized itself, a clamp after the content shrank), and that pass keeps the reader.
+    /// change: the list's size or insets differ from its last pass, and that pass keeps the reader.
+    /// (A row that sized itself outside a pass is the ledger's, ``PagedListShiftLedger``; a clamp after
+    /// the content shrank happens inside a pass or an update.)
     private func isReadersMoveAtRest(_ delta: CGFloat) -> Bool {
         abs(delta) > 0.01 && loaded && collectionView.window != nil && !spring.isRunning && seek == nil
             && querying == 0 && !scrollingToTop
             && collectionView.bounds.size == geometryAtPass.size && collectionView.adjustedContentInset == geometryAtPass.insets
-            && collectionView.contentSize == geometryAtPass.content
     }
-    /// The step being handled is the reader's move at rest (read and cleared within the same call).
-    private var readerMovedAtRest = false
     /// The place kept is from before the reader's move at rest: the next pass takes it again.
     private var placeStale = false
-    /// The list's size, insets and content size as its last layout pass (from `layoutSubviews`) left them.
-    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets, content: CGSize) = (.zero, .zero, .zero)
+    /// The list's size and insets as its last layout pass (from `layoutSubviews`) left them.
+    private var geometryAtPass: (size: CGSize, insets: UIEdgeInsets) = (.zero, .zero)
 
     /// The row being read, by a hit test at the reader's top edge (cheap enough for every scroll step):
     /// the row there, or the row after it when the top edge cuts it and that row's top shows, as

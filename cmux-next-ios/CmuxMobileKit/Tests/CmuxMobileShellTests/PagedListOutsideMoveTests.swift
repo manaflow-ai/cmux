@@ -121,17 +121,31 @@ import UIKit
 
     /// A raw offset step while the newest-rows slide runs (UIKit settling a row mid-slide) is not the
     /// reader leaving the newest row.
-    @Test func aRawStepDuringTheNewestSlideIsNotTheReaders() {
+    @Test func aRawStepDuringTheNewestSlideIsNotTheReaders() throws {
         let host = Host()
         host.controller.animatesNewest = true
         host.controller.update(items: (-3 ..< 200).map { Row(id: $0) }, edge: .end)
-        CATransaction.flush()
-        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
-        if host.controller.isSliding {
-            host.list.contentOffset.y += 7
-            #expect(host.controller.followsNewest, "a raw step during the list's own slide counted as the reader leaving")
-        }
+        // The slide starts with the update and runs over the next frames (none with Reduce Motion).
+        if UIAccessibility.isReduceMotionEnabled { return }
+        try #require(host.controller.isSliding, "the newest-rows slide did not start")
+        host.list.contentOffset.y += 7
+        #expect(host.controller.followsNewest, "a raw step during the list's own slide counted as the reader leaving")
         host.settle()
+    }
+
+    /// UIKit's follow-up move after an inset change above the list is not the reader's (the geometry
+    /// is recorded only by the list's own pass).
+    @Test func aMoveWithAnInsetChangeIsNotTheReaders() throws {
+        let host = Host()
+        host.list.contentOffset.y = host.topEdge + 600
+        host.settle()
+        let reader = try #require(host.top(10))
+        host.list.contentInset.top += 44
+        host.list.contentOffset.y -= 44
+        host.settle()
+        let after = try #require(host.top(10))
+        #expect(abs(after - reader) <= 0.5, "an inset change and UIKit's move with it moved the row being read \(after - reader) pt")
+        #expect(!host.controller.followsNewest)
     }
 
     @Test func aMoveAtRestBackToTheNewestRowFollowsItAgain() {
