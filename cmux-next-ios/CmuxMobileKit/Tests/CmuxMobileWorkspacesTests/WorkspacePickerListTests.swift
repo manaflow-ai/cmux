@@ -118,5 +118,26 @@ import Testing
         let third = try await source.page(after: second.nextCursor)
         #expect(third.items.last?.id == "ws-119" && third.nextCursor == nil)
     }
+
+    /// #73127 review (P2, the same reading as the Subagents list's): a workspace not read yet moving
+    /// above read ones took every read one after it out "to be listed again by its page", but the
+    /// next page read on after the last read row, so they never came back. Red on base: ws-2…ws-49
+    /// and ws-80 are missing.
+    @Test func workspacesTakenOutForAnUnreadOneComeBackWithTheNextPage() async {
+        let workspaces = Workspaces(100)
+        let list = WorkspacePickerList(workspaces: { workspaces.all })
+        let run = Task { await list.run() }
+        defer { run.cancel() }
+        #expect(list.model.items.count == 50)
+        try? await Task.sleep(for: .milliseconds(20))
+        let moved = workspaces.all.remove(at: 80)
+        workspaces.all.insert(moved, at: 2)
+        for _ in 0..<100 where list.model.items.count != 2 { try? await Task.sleep(for: .milliseconds(10)) }
+        #expect(list.model.items.map(\.id) == ["ws-0", "ws-1"], "the read rows after ws-80 wait for its page")
+        for _ in 0..<10 where list.model.edge != .end { await list.model.loadMore() }
+        let want = workspaces.all.map(\.id)
+        let got = list.model.items.map(\.id)
+        #expect(got == want, "\(want.count - got.count) workspaces never came back; got \(got.prefix(4))…")
+    }
 }
 #endif

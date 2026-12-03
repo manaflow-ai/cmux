@@ -108,6 +108,24 @@ import UIKit
         unseen.update(rows: [Self.message("b"), Self.message("answer"), Self.message("c"), Self.message("d")], following: false)
         #expect(unseen.count == 2, "re-keyed on the row now in its place, so the top leaving moves nothing")
     }
+
+    /// #73127 review (P2): the newest rows seen were removed, not replaced (a removed answer merges
+    /// the call runs around it into the run before it); a row that arrives next landed in their
+    /// "place", counted 0 and took over as the newest seen, so the pill stayed one short for good.
+    /// Red on base: 0, then 1 where 2 are new.
+    @Test func aRowAfterRemovedNewestRowsCounts() {
+        var unseen = SubagentUnseen()
+        let before: [TurnRow] = [Self.message("a"), Self.tools("c1", 1), Self.message("answer"), Self.tools("c5", 1)]
+        unseen.update(rows: before, following: false)
+        // The answer is removed: the run after it joins the run before it (a group keeps its first
+        // call's id), so the two newest rows seen are gone and nothing stands in their place.
+        unseen.update(rows: [Self.message("a"), Self.tools("c1", 2)], following: false)
+        #expect(unseen.count == 0, "nothing arrived")
+        unseen.update(rows: [Self.message("a"), Self.tools("c1", 2), Self.message("e")], following: false)
+        #expect(unseen.count == 1, "the row that arrived after the removal is new")
+        unseen.update(rows: [Self.message("a"), Self.tools("c1", 2), Self.message("e"), Self.message("f")], following: false)
+        #expect(unseen.count == 2)
+    }
 }
 
 /// The pill on a live transcript host: counted while the reader is away, the jump puts them on the
