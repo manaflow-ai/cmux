@@ -815,7 +815,7 @@ impl Hub {
 
     /// [`pool_want`], aborting without inserting if `spec.key.harness` was evicted after
     /// `expected_epoch`. Returns whether the want was accepted.
-    pub(super) async fn pool_want_checked(
+    async fn pool_want_checked(
         self: &Arc<Self>,
         role: Role,
         spec: PoolSpec,
