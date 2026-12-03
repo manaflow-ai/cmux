@@ -8,7 +8,7 @@ import QuartzCore
 /// rows' spring; the body is a plain bar. A `joined` rail (the solid band's one shape with its header) keeps its top
 /// square, where it runs out of the bar.
 ///
-/// `sidebar.groupBarShape` Tapered (opt-in; Leo 2026-10-23: "keep the left thing but I like the cut ... just make the
+/// `sidebar.groupBarShape` Tapered (the default; Leo 2026-10-23: "keep the left thing but I like the cut ... just make the
 /// cut the taper on the bar") draws the katana instead: the left edge runs straight up to a point and the right edge
 /// curves out of it, and only the bottom keeps the round cap. The tip is drawn in the body's path at y 0, which a
 /// spring never moves.
