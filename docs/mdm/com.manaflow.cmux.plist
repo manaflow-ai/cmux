@@ -11160,7 +11160,7 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>linkPlacement</string>
+			<string>backgroundTab</string>
 			<key>pfm_description</key>
 			<string>In Chromium tabs, Download keeps Chrome's default.</string>
 			<key>pfm_name</key>

@@ -285,6 +285,8 @@ SURFACE_MATERIALS_SOURCES = (PKG + "/Sources/", "webviews/src/ui/", "webviews/sr
 STALE_PAIR = re.compile(r": IMPORT_BASELINE lists (.+?), which is declared or gone now")
 DEPS_HINT = "One dependency per line"
 DEPS_CHECKER = "scripts/cmux-next/check-package-dependency-lists.py"
+APPKIT_INIT_TRAPS_CHECK = "AppKit subclasses carry no unimplemented-initializer traps"
+APPKIT_INIT_TRAPS_CHECKER = "scripts/cmux-next/check-appkit-init-traps.py"
 
 # (CI step name, command, path prefixes that make it run). {root} is the tree, {pkg} its CmuxNext
 # package, {s} its scripts/cmux-next. Mirrors the job's steps; tests/test_cmux_next_prepush_gate.py
@@ -350,6 +352,10 @@ SCANNERS = (
     # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
     ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
      (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
+    # Nightly 1.0.0-nightly.4675756871301 (cmux#71504/#72356/#72444): MenuFieldEditor trapped in _swift_stdlib_reportUnimplementedInitializer.
+    (APPKIT_INIT_TRAPS_CHECK,
+     ["python3", "-I", "{s}/check-appkit-init-traps.py", "--root", "{root}"],
+     ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/", APPKIT_INIT_TRAPS_CHECKER)),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
@@ -750,7 +756,7 @@ COMMENT_LINE = re.compile(r"^\s*(//|\*|/\*)")
 LOCATION = re.compile(r"(?P<path>[\w.+@/-]+\.(?:swift|rs|ts|tsx|py|sh|json|xcstrings|md)):(?P<line>\d+)(?::\d+)?")
 NUMBER = re.compile(r"\d+")
 # Lines a scanner prints that are not findings: summaries, backlogs and warning-tier annotations.
-INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
+INFO = re.compile(r"^(needs_review \(machine translated\)|note: more strings await review|\d+ [a-z]+, \d+ [a-z]+[,:]|::warning|.*ratchet debt|perf source guard: )")
 # A check that crashed instead of judging (both sides crash alike, so the diff alone would hide it).
 BROKEN = re.compile(r"Traceback \(most recent call last\)|No such file or directory|command not found|SyntaxError")
 # The warning tiers CI gives the ratchets (cmux-next.yml, checks job).
@@ -1371,13 +1377,13 @@ def new_records(base_out: str, head_out: str, base_tree: Path, head_tree: Path,
     return fresh
 
 
-def run(cmd: list[str], cwd: Path, timeout: int = 120) -> tuple[int, str]:
+def run(cmd: list[str], cwd: Path, timeout: int = 120, extra_env: dict[str, str] | None = None) -> tuple[int, str]:
     """CMD's exit code and output, or 124 and "timed out" past TIMEOUT seconds, scaled for this host's load
-    (loaded_timeout).
+    (loaded_timeout). EXTRA_ENV is added to CMD's environment only.
 
     A timed-out command is stopped with stop(), not subprocess.run's SIGKILL, so a `git` under it clears
     the lock it holds (see stop())."""
-    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")} | CI_ENV | (extra_env or {})
     cwd = absolute(cwd)
     limit = loaded_timeout(timeout)
     with subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env,
@@ -1668,17 +1674,52 @@ def rustfmt(repo: Path, config: Path, tree: Path, rust: list[str]) -> str:
     return "\n".join(findings)
 
 
+# SwiftLint loads sourcekitd at start, even for syntax-only rules, from the toolchain `xcrun -find swift` names, and
+# never from the Command Line Tools (their usr/lib layout). With those as the active developer dir and DEVELOPER_DIR
+# unset it traps (exit 133) before it reads a file: "Loading sourcekitdInProc.framework/Versions/A/sourcekitdInProc
+# failed".
+SOURCEKITD = "Toolchains/XcodeDefault.xctoolchain/usr/lib/sourcekitdInProc.framework/Versions/A/sourcekitdInProc"
+
+
+def swiftlint_developer_dir() -> tuple[str | None, str | None]:
+    """(the DEVELOPER_DIR to run SwiftLint with, a hint for its no verdict when no developer dir has SOURCEKITD).
+    Neither off macOS, when DEVELOPER_DIR is set, or when the active developer dir (`xcode-select -p`) has SOURCEKITD;
+    else the first installed Xcode with it: /Applications/Xcode.app, then the other /Applications/Xcode*.app by name.
+    The dir goes to SwiftLint's environment only: nothing global (xcode-select -s) changes."""
+    if platform.system() != "Darwin" or os.environ.get("DEVELOPER_DIR"):
+        return None, None
+    try:
+        active = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True, text=True, timeout=10,
+                                stdin=subprocess.DEVNULL).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        active = ""
+    if active and (Path(active) / SOURCEKITD).is_file():
+        return None, None
+    apps = Path("/Applications")
+    for app in [apps / "Xcode.app", *sorted(p for p in apps.glob("Xcode*.app") if p.name != "Xcode.app")]:
+        if (app / "Contents" / "Developer" / SOURCEKITD).is_file():
+            return str(app / "Contents" / "Developer"), None
+    return None, (f"no full Xcode: SwiftLint loads sourcekitd from one, and the active developer dir "
+                  f"({active or 'unknown'}) and /Applications/Xcode*.app have none; install Xcode, or set DEVELOPER_DIR "
+                  "to an Xcode's Contents/Developer")
+
+
 def swiftlint(binary: Path, config: Path, tree: Path, swift: list[str]) -> str:
     binary, config, tree = absolute(binary), absolute(config), absolute(tree)
     present = [p for p in swift if (tree / p).is_file()]
     if not present:
         return ""
+    developer, hint = swiftlint_developer_dir()
     code, out = run([str(binary), "lint", "--config", str(config), "--quiet", "--no-cache", "--reporter", "xcode",
-                     *present], tree)
+                     *present], tree, extra_env={"DEVELOPER_DIR": developer} if developer else None)
     # Its verdicts exit 0, 2 (serious violations) or 3 (strict warnings). A config it cannot read or a crash exits 1
     # or a signal, and keeping only the located lines of that run passed a push it never read.
     if code not in (0, 2, 3):
-        return f"SwiftLint gave no verdict: exit {code}: {' '.join(out.strip().splitlines()[-2:])[:300]}"
+        said = " ".join(out.strip().splitlines()[-2:])[:300]
+        # The hint goes first: the gate prints only this line's first 300 characters (the NoVerdict at the head).
+        if hint and "sourcekitd" in out:
+            said = f"{hint}. SwiftLint said: {said}"
+        return f"SwiftLint gave no verdict: exit {code}: {said}"
     found = "\n".join(l for l in out.splitlines() if LOCATION.search(l))
     # Exit 2 or 3 says it found violations: with no located line the gate reads, that is no verdict, never "clean".
     if code in (2, 3) and not found:
@@ -4056,6 +4097,15 @@ def gate(repo: Path, base: str, head: str, only: set[str] | None, timings: bool,
                              for p in ls_tree(repo, rev, prefix) if p.endswith((".swift", ".tsx"))}
                             | {p for rev in (base, head) for p in ls_tree(repo, rev, SURFACE_MATERIALS_DATA)})
             trees_for[SURFACE_MATERIALS_CHECK] = build_trees(repo, base, head, judged, absolute(Path(tmp)) / "materials",
+                                                             trusted_scripts, index=False)
+        if APPKIT_INIT_TRAPS_CHECK in jobs and APPKIT_INIT_TRAPS_CHECKER in changed:
+            # A checker-only push needs every scanned Swift file on both sides (not only CONTEXT), so a
+            # rule edit is judged against the whole AppKit source scope (the checker's SCAN_ROOTS).
+            macos_swift = sorted({p for rev in (base, head)
+                                  for root in ("Packages/macOS/", "Packages/Shared/", "Packages/iOS/")
+                                  for p in ls_tree(repo, rev, root) if p.endswith(".swift")})
+            trees_for[APPKIT_INIT_TRAPS_CHECK] = build_trees(repo, base, head, macos_swift,
+                                                             absolute(Path(tmp)) / "appkit-init-traps",
                                                              trusted_scripts, index=False)
         if not lock.is_file():
             sources, swift = [], []  # a checkout older than the pinned tools: scanners only

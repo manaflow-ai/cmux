@@ -36,6 +36,8 @@ struct NewTabPageHandler {
     var action: (String, String) -> Void = { _, _ in }
     /// `(page tab)`: asked at the make of the page's view, after its tab's key: it asks for the palette's actions (a page with no view takes no kept list) and gives the bar's lists of now; nil keeps the page's own.
     var listsAtViewMake: (String) -> NewTabPlaces.Lists? = { _ in nil }
+    /// `(page tab)`: supplies host data for opening native New Tab omnibar menus (Extensions, Browser Profile, More).
+    var toolbarMenu: (String) -> AgentPaneNewTabToolbarMenuContext? = { _ in nil }
 }
 
 enum NewTabPage {
@@ -157,7 +159,7 @@ enum NewTabPage {
         NewTabPageHandler(
             open: open,
             typeAhead: { [weak services] key, text in services?.newTabTypeAhead.update(key, text: text) },
-            remember: { [weak services] pick in services?.newTabChoices.remember(pick) },
+            remember: { [weak services] pick in services?.newTabChoices.remember(pick); services?.newTabSpares.choicesDidChange() },
             edit: { [weak services] edit in if let services { self.edit(edit, services: services) } },
             jump: { [weak services] target, id in if let services { jump(target, id: id, services: services) } },
             editShortcut: { [weak services] kind in if let services { editShortcut(kind, services: services) } },
@@ -182,6 +184,14 @@ enum NewTabPage {
                 fillPaletteActions(services)
                 guard services.newTabPlaces.rows != nil else { return nil }
                 return NewTabPage.places(services, excluding: key, current: services.workspaceID(ofTab: key))
+            },
+            toolbarMenu: { [weak services] key in
+                services.map { s in
+                    AgentPaneNewTabToolbarMenuContext(tabKey: key, registry: s.registry,
+                        profileMenu: { BrowserToolbarHandlers.profileMenu(forTab: key, services: s, profileSwitchAction: "browserProfile.newTab") },
+                        extensions: { s.cache.cef.extensionStore(for: s.cache.tabModel(key).map { s.browserProfiles.engineProfile(for: $0, incognito: false) } ?? .default)?.extensions.filter(\.isEnabled).map { ($0.id, $0.name) } ?? [] },
+                        showInToolbar: { let pin = BrowserToolbarButtonsSetting.menuToggle(s.settings); return BrowserToolbarButtonsView.showInToolbarItem(pinned: s.settings.map(BrowserToolbarButtonsSetting.current)?.pinned ?? BrowserToolbarButtonsSetting.fallback, enabled: pin.enabled) { [weak r = s.registry] in BrowserToolbarHandlers.runToolbarPin($0.rawValue, registry: r, fallback: pin.toggle) } })
+                }
             }
         )
     }
@@ -230,9 +240,9 @@ extension PaneController {
         NewTabPage.open(in: self, seed: seed, reusingShown: reusingShown, then: then)
     }
 
-    /// Focus Location Bar: a browser tab's address bar; on a New Tab page its own (React) field; in a
-    /// chat dock beside a browser that browser's address bar; in an agent chat its composer; anywhere else a new New Tab page, whose field takes the keyboard
-    /// (cx-e2aa; Lawrence 2026-10-10: the New Tab page is React only, no native omnibar row). ⌃L
+    /// Focus Location Bar: a browser tab's address bar; on a New Tab page the browser's omnibar row over it
+    /// (`NewTabOmnibarRow`); in a chat dock beside a browser that browser's address bar; in an agent chat its composer;
+    /// anywhere else a new New Tab page, whose field takes the keyboard (cx-e2aa). ⌃L
     /// stays the terminal's (clear screen).
     func focusLocation(_ invocation: ActionInvocation) {
         if case .browser = currentContent {

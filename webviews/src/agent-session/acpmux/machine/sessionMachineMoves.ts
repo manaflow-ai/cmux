@@ -10,6 +10,7 @@ import { machinePlaceModes, machinePlaceOpen, MACHINE_PLACE_KEYS } from "../hybr
 import type { PlaceState } from "../place/placeModel";
 import type { Translate } from "../i18n";
 import type { MachineChipActions, MachineChoices } from "./MachineChip";
+import { failedText, moveDestinationName, shownMachineName } from "./machineChipModel";
 import type { OffloadReasons } from "../environments";
 
 /// The moves the chat's right-click menu offers now (`pane.tabState` `moves`): the composer's picker offers the same.
@@ -52,6 +53,7 @@ export function machineMenuEntries(
     offloadReasons,
     actions,
     choices,
+    localName,
   }: {
     onCloud: boolean;
     place: PlaceState | undefined;
@@ -59,6 +61,8 @@ export function machineMenuEntries(
     offloadReasons: OffloadReasons;
     actions: MachineChipActions;
     choices?: MachineChoices | undefined;
+    /// This Mac's name, for the Cancel row of a move coming back.
+    localName?: string | undefined;
   },
   t: Translate,
 ): MachineMenuEntry[] {
@@ -66,8 +70,10 @@ export function machineMenuEntries(
   const moving = move?.state === "moving";
   const stopped = move?.state === "failed";
   const out: MachineMenuEntry[] = [];
-  if (moving && move.canCancel)
-    out.push({ id: "cancel", label: t("machineChip.cancelMove", { to: move.to }), run: actions.cancel });
+  if (moving && move.canCancel) {
+    const to = moveDestinationName(move, shownMachineName(localName) ?? t("place.thisMac"), t("place.cloud"));
+    out.push({ id: "cancel", label: t("machineChip.cancelMove", { to }), run: actions.cancel });
+  }
   if (!moving && !(stopped && move.canRetry) && !onCloud && offloads.includes("move"))
     out.push({
       id: "move",
@@ -81,6 +87,15 @@ export function machineMenuEntries(
       label: t("composer.bringBackLocal"),
       ...(offloadReasons.bringBack ? { disabled: true } : {}),
       run: () => actions.move("bringBack"),
+    });
+  // The failed move's reason, as the web menu's muted line: a native menu has no note row, so a disabled entry
+  // carries it, right above Retry, instead of a Retry with no word of what went wrong.
+  if (stopped)
+    out.push({
+      id: "failed",
+      label: failedText(move, t, shownMachineName(localName) ?? t("place.thisMac")),
+      disabled: true,
+      run: () => undefined,
     });
   if (stopped && move.canRetry) out.push({ id: "retry", label: t("place.move.retry"), run: actions.retry });
   if (choices)

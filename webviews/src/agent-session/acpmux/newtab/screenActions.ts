@@ -95,7 +95,7 @@ export function newTabScreenActions(deps: {
           if (text && deps.holdsSend?.(text, !peer && deps.startsHere?.() !== false)) return reject(startCancelled());
           // In the folder the chat starts in, which the next New Tab there reads; a chat on another
           // machine names that machine's agents, so this Mac's new chats keep theirs.
-          if (!peer && deps.startsHere?.() !== false) remember(harness, model, folder);
+          if (!peer) remember(harness, model, folder);
           // The screen owns its draft and machine pick until the start succeeds. A rejected start
           // must not unmount it; its caller displays the refusal beside the unchanged field.
           const opened = callNative("chat.new", {
