@@ -1,4 +1,4 @@
-title: Settings and extensions pages show the usual address icon
+title: Internal pages show the usual address icon
 category: fixed
 docs: https://cmux.com/docs/next/browser
 

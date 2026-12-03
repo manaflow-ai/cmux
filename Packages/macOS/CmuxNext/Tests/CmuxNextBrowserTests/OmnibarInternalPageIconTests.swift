@@ -42,10 +42,16 @@ struct OmnibarInternalPageIconTests {
         }
     }
 
+    /// A New Tab's field is empty: Chrome's search icon, no text, and no page info to open.
     @Test(arguments: newTabAddresses)
-    func newTabShowsNoTextChip(_ address: String) throws {
+    func newTabShowsTheSearchIconAlone(_ address: String) throws {
         let site = PageInfoSite(url: try #require(URL(string: address)), security: .none)
-        #expect(PageInfoIndicator.resolve(site: site, isFocused: false, editingSymbol: nil).label == nil)
+        for isFocused in [false, true] {
+            let indicator = PageInfoIndicator.resolve(site: site, isFocused: isFocused, editingSymbol: nil)
+            #expect(indicator.symbol == PageInfoIndicator.searchSymbol, "\(address) focused \(isFocused): \(indicator.symbol)")
+            #expect(indicator.label == nil, "\(address) focused \(isFocused): label \(String(describing: indicator.label))")
+            #expect(!indicator.isTriggerable, "\(address): an empty field opens no page info")
+        }
     }
 
     /// The drawn bar: the chip is icon-only, as wide as google.com's, with no visible text.
