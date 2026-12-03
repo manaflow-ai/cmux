@@ -27,8 +27,8 @@ rows() { printf '%s\n' "$@" | tr '|' '\037' > "$tmp/rows"; }
 decide() { : > "$tmp/gh.log"; bash "$script" 500 feat-cmux-next; }
 expect() { # expect RUN WHY_SUBSTRING
   local out; out="$(decide)"
-  grep -qx "run=$1" <<<"$out" || fail "want run=$1 ($2): $out"
-  grep -q "^why=.*$2" <<<"$out" || fail "want why naming '$2': $out"
+  grep -qx "run=$1" < <(printf '%s\n' "$out") || fail "want run=$1 ($2): $out"
+  grep -q "^why=.*$2" < <(printf '%s\n' "$out") || fail "want why naming '$2': $out"
 }
 
 # 1. No run in the window: this one repairs; the read asks for push runs on the branch since now - 120 min.

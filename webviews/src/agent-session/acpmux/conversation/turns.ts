@@ -2517,8 +2517,9 @@ function shapeTurn(
   // later prompt picks one of its answers or the person moves on past a later card
   // (`settleNextSteps`), whatever turns come between. Read once per ended turn, never while the turn
   // runs. A turn that stopped or failed keeps the ask in its prose.
-  // The agent's wrap-up call goes before a tagged ask in its prose, and stays as the turn's recap
-  // once a prompt follows. A recap alone needs no reply to wait for.
+  // The agent's wrap-up question goes before a tagged ask in its prose. A wrap-up with no question
+  // is still the turn's card, drawn as nothing (NextStepCard.tsx): it takes back an earlier question
+  // and settles older cards, but the agent's recap is its answer's own prose.
   // Another agent's message that opens the next turn answers nothing: the question was the person's
   // to answer, and it stays theirs (Leo, 2026-11-06, on a question the next agent's message took
   // back: "we want to keep these things rendered, and perhaps persistent at the bottom").

@@ -5,7 +5,6 @@ import * as watch from "../layoutWatch";
 import type { AcpmuxRow } from "../model";
 import { useFold } from "./fold";
 import { NextStepCard } from "./NextStepCard";
-import { pinnedAsk } from "./nextStepAsk";
 import { answeredAsks, askKey, subscribeAnswers } from "./waitingAskStore";
 import "./PendingAsks.css";
 
@@ -170,7 +169,7 @@ export const PendingAsks = memo(function PendingAsks({
             <NextStepCard
               onDismiss={() => onDismiss(askKey(row))}
               className="ui-glass ui-glass-floats acpmux-stack-material"
-              ask={pinnedAsk(step.ask)}
+              ask={step.ask}
               onAnswer={onAnswer}
               blocked={blocked}
               registerKey={row === keyHolder ? registerKey : undefined}

@@ -1,5 +1,4 @@
 #if os(iOS)
-import CmuxMobileDiff
 import SwiftUI
 import UIKit
 
@@ -34,7 +33,6 @@ final class SubagentTranscriptHost: UIViewController, UIScrollViewDelegate {
         let surface = AgentChatSurface()
         // Laid out at once by this host: nothing is built before the width comes.
         list = ChatTranscriptList(store: store, surface: surface, source: source, waitsForWidth: true)
-        list.foldsWork = false
         // Opens on the end of a running subagent (following it), on the top of a finished one.
         follow = SubagentFollow(follows: running())
         super.init(nibName: nil, bundle: nil)
@@ -142,19 +140,16 @@ struct SubagentTranscriptRepresentable: UIViewControllerRepresentable {
     let store: AgentChatStore
     let subagentID: String
     var probe: FollowProbe?
-    var openFile = OpenFileAction { _, _ in }
     /// A subagent row tapped in a nested-subagent card.
     let open: (String) -> Void
 
     func makeUIViewController(context: Context) -> SubagentTranscriptHost {
         let host = SubagentTranscriptHost(store: store, subagentID: subagentID, probe: probe)
-        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
         return host
     }
 
     func updateUIViewController(_ host: SubagentTranscriptHost, context: Context) {
-        host.list.context.openFile = openFile
         host.list.context.openSubagent = open
     }
 }

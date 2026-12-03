@@ -6,8 +6,6 @@ import UIKit
 struct CardMenuEntry {
     var title: String
     var symbol: String
-    /// Set: `symbol` is a custom symbol in this bundle's asset catalog (`TabsKitMenuItem.symbolBundle`).
-    var symbolBundle: Bundle? = nil
     var destructive = false
     var action: () -> Void
 }
@@ -38,6 +36,9 @@ struct CardInteraction: UIViewRepresentable {
     /// under its lifted preview meanwhile (Safari; the system does not hide
     /// a card whose preview is drawn separately).
     var onMenu: (Bool) -> Void = { _ in }
+    /// A finger came down on the card, or the card lifted into its menu: the
+    /// tab's content can start now (`TabsDataSource.warmAhead`).
+    var onTouchDown: () -> Void = {}
     var onTap: () -> Void
     var onPan: (CardSwipePhase) -> Void
     var onDragStart: () -> Void
@@ -96,7 +97,10 @@ struct CardInteraction: UIViewRepresentable {
         }
 
         func gestureRecognizer(_ g: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-            if g === panRecognizer { touchDown = touch.location(in: nil) }
+            if g === panRecognizer {
+                touchDown = touch.location(in: nil)
+                owner?.onTouchDown()
+            }
             return true
         }
 
@@ -133,7 +137,7 @@ struct CardInteraction: UIViewRepresentable {
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil, actionProvider: { _ in
                 let groups = sections.map { group in
                     UIMenu(options: .displayInline, children: group.map { e in
-                        UIAction(title: e.title, image: e.symbolBundle.flatMap { UIImage(named: e.symbol, in: $0, with: nil) } ?? UIImage(systemName: e.symbol),
+                        UIAction(title: e.title, image: UIImage(systemName: e.symbol),
                                  attributes: e.destructive ? .destructive : []) { _ in e.action() }
                     })
                 }
@@ -168,6 +172,7 @@ struct CardInteraction: UIViewRepresentable {
                                     animator: (any UIContextMenuInteractionAnimating)?) {
             menuActive = true
             owner?.onMenu(true)
+            owner?.onTouchDown()
             // The card's own recognizers let go of the touch that opened the
             // menu (a swipe that began meanwhile never acts on it, and a
             // pending tap must not hold the touch the menu now tracks).

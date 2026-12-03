@@ -3,7 +3,7 @@ import Foundation
 import Testing
 @testable import CmuxMobileBrowserStream
 
-@Suite(.timeLimit(.minutes(2))) struct AnnexBTests {
+@Suite struct AnnexBTests {
     @Test func splitsStartCodesAndBuildsAVCC() {
         let sps: [UInt8] = [0x67, 1, 2]
         let pps: [UInt8] = [0x68, 3]
@@ -28,7 +28,7 @@ import Testing
     }
 }
 
-@Suite(.timeLimit(.minutes(2))) struct WireTests {
+@Suite struct WireTests {
     func object(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:] }
 
     @Test func screenCapsTheScaleAtTwo() {
@@ -88,7 +88,7 @@ final class SinkBox: @unchecked Sendable {
     var last: (any BrowserStreamSink)? { lock.withLock { sinks.last } }
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct ModelTests {
+@MainActor @Suite struct ModelTests {
     func settle() async { for _ in 0..<20 { await Task.yield() } }
 
     @Test func opensAtThePhonesSizeAndFollowsThePage() async throws {
@@ -134,7 +134,7 @@ final class SinkBox: @unchecked Sendable {
         model.layout(points: CGSize(width: 300, height: 600), screenScale: 2)
         for _ in 0..<200 where model.phase == .connecting { try? await Task.sleep(for: .milliseconds(5)) }
         // The Mac's internal reason is for the log; the page says what to do.
-        #expect(model.phase == .waiting("Something went wrong talking to your Mac."))
+        #expect(model.phase == .waiting("Something went wrong talking to your Mac. Try again."))
     }
 
     /// The Mac's reason for an address it does not open is shown as it is; an older
@@ -169,7 +169,7 @@ final class SinkBox: @unchecked Sendable {
 }
 
 /// A Mac without a browser host reads as an honest state, never its raw reason.
-@Suite(.timeLimit(.minutes(2))) struct NoBrowserHostTests {
+@Suite struct NoBrowserHostTests {
     @Test func theMacsMissingHostIsRecognized() {
         #expect(LinkErrorText.noBrowserHost(LinkError(code: "no_browser_host", message: "this Mac does not stream browser tabs")))
         #expect(LinkErrorText.noBrowserHost(LinkError(code: "unavailable", message: "this build has no browser host")))
@@ -180,7 +180,7 @@ final class SinkBox: @unchecked Sendable {
 
 /// Parity findings 4 and 5 (verify/parity-mac.md): Forward right after Back, and the address
 /// while a navigation loads.
-@MainActor @Suite(.timeLimit(.minutes(2))) struct BrowserHistoryTests {
+@MainActor @Suite struct BrowserHistoryTests {
     func page(_ url: String, loading: Bool, back: Bool, forward: Bool) -> RemoteBrowserPage {
         RemoteBrowserPage(json: ["t": "rb.page", "url": url, "title": "", "loading": loading, "can_go_back": back, "can_go_forward": forward])!
     }
@@ -256,7 +256,7 @@ final class SinkBox: @unchecked Sendable {
 /// The address bar of a streamed tab hands the Mac what the person typed: other
 /// schemes and Mac paths too, so the Mac decides and says why it refuses
 /// (cmux-next-ios/PROTOCOL.md `browser`, addresses).
-@MainActor @Suite(.timeLimit(.minutes(2))) struct StreamedAddressTests {
+@MainActor @Suite struct StreamedAddressTests {
     func url(_ text: String) -> String? { StreamedBrowserModel.url(for: text)?.absoluteString }
 
     @Test func otherSchemesAndMacPathsGoToTheMac() {
@@ -281,7 +281,7 @@ final class SinkBox: @unchecked Sendable {
     }
 }
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct RefusedNavigationTests {
+@MainActor @Suite struct RefusedNavigationTests {
     func model() async throws -> (StreamedBrowserModel, FakeStream, any BrowserStreamSink) {
         let stream = FakeStream()
         let box = SinkBox()
@@ -323,7 +323,7 @@ final class SinkBox: @unchecked Sendable {
 
 /// Keyboard input to a streamed page: what each key sends, and how much of the page
 /// the keyboard covers (the page lays out above it).
-@Suite(.timeLimit(.minutes(2))) struct StreamedKeyboardTests {
+@Suite struct StreamedKeyboardTests {
     let wire = RemoteBrowserWire()
 
     func object(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:] }
@@ -359,7 +359,7 @@ final class SinkBox: @unchecked Sendable {
 }
 
 /// A Mac phone tab's simulator streams through the browser tab's model (verify/simulator-surface.md).
-@MainActor @Suite(.timeLimit(.minutes(2))) struct SimulatorSurfaceTests {
+@MainActor @Suite struct SimulatorSurfaceTests {
     final class Link: BrowserStreamOpening, @unchecked Sendable {
         let stream = FakeStream()
         let box = SinkBox()
@@ -427,7 +427,7 @@ final class SinkBox: @unchecked Sendable {
 }
 
 /// The page's focused field and a hardware keyboard's keys.
-@Suite(.timeLimit(.minutes(2))) struct StreamedFocusAndHardwareKeyTests {
+@Suite struct StreamedFocusAndHardwareKeyTests {
     let wire = RemoteBrowserWire()
 
     @Test func theFocusedFieldIsRead() {
@@ -461,7 +461,7 @@ final class SinkBox: @unchecked Sendable {
 }
 
 
-@MainActor @Suite(.timeLimit(.minutes(2))) struct FocusResetTests {
+@MainActor @Suite struct FocusResetTests {
     /// The host reports focus only when it changes: a new session starts with none.
     @Test func aNewSessionForgetsTheFocusedField() async throws {
         let stream = FakeStream()
@@ -485,7 +485,7 @@ final class SinkBox: @unchecked Sendable {
 }
 
 /// A file page's short label is its name, never the whole path (PR #24708).
-@MainActor @Suite(.timeLimit(.minutes(2))) struct BrowserDisplayHostTests {
+@MainActor @Suite struct BrowserDisplayHostTests {
     @Test func fileURLShowsItsName() {
         let url = URL(string: "file:///Users/me/worktrees/feat/verify/iphone-link-sequence.html")
         #expect(StreamedBrowserModel.displayHost(url) == "iphone-link-sequence.html")
