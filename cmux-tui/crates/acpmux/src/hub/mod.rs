@@ -509,7 +509,6 @@ pub mod transfer_park;
 pub mod transfer_pull;
 mod transfer_secrets;
 mod transfer_watch;
-pub(crate) use transfer_watch::MoveCancel;
 #[cfg(test)]
 mod translator_queue_tests;
 #[cfg(all(test, unix))]

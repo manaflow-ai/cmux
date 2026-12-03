@@ -850,43 +850,34 @@ mod tests {
     }
 }
 
-/// What a Cancel of a frozen chat's move did ([`Hub::cancel_unread_move`]).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum MoveCancel {
-    /// The move ended here: the chat runs here again.
-    Ended,
-    /// Every file of its bundle was read: the target may hold the chat already (the cut-over),
-    /// so only the target can say where it is. The move runs out.
-    PastCutOver,
-    /// The chat is not frozen for a move.
-    NotFrozen,
-}
-
 impl Hub {
     /// A person's Cancel of the move that froze `session` (`_acpmux/place_cancel`). Before the
     /// cut-over (any file of its bundle still unread, so no target can have finished it, as the
     /// gone client's watch reasons) the move aborts here with reason `cancelled`; its driver's
     /// next read or commit is refused. Under [`PAGES`], so no read slips past the check.
-    pub(crate) fn cancel_unread_move(self: &Arc<Self>, session: &Arc<Session>) -> MoveCancel {
-        let Some(transfer_id) = session.moving() else { return MoveCancel::NotFrozen };
+    /// True when it is past the cut-over (every file of its bundle read, so the target may hold
+    /// the chat already and only it can say where it is): the move runs out. False when the move
+    /// ended here, or the chat is not frozen for one.
+    pub(crate) fn cancel_unread_move(self: &Arc<Self>, session: &Arc<Session>) -> bool {
+        let Some(transfer_id) = session.moving() else { return false };
         if !names_a_move(&transfer_id) || session.read_meta(|m| m.moved_to.clone()).is_some() {
-            return MoveCancel::PastCutOver;
+            return true;
         }
         let dir = transfers_dir().join(&transfer_id);
         let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
         // No bundle yet reads as unread: nothing of it can have reached a target.
         if fully_read(&dir) == Some(true) {
-            return MoveCancel::PastCutOver;
+            return true;
         }
         let Some(epoch) = Self::stalled_move_epoch(session, &transfer_id, &dir) else {
-            return MoveCancel::PastCutOver;
+            return true;
         };
         match self.transfer_abort_with_epoch(session, &transfer_id, Some("cancelled"), Some(epoch))
         {
-            Ok(_) => MoveCancel::Ended,
+            Ok(_) => false,
             Err(e) => {
                 tracing::warn!(session = %session.id, transfer_id, "a cancelled move did not end: {}", e.message);
-                if session.moving().is_none() { MoveCancel::Ended } else { MoveCancel::PastCutOver }
+                session.moving().is_some()
             }
         }
     }
