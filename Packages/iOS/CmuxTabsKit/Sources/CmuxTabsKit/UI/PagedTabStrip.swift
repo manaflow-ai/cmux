@@ -40,9 +40,16 @@ struct PagedTabStrip: View {
     var onRelease: (Int) -> Void
     /// The active chip was tapped (the page menu, or the address field of a web page).
     var onActiveTap: () -> Void
-    /// New Tab is a page a swipe reaches (`TabsKitDevSwitch.newTabWarmKey`); else a swipe stops
-    /// at the last tab and the New Tab chip only takes a tap.
+    /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
+    /// the last tab and the New Tab chip only takes a tap.
     var newTabIsPage = false
+    /// The New Tab chip's menu, open while non-nil: the new-tab kinds, in a popover anchored to the
+    /// chip (Aziz, 2026-12-02: "once we roll to the new tab chip, the new tab chip surfaces a menu
+    /// with options to choose from for the new tab").
+    var newTabMenu: [TabsKitNewTabOption]? = nil
+    var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
+    /// The menu went away without a pick (a tap outside it).
+    var onNewTabMenuDismiss: () -> Void = {}
 
     @Environment(\.tabsKitTheme) private var theme
     @State private var widths: [String: CGFloat] = [:]
@@ -96,7 +103,12 @@ struct PagedTabStrip: View {
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
         .highPriorityGesture(drag)
-        .onChange(of: activeID) { _, _ in if dragBase == nil { rest() } }
+        .onChange(of: activeID) { old, _ in
+            guard dragBase == nil else { return }
+            // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
+            // the swipe spring rather than jump.
+            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
+        }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } }
         .onChange(of: dragLive) { _, live in
@@ -158,7 +170,7 @@ struct PagedTabStrip: View {
         return d < 0 ? "\(abs(d)) to the left" : "\(d) to the right"
     }
 
-    /// The last page a drag reaches: New Tab's page after the last tab (`newTabIsPage`; Aziz,
+    /// The last page a drag reaches: the New Tab chip after the last tab (`newTabIsPage`; Aziz,
     /// 2026-12-01: "the new tab functionality comes up after the last tab"), else the last tab.
     private var lastDragPage: Int {
         let last = entries.count - 1
@@ -185,8 +197,8 @@ struct PagedTabStrip: View {
         Button {
             guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
             if isActive {
-                // New Tab's page has no menu or address of its own.
-                if !entry.isNewTab { onActiveTap() }
+                // The New Tab chip the strip rests on opens its menu again.
+                if entry.isNewTab { go(to: index) } else { onActiveTap() }
             } else {
                 trace = "tap \(index) from \(activeIndex)"
                 go(to: index)
@@ -229,6 +241,8 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
+                                 onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }
 
     private func label(_ entry: StripEntry) -> String {
@@ -236,6 +250,60 @@ struct PagedTabStrip: View {
         case .tab(let tab): tab.title.isEmpty ? "Untitled" : tab.title
         case .newTab: "New Tab"
         }
+    }
+}
+
+/// The New Tab chip's menu: a popover anchored to the chip, one row per new-tab kind (the rows
+/// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
+struct NewTabChipMenu: ViewModifier {
+    static let identifier = "tabs.newTabMenu"
+
+    var isNewTab: Bool
+    var options: [TabsKitNewTabOption]?
+    var onPick: (TabsKitNewTabOption) -> Void
+    var onDismiss: () -> Void
+
+    @Environment(\.tabsKitTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if isNewTab {
+            content.popover(isPresented: Binding(get: { options != nil }, set: { if !$0 { onDismiss() } }),
+                            attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                menu.presentationCompactAdaptation(.popover)
+            }
+        } else {
+            content
+        }
+    }
+
+    private var menu: some View {
+        VStack(spacing: 0) {
+            ForEach(Array((options ?? []).enumerated()), id: \.element.id) { index, option in
+                if index > 0 { Divider().padding(.leading, 52) }
+                Button { onPick(option) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: option.systemImage)
+                            .font(.system(size: 17, weight: .regular))
+                            .frame(width: 24)
+                        Text(option.title)
+                            .font(.system(size: 17))
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                    }
+                    .foregroundStyle(theme.colors.label)
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("\(Self.identifier).\(option.id)")
+            }
+        }
+        .frame(width: 270)
+        .padding(.vertical, 6)
+        .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(Self.identifier)
     }
 }
 
