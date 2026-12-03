@@ -59,7 +59,7 @@ POOL_TERMINAL_FALLBACK = re.compile(
 PAID_OVERFLOW_GATE = "CI_PAID_MACOS_OVERFLOW"
 
 # Runner variables whose purpose is the paid overflow path, and the free label
-# each must fall back to (the "Intended steady state" in docs/ci-runners.md).
+# each must fall back to (the "Fallback baked into the workflow" in docs/ci-runners.md).
 # Each selects a lane that runs on every push to main or in the merge queue,
 # where nobody is watching a check name closely enough to notice the pool
 # changed under it. The fallback is pinned because a gate with the wrong
