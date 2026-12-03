@@ -485,6 +485,9 @@ final class ChatNativeLayouts {
             entries = [:]
             queued = [:]
             generation &+= 1
+            #if DEBUG
+            forgetHeld()
+            #endif
         }
     }
     private var entries: [String: Entry] = [:]
@@ -511,6 +514,9 @@ final class ChatNativeLayouts {
         entries = [:]
         queued = [:]
         generation &+= 1
+        #if DEBUG
+        forgetHeld()
+        #endif
     }
 
     func retain(_ ids: Set<String>) {
@@ -550,6 +556,45 @@ final class ChatNativeLayouts {
         return layout
     }
 
+    #if DEBUG
+    /// Tests: rows whose off-main layout waits for ``releaseHeld()``, as a slow host's late batch
+    /// does, on demand instead of by chance.
+    var hold: ((String) -> Bool)?
+    private var held: [String: Job] = [:]
+    private var heldReady: (@MainActor ([String]) -> Void)?
+    var heldCount: Int { held.count }
+
+    private func forgetHeld() {
+        held = [:]
+        heldReady = nil
+    }
+
+    /// Lays the held rows out off the main thread now, in one batch run, and holds no more.
+    func releaseHeld() {
+        hold = nil
+        let jobs = Array(held.values)
+        held = [:]
+        guard let ready = heldReady, !jobs.isEmpty else { return }
+        heldReady = nil
+        prepare(jobs, urgent: false, ready: ready)
+    }
+    #endif
+
+    /// The jobs to lay out now: in DEBUG, without the rows a test holds back (``hold``).
+    private func holdingBack(_ jobs: [Job], ready: @escaping @MainActor ([String]) -> Void) -> [Job] {
+        #if DEBUG
+        guard let hold else { return jobs }
+        var now: [Job] = []
+        for job in jobs {
+            if hold(job.id) { held[job.id] = job } else { now.append(job) }
+        }
+        heldReady = ready
+        return now
+        #else
+        return jobs
+        #endif
+    }
+
     /// Rows in the first off-main batch; each next one is twice the last, up to `batchLimit` (few
     /// landings, so few reloads, on a long transcript). A batch is the most a superseded environment
     /// still lays out: a width change (a rotation, a Split View or Stage Manager resize, each step of
@@ -564,7 +609,8 @@ final class ChatNativeLayouts {
     func prepare(_ jobs: [Job], urgent: Bool, ready: @escaping @MainActor ([String]) -> Void) {
         guard let environment else { return }
         let generation = generation
-        let fresh = jobs.filter { queued[$0.id] != Queued(generation: generation, revision: $0.revision, expanded: $0.expanded) }
+        let fresh = holdingBack(jobs.filter { queued[$0.id] != Queued(generation: generation, revision: $0.revision, expanded: $0.expanded) },
+                                ready: ready)
         guard !fresh.isEmpty else { return }
         for job in fresh { queued[job.id] = Queued(generation: generation, revision: job.revision, expanded: job.expanded) }
         Task { [weak self] in
