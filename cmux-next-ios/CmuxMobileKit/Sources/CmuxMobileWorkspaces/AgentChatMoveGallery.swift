@@ -80,7 +80,6 @@ public struct AgentChatMoveGallery: View {
             }
             .padding(.vertical, 60)
         }
-        .accessibilityIdentifier("chatMoveGallery")
         .background(CmuxMobileTheme.standard.colors.bg.color)
     }
 
