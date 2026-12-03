@@ -147,3 +147,36 @@ fn an_install_from_a_card_the_app_changed_since_is_refused() {
     store.requested.insert("workspace:write".into());
     assert_eq!(install_with(&store, false, Some(card)).unwrap_err(), Reject::ScopesChanged);
 }
+
+/// One click installs an app only when its card grants nothing past the tier defaults (read
+/// scopes, the tier's sandbox): then no scope goes undisclosed. Anything more (a write scope, a
+/// `net:` host, a read scope that turns the sandbox off) needs the native consent sheet, which
+/// lists it (base red: no rule; every App Store click installed with the card's full scopes).
+#[test]
+fn an_app_installs_in_one_click_only_when_its_card_grants_no_more_than_the_defaults() {
+    let with = |tier: Tier, scopes: &[&str]| Facts {
+        tier,
+        source: Source::Bundled,
+        requested: scopes.iter().map(|s| s.to_string()).collect(),
+        optional: Default::default(),
+    };
+    assert!(with(Tier::Unverified, &["workspace:read"]).installs_in_one_click());
+    assert!(
+        !with(Tier::Unverified, &["workspace:read", "net:api.open-meteo.com"])
+            .installs_in_one_click()
+    );
+    assert!(!with(Tier::Unverified, &["effect:write"]).installs_in_one_click(), "a write scope");
+    assert!(
+        !with(Tier::Unverified, &["integration:github:read"]).installs_in_one_click(),
+        "a read scope that reaches out turns the sandbox off: the sheet says so"
+    );
+    assert!(
+        with(Tier::Unverified, &["workspace:read"]).installs_in_one_click()
+            && facts(Tier::Unverified, Source::Bundled).optional.contains("settings:read"),
+        "optional scopes are never granted by one click"
+    );
+    assert!(
+        with(Tier::Verified, &["workspace:read", "net:api.open-meteo.com"]).installs_in_one_click(),
+        "a verified app's defaults are its requested scopes"
+    );
+}
