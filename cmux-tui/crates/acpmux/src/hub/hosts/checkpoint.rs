@@ -37,6 +37,15 @@
 //! background when its host starts (`prime_adoption_checkpoint`), or when a daemon reads its log
 //! with no host of it running (`journal.rs` `checkpoint_after_load`, saved under `UNSTARTED`),
 //! so no restart reads its whole log.
+//!
+//! Whether a host started at or before the checkpoint's record is kept in it (`started`, every
+//! incarnation whose `host_started` the fold stepped), not read again: each read of a checkpoint
+//! for a new host scanned every `host_started` copy of the log (`started_through`), and each host
+//! start read and parsed the checkpoint to learn whether to prime one. On a profile of a loaded
+//! daemon (2026-11-30) that path was about 45% of its CPU (`Hub::adoption_checkpoint` ->
+//! `scan_kinds` -> `scan_segment`). A checkpoint saved before it kept them is scanned once, and
+//! its next save keeps them. A host start whose chat's checkpoint this daemon saved or read,
+//! unchanged since and serving the new host, primes nothing and reads nothing (`Known`).
 
 use super::super::processes::SavedProcesses;
 use super::journal::{EnvFold, HostSeqFold, WorkFold};
@@ -133,6 +142,11 @@ pub(super) struct Checkpoint {
     /// adoption reads the table from the log's copies, then keeps it.
     #[serde(default)]
     pub(super) processes: Option<SavedProcesses>,
+    /// Every incarnation whose `host_started` is at `seq` or before, sorted: whether a host
+    /// started through it, read without the log. None in a checkpoint saved before it was kept
+    /// (`started_through` scans the log's copies then).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) started: Option<Vec<String>>,
 }
 
 /// What the folds read besides the log; a checkpoint is good only under the same.
@@ -204,7 +218,23 @@ impl Checkpoint {
             unstarted,
             unstarted_same: false,
             processes: None,
+            started: None,
         }
+    }
+
+    /// With the incarnations started through its record (`started`).
+    pub(super) fn with_started(
+        mut self,
+        started: Option<std::collections::BTreeSet<String>>,
+    ) -> Self {
+        self.started = started.map(|s| s.into_iter().collect());
+        self
+    }
+
+    /// Whether `incarnation` started at or before its record; None when it does not know.
+    fn knows_started(&self, incarnation: &str) -> Option<bool> {
+        let started = self.started.as_ref()?;
+        Some(started.binary_search_by(|i| i.as_str().cmp(incarnation)).is_ok())
     }
 
     /// Takes `unstarted` out when it is the same as `folds` (marking `unstarted_same`), for the
@@ -250,6 +280,8 @@ impl Hub {
         incarnation: &str,
         inputs: &FoldInputs,
     ) -> Option<Checkpoint> {
+        #[cfg(test)]
+        CHECKPOINT_READS.with(|n| n.set(n.get() + 1));
         let bytes = self.store.adoption_checkpoint(&session.id)?;
         let mut point: Checkpoint = serde_json::from_slice(&bytes).ok()?;
         drop(bytes);
@@ -258,10 +290,15 @@ impl Hub {
             point.unstarted = Some(point.folds.clone());
             point.unstarted_same = false;
         }
+        let known = Known::of(&point, self.store.compacted_seq(&session.id));
         if point.incarnation != incarnation {
             // Another host's: its folds before any start of this one are this one's.
             point.unstarted.as_ref()?;
-            if self.started_through(session, incarnation, point.seq) {
+            let started = match point.knows_started(incarnation) {
+                Some(started) => started,
+                None => self.started_through(session, incarnation, point.seq),
+            };
+            if started {
                 return None;
             }
             // Left out as the same, they are its folds already: no second copy.
@@ -278,12 +315,69 @@ impl Hub {
             || self.store.log_stamp(&session.id).ok() != Some(point.stamp)
             || session.read_meta(|m| m.fork_seq).is_some()
         {
+            Known::forget(&session.id);
             return None;
         }
         let record = self.record_at(session, point.seq)?;
         let digest = crate::sha256::sha256_hex(&serde_json::to_vec(&record).ok()?);
-        (record.at == point.at && record.kind == point.kind && digest == point.digest)
-            .then_some(point)
+        if record.at == point.at && record.kind == point.kind && digest == point.digest {
+            Known::keep(&session.id, known);
+            Some(point)
+        } else {
+            Known::forget(&session.id);
+            None
+        }
+    }
+
+    /// Whether `session`'s checkpoint, as this daemon last saved or read it, still serves host
+    /// `incarnation`'s adoption: the log was not changed in place or compacted since, the folds'
+    /// inputs are the same, and it is that host's, or one with unstarted folds that knows the
+    /// host did not start through it. A host start then has nothing to prime and reads nothing;
+    /// any doubt reads the checkpoint (`adoption_checkpoint`).
+    pub(super) fn known_serves(
+        &self,
+        session: &Session,
+        incarnation: &str,
+        inputs: &FoldInputs,
+    ) -> bool {
+        let id = &session.id;
+        let known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(k) = known.get(id) else { return false };
+        k.stamp == self.store.log_stamp(id).ok()
+            && k.compacted == self.store.compacted_seq(id)
+            && k.inputs == *inputs
+            && k.boot == acpmux_core::boot::system_boot_id()
+            && k.seq <= session.seq.load(Ordering::SeqCst)
+            && (k.incarnation == incarnation
+                || (k.unstarted
+                    && k.started.as_ref().is_some_and(|s| {
+                        s.binary_search_by(|i| i.as_str().cmp(incarnation)).is_err()
+                    })))
+    }
+
+    /// Every incarnation whose `host_started` `session`'s log holds at `through` or before (from
+    /// its kind copies): once per chat whose checkpoint was saved before it kept them. None when
+    /// that does not read.
+    pub(super) fn started_set(
+        &self,
+        session: &Session,
+        through: u64,
+    ) -> Option<std::collections::BTreeSet<String>> {
+        #[cfg(test)]
+        STARTED_SCANS.with(|n| n.set(n.get() + 1));
+        let mut started = std::collections::BTreeSet::new();
+        self.store
+            .scan_kinds(&session.id, &["host_started"], &mut |e| {
+                if e.seq <= through
+                    && e.dir == "mux"
+                    && let Some(i) = e.msg.get("incarnation").and_then(Value::as_str)
+                {
+                    started.insert(i.to_owned());
+                }
+                e.seq <= through
+            })
+            .ok()?;
+        Some(started)
     }
 
     /// Whether `session`'s log holds a `host_started` of `incarnation` at `through` or before
@@ -292,6 +386,8 @@ impl Hub {
         if incarnation == UNSTARTED {
             return false;
         }
+        #[cfg(test)]
+        STARTED_SCANS.with(|n| n.set(n.get() + 1));
         let mut started = false;
         let read = self.store.scan_kinds(&session.id, &["host_started"], &mut |e| {
             started |= e.seq <= through
@@ -327,23 +423,30 @@ impl Hub {
                 }
                 priming.push(session.id.clone());
             }
-            crate::qos::background(|| {
-                let inputs = hub.fold_inputs(&session);
-                if !hub.shutting_down()
-                    && hub.adoption_checkpoint(&session, &incarnation, &inputs).is_none()
-                {
-                    hub.catch_up(&session);
-                    let settled = hub.settled_seq(&session);
-                    if let Some(point) = hub.fold_checkpoint(&session, &incarnation, settled) {
-                        let _ = hub.save_adoption_checkpoint(&session, point);
-                    }
-                }
-            });
+            crate::qos::background(|| hub.prime_now(&session, &incarnation));
             PRIMING
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .retain(|id| *id != session.id);
         });
+    }
+
+    /// One host start's check, on the calling thread: a checkpoint that serves `incarnation`
+    /// (known from this daemon's last save or read, else read and verified) primes nothing;
+    /// otherwise the log is folded to a new one. `prime_adoption_checkpoint` runs it in the
+    /// background; the host-start bench runs it inline.
+    pub(in crate::hub) fn prime_now(&self, session: &Arc<Session>, incarnation: &str) {
+        let inputs = self.fold_inputs(session);
+        if !self.shutting_down()
+            && !self.known_serves(session, incarnation, &inputs)
+            && self.adoption_checkpoint(session, incarnation, &inputs).is_none()
+        {
+            self.catch_up(session);
+            let settled = self.settled_seq(session);
+            if let Some(point) = self.fold_checkpoint(session, incarnation, settled) {
+                let _ = self.save_adoption_checkpoint(session, point);
+            }
+        }
     }
 
     /// Saves `point` for `session`'s next adoption. A failed write leaves the last one, which is
@@ -376,9 +479,14 @@ impl Hub {
             point.unstarted_same = false;
             let Ok(bytes) = written else { return };
             let len = bytes.len() as u64;
+            let known = Known::of(point, self.store.compacted_seq(&session.id));
             match self.store.save_adoption_checkpoint(&session.id, bytes) {
-                Ok(()) => note_saved_bytes(&session.id, len),
+                Ok(()) => {
+                    note_saved_bytes(&session.id, len);
+                    Known::keep(&session.id, known);
+                }
                 Err(error) => {
+                    Known::forget(&session.id);
                     tracing::debug!(session = %session.id, "adoption checkpoint not saved: {error:#}");
                 }
             }
@@ -386,4 +494,55 @@ impl Hub {
         save(&mut point);
         point.processes
     }
+}
+
+/// What this daemon last saved or read whole of a chat's checkpoint (`Hub::known_serves`): the
+/// facts a host start's check reads, so it does not read and parse the file (tens of MB in a
+/// long chat) on every start.
+struct Known {
+    stamp: Option<u64>,
+    compacted: Option<u64>,
+    boot: u64,
+    seq: u64,
+    incarnation: String,
+    inputs: FoldInputs,
+    unstarted: bool,
+    started: Option<Vec<String>>,
+}
+
+static KNOWN: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<String, Known>>> =
+    std::sync::LazyLock::new(Default::default);
+
+impl Known {
+    fn of(point: &Checkpoint, compacted: Option<u64>) -> Self {
+        Self {
+            stamp: Some(point.stamp),
+            compacted,
+            boot: point.boot,
+            seq: point.seq,
+            incarnation: point.incarnation.clone(),
+            inputs: point.inputs.clone(),
+            unstarted: point.unstarted.is_some() || point.unstarted_same,
+            started: point.started.clone(),
+        }
+    }
+
+    fn keep(id: &str, known: Self) {
+        KNOWN
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(id.to_owned(), known);
+    }
+
+    fn forget(id: &str) {
+        KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner).remove(id);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Checkpoint files this thread read (`Hub::adoption_checkpoint`), and `host_started` scans
+    /// of the log (`Hub::started_through`, `Hub::started_set`).
+    pub(super) static CHECKPOINT_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    pub(super) static STARTED_SCANS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }

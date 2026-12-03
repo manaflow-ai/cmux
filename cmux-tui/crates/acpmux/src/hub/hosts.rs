@@ -1586,5 +1586,8 @@ struct HostStartFailed {
 }
 
 #[cfg(test)]
+#[path = "hosts_start_bench_tests.rs"]
+mod hosts_start_bench_tests;
+#[cfg(test)]
 #[path = "hosts_tests.rs"]
 mod hosts_tests;
