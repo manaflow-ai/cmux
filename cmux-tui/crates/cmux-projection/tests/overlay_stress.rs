@@ -789,7 +789,7 @@ fn one_directory_under_racing_creates_renames_and_deletes() {
                     attr.kind,
                     attr.upper,
                     overlay.lookup(dir, name),
-                    overlay.explain(attr.ino, &format!("{DIR}/{name}"))
+                    overlay.explain(attr.ino, &format!("shared/{name}"))
                 )
             });
             assert_eq!(by_ino.kind, attr.kind);
