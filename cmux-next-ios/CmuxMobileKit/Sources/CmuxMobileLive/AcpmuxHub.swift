@@ -2724,6 +2724,9 @@ public final class AcpmuxSessionSource: AgentSessionSource {
             "limit": .number(Double(pageSize)),
             "kinds": kinds,
             "eventStream": .bool(true),
+            // The person reads it here: said outright, as acpmux counts only a said `visible`
+            // as a person looking (its `server/view.rs` `recaps_person`; session recap).
+            "visible": .bool(true),
         ]
         if let version = read.timeBreakdownVersion {
             params["timeBreakdownVersion"] = .string(version)
