@@ -773,7 +773,17 @@ fn one_directory_under_racing_creates_renames_and_deletes() {
             let attr = overlay
                 .lookup(dir, name)
                 .unwrap_or_else(|error| panic!("{name} listed, lookup {error}"));
-            assert_eq!(overlay.getattr(attr.ino).unwrap().kind, attr.kind);
+            let by_ino = overlay.getattr(attr.ino).unwrap_or_else(|error| {
+                panic!(
+                    "{name}: lookup gave ino {} ({:?}, upper {}) and getattr of it fails {error}; \
+                     lookup again: {:?}",
+                    attr.ino,
+                    attr.kind,
+                    attr.upper,
+                    overlay.lookup(dir, name)
+                )
+            });
+            assert_eq!(by_ino.kind, attr.kind);
             out.insert(name.clone(), (attr.kind, attr.size));
         }
         assert_eq!(out.len(), listed.len(), "a name listed twice");
@@ -860,12 +870,13 @@ fn a_big_tree_with_a_small_cache_under_churn() {
                             }
                             (true, 1) => {
                                 if let Ok(attr) = overlay.lookup(top, f) {
-                                    let handle =
-                                        overlay.open_handle(attr.ino, libc::O_RDWR).unwrap();
-                                    overlay
-                                        .write_handle(handle, attr.ino, 0, b"rewritten")
-                                        .unwrap();
-                                    overlay.release(handle);
+                                    // Another thread may delete it first.
+                                    if let Ok(handle) = overlay.open_handle(attr.ino, libc::O_RDWR)
+                                    {
+                                        let _ =
+                                            overlay.write_handle(handle, attr.ino, 0, b"rewritten");
+                                        overlay.release(handle);
+                                    }
                                 }
                             }
                             (_, 2) => {
