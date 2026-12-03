@@ -4,7 +4,7 @@
 # bound and the worst of them (the goal holds it at 2x or under). Leo: "Dev loop at its theoretical ceiling: a
 # measured and simulated bound for edit-to-running (web swap, daemon restart, Swift inject, startup-time loop)
 # published, and the measured p50 within 2x of that bound".
-#   scripts/measure/dev-loop-ceiling.sh OUT [N] [LOOPS] [ARMS]
+#   scripts/measure/dev-loop-ceiling.sh OUT [N] [LOOPS]
 # N: edit rounds per loop (default 5). LOOPS: comma list (default all four). A loop whose script is missing or fails
 # is reported UNMEASURED (its log is OUT/<loop>.log) and the others still run. Exit 0 only when every loop measured.
 set -uo pipefail
@@ -13,13 +13,6 @@ n="${2:-5}"
 loops="${3:-web_swap,daemon_restart,swift_inject,startup_loop}"
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 here="$root/scripts/measure/dev-loop"
-# LOOPS=daemon_ab runs daemon_restart once per build setting (dev-loop/daemon_ab.sh, ARMS its 4th argument). The
-# controller takes only allowlisted scripts and env, so the A/B goes through this one: 2026-11-29 a direct
-# daemon_ab.sh step was refused "script is not on the ci-step allowlist", and CMUX_RUST_LIVE_CARGO_CONFIG as --env
-# "is not on the ci-step allowlist".
-if [[ "$loops" == daemon_ab ]]; then
-  exec "$here/daemon_ab.sh" "$out" "$n" "${4:-}"
-fi
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 cd "$root"

@@ -20,10 +20,6 @@ public struct BrowserPageService: Sendable {
     /// Test-only seam for the direct pixel-capture contract. Production leaves this false because
     /// only cmux-browser-host has the cross-session secret masker required before agent captures.
     let allowsUnsafeCapture: Bool
-    /// CI test builds only (Leo, d-39f32830de: "Allow in CI test builds only"): pixel captures of a
-    /// page served from this machine's loopback address (the gallery's fake pages), never of a remote
-    /// page. Release builds never set it (``BrowserPageService/ciTestCaptureAllowed``).
-    let allowsLoopbackCapture: Bool
 
     /// - Parameters:
     ///   - engine: runs page operations in the app's tabs.
@@ -33,25 +29,22 @@ public struct BrowserPageService: Sendable {
     ///     (hosts without settings) uses the defaults, human motion with a 350 ms cap.
     ///   - mirrors: lists a tab in a second pane (``BrowserTabMirrorHost``); nil serves
     ///     `browser.page.mirror` as unavailable and mirrors no agent tab into Home.
-    ///   - allowsLoopbackCapture: lets `browser.page.screenshot` capture a page served from a
-    ///     loopback address; a CI test build passes ``ciTestCaptureAllowed``, everything else false.
     public init(engine: any BrowserPageEngine, passkeys: BrowserPasskeyRequests? = nil,
                 agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil,
-                mirrors: (any BrowserTabMirrorHost)? = nil, allowsLoopbackCapture: Bool = false) {
+                mirrors: (any BrowserTabMirrorHost)? = nil) {
         self.init(engine: engine, leases: BrowserTabLeases(), passkeys: passkeys, agentMouse: agentMouse,
-                  allowsUnsafeCapture: false, allowsLoopbackCapture: allowsLoopbackCapture, mirrors: mirrors)
+                  allowsUnsafeCapture: false, mirrors: mirrors)
     }
 
     init(engine: any BrowserPageEngine, leases: BrowserTabLeases, passkeys: BrowserPasskeyRequests? = nil,
          agentMouse: (@Sendable () async -> AgentMouseSetting.Value)? = nil, allowsUnsafeCapture: Bool = false,
-         allowsLoopbackCapture: Bool = false, mirrors: (any BrowserTabMirrorHost)? = nil) {
+         mirrors: (any BrowserTabMirrorHost)? = nil) {
         self.engine = engine
         self.leases = leases
         self.passkeys = passkeys
         self.mirrors = mirrors
         self.agentMouse = agentMouse ?? { AgentMouseSetting.fallback }
         self.allowsUnsafeCapture = allowsUnsafeCapture
-        self.allowsLoopbackCapture = allowsLoopbackCapture
     }
 
     public func install(on router: ControlRouter) {

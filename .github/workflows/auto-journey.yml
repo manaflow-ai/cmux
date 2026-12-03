@@ -39,8 +39,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   journey:
@@ -66,14 +65,12 @@ jobs:
             exit 1
           fi
 
-      # feat-cmux-next's own history only, never fetch-depth: 0. That fetched every branch and tag (about 50,000
-      # branches): 18.9 GB once into an empty workspace, over the office line, for one merge-base below.
       - name: Checkout cmux
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: false
-          fetch-depth: 1
+          fetch-depth: 0
 
       # The driver runs from the branch tip; the Mac daemon is built from `ref`, which must be on feat-cmux-next.
       - name: Pick the commit to build
@@ -83,10 +80,6 @@ jobs:
         run: |
           set -euo pipefail
           src="$PWD"
-          if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
-            # The ancestry check needs this branch's commits, not its blobs or any other branch.
-            git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
-          fi
           if [ -n "$AT" ] && [ "$AT" != feat-cmux-next ]; then
             sha="$(git rev-parse --verify --quiet "$AT^{commit}")" || sha=""
             if [ -z "$sha" ]; then echo "::error::no commit $AT in this repository"; exit 1; fi
@@ -190,7 +183,7 @@ jobs:
             ${{ runner.temp }}/auto-journey/auto-journey.json
             ${{ runner.temp }}/auto-journey/s4.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 30
 
       - name: Remove the run's machine and install
         if: always()
@@ -235,15 +228,11 @@ jobs:
             -H "Cache-Control: no-cache" -o "$RUNNER_TEMP/auto-journal-feed.xml" \
             https://files-next.cmux.com/nightly-next/appcast-arm64.xml
 
-      # feat-cmux-next's commits for auto-journal-nightly-artifact.py's merge-base, without blobs or other branches
-      # (fetch-depth: 0 fetched every branch and tag, 4.4 GB into an empty workspace).
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
           submodules: false
-          fetch-depth: 1
-      - name: Fetch feat-cmux-next's history (commits only)
-        run: git fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next
+          fetch-depth: 0
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
@@ -252,7 +241,7 @@ jobs:
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: Install the test's Claude CLI
         timeout-minutes: 5
@@ -272,12 +261,11 @@ jobs:
             --feed-file "$RUNNER_TEMP/auto-journal-feed.xml" \
             --contains 96ee46878c55c81ed64316b870a01cf6e3f2c71f
 
-      # Claude Code talks to the shared model stub (tests/fixtures/model-stub) on the runner's and the Cloud machine's
-      # loopback, with a made-up login whose SHA-256 each stub logs; the script starts both and asserts the match.
-      # No real-model secret reaches this job.
       - name: Recover the test-owned running Claude conversation
         id: recovery
         timeout-minutes: 20
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           receipt="$RUNNER_TEMP/auto-journal-artifact/provenance.json"
@@ -305,4 +293,4 @@ jobs:
             ${{ runner.temp }}/auto-journal-artifact/provenance.json
             ${{ runner.temp }}/auto-journal-recovery/evidence.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 30

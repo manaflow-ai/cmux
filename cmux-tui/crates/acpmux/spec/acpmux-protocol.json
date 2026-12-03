@@ -1185,12 +1185,6 @@
     },
     {
       "kind": "request",
-      "name": "_acpmux/github/write",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
       "name": "_acpmux/worktree/report",
       "params": true,
       "result": true
@@ -1427,12 +1421,6 @@
     {
       "kind": "request",
       "name": "_acpmux/session_files",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/last_replies",
       "params": true,
       "result": true
     },
@@ -2027,12 +2015,6 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_files_call",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/machine_ports_call",
       "params": true,
       "result": true
     },
@@ -3009,6 +2991,12 @@
     },
     {
       "kind": "request",
+      "name": "_acpmux/host_overload",
+      "params": true,
+      "result": true
+    },
+    {
+      "kind": "request",
       "name": "_acpmux/vm_host",
       "params": true,
       "result": true
@@ -3232,12 +3220,6 @@
     {
       "kind": "request",
       "name": "_acpmux/machine_route_probe",
-      "params": true,
-      "result": true
-    },
-    {
-      "kind": "request",
-      "name": "_acpmux/machine_echo",
       "params": true,
       "result": true
     },
@@ -3530,11 +3512,6 @@
     },
     {
       "kind": "notification",
-      "name": "_acpmux/rewound",
-      "params": true
-    },
-    {
-      "kind": "notification",
       "name": "_acpmux/machine_join_progress",
       "params": true
     },
@@ -3600,7 +3577,6 @@
       "additionalProperties": false,
       "properties": {
         "abi": true,
-        "abiMin": true,
         "adopt": true,
         "agentSessionId": true,
         "answeredBy": true,
@@ -3644,7 +3620,6 @@
         "inlineParts": true,
         "interrupt": true,
         "localAppToken": true,
-        "machine": true,
         "mcpServers": true,
         "messageId": true,
         "messageSender": true,
@@ -3676,7 +3651,6 @@
         "requireFullAccess": true,
         "resend": true,
         "restricted": true,
-        "roles": true,
         "route": true,
         "senderHarness": true,
         "senderHarnessChecked": true,
@@ -5953,26 +5927,6 @@
       ],
       "type": "object"
     },
-    "LinkTier": {
-      "description": "How an open link feels to a person typing or chatting over it (`quality`), as a game's ping\nbar says it: `good`, `slow` or `poor`, from its measured round trip and late pings, with\nhysteresis so it does not flap (`peer_link_quality.rs`). Null until the link measured a\nround trip, and while it is not up.",
-      "oneOf": [
-        {
-          "const": "good",
-          "description": "Within 200 ms and 5 % late pings: typing feels local.",
-          "type": "string"
-        },
-        {
-          "const": "slow",
-          "description": "Within 500 ms and 20 % late pings: each keystroke and send visibly waits a little.",
-          "type": "string"
-        },
-        {
-          "const": "poor",
-          "description": "Anything worse: the link is up, but slow enough that it can look stuck.",
-          "type": "string"
-        }
-      ]
-    },
     "LiveListParams": {
       "additionalProperties": false,
       "description": "`_acpmux/live_list` takes no params.",
@@ -6735,7 +6689,7 @@
       "type": "object"
     },
     "PeerStateChanged": {
-      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason`, `nextRetryAt` or `quality`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
+      "description": "`_acpmux/peer_state_changed`, to every watching connection (`_acpmux/watch`) when a peer's\nlink changes (`link`, `carrier`, `cause`, `reason`, `downReason` or `nextRetryAt`), never twice for the same one: a\npeer that is added sends its first state, and one that is removed a last `offline` with\n`error: \"removed\"`. Listed as the `peerStateEvents` feature.",
       "properties": {
         "action": {
           "anyOf": [
@@ -6822,18 +6776,6 @@
           "description": "The peer's name, as in `_acpmux/peers`.",
           "type": "string"
         },
-        "quality": {
-          "anyOf": [
-            {
-              "$ref": "#/types/LinkTier"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "How the open link feels (`good`, `slow` or `poor`), the ping bar a surface draws beside\nit; null while the link is not up, before it measured a round trip, and from an older\nacpmux. A tier this build does not know reads as null."
-        },
         "reason": {
           "anyOf": [
             {
@@ -6880,7 +6822,6 @@
         "link",
         "nextRetryAt",
         "peer",
-        "quality",
         "reason",
         "since",
         "state",
@@ -8786,13 +8727,6 @@
           "items": true,
           "type": "array"
         },
-        "pendingEffort": {
-          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9006,10 +8940,6 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
-        },
-        "taint": {
-          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
-          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [
@@ -9780,13 +9710,6 @@
             "null"
           ]
         },
-        "pendingEffort": {
-          "description": "The resolved effort this new chat will start on, until the harness reports its options.\nUnlike a viewer's remembered chip, this is the owning daemon's answer (also for peers).",
-          "type": [
-            "string",
-            "null"
-          ]
-        },
         "pendingPermissions": {
           "format": "uint64",
           "minimum": 0,
@@ -9997,10 +9920,6 @@
           },
           "description": "Tags that have not expired.",
           "type": "object"
-        },
-        "taint": {
-          "description": "Its taint letters, sorted (RFD 0179 idea 11, `hub/taint.rs`): `A` it ran an admin merge\n(`gh pr merge --admin`), `O` it overrode a guard (`GUARD_OVERRIDE=`, `LAND_JUDGE_OVERRIDE=`),\n`R` it forced a rerun (`gh run rerun --force`). Kept for the session's life, so a report\nabout it says it ran something unusual; empty, and absent from a peer on an older acpmux,\nwhen it did none.",
-          "type": "string"
         },
         "timeBreakdown": {
           "anyOf": [

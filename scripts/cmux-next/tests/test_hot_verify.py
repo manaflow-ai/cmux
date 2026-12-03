@@ -14,7 +14,6 @@ import io
 import json
 import re
 import os
-import plistlib
 import subprocess
 import sys
 import tempfile
@@ -546,81 +545,9 @@ class PlanTest(unittest.TestCase):
         # A commit moves HEAD and the real index: the copy is made again, and a clean tree is HEAD itself.
         app.write_text("export const title = 'one'\n")
         self.fx.git("add", "webviews/src/app.tsx")
-        self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "one")
+        self.fx.git("commit", "-q", "-m", "one")
         self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
         self.assertEqual(self.fx.git("status", "--porcelain", "--untracked-files=no"), "")  # nothing staged
-
-    def test_the_lean_plan_plans_as_the_one_call_per_question_plan(self):
-        # team-dev-build-swap's probe: a repeat `app try` of a clean checkout at the app's commit ran 17 git
-        # processes in its plan. The lean plan must give every field the before arm gives, with fewer spawns.
-        repo = self.fx.repo
-        app = Path(self.tmp.name) / "Fake.app"
-        (app / "Contents").mkdir(parents=True)
-        plist = {"CMUXCommit": self.fx.base[:9]}
-        with open(app / "Contents/Info.plist", "wb") as fh:
-            plistlib.dump(plist, fh)
-        self.fx.git("checkout", "-q", "--detach", self.fx.base)
-        real = subprocess.run
-        # A dirty tree's snapshot is a new commit each time: one date makes the two arms' the same commit.
-        same_date = {"GIT_AUTHOR_DATE": "2026-11-29T00:00:00Z", "GIT_COMMITTER_DATE": "2026-11-29T00:00:00Z"}
-
-        def planned(arm: str) -> tuple[dict, int]:
-            spawned = []
-
-            def counted(cmd, *args, **kwargs):
-                spawned.append(cmd)
-                return real(cmd, *args, **kwargs)
-            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_LEAN_PLAN": arm, **same_date}), \
-                    unittest.mock.patch.object(subprocess, "run", counted):
-                return hv.plan(repo, f"dir:{repo}", str(app), None), len(spawned)
-        for case in ("clean at the app's commit", "a dirty tree", "a commit on the app's"):
-            if case == "a dirty tree":
-                (repo / "webviews/src/app.tsx").write_text("export const title = 'dirty'\n")
-            elif case == "a commit on the app's":
-                self.fx.git("add", "-A")
-                self.fx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "on the app")
-            (before, spawned_before), (after, spawned_after) = planned("0"), planned("1")
-            self.assertEqual(after, before, case)
-            self.assertLess(spawned_after, spawned_before, case)
-            if case == "clean at the app's commit":
-                self.assertEqual(after["head"], self.fx.base)
-                self.assertEqual(after["layers"], [])
-                self.assertFalse(after["needs_build"])
-                self.assertIn("the app already contains SHA", after["notes"])
-            else:
-                self.assertNotEqual(after["head"], self.fx.base, case)
-                self.assertTrue(after["needs_build"], (case, after))  # the web change planned in full: a web ABI check
-
-    def test_the_status_led_add_stages_what_a_bare_add_all_stages(self):
-        # team-dev-build-swap's 01:20Z 2026-11-29 row: a repeat try's plan was 2.6 s, add -A's untracked walk,
-        # which git's untracked cache never serves. Status finds the paths; the tree must match a bare add -A's.
-        repo = self.fx.repo
-        tracked = self.fx.git("ls-files").splitlines()
-        (repo / tracked[0]).write_text("edited\n")
-        (repo / tracked[1]).unlink()
-        for name in (" lead.txt", "a*b.txt", "[x].txt", "sp ace.txt", "nested/deep/er/one.txt", "nested/two.txt"):
-            (repo / name).parent.mkdir(parents=True, exist_ok=True)
-            (repo / name).write_text(name + "\n")
-        (repo / "ab.txt").write_text("not matched by a*b as a glob\n")
-        (repo / ".git/info").mkdir(exist_ok=True)
-        (repo / ".git/info/exclude").write_text("*.log\n")
-        (repo / "nested/skip.log").write_text("ignored\n")
-        cache = Path(os.environ["CMUX_HOT_VERIFY_CACHE"])
-        trees = {}
-        for arm in ("0", "1"):
-            with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_STATUS_ADD": arm,
-                                              "CMUX_HOT_VERIFY_CACHE": str(cache / arm)}):
-                trees[arm] = [self.fx.git("rev-parse", f"{hv.snapshot(repo)}^{{tree}}") for _ in range(2)]
-        self.assertEqual(trees["1"], trees["0"])
-        names = self.fx.git("ls-tree", "-r", "--name-only", trees["1"][0])
-        self.assertIn("nested/deep/er/one.txt", names)
-        self.assertNotIn("skip.log", names)
-        self.assertNotIn(tracked[1], names.splitlines())
-        # Nothing changed: no add at all, HEAD itself.
-        self.fx.git("checkout", "-q", "--", ".")
-        self.fx.git("clean", "-q", "-fd")
-        with unittest.mock.patch.dict(os.environ, {"CMUX_HOT_VERIFY_CACHE": str(cache / "clean")}):
-            self.assertEqual(hv.snapshot(repo), self.fx.git("rev-parse", "HEAD"))
 
     def test_a_held_kept_index_falls_back_to_a_throwaway_copy(self):
         repo = self.fx.repo
@@ -1000,16 +927,7 @@ class PlanTest(unittest.TestCase):
     def test_a_second_run_from_another_app_clones_afresh(self):
         self.assert_run_app_case(swift=False, kept=True, kept_from="/Applications/cmux OLD.app")
 
-    def test_a_second_run_into_a_running_copy_of_web_only_keeps_it_running(self):
-        # goal team-dev-build-is-swap: a web-only re-try reloads the running copy's pages, no stop or relaunch.
-        stops = self.assert_run_app_case(swift=False, kept=True, running=True)
-        self.assertEqual(stops, [])
-
-    def test_a_second_run_into_a_stopped_copy_stops_and_launches_as_before(self):
-        stops = self.assert_run_app_case(swift=False, kept=True, running=False)
-        self.assertEqual(len(stops), 1)
-
-    def assert_run_app_case(self, swift, kept=False, kept_from=None, running=False):
+    def assert_run_app_case(self, swift, kept=False, kept_from=None):
         app = self.fake_app(self.fx.base)
         abi = app / hv.hot().APP_ABI
         abi.parent.mkdir(parents=True, exist_ok=True)
@@ -1021,7 +939,6 @@ class PlanTest(unittest.TestCase):
         built = Path(self.tmp.name) / "cmux DEV.app"
         (built / "Contents").mkdir(parents=True)
         calls = []
-        stops = []
 
         tmp = self.tmp.name
         class FakeSide:
@@ -1048,16 +965,12 @@ class PlanTest(unittest.TestCase):
             def app(self):
                 return Path(tmp) / "try-test.app"
 
-            def stop(self, keep_dev_server_of=None):
-                stops.append(keep_dev_server_of)
+            def stop(self):
                 return []
-
-            def running_pid(self):
-                return 123 if running else None
 
         scratch_paths = []
 
-        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True, kept=None):
+        def apply_overlay(rules, planned, src_tree, side, scratch, settle=True):
             self.assertIsInstance(scratch, Path)
             self.assertTrue(scratch.is_dir())
             (scratch / "overlay-input").write_text("payload")
@@ -1082,8 +995,6 @@ class PlanTest(unittest.TestCase):
             apply_web.assert_not_called()
         elif kept and not kept_from:
             self.assertTrue(result["copy_reused"])
-            self.assertEqual(result.get("copy_kept_running", False), running)
-            self.assertIn("launch", [c[0] for c in calls])
             self.assertNotIn("make", [c[0] for c in calls])
             self.assertNotIn("remove", [c[0] for c in calls])
             self.assertEqual(calls[0][0], "remember")
@@ -1099,7 +1010,6 @@ class PlanTest(unittest.TestCase):
             app_build.assert_not_called()
             apply_web.assert_called_once()
             self.assertFalse(scratch_paths[0].exists())
-        return stops
 
     def test_run_needs_an_app(self):
         code, _ = self.cli("run", "--source", f"dir:{self.fx.repo}", "--app", hv.NO_APP, "--repo", str(self.fx.repo),
@@ -1381,72 +1291,6 @@ TIP_FEED_XML = """<?xml version="1.0" standalone="yes"?>
 </channel></rss>"""
 
 
-class ZigProvisionTest(unittest.TestCase):
-    # goal team-dev-build-is-swap, probe row 2026-11-29 01:37Z: the head's cmux-tui tree was unpublished, app try
-    # built it here, and the probe Mac had no Zig 0.17: "LookError: cargo build cmux-tui: ... Install it with ...".
-    UNMET = ("error: ghostty-vt-sys@0.1.0: ghostty-next pins Zig 0.17.0 (build.zig.zon minimum_zig_version) and no "
-             "zig of that series was found. Tried:\n  zig: 0.16.0\n Install it with `ZIG_FORCE_LOCAL_INSTALL=1 "
-             "ZIG_INSTALL_ROOT=$HOME/.local/zig-ci GHOSTTY_ZIG_SOURCE=ghostty-next scripts/install-zig-ci.sh`")
-
-    def tree(self):
-        held = tempfile.TemporaryDirectory()
-        self.addCleanup(held.cleanup)
-        root = Path(held.name)
-        (root / "scripts").mkdir()
-        (root / "scripts/install-zig-ci.sh").write_text("#!/bin/bash\n")
-        return root
-
-    def runner(self, answers):
-        calls = []
-
-        def run(argv, **kw):
-            calls.append((argv, kw))
-            code, err = answers.pop(0)
-            return subprocess.CompletedProcess(argv, code, "", err)
-        return run, calls
-
-    def test_a_build_missing_the_pinned_zig_installs_it_and_builds_once_more(self):
-        tree = self.tree()
-        run, calls = self.runner([(101, self.UNMET), (0, "installed"), (0, "")])
-        with unittest.mock.patch.dict(os.environ, {"GITHUB_ENV": "/x", "GITHUB_PATH": "/y"}):
-            binary, zig_s = hv.cargo_build_daemon(tree, run=run)
-        self.assertEqual(binary, tree / "cmux-tui/target/release/cmux-tui")
-        self.assertIsInstance(zig_s, float)
-        self.assertEqual([c[0][0] for c in calls], ["cargo", "bash", "cargo"])
-        env = calls[1][1]["env"]
-        self.assertEqual(env["ZIG_FORCE_LOCAL_INSTALL"], "1")
-        self.assertEqual(env["GHOSTTY_ZIG_SOURCE"], "ghostty-next")
-        self.assertTrue(env["ZIG_INSTALL_ROOT"].endswith(".local/zig-ci"))
-        self.assertNotIn("GITHUB_ENV", env)
-        self.assertNotIn("GITHUB_PATH", env)
-        self.assertEqual(calls[1][1]["timeout"], hv.ZIG_PROVISION_S)
-
-    def test_a_build_that_needs_no_zig_installs_nothing(self):
-        run, calls = self.runner([(0, "")])
-        _, zig_s = hv.cargo_build_daemon(self.tree(), run=run)
-        self.assertIsNone(zig_s)
-        self.assertEqual(len(calls), 1)
-
-    def test_another_build_error_is_not_retried(self):
-        run, calls = self.runner([(101, "error[E0308]: mismatched types")])
-        with self.assertRaisesRegex(hv.LookError, "cargo build cmux-tui"):
-            hv.cargo_build_daemon(self.tree(), run=run)
-        self.assertEqual(len(calls), 1)
-
-    def test_a_failed_or_slow_install_says_so_and_builds_no_more(self):
-        run, calls = self.runner([(101, self.UNMET), (1, "download failed")])
-        with self.assertRaisesRegex(hv.LookError, "install-zig-ci.sh exited 1"):
-            hv.cargo_build_daemon(self.tree(), run=run)
-        self.assertEqual(len(calls), 2)
-
-        def slow(argv, **kw):
-            if argv[0] == "bash":
-                raise subprocess.TimeoutExpired(argv, kw["timeout"])
-            return subprocess.CompletedProcess(argv, 101, "", self.UNMET)
-        with self.assertRaisesRegex(hv.LookError, "ran past"):
-            hv.cargo_build_daemon(self.tree(), run=slow)
-
-
 class KeptWebTest(unittest.TestCase):
     # goal team-dev-build-is-swap, probe run 46182881121 (2026-11-28): a repeat `app try dir:` of the same tree
     # read apply 9.1 s, hashing the tree and copying in the bundles phase A had put into the same copy.
@@ -1502,44 +1346,6 @@ class KeptWebTest(unittest.TestCase):
                 unittest.mock.patch.object(hv.shutil, "which", return_value=None):
             with self.assertRaises(hv.LookError):
                 hv.apply_web(Path("/rules"), {"head": self.HEAD}, Path("/tree"), side, Path("/s"), kept=kept)
-
-
-class KeptDevServerTest(unittest.TestCase):
-    # goal team-dev-build-is-swap, probe run 46229652160 (2026-11-29, first run after a Nightly update): no published
-    # bundles for the head, so both tries applied a dev server; the repeat try started it again (apply 9.3 s).
-    TREE = Path("/tree")
-
-    def test_kept_only_for_the_same_checkout_while_it_answers(self):
-        state = {"dev_server_tree": str(self.TREE), "dev_server_port": 5173}
-        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=True):
-            self.assertEqual(hv.kept_dev_server(state, self.TREE), 5173)
-            self.assertIsNone(hv.kept_dev_server(state, Path("/other")))
-            self.assertIsNone(hv.kept_dev_server(state, None))
-            self.assertIsNone(hv.kept_dev_server({}, self.TREE))
-        with unittest.mock.patch.object(hv, "dev_server_answers", return_value=False):
-            self.assertIsNone(hv.kept_dev_server(state, self.TREE))
-
-    def test_a_run_reuses_the_kept_server_port_and_records_a_new_one(self):
-        remembered, ran = [], []
-        side = unittest.mock.Mock(env=lambda: {}, remember=lambda **kw: remembered.append(kw),
-                                  state=lambda: {"dev_server_tree": str(self.TREE), "dev_server_port": 5173})
-
-        def run(argv, **_kw):
-            ran.append(argv)
-            return subprocess.CompletedProcess(argv, 0, "", "")
-        with unittest.mock.patch.object(hv, "tree_web_key", return_value=None), \
-                unittest.mock.patch.object(hv.shutil, "which", return_value="/bin/bun"), \
-                unittest.mock.patch.object(hv, "widen_sparse"), \
-                unittest.mock.patch.object(hv, "dev_server_answers", return_value=True), \
-                unittest.mock.patch.object(hv, "free_port", side_effect=AssertionError("a new port")), \
-                unittest.mock.patch.object(hv.subprocess, "run", side_effect=run):
-            done = hv.apply_web(Path("/rules"), {"head": "a" * 40}, self.TREE, side, Path("/s"), settle=False)
-        self.assertEqual(done["port"], 5173)
-        self.assertIn("reused", done)
-        served = [argv for argv in ran if Path(argv[0]).name == "web-overlay.sh"]
-        self.assertEqual(len(served), 1)
-        self.assertEqual(served[0][-1], "5173")
-        self.assertIn({"dev_server_tree": str(self.TREE), "dev_server_port": 5173}, remembered)
 
 
 class GoldenCopyTest(unittest.TestCase):
@@ -1676,9 +1482,7 @@ class GoldenCopyTest(unittest.TestCase):
             popen.return_value.pid = 4242
             done = hv.apply_web(self.fx.repo, {"head": self.c2}, tree, side, self.root, settle=False)
         self.assertEqual(done, {"how": "published bundles", "key": key, "dev_server_starter_pid": 4242})
-        # The leading git is kept_web's `rev-parse HEAD^{tree}` (on the base since the kept-bundles apply fix): the
-        # tree id the apply records for a repeat try. Not added by the kept dev server change.
-        self.assertEqual(ran, ["git", "web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
+        self.assertEqual(ran, ["web-bundle-key.py", "web-overlay.sh"], "the cached bundles are not fetched again")
         self.assertEqual(slept, [])
         self.assertEqual(popen.call_args.args[0][1:4], ["server", "--local", "--worktree"])
         side.remember.assert_any_call(dev_server=True)
@@ -2469,21 +2273,6 @@ class LaunchFailureTest(unittest.TestCase):
         self.assertIn('--stdout "$dir/app.stdout.log" --stderr "$dir/app.stderr.log"', script)
         self.assertIn("\n  logs)\n", script)
 
-
-
-class FinishLogsErrors(unittest.TestCase):
-    """A failed look prints each receipt error, not only its phases: a fleet step keeps no receipt.json when it fails
-    (cmux#64610's look, 2026-11-29, said only "look plan 4.5, side 30.1 ... (exit 1)")."""
-
-    def test_errors_reach_stderr(self):
-        phases = hv.hot().Phases()
-        with tempfile.TemporaryDirectory() as tmp:
-            receipt = {"errors": ["LookError: side-instance.sh launch said no pid: boom"], "phases": {}}
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err):
-                code = hv.finish(Path(tmp), receipt, phases, 0.0, hv.EXIT_FAILED)
-        self.assertEqual(code, hv.EXIT_FAILED)
-        self.assertIn("hot-verify: look error: LookError: side-instance.sh launch said no pid: boom", err.getvalue())
 
 if __name__ == "__main__":
     unittest.main()

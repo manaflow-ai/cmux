@@ -67,15 +67,11 @@ concurrency:
   group: cloud-composer-journey-${{ github.run_id }}
   cancel-in-progress: false
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   resolve:
     # The nightly build and its source commit, from the live feed (no secret).
     if: github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: RUNNER_POOLS.linux_4 (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: RUNNER_POOLS.linux_4 (#54437)
     timeout-minutes: 5
     outputs:
       build: ${{ steps.pick.outputs.build }}
@@ -127,7 +123,7 @@ jobs:
     # the job holds an account pair).
     if: github.repository == 'manaflow-ai/cmux'
     continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: RUNNER_POOLS.linux_4 (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: RUNNER_POOLS.linux_4 (#54437)
     timeout-minutes: 5
     permissions:
       contents: read
@@ -200,21 +196,10 @@ jobs:
       - name: Select Xcode
         run: ./scripts/select-ci-xcode.sh
 
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version
+          node-version: "24.22.1"
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -352,7 +337,7 @@ jobs:
           name: cloud-composer-journey-${{ env.BACKEND }}
           path: ${{ runner.temp }}/composer-journey/out/
           if-no-files-found: warn
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       - name: Open, update or close the red-journey issue
         # Dispatched runs only (the scheduled check's and on-demand ones); a pull request's red is its own check.

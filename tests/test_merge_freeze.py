@@ -56,7 +56,7 @@ BROKER_ISSUES_FIELDS = frozenset({
 BROKER_SCOPED_FIELD_NAMES = frozenset({
     "associatedPullRequests", "baseRef", "baseRepository", "checkSuites", "compare", "headRepository",
     "headRepositoryOwner", "history", "isRequired", "issueOrPullRequest", "issues", "owner", "pullRequests",
-    "ref", "repository", "statusCheckRollup", "baseRef",
+    "ref", "repository", "statusCheckRollup",
 })
 BROKER_BELOW_ROOT = BROKER_FIELDS | BROKER_CHECK_SUITE_FIELDS | BROKER_ISSUES_FIELDS | BROKER_SCOPED_FIELD_NAMES
 

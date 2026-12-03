@@ -282,15 +282,13 @@ pub fn v2(socket: &Path, operation: &str, params: Value, key: &str) -> Value {
     for (name, value) in params.as_object().into_iter().flatten() {
         scoped[name] = value.clone();
     }
-    let mut message = json!({"protocol": "cmux.protocol/2", "type": "request", "id": key,
-                             "operation": operation, "params": scoped});
-    // The server refuses an idempotency_key on a read ("only mutations accept idempotency_key").
-    let read = [".list", ".get", ".show", ".status"].iter().any(|s| operation.ends_with(s));
-    if !read {
-        message["idempotency_key"] = json!(key);
-    }
-    let reply = request(socket, message, Duration::from_secs(30))
-        .unwrap_or_else(|| panic!("no answer to {operation} {key}"));
+    let reply = request(
+        socket,
+        json!({"protocol": "cmux.protocol/2", "type": "request", "id": key,
+               "operation": operation, "params": scoped, "idempotency_key": key}),
+        Duration::from_secs(30),
+    )
+    .unwrap_or_else(|| panic!("no answer to {operation} {key}"));
     assert_eq!(reply["ok"], true, "{operation}: {reply}");
     reply["result"].clone()
 }

@@ -391,8 +391,6 @@ def scenario(kind, count, baseline):
         if not part:
             continue
         row(f"{name}: {input_kind} timed", f">= 80% of {part['asked']}", f"{part['timed']}", part["timed"] >= part["asked"] * 0.8)
-        buckets = {k: v.get("n") for k, v in (part["table"] or {}).items()}
-        safe_print(f"  {name} {input_kind}: switches filed by content kind {buckets} (the row's own kind is `{kind}`)", flush=True)
         line = part["table"].get(kind) or {}
         e2e = (line.get("e2e") or line.get("commit") or {}).get("p90")
         if e2e is not None:

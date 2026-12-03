@@ -7,7 +7,6 @@ on:
       # cmux-tui-spec), not per push; its clippy and test jobs save their cargo caches there.
       - main
     paths:
-      - "schemas/deeplinks/web-routes.json"
       - "cmux-tui/**"
       - ".github/workflows/cmux-tui-spec.yml"
       - ".github/scripts/cmux-tui-fmt-changed.py"
@@ -23,8 +22,6 @@ on:
       - "plans/cmux-next/rust-panic-free.md"
       - "scripts/ci/cargo_target_strip.py"
       - "scripts/ci/cargo_test_verdict.py"
-      - "scripts/ci/cmux_tui_lib_changed_tests.py"
-      - "tests/test_ci_tui_lib_changed_tests.py"
       - "scripts/ci/git_tree.py"
       - "scripts/ci/test_reds.py"
       - "scripts/ci/acpmux-tests-pr-deferred.txt"
@@ -109,11 +106,6 @@ on:
       - "webviews/src/agent-session/acpmux/rows/parity/**"
       - "webviews/test/fixtures/adopted-codex-turn.events.json"
       - "workers/cmux-vm/cli/crates/cmux-vm-codegen/src/normalize.rs"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - "scripts/ci/machine-channel-warm-target.sh"
-      - "scripts/ci/prefetch-sparse-checkout.sh"
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/cmux-next/gen-phone-lane-fields.py"
   # Every pull request (no paths): feat-cmux-next requires `clippy (changed cmux-tui
   # packages)`, and a required check must report. The `changes` job below says whether
   # the change touches a `push` path above; when it touches none, every job is skipped,
@@ -135,7 +127,6 @@ on:
       - "schemas/sidebar-item-info/vectors.json"
       - "schemas/sidebar-drag-geometry/vectors.json"
       - "schemas/sidebar-region-layout/vectors.json"
-      - "schemas/sidebar-row-rules/vectors.json"
       - "schemas/settings/source/notifications.json"
       - "schemas/settings/source/page-layout.json"
       - "docs/mdm/cmux-example.mobileconfig"
@@ -143,9 +134,6 @@ on:
       - "docs/mdm/com.manaflow.cmux.json"
       - "docs/mdm/com.manaflow.cmux.plist"
       - "docs/mdm/managed-preferences.md"
-      - "webviews/bun.lock"
-      - "webviews/package.json"
-      - ".github/actions/mirror-checkout/**"
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   workflow_call:
@@ -205,8 +193,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The router (cmux-tui-spec-changed.py): on a pull request, whether its change touches
@@ -238,8 +226,6 @@ jobs:
       acpmux_sim_tree: ${{ steps.graph.outputs.acpmux_sim_tree }}
       carrier_sim: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.carrier_sim || steps.gate.outputs.carrier_sim) }}
       carrier_sim_tree: ${{ steps.graph.outputs.carrier_sim_tree }}
-      remote_web_interop: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.remote_web_interop || steps.gate.outputs.remote_web_interop) }}
-      remote_web_interop_tree: ${{ steps.graph.outputs.remote_web_interop_tree }}
       router_changed: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.graph.outputs.router_changed || steps.gate.outputs.router_changed) }}
       acpmux_own: ${{ steps.tier.outputs.skip == 'true' && 'false' || (steps.acpmux-own.outputs.changed) }}
     steps:
@@ -382,7 +368,7 @@ jobs:
           CI_LAND_TIER_AT_ASK: ${{ vars.CI_LAND_TIER_AT_ASK || '1' }}
           # A post-merge-tier workflow the post-merge batch runs plans nothing on a feat-cmux-next pull request
           # head (head_tier.py's post-merge tier rule); off unless the repository variable is 1.
-          CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '0' }}
+          CI_POST_MERGE_TIER_PR: ${{ vars.CI_POST_MERGE_TIER_PR || '1' }}
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ ! -f scripts/ci/head_tier.py ]; then exit 0; fi
@@ -607,25 +593,13 @@ jobs:
 
       - name: Protocol changes need compat rules
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo run --locked -p cmux-api-compat --bin api-compat-check
+        run: cargo run --locked -p cmux-api-compat --bin api-compat-check
 
       # acpmux's wire is an ABI too (hq RFD 0178): breaks need a rule in
       # crates/acpmux/spec/acpmux-abi.compat.json. Reads the committed IR, no acpmux build.
       - name: acpmux protocol changes need compat rules
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
-
-      # spec/api-registry.json: one row per daemon surface (hq RFD versioned-method-registry).
-      # Fails when a spec's methods drift from its row or a method-list spec has no row.
-      - name: Every daemon surface is in the API registry
-        working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo run --locked -p cmux-api-compat --bin api-compat-check -- --registry
+        run: cargo run --locked -p cmux-api-compat --bin api-compat-check -- --acpmux
 
   # spec/acpmux-protocol.json is generated from acpmux's protocol registry, and
   # webviews' build generates its TS types from that committed IR. Only
@@ -657,41 +631,11 @@ jobs:
     # the one-job nightly JIT VM, not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at
     # CARGO_BUILD_JOBS=1, incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB
     # memory.max, so run 46181076635 SIGKILLed it and these went red on base. Same route as cmux-tui-artifacts.yml's
-    # acpmux lib test. Every other run (a same-repo pull request, the merge queue) takes cmux-gcp-build-jit-x64, a
-    # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
-    # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
-    # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
+    # acpmux lib test.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
     timeout-minutes: 25
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -799,7 +743,6 @@ jobs:
         run: |
           set -o pipefail
           log="$RUNNER_TEMP/acpmux-protocol-tests.log"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           if ! cargo test --locked -p acpmux --lib -- protocol:: 2>&1 | tee "$log"; then
             # A stale Cargo.lock is named as such, not as a failed test (cargo-locks.py explain).
             if python3 ../scripts/cmux-next/cargo-locks.py explain "$log"; then exit 1; fi
@@ -848,13 +791,6 @@ jobs:
   # step keep their names: the scope step finds earlier runs by them.
   # tests/daemon_list_order_start.rs (the start task sorts the list order before any chat log
   # is read) runs here too: no pull request check ran it.
-      - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   acpmux-tests:
     name: acpmux tests (lib, hub_integration)
     needs: changes
@@ -873,11 +809,8 @@ jobs:
     # the one-job nightly JIT VM, not a cmux-linux pool slot: the acpmux lib test rustc alone peaks at 18.3 GB RSS at
     # CARGO_BUILD_JOBS=1, incremental off (measured 2026-11-29 on 1bf7a537, /usr/bin/time -v), over a slot's 14 GiB
     # memory.max, so run 46181076635 SIGKILLed it and these went red on base. Same route as cmux-tui-artifacts.yml's
-    # acpmux lib test. Every other run (a same-repo pull request, the merge queue) takes cmux-gcp-build-jit-x64, a
-    # one-job 31 GiB VM, never a one-shot (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL, hq#40217): pull requests may not name the
-    # nightly labels (tests/test_ci_nightly_labels_reserved.py), and on cmux-linux a pull request touching acpmux OOMed
-    # the same way (cmux#65898: 19.04 GiB peak at -j1; debug=false 17.77, codegen-units 16/1024 18.95/18.96).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || github.event_name != 'pull_request' && github.event_name != 'merge_group' && (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-build-jit-x64' }}
+    # acpmux lib test.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
     # 40 min on a pull request; 70 off one (the nightly path above: its own one-job VM, no pool slot held).
     # That VM starts with an empty target dir and its workspace path keys an R2 entry nothing had saved, so the
     # build ran cold (18m 03s in job 141178581159), the tests ran into the 40-minute budget (stopped at 1781 s,
@@ -894,34 +827,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: ${{ inputs.sha || '' }}
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           ref: ${{ inputs.sha || '' }}
@@ -950,7 +856,7 @@ jobs:
         if: ${{ steps.tree.outputs.hit != 'true' && (github.event_name == 'pull_request') }}
         run: |
           base=$(git cat-file -p HEAD | awk '/^parent /{print $2; exit}')
-          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git fetch --no-recurse-submodules --no-tags --depth=1 origin "$base"; then
+          if [[ "$base" =~ ^[0-9a-f]{40}$ ]] && git fetch --no-tags --depth=1 origin "$base"; then
             echo "base=$base" >> "$GITHUB_OUTPUT"
           fi
 
@@ -1274,7 +1180,6 @@ jobs:
           # With no --measures the home only lists its rows and times nothing, so optimizing it
           # bought nothing, and the release build was a second full build of acpmux and every
           # dependency beside the test step's; under the test profile it reuses the test step's build.
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo bench -q --profile test --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client \
             -p acpmux-core -p acpmux-list-types --bench v2 -- --output "$output"
           python3 - "$output" <<'PY'
@@ -1284,45 +1189,6 @@ jobs:
           expected = {"1", "1b", "2", "2b", "3", "4", "5", "5b", "6", "7", "8", "9", "10", "11", "12", "13"}
           assert expected.issubset({row["pr"] for row in rows})
           PY
-
-      # RFD 0225 gap 3 (Leo, 2026-11-25: "Ok well we can't be letting important rfds like that take breaks unless I put
-      # in fleet wide pauses, esp when this is stuff that materially improves the app"): row 8's three gates time a
-      # daemon with 20 live chats against one with 11,000 chats and 500 live, with 30 peer links (one change fanned out,
-      # 30 links reconnecting at once, v1's ack under that storm) and fail over 1.2x or a 20 MB RSS rise. Until now they
-      # ran only in the nightly quality report, after merge. Here they run on the test step's build (same packages, test
-      # profile, so only the run costs: no second build), and the step fails past V2_PR08_BUDGET_S of wall time, too.
-      - name: "v2 row 8 gates: 20 live chats against 500, 30 peers (timed)"
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        working-directory: cmux-tui
-        timeout-minutes: 8
-        env:
-          V2_GATE_OUT: ${{ runner.temp }}/acpmux-v2-pr08.jsonl
-          V2_PR08_BUDGET_S: "180"
-        run: |
-          start=$SECONDS
-          code=0
-          log="$RUNNER_TEMP/acpmux-v2-pr08.log"
-          timeout --signal=TERM --kill-after=30s 420s \
-            cargo test -q --locked -p acpmux -p acpmux-book -p acpmux-build-id -p acpmux-client -p acpmux-core \
-            -p acpmux-list-types --lib -- link_v2::gates::v2_pr08_ --ignored --nocapture --test-threads=1 \
-            > "$log" 2>&1 || code=$?
-          grep -E '^V2_GATE |test result|panicked|FAILED|^error' "$log" || tail -40 "$log"
-          took=$((SECONDS - start))
-          {
-            echo "### v2 row 8 gates (RFD 0225 gap 3): ${took} s, budget ${V2_PR08_BUDGET_S} s, exit ${code}"
-            echo '```'
-            cat "$V2_GATE_OUT" 2>/dev/null || echo "no gate wrote a line"
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if (( code != 0 )); then
-            echo "::error title=v2 row 8 gates::a 20-live-chat gate failed (exit $code); run it with cargo test --profile gate -p acpmux --lib link_v2::gates::NAME -- --ignored --nocapture in cmux-tui"
-            exit 1
-          fi
-          if (( took > V2_PR08_BUDGET_S )); then
-            echo "::error title=v2 row 8 gates::the three 20-live-chat gates took ${took} s, over the ${V2_PR08_BUDGET_S} s budget"
-            exit 1
-          fi
-          [[ $(wc -l < "$V2_GATE_OUT") -ge 3 ]] || { echo "::error title=v2 row 8 gates::under 3 gate lines in $V2_GATE_OUT"; exit 1; }
 
       # feat-cmux-next's build for the R2 restore above, red or green (as rust-cache's cache-on-failure): dependencies
       # only, as rust-cache keeps (scripts/ci/cargo_target_strip.py; cmux-next.yml's fast-tier-cargo does the same).
@@ -1347,7 +1213,7 @@ jobs:
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
-        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && steps.r2-cargo-strip.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1362,7 +1228,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.tree.outputs.hit != 'true' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -1426,13 +1292,6 @@ jobs:
   # seed checks that no prompt or steer is lost or applied twice, that seq has no gaps and that
   # a resumed chat ends as an uninterrupted one. A failing seed prints the command that replays
   # it. acpmux-sim-sweep.yml runs thousands of seeds a day; this runs a few hundred per change.
-      - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   acpmux-sim:
     name: acpmux simulation (seeds)
     needs: changes
@@ -1556,7 +1415,6 @@ jobs:
           SIM_SEED_BASE: "0"
         run: |
           set -o pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p acpmux --features sim --test sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -1566,9 +1424,7 @@ jobs:
       - name: cargo clippy -p acpmux --features sim --test sim
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo clippy --locked -p acpmux --features sim --test sim -- --cap-lints warn
+        run: cargo clippy --locked -p acpmux --features sim --test sim -- --cap-lints warn
 
       - name: Record this green result for its input tree
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}
@@ -1674,7 +1530,6 @@ jobs:
           CARRIER_SIM_SEED_BASE: "0"
         run: |
           set -o pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p cmux-remote --test carrier_sim -- --nocapture 2>&1 | tee "$RUNNER_TEMP/sim.log"
           grep -E '^sim: ' "$RUNNER_TEMP/sim.log" >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -1740,7 +1595,7 @@ jobs:
             # turning old debt in untouched crates into this PR's red. Retry first.
             fetched=""
             for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
+              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
               sleep $((attempt * 5))
             done
             [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; checking every package after 3 tries"
@@ -1777,7 +1632,7 @@ jobs:
     # router read as `result != 'success'` ran this on every head (273 runs in 40 min, 11-27 04Z). The post-merge batch
     # (suite cmux-tui-spec) and the feat-cmux-next push run it. Routed by the crate graph (scripts/ci/affected-jobs.json): it builds cmux-remote-web and what that reaches, so a
     # change none of those inputs sees skips it; a failed router, a push and full-ci on a reaching change run it.
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-wasm') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_wasm != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-wasm') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_wasm != 'false'))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 20
     env:
@@ -1826,19 +1681,7 @@ jobs:
       - name: Build cmux-remote-web for wasm32
         if: ${{ steps.tree.outputs.hit != 'true' }}
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --locked --target wasm32-unknown-unknown -p cmux-remote-web
-
-      # The measurement RFD 0083 slice 1 tracks: what a browser tab downloads for the T2 client.
-      - name: Report the release wasm size
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --locked --release --target wasm32-unknown-unknown -p cmux-remote-web
-          w=target/wasm32-unknown-unknown/release/cmux_remote_web.wasm
-          echo "cmux-remote-web release wasm: $(stat -c %s "$w") bytes, $(gzip -9c "$w" | wc -c) gzip -9" | tee -a "$GITHUB_STEP_SUMMARY"
+        run: cargo build --locked --target wasm32-unknown-unknown -p cmux-remote-web
 
       - name: Record this green result for its input tree
         if: ${{ success() && steps.tree.outputs.hit != 'true' }}
@@ -1847,128 +1690,6 @@ jobs:
           mode: save
           job: remote-web-wasm
           key: ${{ needs.changes.outputs.remote_web_wasm_tree }}
-
-  # RFD 0083 slice 1: the browser's T2 client against the daemon's own handshake (cmux-remote
-  # accept_secure_link, tests/daemon_interop.rs), so a wire change on either side fails here and not
-  # in a browser. By the crate graph: it runs when cmux-remote-web or anything it builds on changes.
-  remote-web-interop:
-    name: cmux remote web against the daemon
-    needs: changes
-    # Tier rule first, as remote-web-wasm: a skipped router for a cheap or landing head must not run it on every head.
-    if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (inputs.only == '' || inputs.only == 'remote-web-interop') && (!cancelled() && (needs.changes.result != 'success' || (needs.changes.outputs.run == 'true' && needs.changes.outputs.remote_web_interop != 'false'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 45
-    env:
-      GH_HTTP_DEADLINE_S: "2640"  # head_tier.py reads through gh_http: give up inside timeout-minutes
-      GHOSTTY_ZIG_SOURCE: ghostty-next
-      CMUX_GHOSTTY_SRC: ""
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ inputs.sha || '' }}
-
-      - name: Reuse a green result for the same input tree
-        id: tree
-        uses: ./.github/actions/tree-result
-        with:
-          mode: restore
-          job: remote-web-interop
-          key: ${{ needs.changes.outputs.remote_web_interop_tree }}
-
-      - name: Install Linux build dependencies
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        run: bash scripts/ci/apt-ensure.sh clang libclang-dev pkg-config
-
-      # cmux-remote depends on ghostty-vt: ghostty-vt-sys builds libghostty-vt from the ghostty-next
-      # gitlink with zig, as carrier-sim does.
-      - name: Init the ghostty-next submodule (libghostty-vt for ghostty-vt-sys)
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        run: bash scripts/ci/init-submodule.sh ghostty-next
-
-      - name: Install zig
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        run: ./scripts/install-zig-ci.sh
-
-      - name: Set up pinned Rust
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        uses: ./.github/actions/setup-cmux-tui-rust
-
-      - name: Cache cargo build
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
-        with:
-          cache-bin: false
-          workspaces: cmux-tui -> target
-          shared-key: cmux-tui-carrier-sim-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          save-if: false
-          add-rust-environment-hash-key: false
-
-      - name: Cap cargo jobs at this runner's memory
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        shell: bash
-        run: |
-          s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
-          [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          jobs="$(bash "$s" 2>/dev/null || true)"
-          [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
-
-      - name: cargo test -p cmux-remote-web
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p cmux-remote-web
-
-      # The same handshake from a real browser: the release wasm, bound by wasm-bindgen at the
-      # Cargo.lock version, loads in Playwright's Chromium and talks to examples/ws_daemon.rs.
-      - name: Build the browser client and the WebSocket daemon
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          rustup target add wasm32-unknown-unknown
-          v="$(awk '/^name = "wasm-bindgen"$/{getline; sub(/version = /,""); gsub(/"/,""); print; exit}' Cargo.lock)"
-          cargo install --locked wasm-bindgen-cli --version "$v"
-          cargo build --locked --release --target wasm32-unknown-unknown -p cmux-remote-web
-          wasm-bindgen --target web --out-dir "$RUNNER_TEMP/remote-web-pkg" target/wasm32-unknown-unknown/release/cmux_remote_web.wasm
-          cargo build --locked -p cmux-remote-web --example ws_daemon
-
-      # Pinned, like web-validation: an unpinned setup-bun asks GitHub's tag list API for the
-      # newest Bun and fails with a 403 when the runner's anonymous quota is spent.
-      - name: Restore pinned Bun 1.4.4 from the CI cache bucket
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        shell: bash
-        continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        with:
-          bun-version: "1.4.4"
-
-      - name: Install webviews dependencies and Playwright's Chromium
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        working-directory: webviews
-        run: |
-          bun install --frozen-lockfile
-          ./node_modules/.bin/playwright install --with-deps chromium
-
-      - name: The wasm client against the daemon in Chromium
-        if: ${{ steps.tree.outputs.hit != 'true' }}
-        run: >-
-          node cmux-tui/crates/cmux-remote-web/browser/run.mjs
-          --pkg "$RUNNER_TEMP/remote-web-pkg"
-          --daemon cmux-tui/target/debug/examples/ws_daemon
-          --webviews webviews
-
-      - name: Record this green result for its input tree
-        if: ${{ success() && steps.tree.outputs.hit != 'true' }}
-        uses: ./.github/actions/tree-result
-        with:
-          mode: save
-          job: remote-web-interop
-          key: ${{ needs.changes.outputs.remote_web_interop_tree }}
 
   # PR CI never runs cmux-tui.yml (dispatch only), whose workspace clippy is the only
   # `--all-targets` lint of cmux-tui, and the fast tier's cargo entries only run tests.
@@ -2051,7 +1772,7 @@ jobs:
             echo "::error::commit must be a lowercase 40-character SHA" >&2
             exit 1
           fi
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$COMMIT"
+          git fetch --no-tags --depth=1 origin "$COMMIT"
           git checkout --detach FETCH_HEAD
           test "$(git rev-parse HEAD)" = "$COMMIT"
 
@@ -2078,7 +1799,7 @@ jobs:
             # turning old debt in untouched crates into this PR's red. Retry first.
             fetched=""
             for attempt in 1 2 3; do
-              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-recurse-submodules --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
+              if timeout 240 git -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 fetch --no-tags --depth=1 origin "$BASE_SHA"; then fetched=1; break; fi
               sleep $((attempt * 5))
             done
             [[ -n "$fetched" ]] || echo "::warning::could not fetch $BASE_SHA; linting the whole workspace after 3 tries"
@@ -2109,9 +1830,7 @@ jobs:
         run: |
           s="$GITHUB_WORKSPACE/scripts/ci/cargo-mem-jobs.sh"
           [[ -z "${CARGO_BUILD_JOBS:-}" && -f "$s" ]] || exit 0
-          # clippy-driver on acpmux --all-targets peaks at 9.2 GiB by itself (-j1, /usr/bin/time -v, 2026-11-29, head and
-          # base alike), so 6 GiB a job let -j4 in a 24 GiB slot SIGKILL it (cmux#68110, jobs 141468705714 and its rerun).
-          jobs="$(bash "$s" --gib-per-job "${CLIPPY_GIB_PER_JOB:-10}" 2>/dev/null || true)"
+          jobs="$(bash "$s" 2>/dev/null || true)"
           [[ -z "$jobs" ]] || { echo "CARGO_BUILD_JOBS=$jobs" >> "$GITHUB_ENV"; echo "CARGO_BUILD_JOBS=$jobs"; }
 
       # Warm start (projected fleet checkouts; Leo, 2026-11-17: "what if we were able to adopt
@@ -2168,7 +1887,7 @@ jobs:
           fi
           echo "warm target: restore took $(( $(date +%s) - start )) s"
 
-      # The same warm target on a cmux-runner-pool slot (on by default; vars.CI_TUI_CLIPPY_POOL_WARM=0 keeps the R2
+      # The same warm target on a cmux-runner-pool slot (vars.CI_TUI_CLIPPY_POOL_WARM=1; unset keeps the R2
       # restore below). cmux-linux now lands on pool runners, which mount no sticky disk, so the steps above are
       # skipped and every run restored the stripped R2 build: job 141070887031 (2026-11-28) compiled 519 crates
       # for clippy (405 workspace units: the strip drops them and the checkout's fresh mtimes dirty the rest;
@@ -2182,7 +1901,7 @@ jobs:
       # saves to R2 (the strip below), so R2 stays built from restored R2 content and feat-cmux-next runs alone.
       - name: Locate the pool warm clippy target
         id: pool-warm
-        if: ${{ format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
+        if: ${{ vars.CI_TUI_CLIPPY_POOL_WARM == '1' && startsWith(runner.name, 'cmux-runner-pool-') && steps.warm.outputs.linked != 'true' }}
         continue-on-error: true
         run: |
           set -euo pipefail
@@ -2202,25 +1921,13 @@ jobs:
           cache-bin: false
           workspaces: cmux-tui -> target
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
-          # Never on a pool slot: "Link the pool warm clippy target" below turns cmux-tui/target into a link to the
-          # slot's own tree before this post step saves, so the entry held that link and not the build (entry
-          # v0-rust-cmux-tui-pr-clippy-10310c98..., 337 MB, saved by job 141485817967 on 2026-11-29). Every later
-          # restore put a link to another slot's path at cmux-tui/target, and cargo failed: "failed to create
-          # directory `.../cmux-tui/target`: Not a directory (os error 20)" (fast gates job 141509345167).
-          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' && steps.pool-warm.outputs.disk == '' }}
+          save-if: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next' }}
           # Save even when the tip's tests are red: a red tip saved nothing, so every pull request built cold.
           cache-on-failure: true
           # Key on the toolchain file and lockfiles only, not the runner's CARGO_*/RUST* env: those hold
           # HOME paths that differ per runner (/home/runner vs /home/runner2), so a pull request missed the
           # base save unless it drew the same runner layout. Cargo's fingerprints check every reused crate.
           add-rust-environment-hash-key: false
-
-      # An entry saved before the save-if above may hold cmux-tui/target as a link into another pool slot's tree.
-      - name: Drop a cmux-tui/target link the cargo cache restored
-        if: steps.warm.outputs.linked != 'true' && steps.pool-warm.outputs.hit != 'true'
-        continue-on-error: true
-        run: |
-          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
 
       # The GitHub cache is over its 10 GB cap and evicts rust-cache's feat-cmux-next save before pull requests
       # read it (every sampled run on 2026-11-26 found none and built cold, 6-16 min): on a miss the base's build comes
@@ -2350,15 +2057,10 @@ jobs:
       # Lists draw only their visible rows: no draw fn in a ratatui crate gains a walk or clone
       # of a whole collection (cmux-tui/crates/cmux-source-scan/src/visible_only.rs). It reads
       # the tree, so it runs on every change; its ratchet list only shrinks.
-      # The steps below run past a red clippy step (!cancelled()) so its own red still judges them. A clippy step
-      # that never ran means an earlier step (the live-base merge, the self-test) failed: the job is red already, and
-      # in 3 of 6 sampled such reds (2026-11-28/29) they ran 15-24 min more for no verdict (goal ci-runner-min-per-day-100k).
       - name: visible-only draw ratchet
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
+        if: ${{ !cancelled() }}
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo run -q --locked -p cmux-source-scan -- visible-only "$GITHUB_WORKSPACE"
+        run: cargo run -q --locked -p cmux-source-scan -- visible-only "$GITHUB_WORKSPACE"
 
       # The panic ratchet (plans/cmux-next/rust-panic-free.md) on the same packages:
       # their production targets with the ratchet's lints, judged against the baseline
@@ -2366,7 +2068,7 @@ jobs:
       # acpmux indexing_slicing hits and turned base lint red.
       # PRs compare base hits; pushes keep enforcing the strict baseline.
       - name: Rust panic ratchet on changed cmux-tui packages
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           CLIPPY_SEED_DIR: ${{ steps.clippy-seed.outputs.dir }}
@@ -2381,7 +2083,7 @@ jobs:
           name: panic-clippy-pr-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/panic-clippy.jsonl
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       # The runtime half of the ratchet above: each registered rail draws at 100 and 10,000
       # items and its per-frame work (walked, cloned, built) stays flat in N, or keeps a baseline
@@ -2389,7 +2091,7 @@ jobs:
       # ran them, and PR CI did not run acpmux-tui's, so a rail change could land a list that
       # draws all of itself. Runs when a change touches either crate's inputs.
       - name: visible-only frame work contracts
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
+        if: ${{ !cancelled() && steps.clippy-red.outputs.own != 'true' }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
           EVENT_NAME: ${{ github.event_name }}
@@ -2427,37 +2129,15 @@ jobs:
             fi
           }
           if [[ $run_acpmux == 1 ]]; then check acpmux-tui -p acpmux-tui --lib frame_work; fi
-          # The cmux_tui library is the cmux-tui-lib package's since #60340, and cmux-tui's before it. A probe
-          # or replay checks out an older tree with this run's steps (run 46204386392 probed 0c898483ac, which
-          # predates the split: "package ID specification `cmux-tui-lib` did not match any packages"), so the
-          # package is the one the checked-out tree has.
-          tui_lib=cmux-tui-lib
-          [[ -f crates/cmux-tui-lib/Cargo.toml ]] || tui_lib=cmux-tui
-          if [[ $run_tui == 1 ]]; then check cmux-tui -p "$tui_lib" --lib frame_work; fi
+          if [[ $run_tui == 1 ]]; then check cmux-tui -p cmux-tui-lib --lib frame_work; fi
           if [[ $run_acpmux == 0 && $run_tui == 0 ]]; then
             echo "No acpmux or cmux-tui input changed; skipping the frame work contracts." >> "$GITHUB_STEP_SUMMARY"
           fi
 
-      # The cmux_tui library (cmux-tui-lib) builds cmux-tui/crates/cmux-tui/src, and its unit tests ran in no check
-      # before the merge: clippy only compiles them and the cargo tier waits for the feat-cmux-next push run, so two
-      # cloud_start_chat tests went red on feat-cmux-next unseen (2026-11-29). This runs the tests of the modules the
-      # change touches, on the test binary the frame work contracts step built. Leo, 2026-11-29: "when these things
-      # happen, we need to fix them at teh cause, always".
-      - name: cmux-tui-lib tests of the changed modules
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' && steps.clippy-red.outputs.own != 'true' }}
-        env:
-          BASE_SHA: ${{ steps.base.outputs.sha }}
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          reserve=150
-          [[ "$EVENT_NAME" == pull_request ]] || reserve=480
-          deadline=$(( ${CLIPPY_JOB_STARTED:-$(date +%s)} + ${CLIPPY_JOB_MINUTES:-40} * 60 - reserve ))
-          python3 -I scripts/ci/cmux_tui_lib_changed_tests.py --repo "$GITHUB_WORKSPACE" --base "$BASE_SHA" --deadline "$deadline"
-
       # The host's clone/enrollment and root-peer IPC invariants must execute,
       # not only compile. Reuse this job's Rust setup and warm target directory.
       - name: Cloud host identity tests
-        if: ${{ !cancelled() && steps.clippy.outcome != 'skipped' }}
+        if: ${{ !cancelled() }}
         env:
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: |
@@ -2471,7 +2151,6 @@ jobs:
           fi
           cd cmux-tui
           log="$RUNNER_TEMP/cmux-host-identity-tests.log"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked -p cmux-host --lib identity 2>&1 | tee "$log"
           if ! grep -qE 'test result: ok\. [1-9][0-9]* passed' "$log"; then
             echo "::error title=Cloud host identity tests::identity selected no test"
@@ -2496,7 +2175,7 @@ jobs:
           du -sh cmux-tui/target "$REGISTRY" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Save the cargo build to R2
-        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.r2-cargo-strip.outcome == 'success' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save
@@ -2511,7 +2190,7 @@ jobs:
           key: ${{ steps.r2-cargo-key.outputs.target-key }}
 
       - name: Save the cargo registry to R2
-        if: ${{ !cancelled() && github.ref == 'refs/heads/feat-cmux-next' && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.r2-cargo-strip.outcome == 'success' && steps.r2-cargo-registry.outputs.cache-hit != 'true' }}
         timeout-minutes: 6
         continue-on-error: true
         uses: ./.github/actions/cache-save

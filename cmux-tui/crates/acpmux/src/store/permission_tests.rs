@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 use super::*;
 use std::os::unix::fs::PermissionsExt;
 

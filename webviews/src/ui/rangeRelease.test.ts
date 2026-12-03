@@ -4,9 +4,7 @@
 // disabled toggle does in WebKit and Chromium alike, and cancels the press on the input.
 import { afterEach, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { importWithDom } from "../../test/support/importWithDom";
-
-const { watchRangePress } = await importWithDom(() => import("./rangeRelease"));
+import { watchRangePress } from "./rangeRelease";
 
 let dom: JSDOM | undefined;
 afterEach(() => {

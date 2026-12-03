@@ -36,7 +36,6 @@ def label(
     *,
     darwin_on_linux: bool = False,
     linux_retry: str = "",
-    own_vm: bool = False,
 ) -> str:
     context = {
         "github.run_attempt": attempt,
@@ -45,7 +44,6 @@ def label(
         "matrix.target": target,
         "matrix.runner": runner,
         "matrix.darwin_on_linux": darwin_on_linux,
-        "matrix.own_vm": own_vm,
     }
     return route(runs_on(), context)
 
@@ -75,19 +73,6 @@ class BuildLegRunner(unittest.TestCase):
                 self.assertEqual(label(2, "cmux-linux", target, **kw), RETRY_LINUX)
                 self.assertEqual(label(3, "cmux-linux", target, **kw), RETRY_LINUX)
 
-    def test_a_leg_on_its_own_build_vm_keeps_it_on_a_retry(self) -> None:
-        # The retry label one-shots beside busy pool slots: the darwin cross leg built cold for 90-103 min there
-        # (jobs 141527503601, 141527532506) against 13-23 min on a cmux-gcp-build-jit-x64 VM.
-        for target, on_linux in (
-            ("x86_64-unknown-linux-musl", False),
-            ("aarch64-unknown-linux-musl", False),
-            ("aarch64-apple-darwin", True),
-        ):
-            for attempt in (1, 2, 3):
-                with self.subTest(target=target, attempt=attempt):
-                    kw = {"darwin_on_linux": on_linux, "linux_retry": RETRY_LINUX_BUILD, "own_vm": True}
-                    self.assertEqual(label(attempt, "cmux-gcp-build-jit-x64", target, **kw), "cmux-gcp-build-jit-x64")
-
     def test_nightly_callers_name_the_reserved_linux_retry_label(self) -> None:
         lines = CALLER.read_text(encoding="utf-8").splitlines()
         callers = [line for line in lines if line.strip().startswith("linux_retry_runner:")]
@@ -110,18 +95,18 @@ class DaemonTestsRunner(unittest.TestCase):
         }
         return route(jobs["cmux-next-daemon-tests"]["runs-on"], context)
 
-    # #65532: the nightly path (a feat-cmux-next push, nightly-next, a dispatch) runs every attempt on a whole one-job
-    # VM, the nightly's JIT label, not a 14 GiB pool slot; so it leaves the shared pool on the first attempt already.
-    def test_the_nightly_path_takes_a_whole_vm_from_the_first_attempt(self) -> None:
-        for attempt in (1, 2, 3):
-            self.assertEqual(self.label(attempt), RETRY_LINUX_BUILD)
-            self.assertEqual(self.label(attempt, "workflow_dispatch"), RETRY_LINUX_BUILD)
-            self.assertEqual(self.label(attempt, ref="refs/heads/nightly-next"), RETRY_LINUX_BUILD)
-            self.assertEqual(self.label(attempt, "workflow_dispatch", "refs/heads/main"), RETRY_LINUX_BUILD)
+    def test_first_attempt_keeps_the_shared_pool(self) -> None:
+        self.assertEqual(self.label(1), "cmux-linux")
+        self.assertEqual(self.label(1, "workflow_dispatch"), "cmux-linux")
+
+    def test_a_nightly_rerun_leaves_the_pool_that_failed_it(self) -> None:
+        self.assertEqual(self.label(2), RETRY_LINUX)
+        self.assertEqual(self.label(3, ref="refs/heads/nightly-next"), RETRY_LINUX)
+        self.assertEqual(self.label(2, "workflow_dispatch", "refs/heads/main"), RETRY_LINUX)
 
     def test_a_pr_rerun_never_takes_the_reserved_label(self) -> None:
-        for attempt in (1, 2):
-            self.assertEqual(self.label(attempt, "pull_request", "refs/pull/1/merge"), "cmux-linux")
+        self.assertEqual(self.label(2, "pull_request", "refs/pull/1/merge"), "cmux-linux")
+
 
 if __name__ == "__main__":
     unittest.main()

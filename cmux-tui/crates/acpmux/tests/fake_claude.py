@@ -95,8 +95,7 @@ request instead, "agent-reset" on a dropped connection). A prompt naming SendMes
 again under the SendMessage call (with FAKE_CLAUDE_RESUME_FAILS=1 it fails on the 503 again, with FAKE_CLAUDE_RESUME_FAILS=agent-reset
 on a dropped connection; with
 FAKE_CLAUDE_FORGET_AGENTS=1, 64 other agents fail first; with FAKE_CLAUDE_RESUME_COMPLETES=1 it
-completes; with FAKE_CLAUDE_DECLINES_RESUME=1 it is left stopped and the turn ends well, =error
-the turn fails on a 400).
+completes).
 "cost-probe" ends its turn the way Claude Code reports spend: the turn's own
 token usage, and `total_cost_usd` as the process's running total (0.25 more
 per cost-probe turn, from 0 at each start). "cost-restore X" first restores
@@ -1362,10 +1361,7 @@ while True:
                       "content": "Async agent launched"}]}})
                 send({"type": "system", "subtype": "task_started", "task_id": task, "tool_use_id": tool,
                       "description": "Extra %d" % i, "task_type": "local_agent", "is_backgrounded": True})
-        # FAKE_CLAUDE_DECLINES_RESUME=1: the agent leaves the failed agent stopped (a helper it
-        # ended on purpose) and its turn ends well; =error: that turn fails (a 400) instead.
-        declines = os.environ.get("FAKE_CLAUDE_DECLINES_RESUME") or ""
-        if 'SendMessage to "%s"' % AGENT_503 in said and not declines:
+        if 'SendMessage to "%s"' % AGENT_503 in said:
             send({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "toolu_send", "name": "SendMessage",
                   "input": {"to": AGENT_503, "message": "Continue where you stopped."}}]}})
             # FAKE_CLAUDE_FORGET_AGENTS=1: 64 other agents fail first (a bad request each), so the
@@ -1593,9 +1589,7 @@ while True:
                                     "claude-sonnet-x": {"inputTokens": 1200, "contextWindow": 200000}}
         # "own-turn-after-fail: FIFO :: TEXT": this turn fails (a 400, which nothing retries), then
         # once the test writes FIFO the chat's own turn says TEXT and succeeds.
-        if said.strip().startswith(("own-turn-after-fail:", "own-turn-fail-after-fail:")) or (
-            'SendMessage to "%s"' % AGENT_503 in said and os.environ.get("FAKE_CLAUDE_DECLINES_RESUME") == "error"
-        ):
+        if said.strip().startswith(("own-turn-after-fail:", "own-turn-fail-after-fail:")):
             result.update({"is_error": True, "result": 'API Error: 400 {"type":"error","error":'
                            '{"type":"invalid_request_error","message":"boom"}}'})
         send(result)

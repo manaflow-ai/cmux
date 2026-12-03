@@ -66,21 +66,6 @@ describe("createVm", () => {
     expect(await json(read)).toMatchObject({ id, displayName: "build box" });
   });
 
-  it("names the create's queue slot wait on its answer beside the provider's time", async () => {
-    const createAdmission = {
-      admit: async () => ({ admitted: true as const, waitedMs: 0, inFlight: 1, queued: 0 }),
-      release: async () => {},
-    };
-    const t = await harness({ perRequest: withRequestConnection, createAdmission });
-    const key = await t.addKey(TENANT_A, ["vm:read", "vm:write"]);
-
-    const response = await createVm(t, key, { displayName: "build box" });
-
-    expect(response.status).toBe(201);
-    // cmux-platform's start trace reads it (CloudProvider createCallTiming): a slow create says queue or provider.
-    expect(response.headers.get("server-timing")).toMatch(/^upstream;dur=\d+;desc="\d+ calls?".*, admit;dur=\d+$/);
-  });
-
   it("audits the create with tenant, key and cmux id", async () => {
     const t = await harness();
     const key = await t.addKey(TENANT_A, ["vm:write"]);
@@ -177,7 +162,7 @@ describe("createVm", () => {
   });
 
   it("rate limits each tenant separately", async () => {
-    const t = await harness({ ratePerMinute: { create: 2 } });
+    const t = await harness({ ratePerMinute: { write: 2 } });
     const keyA = await t.addKey(TENANT_A, ["vm:write"]);
     const keyB = await t.addKey(TENANT_B, ["vm:write"]);
 
@@ -228,28 +213,6 @@ describe("createVm", () => {
     const other = await u.addKey(TENANT_A, ["vm:write"]);
     u.upstream.fail("create", 409, 1, { message: "slug already exists" });
     expect((await createVm(u, other)).status).toBe(409);
-  });
-
-  it("keeps creates on their own budget: pauses that spend the write rate do not refuse a create", async () => {
-    const t = await harness({ ratePerMinute: { write: 2, create: 2 } });
-    const key = await t.addKey(TENANT_A, ["vm:write"]);
-    const vms = [t.addVm(TENANT_A, "running"), t.addVm(TENANT_A, "running"), t.addVm(TENANT_A, "running")];
-    const pause = (vmId: string) => t.request(`/v1/vms/${vmId}/pause`, bearer(key), { method: "POST" });
-
-    expect((await pause(vms[0]!.vmId)).status).toBe(200);
-    expect((await pause(vms[1]!.vmId)).status).toBe(200);
-    const pauseLimited = await pause(vms[2]!.vmId);
-    expect(pauseLimited.status).toBe(429);
-    expect(await json(pauseLimited)).toMatchObject({ _tag: "QuotaExceeded", budget: "rate" });
-
-    // The write budget is spent; a create still answers 201, and creates meet their own limit.
-    expect((await createVm(t, key)).status).toBe(201);
-    expect((await createVm(t, key)).status).toBe(201);
-    const createLimited = await createVm(t, key);
-    expect(createLimited.status).toBe(429);
-    expect(await json(createLimited)).toMatchObject({ _tag: "QuotaExceeded", budget: "rate" });
-    // And creates did not spend the write budget back: pauses stay refused by their own limit only.
-    expect((await pause(vms[2]!.vmId)).status).toBe(429);
   });
 
   it("answers a VM call past the rate limit 429 before 404, though both are read at once", async () => {

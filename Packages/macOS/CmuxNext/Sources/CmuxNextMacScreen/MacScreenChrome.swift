@@ -58,8 +58,6 @@ final class MacScreenChromeActions {
     var refresh: () -> Void = {}
     var fullScreen: () -> Void = {}
     var sendKeys: (MacScreenShortcut) -> Void = { _ in }
-    /// Open Terminal on NAME (nil) or Run Command on NAME… (the line): a terminal on the machine shown.
-    var openTerminal: (String?) -> Void = { _ in }
     var focusScreen: () -> Void = {}
     /// Record: start or stop copying the stream into an MP4.
     var toggleRecording: () -> Void = {}

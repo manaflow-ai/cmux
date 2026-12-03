@@ -22,19 +22,6 @@ fn an_owner_cloud_start_takes_the_persons_permission_mode() {
     assert_eq!(parsed("bypassPermissions").ok(), Some(false));
 }
 
-/// cmux#66059: a start that names Auto at `session/new` sends no `session/set_mode` (its 5 s wait was the
-/// whole `settle` of a new machine's start); one acpmux refuses is sent again with no mode.
-#[test]
-fn a_named_auto_start_is_sent_again_without_its_mode() {
-    let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {"mode": "auto", "harness": "claude"}}});
-    assert!(named_auto_mode(&new));
-    let plain = without_named_mode(new);
-    assert!(!named_auto_mode(&plain));
-    assert_eq!(plain.pointer("/_meta/acpmux/harness"), Some(&json!("claude")));
-    assert_eq!(plain.pointer("/_meta/acpmux/mode"), None);
-    assert!(!named_auto_mode(&json!({"_meta": {"acpmux": {"mode": "bypassPermissions"}}})));
-}
-
 /// Lawrence 2026-11-20: "we need to support auto mode for cloud mode for claude harness". A Claude
 /// chat on the caller's own Cloud VM with no pick, under the person's full-access level, moves to
 /// Claude Code's Auto once it started (it keeps Bypass permissions where Claude Code refuses Auto).
@@ -93,16 +80,13 @@ fn timings_name_each_phase_reached() {
         total: Some(1815),
         agent_home: Some(240),
         session_new_warm: Some(false),
-        session_new_unshaped: Some("not_person".to_owned()),
-        session_new_cold: Some("no_entry".to_owned()),
         step: Some("bind"),
     };
     assert_eq!(
         all.wire(),
         json!({"keyed_gate": 1, "acpmux_connect": 2, "acpmux_started": true, "checks": 3,
                "session_new": 1800, "settle": 4, "bind": 5, "total": 1815, "agent_home": 240,
-               "session_new_warm": false, "session_new_unshaped": "not_person",
-               "session_new_cold": "no_entry"})
+               "session_new_warm": false})
     );
     let gated = StartTimings { keyed_gate: Some(7), total: Some(7), ..Default::default() };
     assert_eq!(gated.wire(), json!({"keyed_gate": 7, "total": 7, "acpmux_started": false}));
@@ -242,7 +226,7 @@ fn a_start_acpmux_refused_says_why() {
 /// notify-banner-click row read only "acpmux refused the request"); other refusals stay as they are.
 #[test]
 fn a_bare_start_refusal_names_its_step() {
-    let mut timings = StartTimings::default();
+    let mut timings = super::StartTimings::default();
     assert_eq!(timings.refusal_data(Refusal::Refused, None), None);
     timings.at("session_new");
     let bare = timings.refusal_data(Refusal::Refused, None).expect("a step");
@@ -269,7 +253,7 @@ fn a_bare_start_refusal_names_its_step() {
 /// read only "refused to start the agent chat (agent_session.unavailable)", says where.
 #[test]
 fn a_start_that_lost_acpmux_names_its_step() {
-    let mut timings = StartTimings::default();
+    let mut timings = super::StartTimings::default();
     assert_eq!(timings.refusal_data(Refusal::Unavailable, None), None);
     timings.at("catalog");
     assert_eq!(
@@ -333,19 +317,6 @@ fn a_start_whose_route_cannot_serve_it_names_the_route() {
         assert_eq!(refusal.code(), "agent_session.route_unavailable", "{reason}");
         assert_eq!(data, Some(json!({"reason": reason, "harness": "cmux"})), "{reason}");
     }
-    // The gate that refused rides along as a code; anything but a code is dropped.
-    let gated = LinkError::Rpc(
-        "x".into(),
-        json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"}),
-    );
-    let StartRefused(_, data) = StartRefused::of_session_new(gated).naming(None);
-    assert_eq!(data, Some(json!({"reason": "route.unavailable", "gate": "claude.team.no_origin"})));
-    let prose = LinkError::Rpc(
-        "x".into(),
-        json!({"reason": "route.unavailable", "gate": "Some Text: /home/x"}),
-    );
-    let StartRefused(_, data) = StartRefused::of_session_new(prose).naming(None);
-    assert_eq!(data, Some(json!({"reason": "route.unavailable"})));
     let down = LinkError::Rpc("x".into(), json!({"reason": "route.unavailable"}));
     let StartRefused(refusal, data) = StartRefused::of_session_new(down).naming(None);
     assert_eq!(refusal, Refusal::RouteUnavailable);
@@ -391,7 +362,7 @@ fn the_agent_home_pull_comes_before_the_spawn() {
     let order = Arc::new(Mutex::new(Vec::new()));
     let seen = order.clone();
     let pull = HomePull::begin(Arc::new(move || {
-        std::thread::sleep(Duration::from_millis(80));
+        std::thread::sleep(std::time::Duration::from_millis(80));
         seen.lock().unwrap().push("pull");
         json!({"ok": true, "exit": 0, "ms": 80})
     }));
@@ -444,33 +415,18 @@ fn only_uncleared_revoked_files_refuse_the_start() {
     assert!(noted.is_none());
 }
 
-/// The pull's note keeps the machine agent's queue wait and bearer mint beside its `ms`, so
-/// the start's `agent_home` names where a slow pull spent its time; nothing else is copied.
-#[test]
-fn the_pull_note_keeps_its_queue_wait_and_mint() {
-    use super::super::agent_session_home_pull::HomePull;
-    let reply = json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40,
-                       "message": "not copied"});
-    let pull = HomePull::begin(Arc::new(move || reply.clone())).unwrap();
-    let pulled = pull.finish(Duration::from_secs(5));
-    assert_eq!(
-        pulled.note,
-        json!({"ok": true, "exit": 0, "ms": 859, "queued_ms": 1100, "mint_ms": 40})
-    );
-}
-
 /// A pull that does not answer holds the start no longer than its wait.
 #[test]
 fn a_slow_agent_home_pull_does_not_hold_the_start() {
     use super::super::agent_session_home_pull::HomePull;
     let pull = HomePull::begin(Arc::new(|| {
-        std::thread::sleep(Duration::from_secs(3));
+        std::thread::sleep(std::time::Duration::from_secs(3));
         json!({"ok": true})
     }))
     .unwrap();
     let began = Instant::now();
-    let pulled = pull.finish(Duration::from_millis(100));
-    assert!(began.elapsed() < Duration::from_secs(2));
+    let pulled = pull.finish(std::time::Duration::from_millis(100));
+    assert!(began.elapsed() < std::time::Duration::from_secs(2));
     assert_eq!(pulled.note, json!({"ok": false, "code": "agent_home.timeout"}));
     assert!(!pulled.refuse);
 }
@@ -481,7 +437,9 @@ fn the_agent_home_ask_is_one_line_with_no_fields() {
     use super::super::agent_session_home_pull::ask_socket;
     use std::io::{BufRead, BufReader, Write};
     let dir = std::env::temp_dir().join(format!("ahp-{}-{:?}", std::process::id(), Instant::now()));
-    let dir = PathBuf::from(format!("{}", dir.display()).replace([' ', '{', '}', ':', ','], ""));
+    let dir = std::path::PathBuf::from(
+        format!("{}", dir.display()).replace([' ', '{', '}', ':', ','], ""),
+    );
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("agent.sock");
     let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
@@ -493,10 +451,10 @@ fn the_agent_home_ask_is_one_line_with_no_fields() {
         writeln!(stream, "{}", json!({"ok": true, "exit": 0, "ms": 41})).unwrap();
         line
     });
-    let reply = ask_socket(&path, Duration::from_secs(2));
+    let reply = ask_socket(&path, std::time::Duration::from_secs(2));
     assert_eq!(served.join().unwrap(), "{\"agent_home_pull\":{}}\n");
     assert_eq!(reply, json!({"ok": true, "exit": 0, "ms": 41}));
-    let gone = ask_socket(&dir.join("none.sock"), Duration::from_secs(1));
+    let gone = ask_socket(&dir.join("none.sock"), std::time::Duration::from_secs(1));
     assert_eq!(gone["code"], json!("agent_home.unreachable"));
     let _ = std::fs::remove_file(&path);
     let _ = std::fs::remove_dir(&dir);
@@ -506,48 +464,14 @@ fn the_agent_home_ask_is_one_line_with_no_fields() {
 #[test]
 fn session_new_warm_reads_the_pool_answer() {
     let of = |pool: Value| {
-        session_new_warm(&json!({"sessionId": "s", "_meta": {"acpmux": {"startPool": pool}}}))
+        super::session_new_warm(
+            &json!({"sessionId": "s", "_meta": {"acpmux": {"startPool": pool}}}),
+        )
     };
     assert_eq!(of(json!("warm")), Some(true));
     assert_eq!(of(json!("cold")), Some(false));
     assert_eq!(of(json!("unshaped")), None);
-    assert_eq!(session_new_warm(&json!({"sessionId": "s"})), None);
-}
-
-/// `session_new_unshaped` names the pool rules an `unshaped` start failed, `unknown` when acpmux
-/// does not say or says something malformed, and nothing for a warm or cold start.
-#[test]
-fn session_new_unshaped_names_the_failed_pool_rule() {
-    let of = |acpmux: Value| {
-        session_new_unshaped(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
-    };
-    let unshaped = |why: Value| of(json!({"startPool": "unshaped", "startPoolWhy": why}));
-    assert_eq!(unshaped(json!("not_person")).as_deref(), Some("not_person"));
-    let both = unshaped(json!("not_person,session_env"));
-    assert_eq!(both.as_deref(), Some("not_person,session_env"));
-    assert_eq!(unshaped(json!("Not Person!")).as_deref(), Some("unknown"));
-    assert_eq!(unshaped(json!(7)).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "unshaped"})).as_deref(), Some("unknown"));
-    assert_eq!(of(json!({"startPool": "warm"})), None);
-    assert_eq!(of(json!({"startPool": "cold"})), None);
-    assert_eq!(session_new_unshaped(&json!({"sessionId": "s"})), None);
-}
-
-/// `session_new_cold` names which way a `cold` start's pool claim missed, and nothing for a warm
-/// or unshaped start, a malformed reason, or an older acpmux that does not say.
-#[test]
-fn session_new_cold_names_the_claim_miss() {
-    let of = |acpmux: Value| {
-        super::session_new_cold(&json!({"sessionId": "s", "_meta": {"acpmux": acpmux}}))
-    };
-    let cold = |why: Value| of(json!({"startPool": "cold", "startPoolWhy": why}));
-    assert_eq!(cold(json!("no_entry")).as_deref(), Some("no_entry"));
-    let key = cold(json!("key_changed,machine,tool_servers"));
-    assert_eq!(key.as_deref(), Some("key_changed,machine,tool_servers"));
-    assert_eq!(cold(json!("Key Changed!")), None);
-    assert_eq!(of(json!({"startPool": "cold"})), None);
-    assert_eq!(of(json!({"startPool": "unshaped", "startPoolWhy": "not_person"})), None);
-    assert_eq!(of(json!({"startPool": "warm"})), None);
+    assert_eq!(super::session_new_warm(&json!({"sessionId": "s"})), None);
 }
 
 /// cloud-chat-replies-production, 2026-11-28 02:49Z: a chat started on a Cloud VM ran
@@ -570,7 +494,7 @@ fn restarting_acpmux(
     features: Value,
     close_on: &'static str,
     closes: usize,
-) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+) -> (std::path::PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
     acpmux_restarting(features, close_on, closes, false)
 }
 
@@ -581,7 +505,7 @@ fn acpmux_restarting(
     close_on: &'static str,
     closes: usize,
     typed: bool,
-) -> (PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
+) -> (std::path::PathBuf, Arc<Mutex<Vec<(String, Option<String>)>>>) {
     use std::io::{BufRead, BufReader, Write};
     let dir = std::env::temp_dir().join(format!(
         "ras-{}-{}",
@@ -658,8 +582,8 @@ fn a_create_acpmux_closed_under_is_sent_again_with_its_key() {
     let (socket, seen) = restarting_acpmux(json!(["createKey"]), "session/new", 1);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
-    let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -675,8 +599,8 @@ fn a_create_without_create_keys_is_not_sent_again() {
     let (socket, seen) = restarting_acpmux(json!([]), "session/new", 1);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
-    let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until);
     assert_eq!(created, Err(LinkError::Closed));
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -688,8 +612,8 @@ fn a_create_without_create_keys_is_not_sent_again() {
 fn a_check_acpmux_closed_under_is_asked_again() {
     let (socket, seen) = restarting_acpmux(json!([]), "_acpmux/web_modes", 1);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
-    let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let table = super::ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
@@ -704,8 +628,8 @@ fn a_create_acpmux_stop_answered_restarting_is_sent_again_with_its_key() {
     let (socket, seen) = acpmux_restarting(json!(["createKey"]), "session/new", 1, true);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
-    let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until).expect("created");
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until).expect("created");
     assert_eq!(created, json!({"sessionId": "s1"}));
     let keys = creates(&seen);
     assert_eq!(keys.len(), 2, "{keys:?}");
@@ -720,8 +644,8 @@ fn a_create_stop_answered_restarting_without_keys_is_not_sent_again() {
     let (socket, seen) = acpmux_restarting(json!([]), "session/new", 1, true);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
     let new = json!({"cwd": "/w", "mcpServers": [], "_meta": {"acpmux": {}}});
-    let until = Instant::now() + Duration::from_secs(30);
-    let created = create_session(&socket, &mut link, new, until);
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let created = super::create_session(&socket, &mut link, new, until);
     assert!(matches!(created, Err(LinkError::Rpc(..))), "{created:?}");
     assert_eq!(creates(&seen), vec![None]);
     let _ = std::fs::remove_file(&socket);
@@ -732,8 +656,8 @@ fn a_create_stop_answered_restarting_without_keys_is_not_sent_again() {
 fn a_check_stop_answered_restarting_is_asked_again() {
     let (socket, seen) = acpmux_restarting(json!([]), "_acpmux/web_modes", 1, true);
     let mut link = AcpmuxLink::connect(&socket, |_| {}).unwrap();
-    let until = Instant::now() + Duration::from_secs(30);
-    let table = ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
+    let until = Instant::now() + std::time::Duration::from_secs(30);
+    let table = super::ask_again(&socket, &mut link, until, "_acpmux/web_modes", json!({}));
     assert_eq!(table, Ok(json!({"ok": true})));
     let asked = seen.lock().unwrap().iter().filter(|(m, _)| m == "_acpmux/web_modes").count();
     assert_eq!(asked, 2);
@@ -743,7 +667,7 @@ fn a_check_stop_answered_restarting_is_asked_again() {
 /// A start acpmux went away in names its phase, so the next such refusal says where.
 #[test]
 fn an_unavailable_start_names_its_step() {
-    let mut timings = StartTimings::default();
+    let mut timings = super::StartTimings::default();
     timings.at("trust");
     let data = timings.refusal_data(Refusal::Unavailable, None).expect("a step");
     assert_eq!(data, json!({"step": "trust", "reason": "acpmux_closed.trust"}));

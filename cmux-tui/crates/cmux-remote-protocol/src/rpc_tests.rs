@@ -181,32 +181,3 @@ fn remote_capabilities_round_trip_known_and_unknown_wire_values() {
             ]
     ));
 }
-
-/// Readers ignore what they do not know: a newer peer's response, event or kind decodes to
-/// its catch-all instead of failing the frame (cmuxterm-hq `docs/findings/2026-11-29-version-skew-30d.md`, class UF).
-#[test]
-fn a_newer_peers_responses_events_and_kinds_decode_to_their_catch_all() {
-    use serde_json::json;
-    let response: WorkspaceResponse =
-        serde_json::from_value(json!({"type": "future-answer", "payload": {"x": 1}})).unwrap();
-    assert_eq!(response, WorkspaceResponse::Unknown);
-    let event: ProcessEvent =
-        serde_json::from_value(json!({"type": "future-event", "process": "p1", "sequence": 7}))
-            .unwrap();
-    assert_eq!(event, ProcessEvent::Unknown);
-    assert_eq!(serde_json::from_value::<FileKind>(json!("socket")).unwrap(), FileKind::Other);
-    assert_eq!(
-        serde_json::from_value::<StructuredDiffLineKind>(json!("moved")).unwrap(),
-        StructuredDiffLineKind::Unknown
-    );
-    assert_eq!(
-        serde_json::from_value::<ProcessIoKind>(json!("socketpair")).unwrap(),
-        ProcessIoKind::Unknown
-    );
-    // A known kind still decodes as itself.
-    assert_eq!(serde_json::from_value::<ProcessIoKind>(json!("pty")).unwrap(), ProcessIoKind::Pty);
-    assert_eq!(
-        serde_json::from_value::<StructuredDiffLineKind>(json!("add")).unwrap(),
-        StructuredDiffLineKind::Added
-    );
-}

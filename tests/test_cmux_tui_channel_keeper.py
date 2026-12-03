@@ -140,23 +140,6 @@ class KeeperTests(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][1:], [keeper.CHANNEL, key_of("b" * 40)])
         self.assertEqual(run.call_args.kwargs["env"]["GITHUB_SHA"], "b" * 40)
 
-    def test_a_tree_marked_before_it_published_is_pointed_at_once_it_publishes(self) -> None:
-        # Run 46255018654 (2026-11-29): the daemon tests passed at 11:30Z, and a same-key run published the
-        # tree at 14:04Z. publish-tree-tested now writes the marker on the pass, published or not; the
-        # keeper skips the tree while it is unpublished and points at it on its first look after it publishes.
-        history = ["a" * 40, "b" * 40, CHANNEL_COMMIT]
-        fake = Fake(history, published=set(), tested={key_of("a" * 40)})
-        with fake.patch(), mock.patch.object(keeper, "can_write", return_value=[]), \
-                mock.patch.object(keeper.subprocess, "run") as run:
-            self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
-            run.assert_not_called()
-            fake.published.add(key_of("a" * 40))
-            self.assertEqual(keeper.drive(drive_args(point_only=True)), keeper.EXIT_CURRENT)
-        run.assert_called_once()
-        self.assertTrue(run.call_args.args[0][0].endswith("cmux-tui-point-channel.sh"))
-        self.assertEqual(run.call_args.args[0][1:], [keeper.CHANNEL, key_of("a" * 40)])
-        self.assertEqual(run.call_args.kwargs["env"]["GITHUB_SHA"], "a" * 40)
-
     def test_point_only_is_never_red_while_newer_trees_build(self) -> None:
         history = ["a" * 40, CHANNEL_COMMIT]
         with Fake(history, published=set(), tested=set()).patch(), \

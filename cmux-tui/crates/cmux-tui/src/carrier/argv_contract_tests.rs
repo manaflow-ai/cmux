@@ -8,7 +8,7 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use super::{DialService, parse, parse_serve, supervise, supervise_hub};
+use super::{DialService, parse, parse_serve, supervise};
 
 fn children() -> Vec<Value> {
     let path =
@@ -67,15 +67,6 @@ fn every_child_the_app_spawns_parses_with_the_real_carrier_cli() {
                     .unwrap_or_else(|| panic!("{name}: `cmux {}` exits 64", config.args.join(" ")));
                 assert_eq!(serve.dial.machine, supervised, "{name}");
                 assert_eq!(serve.socket.to_str(), Some(socket.as_str()), "{name}");
-            }
-            Some("supervise-hub") => {
-                assert!(supervise_hub::takes(args), "{name}: `cmux {}` exits 64", argv.join(" "));
-                // Each session it opens is a `carrier supervise` of the machine and socket, checked the same way.
-                let socket = text(child, &["swift", "socket"]).unwrap_or_default();
-                let args =
-                    ["supervise", "--machine", machine.unwrap_or_default(), "--socket", socket]
-                        .map(str::to_owned);
-                assert!(supervise::parse(&args).is_some(), "{name}: its open would be refused");
             }
             other => panic!("{name}: the carrier CLI has no verb {other:?}"),
         }

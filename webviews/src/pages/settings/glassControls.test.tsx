@@ -61,8 +61,5 @@ test("every rule of the sheet is scoped to the opt-in, and the press grows only 
   expect(growBlock).toContain('[data-cmux-motion="reduced"]');
   // The page loads the sheet through page.css, after the look it overrides.
   const page = readFileSync(new URL("./page.css", import.meta.url), "utf8");
-  // Each directive is built from its parts, so layout.test.ts's "only page.css imports the page's
-  // sheets" sees no import here: this test reads page.css, it loads no sheet.
-  const directive = (sheet: string) => `@import "./${sheet}.css"`;
-  expect(page.indexOf(directive("glassControls"))).toBeGreaterThan(page.indexOf(directive("look")));
+  expect(page.indexOf('@import "./glassControls.css"')).toBeGreaterThan(page.indexOf('@import "./look.css"'));
 });

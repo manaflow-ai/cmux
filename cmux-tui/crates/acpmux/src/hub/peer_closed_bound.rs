@@ -154,6 +154,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "peer_closed_bound_tests.rs"]
 mod tests;

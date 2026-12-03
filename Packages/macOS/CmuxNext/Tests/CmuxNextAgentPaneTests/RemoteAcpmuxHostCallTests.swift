@@ -45,11 +45,11 @@ import Testing
         let client = FakeClient(readOnly: readOnly)
         let ran = Ran()
         let frames = Frames()
-        let hostCall: RemoteAcpmuxWire.HostCall? = executor ? { @Sendable action in
+        let hostCall: RemoteAcpmuxWire.HostCall? = executor ? { action in
             ran.actions.withLock { $0.append(action) }
             return ["workspace": "ws_1", "workspace_name": "Build"]
         } : nil
-        let chatOwned: RemoteAcpmuxWire.ChatOwned? = owned.map { owned in { @Sendable in owned } }
+        let chatOwned: RemoteAcpmuxWire.ChatOwned? = owned.map { owned in { owned } }
         let wire = RemoteAcpmuxWire(client: client, session: "sub", chatOwned: chatOwned, hostCall: hostCall)
         try await wire.open(onFrame: { frames.append($0) }, onClose: { _, _ in })
         wire.send(#"{"jsonrpc":"2.0","id":1,"method":"_acpmux/attach","params":{"sessionId":"sub"}}"#) { _ in }

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_cli)]
 #[test]
 fn a_named_start_on_another_machine_keeps_its_name_when_taken() {
     // `--machine HOST` and `--machine auto` keep a taken name, suffixed, never the agent's.

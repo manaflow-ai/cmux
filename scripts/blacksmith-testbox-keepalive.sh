@@ -154,40 +154,22 @@ release_runner() {
   exit 0
 }
 
-# Log which source keeps the box (on each change, and every 10 min while it
-# holds): a warmup run held its runner for the whole job (run 46352962834,
-# 240 min after setup) and its log could not say whether SSH, a process in the
-# checkout or the activity marker kept it.
-held_by=""
-held_logged=0
-note_hold() {
-  local now="$1" source="$2"
-  if [[ "$source" != "$held_by" ]] || (( now - held_logged >= 600 )); then
-    printf '%s keepalive: active by %s\n' "$(date -u +%H:%M:%SZ)" "$source"
-    held_by="$source"
-    held_logged="$now"
-  fi
-}
-
 while :; do
   sleep 30
   now="$(date +%s)"
   if [[ -e "$release_marker" ]]; then
     release_runner "release requested"
   fi
-  if peers="$(ss -tnp 2>/dev/null | grep -E ":${runner_ssh_port}([^0-9]|$)")"; then
+  if ss -tnp 2>/dev/null | grep -Eq ":${runner_ssh_port}([^0-9]|$)"; then
     last_activity="$now"
-    note_hold "$now" "ssh: $(printf '%s' "$peers" | awk '{print $5}' | sort -u | head -3 | tr '\n' ' ')"
-  elif holder="$(bash "$busy_check" "$working_directory" "$$")"; then
+  elif bash "$busy_check" "$working_directory" "$$"; then
     # A command still runs in the checkout after its SSH session ended (a
     # detached cargo test): run 37105812136 released such a box mid-test.
     last_activity="$now"
-    note_hold "$now" "process: $holder"
   elif [[ -f "$HOME/.testbox-last-activity" ]]; then
     marker_mtime="$(stat -c %Y "$HOME/.testbox-last-activity" 2>/dev/null || stat -f %m "$HOME/.testbox-last-activity")"
     if [[ "$marker_mtime" -gt "$last_activity" ]]; then
       last_activity="$marker_mtime"
-      note_hold "$now" "activity marker"
     fi
   fi
   if (( now - last_activity >= idle_timeout_seconds )); then

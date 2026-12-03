@@ -131,10 +131,9 @@ public final class CmuxDialogPresentation {
         return true
     }
 
-    /// The key that presses `button`, as the card shows it (`dialog.shownHint`); nil when none does or the layout draws no
-    /// key glyphs.
+    /// The key that presses `button`, as the card shows it; nil when none does or the layout draws no key glyphs.
     public func hint(for button: CmuxDialogButton) -> CmuxDialogKeyHint? {
-        DialogWireButtonInSpec(button, spec).hint("dialog.shownHint")
+        spec.layout == .safeDefault ? nil : CmuxDialogKeys.hint(for: button, in: spec)
     }
 
     static func key(_ event: NSEvent) -> CmuxDialogKeys.Key? {

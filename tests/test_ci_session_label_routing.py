@@ -133,24 +133,9 @@ class MediaTourRunnerReadsTheCensus(unittest.TestCase):
         done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
                               capture_output=True, text=True, timeout=60, env=sentinel)
         self.assertEqual(done.returncode, 0, done.stderr)
-        # An unreadable census falls back to the variable; the 27.2 pin routes on the slots' Xcode 26.6 (#66530).
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
+        self.assertIn("runs_on=\n", done.stdout)  # an unreadable census falls back to the variable
         self.assertIn("in CI_OWNED_POOL_SLOTS", done.stdout)
 
-
-    def test_a_census_ten_minutes_old_still_decides(self):
-        """Run 46217839956: the census was 576 s old, past the pool's 5 min, and the tour fell back and skipped."""
-        import base64, datetime as dt, gzip, json  # noqa: E401
-        generated = dt.datetime(2026, 11, 29, 2, 43, 58, tzinfo=dt.timezone.utc)
-        doc = {"schema": "runner-state/v1", "repository": "manaflow-ai/cmux", "complete": True,
-               "generated_at": "2026-11-29T02:43:58Z", "repository_runners": [], "scale_sets": {},
-               "runner_groups": {"glaeda-minis": [self.runner(["glaeda-session-std-xcode-27.2"])]}}
-        raw = base64.b64encode(gzip.compress(json.dumps(doc).encode())).decode()
-        env = {"GITHUB_REPOSITORY": "manaflow-ai/cmux", "CI_RUNNER_STATE": raw}
-        runners = media.census(env, now=generated + dt.timedelta(seconds=576))
-        self.assertIsNotNone(runners)
-        self.assertEqual(self.pick(runners)[0], "glaeda-session-std-xcode-27.2")
-        self.assertIsNone(media.census(env, now=generated + dt.timedelta(seconds=media.CENSUS_MAX_AGE_SECONDS + 60)))
 
 class AutofixActionExports(unittest.TestCase):
     # Each workflow's job that reads the idle gui runner for its Mac exports.
@@ -259,85 +244,6 @@ class IdleGuiOnly(unittest.TestCase):
                               env={"PATH": "/usr/bin:/bin", "POOL_OWNED": "1", "PR_XCODE_APP": PR_XCODE})
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("runs_on=\n", done.stdout)
-
-
-class MediaTourPicksTheXcodeWithGuiRunners(unittest.TestCase):
-    """cmux-next-media.yml runs 46407060369 and 46409970234 (2026-11-30): the pin was 27.2, every gui label was
-    xcode-26.6 (glaeda-gui-std-xcode-26.6: 10) and the only 27.2 label a plain std slot, so the tour was skipped.
-    The tour builds both trees with the Xcode whose gui or session labels have runners."""
-
-    PIN = "/Applications/Xcode_27.2.app"
-    SLOTS = '{"glaeda-std-xcode-26.6": 60, "glaeda-gui-std-xcode-26.6": 10, "glaeda-std-xcode-27.2": 1}'
-
-    def xcode(self, slots=SLOTS, runners=None, floor_major=26, **overrides):
-        args = {"same_repo": True, "owned": "1", "owned_slots": slots, "pr_xcode_app": self.PIN,
-                "runners": runners, "floor_major": floor_major, **overrides}
-        return media.tour_xcode_app(**args)
-
-    @staticmethod
-    def runner(labels):
-        return {"id": 1, "name": "r", "os": "macOS", "status": "online", "busy": True,
-                "labels": [{"name": label} for label in ["self-hosted", "macOS", *labels]]}
-
-    def test_the_incident_slots_tour_on_the_26_6_gui_runners(self):
-        app, note = self.xcode()
-        self.assertEqual(app, "/Applications/Xcode_26.6.app")
-        self.assertIn("Xcode 26.6", note)
-        self.assertEqual(media.pick(same_repo=True, owned="1", owned_slots=self.SLOTS, pr_xcode_app=app)[0],
-                         "glaeda-gui-std-xcode-26.6")
-
-    def test_the_pin_wins_while_its_gui_label_has_runners(self):
-        slots = '{"glaeda-std-xcode-27.2": 4, "glaeda-gui-std-xcode-27.2": 4, "glaeda-gui-std-xcode-26.6": 10}'
-        self.assertEqual(self.xcode(slots), (self.PIN, ""))
-
-    def test_the_census_decides_and_the_newest_online_version_wins(self):
-        runners = [self.runner(["glaeda-std-xcode-27.2"]), self.runner(["glaeda-gui-std-xcode-26.6"]),
-                   self.runner(["glaeda-session-light-xcode-26.7"])]
-        self.assertEqual(self.xcode(runners=runners)[0], "/Applications/Xcode_26.7.app")
-
-    def test_a_version_the_tip_cannot_build_with_is_never_taken(self):
-        app, note = self.xcode(floor_major=27)
-        self.assertEqual(app, self.PIN)
-        self.assertIn("set-owned-slots.sh", note)
-
-    def test_no_gui_runner_anywhere_names_the_operator_command(self):
-        app, note = self.xcode('{"glaeda-std-xcode-27.2": 1}')
-        self.assertEqual(app, self.PIN)
-        self.assertIn(media.SET_OWNED_SLOTS, note)
-
-    def test_untrusted_or_off_keeps_the_pin(self):
-        self.assertEqual(self.xcode(same_repo=False), (self.PIN, ""))
-        self.assertEqual(self.xcode(owned="0"), (self.PIN, ""))
-
-    def test_the_floor_is_the_repo_xcode_version(self):
-        self.assertEqual(media.xcode_floor_major(), int((ROOT / ".xcode-version").read_text().split(".")[0]))
-
-    def test_the_cli_writes_the_tour_xcode_and_the_pick(self):
-        import subprocess
-        script = ROOT / "scripts" / "ci" / "cmux_next_media_runner.py"
-        env = {"PATH": "/usr/bin:/bin", "POOL_OWNED": "1", "PR_XCODE_APP": self.PIN, "OWNED_SLOTS": self.SLOTS}
-        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--xcode-only"],
-                              capture_output=True, text=True, timeout=60, env=env)
-        self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertEqual(done.stdout, "xcode_app=/Applications/Xcode_26.6.app\n")
-        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
-                              capture_output=True, text=True, timeout=60, env=env)
-        self.assertIn("runs_on=glaeda-gui-std-xcode-26.6\n", done.stdout)
-        self.assertIn("xcode_app=/Applications/Xcode_26.6.app\n", done.stdout)
-        done = subprocess.run([sys.executable, str(script), "--same-repo", "true", "--force-mac"],
-                              capture_output=True, text=True, timeout=60,
-                              env={**env, "OWNED_SLOTS": '{"glaeda-std-xcode-27.2": 1}'})
-        self.assertIn("runs_on=\n", done.stdout)
-        self.assertIn("set-owned-slots.sh", done.stdout)
-        self.assertIn("::error title=media tour Xcode::", done.stderr)
-
-    def test_the_workflow_builds_with_the_tour_xcode(self):
-        text = (ROOT / ".github/workflows/cmux-next-media.yml").read_text()
-        self.assertIn("--xcode-only", text)
-        self.assertIn('${TOUR_XCODE:+--xcode "$TOUR_XCODE"}', text)
-        self.assertIn("xcode_app: ${{ steps.pick.outputs.xcode_app }}", text)
-        self.assertIn("CMUX_CI_XCODE_APP: ${{ needs.route.outputs.xcode_app ||", text)
-        self.assertIn("PR_XCODE_APP: ${{ steps.xcode.outputs.xcode_app ||", text)
 
 
 if __name__ == "__main__":

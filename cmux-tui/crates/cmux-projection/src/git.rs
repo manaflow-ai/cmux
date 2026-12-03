@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 use sha1::{Digest as _, Sha1};
 
 use crate::manifest::{Case, Item, Kind, Manifest};
-#[cfg(any(target_os = "linux", target_os = "macos", test))]
+#[cfg(any(target_os = "linux", test))]
 use crate::sparse::Sparse;
 use crate::{Fetch, FetchError};
 
@@ -265,7 +265,7 @@ fn prune_listings(folder: &Path) {
         .filter(|entry| !entry.file_name().to_string_lossy().contains('.'))
         .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
         .collect();
-    listings.sort_by_key(|b| std::cmp::Reverse(b.0));
+    listings.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, path) in listings.into_iter().skip(KEPT_LISTINGS) {
         let _ = std::fs::remove_file(path);
     }
@@ -874,7 +874,7 @@ impl Worktree {
     /// `info/sparse-checkout` count as the same), so an index written for other patterns is
     /// written again.
     #[must_use]
-    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    #[cfg(any(target_os = "linux", test))]
     pub fn sparse_matches(admin: &Path, sparse: Option<&Sparse>) -> bool {
         let held = std::fs::read_to_string(admin.join("info").join("sparse-checkout")).ok();
         held.as_deref() == sparse.map(Sparse::text)
@@ -883,7 +883,7 @@ impl Worktree {
     /// Records `sparse` as this worktree's sparse patterns the way `git sparse-checkout set
     /// --no-cone` does: the patterns in `info/sparse-checkout`, `core.sparseCheckout=true` and
     /// `core.sparseCheckoutCone=false` in the worktree's own config. None turns sparse off again.
-    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    #[cfg(any(target_os = "linux", test))]
     pub fn set_sparse(&self, git_dir: &Path, sparse: Option<&Sparse>) -> anyhow::Result<()> {
         let file = self.admin.join("info").join("sparse-checkout");
         let config = self.admin.join("config.worktree");

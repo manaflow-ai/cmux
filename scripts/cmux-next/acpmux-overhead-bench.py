@@ -76,8 +76,6 @@ from __future__ import annotations
 import argparse
 import http.server
 import json
-import hashlib
-import hmac
 import os
 import re
 import shutil
@@ -107,18 +105,11 @@ class StandIn(http.server.ThreadingHTTPServer):
         # result the harness sent back, in order.
         self.build_cmd: str | None = None
         self.tool_results: list[str] = []
-        # The tool turn (TOOL_TURN, every mode's third prompt): the call each turn is on and when the
-        # stand-in finished sending it (index, perf_counter, by nonce), and the round trips measured,
-        # the time from that to the harness's next model request carrying the call's output
-        # (`tool_rt`). A turn makes `tool_calls` shell calls in a row, then gets "ok".
-        self.tool_calls = 1
-        self.tool_sent: dict[str, tuple[int, float]] = {}
-        self.tool_done: set[str] = set()
+        # The tool turn (TOOL_TURN, every mode's third prompt): when the stand-in finished sending
+        # each tool call (perf_counter, by nonce), and the round trips measured, the time from that
+        # to the harness's next model request carrying the call's output (`tool_rt`).
+        self.tool_sent: dict[str, float] = {}
         self.tool_rts: list[float] = []
-        # Per call, the nice and scheduler priority (`ps -o nice=,pri=`) of the shell the harness ran
-        # it in, as its output reported them (None when ps printed nothing). A tool that runs
-        # reniced or in a background class is the acpmux priority regression (cmux#55856).
-        self.tool_prios: list[tuple[int | None, int | None]] = []
 
     def hit(self, tag: str, size: int = 0):
         with self.lock:
@@ -179,11 +170,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                     "body": raw[:400000].decode("utf-8", "replace")}) + "\n")
         if path.endswith("/messages/count_tokens"):
             return self.reply(200, b'{"input_tokens": 10}')
-        # Only a main-loop request (one that offers a shell tool) moves a tool turn on; a side
-        # request, such as a title, that carries the turn's text is answered as usual.
-        step = tool_turn_step(self.server, raw.decode("utf-8", "replace"), body) if offers_shell(path, body) else None
-        if step is not None and self.tool_call(path, body, *step):
-            return
+        nonce = tool_turn_step(self.server, raw.decode("utf-8", "replace"), body)
+        if nonce is not None:
+            if self.tool_call(path, body, nonce):
+                return
+            with self.server.lock:
+                self.server.tool_sent.pop(nonce, None)  # no tool to call here: answered as usual
         if path.endswith("/messages"):
             return self.anthropic(body)
         if path.endswith("/responses"):
@@ -196,35 +188,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.reply(200, b'{"totalTokens": 10}')
         self.reply(404, b"{}")
 
-    def code_mode_call(self, nonce, cmd):
-        """A Codex code-mode `exec` call whose JavaScript runs CMD through the nested shell tool
-        and returns its output, so the round trip still covers a real shell the harness spawned."""
-        js = (f"const r = await tools.exec_command({{cmd: {json.dumps(cmd)}}});\n"
-              "text(typeof r === 'string' ? r : (r.output ?? JSON.stringify(r)));\n")
-        rid = "resp_bench_" + nonce
-        item = {"type": "custom_tool_call", "id": "ctc_" + nonce, "call_id": "call_" + nonce,
-                "name": "exec", "input": js, "status": "completed"}
-        usage = {"input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 1,
-                 "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 11}
-        self.reply(200, sse([
-            ("response.created", {"type": "response.created", "response": {"id": rid, "status": "in_progress"}}),
-            ("response.output_item.added", {"type": "response.output_item.added", "output_index": 0,
-                                            "item": {**item, "status": "in_progress", "input": ""}}),
-            ("response.custom_tool_call_input.delta", {"type": "response.custom_tool_call_input.delta",
-                                                       "output_index": 0, "item_id": item["id"], "delta": js}),
-            ("response.output_item.done", {"type": "response.output_item.done", "output_index": 0, "item": item}),
-            ("response.completed", {"type": "response.completed",
-                                    "response": {"id": rid, "status": "completed", "output": [item], "usage": usage}}),
-        ]), "text/event-stream")
-        return True
-
-    def tool_call(self, path, body, nonce, i=0) -> bool:
+    def tool_call(self, path, body, nonce) -> bool:
         """Answer a tool turn's main-loop request with one shell call running TOOL_TURN_CMD (its output
         is the nonce reversed, which the prompt never holds), in the API this path speaks, with the
         shell tool the harness offered. False: no shell tool offered (a side request): answer as usual."""
-        cmd = tool_turn_cmd(nonce, i)
+        cmd = tool_turn_cmd(nonce)
         tools = body.get("tools") or []
-        nonce = f"{nonce}{i}"  # each call's ids differ
         if path.endswith("/messages") and body.get("stream"):
             if not any(t.get("name") == "Bash" for t in tools):
                 return False
@@ -233,11 +202,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(200, sse(tool_use_events(model, usage, {"command": cmd, "description": "bench"})), "text/event-stream")
             return True
         if path.endswith("/responses"):
-            names = responses_tool_names(body)
-            if "exec" in names and "exec_command" not in names:
-                # Codex 0.172+ code mode: its one tool is `exec` (JavaScript in a V8 isolate) and
-                # the shell is a nested tool on `tools`, so the shell call goes through it.
-                return self.code_mode_call(nonce, cmd)
+            names = {t.get("name") for t in tools if isinstance(t, dict)}
             if "exec_command" in names:
                 name, arguments = "exec_command", {"cmd": cmd}
             elif "shell_command" in names:
@@ -380,8 +345,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 BUILD_TURN = "BUILD_TURN: run the build."
 
 # The tool turn, every overhead run's third prompt: the stand-in answers its first main-loop request
-# with a shell call, each output with the next call until --tool-calls of them ran (default 5), then
-# "ok". Each call also prints the nice and scheduler priority it ran at (`tool_nice`, `tool_pri`). The nonce ties the call to its
+# with one shell call, then "ok" once the call's output comes back. The nonce ties the call to its
 # output: the command prints the nonce reversed, which no prompt holds, so a request that carries it
 # carries the tool result. The time from the call sent to that request is `tool_rt`: the harness
 # running the call, and everything acpmux puts on that path (its gate, its hooks), the model left out.
@@ -393,79 +357,31 @@ def tool_turn_prompt() -> str:
     return f"{TOOL_TURN}{uuid.uuid4().hex[:12]}: run the shell command and reply ok."
 
 
-def tool_turn_cmd(nonce: str, i: int = 0) -> str:
-    """Call i of a tool turn: prints `res-<nonce reversed>-<i> prio <nice> <pri>`, the priority of the
-    shell the harness ran it in ($$), the way any tool the agent runs (git, a test, a build) inherits it."""
-    return f"echo res-$(echo {nonce} | rev)-{i} prio $(ps -o nice=,pri= -p $$)"
+def tool_turn_cmd(nonce: str) -> str:
+    return f"echo res-$(echo {nonce} | rev)"
 
 
-def responses_tool_names(body) -> set:
-    """Every tool name a Responses request offers: its top-level `tools`, and (Codex 0.172+) the
-    tools of an `additional_tools` input item, grouped in namespaces."""
-    names = set()
-
-    def walk(tools):
-        for t in tools or []:
-            if isinstance(t, dict):
-                if t.get("type") == "namespace":
-                    walk(t.get("tools"))
-                elif t.get("name"):
-                    names.add(t["name"])
-
-    walk(body.get("tools"))
-    for item in body.get("input") or []:
-        if isinstance(item, dict) and item.get("type") == "additional_tools":
-            walk(item.get("tools"))
-    return names
-
-
-def offers_shell(path: str, body) -> bool:
-    """The request offers the shell tool Handler.tool_call answers with (a main-loop request)."""
-    tools = [t for t in body.get("tools") or [] if isinstance(t, dict)]
-    if path.endswith("/messages"):
-        return bool(body.get("stream")) and any(t.get("name") == "Bash" for t in tools)
-    if path.endswith("/responses"):
-        if body.get("model") not in (None, MODELS["codex"]):
-            return False  # a side model's request (Codex's small model offers the same tools)
-        return bool(responses_tool_names(body) & {"exec", "exec_command", "shell_command", "shell"})
-    if path.endswith("/chat/completions"):
-        return bool(body.get("stream")) and any((t.get("function") or {}).get("name") == "bash" for t in tools)
-    if path.endswith(":streamGenerateContent"):
-        return any("shell" in (d.get("name") or "") or (d.get("name") or "") in ("run_command", "bash")
-                   for t in tools for d in t.get("functionDeclarations") or [])
-    return False
-
-
-def tool_turn_step(server, text: str, body) -> tuple[str, int] | None:
-    """(nonce, call index) of a tool turn's next call to make, or None (answer as usual). A request
-    that carries the output of the call in flight records its round trip and priority (once), then
-    gets the next call, until the turn has made `server.tool_calls` of them."""
+def tool_turn_step(server, text: str, body) -> str | None:
+    """The nonce of a tool turn whose call is still to be made, or None. A request that carries the
+    last tool turn's output records its round trip (once) and is answered as usual."""
     found = TOOL_TURN_RE.findall(text)
     if not found:
         return None
     nonce = found[-1]
-    with server.lock:
-        state = server.tool_sent.get(nonce)
-        if state is None:
-            if nonce in server.tool_done:
-                return None
-            # Claimed here, under the lock that checked it, so a second request with the nonce gets
-            # "ok" and a result that comes back before the reply's last byte still finds its start.
-            server.tool_sent[nonce] = (0, time.perf_counter())
-            return nonce, 0
-        i, sent = state
-        m = re.search(rf"res-{nonce[::-1]}-{i}(?!\d)(?: prio +(-?\d+) +(-?\d+))?", text)
-        if not m:
-            return None  # the call went out already (a retry): answer "ok"
+    if f"res-{nonce[::-1]}" in text:
         now = time.perf_counter()
-        server.tool_rts.append(ms(sent, now))
-        server.tool_prios.append((int(m.group(1)) if m.group(1) else None, int(m.group(2)) if m.group(2) else None))
-        if i + 1 < server.tool_calls:
-            server.tool_sent[nonce] = (i + 1, now)
-            return nonce, i + 1
-        del server.tool_sent[nonce]
-        server.tool_done.add(nonce)
-    return None
+        with server.lock:
+            sent = server.tool_sent.pop(nonce, None)
+            if sent is not None:
+                server.tool_rts.append(ms(sent, now))
+        return None
+    with server.lock:
+        if nonce in server.tool_sent:
+            return None  # the call went out already (a retry, or a side request): answer "ok"
+        # Claimed here, under the lock that checked it, so a second request with the nonce gets
+        # "ok" and a result that comes back before the reply's last byte still finds its start.
+        server.tool_sent[nonce] = time.perf_counter()
+    return nonce
 
 
 def build_call(server, body):
@@ -855,16 +771,8 @@ class Daemon:
         self.sock_path = os.path.join(home, "acpmux.sock")
         denv = dict(env, ACPMUX_HOME=home, ACPMUX_SOCKET=self.sock_path, **(extra_env or {}))
         self.log = open(os.path.join(home, "daemon.log"), "wb")
-        # The person key, as the app gives it (hub/person.rs): a pooled Claude Code goes only to a
-        # chat the person made (lifecycle.rs `shaped`, host_level::made_for_a_person), so a bench
-        # connection that never proves it is the person never takes one.
-        self.key = os.urandom(32).hex()
-        rd, wr = os.pipe()
-        os.write(wr, (self.key + "\n").encode())
-        os.close(wr)
-        self.p = subprocess.Popen([binary, "daemon", "run", "--person-key-fd", str(rd)], env=denv,
-                                  stdout=self.log, stderr=self.log, stdin=subprocess.DEVNULL, pass_fds=(rd,))
-        os.close(rd)
+        self.p = subprocess.Popen([binary, "daemon", "run"], env=denv, stdout=self.log, stderr=self.log,
+                                  stdin=subprocess.DEVNULL)
         deadline = time.monotonic() + 30
         while not os.path.exists(self.sock_path):
             if self.p.poll() is not None or time.monotonic() > deadline:
@@ -875,11 +783,6 @@ class Daemon:
         self.s = s
         self.io = Lines(s.makefile("rb"), SockFile(s))
         self.next = 100
-        _, init = self.request("initialize", {"protocolVersion": 1})
-        ch = init["_meta"]["acpmux"]["personChallenge"]
-        msg = b"acpmux-person-v1\0unix\0" + ch["nonce"].encode() + b"\0" + ch["connection"].encode()
-        proof = hmac.new(bytes.fromhex(self.key), msg, hashlib.sha256).hexdigest()
-        self.request("_acpmux/person_prove", {"proof": proof}, timeout=30)
 
     def request(self, method, params, timeout=60.0):
         self.next += 1
@@ -1332,8 +1235,8 @@ def procs_main(args, daemon: Daemon, env, scratch):
 # ---------------------------------------------------------------- main
 
 PREWARM_METRICS = ["ready", "first", "end", "warm_start", "pool_hit"]
-METRICS = ["ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "tool_calls", "tool_nice",
-           "tool_pri", "requests", "request_kb", "request_kb_each", "request_ktok"]
+METRICS = ["ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb",
+           "request_ktok"]
 
 
 def pct(xs, q):
@@ -1421,8 +1324,6 @@ def main():
     ap.add_argument("-n", type=int, default=20)
     ap.add_argument("--warmup", type=int, default=2)
     ap.add_argument("--mode", choices=["overhead", "prewarm", "hibernate", "build-turn", "procs"], default="overhead")
-    ap.add_argument("--tool-calls", type=int, default=5,
-                    help="shell calls in a row in each run's tool turn (tool_rt: their median round trip)")
     ap.add_argument("--build-cmd", help="--mode build-turn: the shell command the turn's Bash call runs")
     ap.add_argument("--idle-wait", type=int, default=135, help="--mode hibernate: seconds the chats sit idle")
     ap.add_argument("--json")
@@ -1436,7 +1337,6 @@ def main():
     args = ap.parse_args()
 
     stand = StandIn()
-    stand.tool_calls = max(1, args.tool_calls)
     threading.Thread(target=stand.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{stand.server_address[1]}"
     # The daemon's socket lives in the scratch dir; a unix socket path has about 104 bytes, and a long
@@ -1470,8 +1370,6 @@ def main():
             return (prewarm_main if args.mode == "prewarm" else hibernate_main)(args, daemon, scratch)
         finally:
             daemon.close()
-            if os.environ.get("BENCH_KEEP_LOG"):
-                shutil.copy(os.path.join(home, "daemon.log"), os.environ["BENCH_KEEP_LOG"])
             shutil.rmtree(scratch, ignore_errors=True)
     results = {}
     try:
@@ -1484,27 +1382,16 @@ def main():
                     order.reverse()
                 for side, fn in order:
                     n0, b0 = stand.counts()
-                    t0, p0 = len(stand.tool_rts), len(stand.tool_prios)
+                    t0 = len(stand.tool_rts)
                     try:
                         r = fn()
                         n1, b1 = stand.counts()
                         # The tool turn's round trip, as the stand-in timed it (None: no call came back).
                         rts = stand.tool_rts[t0:]
-                        r["tool_rt"] = round(statistics.median(rts), 1) if rts else None
-                        r["tool_calls"] = len(rts)
-                        # The lowest priority any of its calls ran at: the highest nice, the lowest pri.
-                        nices = [p[0] for p in stand.tool_prios[p0:] if p[0] is not None]
-                        pris = [p[1] for p in stand.tool_prios[p0:] if p[1] is not None]
-                        r["tool_nice"] = max(nices) if nices else None
-                        r["tool_pri"] = min(pris) if pris else None
+                        r["tool_rt"] = rts[0] if rts else None
                         # Model requests and KB this run sent (the turn, and any side request
                         # such as a title, made before the run ended).
                         r["requests"], r["request_kb"] = n1 - n0, round((b1 - b0) / 1024, 1)
-                        # KB per model request: what acpmux adds to each one (cmux tools, guidance),
-                        # independent of how many requests the run's turns make. request_kb sums
-                        # the run, so it grows with tool_calls (5 since #66544) at the same
-                        # per-request cost; the parity gate reads this one (cmux#65869).
-                        r["request_kb_each"] = round((b1 - b0) / 1024 / (n1 - n0), 1) if n1 > n0 else None
                         # Input tokens sent, estimated at 4 bytes per token of request JSON.
                         r["request_ktok"] = round((b1 - b0) / 4000, 1)
                     except Exception as e:  # noqa: BLE001: a bench reports and goes on

@@ -553,7 +553,7 @@ fn pr_label(url: &str) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod tests {
     use super::*;
 

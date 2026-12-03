@@ -172,11 +172,10 @@ test("the dot is a button that names its worst item and controls its dialog", as
   expect(element.getAttribute("aria-controls")).toBe(card()!.id);
 });
 
-test("with nothing to say, a connected remote chat hides the dot like a local one (no 'Connected to' card)", async () => {
-  // Leo, 2026-11-30, on the "Connected to <machine>" card: "anyways this is weird to show".
+test("with nothing to say, a remote chat names the dot Session details and a local one hides it", async () => {
   await dot({ connectedTo: "walk-remote" });
-  expect(button().hasAttribute("data-shown")).toBe(false);
-  expect(button().tabIndex).toBe(-1);
+  expect(button().getAttribute("aria-label")).toBe("Session details");
+  expect(button().dataset.tone).toBe("connected");
   await dot({});
   expect(button().hasAttribute("data-shown")).toBe(false);
   expect(button().tabIndex).toBe(-1);
@@ -221,37 +220,56 @@ test("after a click closes the pin, a hover peeks again only once the pointer ha
 });
 
 test("an unknown words key draws nothing, never the key", async () => {
-  await dot({
-    items: [{ ...stuck, words: "status.stuck.someday" }, offline],
-    connectedTo: "walk-remote",
-    initial: "pinned",
-  });
-  expect(card()).not.toBeNull();
-  expect(card()!.textContent).not.toContain("status.");
+  await dot({ items: [{ ...stuck, words: "status.stuck.someday" }], connectedTo: "walk-remote", initial: "pinned" });
+  expect(button().dataset.tone).toBe("connected");
+  expect(card()?.textContent).not.toContain("status.");
 });
 
-// Leo, 2026-11-30: "wtf and why have you not removed this yellow dot green red dot thing yet". No
-// chat's footer mounts the dot: a remote chat keeps its machine row, a local one draws nothing.
-test("no chat's footer draws the dot: a remote chat keeps the machine row, a local one draws nothing", async () => {
+test("a remote chat from an older acpmux keeps the machine row; a newer one gets the dot", async () => {
   const { ComposerStatusFoot } = await import("./ComposerStatusDot");
   const link = { machine: "walk-remote", link: "offline" as const };
-  for (const summary of [
-    { peer: "walk-remote" },
-    { peer: "walk-remote", composerStatus: { items: [offline], facts: [] } },
-  ]) {
-    await render(<ComposerStatusFoot snapshot={{ summary }} link={link} heldForHost={false} />);
-    expect(host.querySelector(".acpmux-machine-link")).not.toBeNull();
-    expect(host.querySelector(".acpmux-composer-status-dot")).toBeNull();
-  }
+  await render(<ComposerStatusFoot snapshot={{ summary: { peer: "walk-remote" } }} link={link} heldForHost={false} />);
+  expect(host.querySelector(".acpmux-machine-link")).not.toBeNull();
+  expect(host.querySelector(".acpmux-composer-status-dot")).toBeNull();
   await render(
     <ComposerStatusFoot
-      snapshot={{ summary: { composerStatus: { items: [offline], facts: [] } } }}
-      link={null}
-      heldForHost
+      snapshot={{ summary: { peer: "walk-remote", composerStatus: { items: [offline], facts: [] } } }}
+      link={link}
+      heldForHost={false}
     />,
   );
-  expect(host.querySelector(".acpmux-composer-status-dot")).toBeNull();
-  expect(host.textContent).toBe("");
+  expect(host.querySelector(".acpmux-machine-link")).toBeNull();
+  expect(button().getAttribute("aria-label")).toBe("walk-remote is offline");
+});
+
+test("the dot redials a machine link that is down on its own, with no Reconnect button", async () => {
+  // Leo, 2026-11-22: "vacuous decisions like that should be just done".
+  const { ComposerStatusFoot } = await import("./ComposerStatusDot");
+  jest.useFakeTimers();
+  try {
+    const link = { machine: "walk-remote", link: "offline" as const };
+    let asks = 0;
+    await render(
+      <ComposerStatusFoot
+        snapshot={{ summary: { peer: "walk-remote", composerStatus: { items: [offline], facts: [] } } }}
+        link={link}
+        heldForHost={false}
+        onReconnectMachine={() => void asks++}
+      />,
+    );
+    expect(host.querySelector(".acpmux-machine-link")).toBeNull();
+    expect(host.textContent).not.toContain("Reconnect");
+    await act(async () => void jest.advanceTimersByTime(1_000));
+    expect(asks).toBe(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test("a held send is the dot's to say", async () => {
+  const { ComposerStatusFoot } = await import("./ComposerStatusDot");
+  await render(<ComposerStatusFoot snapshot={{ summary: {} }} link={null} heldForHost />);
+  expect(button().getAttribute("aria-label")).toBe("Sending when ready");
 });
 
 test("the strip arm draws the static facts as a line and the live ones as counters; off draws neither", async () => {
@@ -292,7 +310,7 @@ test("the machine name at rest draws only behind its switch, only for the fact a
 // RFD 0128 (rows into the dot): a queue a failed turn paused is the dot's to say, with the turn's
 // error and Resume; the queue's own note stays out once the dot says it, and stays for an acpmux
 // that sends no such item.
-test("a paused queue is the queue note's to say, with its Resume, never a dot", async () => {
+test("a paused queue is the dot's to say, naming the error, and the queue note defers to it", async () => {
   const { ComposerStatusFoot } = await import("./ComposerStatusDot");
   const { dotSaysQueuePaused } = await import("./composerStatusDotModel");
   const paused: StatusItem = {
@@ -302,37 +320,17 @@ test("a paused queue is the queue note's to say, with its Resume, never a dot", 
     action: "resumeQueue",
   } as StatusItem;
   const snapshot = { summary: { queuePaused: true, composerStatus: { items: [paused], facts: [] } } };
-  expect(dotSaysQueuePaused(snapshot)).toBe(false);
+  expect(dotSaysQueuePaused(snapshot)).toBe(true);
+  expect(dotSaysQueuePaused({ summary: {} })).toBe(false);
+  expect(
+    dotSaysQueuePaused({
+      summary: { composerStatus: { items: [{ ...paused, words: "status.queuePaused.someday" }], facts: [] } },
+    }),
+  ).toBe(false);
   await render(
     <ComposerStatusFoot snapshot={snapshot} link={null} heldForHost={false} pauseReason="429 rate limited" />,
   );
-  expect(host.querySelector(".acpmux-composer-status-dot")).toBeNull();
-});
-
-// Leo, 2026-11-29: "dont have that dot", "don't show this".
-const capacity: StatusItem = {
-  kind: "stuck",
-  level: "problem",
-  words: "status.stuck.capacity",
-  subject: "claude",
-  since: 1,
-};
-const rateLimit: StatusItem = { kind: "rateLimited", level: "attention", words: "status.rateLimited.until", until: 2 };
-
-test("a provider's rate limit or capacity alone shows no dot and draws no words in the footer", async () => {
-  await dot({ items: [capacity, rateLimit] });
-  expect(button().hasAttribute("data-shown")).toBe(false);
-  expect(button().tabIndex).toBe(-1);
-  // The live region keeps the pane's own hidden class: the pane does not load ui.css's .ui-sr-only.
-  const live = host.querySelector("[aria-live]")!;
-  expect(live.className).toBe("acpmux-composer-status-announce");
-  expect(host.querySelector(".ui-sr-only")).toBeNull();
-});
-
-test("shown for something else, the dot keeps that one's tone and the card still lists the provider's items", async () => {
-  await dot({ items: [capacity, rateLimit, offline] });
-  expect(button().hasAttribute("data-shown")).toBe(true);
-  expect(button().dataset.tone).toBe("attention");
-  await click(button());
-  expect(card()!.querySelectorAll(".acpmux-status-row").length).toBe(3);
+  expect(button().getAttribute("aria-label")).toBe("Paused after an error: 429 rate limited");
+  await render(<ComposerStatusFoot snapshot={snapshot} link={null} heldForHost={false} />);
+  expect(button().getAttribute("aria-label")).toBe("Queue paused");
 });

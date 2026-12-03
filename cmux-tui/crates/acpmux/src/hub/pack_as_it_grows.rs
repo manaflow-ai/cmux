@@ -168,17 +168,15 @@ impl Hub {
         let checked = self.pack_trusted(id, &store, stamp);
         // A gone daemon's scratch first: one cut short by a relaunch is not left behind.
         super::pack_trust::sweep_pack_work_in(store.root());
-        let work = PackScratch(super::pack_trust::pack_work_dir(store.root()));
+        let work = super::pack_trust::pack_work_dir(store.root());
         let sealed = (|| -> anyhow::Result<Sealed> {
-            if checked
-                && let Some(extended) = self.extend_pack(&session, through, &store, &work.0)?
-            {
+            if checked && let Some(extended) = self.extend_pack(&session, through, &store, &work)? {
                 return Ok(extended);
             }
-            let (manifest, stats, _) = self.pack_through(&session, through, &store, &work.0)?;
+            let (manifest, stats, _) = self.pack_through(&session, through, &store, &work)?;
             Ok(Sealed { manifest, stats, extended: false })
         })();
-        drop(work);
+        let _ = crate::home_fs::remove_dir_all(&work);
         if sealed.is_err() {
             // Whatever failed, the next seal trusts nothing: it packs whole and re-verifies.
             self.forget_pack_trust(id);
@@ -223,22 +221,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "pack_as_it_grows_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-thread_local! {
-    /// Set by the duress test (`duress_whole_pack_of_a_real_chat`): the sizes a daemon uses, not
-    /// the small ones the other tests use to reach every branch.
-    pub(in crate::hub) static PRODUCTION_SIZES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-/// Whether the pack uses the small test sizes: every test but the duress one.
-#[cfg(test)]
-pub(super) fn test_sizes() -> bool {
-    !PRODUCTION_SIZES.with(|c| c.get())
-}
-#[cfg(not(test))]
-pub(super) fn test_sizes() -> bool {
-    false
-}

@@ -274,7 +274,6 @@ function Block({
         <CodeBlock
           code={block.code}
           lang={block.lang}
-          open={block.open}
           actions={trailing}
           artifactIdentity={artifactIdentity}
           artifactRevision={artifactRevision}

@@ -514,14 +514,25 @@ fn linux_secure_path_with(
 
 /// Why a remote chain refused a start, by whose fault: the machine's own state (its sandbox
 /// canary, keeper, bwrap, platform), which every later start there meets too, or the start's own
-/// inputs (the start's own folder, its session id, a profile argument or env value, `sr`
-/// options), which say nothing about the machine. The pickers record only the first against the
-/// machine (`start_refusals.rs`) and end a start at once on the second. There is no conversion
-/// into it: each refusal site says which it is.
+/// inputs (its folder, session id, a profile argument or env value, `sr` options), which every
+/// machine refuses the same way. The pickers record only the first against the machine
+/// (`start_refusals.rs`) and end a start at once on the second.
 #[derive(Debug)]
 pub(super) enum Refused {
     Host(String),
     Start(String),
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Self {
+        Refused::Host(why)
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Self {
+        Refused::Host(why.to_owned())
+    }
 }
 
 impl Refused {
@@ -556,19 +567,18 @@ impl Bound {
     ) -> Result<Self, Refused> {
         let linux = cfg!(target_os = "linux");
         if !cfg!(target_os = "macos") && !linux {
-            return Err(Refused::Host(
+            return Err(
                 "a remote chain runs Claude Code only inside the macOS Seatbelt sandbox, and this platform has none".into(),
-            ));
+            );
         }
         let canon =
             |p: &Path| std::fs::canonicalize(p).map_err(|e| format!("{}: {e}", p.display()));
-        let home = dirs::home_dir().ok_or_else(|| Refused::Host("no home directory".into()))?;
-        let home = canon(&home).map_err(Refused::Host)?;
-        let shared_tmp = canon(&std::env::temp_dir()).map_err(Refused::Host)?;
+        let home = canon(&dirs::home_dir().ok_or("no home directory")?)?;
+        let shared_tmp = canon(&std::env::temp_dir())?;
         #[cfg(target_os = "linux")]
         if linux {
             crate::linux_sandbox::bwrap::probe(Path::new("/usr/bin/bwrap"))
-                .map_err(|e| Refused::Host(format!("bwrap unavailable: {e}")))?;
+                .map_err(|e| format!("bwrap unavailable: {e}"))?;
         }
         let cwd = canon(cwd).map_err(Refused::Start)?;
         let path_dirs: Vec<PathBuf> = crate::chats::login_var("PATH")
@@ -588,8 +598,8 @@ impl Bound {
         }
         let tmp = shared_tmp.join(format!("acpmux-remote-{safe}"));
         crate::home_fs::create_dir_all(&tmp, 0o700)
-            .map_err(|e| Refused::Host(format!("{}: {e}", tmp.display())))?;
-        let tmp = canon(&tmp).map_err(Refused::Host)?;
+            .map_err(|e| format!("{}: {e}", tmp.display()))?;
+        let tmp = canon(&tmp)?;
         // SAFETY: getuid has no preconditions and cannot fail.
         let uid = unsafe { libc::getuid() };
         let name = claude_project_name(&cwd);
@@ -601,23 +611,22 @@ impl Bound {
             PathBuf::from(format!("/private/tmp/claude-{uid}"))
         };
         let claude_tmp_project = root.join(&name);
-        own_dir(&root, uid).map_err(Refused::Host)?;
-        own_dir(&claude_tmp_project, uid).map_err(Refused::Host)?;
+        own_dir(&root, uid)?;
+        own_dir(&claude_tmp_project, uid)?;
         let claude_project = home.join(".claude/projects").join(&name);
         #[cfg(target_os = "linux")]
         if linux {
             let projects = home.join(".claude/projects");
-            own_dir(&home.join(".claude"), uid).map_err(Refused::Host)?;
-            own_dir(&projects, uid).map_err(Refused::Host)?;
-            own_dir(&claude_project, uid).map_err(Refused::Host)?;
-            own_dir(&claude_project.join("memory"), uid).map_err(Refused::Host)?;
+            own_dir(&home.join(".claude"), uid)?;
+            own_dir(&projects, uid)?;
+            own_dir(&claude_project, uid)?;
+            own_dir(&claude_project.join("memory"), uid)?;
             let cwd_boundary = if cwd.starts_with(&home) { &home } else { &shared_tmp };
             linux_secure_path(&cwd, cwd_boundary, uid, cwd_boundary == &shared_tmp)
                 .map_err(Refused::Start)?;
-            linux_secure_path(&tmp, &shared_tmp, uid, true).map_err(Refused::Host)?;
-            linux_secure_path(&claude_tmp_project, &shared_tmp, uid, true)
-                .map_err(Refused::Host)?;
-            linux_secure_path(&claude_project, &home, uid, false).map_err(Refused::Host)?;
+            linux_secure_path(&tmp, &shared_tmp, uid, true)?;
+            linux_secure_path(&claude_tmp_project, &shared_tmp, uid, true)?;
+            linux_secure_path(&claude_project, &home, uid, false)?;
         }
         Ok(Bound {
             cwd,
@@ -636,7 +645,7 @@ impl Bound {
         _session_id: &str,
         _endpoint: Option<Endpoint>,
     ) -> Result<Self, Refused> {
-        Err(Refused::Host("a remote chain runs Claude Code only inside the macOS Seatbelt sandbox, and this platform has none".into()))
+        Err("a remote chain runs Claude Code only inside the macOS Seatbelt sandbox, and this platform has none".into())
     }
 
     /// `sandbox-exec` arguments up to the command: the profile and its
@@ -767,14 +776,6 @@ pub(super) fn wrap(
     Ok((exec.to_string_lossy().into_owned(), out))
 }
 
-/// Whether `n` is a plain tool name, the value acpmux's own `--disallowedTools NAME` carries:
-/// a name, never a flag, so `--disallowedTools --settings` does not hide the --settings after
-/// it, and never a pattern such as `Bash(rm:*)`.
-fn tool_name(n: &str) -> bool {
-    n.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
-        && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-}
-
 /// The first word of `argv` a remote chain refuses (`REFUSED_ARGS`), skipping
 /// acpmux's own `--disallowedTools NAME` (`tools::disallowed_args`: a built-in
 /// tool the chat started without, such as the AskUserQuestion that `acpmux new
@@ -785,6 +786,11 @@ fn tool_name(n: &str) -> bool {
 /// `Bash(rm:*)`), is still refused.
 fn refused_arg(argv: &[String]) -> Option<&String> {
     let refused = |a: &str| REFUSED_ARGS.iter().any(|r| a == *r || a.starts_with(&format!("{r}=")));
+    // A name, never a flag: `--disallowedTools --settings` must not hide the --settings after it.
+    let tool_name = |n: &str| {
+        n.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+            && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    };
     let mut words = argv.iter();
     while let Some(word) = words.next() {
         if word == "--disallowedTools" {
@@ -926,8 +932,7 @@ fn linux_wrap(
     program: String,
     args: Vec<String>,
 ) -> Result<(String, Vec<String>), Refused> {
-    let args = claude_args(bound.endpoint.as_ref(), profile, args)?;
-    linux_keeper_args(bound, program, args).map_err(Refused::Host)
+    Ok(linux_keeper_args(bound, program, claude_args(bound.endpoint.as_ref(), profile, args)?)?)
 }
 
 /// The canary's shell: $1 a file outside the allowed folders, $2 a 127.0.0.1
@@ -1399,7 +1404,7 @@ impl Hub {
         plan: crate::claude_stdio::SpawnPlan,
     ) -> Result<(crate::claude_stdio::SpawnPlan, std::borrow::Cow<'p, HarnessProfile>), RpcError>
     {
-        if !session.read_meta(|m| m.remote_origin) {
+        if !session.meta().remote_origin {
             return Ok((plan, std::borrow::Cow::Borrowed(profile)));
         }
         let refused = |why: Refused| why.error();
@@ -1435,8 +1440,6 @@ impl Hub {
                 .harnesses
                 .get("claude")
                 .filter(|c| c.kind == crate::config::HarnessKind::ClaudeStdio)
-                // fleet-only-ok: still the sr2 branch; a `claude` profile that runs sr2 (behind a wrapper too) names no Claude Code.
-                .filter(|c| !sr2::is_sr2(&c.argv))
                 .and_then(|c| c.argv.first().cloned());
             let route = sr2::route(profile); // fleet-only-ok: see the branch above
             let (program, args, routed) = sr2::sr2_plan(profile, plan.args, claude, route)
@@ -1461,10 +1464,9 @@ impl Hub {
         // A chat moved here in full access (a transfer keeps its mode)
         // starts in Claude's asking default instead.
         if let Some(i) = plan.args.iter().position(|a| a == "--permission-mode")
-            && let Some(mode) = plan.args.get_mut(i.saturating_add(1))
-            && mode == "bypassPermissions"
+            && plan.args.get(i + 1).is_some_and(|m| m == "bypassPermissions")
         {
-            *mode = "default".into();
+            plan.args[i + 1] = "default".into();
         }
         let credential = claude_credential(&profile).await.map_err(|why| {
             RpcError::new(-32000, format!("remote chain refused: {why}"))
@@ -1476,10 +1478,7 @@ impl Hub {
         // Whatever supplied the plan (including `sr claude proxy`), the
         // inner program is frozen before the sandbox runs it.
         plan.program = super::resolve::remote_executable(&plan.program)?;
-        super::resolve::refuse_remote_cwd_executable(
-            &plan.program,
-            &session.read_meta(|m| m.cwd.clone()),
-        )?;
+        super::resolve::refuse_remote_cwd_executable(&plan.program, &session.meta().cwd)?;
         // Every host sandboxes, a Cloud VM included: nothing on the machine (its
         // `/etc/cmux/vm-kind`, `/srv/team`, config.json's `vmHost`) skips the probe
         // and canary below, since the agent can write all of them (`vm_host.rs`).
@@ -1527,10 +1526,9 @@ impl Hub {
                 self.linux_bwrap_probe.lock().unwrap_or_else(|e| e.into_inner()).clone()
             {
                 crate::linux_sandbox::bwrap::probe(&path)
-                    .map_err(|e| Refused::Host(format!("bwrap unavailable: {e}")))?;
+                    .map_err(|e| format!("bwrap unavailable: {e}"))?;
             }
-            let bound =
-                Bound::for_session(&session.read_meta(|m| m.cwd.clone()), &session.id, endpoint)?;
+            let bound = Bound::for_session(&session.meta().cwd, &session.id, endpoint)?;
             let plan = if linux {
                 #[cfg(target_os = "linux")]
                 {
@@ -1538,9 +1536,7 @@ impl Hub {
                 }
                 #[cfg(not(target_os = "linux"))]
                 {
-                    return Err(Refused::Host(
-                        "the Linux sandbox is unavailable on this platform".into(),
-                    ));
+                    return Err(Refused::from("the Linux sandbox is unavailable on this platform"));
                 }
             } else {
                 wrap(&exec, &bound, profile, program, args)?
@@ -1550,13 +1546,13 @@ impl Hub {
                 // Never use the configurable sandbox-exec test hook on Linux.
                 std::env::current_exe()
                     .and_then(std::fs::canonicalize)
-                    .map_err(|e| Refused::Host(e.to_string()))?
+                    .map_err(|e| e.to_string())?
             } else {
                 exec.clone()
             };
             #[cfg(not(target_os = "linux"))]
             let canary_exec = exec.clone();
-            canary(&canary_exec, &bound, linux).await.map_err(Refused::Host)?;
+            canary(&canary_exec, &bound, linux).await?;
             Ok::<_, Refused>(plan)
         }
         .await;
@@ -1583,10 +1579,10 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_sandbox_vm_host_tests.rs"]
 mod vm_host_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_sandbox_endpoint_tests.rs"]
 mod endpoint_tests;

@@ -1,14 +1,17 @@
 // The chat's background processes from acpmux's registry (cmux-tui/crates/acpmux/docs/
 // background-processes.md): `_acpmux/process/list {sessionId}` when Session Info shows, then each
-// `_acpmux/process_update`. One record per background command, for every harness (Claude Code shells,
-// Codex terminals). A dev server is told apart by its command or by `preview` (an address its own
-// output printed that accepted a loopback connect, hub/processes.rs); cmux-next never scans processes or ports.
+// `_acpmux/process_update`. One record per command a harness ran in the background (Claude Code's
+// background shells, Codex's background terminals), so Session Info's Servers and Background
+// tasks read the same thing for every harness. A dev server is told apart by its command, or by the
+// page acpmux saw it serve (`preview`: an address its own output printed that accepted a loopback
+// connect, hub/processes.rs); cmux-next never scans the machine's processes or ports.
 //
-// The transcript knows commands too: Claude's background Bash calls, including Ctrl-B ones
-// (conversation/runInBackground.ts), and their `background_task_update` ends
-// (summary/sessionSummary.ts). `backgroundCommands` merges both into the one list that Session Info,
-// the summary card, the running turn's line and the tray (subagents/runningTray.ts) read.
-// The registry wins: a transcript task whose call started a listed process is that process.
+// The transcript knows commands too: Claude's background Bash calls, those Ctrl-B moved there
+// included (conversation/runInBackground.ts), and their `background_task_update` ends
+// (summary/sessionSummary.ts). `backgroundCommands` merges the two into the one list the
+// Session Info's Background tasks, the summary card, the running turn's line and the tray above the
+// composer (subagents/runningTray.ts) read. The registry wins: a transcript task whose call started a
+// listed process is that process.
 import { acpmuxSend } from "../conversation/acpmuxSends";
 import type { Translate } from "../i18n";
 import { useEffect, useRef, useState } from "react";
@@ -19,32 +22,34 @@ import { commandWorkLabel } from "./commandWorkLabel";
 export type SessionInfoProcess = {
   /// acpmux's id, `<sessionId>/<task id>`: what `_acpmux/process/kill` takes.
   id: string;
-  /// The Bash or exec call that started it: the transcript task of the same id is this process
-  /// (`backgroundCommands`); its terminal opens by it (processTerminal.ts).
+  /// The Bash or exec call that started it: the transcript's background task of the same id is
+  /// this process (`backgroundCommands`), and its terminal opens by it (processTerminal.ts).
   toolCallId?: string;
   command: string;
-  /// What the starting call says it does (Claude's Bash `description`), kept by acpmux so a client
-  /// that never loaded the call can name it. None from Codex.
+  /// What the call that started it says it does (Claude's Bash `description`), as acpmux kept it:
+  /// a client that never loaded the call still names the command by it. None from Codex.
   description?: string;
-  /// The subagent whose call started it (acpmux's `subagentSessionId`).
+  /// The subagent whose call started it (acpmux's `subagentSessionId`), when a subagent's did.
   subagent?: string;
-  /// The workflow agent (Claude's agent id, acpmux's `workflowAgentId`) whose call started it;
-  /// Session Info lists it under that agent (summary/workflowView.ts `attributeCommands`).
+  /// The workflow agent whose call started it, by Claude's agent id (acpmux's `workflowAgentId`),
+  /// when an agent of a workflow did: Session Info lists it under that agent
+  /// (summary/workflowView.ts `attributeCommands`).
   workflowAgent?: string;
   /// Unix ms.
   startedAt: number;
   endedAt?: number;
   /// `running`, `exited`, `failed`, `killed` or `lost`.
   state: string;
-  /// The page it serves: a loopback address its own output printed that accepted a connect
-  /// (hub/processes.rs). Only while it runs.
+  /// The page it serves, as acpmux found it: a loopback address its own output printed that
+  /// accepted a connect (hub/processes.rs). Only while it runs.
   preview?: ProcessPreview;
 };
 
 /// A dev server's page: `http://localhost:5173/` and its port.
 export type ProcessPreview = { url: string; port: number };
 
-/// `value` as a page this Mac's preview opens (loopback http, URL+AgentPanePreview.swift), else undefined.
+/// `value` as a page this Mac's preview opens (a loopback http address, URL+AgentPanePreview.swift),
+/// else undefined.
 function previewOf(value: unknown): ProcessPreview | undefined {
   const raw = (value ?? {}) as Record<string, unknown>;
   const port = raw.port;
@@ -60,7 +65,7 @@ function previewOf(value: unknown): ProcessPreview | undefined {
   }
 }
 
-/// One wire record for chat `sessionId`; undefined for another chat's or a malformed one.
+/// One wire record for chat `sessionId`, or undefined for another chat's or a malformed one.
 function processOf(value: unknown, sessionId: string): SessionInfoProcess | undefined {
   const raw = (value ?? {}) as Record<string, unknown>;
   if (typeof raw.id !== "string" || raw.sessionId !== sessionId) return undefined;
@@ -81,7 +86,7 @@ function processOf(value: unknown, sessionId: string): SessionInfoProcess | unde
   };
 }
 
-/// The chat's processes from a `process/list` reply, in start order.
+/// The chat's processes from a `process/list` reply, in the order they started.
 export function processesOf(reply: unknown, sessionId: string): SessionInfoProcess[] {
   const list = (reply as { processes?: unknown } | undefined)?.processes;
   return (Array.isArray(list) ? list : []).flatMap((value) => {
@@ -90,8 +95,8 @@ export function processesOf(reply: unknown, sessionId: string): SessionInfoProce
   });
 }
 
-/// `processes` with the update's record replacing its old one or added last; the same array
-/// for another chat's record.
+/// `processes` with a `process_update`'s record in place of its old one, or added last; the same
+/// array when the record is another chat's.
 export function mergeProcess(
   processes: readonly SessionInfoProcess[],
   value: unknown,
@@ -105,33 +110,37 @@ export function mergeProcess(
 
 /// What the pane's acpmux client offers for them.
 export type ProcessSource = {
-  /// With `recent`: running ones, the `recent` that ended last and those ended within `endedWithin` ms;
-  /// the reply says `recent`, `omitted`, `endedBefore` (direct.ts `listProcesses`). Without `recent`, the whole list.
+  /// With `recent`: the running ones, the `recent` that ended last and those that ended in the last
+  /// `endedWithin` ms, the reply saying `recent`, `omitted` and `endedBefore` (direct.ts
+  /// `listProcesses`); a reply without `recent` is the whole list.
   listProcesses(sessionId: string, recent?: number, endedWithin?: number): Promise<unknown>;
   /// The processes the tool calls `calls` started, however old (direct.ts `listProcessCalls`).
-  /// Absent or failing, the registry holds the whole list.
+  /// Without it, or when it fails, the registry holds the whole list.
   listProcessCalls?(sessionId: string, calls: readonly string[]): Promise<readonly unknown[]>;
   /// Registers the `process_update` listener; returns its removal.
   watchProcesses(listener: (process: unknown) => void): () => void;
 };
 
-/// The registry's view of a chat: its processes, and whether a `process/list` answered (else only
-/// updates since subscription are known). `omitted`: ended processes not held and started by no
-/// call of the window's `calls` (`RegistryWindow`); whole-history count is held plus `omitted`
-/// (`backgroundRowCount`). None while the whole list is held.
+/// What the registry says of a chat: its processes, and whether a `process/list` answered for it
+/// (without one, only the updates since the subscription are known). `omitted`: how many of the
+/// chat's processes it does not hold (`RegistryWindow`), each one ended and started by no call of
+/// the window's `calls`, so a count of the whole history is the held one's plus `omitted`
+/// (`backgroundRowCount`). None while it holds the whole list.
 export type ProcessRegistry = { processes: readonly SessionInfoProcess[]; listed: boolean; omitted?: number };
 
 const NO_PROCESSES: ProcessRegistry = { processes: [], listed: false };
 
-/// Ended processes held beside every running one while no whole-history list shows (direct.ts
-/// `listProcesses` `recent`, `useProcessRegistry`). Session Info, the summary card's tasks and the
-/// Background tasks panel read the whole history while open.
+/// Ended processes a chat's page holds beside every running one while no list of the whole history
+/// shows (direct.ts `listProcesses` `recent`, `useProcessRegistry`). Session Info, the summary
+/// card's task list and the Background tasks panel read the whole history while they are open.
 export const PROCESS_LIST_RECENT = 500;
 
-/// What the registry holds without a whole-history list: every running process, the
-/// `PROCESS_LIST_RECENT` that ended last, those ended within `endedWithin` ms (the tray's linger,
-/// App.tsx), and those started by `calls` (transcript tasks, a subagent view), re-read as `calls` grows.
-/// Anything once held stays held, so nothing in the tray disappears; `omitted` counts the rest.
+/// What the registry holds while no list of the chat's whole history shows: every running process,
+/// the `PROCESS_LIST_RECENT` that ended last, every one that ended in the last `endedWithin` ms
+/// (the tray's linger, App.tsx), and every process the tool calls `calls` started (the
+/// transcript's background tasks and a subagent view's calls), read again as `calls` grows.
+/// Every process the registry has once held stays held for the chat, so nothing the tray shows
+/// goes; `omitted` counts the rest.
 export type RegistryWindow = { readonly calls: readonly string[]; readonly endedWithin: number };
 
 type RegistryState = ProcessRegistry & {
@@ -142,13 +151,13 @@ type RegistryState = ProcessRegistry & {
   endedBefore?: number;
 };
 
-/// `record` was left out of the recent reply: it ended before the split (a process ends once, so
+/// `record` was one the recent reply left out: it ended before the split (a process ends once, so
 /// a new one ends after it).
 const leftOut = (record: SessionInfoProcess, endedBefore: number | undefined) =>
   endedBefore !== undefined && record.state !== "running" && (record.endedAt ?? 0) < endedBefore;
 
 /// `records` arrived for chat `state` (updates or a calls read): each replaces its old record or is
-/// added last; one the recent reply left out leaves `omitted`. Same state if nothing changed.
+/// added last, and one the recent reply left out leaves `omitted`. The same state when nothing changed.
 export function arriveProcesses(state: RegistryState, records: readonly SessionInfoProcess[]): RegistryState {
   let processes = state.processes;
   let omitted = state.omitted ?? 0;
@@ -169,9 +178,9 @@ export function arriveProcesses(state: RegistryState, records: readonly SessionI
   return { ...state, processes, ...(state.partial ? { omitted } : {}) };
 }
 
-/// The state a recent reply makes: its records, then updates since it was asked (`pending`, newer),
-/// then what the chat held (`held`) and read by calls (`called`), each once. `omitted` is the
-/// reply's less every held record it left out.
+/// The state a recent reply makes: its records, the updates since it was asked (`pending`, newer),
+/// then what the chat already held (`held`: every record the registry held stays) and what its
+/// calls read (`called`), each once. `omitted` is the reply's less every held record it left out.
 export function recentState(
   sessionId: string,
   reply: { processes?: unknown; omitted?: unknown; endedBefore?: unknown },
@@ -201,9 +210,9 @@ export function recentState(
   };
 }
 
-/// What a page holds of `processes` without a whole-history list: every running one and the newest
-/// `recent` ended, in order (acpmux hub/processes.rs `recent_snapshot`). The same array if nothing
-/// more is held, so updates to a short list copy nothing extra.
+/// What a chat's page holds of `processes` while no list of the whole history shows: every running
+/// one and the newest `recent` ended, in their order (acpmux hub/processes.rs `recent_snapshot`).
+/// The same array while it holds no more, so an update to a short list copies nothing extra.
 export function recentProcesses(
   processes: readonly SessionInfoProcess[],
   recent: number = PROCESS_LIST_RECENT,
@@ -215,11 +224,12 @@ export function recentProcesses(
   return processes.filter((process) => process.state === "running" || drop-- <= 0);
 }
 
-/// `state` cut to a window, re-read from nothing (the whole-history list closed on an idle chat, so
-/// no recent read follows): running, in `keep` (seen running here), started by `calls`, ended within
-/// `endedWithin` ms of `now`, and the `PROCESS_LIST_RECENT` that ended last (by end, then start).
-/// `omitted` counts the rest, `endedBefore` is the splitting end, as a recent reply would. Same state
-/// when it holds no whole list.
+/// The whole list `state` cut to what a window holds, read again from nothing (a list of the whole
+/// history closed while the chat is idle, so no recent read follows): every running process, those
+/// in `keep` (what this view saw run), those the calls `calls` started, those that ended in the last
+/// `endedWithin` ms before `now`, and the `PROCESS_LIST_RECENT` that ended last (by end, then start
+/// order), with `omitted` counting the rest and `endedBefore` the end that splits them, as a recent
+/// reply would. The same state when it holds no whole list.
 function windowState(
   state: RegistryState,
   keep: ReadonlySet<string>,
@@ -249,15 +259,17 @@ function windowState(
   };
 }
 
-/// Chat `sessionId`'s background processes while `live` or while a known one still runs (so its end
-/// arrives), kept current from updates. A failed listing leaves what updates said. Going quiet keeps
-/// the last records until the next listing, so a count doesn't drop to zero and back.
+/// Chat `sessionId`'s background processes while `live`, and while one it knows still runs (so its
+/// end arrives), kept current from the registry's updates. A listing that fails leaves what the
+/// updates said. Going quiet keeps the last records, and the next listing replaces them, so a
+/// count does not drop to zero and back.
 ///
-/// `window`: no whole-history list shows, so only what it names is read and held (`RegistryWindow`),
-/// keeping a god chat's history in acpmux, not the page heap. Without it (Session Info, summary
-/// card tasks, Background tasks panel), everything is read. The page shows the same either way: tray
-/// and running line read the window, counts add `omitted`. An acpmux or host that cannot read a
-/// window is read whole.
+/// `window`: no list of the whole history shows, so only what it names is read and held
+/// (`RegistryWindow`), and a god chat's history stays in acpmux rather than the page's heap.
+/// Without it (Session Info, the summary card's tasks or the Background tasks panel shows), every
+/// process is read. What the page shows from the registry is the same either way: the tray and the
+/// running line read only what the window holds, and a count adds `omitted`. An acpmux or host
+/// that cannot read a window is read whole.
 export function useProcessRegistry(
   source: ProcessSource | undefined,
   sessionId: string | undefined,
@@ -265,29 +277,29 @@ export function useProcessRegistry(
   window?: RegistryWindow,
 ): ProcessRegistry {
   const [state, setState] = useState<RegistryState>(NO_PROCESSES);
-  // A source that could not read a window for this chat: read whole from then on.
+  // A source that could not read a window, for this chat: read whole from then on.
   const [refused, setRefused] = useState<string>();
   const windowed = window !== undefined && source?.listProcessCalls !== undefined && refused !== sessionId;
   const running = state.sessionId === sessionId && state.processes.some((process) => process.state === "running");
-  // The chat whose registry was read once since it opened. A quiet chat is read once on open, so a
-  // command still running from an earlier turn is in the composer hat before the next send, not
-  // brought in a beat after the composer cleared (Leo, 2026-11-24:
+  // The chat whose registry was read once since it opened. A quiet chat is read once as it opens, so
+  // a command still running from an earlier turn is in the composer hat before the next send, not
+  // brought in by the turn that send starts, a beat after the composer cleared (Leo, 2026-11-24:
   // "composer hat seems to be getting a lot of flickers recently. it needs to stay tight like the
-  // composer"). If nothing runs, the read ends: a quiet chat holds no subscription.
+  // composer"). Nothing running, the read ends there: a quiet chat holds no subscription.
   const [openRead, setOpenRead] = useState<string>();
   const on = live || running || (sessionId !== undefined && openRead !== sessionId);
-  // The window's calls as of now, for a read in flight; and the calls read so far.
+  // The window's calls as of now, for a read in flight; and the calls read for the chat so far.
   const calls = useRef<readonly string[]>([]);
   const windowCalls = window?.calls;
   const endedWithin = window?.endedWithin;
   const endedWithinRef = useRef<number | undefined>(undefined);
   const asked = useRef<{ sessionId?: string; calls: Set<string> }>({ calls: new Set() });
-  // Processes this view saw run: the tray may show one as just ended, so a window read after the
-  // whole list keeps it (`recentState` `held`).
+  // The processes this view saw run, for the chat: the tray may still show one as just ended, so
+  // a window read after the whole list keeps it (`recentState` `held`).
   const seenRunning = useRef<{ sessionId?: string; ids: Set<string>; read?: readonly SessionInfoProcess[] }>({
     ids: new Set(),
   });
-  // Refs are written here, never in render; only effects and reads in flight read them.
+  // The refs are written here, never in render, and only effects and reads in flight read them.
   // Declared before the effects that read them, so it runs first on every commit.
   useEffect(() => {
     calls.current = windowCalls ?? [];
@@ -301,8 +313,8 @@ export function useProcessRegistry(
     }
   }, [windowCalls, endedWithin, sessionId, windowed, state]);
   useEffect(() => {
-    // Closing the history releases older rows even when an idle chat needs no subscription; every
-    // process the window's calls started is held, so they need no read.
+    // Closing the history releases its older rows even when an idle chat needs no subscription;
+    // every process the window's calls started is held, so those calls need no read.
     if (windowed && sessionId) {
       setState((known) => {
         if (known.sessionId !== sessionId) return known;
@@ -314,12 +326,12 @@ export function useProcessRegistry(
     }
     if (!source || !sessionId || !on) return;
     let current = true;
-    // This subscription's updates, newer than the list's records.
-    // Keep only the latest per process ID while the list is pending.
+    // This subscription's updates: newer than the list's records.
+    // Retain only the latest update per process ID while the list is pending.
     const pending = new Map<string, SessionInfoProcess>();
     let awaitingList = true;
-    // Another chat's records are not reset here: the return reads them as none, and a reset
-    // rendered the pane twice before a chat switch's first frame painted.
+    // Another chat's records are not reset here: the return reads them as none already, and a reset
+    // rendered the pane a second time before a chat switch's first frame painted.
     const stop = source.watchProcesses((value) => {
       const process = processOf(value, sessionId);
       if (!process) return;
@@ -343,7 +355,7 @@ export function useProcessRegistry(
       setState({
         sessionId,
         processes: reconciled,
-        // A reply without its list (a daemon that keeps none) lists nothing.
+        // A reply without its list (a daemon that does not keep one) lists nothing.
         listed: Array.isArray((reply as { processes?: unknown } | undefined)?.processes),
       });
     };
@@ -361,8 +373,8 @@ export function useProcessRegistry(
         if (!current) return;
         // Read whole: an acpmux without `recent` answered its whole list.
         if (reply?.recent !== PROCESS_LIST_RECENT || !readCalls) return whole(reply);
-        // Read the transcript's calls before showing the list, so a shell it names never shows first as
-        // the transcript's and then as the registry's.
+        // The calls the transcript shows, read before the list is shown, so a shell it names is
+        // never shown as the transcript's own and then as the registry's.
         const called: SessionInfoProcess[] = [];
         for (let round = 0; round < 8; round += 1) {
           const unasked = calls.current.filter((call) => !asked.current.calls.has(call));
@@ -371,7 +383,7 @@ export function useProcessRegistry(
           try {
             records = await readCalls(sessionId, unasked);
           } catch {
-            // A host or acpmux that cannot read `calls`: whole list from now on.
+            // A host or acpmux that cannot read `calls`: the whole list, from now on.
             if (current) setRefused(sessionId);
             return;
           }
@@ -402,8 +414,8 @@ export function useProcessRegistry(
     };
     // `calls` and `endedWithin` are refs, read when the list is: a new call is read below.
   }, [source, sessionId, on, windowed]);
-  // Transcript calls not yet read (older rows, an opened subagent view): their processes join
-  // what the registry holds.
+  // Calls the transcript shows that were not read yet (older rows read, a subagent's view opened):
+  // their processes, which join what the registry holds.
   const partial = windowed && state.sessionId === sessionId && state.partial === true;
   const shownCalls = window?.calls;
   useEffect(() => {
@@ -431,10 +443,10 @@ export function useProcessRegistry(
   return state;
 }
 
-/// Rows Session Info's Background tasks lists for these processes and transcript tasks
-/// (`sessionInfoLists`), plus `omitted` processes the registry doesn't hold
-/// (`ProcessRegistry.omitted`): each ended, started by no transcript call, one row each.
-/// The whole history's count, whatever the registry holds.
+/// How many rows Session Info's Background tasks lists for these processes and transcript tasks
+/// (`sessionInfoLists`: the running servers and every other command), with the `omitted`
+/// processes the registry does not hold (`ProcessRegistry.omitted`): each ended, started by no
+/// transcript task's call, so each one row. The whole history's count, whatever the registry holds.
 export function backgroundRowCount(
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
@@ -446,7 +458,7 @@ export function backgroundRowCount(
 }
 
 /// Chat `sessionId`'s background processes while `live` (Session Info shows), kept current from
-/// updates. A failed listing leaves what updates said.
+/// the registry's updates. A listing that fails leaves what the updates said.
 export function useSessionInfoProcesses(
   source: ProcessSource | undefined,
   sessionId: string | undefined,
@@ -460,18 +472,19 @@ export type BackgroundCommand = {
   /// The registry's process id, else the transcript's tool call id.
   id: string;
   command: string;
-  /// What the starting call says it does (Claude's Bash `description`); the tray names it by this
-  /// (`commandLabel`).
+  /// What the call that started it says it does (Claude's Bash `description`): the tray names the
+  /// command by it (`commandLabel`).
   description?: string;
   /// The subagent whose call started it, from the registry: the tray names it on the line.
   subagent?: string;
   /// The workflow agent whose call started it, from the registry (Claude's agent id).
   workflowAgent?: string;
-  /// `lost`: acpmux lost track of a registry process (daemon restarted); the transcript never says so.
+  /// A registry process acpmux lost track of (its daemon restarted) is `lost`; the transcript
+  /// never says so.
   state: SummaryBackgroundTask["state"] | "lost";
   /// The call that started it: its terminal opens by it (processTerminal.ts).
   toolCallId?: string;
-  /// The registry's id, which Stop (`_acpmux/process/kill`) takes; none for transcript-only.
+  /// The registry's id, which Stop (`_acpmux/process/kill`) takes; none for a transcript-only one.
   processId?: string;
   /// Epoch ms, for its elapsed time.
   startedAt?: number;
@@ -480,8 +493,9 @@ export type BackgroundCommand = {
   preview?: ProcessPreview;
 };
 
-/// The key a command enters its list under (ui/presence.ts `useArrivals`): the starting call, which
-/// stays when the registry lists a command only the transcript knew.
+/// The key a command enters its list under (ui/presence.ts `useArrivals`): the call that started it,
+/// which stays when the registry lists a command only the transcript knew (its id becomes the
+/// registry's).
 export const arrivalKey = (command: BackgroundCommand) => command.toolCallId ?? command.id;
 
 /// A registry state as a command's: `exited` finished, `killed` stopped.
@@ -493,22 +507,14 @@ const PROCESS_STATE: Record<string, BackgroundCommand["state"]> = {
   lost: "lost",
 };
 
-/// How long a transcript task may say running with no registry list to confirm it. Its end row is
-/// lost when the harness that ran it exits (a restart, a host reboot, a resumed chat), and a chat
-/// whose registry never answers (a hung or older acpmux, a peer's chat) has nothing else to end it:
-/// the bar said "4 background commands running" with clocks at 26h to 114h (c-0b6dbbc429). A
-/// command the registry lists keeps its own clock, however long it runs.
-export const UNCONFIRMED_RUNNING_MS = 12 * 60 * 60 * 1000;
-
-/// The chat's background commands: registry processes, then transcript tasks no process stands for.
-/// Once the registry has listed (`listed`) it knows every running command, so an unknown transcript
-/// task still saying running (pre-registry, or ended unseen) is dropped rather than shown running forever.
-/// Before it lists, one that started more than `UNCONFIRMED_RUNNING_MS` ago is stopped, not running.
+/// The chat's background commands: the registry's processes, then the transcript's tasks no process
+/// stands for. Once the registry has listed the chat (`listed`), it knows every command still
+/// running, so a transcript task it does not know that still says running (a record from before the
+/// registry, or one that ended unseen) is left out rather than shown running forever.
 export function backgroundCommands(
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
   listed: boolean,
-  now: number = Date.now(),
 ): BackgroundCommand[] {
   const described = new Map(transcript.flatMap((task) => (task.description ? [[task.id, task.description]] : [])));
   const fromRegistry = processes.map((process): BackgroundCommand => ({
@@ -535,18 +541,15 @@ export function backgroundCommands(
       id: task.id,
       command: task.command,
       ...(task.description ? { description: task.description } : {}),
-      state:
-        task.state === "running" && task.startedAt !== undefined && now - task.startedAt > UNCONFIRMED_RUNNING_MS
-          ? "stopped"
-          : task.state,
+      state: task.state,
       toolCallId: task.id,
       ...(task.startedAt !== undefined ? { startedAt: task.startedAt } : {}),
     }));
   return [...fromRegistry, ...fromTranscript];
 }
 
-/// A command's leading shell words, each with its end, and where the first part ends at `&&` or `;`.
-/// One pass, quotes kept whole: no backtracking pattern.
+/// A command's leading shell words, each with where it ends, and the `&&` or `;` that ends its
+/// first part. One pass over the text, quotes kept whole: no pattern that can backtrack.
 function leadingWords(text: string, from: number): { words: { word: string; end: number }[]; end: number } {
   const words: { word: string; end: number }[] = [];
   let index = from;
@@ -575,9 +578,10 @@ function leadingWords(text: string, from: number): { words: { word: string; end:
 
 const ASSIGNMENT = /^[A-Za-z_]\w*=/;
 
-/// What the tray names a command by: its call's description, else the command minus stage-setting
-/// prefixes: `cd DIR &&` (or `;`), `export X=1 &&`, assign-only parts, and `env` or `X=1` before the
-/// program (the whole command if that is all it is).
+/// What the tray names a command by: what its call says it does, else the command without what
+/// only sets the stage in front of what it runs: `cd DIR &&` (or `;`), `export X=1 &&`, a part
+/// that only assigns, and `env` or `X=1` before the program (the whole command when that is all
+/// it is).
 export function commandLabel(command: BackgroundCommand): string {
   if (command.description) return command.description;
   const text = command.command.trim();
@@ -596,7 +600,7 @@ export function commandLabel(command: BackgroundCommand): string {
     if (!staging || !text.slice(end).trim()) break;
     from = end;
   }
-  // `env` and assignments before the program; `env` with options stays.
+  // `env` and assignments before the program it runs; `env` with options stays as it is.
   const { words } = leadingWords(text, from);
   let skip = words[0]?.word === "env" && !words[1]?.word.startsWith("-") ? 1 : 0;
   while (skip < words.length - 1 && ASSIGNMENT.test(words[skip]!.word)) skip += 1;
@@ -604,13 +608,13 @@ export function commandLabel(command: BackgroundCommand): string {
   return text.slice(begin).trim() || command.command;
 }
 
-/// A background command sending another agent a message (conversation/acpmuxSends.ts) reads like
-/// its transcript row: "Sending message to tests", "Sent message to tests", "Couldn't send to
-/// tests". Nil otherwise.
+/// A background command that sends another agent a message (conversation/acpmuxSends.ts) reads as
+/// its transcript row does: "Sending message to tests", "Sent message to tests", "Couldn't send to
+/// tests". Nil for every other command.
 export function sendLabel(t: Translate, command: Pick<BackgroundCommand, "command" | "state">): string | undefined {
   const send = acpmuxSend(command.command);
-  // Stopped or lost: whether it went is unknown, so the command stays as typed. So does an ended one
-  // whose exit status is another command's (`acpmux send … | tail -1`, `… && make`).
+  // Stopped or lost: whether it went is not known, so the command stays as typed. So does an ended
+  // one whose exit status is another command's (`acpmux send … | tail -1`, `… && make`).
   if (!send || (command.state !== "running" && command.state !== "failed" && command.state !== "completed"))
     return undefined;
   if (command.state !== "running" && !send.ownsExit) return undefined;
@@ -621,7 +625,7 @@ export function sendLabel(t: Translate, command: Pick<BackgroundCommand, "comman
 const newestFirst = (a: BackgroundCommand, b: BackgroundCommand) =>
   (b.startedAt ?? -Infinity) - (a.startedAt ?? -Infinity);
 
-/// Running commands newest first, then finished ones newest first.
+/// The running commands newest first, and the finished ones newest first.
 export function splitCommands(commands: readonly BackgroundCommand[]): {
   running: BackgroundCommand[];
   finished: BackgroundCommand[];
@@ -632,7 +636,7 @@ export function splitCommands(commands: readonly BackgroundCommand[]): {
   };
 }
 
-/// A command that serves: a dev server, static file server or backend.
+/// A command that serves something: a framework's dev server, a static file server or a backend.
 const SERVER_COMMAND = new RegExp(
   [
     String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:dev|start|serve|preview|storybook)\b`,
@@ -643,7 +647,7 @@ const SERVER_COMMAND = new RegExp(
   ].join("|"),
 );
 /// A port the command names: `--port 3000`, `--port=3000`, `PORT=3000`, `localhost:3000`, `-p 3000`
-/// (server commands only), `http.server 8000`, `runserver 8000`.
+/// (only on a server command), and `http.server 8000` or `runserver 8000`.
 const PORTS = [
   /(?:^|\s)--port[= ](\d{2,5})\b/g,
   /\bPORT=(\d{2,5})\b/g,
@@ -652,17 +656,19 @@ const PORTS = [
 ];
 const SHORT_PORT = /(?:^|\s)-p\s+(\d{2,5})\b/g;
 
-/// Whether `command` serves: a server command or one naming a port (see `serverOf`).
+/// Whether `command` serves something, as `serverOf` tells a server: a server command, or one that
+/// names a port.
 export const servesCommand = (command: string): boolean =>
   SERVER_COMMAND.test(command) || PORTS.some((pattern) => command.match(pattern) !== null);
 
 export type SessionInfoServer = SessionInfoProcess & {
-  /// The port acpmux saw served first (`preview`), then named ports in order; empty if none (the
-  /// default port is never guessed).
+  /// The port acpmux saw it serve first (`preview`), then the ports the command names, in the order
+  /// named; empty when it knows none (the default port is never guessed).
   readonly ports: readonly number[];
 };
 
-/// `process` as a server, else undefined. A process acpmux saw serve a page is one whatever its command.
+/// `process` as a server, or undefined for any other background command. A process acpmux saw
+/// serve a page is one whatever its command.
 export function serverOf(process: SessionInfoProcess): SessionInfoServer | undefined {
   const command = process.command;
   const server = SERVER_COMMAND.test(command) || process.preview !== undefined;
@@ -676,14 +682,14 @@ export function serverOf(process: SessionInfoProcess): SessionInfoServer | undef
   return { ...process, ports: [...ports] };
 }
 
-/// The address of `port` on `server`: the page acpmux saw served when it matches (scheme and path
-/// kept), else localhost.
+/// The address `port` of `server` opens: the page acpmux saw it serve when that is the port (its
+/// scheme and path kept), else the port on localhost.
 export function serverUrl(server: SessionInfoServer, port: number): string {
   return server.preview?.port === port ? server.preview.url : `http://localhost:${port}`;
 }
 
-/// Splits processes into running servers and the rest; an ended server counts as a finished
-/// background task.
+/// The chat's processes split into the running servers and every other process; a server that
+/// ended counts as a finished background task.
 export function splitServers(processes: readonly SessionInfoProcess[]): {
   servers: SessionInfoServer[];
   tasks: SessionInfoProcess[];
@@ -698,15 +704,17 @@ export function splitServers(processes: readonly SessionInfoProcess[]): {
   return { servers, tasks };
 }
 
-/// Ids of running servers: Session Info lists them under Servers, never Background tasks.
+/// The ids of the registry's running servers: Session Info lists those commands under Servers,
+/// never under Background tasks.
 const servingIds = (processes: readonly SessionInfoProcess[]): ReadonlySet<string> =>
   new Set(splitServers(processes).servers.map((server) => server.id));
 
 const served = (command: BackgroundCommand, serving: ReadonlySet<string>) =>
   command.processId !== undefined && serving.has(command.processId);
 
-/// What Session Info lists: running servers under Servers, every other command under Background
-/// tasks (`backgroundCommands` gets all processes, so a transcript task a server stands for isn't repeated).
+/// What Session Info lists: the registry's running servers under Servers, and every other
+/// command (`backgroundCommands`, with all processes passed, so a transcript task a server stands
+/// for is not listed again) under Background tasks.
 export function sessionInfoLists(
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
@@ -720,9 +728,10 @@ export function sessionInfoLists(
   };
 }
 
-/// Session Info section a background command opens (App.tsx `openCommands`, `openTrayCommand`):
-/// Background tasks while any command runs (dev servers included), else Subagents. `running` counts
-/// servers, as the running line does.
+/// Session Info section a background command opens (App.tsx `openCommands` and
+/// `openTrayCommand`): Background tasks while any command runs, a dev server included (its rows head
+/// that section), else Subagents (only subagents and started chats run). `running` is the chat's
+/// running commands, servers included, as the running line counts them.
 export function backgroundSection(running: readonly BackgroundCommand[]): "tasks" | "subagents" {
   return running.length > 0 ? "tasks" : "subagents";
 }

@@ -135,7 +135,6 @@ impl Hub {
     }
 
     /// Carries out one watcher `action` for `sample`'s scope and tells its chat.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     async fn session_budget_act(self: &Arc<Self>, sample: &Sample, action: Action) {
         let budget = session_disk::shared().lock().unwrap_or_else(|e| e.into_inner()).budget;
         let gib = |b: u64| format!("{:.1} GiB", b as f64 / (1u64 << 30) as f64);
@@ -413,6 +412,23 @@ pub(crate) fn status() -> Value {
     )
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "session_budget_watch_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::{HELD_MAX, hold, take_held};
+
+    /// A held notice rides the next prompt once, and a chat holds at most `HELD_MAX`, newest kept.
+    #[test]
+    fn a_held_notice_rides_the_next_prompt_once() {
+        let id = "s-budget-held-test";
+        assert_eq!(take_held(id), None);
+        for n in 0..HELD_MAX + 2 {
+            hold(id, format!("notice {n}"));
+        }
+        let text = take_held(id).expect("held");
+        assert!(!text.contains("notice 0") && !text.contains("notice 1"), "{text}");
+        assert!(
+            text.starts_with("notice 2") && text.ends_with(&format!("notice {}", HELD_MAX + 1))
+        );
+        assert_eq!(take_held(id), None, "taken once");
+    }
+}

@@ -6,8 +6,8 @@
 /// drives there, with the machine's localhost and its sessions. A workspace never mixes machines and a remote tree's
 /// remote view record never opens, so the desktop is a tab of this Mac's tree: beside the chat when a Mac tab shows the
 /// chat in place, else in its own Desktop workspace. The Terminal of a chat whose workspace is the machine's is the chat
-/// pane's own split, which already runs there; when a Mac tab shows the chat in place, it opens as a remote-terminal tab
-/// in a right split beside that Mac tab (never creating or switching to another workspace), in the chat's folder.
+/// pane's own split, which already runs there; a Mac tab showing the chat in place cannot hold one, so it opens on the
+/// machine as `cloud ssh` does, in the chat's folder.
 public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     /// As for a chat on this Mac: the chat pane's own split (a Cloud chat's workspace on its machine runs it there).
     case asLocal
@@ -15,8 +15,8 @@ public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
     case desktopBeside
     /// The machine's desktop in its own Desktop workspace on this Mac.
     case desktopWorkspace
-    /// A remote-terminal tab for the machine, in a split beside the Mac tab that shows the chat.
-    case terminalBeside
+    /// A terminal tab on the machine, in the chat's folder.
+    case machineTerminal
 
     public enum Tool: Sendable { case terminal, browser, other }
 
@@ -25,7 +25,7 @@ public nonisolated enum CloudChatToolRoute: Equatable, Sendable {
         guard onCloud else { return .asLocal }
         switch tool {
         case .browser: return shownOnThisMac ? .desktopBeside : .desktopWorkspace
-        case .terminal: return shownOnThisMac ? .terminalBeside : .asLocal
+        case .terminal: return shownOnThisMac ? .machineTerminal : .asLocal
         case .other: return .asLocal
         }
     }

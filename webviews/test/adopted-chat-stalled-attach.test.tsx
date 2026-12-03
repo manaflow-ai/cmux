@@ -12,10 +12,8 @@ import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { JSDOM } from "jsdom";
 import { act } from "react";
 import type { Root } from "react-dom/client";
+import { TRANSCRIPT_ROW } from "../src/agent-session/acpmux/transcriptSelectors";
 import { settleReact } from "./support/domTeardown";
-import { importWithDom } from "./support/importWithDom";
-
-const { TRANSCRIPT_ROW } = await importWithDom(() => import("../src/agent-session/acpmux/transcriptSelectors"));
 
 const scope = globalThis as Record<string, unknown>;
 const saved = new Map<string, { had: boolean; value: unknown }>();
@@ -100,6 +98,7 @@ async function until(check: () => boolean, what: string, within = 15_000) {
   expect(check(), what).toBe(true);
 }
 
+
 const newTab = { template: "default", cwd: "/tmp/stalled-project", projects: ["/tmp/stalled-project"] };
 const painted: unknown[] = [];
 
@@ -174,3 +173,4 @@ test("a spare that took a chat acpmux does not answer for says it opens that cha
   expect(opening(), "the opening line left with the rows").toBeNull();
   expect(showsNewChat()).toBe(false);
 }, 60_000);
+

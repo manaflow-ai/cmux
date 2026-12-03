@@ -50,46 +50,6 @@ fn beat_of_reads_only_the_named_pid_and_its_phase() {
     assert_eq!(beat_of(dir.path(), 42), None);
 }
 
-/// The beat rewrites its one file in place: no temporary file and no rename, so the home's folder
-/// keeps its entries. On macOS the home watch wakes on any entry change of the socket's folder
-/// (`home_watch.rs`), and a rename each 2 s woke it and its check about once a second at idle
-/// (cmux20-bench, 2026-11-28: an idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget).
-#[cfg(unix)]
-#[test]
-fn a_beat_rewrites_its_file_in_place_and_reads_back() {
-    use std::os::unix::fs::MetadataExt;
-    let dir = tempfile::tempdir().unwrap();
-    let path = beat_path(dir.path());
-    write_beat(&path, Phase::Starting).unwrap();
-    let first = std::fs::metadata(&path).unwrap().ino();
-    for phase in [Phase::Starting, Phase::Serving, Phase::Serving] {
-        write_beat(&path, phase).unwrap();
-    }
-    assert_eq!(std::fs::metadata(&path).unwrap().ino(), first, "the same file, not a renamed copy");
-    let names: Vec<_> =
-        std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
-    assert_eq!(names, vec![std::ffi::OsString::from("daemon.beat")], "no temporary file beside it");
-    let (phase, age) = beat_of(dir.path(), std::process::id()).expect("beat");
-    assert_eq!(phase, Phase::Serving);
-    assert!(age < S(30), "{age:?}");
-}
-
-/// The serving beat is written as the accept loop accepts, at most each [`BEAT_EVERY`]: no timer
-/// on an idle daemon (its 2 s beat timer and the home watch's wake for each write were about 1.5
-/// wakeups a second, cmux20-bench 2026-11-28), and a waiter's dials (one per probe) keep it fresh.
-#[test]
-fn an_accept_beats_at_most_every_beat_every() {
-    let t0 = std::time::Instant::now();
-    let mut beat = AcceptBeat::at(t0);
-    assert!(!beat.due(t0 + S(1)), "a second accept within the beat's span writes nothing");
-    assert!(beat.due(t0 + BEAT_EVERY));
-    assert!(!beat.due(t0 + BEAT_EVERY + S(1)));
-    assert!(beat.due(t0 + BEAT_EVERY * 2 + S(1)));
-    // A waiter dials each probe (`connect.rs`, `PROBE_BOUND`): its dials keep the beat fresher than
-    // the replace bound.
-    assert!(BEAT_EVERY.max(PROBE_BOUND) * 2 < SERVING_STALL);
-}
-
 struct Child(std::process::Child);
 
 impl Drop for Child {

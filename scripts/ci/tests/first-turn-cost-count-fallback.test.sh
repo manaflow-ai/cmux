@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The first-turn cost guard never blocks on the router (hq-6d 2026-10-16): the
-# team account gateway answers count_tokens with 502 (Claude subscriptions are off
+# team subrouter answers count_tokens with 502 (Claude subscriptions are off
 # for count_tokens; Bedrock has none). `first_turn_cost.py count` then
 # estimates the tokens from the request bytes, says so in a WARNING line, and
 # still fails a request over the limit. Runs on a build host (python3), never
@@ -17,7 +17,7 @@ stub_pid=""
 cleanup() { if [[ -n "$stub_pid" ]]; then kill "$stub_pid" 2>/dev/null || true; fi; rm -rf "$work"; }
 trap cleanup EXIT
 
-# A router stand-in: every POST answers 502, as the account gateway's count_tokens does.
+# A router stand-in: every POST answers 502, as the subrouter's count_tokens does.
 cat > "$work/stub.py" <<'PY'
 import http.server, os, sys
 class H(http.server.BaseHTTPRequestHandler):

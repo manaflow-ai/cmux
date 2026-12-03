@@ -369,19 +369,7 @@ def check_verdicts():
                  "refs/heads/lane/current", {dispatch_path: no_dispatch}, "true", [dispatch_path], base),
                 ("a deleted lane/ branch still asks its dispatches", "refs/heads/lane/gone",
                  {dispatch_path: no_dispatch}, "true", [dispatch_path], None),
-                # INTEGRATION-ON-REQUEST: a feat-cmux-next-* head no pull request reads builds nothing (2026-11-29: two of
-                # four tree builds in 05:00-06:26Z were such branches with no pull request at all).
-                ("an integration branch at a pull request's head runs with no API call",
-                 "refs/heads/feat-cmux-next-x-current", {}, "false", [], head),
-                ("an integration branch an open pull request is based on runs", "refs/heads/feat-cmux-next-x-current",
-                 {"pulls": (200, [pull(8, base, base="feat-cmux-next-x-current")])}, "false", ["pulls"], None),
-                ("an integration branch a dispatch asked for runs", "refs/heads/feat-cmux-next-x-current",
-                 {"pulls": (200, []), dispatch_path: (200, {"total_count": 1, "workflow_runs": [{"id": 1}]})},
-                 "false", ["pulls", "pulls", dispatch_path], None),
-                ("an integration branch nobody reads is superseded", "refs/heads/feat-cmux-next-x-current",
-                 {"pulls": (200, []), dispatch_path: no_dispatch}, "true", ["pulls", "pulls", dispatch_path], None),
-                ("an integration branch whose pull request lookup fails keeps its run",
-                 "refs/heads/feat-cmux-next-x-current", {"pulls": (403, {})}, "false", ["pulls"], None),
+                ("an integration branch at its head runs with no API call", "refs/heads/feat-cmux-next-x-current", {}, "false", [], None),
                 ("an integration branch that moved is superseded with no API call", "refs/heads/feat-cmux-next-x-moved", {}, "true", [], None),
                 ("a current fix/ head no pull request has is superseded", "refs/heads/fix/current",
                  {dispatch_path: no_dispatch}, "true", [dispatch_path], None),
@@ -415,16 +403,6 @@ def check_verdicts():
                             dict(over_git, CMUX_TUI_BRANCH_ON_REQUEST="0"))
             _check(got == "false", f"over git: the old rule runs a current lane/ head with a pull request ({got!r})")
             _check(api.requests == [], f"over git: the old rule asks no API for a pull request's head ({api.requests})")
-            # vars.CMUX_TUI_INTEGRATION_ON_REQUEST=0 keeps the plain moved-branch rule for feat-cmux-next-*.
-            subprocess.run(["git", "-C", remote, "update-ref", "-d", "refs/pull/7/head"], check=False)
-            api.reset({})
-            got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next-x-current", head,
-                            dict(over_git, CMUX_TUI_INTEGRATION_ON_REQUEST="0"))
-            _check(got == "false" and api.requests == [],
-                   f"over git: the undo runs an unread integration head with no API call ({got!r}, {api.requests})")
-            for step_job, step_id in (("tree-preflight", "stale"), ("cmux-next-daemon-tests", "current")):
-                _check(step(step_job, step_id).get("env", {}).get("CMUX_TUI_INTEGRATION_ON_REQUEST")
-                       == "${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}", f"{step_job}: the undo variable reaches the check")
             api.reset({})
             got = run_check(api, repo, script, "push", "refs/heads/feat-cmux-next-x-current", head,
                             {"CMUX_TUI_REF_REMOTE": f"file://{tmp}/missing.git"})
@@ -543,15 +521,11 @@ def check_wiring():
     # The owned-lane checkout repair (tests/test_ci_owned_route_checkout_repair.py) may sit between them: it is
     # local git only and spends no Actions quota.
     before = [s.get("id") or str(s.get("uses", "")).split("@")[0] for s in steps[:index]
-              if s.get("name") != "Repair a reused self-hosted checkout"
-              # The host-mirror serve (.github/actions/mirror-checkout) is local git only too.
-              and s.get("id") != "mirror-action" and s.get("uses") != "./.github/actions/mirror-checkout"]
+              if s.get("name") != "Repair a reused self-hosted checkout"]
     _check(before == ["actions/checkout"], "the daemon tests re-check immediately after checkout")
     current = steps[index]
     _check(str(current.get("if")) == "github.event_name == 'push'", "only push runs re-check")
     for later in steps[index + 1:]:
-        if later.get("name") == "Drop the mirror-borrowing git store":
-            continue  # always(): it only drops a borrowed .git
         _check("steps.current.outputs.stale != 'true'" in str(later.get("if", "")),
                f"daemon-test step {later.get('name') or later.get('id') or later.get('uses')} is skipped when superseded")
     _check(daemon["permissions"].get("pull-requests") == "read" and daemon["permissions"].get("actions") == "read",

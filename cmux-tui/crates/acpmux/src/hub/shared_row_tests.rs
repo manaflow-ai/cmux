@@ -1,6 +1,5 @@
-#![cfg(acpmux_tests_hub)]
-//! `HubEvent::row`, `update_line` and `event_params` ([`Shared`]): connections sending one record
-//! share them, and the event ring keeps none once they sent them (cmuxterm-hq#14649).
+//! `HubEvent::row` (`SharedRow`): watchers sending one record share its row, and the event ring
+//! keeps none once they sent it (cmuxterm-hq#14649).
 
 use super::*;
 
@@ -38,42 +37,6 @@ fn a_gone_session_builds_no_row() {
     let row = SharedRow::default();
     assert!(row.get_or_build(|| None).is_none());
     assert!(row.get_or_build(|| Some(Value::Null)).is_some());
-}
-
-/// The fleet's daemons grew 520 to 900 MB an hour: every event the ring and a connection's queue
-/// kept held its record's `session/update` line and `_acpmux/event` params, each a copy of the
-/// whole message (a big tool output three times over), until 8,192 later records pushed it out.
-#[test]
-fn the_ring_keeps_no_line_or_params_after_a_connection_sent_them() {
-    let event = row_log::row_event("a");
-    // A connection's queue holds its own clone of the event (`server/interest.rs` `Inbox`).
-    let queued = event.clone();
-    let output = "x".repeat(1 << 20);
-    let line = queued.update_line.get_or_build(|| Some(output.clone())).unwrap();
-    let params = queued
-        .event_params
-        .get_or_build(|| Some(serde_json::json!({"output": output.clone()})))
-        .unwrap();
-    // A second connection sending it meanwhile shares the one copy.
-    let shared = event.update_line.get_or_build(|| Some(String::new())).unwrap();
-    assert!(Arc::ptr_eq(&line, &shared));
-    assert!(event.event_params.held());
-    let (sent_line, sent_params) = (Arc::downgrade(&line), Arc::downgrade(&params));
-    drop((line, params, shared));
-    drop(queued);
-    // Sent: the ring's copy of the event still lives, the line and params it was sent with do not.
-    assert!(sent_line.upgrade().is_none());
-    assert!(sent_params.upgrade().is_none());
-    assert!(!event.update_line.held());
-    assert!(!event.event_params.held());
-}
-
-#[test]
-fn a_line_too_large_for_one_frame_is_not_kept() {
-    let line: Shared<String> = Shared::default();
-    assert!(line.get_or_build(|| None).is_none());
-    assert!(!line.held());
-    assert_eq!(line.get_or_build(|| Some("l".into())).as_deref().map(String::as_str), Some("l"));
 }
 
 /// N connections sending one event build its row once, though each lets go of it before the next
@@ -153,36 +116,4 @@ fn held_rows_are_bounded_and_dropped_with_their_event() {
     // Each event, dropped from the ring with receivers still owing, lets its row go.
     drop(events);
     assert!(weaks.iter().all(|w| w.upgrade().is_none()), "a dropped event kept a row");
-}
-
-/// Review of the hold for connections still owed a record: a connection that lags past the
-/// record or closes before it takes it never calls `taken`, so a held value stays until the
-/// event leaves the ring and every queue. A large one (a tool output, up to a 31 MiB frame) is
-/// not held: each connection builds it again, and a small one is still built once.
-#[test]
-fn a_large_value_is_not_held_for_connections_still_owed_it() {
-    let small: Shared<String> = Shared::default();
-    drop(small.get_or_build_for(3, || Some("x".repeat(100))));
-    assert!(small.held(), "a small line is kept for the two connections still owed it");
-    small.release();
-    assert!(!small.held());
-
-    let large: Shared<String> = Shared::default();
-    drop(large.get_or_build_for(3, || Some("x".repeat(super::shared::HOLD_MAX_BYTES + 1))));
-    assert!(!large.held(), "a line past HOLD_MAX_BYTES is kept for no one");
-
-    let params: Shared<serde_json::Value> = Shared::default();
-    let big = serde_json::json!({"update": {"content": [{"text": "y".repeat(200 * 1024)}]}});
-    drop(params.get_or_build_for(3, || Some(big)));
-    assert!(!params.held(), "params past HOLD_MAX_BYTES are kept for no one");
-}
-
-#[test]
-fn a_value_weight_stops_counting_past_its_cap() {
-    use super::shared::Weigh;
-    let rows: Vec<_> = (0..100_000).map(|n| serde_json::json!({"n": n, "t": "abc"})).collect();
-    let value = serde_json::Value::Array(rows);
-    let weight = value.weight(1024);
-    assert!(weight > 1024 && weight < 1024 + 64, "{weight}");
-    assert_eq!(serde_json::json!("abcd").weight(usize::MAX), 6);
 }

@@ -133,9 +133,7 @@ await requireBrowserLane("composer-persistent-scrollbar.test.ts", async () => {
         if (Math.abs(box.right - rect.right) > 2) continue;
         corner = Math.max(0, box.top + parseFloat(getComputedStyle(node).borderTopRightRadius) - rect.top);
       }
-      // The track also starts its own inset below the prompt's top (scrollers.ts MINIMAL_SCROLLER_CSS).
-      const trackTop = rect.top + (parseFloat(track.marginTop) || 0);
-      const top = Math.max(rect.top + Math.ceil(corner), Math.ceil(trackTop));
+      const top = rect.top + Math.ceil(corner);
       return {
         right: rect.right - parseFloat(style.borderRightWidth),
         top,

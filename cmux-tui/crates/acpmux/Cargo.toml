@@ -38,11 +38,6 @@ harness = false
 name = "icount"
 harness = false
 
-# A harness's stderr cleaned line by line, wall time per line (benches/stderr_clean.rs).
-[[bench]]
-name = "stderr_clean"
-harness = false
-
 [features]
 default = ["build-id"]
 # The stamped build id (acpmux-build-id) as the default of `hub::build()`.
@@ -137,8 +132,6 @@ cmux-sync.workspace = true
 # A move's history pages: the zstd level per page, from the event-log curve and the copy's measured
 # link and compressor (`cmux_bytes::serial`, `cli/run/transfer_live.rs`).
 cmux-bytes.workspace = true
-# The channel file's staged rollout (`cli/host_self_update.rs`, hq RFD 0224).
-cmux-rollout.workspace = true
 cmux-team-messaging.workspace = true
 cmux-session-cloud.workspace = true
 # The opt-in tailnet carrier's path read: tailscaled's LocalAPI first, the CLI when it is
@@ -264,8 +257,6 @@ cmux-tui-util = { workspace = true, features = ["tokio"] }
 cmux-pool-pod.workspace = true
 # Bounded waits (`hub/forward_wait.rs`): every waiting state declares its bound and recovery.
 cmux-bounded = { workspace = true, features = ["tokio"] }
-# One placement cost in dollars (`placement_cost.rs`, RFD 0182 B7).
-cmux-place-cost.workspace = true
 cmux-scope.workspace = true
 # Compressed frames for large messages on a WebSocket (src/frame_compress.rs).
 flate2.workspace = true
@@ -295,8 +286,6 @@ unicode-normalization.workspace = true
 wait-timeout.workspace = true
 zeroize.workspace = true
 regex = "1"
-# Agent session links (agent_link), shared with the web client's routes.
-cmux-web-route.workspace = true
 time.workspace = true
 # Log lines a reader passes on their head are searched, not parsed (src/store.rs `scan_heads`).
 memchr.workspace = true
@@ -353,8 +342,6 @@ windows-sys = { workspace = true, features = [
 ] }
 
 [dev-dependencies]
-# The wire lockstep: the manifest snapshot and the old-against-new runs (tests/wire_lockstep.rs).
-cmux-wire-lockstep.workspace = true
 cmux-build-space = { workspace = true, features = ["testing"] }
 # Seeded-secret tests: gated clients send to a local capture server (hub/forum_hosted.rs).
 cmux-egress = { workspace = true, features = ["capture"] }
@@ -379,8 +366,6 @@ turmoil = "0.7.2"
 # The native relay the hub carrier's integration test runs in process (tests/hub_carrier.rs).
 cmux-relay = { path = "../cmux-relay" }
 axum.workspace = true
-# A ConPTY PowerShell behind the Windows session circuit test (tests/windows_session_circuit.rs).
-cmux-pty.workspace = true
 # The Remote and Cloud fault harness (tests/rc_faults.rs: disk-full mid-turn).
 cmux-fault.workspace = true
 # The one chat send queue the send bench's attachment leg sends through (tests/mobile_link_conditions.rs).
@@ -421,16 +406,4 @@ required-features = ["hub-carrier"]
 [[test]]
 name = "hub_carrier_rehome"
 path = "tests/hub_carrier_rehome.rs"
-required-features = ["hub-carrier"]
-
-# Open Terminal and Run Command on a Windows PC: the session circuit end to end, ConPTY PowerShell.
-
-# RFD 0181 B7: a manifest chat's `session move --send-env` over the team hub, two hubs and a relay.
-[[test]]
-name = "windows_session_circuit"
-path = "tests/windows_session_circuit.rs"
-required-features = ["hub-carrier"]
-[[test]]
-name = "hub_move_manifest_e2e"
-path = "tests/hub_move_manifest_e2e.rs"
 required-features = ["hub-carrier"]

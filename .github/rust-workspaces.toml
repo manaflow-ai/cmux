@@ -15,9 +15,7 @@
 #                          install), `ghostty` is derived (ghostty-vt-sys in its
 #                          path dependencies), `inputs` (more paths whose change
 #                          plans it, for files its code reads that the source scan
-#                          cannot see), `test_jobs` (build the test binaries, then run
-#                          that many at once; vars.CI_RUST_WORKSPACES_PARALLEL_TESTS=0
-#                          turns it off). Without a tracked Cargo.lock the dependencies
+#                          cannot see). Without a tracked Cargo.lock the dependencies
 #                          resolve fresh each run.
 #   covered_by = "FILE"    another workflow runs clippy --all-targets and the tests
 #                          on its own paths; FILE must name the root.
@@ -62,7 +60,6 @@ run = true
 [[workspace]]
 root = "cmux-next-ios/rust"
 run = true
-test_jobs = 4
 
 [[workspace]]
 root = "first-party-apps/cloud/server"

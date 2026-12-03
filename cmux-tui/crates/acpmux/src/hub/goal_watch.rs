@@ -313,6 +313,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "goal_watch_tests.rs"]
 mod tests;

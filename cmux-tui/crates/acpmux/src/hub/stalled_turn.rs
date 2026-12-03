@@ -56,13 +56,6 @@ const HELD_PERIODS: u64 = 4;
 /// that has not ended, as for any turn.
 pub(super) const GOAL_PERIOD: std::time::Duration = std::time::Duration::from_secs(20 * 60);
 
-/// The longest a turn may go without a first sign of its model after its prompt was written
-/// (no model event, no tool call yet): a harness that took the prompt and never began a model
-/// call (a first prompt of a fresh chat read `running` with no model and no tokens for 2 h, the
-/// next prompt queued behind it) costs 10 minutes, not `stalledTurnEndMs`. The first sign of
-/// the model moves the turn to its own period.
-pub(super) const FIRST_SIGN_PERIOD: std::time::Duration = std::time::Duration::from_secs(10 * 60);
-
 /// Who holds a running turn past its stalled deadline.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Hold {
@@ -272,15 +265,6 @@ impl Hub {
             period
         };
         let in_tool = !session.open_tools.lock().unwrap_or_else(|e| e.into_inner()).is_empty();
-        // The model has not answered this prompt yet (`prompt_heard`): a harness that never
-        // began its model call is cut after [`FIRST_SIGN_PERIOD`], not the configured period.
-        let unanswered =
-            session.heard.load(Ordering::SeqCst) == session.prompt_heard.load(Ordering::SeqCst);
-        let period = if unanswered && !in_tool {
-            period.min(u64::try_from(FIRST_SIGN_PERIOD.as_nanos()).unwrap_or(u64::MAX))
-        } else {
-            period
-        };
         if in_tool { period.saturating_mul(OPEN_TOOL_PERIODS) } else { period }
     }
 
@@ -347,8 +331,7 @@ impl Hub {
                 let _ = tokio::time::timeout(CANCEL_SEND, async {
                     let child = session.child.lock().await.clone();
                     if ours(&session)
-                        && let (Some(child), Some(sid)) =
-                            (child, session.read_meta(|m| m.agent_session_id.clone()))
+                        && let (Some(child), Some(sid)) = (child, session.meta().agent_session_id)
                     {
                         let _ =
                             child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})).await;
@@ -423,14 +406,10 @@ fn quiet_for(ms: u64) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stalled_turn_loop_episode_tests.rs"]
 mod loop_episode_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "stalled_turn_first_sign_tests.rs"]
-mod first_sign_tests;
-
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stalled_turn_goal_tests.rs"]
 mod goal_tests;

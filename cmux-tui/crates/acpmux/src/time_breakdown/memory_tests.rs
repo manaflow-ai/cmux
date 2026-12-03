@@ -1,8 +1,6 @@
 //! What one chat's time breakdown holds once its span window is full ([`MAX_SPANS`]): every chat
 //! a daemon has open keeps one, eviction or not (`hub/session.rs` `time_breakdown`), so its bytes
 //! are paid per chat.
-// Its one test reads the thread's heap peak, a Linux allocator's.
-#![cfg(target_os = "linux")]
 
 use super::*;
 use serde_json::json;
@@ -46,6 +44,7 @@ fn full_window() -> State {
     state
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn a_full_span_window_holds_under_its_budget() {
     use crate::hub::peer_snapshot::{thread_peak_bytes, thread_peak_take};

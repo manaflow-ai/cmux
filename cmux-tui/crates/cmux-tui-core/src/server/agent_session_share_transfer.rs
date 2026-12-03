@@ -88,7 +88,7 @@ pub(crate) fn stage_transferred_chat_shares(
     session: &str,
     payload: Value,
 ) -> Result<(), &'static str> {
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let incoming: Vec<LinkShare> =
         serde_json::from_value(payload).map_err(|_| "share.bad_request")?;
@@ -122,7 +122,7 @@ pub(crate) fn finish_transferred_chat_shares(
     receive: &str,
     landed: bool,
 ) -> Result<(), &'static str> {
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let ids = shares.pending_transfers.change(directory.as_deref(), PENDING_FILE, |receives| {
         let Some(incoming) = receives.remove(receive) else {
@@ -158,7 +158,7 @@ pub(crate) fn freeze_transferred_chat_shares(
     session: &str,
     supported: bool,
 ) -> Result<FrozenShares, &'static str> {
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let mut slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
     let all = slot.get_or_insert_with(|| shares.load(directory.as_deref()));
@@ -199,7 +199,7 @@ pub(crate) fn freeze_transferred_chat_shares(
 /// Only a confirmed abort releases the reservation. An uncertain begin/abort keeps it so a
 /// retry cannot acknowledge edits that the receiving snapshot would silently discard.
 pub(crate) fn abort_transferred_chat_shares(mux: &Mux, session: &str) -> Result<(), &'static str> {
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let _slot = shares.shares.lock().unwrap_or_else(|e| e.into_inner());
     shares.outgoing_transfers.change(directory.as_deref(), OUTGOING_FILE, |outgoing| {
@@ -218,14 +218,14 @@ pub(crate) fn reconcile_transferred_chat_shares(
     use serde_json::json;
     use std::time::Duration;
 
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     if !shares.outgoing_transfers.change(directory.as_deref(), OUTGOING_FILE, |outgoing| {
         Ok((outgoing.contains_key(session), false))
     })? {
         return Ok(());
     }
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else { return Ok(()) };
+    let Some(socket) = mux.control_clients.agent_sessions.socket() else { return Ok(()) };
     let Ok(link) = AcpmuxLink::connect(&socket, |_| {}) else { return Ok(()) };
     let info = link.call(
         "_acpmux/info",
@@ -251,7 +251,7 @@ pub(crate) fn reconcile_transferred_chat_shares(
 /// Ordinary sharing requests recover a watchdog/lost-reply decision on demand. Only frozen
 /// chats query acpmux; no poller and no RPC under the share-registry lock.
 pub(super) fn reconcile_request(mux: &Mux, params: &Value) -> Result<(), &'static str> {
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     let directory = mux.session_state_directory();
     let session = if let Some(surface) = params.get("surface").and_then(Value::as_u64) {
         super::tab_session(mux, surface)

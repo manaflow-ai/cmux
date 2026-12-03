@@ -29,10 +29,6 @@ pub(super) fn handed_off(output: &str) -> bool {
         .is_some_and(|line| line.starts_with(HANDED_OFF))
 }
 
-/// What a dropped end's sent mark holds: it never reached the chat, so it is no earlier end of a
-/// loop (`bg_notify::bg_own_end_recently`).
-pub(super) const HANDED_OFF_MARK: &[u8] = b"handed-off";
-
 /// Whether task `id`'s end in `dir` is dropped rather than sent: it went well (`ok`), its chat is
 /// `idle`, and its output ends with [`HANDED_OFF`].
 /// A dropped end is marked sent at `mark`, so no restart owes it.
@@ -41,12 +37,37 @@ pub(super) fn drops_end(dir: &Path, id: &str, ok: bool, idle: bool, mark: &Path)
         let read = bg_run::read_output(dir, id, None, TAIL).unwrap_or_default();
         handed_off(&String::from_utf8_lossy(&read.data))
     };
-    if drops && let Err(e) = crate::home_fs::write(mark, HANDED_OFF_MARK) {
+    if drops && let Err(e) = crate::home_fs::write(mark, b"") {
         tracing::warn!(mark = %mark.display(), "a handed-off task end was not marked: {e}");
     }
     drops
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "bg_handoff_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_last_handed_off_line_hands_off() {
+        assert!(handed_off("o/r#1 requested\nacpmux: handed off: the land queue tells you\n\n"));
+        assert!(!handed_off("acpmux: handed off: x\nthen it failed"));
+        assert!(!handed_off("o/r#1 requested; the daemon takes it next tick"));
+        assert!(!handed_off(""));
+    }
+
+    #[test]
+    fn a_handed_off_end_into_an_idle_chat_is_dropped() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut out = bg_run::Spool::create(dir.path(), "t1", 0).unwrap();
+        out.write(b"o/r#1 requested\nacpmux: handed off: the land queue tells you\n").unwrap();
+        let mark = dir.path().join("t1.notified");
+        assert!(!drops_end(dir.path(), "t1", false, true, &mark), "a failure is news");
+        assert!(!drops_end(dir.path(), "t1", true, false, &mark), "a running turn takes it");
+        assert!(!mark.exists());
+        assert!(drops_end(dir.path(), "t1", true, true, &mark));
+        assert!(mark.exists(), "a dropped end counts as sent");
+        let mut plain = bg_run::Spool::create(dir.path(), "t2", 0).unwrap();
+        plain.write(b"done\n").unwrap();
+        assert!(!drops_end(dir.path(), "t2", true, true, &dir.path().join("t2.notified")));
+    }
+}

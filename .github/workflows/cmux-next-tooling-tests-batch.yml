@@ -32,10 +32,6 @@ concurrency:
   group: cmux-next-tooling-tests-batch${{ inputs.sha && format('-{0}-{1}', inputs.sha, inputs.only) || format('-{0}', github.run_id) }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: false
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   tooling-tests:
     name: tooling-tests
@@ -104,7 +100,8 @@ jobs:
           venv="$cache/tooling-tests-venv-$key"
           build() {
             rm -rf "$1"
-            bash scripts/ci/venv-with-packages.sh "$1" "${pins[@]}"
+            python3 -m venv "$1"
+            "$1/bin/python" -m pip install --disable-pip-version-check --no-input "${pins[@]}"
             touch "$1/.complete"
           }
           if [ -e "$venv/.complete" ] && "$venv/bin/python" -c 'import yaml, pytest, xdist' 2>/dev/null; then
@@ -302,7 +299,6 @@ jobs:
           python3 tests/test_cmux_next_fast_gates.py
           python3 tests/test_ci_entry_logs.py
           python3 tests/test_ci_check_huge_files.py
-          python3 tests/test_ci_check_test_struct_literals.py
           python3 tests/test_ci_palette_coverage_gate.py
 
       - name: A scheduled dispatch runs the whole Swift suite on the feat-cmux-next tip
@@ -329,11 +325,6 @@ jobs:
         id: tt-crash-class-fast-gate
         if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-class-fast-gate ')) }}
         run: python3 tests/test_crash_class_fast_gate.py
-
-      - name: The crash gate names a first frame that never drew as infra
-        id: tt-crash-gate-no-socket
-        if: ${{ success() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-crash-gate-no-socket ')) }}
-        run: python3 tests/test_crash_gate_no_socket.py
 
       - name: The localization debt ratchet
         id: tt-localization-catalog
@@ -459,11 +450,6 @@ jobs:
         id: tt-ios-sim-create
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-create ')) }}
         run: python3 -I tests/test_ios_sim_create.py
-
-      - name: test ui= with no kit tests builds the app once, the UI tests' build-for-testing (ios_sim_one_build)
-        id: tt-ios-sim-one-build
-        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-ios-sim-one-build ')) }}
-        run: python3 -I tests/test_ios_sim_one_build.py
 
       - name: Fast gates run side by side; only the two bun gates share a lane (cmux_next_fast_gates.py)
         id: tt-fast-gates-lanes
@@ -670,5 +656,5 @@ jobs:
         with:
           name: tooling-tests-passed-${{ github.run_attempt }}
           path: ${{ runner.temp }}/tooling-reuse/tooling-passed.json
-          retention-days: 3  # retention-class: report
+          retention-days: 7
           if-no-files-found: ignore

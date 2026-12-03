@@ -62,7 +62,7 @@ args = sys.argv[1:]
 # other scripts (the carry's APPLY_SCRIPT) also read `d` and `mkdir -p`.
 PLAIN = 'read -r d || exit 2; mkdir -p -- "$d"'
 cmd = args[-1] if args else ''
-known = ('-L' in args or '-W' in args or '-N' in args or '-O' in args or 'acpmux daemon status --json' in cmd
+known = ('-L' in args or '-W' in args or 'acpmux daemon status --json' in cmd
          or 'cat ~/.acpmux/config.json' in cmd or PLAIN in cmd)
 if known:
     os.execv(orig, [orig] + args)

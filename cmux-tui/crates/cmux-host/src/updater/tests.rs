@@ -9,8 +9,6 @@ use super::store;
 use super::*;
 use crate::config::Paths;
 
-mod rollout;
-
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 const OLD_TUI: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const OLD_HOOK: &str = "2222222222222222222222222222222222222222222222222222222222222222";
@@ -245,70 +243,6 @@ fn decides_by_the_current_profile_and_the_record() {
     assert_eq!(decide(&paths, &rolled, &newer, TARGET).unwrap(), Decision::RolledBack);
 }
 
-/// [`payload_json`] of a new cmux-tui with `rollout` and `revoked` set.
-fn staged(rollout: serde_json::Value, revoked: &[&str]) -> Payload {
-    let mut p = payload_json(&"a".repeat(64), OLD_HOOK);
-    p["rollout"] = rollout;
-    p["revoked"] = json!(revoked);
-    serde_json::from_value(p).unwrap()
-}
-
-fn with_host_id(paths: &Paths, file: &str, id: &str) {
-    let path = paths.at(file);
-    fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, format!("{id}\n")).unwrap();
-}
-
-#[test]
-fn a_machine_with_no_id_waits_for_every_machine() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = image(dir.path());
-    assert_eq!(host_id(&paths), None);
-    let state = State::default();
-    let held = decide(&paths, &state, &staged(json!({"pct": 99}), &[]), TARGET).unwrap();
-    assert!(matches!(held, Decision::Staged(_)), "{held:?}");
-    let all = decide(&paths, &state, &staged(json!({"pct": 100}), &[]), TARGET).unwrap();
-    assert!(matches!(all, Decision::Update(_)), "{all:?}");
-}
-
-#[test]
-fn a_revoked_build_leaves_even_for_an_older_one_at_zero_pct() {
-    let dir = tempfile::tempdir().unwrap();
-    let paths = image(dir.path());
-    with_host_id(&paths, crate::config::MACHINE_ID_FILE, "machine-a");
-    // Applied later than the channel's build: without the revoke it is Older.
-    let state = State { applied_committed_at: 2_000, ..State::default() };
-    let older = decide(&paths, &state, &staged(json!({"pct": 0}), &[]), TARGET).unwrap();
-    assert_eq!(older, Decision::Older);
-    let out = decide(&paths, &state, &staged(json!({"pct": 0}), &[OLD_TUI]), TARGET).unwrap();
-    assert!(matches!(out, Decision::Update(_)), "{out:?}");
-    let applied = "f".repeat(40);
-    let by_commit = State { applied_commit: Some(applied.clone()), ..state };
-    let out = decide(&paths, &by_commit, &staged(json!({"pct": 0}), &[&applied]), TARGET).unwrap();
-    assert!(matches!(out, Decision::Update(_)), "{out:?}");
-}
-
-#[test]
-fn a_channel_refuses_a_bad_rollout_or_revoking_its_own_build() {
-    let verify = |edit: &dyn Fn(&mut serde_json::Value)| {
-        let mut p = payload_json(&"a".repeat(64), OLD_HOOK);
-        edit(&mut p);
-        channel::verify(&envelope(&p, "test"), &keys(), 5_000)
-    };
-    let ok = verify(&|p| {
-        p["rollout"] = json!({"pct": 10});
-        p["revoked"] = json!([OLD_TUI, "f".repeat(40)]);
-    })
-    .unwrap();
-    assert_eq!(ok.rollout.pct, 10);
-    assert_eq!(ok.revoked.len(), 2);
-    assert!(verify(&|p| p["rollout"] = json!({"pct": 101})).is_err());
-    assert!(verify(&|p| p["revoked"] = json!(["not-hex"])).is_err());
-    assert!(verify(&|p| p["revoked"] = json!([COMMIT])).is_err());
-    assert!(verify(&|p| p["revoked"] = json!(["a".repeat(64)])).is_err());
-    assert!(verify(&|p| p["revoked"] = json!([OLD_HOOK])).is_err());
-}
-
 #[test]
 fn an_update_adds_a_profile_flips_and_rolls_back() {
     let dir = tempfile::tempdir().unwrap();
@@ -452,7 +386,6 @@ fn state_and_pending_round_trip() {
         cmux_tui_hook: OLD_HOOK.to_owned(),
         old_cmux_tui: OLD_TUI.to_owned(),
         started_at: 9,
-        turns_at_restart: None,
     };
     record_rollback(&mut state, &pending);
     record_rollback(&mut state, &pending);
@@ -790,7 +723,7 @@ fn a_pause_the_watch_found_starts_the_connect_hold() {
     watch.looked(at(65 + 2400).0, true);
     let resumed = at(65 + 2401);
     assert!(role::hold_if_paused(&paths, &watch, &handled, resumed));
-    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
+    assert_eq!(gate.held_left(resumed.1).unwrap(), Some(role::CONNECT_HOLD));
     // Handled: the next look, with the watch fresh, holds no more.
     watch.looked(at(65 + 2404).0, false);
     assert!(!role::hold_if_paused(&paths, &watch, &handled, at(65 + 2405)));
@@ -874,7 +807,7 @@ fn a_three_minute_pause_during_a_check_that_returns_early_holds() {
         role::Outcome::Busy(vec!["acpmux: timed out".to_owned()])
     });
     assert!(matches!(outcome, role::Outcome::Busy(_)), "{outcome:?}");
-    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
 
     // A quick check that returns early holds nothing.
     let dir = tempfile::tempdir().unwrap();
@@ -900,7 +833,7 @@ fn a_three_minute_pause_during_a_check_holds_its_flip() {
     let mut last = Some(0);
     assert!(role::flip_look(&paths, &watch, &handled, None, &mut last, 0, at(182)));
     let gate = gate::Gate::new(&paths);
-    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
+    assert_eq!(gate.held_left(at(182).1).unwrap(), Some(role::CONNECT_HOLD));
     // The flip runs inside the gate, which refuses it while the hold is on.
     assert!(gate.run(at(182).1, gate::Honor::All, |_| ()).is_err(), "the flip ran under the hold");
 }
@@ -987,7 +920,7 @@ fn a_pause_found_between_two_steps_holds() {
     // The check starts after that and returns early; its look still holds.
     let clock = || at(255);
     role::check_step(&paths, &watch, &handled, &clock, || role::Outcome::Current("abc".to_owned()));
-    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(255).1).unwrap(), Some(role::CONNECT_HOLD));
 }
 
 /// Review F1 of #39049: where a restore stops the boot clock, the pause watch
@@ -1793,7 +1726,7 @@ fn a_pause_published_during_the_read_still_holds() {
         role::hold_if_paused(&paths, &watch, &handled, at(181)),
         "a pause published during the read was missed"
     );
-    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(gate::PAUSE_WAKE_HOLD));
+    assert_eq!(gate::Gate::new(&paths).held_left(at(181).1).unwrap(), Some(role::CONNECT_HOLD));
 }
 
 /// A spare paused 40 minutes in its pool (its watch's last look at `B0`),
@@ -2763,9 +2696,7 @@ fn a_restored_machine_whose_updater_stopped_does_not_flip() {
     assert!(load_pending(&paths).is_none());
     assert_eq!(io.disarmed, 1, "the guard it armed is disarmed");
     assert!(io.restarted.is_empty());
-    let first_ready = load_state(&paths).first_ready.unwrap();
-    assert_eq!(first_ready.outcome, "on_image");
-    assert_eq!(first_ready.reason.as_deref(), Some("stopped"), "the step it stopped at");
+    assert_eq!(load_state(&paths).first_ready.unwrap().outcome, "on_image");
 }
 
 /// The restore's step holds the gate's flock, which a bind waits on, no longer
@@ -2804,7 +2735,6 @@ fn a_restored_machine_does_not_flip_past_the_bound() {
 /// Every systemctl and systemd-run in the restore's step ends by its deadline
 /// (`role::commands_within`): each gets what is left, at most 60 s, never `0`
 /// (no timeout at all), and none runs past it.
-#[cfg(target_os = "linux")]
 #[test]
 fn commands_in_the_restore_step_end_by_its_deadline() {
     use std::time::{Duration, Instant};
@@ -2904,7 +2834,6 @@ fn first_ready_failed_channel_is_unknown_not_current() {
     assert_eq!(timing["update_ms"], serde_json::Value::Null);
     assert_eq!(timing["to_version"], serde_json::Value::Null);
     assert_eq!(timing["outcome"], "on_image");
-    assert_eq!(timing["reason"], "channel-read");
 }
 
 /// Once the step flipped, nothing flips after the ready on this path: the exec'd
@@ -3206,42 +3135,4 @@ fn target_for_names_only_published_linux_builds() {
         channel::local_target(),
         channel::target_for(std::env::consts::OS, std::env::consts::ARCH)
     );
-}
-
-// Leo (2026-11-29): "we all need to be building out newer paths as they come to just unfuck
-// ourselves continuously." The census counts turns lost to updates (target 0) from this.
-#[test]
-fn turns_lost_counts_the_sessions_mid_turn_at_the_restart_the_new_acpmux_did_not_keep() {
-    let ls = json!({"sessions": [
-        {"name": "kept-running", "status": "running"},
-        {"name": "kept-ended", "status": "ready"},
-        {"name": "kept-asking", "status": "waiting"},
-        {"name": "closed", "status": "closed"},
-        {"name": "not-adopted", "status": "idle"},
-        {"name": "died", "status": "disconnected"},
-        {"name": "peer-row", "status": "idle", "peer": "other"},
-    ]})
-    .to_string();
-    let names = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-    assert_eq!(turns_lost_in(&ls, &[]), Some(0));
-    assert_eq!(
-        turns_lost_in(&ls, &names(&["kept-running", "kept-ended", "kept-asking", "closed"])),
-        Some(0)
-    );
-    assert_eq!(turns_lost_in(&ls, &names(&["not-adopted", "died"])), Some(2));
-    // Gone from the list, or only a peer's row by that name: lost. A name twice counts once.
-    assert_eq!(turns_lost_in(&ls, &names(&["gone", "peer-row", "gone"])), Some(2));
-    assert_eq!(turns_lost_in("not json", &names(&["x"])), None);
-    assert_eq!(turns_lost_in("{}", &names(&["x"])), None);
-}
-
-#[test]
-fn a_pending_file_from_before_turns_at_restart_still_reads() {
-    let old = json!({"from": 1, "to": 2, "commit": "c", "committed_at": 0, "cmux_tui": "a",
-        "cmux_tui_hook": "b", "old_cmux_tui": "o", "started_at": 5});
-    let p: Pending = serde_json::from_value(old).unwrap();
-    assert_eq!(p.turns_at_restart, None);
-    let noted = Pending { turns_at_restart: Some(vec![]), ..p };
-    let back: Pending = serde_json::from_str(&serde_json::to_string(&noted).unwrap()).unwrap();
-    assert_eq!(back, noted);
 }

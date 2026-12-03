@@ -18,9 +18,7 @@ name: cmux-next base autofix
 # scripts/cmux-next/autofix-clippy.sh --affected), cargo fmt
 # in cmux-tui and the OptChat crates, the acpmux protocol IR and ABI surface (acpmux's
 # protocol tests with ACPMUX_PROTOCOL_BLESS=1, which bless the surface only when every
-# ABI break has a compat rule), the phone API contract (cmux-mobile-host's
-# phone_api_contract test with CMUX_UPDATE_PHONE_API=1, likewise only under a
-# phone-api.compat.json rule for every break), and every tracked Cargo.lock that no longer
+# ABI break has a compat rule), and every tracked Cargo.lock that no longer
 # matches its workspace's manifests (scripts/cmux-next/cargo-locks.py fix: a
 # manifest change in one workspace can leave another's lock stale, as
 # eb4f3eb1d94's direct push did to cmux-app-ffi). Each
@@ -156,19 +154,6 @@ on:
       - cmux-next-ios/rust/rust-toolchain.toml
       - cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/**
       - scripts/ios-ffi-bindings.sh
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - scripts/ci/cmux_next_media_runner.py
-      - scripts/ci/init-submodule.sh
-      - scripts/ci/machine-channel-warm-target.sh
-      - scripts/ci/reset-stale-submodules.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/build-optchat-inspector-web.sh
-      - scripts/cmux-next/build-web-bundles.sh
-      - scripts/cmux-next/judge-action-exports.sh
-      - scripts/cmux-next/private-bun.sh
-      - scripts/install-zig-ci.sh
-      - scripts/select-ci-xcode.sh
 
 # At most one run in flight and one waiting per branch, with no GitHub read: a newer push replaces the waiting run,
 # and the run that starts diffs from the last successful one (base-autofix-since.sh), so it covers every replaced
@@ -183,8 +168,8 @@ concurrency:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # At most one run repairs per window (Once per window, above). A held run is cancelled here, and every
@@ -245,7 +230,7 @@ jobs:
     needs: window
     if: >-
       ${{ needs.window.outputs.run == 'true' && github.repository == 'manaflow-ai/cmux' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: mints a token from the push App's key (CMUX_PR_AUTOFIX_APP_KEY)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: mints a token from the push App's key (CMUX_PR_AUTOFIX_APP_KEY); ephemeral VM
     timeout-minutes: 5
     permissions:
       contents: read
@@ -256,9 +241,7 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            /.gitmodules
             /scripts/cmux-next/base-autofix-push-preflight.sh
-            .gitmodules
           sparse-checkout-cone-mode: false
 
       # A read-only token of the push App, so the rulesets' current_user_can_bypass answers for the App that pushes.
@@ -385,36 +368,16 @@ jobs:
       # The wait reads through the manaflow-glaeda-route App's own budget, never the GITHUB_TOKEN
       # budget every workflow shares (tests/test_ci_no_github_token_polling.py). No key or a failed
       # mint leaves no token: the lookup misses and the Mac job regenerates, as before.
-      - name: Take a CI pool token over the routing App (read-token)
-        id: read-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
-          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
-          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          POOL_FLOOR: "1000"
-        run: bash scripts/ci/pool-token-pick.sh
       - name: Mint the read token
-        id: read-token-mint
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next') && steps.read-token-pool.outputs.token == '' }}
+        id: read-token
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
-      - name: Routing read token (read-token)
-        id: read-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.ref == 'refs/heads/feat-cmux-next'
-        env:
-          POOL: ${{ steps.read-token-pool.outputs.token }}
-          MINT: ${{ steps.read-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
 
       # The first admission read uses github.token and fails open. Recheck with the token this
       # job already minted before starting another 45-minute lookup. Only an older carrier counts,
@@ -459,7 +422,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
       # On a miss the Mac job regenerates, and it takes the owned gui label only while one of
       # its runners is idle now (read live, as the nightly visual gate's route does), else
@@ -473,8 +436,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -543,9 +506,8 @@ jobs:
     steps:
       # git before the checkout, or it downloads a tarball the script cannot move to the newest tip.
       - name: Install git, python3 and curl
-        # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
-        timeout-minutes: 9
-        run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
+        timeout-minutes: 5
+        run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -620,7 +582,7 @@ jobs:
           name: action-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
   # The settings exports on a Linux runner of our own pool (Leo, 2026-11-25: "if it works on linux and is at least
   # as fast if not faster, then we ought to just go ahead"): base-autofix-settings-exports.sh at the newest tip, as
@@ -690,7 +652,7 @@ jobs:
           name: settings-exports-linux
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
   # Regenerates the action exports and the settings exports on a Mac with a
   # read-only token and hands them to autofix as the action-exports artifact
@@ -789,8 +751,6 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -802,18 +762,16 @@ jobs:
       - name: Give this job its own bun
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -932,7 +890,7 @@ jobs:
           name: action-exports
           path: ${{ runner.temp }}/action-exports
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
       # A failed regeneration must not end in a successful run: the next run
       # diffs from the last successful one, and would drop this change.
@@ -971,16 +929,16 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
 
       # `vp` runs on Node and needs ^22.18 or ^24.11.
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: vp fmt
         working-directory: webviews
@@ -1004,7 +962,7 @@ jobs:
           name: webviews-fmt-patch
           path: ${{ runner.temp }}/webviews-fmt.patch
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
   # The CI target graph on its own Linux job, so it never waits for the Mac exports job: the
   # graph is made from the package manifest alone (base-autofix-repair.sh dumps it in the Swift 6.2
@@ -1021,7 +979,7 @@ jobs:
     concurrency:
       group: cmux-next-base-autofix-target-graph-${{ github.ref_name }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
     timeout-minutes: 15
     permissions:
       actions: write # dispatch cmux-tui-artifacts.yml for the bot head (publish-bot-head-tree.sh)
@@ -1126,7 +1084,7 @@ jobs:
     concurrency:
       group: cmux-next-base-autofix-${{ github.ref_name }}${{ ((needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || needs.action-exports-linux.outputs.exports == 'true' || needs.settings-exports-linux.outputs.exports == 'true') && format('-exports-{0}', github.run_id) || '' }}
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
     # 20 minutes of repair and push, plus the compile gate's wait (base-autofix-compile-gate.sh, 40 min) when a repair changes Swift.
     timeout-minutes: 65
     permissions:
@@ -1171,18 +1129,18 @@ jobs:
             printf '%s\n' "$changed" > "$RUNNER_TEMP/changed.txt"
           fi
 
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.areas.outputs.strings == 'true'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         timeout-minutes: 5
         if: steps.areas.outputs.strings == 'true'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || (needs.pushed-exports.outputs.hit == 'true' && needs.pushed-exports.outputs.exports || needs.action-exports.outputs.exports) == 'true' || steps.areas.outputs.cloud == 'true'
@@ -1279,13 +1237,6 @@ jobs:
           shared-key: cmux-tui-pr-clippy-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
           save-if: false
 
-      # A cache entry may hold cmux-tui/target as a link into a pool slot's tree (cmux-next-fast-gates.yml compile-rust).
-      - name: Drop a cmux-tui/target link the cargo cache restored
-        if: steps.areas.outputs.clippy == 'true' && steps.warm.outputs.linked != 'true'
-        continue-on-error: true
-        run: |
-          if [[ -L cmux-tui/target ]]; then echo "cmux-tui/target was a restored link ($(readlink cmux-tui/target)); removed"; rm -f cmux-tui/target; fi
-
       - name: Download the webviews formatting patch
         if: needs.webviews-fmt.result == 'success'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -1337,7 +1288,6 @@ jobs:
           CLOUD: ${{ steps.areas.outputs.cloud }}
           LOCKS: ${{ steps.areas.outputs.locks }}
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
-          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
@@ -1428,11 +1378,8 @@ jobs:
           permission-contents: write
 
       # base-autofix-land.sh opens the pull request for Swift rewrites it cannot compile (as
-      # package-deps-heal does). The route App opens it (ci-guard-attribution.yml): the autofix App's
-      # installation has no pull-requests permission, so asking it for one failed this mint on every
-      # run (422 "The permissions requested are not granted to this installation", runs 46248377601,
-      # 46256141765) and the pull request fell back to GITHUB_TOKEN. Its own mint, so a missing grant
-      # costs only that pull request, never the push.
+      # package-deps-heal does). Its own mint, so a missing pull-requests grant on the App costs only
+      # that pull request (opened with GITHUB_TOKEN instead), never the push.
       - name: Mint the pull-request token
         id: pr-token
         if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1'
@@ -1440,31 +1387,12 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-pull-requests: write
-
-      # The base-autofix-sources push (the Swift rewrites' proposal branch) only. Making that branch at a
-      # feat-cmux-next commit makes GitHub check its workflow files against main's, which a token without
-      # workflows refuses ("Unable to determine if workflow can be created or updated due to timeout;
-      # `workflows` scope may be required"): runs 46248377601, 46256141765 and 46267761313 (2026-11-29),
-      # every finished run that day. cmux-bot holds workflows (cloud-devbox-image-rebake.yml); the push
-      # App's mint stays contents-only, so a missing grant here costs only the proposal, never the push.
-      - name: Mint the sources-branch token
-        id: sources-token
-        if: steps.commit.outputs.changed == 'true' && vars.CMUX_NEXT_BASE_AUTOFIX == '1' && vars.CMUX_BOT_APP_ID != ''
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
+          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
+          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
-          permission-workflows: write
+          permission-pull-requests: write
 
       - name: Push the repairs
         id: push
@@ -1483,7 +1411,6 @@ jobs:
           CLOUD: ${{ steps.areas.outputs.cloud }}
           LOCKS: ${{ steps.areas.outputs.locks }}
           ACPMUXIR: ${{ steps.areas.outputs.acpmuxir }}
-          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
           FMT: ${{ steps.areas.outputs.fmt }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
@@ -1497,8 +1424,6 @@ jobs:
           TOKEN: ${{ steps.push-token.outputs.token || github.token }}
           # The Swift rewrites' pull request only (gh pr list/create in base-autofix-land.sh).
           PR_TOKEN: ${{ steps.pr-token.outputs.token || github.token }}
-          # The base-autofix-sources push only (push_sources in base-autofix-land.sh); empty: TOKEN.
-          SOURCES_TOKEN: ${{ steps.sources-token.outputs.token }}
           # The compile gate (base-autofix-compile-gate.sh): a repair that changes Swift is pushed only after
           # fleet-compile-check.yml passes its candidate. Like TOKEN, only the push sees it.
           COMPILE_GATE_TOKEN: ${{ github.token }}
@@ -1567,19 +1492,17 @@ jobs:
       # upload leaves no marker, which only widens the next run's range. It is uploaded last, once the repair
       # landed: a run whose push left held files to the next run (steps.push.outputs.left) ends green but
       # uploads none, so the next run's "since" still covers them.
-      # base-autofix-since.sh reads any completed run, so the marker also needs every exports and
-      # formatting job this run used to have succeeded or skipped: a failed one repaired nothing.
       - name: Write the own-exports marker
-        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true' && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.settings-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.pushed-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.webviews-fmt.result)
+        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true'
         run: printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/base-autofix-own-exports.txt"
       - name: Upload the own-exports marker
-        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true' && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.action-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.settings-exports-linux.result) && !contains(fromJSON('["failure","cancelled"]'), needs.pushed-exports.result) && !contains(fromJSON('["failure","cancelled"]'), needs.webviews-fmt.result)
+        if: needs.action-areas.outputs.mac_busy != 'true' && needs.pushed-exports.outputs.deferred != 'true' && steps.push.outputs.left != 'true'
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: base-autofix-own-exports
           path: ${{ runner.temp }}/base-autofix-own-exports.txt
-          retention-days: 3  # retention-class: report
+          retention-days: 14
           if-no-files-found: error
 
   # When the ghostty gitlink moves, pins its GhosttyKit checksum
@@ -1596,7 +1519,7 @@ jobs:
     concurrency:
       group: cmux-next-ghosttykit-checksum
       cancel-in-progress: false
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for feat-cmux-next
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds a contents write token for feat-cmux-next; ephemeral Blacksmith VM
     timeout-minutes: 100
     permissions:
       actions: write # dispatch build-ghosttykit.yml and read its runs
@@ -1675,7 +1598,7 @@ jobs:
           # The line only appends, so a moved feat-cmux-next is re-read and the
           # pin re-applied on top of it.
           for attempt in 1 2 3 4 5; do
-            git fetch --no-recurse-submodules --quiet --depth=1 origin feat-cmux-next
+            git fetch --quiet --depth=1 origin feat-cmux-next
             git reset --quiet --hard FETCH_HEAD
             rc=0; out="$(scripts/cmux-next/ghosttykit-checksum.sh "$GITHUB_WORKSPACE")" || rc=$?
             if [[ "$rc" == 3 ]]; then

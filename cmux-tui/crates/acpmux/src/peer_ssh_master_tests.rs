@@ -50,17 +50,12 @@ printf '{{"websocket":{{"token":"dash"}}}}\0{PEER_TOKEN}'
 
     /// The daemon's own: masters under the home's `run/ssh`.
     fn mux(&self) -> SshMux {
-        // The `-W` path these tests pin (`peer_ssh_channel_tests.rs` has the channel path).
-        SshMux {
-            program: self.program.clone().into(),
-            channels: false,
-            ..SshMux::for_home(self.dir.path())
-        }
+        SshMux { program: self.program.clone().into(), ..SshMux::for_home(self.dir.path()) }
     }
 
     /// No master options: ssh as before this change.
     fn plain(&self) -> SshMux {
-        SshMux { program: self.program.clone().into(), dir: None, channels: false }
+        SshMux { program: self.program.clone().into(), dir: None }
     }
 
     fn peer(&self, name: &str, host: &str, mux: SshMux) -> Arc<Peer> {
@@ -141,7 +136,7 @@ async fn every_ssh_to_a_host_names_its_one_master_under_the_home() {
 async fn a_home_too_long_for_a_socket_leaves_ssh_as_the_config_says() {
     let fake = Fake::new();
     let long = fake.dir.path().join("h".repeat(90));
-    let mux = SshMux { program: fake.program.clone().into(), dir: Some(long), channels: false };
+    let mux = SshMux { program: fake.program.clone().into(), dir: Some(long) };
     let peer = fake.peer("sm-long", "box-long", mux);
     assert!(peer.master_path().is_none());
     assert!(args(&peer).iter().all(|a| !a.starts_with("Control")), "{:?}", args(&peer));

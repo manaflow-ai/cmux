@@ -90,7 +90,6 @@ pub mod handoff;
 pub mod hotplug;
 #[cfg(test)]
 mod hotplug_tests;
-pub mod keep_warm;
 pub mod machine_request;
 pub mod mcp_call;
 #[cfg(all(test, unix))]

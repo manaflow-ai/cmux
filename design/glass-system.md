@@ -51,10 +51,6 @@ does. Native glass (the window, sidebar, native menus, the native tooltip) is no
    the composer placeholder and dim words, and a field's own placeholder) read inside `.ui-glass`.
    The page's secondary ink is fitted to an opaque page, so under dark glass on a white page it fell
    to 1.6-2.8:1 (the audit, cmux#48174); an alpha of the text moves with what the glass lets through.
-   68% is the share's floor, not a constant: WebTheme sends `--cmux-glass-ink-secondary`
-   (`GlassMenuMaterial.webSecondaryInk`), the least share from 68% up in 2% steps at which that ink
-   reads 4.5:1 on the theme's surface, since the controls that read it are text. The default themes
-   keep 68%; Rose Pine Dawn, whose text is ~7:1, read 3.3:1 at 68% and takes 86%.
    A status word on glass (red, amber, green, merged purple, the unread blue: `--agent-status-*`,
    `--agent-danger`, `--agent-warning` and the needs-you mark, the diff marks,
    `--ds-color-danger/attention/success`) is one ink too: the design scale's `glassInk.status` share

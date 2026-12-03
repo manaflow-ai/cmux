@@ -277,11 +277,7 @@
   border-radius: 0;
 }
 
-/* Shared Links' and Library's rows sit in a `.card-busy` fieldset (cardWindow.ts cardBusy), which
-   has no box but is still their parent: the list's first and last rows are the fieldset's first and
-   last when it is the list's first or last child. `:where()` keeps each rule's weight. */
-.rows > .row:last-child,
-.rows > :where(.card-busy:last-child) > .row:last-child {
+.rows > .row:last-child {
   box-shadow: none;
 }
 
@@ -325,14 +321,12 @@
   justify-content: flex-start;
 }
 
-.rows > .row:first-child,
-.rows > :where(.card-busy:first-child) > .row:first-child {
+.rows > .row:first-child {
   border-top-left-radius: var(--card-radius);
   border-top-right-radius: var(--card-radius);
 }
 
-.rows > .row:last-child,
-.rows > :where(.card-busy:last-child) > .row:last-child {
+.rows > .row:last-child {
   border-bottom-left-radius: var(--card-radius);
   border-bottom-right-radius: var(--card-radius);
 }
@@ -1171,7 +1165,7 @@
   height: var(--ds-space-6);
   padding: 0 var(--page-size-14);
   border: 1px solid var(--border-strong);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--text);
 }
 
@@ -1292,9 +1286,9 @@
   align-items: center;
   margin-inline-start: var(--page-size-6);
   padding: 0 var(--page-size-6);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--accent-soft);
-  color: var(--ds-color-accent-text);
+  color: var(--ds-color-accent);
   font-size: var(--text-caption);
   font-weight: var(--weight-emphasis);
   line-height: var(--page-size-18);
@@ -1359,7 +1353,7 @@
 .checklist-toggle-all {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   padding: 0;
   border: 0;
   background: none;
@@ -1427,7 +1421,7 @@
   align-items: center;
   gap: var(--ds-space-2);
   min-height: 32px;
-  padding: var(--ds-space-fixed-1) var(--row-pad-x);
+  padding: 4px var(--row-pad-x);
   box-shadow: inset 0 -1px 0 var(--border);
 }
 
@@ -1445,7 +1439,7 @@
 .checklist-text .row-title {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 .checklist-text .row-title svg {
@@ -1462,7 +1456,7 @@
 }
 
 .checklist-install {
-  padding: var(--grid-half-step) var(--ds-space-fixed-2);
+  padding: var(--grid-half-step) 8px;
   border: 1px solid var(--border-strong);
   border-radius: var(--ds-radius-control);
   background: var(--input-bg);
@@ -1481,14 +1475,14 @@
 .checklist-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
 }
 
 .checklist-chip,
 .checklist-menu-item {
   display: inline-flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   border: 1px solid var(--border);
   background: none;
   color: var(--text);
@@ -1496,8 +1490,8 @@
 }
 
 .checklist-chip {
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2) var(--ds-space-fixed-1) var(--ds-space-fixed-1);
-  border-radius: var(--ds-radius-full, 999px);
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
 }
 
 .checklist-chip[aria-pressed="true"] {
@@ -1528,12 +1522,12 @@
 
 /* The menu layout (gallery): menu-like rows, a check mark for on, no help line. */
 [data-checklist-layout="menu"] .checklist-items {
-  padding: var(--ds-space-fixed-1);
+  padding: 4px;
 }
 
 .checklist-menu-item {
   width: 100%;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 0;
   border-radius: var(--ds-radius-control);
   text-align: start;

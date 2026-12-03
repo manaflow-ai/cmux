@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `title_log.rs`: each title outcome is one line in the log, never the title's text.
 
 use super::*;

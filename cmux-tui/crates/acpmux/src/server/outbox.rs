@@ -130,9 +130,9 @@ pub(super) async fn queue(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| RpcError::invalid_params("request.sessionId is required"))?
         .to_owned();
-    // A shown sender goes to the address it decorates (`inbox::readdress`), a name nothing live
-    // here answers to to who took it over, a peer that is down via the hub (`send_check.rs`).
-    let (asked, target) = crate::hub::inbox::readdress(hub, &mut request, target);
+    // A name nothing live here answers to goes to the session that took it over or claimed it,
+    // and a session on a peer that is down is looked up on the mesh hub first (`send_check.rs`).
+    let asked = target.clone();
     let (target, unchecked) = super::send_check::route(hub, &mut request, target).await?;
     // Team-scoped addresses are always hub-routed and are never resolved as
     // local session names. The mesh sender applies the team-messaging gate and address
@@ -178,10 +178,7 @@ pub(super) async fn queue(
         let mut hop_tried: Vec<Value> = vec![];
         if !hop_in {
             match super::send_hop::try_hop(hub, conn, &request, &target).await {
-                super::send_hop::Hop::Sent(mut answer) => {
-                    super::send_check::note(&mut answer, &asked, &target, None);
-                    return Ok(answer);
-                }
+                super::send_hop::Hop::Sent(answer) => return Ok(answer),
                 super::send_hop::Hop::Failed(e) => return Err(e),
                 super::send_hop::Hop::NoRoute(tried) => hop_tried = tried,
             }
@@ -190,16 +187,8 @@ pub(super) async fn queue(
             && hub.mesh_may_route(&target)
         {
             match super::mesh_send::post_or_queue(hub, conn, &mesh, &request, &target).await {
-                // Taken at once: the answer still says when it went to another session than
-                // the one asked for (a link, an heir, a chat found where it moved on to).
-                super::mesh_send::Posted::Answered(answer) => {
-                    return answer.map(|mut row| {
-                        super::send_check::note(&mut row, &asked, &target, None);
-                        row
-                    });
-                }
+                super::mesh_send::Posted::Answered(answer) => return answer,
                 super::mesh_send::Posted::Queue { post, why, unreached } => {
-                    super::send_check::unanswered(hub, &mesh, &target).await?;
                     hub_post = Some((post, why));
                     hub_unreached = unreached;
                 }
@@ -242,7 +231,6 @@ pub(super) async fn queue(
         relay_post: hub_post.as_ref().map(|(post, _)| post.clone()),
         relay_unreached: hub_post.is_some() && hub_unreached,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -379,7 +367,6 @@ pub(super) async fn remember_forward(
         relay_post: None,
         relay_unreached: false,
         direct_maybe: false,
-        broker_maybe: false,
         open_on_peer: false,
         pin: None,
         proof: None,
@@ -612,11 +599,7 @@ async fn status(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Valu
 async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value, RpcError> {
     let wait = params.get("waitMs").and_then(Value::as_u64).unwrap_or(0).min(MAX_STATUS_WAIT_MS);
     // `firstAttempt`: also end once an attempt failed and the delivery waits for its retry (a
-    // peer that is down), while its attempt is a hub probe (`hub_waiting`), or while no attempt
-    // can start because every attempt slot is taken
-    // (attempts held by a slow hub for up to its 30 s deadline): the sender learns nothing more
-    // by waiting (`acpmux send`'s quick wait). Before, a send behind eight held hub posts waited
-    // out all 500 ms of it: `send --no-wait` p99 520 ms in the hubslow duress leg (2026-11-29).
+    // peer that is down): the sender learns nothing more by waiting (`acpmux send`'s quick wait).
     let first = params.get("firstAttempt").and_then(Value::as_bool) == Some(true);
     let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
     loop {
@@ -625,25 +608,12 @@ async fn outbox_status(hub: &Arc<Hub>, id: &str, params: &Value) -> Result<Value
             RpcError::invalid_params(format!("no delivery {id}"))
                 .with_data(json!({"reason": "outbox.unknown", "deliveryId": id}))
         })?;
-        let retrying = first
-            && (delivery.state == State::Queued
-                && (delivery.attempts > 0 || hub.outbox_attempts.available_permits() == 0)
-                || hub_waiting(&delivery));
+        let retrying = first && delivery.state == State::Queued && delivery.attempts > 0;
         if delivery.settled() || retrying || tokio::time::Instant::now() >= deadline {
             return Ok(delivery.status());
         }
         let _ = tokio::time::timeout_at(deadline, changed).await;
     }
-}
-
-/// A delivery the team hub did not take when the send was made (`mesh_send::post_or_queue`: a 5xx,
-/// no answer within `INLINE_WAIT`, a shut gate) and that only the outbox's relay posts again: its
-/// first attempt may be a probe that waits the whole `RELAY_WAIT` on a hub that holds requests
-/// (`hubslow`), so a sender's quick wait learns nothing more by waiting for it. Before, `send
-/// --no-wait` waited its full 500 ms on every send whose delivery was mid-probe (hubslow send p99
-/// 521 ms on the duress bench, 24 of 100 sends; `all` 748 ms with the CPU-starved start).
-fn hub_waiting(delivery: &Delivery) -> bool {
-    !delivery.settled() && delivery.relay_post.is_some() && delivery.error.is_some()
 }
 
 /// `own`, the status of `delivery`, or, once the mesh relay took it, the hub's message's: `own`
@@ -890,10 +860,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                 // that session holds it (`hub/open_delivery.rs`): open until then. One the ssh
                 // carrier took is the far daemon's own delivery now: no link sends it again.
                 // One its machine took directly is that daemon's own delivery too.
-                let direct = matches!(
-                    accepted.get("via").and_then(Value::as_str),
-                    Some("direct" | "sendRelay")
-                );
+                let direct = accepted.get("via").and_then(Value::as_str) == Some("direct");
                 let pin = if by_ssh || direct { None } else { pin };
                 let open = pin.is_some();
                 let saved = hub.outbox.update_saved(id, |d| {
@@ -931,16 +898,7 @@ async fn deliver(hub: &Arc<Hub>, id: &str) {
                         wake_on_ready = true;
                         (error, Next::Retry)
                     }
-                    // A chat that moved on from where this delivery was sent keeps its id, and
-                    // the hub's book lists where it is now: a closed copy here keeps only its
-                    // first hop (`movedTo`), so the old host's "no session" is not the end.
                     Next::NoSession => {
-                        if let Some(to) = moved_on(hub, &delivery.target).await
-                            && follow_move(hub, id, &to, moves_followed)
-                        {
-                            moves_followed += 1;
-                            continue;
-                        }
                         let (text, _) = hub.no_session_text(&delivery.target);
                         (format!("{NO_SESSION_PREFIX}{text}"), Next::NoSession)
                     }
@@ -1405,14 +1363,9 @@ fn retry_delay(
 async fn relay_attempt(
     hub: &Arc<Hub>,
     delivery: &Delivery,
-) -> Option<(Result<Value, (String, Next)>, bool)> {
+) -> Option<Result<Value, (String, Next)>> {
     let outcome = super::mesh_send::relay(hub, delivery).await?;
-    // The hub lists no session by that name, for a target only it routes: what the send relay
-    // may carry (`outbox_broker.rs`).
-    let unlisted = outcome.as_ref().err().is_some_and(|e| {
-        e.code.as_deref() == Some("mesh.unknown_recipient") && hub_only(hub, &delivery.target)
-    });
-    let outcome = outcome.map_err(|e| {
+    Some(outcome.map_err(|e| {
         let held =
             matches!(e.code.as_deref(), Some("mesh.idempotency_conflict" | "mesh.not_found"));
         let passes = crate::mesh_retry::transient(&e, true);
@@ -1440,8 +1393,7 @@ async fn relay_attempt(
             Next::Retry
         };
         (format!("the mesh relay did not take it: {e}"), next)
-    });
-    Some((outcome, unlisted))
+    }))
 }
 
 /// [`relay_attempt`], and while the team hub is down a copy to the target's machine directly
@@ -1456,20 +1408,10 @@ async fn relay_or_direct(
     delivery: &Delivery,
 ) -> Option<Result<Value, (String, Next)>> {
     use super::mesh_direct::{self, Direct};
-    let fresh = hub.outbox.get(&delivery.id);
-    if fresh.as_ref().is_some_and(|d| d.direct_maybe) {
+    if hub.outbox.get(&delivery.id).is_some_and(|d| d.direct_maybe) {
         return Some(direct_again(hub, delivery).await);
     }
-    if let Some(why) = fresh.as_ref().and_then(super::outbox_broker::handed_before) {
-        return Some(Err((why, Next::Fail)));
-    }
-    let outcome = match relay_attempt(hub, delivery).await {
-        // The hub does not list it: the send relay carries it when it lists it.
-        Some((outcome, true)) => {
-            Some(super::outbox_broker::after_unlisted(hub, delivery, outcome).await)
-        }
-        other => other.map(|(outcome, _)| outcome),
-    };
+    let outcome = relay_attempt(hub, delivery).await;
     let Some(Err((why, next))) = &outcome else { return outcome };
     if *next == Next::Fail {
         return outcome;
@@ -1663,7 +1605,6 @@ async fn attempt(
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
-        "_meta": crate::abi_hello::meta(),
     });
     if let Some(caller) = caller {
         // An unproven one goes with no token, which proves nothing: the fresh connection binds it
@@ -1676,7 +1617,6 @@ async fn attempt(
         // Never a terminal's declaration: a send that names a session or declared none is no
         // owner's terminal send (`cli_caller.rs`).
         let mut mux = crate::cli_caller::agent_declaration();
-        crate::abi_hello::stamp(&mut mux);
         if let Some(id) = id {
             mux.insert(
                 crate::hub::person::CALLER_FIELD.to_owned(),
@@ -1801,8 +1741,7 @@ async fn hand_to_socket(delivery: &Delivery, socket: &str, session: &str) -> Res
     let client = crate::client::Client::connect_without_caller(path)
         .await
         .map_err(|e| format!("the daemon at {socket} does not answer: {e}"))?;
-    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox", "version": crate::hub::VERSION},
-        "_meta": crate::abi_hello::meta()});
+    let init = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-outbox"}});
     client.request(method::INITIALIZE, init).await.map_err(|e| e.to_string())?;
     let mut request = delivery.request.clone();
     request.set("sessionId", json!(session));
@@ -1836,19 +1775,6 @@ fn follow_move(hub: &Hub, id: &str, to: &str, followed: u32) -> bool {
     })
 }
 
-/// Where the chat `target` (`HOST/ID`) names is now, by the mesh hub's book: the one live
-/// session with that id, when it is on another `HOST/ID`. None without the relay, when the book
-/// does not answer within [`BOOK_WAIT`], or lists no such session or several.
-async fn moved_on(hub: &Hub, target: &str) -> Option<String> {
-    let (_, id) = target.split_once('/').filter(|(h, id)| !h.is_empty() && !id.is_empty())?;
-    let mesh = hub.mesh.get()?;
-    let book = tokio::time::timeout(BOOK_WAIT, mesh.sessions()).await.ok()?.ok()?;
-    super::send_check::qualified(&book, id).filter(|to| to != target)
-}
-
-/// How long a delivery that found no session waits for the hub's book (`moved_on`).
-const BOOK_WAIT: Duration = Duration::from_secs(3);
-
 /// Whether `d` settled by handing its message to a sibling daemon its chat moved to
 /// (`hand_to_socket`), so a hand-back of the same prompt id reopens it rather than reading it as
 /// delivered.
@@ -1856,41 +1782,37 @@ fn handed_away(d: &Delivery) -> bool {
     d.state == State::Delivered && d.accepted.as_ref().is_some_and(|a| a.get("handedTo").is_some())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_moved_next_tests.rs"]
 mod moved_next_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
-#[path = "outbox_book_follow_tests.rs"]
-mod book_follow_tests;
-
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_no_session_next_tests.rs"]
 mod no_session_next_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_retry_delay_tests.rs"]
 mod retry_delay_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_redeliver_tests.rs"]
 mod redeliver_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_forward_projection_tests.rs"]
 mod forward_projection_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_relay_tests.rs"]
 mod relay_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_hub_queue_tests.rs"]
 mod hub_queue_tests;
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "outbox_direct_tests.rs"]
 mod direct_tests;
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "lost_message_tests.rs"]
 mod lost_message_tests;

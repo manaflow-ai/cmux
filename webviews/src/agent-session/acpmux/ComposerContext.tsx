@@ -36,7 +36,6 @@ import {
 } from "./cloudMachines";
 import {
   environmentReady,
-  environmentPickable,
   environmentSections,
   knownMachines,
   orderEnvironments,
@@ -46,16 +45,16 @@ import {
   type EnvironmentKind,
   type OffloadKind,
   type OffloadReasons,
+  environmentPickable,
   type PeerGroup,
 } from "./environments";
 import type { PeerLinkDetail } from "./linkState";
 import type { UnavailableGroup } from "./environmentPickerModel";
-import { BranchGlyph } from "./BranchGlyph";
 import { FolderPopover } from "./FolderPopover";
 import { isGitHubLocation } from "./folderRows";
 import { cloudRepositoryPick, cloudSourceFolders, type CloudFolder } from "./sourcePickerModel";
-import { GitHubMark, GitHubGlyph } from "./GitHubIcons";
-import { githubFolderRepo, useGitHubPicker, type GitHubPicker, isGitURLFolder } from "./githubRepos";
+import { GitHubGlyph, GitHubMark } from "./GitHubIcons";
+import { githubFolderRepo, useGitHubPicker, type GitHubPicker } from "./githubRepos";
 import { ExtraFolderList } from "./ExtraFolderList";
 import {
   addExtraFolder,
@@ -83,7 +82,7 @@ import { machineLoadWarning, type MachineResources } from "./machineResources";
 import { useComposerSettings } from "./composerSettings";
 import { useConnectionQuiet } from "../../ui/lasting";
 import { repickMachine, type RepickMachine } from "./cloudRepick";
-import { CONTEXT_LABELS, splitForMiddleTruncation, locationMenuResize } from "./composerContextModel";
+import { CONTEXT_LABELS, splitForMiddleTruncation } from "./composerContextModel";
 import {
   FOLDER_CHIP_LABELS,
   FOLDERLESS_CLOUD_LABELS,
@@ -94,38 +93,39 @@ import {
   folderMenu,
   type FolderChipState,
 } from "./folderlessCloud";
-import { chatComputerId, ownMachineName, type ChatPlace, routeOnOwnCloud } from "./chatMachine";
+import { chatComputerId, ownMachineName, routeOnOwnCloud, type ChatPlace } from "./chatMachine";
 import { useMachineCard } from "./useMachineCard";
 import { AutoIcon } from "./AutoWhere";
 import { AUTO_LOOK } from "./autoWhereModel";
 import { useSameValue } from "./session-info/sameValue";
 /// How a new chat's strip asks where it runs (gallery seam; `where-machine` ships). Leo, 2026-11-03,
 /// on Codex desktop's strip: "chatgpt codex has nicer ways to deal with stuff".
-/// - `where-machine`: Project | Where (This Mac, Cloud, Other devices). Other devices lists the person's
-///   machines (Cloud ones too) in the Where menu, whose face names the pick: no machine chip. Cloud's
-///   image is Settings > Cloud's Default image (the user, 2026-11-24); it reuses the person's machine or
-///   makes one (design/composer.md rule 18).
-/// - `where-machine-always`: kept for saved settings; same as `where-machine`.
-/// - `cloud-toggle` (ChatGPT Work): Project | Machine (This Mac first), plus a cloud toggle asking
-///   "Where should this chat run?".
-/// - `combined`: one control for This Mac, Cloud and Other devices (Austin 2026-11-12), machines behind Machines….
-/// A started chat always has the one combined control.
+/// - `where-machine` (Codex desktop): Project | Where (This Mac, Cloud, Other devices). Other devices
+///   opens the person's machines, Cloud ones too, in the Where menu itself, and Where's face names the
+///   machine picked: no machine chip. Cloud's image is Settings > Cloud's Default image, not a composer
+///   pick (the user, 2026-11-24). Cloud reuses the person's machine or makes one (design/composer.md rule 18).
+/// - `where-machine-always`: kept for saved settings; now the same as `where-machine`.
+/// - `cloud-toggle` (ChatGPT Work): Project | Machine (This Mac first), and a cloud toggle at the
+///   strip's end asking "Where should this chat run?" (This Mac, Cloud).
+/// - `combined`: one control for both, This Mac, Cloud and Other devices (the person's own
+///   machines, Austin 2026-11-12), every machine behind Machines….
+/// A started chat always has the one combined control (its machine and its one move).
 export type StripLayout = "where-machine" | "where-machine-always" | "cloud-toggle" | "combined";
 
 type Summary = NonNullable<AcpmuxSnapshot["summary"]>;
 type Session = AcpmuxSnapshot["sessions"][number];
 const NO_SESSIONS: readonly Session[] = [];
 const NO_LOCATIONS: Location[] = [];
-/// What the machine and folder lists read of a chat.
+/// What the machine and folder lists read of a chat (`availableComputers`, `availableFolders`).
 export const placeFields = (session: Session): readonly unknown[] => [
   session.cwd,
   session.peer,
   session.hostKind,
   session.host,
-  // Folders list only chats the person started: a child's tags arrive after it is made.
+  // `availableFolders` lists only chats the person started: a child's tags arrive after it is made.
   startedByPerson(session),
 ];
-/// `section`: machine list section; `disabled`: listed but not a pick (connecting or down).
+/// `section`: a machine list's section name; `disabled`: listed, but not a pick (still connecting or down).
 type Location = {
   id: string;
   label: string;
@@ -151,10 +151,11 @@ const NO_PEER_GROUPS: Record<string, PeerGroup> = {};
 const NO_PEER_LINKS: Record<string, PeerLinkDetail> = {};
 const NO_OFFLOADS: readonly OffloadKind[] = [];
 
-/// The location strip on the composer card's top edge (hq#1957): folder · computer, then branch. New
-/// chats pick a local or Cloud computer and a known folder. After the first turn both are fixed (Leo
-/// 2026-10-13): the folder menu starts a new chat (`onNewChat`). The strip always draws at one height,
-/// so late project or host names move nothing.
+/// The location strip on the composer card's top edge (hq#1957 composer location strip): folder ·
+/// computer, and the branch at the end. New chats can choose a local or Cloud computer and one of
+/// its known folders. Once the first turn starts both are fixed (Leo 2026-10-13): the folder's
+/// menu starts a new chat (`onNewChat`) there or in another folder. The strip always draws, at one
+/// height, so a project chosen later or a host name that arrives late moves nothing.
 export function ComposerContext({
   summary,
   sessions: listedSessions = NO_SESSIONS,
@@ -223,140 +224,167 @@ export function ComposerContext({
   summary?: Summary;
   sessions?: readonly Session[];
   peers?: string[];
-  /// Each peer's transport (`AcpmuxSnapshot.peerKinds`): its picker section.
+  /// Each peer's transport (`AcpmuxSnapshot.peerKinds`): its section in the environment picker.
   peerKinds?: Record<string, "ssh" | "cloud">;
-  /// Whether each peer is connected (`AcpmuxSnapshot.peerConnected`): the status mark.
+  /// Whether each peer is connected (`AcpmuxSnapshot.peerConnected`): the picker's status mark.
   peerConnected?: Record<string, boolean>;
-  /// Each peer's link state (`AcpmuxSnapshot.peerStates`): connecting or down machines list greyed, not pickable.
+  /// Each peer's link state (`AcpmuxSnapshot.peerStates`): a machine still connecting or down is
+  /// listed greyed with it, and is not a pick.
   peerStates?: Record<string, string>;
-  /// Each peer's cached one-minute host health, from the sidebar's acpmux reading.
+  /// Each peer's cached one-minute host health from the same acpmux reading as the sidebar.
   peerResources?: Record<string, MachineResources>;
-  /// Each peer's group (`AcpmuxSnapshot.peerGroups`): agent machines sit behind the Agent machines list, own ones inline.
+  /// Each peer's group (`AcpmuxSnapshot.peerGroups`): an agent machine is behind the picker's Agent
+  /// machines list, an own one inline.
   peerGroups?: Record<string, PeerGroup>;
-  /// Each peer's link (`AcpmuxSnapshot.peerLinks`): how long it has been down, so long-down machines go under
-  /// Unavailable (environments.ts environmentUnavailable).
+  /// Each peer's whole link (`AcpmuxSnapshot.peerLinks`): how long a machine has been down, so the
+  /// machine lists group one down for long under Unavailable (environments.ts environmentUnavailable).
   peerLinks?: Record<string, PeerLinkDetail>;
-  /// The computer control is the environment picker (EnvironmentPicker.tsx): Local, SSH, Cloud sections, ⌥⌘1–9.
-  /// The agent page always passes it (Leo 2026-10-30); off, the plain Computer menu.
+  /// The computer control is the environment picker (EnvironmentPicker.tsx), with Local, SSH and
+  /// Cloud sections and ⌥⌘1–9. The agent page always passes it (not behind Labs, Leo 2026-10-30);
+  /// off, the plain Computer menu, for surfaces that pass nothing.
   environments?: boolean;
   started?: boolean;
   onProject?(cwd: string, peer?: string): void;
-  /// The person picked `cwd`, a folder of this Mac, from the folder menu (not a machine switch's first folder,
-  /// another machine's folder or a GitHub repo): New Tab keeps it as the next default.
+  /// The person picked `cwd`, a folder of this Mac, from the folder menu (never a machine switch's first folder,
+  /// another machine's folder or a GitHub repository): New Tab keeps it as the next page's default.
   onFolderPicked?(cwd: string): void;
   projectChoices?: Project[];
-  /// A folder picked before (New Tab's Cloud default): with Cloud picked it shows on the chip, as a pick here does (cmux#53226).
+  /// A folder the person picked before (New Tab's Cloud default, their last pick): with Cloud picked it is
+  /// itself on the chip, as a pick made here is (cmux#53226).
   pickedBefore?: string | undefined;
-  /// A chat on another machine: that machine's own folders (`project.list`), listed while it is picked; a pick is this chat's folder.
+  /// A chat on another machine: that machine's own folders (its `project.list`), listed in its
+  /// folder menu while the chat's own machine is picked; a pick there is this chat's folder.
   machineFolders?: Project[];
   onBrowseProject?(request?: BrowseRequest): Promise<BrowseResult> | BrowseResult | void;
   /// New Worktree (cx-lyqio.2): a new chat on this Mac starts in a worktree of its folder.
   onNewWorktree?(cwd: string): void;
-  /// A GitHub repo (`owner/name`) picked for a new chat on this Mac: the host finds the checkout (one of
-  /// `candidates`, folders whose remote names it) or clones it, and starts in a new worktree. Without it a pick moves the chat to Cloud.
+  /// A GitHub repository (`owner/name`) picked for a new chat on this Mac: the host finds this Mac's checkout of
+  /// it (one of `candidates`, the folders here whose remote names it) or clones it, and the chat starts in a new
+  /// worktree of that. Without it a GitHub pick moves the chat to Cloud.
   onGitHubHere?(repo: string, candidates: string[]): void;
   onCloneRepository?(url: string): Promise<string>;
   onCloudFolderWaiting?(waiting: boolean): void;
   sourceRepository?: { cwd: string; name: string };
   cloningRepository?: string;
   pendingRepository?: string;
-  /// A new chat's New Project (FolderPopover, newtab/newProject.ts); `newProject` while chosen: the strip reads New Project until send makes the folder.
+  /// A new chat's New Project (FolderPopover, newtab/newProject.ts); `newProject` while it is the choice:
+  /// the strip reads New Project until the send makes the folder.
   onNewProject?(): void;
   newProject?: boolean;
   /// The new project's name field, after the folder control while `newProject` (newtab/NewProjectName.tsx).
   newProjectName?: React.ReactNode;
-  /// A new chat's No folder (FolderPopover); `noProject` while chosen.
+  /// A new chat's No folder (FolderPopover); `noProject` while it is the choice.
   onNoProject?(): void;
   noProject?: boolean;
   /// This Mac's name (the handshake's `machineName`).
   localName?: string;
-  /// The page's route to its acpmux (chatMachine.ts `chatPlace`): over a remote route `local` names the machine reached, not this Mac.
+  /// The page's route to its acpmux (chatMachine.ts `chatPlace`): over a remote route the `local`
+  /// row names the machine it reaches, never this Mac.
   route?: ChatPlace;
-  /// A started chat's New Chat Here, or a folder picked from its menu: a new chat there, in its own tab.
+  /// A started chat's New Chat Here, or a folder picked from its menu: a new chat in that folder,
+  /// in a tab of its own.
   onNewChat?(cwd: string): void;
   /// A started chat's Add folder…: the host's folder panel, then a new chat there.
   onBrowseFolder?(): Promise<string | undefined>;
-  /// A new chat's Computer menu ends with SSH… and New Cloud Machine, opening the host's connect flows
-  /// (Lawrence 2026-10-06: "I cannot click on cmux Cloud SSH").
+  /// A new chat's Computer menu ends with SSH… and New Cloud Machine, which open the host's
+  /// connect flows (Lawrence 2026-10-06: "I cannot click on cmux Cloud SSH").
   onConnect?(kind: ConnectKind): void;
-  /// New Tab without Labs shows setup only until another computer is listed.
+  /// New Tab without Labs exposes setup only until another computer is listed.
   connectOnlyWhenEmpty?: boolean;
-  /// A started chat's one move in the environment picker: Move to Cloud (chat on this Mac) or Bring Back Local
-  /// (chat a move put on Cloud), as `offloads` lists. None when the host passes none (floating chat).
+  /// A started chat's one move, in the environment picker: Move to Cloud for a chat on this Mac,
+  /// Bring Back Local for one a move put on a Cloud machine (the tab menu's same actions), as
+  /// `offloads` lists them. None when the host passes none (the floating chat).
   onOffload?(kind: OffloadKind): void;
-  /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the Move rows, which stay. None while the app reports no place.
+  /// A started chat's place control (place/PlaceControl.tsx: Local, Cloud, Auto), beside the picker's
+  /// Move to Cloud and Bring Back Local rows, which stay. None while the app reports no place.
   placeControl?: React.ReactNode;
-  /// New Tab's Hybrid control (hybrid/newTabHybrid.ts): Hybrid, Only in Cloud, Only on This Mac, drawn before the chat exists. None with AutoCloud off.
+  /// The New Tab page's Hybrid control (hybrid/newTabHybrid.ts): Hybrid, Only in Cloud, Only on This Mac for
+  /// the chat Send starts, drawn before the chat exists. None with AutoCloud off.
   newTabPlaceControl?: React.ReactNode;
-  /// The moves the app offers this chat now (`pane.tabState` `moves`): the picker offers only these, whatever the machine's kind.
+  /// The moves the app offers this chat now (its right-click menu's, `pane.tabState` `moves`): the
+  /// picker offers only these, whatever the machine's kind.
   offloads?: readonly OffloadKind[];
-  /// Why each offered move would refuse now (`pane.tabState` `moveReasons`, e.g. no first message): the row is disabled and says so.
+  /// Why each offered move would refuse now (`pane.tabState` `moveReasons`: a chat with no first message
+  /// yet): the picker's row is disabled and says it, never a click that does nothing.
   offloadReasons?: OffloadReasons;
-  /// A started chat's Move to… (EnvironmentPicker `moveTargets`): this Mac and reachable Cloud machines,
-  /// from `pane.tabState`; a pick runs `onMoveTo` with the target's id.
+  /// A started chat's Move to… (EnvironmentPicker `moveTargets`): this Mac and the Cloud machines it
+  /// can go to, `pane.tabState` `moveTargets`; a pick runs `onMoveTo` with the target's id.
   moveTargets?: readonly MoveTarget[];
   onMoveTo?(id: string): void;
-  /// New Tab's saved environments in the picker. A picked one alone names where the chat starts: the folder
-  /// control steps aside. One that is just a folder on this computer is a folder instead, listed and named
-  /// by the folder menu, with This Mac the machine.
+  /// The New Tab page's saved environments, in the environment picker. While one is picked it
+  /// alone names where the chat starts: the folder control steps aside. One that is only a folder on
+  /// this computer is a folder instead: the folder menu lists and picks it, and names it while it is
+  /// picked, with This Mac the machine.
   saved?: SavedEnvironmentRows;
-  /// Called when the machine list opens, and every few seconds while open: re-read machines and status.
+  /// The machine list opened, and every few seconds while it stays open: read the machines and
+  /// their status again.
   onRefreshMachines?(): void;
-  /// A new chat's machine was picked (`local` for this Mac) with no known folder; with one, the pick is `onProject(folder, peer)`.
+  /// A new chat's machine was picked (`local` for this Mac) where no folder of it is known; with a
+  /// known folder the pick is `onProject(folder, peer)`.
   onComputer?(computer: string): void;
-  /// A Cloud chat whose first send failed: picking another Cloud machine moves it there and resends the first
-  /// prompt (`cloud.repickChat`), not a new empty chat. Resolves false if the app declined: the pick then acts
-  /// as for any new chat. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
+  /// A Cloud chat whose first send has not run (it failed): a pick of another Cloud machine moves the
+  /// chat there and sends its first prompt again (`cloud.repickChat`), rather than starting a new empty
+  /// chat through the machine it is on. Resolves false when the app did not take it: the pick then
+  /// does what it does for any new chat. Leo, 2026-10-31: he "picked zesty-indigo-lemur in the
   /// machine picker, but the chat stayed on sr2-tunnel-probe".
   onRepick?(machine: RepickMachine): Promise<boolean>;
-  /// The account's Cloud machines (cloudMachines.ts); default the app's list, re-read as the list opens. New chats only.
+  /// The account's Cloud machines (cloudMachines.ts); by default the app's list, read again as the
+  /// machine list opens. Only a new chat lists them.
   cloudMachines?: readonly CloudMachine[];
   /// A pick of one acpmux does not list: it resumes (paused) or opens; by default through the app.
   onCloudMachine?(machine: CloudMachine): void;
-  /// Reports the selected account machine to the pane before its resume/open hint; `undefined` clears the draft target on a non-Cloud pick.
+  /// Reports the selected account machine to the pane before its resume/open hint runs. `undefined`
+  /// clears a draft target when the picker moves back to a non-Cloud environment.
   onCloudMachinePicked?(machine: CloudMachine | undefined): void;
-  /// A new chat's Run as in the picker (Persistent or Sandboxed, hq#3367).
+  /// A new chat's Run as in the environment picker (Persistent or Sandboxed, hq#3367).
   runMode?: RunModeRows;
-  /// A trust question beats an open destination picker.
+  /// A trust question takes precedence over an open destination picker.
   closeOnTrustAsk?: boolean;
-  /// Gallery seam; defaults to the persisted composer setting.
+  /// Gallery seam; the persisted composer setting is used when omitted.
   showMachineLoadWarnings?: boolean;
   /// Gallery seam: the environment control's look (EnvironmentPicker `faceStyle`).
   environmentFace?: EnvironmentFaceStyle;
-  /// Gallery seam: a new chat's strip layout (StripLayout); `where-machine` ships.
+  /// Gallery seam: how a new chat's strip asks where it runs (StripLayout); `where-machine` ships.
   stripLayout?: StripLayout;
-  /// The host draws the branch (ComposerBranch) in the bottom row so it holds still as the draft grows (ask-f87d5d43b4,
-  /// Leo 2026-11-22: "this still being at the top of the composer as it grows is the same issue").
+  /// The host draws the branch itself (ComposerBranch) in the composer's bottom row, so it holds
+  /// still as the draft grows instead of riding the strip up (ask-f87d5d43b4, Leo 2026-11-22: "this
+  /// still being at the top of the composer as it grows is the same issue").
   branchBelow?: boolean;
-  /// Gallery seam: `cloud-toggle` rows' second lines, as in ChatGPT Work (the shipped picker has none, design/environment-picker.md rule 0).
+  /// Gallery seam: the cloud toggle's rows' second lines, as ChatGPT Work has them (`cloud-toggle`
+  /// only; the shipped picker has no second lines, design/environment-picker.md rule 0).
   runDetails?: RunRowDetails;
-  /// Gallery seam, ChatGPT Work's model (not built in cmux): with Cloud picked, the machine chip says which
-  /// machine the Cloud agent works on ("works on studio-mac").
+  /// Gallery seam, ChatGPT Work's model (not built in cmux: an agent on Cloud runs on its Cloud
+  /// machine, with its files there): with Cloud picked, the machine chip's face says which machine the
+  /// Cloud agent works on ("works on studio-mac").
   cloudWorksOn?: string;
-  /// Gallery seam; defaults to the app's Cloud account state (cloudMachines.ts).
+  /// Gallery seam; the app's Cloud account state (cloudMachines.ts) is used when omitted.
   cloudSignedIn?: boolean;
-  /// A new chat's extra folders (extraFolders.ts, acpmux `additionalDirectories`): Add another folder… adds one
-  /// of the picked machine's folders, removable. Another machine picked starts over. `onBrowse` is this Mac's
-  /// chooser; other machines use their listed folders or a typed path.
+  /// A new chat's extra folders (extraFolders.ts, acpmux `additionalDirectories`): the folder menu's
+  /// Add another folder… adds one of the picked machine's folders, and each added one can be removed. The
+  /// list is the machine's: another machine picked starts over. `onBrowse` is this Mac's folder
+  /// chooser; another machine's folders are its listed ones or a typed path.
   extraFolders?: ExtraFolderControl;
-  /// Gallery seam: how machine lists show machines acpmux cannot reach (`collapsed` ships), and whether the group starts open.
+  /// Gallery seam: how the machine lists show the machines acpmux cannot reach (`collapsed` ships),
+  /// and whether that group starts open.
   unavailableGroup?: UnavailableGroup;
   unavailableExpanded?: boolean;
-  /// A Cloud start this page sent is out (App.tsx `cloudStarting`): the folder went with it, so the folder chip
-  /// is a plain label until it ends (folderlessCloud.ts `folderMenu`).
+  /// A Cloud start this page sent is out (App.tsx `cloudStarting`): the folder went with it, so the
+  /// folder chip is a plain label until the start ends (folderlessCloud.ts `folderMenu`).
   cloudStartOut?: boolean;
-  /// Gallery and test seam: the folder menu's GitHub part (githubRepos.ts); defaults to the page's store.
-  /// Shown only for a new chat with Cloud picked.
+  /// Gallery and test seam: the folder menu's GitHub part (githubRepos.ts); the page's store when omitted.
+  /// Only a new chat with Cloud picked shows it.
   github?: GitHubPicker;
 }) {
   acpmuxPerf.render("composer:context");
-  // Machines and folders read only where each chat runs (`placeFields`): other changes (status, unread,
-  // title, cost) don't rebuild them (sessionList.ts `SessionsBy`).
+  // The machines and folders read only where each chat runs (`placeFields`): another chat's status,
+  // unread, title or cost changing leaves the list they are made from as it is, so they are not made
+  // again from every listed chat (sessionList.ts `SessionsBy`).
   const placeLists = useRef<SessionsBy | null>(null);
   placeLists.current ??= new SessionsBy(placeFields);
   const sessions = placeLists.current.of(listedSessions);
-  // The chat's own place (`placeFields` of its summary): same object while where it runs is unchanged, so the
-  // lists don't rebuild when other summary fields change. A New Tab's summary is remade per snapshot.
+  // The chat's own place (`placeFields` of its summary): the same object while where it runs is the
+  // same, so the machine and folder lists below are not made again from every listed chat when only
+  // the summary's other fields changed. A New Tab's summary is made anew from each snapshot.
   const placedSummary = useRef<Summary | undefined>(undefined);
   if (!samePlace(placedSummary.current, summary)) placedSummary.current = summary;
   const summaryPlace = placedSummary.current;
@@ -369,15 +397,17 @@ export function ComposerContext({
   const pageGitHub = useGitHubPicker();
   const github = githubSeam ?? pageGitHub;
   const shownMachines = cloudMachines ?? accountMachines;
-  // The kept list's age (cloudMachines.ts lastSeenAt): only the app's list has one, not a seam's.
+  // The kept list's age (cloudMachines.ts lastSeenAt): only the app's list has one, never a seam's.
   const accountLastSeenAt = useCloudLastSeenAt();
   const cloudLastSeenAt = cloudMachines ? undefined : accountLastSeenAt;
   // The page's own acpmux by name: this Mac, or the machine a remote route reaches (chatMachine.ts).
   const ownName = ownMachineName(summary, localName, peerKinds, route);
-  // Every machine acpmux lists (`_acpmux/status` peers) and every host its chats ran on, with transport and
-  // state, for both pickers; a new chat adds account Cloud machines acpmux doesn't list (e.g. paused).
+  // Every machine acpmux lists (`_acpmux/status` peers) and every host its chats ran on, with each
+  // one's transport and state, in both the environment picker and the plain Computer menu; for a
+  // new chat, then the account's Cloud machines acpmux does not list (a paused one, say).
   const computers = useMemo(() => {
-    // A Cloud machine with no acpmux link that the account says is paused or resuming reads so, not as lost; in a new chat a paused one is a pick that resumes it.
+    // A Cloud machine acpmux has no link to that the account says is paused or resuming reads so,
+    // not as a lost link; in a new chat a paused one is a pick that resumes it.
     const listed = withCloudSleep(
       availableComputers(
         summaryPlace,
@@ -414,12 +444,14 @@ export function ComposerContext({
     shownMachines,
     t,
   ]);
-  // On open, and every few seconds while open: re-read acpmux's peers and, for a new chat, the app's Cloud
-  // machines. A menu with connect rows also reads the Cloud account, so Sign in goes away once signed in
-  // (an older chat's menu otherwise keeps offering it).
+  // The list opened, and every few seconds while it is open: acpmux's peers and, for a new chat,
+  // the app's Cloud machines are read again. A menu with connect rows reads the Cloud account too,
+  // so Sign in for Cloud goes away once the app says the person is signed in (an older chat's
+  // menu otherwise never asks, and keeps offering sign-in to someone already signed in).
   const readsCloudAccount = !cloudMachines && (newChat || onConnect !== undefined);
-  // The app is asked once at mount, not on menu open, so the first frame already has this page's answer
-  // (cloudMachines.ts keeps only the signed-in flag across pages; machines are this page's own reply).
+  // The app is asked once when the composer mounts, not when the menu opens, so the menu's first
+  // frame already has this page's answer (cloudMachines.ts keeps only the signed-in yes or no
+  // across pages; the account's machines are always this page's own reply).
   const accountAsked = useRef(false);
   useEffect(() => {
     if (!readsCloudAccount || accountAsked.current) return;
@@ -432,8 +464,8 @@ export function ComposerContext({
         void refreshCloudMachines();
       }
     : onRefreshPeers;
-  // The plain Computer menu uses the picker's sections and order (environments.ts), one line each; a machine
-  // a chat can't start on yet shows its state on a second line.
+  // The plain Computer menu lists them in the picker's sections and order (environments.ts), one
+  // line each; a machine a chat cannot start on yet says its state on a second line.
   const loadWarnings = showMachineLoadWarnings ?? composerSettings.showMachineLoadWarnings;
   const warningText = useCallback(
     (resources: MachineResources | undefined) => {
@@ -445,7 +477,7 @@ export function ComposerContext({
     },
     [loadWarnings, t],
   );
-  // The picker shows the same warning on a ready machine's row as the plain menu.
+  // The environment picker shows the same warning on a ready machine's row as the plain menu does.
   const pickerComputers = useMemo(
     () =>
       computers.map((computer) => {
@@ -466,7 +498,7 @@ export function ComposerContext({
       return {
         ...computer,
         section: t(SECTION_LABELS[sections.get(computer.id) ?? "fleet"]),
-        // An unlisted account Cloud machine says what a pick does, and is a pick.
+        // An account Cloud machine acpmux does not list says what a pick does, and is a pick.
         ...(ready
           ? {}
           : {
@@ -478,17 +510,19 @@ export function ComposerContext({
     });
   }, [computers, t, warningText]);
   const initialComputer = computerId(summary);
-  // A Computer-menu pick holds until the chat or its computer changes, so the new chat's computer shows in the
-  // same render (an effect lagged a frame: wrong computer and no folder on a local/peer switch). Each change
-  // clears the pick, so it never carries to the next new chat.
+  // A pick in the Computer menu holds until the chat or its computer changes; then the new chat's
+  // own computer shows in the render that shows it (it followed in an effect, a frame late: the
+  // wrong computer and no folder for one frame on a local/peer switch). Each change clears the pick,
+  // so a pick on one new chat never carries into the next.
   const pickKey = `${summary?.sessionId ?? ""}\u0000${initialComputer}`;
   const [picked, setPicked] = useState<{ key: string; computer?: string }>({ key: pickKey });
   const [browseError, setBrowseError] = useState<string>();
-  // The failed browse, so Retry reruns it. retry-prompt-ok: it reopens the folder chooser.
+  // The browse that failed, so Retry runs the same one. retry-prompt-ok: it opens the folder chooser again.
   const browseRetry = useRef<() => void>(undefined);
-  // Counts folder picks: a late folder-panel answer or failure after one is dropped.
+  // Counts folder picks: a folder panel's late answer (or failure) after one is dropped.
   const folderPicks = useRef(0);
-  // The folder picked in this menu: with Cloud picked, a folder of this Mac is named only then, never an inherited one (cmux#53226).
+  // The folder the person picked in this menu: with Cloud picked, a folder of this Mac is named only then, never
+  // one the chat inherited (cmux#53226).
   const [pickedHere, setPickedHere] = useState<string>();
   const browseRequest = useRef(0);
   useEffect(
@@ -500,25 +534,29 @@ export function ComposerContext({
     [],
   );
   if (picked.key !== pickKey) setPicked({ key: pickKey });
-  // Saved environments that are only a folder on this computer: folders, not machines.
+  // New Tab's saved environments that are only a folder on this computer: folders, not machines.
   const savedFolders = useMemo(
     () => (newChat ? (saved?.environments ?? []).filter(savedEnvironmentIsFolder) : []),
     [newChat, saved?.environments],
   );
   const savedFolderPick = savedFolders.find((environment) => environment.id === saved?.current);
-  // One picked starts the chat on this Mac (NewTabScreen askInEnvironment), so this Mac is the machine shown.
+  // One picked starts the chat on this Mac (NewTabScreen askInEnvironment), whatever machine was
+  // picked before it, so this Mac is the machine shown.
   const selectedComputer = savedFolderPick
     ? "local"
     : picked.key === pickKey && picked.computer
       ? picked.computer
       : initialComputer;
   const setSelectedComputer = (computer: string) => setPicked({ key: pickKey, computer });
-  // The chat's own machine is picked and its folders were listed for it.
+  // The chat's own machine (not this Mac) is picked, and its folders were listed for it.
   const ownMachine = selectedComputer !== "local" && selectedComputer === initialComputer && Boolean(machineFolders);
-  // A Cloud machine picked while paused or not yet linked (pickCloudMachine), until acpmux lists it ready,
-  // another machine is picked, or the chat changes (a change drops it for good, so an empty New Tab id never inherits it).
-  // A machine the account stops listing ends it; one that failed to start stops it moving.
-  // `phase`: `checking` while a kept row (list from last launch) waits on a fresh read; `unreachable` if cmux Cloud still did not answer.
+  // A Cloud machine picked while it was paused or not yet linked (pickCloudMachine below), until
+  // acpmux lists it ready, another machine is picked, or the chat changes. A change drops it for
+  // good, so a chat that comes back to the same key (an empty New Tab id) never inherits it; a
+  // machine the account stops listing ends it for good too (it does not come back with the
+  // machine), and one that failed to start stops it moving.
+  // `phase` is set while a pick of a kept row (the list from the last launch) waits on a fresh read:
+  // `checking` until it lands, `unreachable` when cmux Cloud still did not answer (the machine is not acted on).
   const [waitingPick, setWaiting] = useState<{
     key: string;
     id: string;
@@ -526,7 +564,7 @@ export function ComposerContext({
     folder?: string;
     phase?: "checking" | "unreachable";
   }>();
-  // Each kept-row pick's turn: a fresh read landing after another pick changes nothing.
+  // Each kept-row pick's turn: a fresh read that lands after another pick changes nothing.
   const keptPicks = useRef(0);
   const clearWaiting = () => {
     setWaiting(undefined);
@@ -542,16 +580,19 @@ export function ComposerContext({
   useEffect(() => {
     onCloudFolderWaiting?.(pendingFolder);
   }, [onCloudFolderWaiting, pendingFolder]);
-  // Picked machine is Cloud: its menu never lists another chat's private `~/chats/<chat>`.
-  // Over a remote route `local` is the machine the route reaches: its folders are `machineFolders`, never this Mac's `projectChoices`.
+  // The picked machine is a Cloud one: its menu never lists another chat's private `~/chats/<chat>`.
+  // Over a remote route the `local` row is the machine the route reaches, not this Mac: its folders
+  // are the ones its host listed for it (`machineFolders`), never this Mac's `projectChoices`.
   const routeElsewhere = route?.origin === "remote" || route?.origin === "peer";
   const machineOnCloud =
     selectedComputer === "local"
       ? routeOnOwnCloud(route)
       : peerKinds[selectedComputer] === "cloud" ||
         (selectedComputer === initialComputer && summary?.hostKind === "cloud");
-  // Same list while it holds the same folders: the summary is remade on every chat change, and the folder menu groups
-  // thousands of folders by repository (FolderPopover `groupByRepo`; bench/session-scale-typing.bench.ts).
+  // The same list while it holds the same folders: it is made again whenever the chat's summary is
+  // (each change of any chat at Leo's scale), and the folder menu groups every folder by its
+  // repository from it (FolderPopover `groupByRepo`), thousands of folders on each New Tab page and
+  // chat (bench/session-scale-typing.bench.ts).
   const madeFolders = useMemo(
     () =>
       folderChoicesFor({
@@ -583,8 +624,9 @@ export function ComposerContext({
   );
   const folders = useSameValue(madeFolders);
   const summaryFolder = summary?.cwd && computerId(summary) === selectedComputer ? summary.cwd : undefined;
-  // A chat in its private agent-home folder has no project yet, so the row offers a folder; so does a folderless
-  // Cloud chat in its machine's fresh folder (folderlessCloud.ts). Cloud only: an SSH machine's `~/chats/api` is a project.
+  // A chat in its private agent-home folder has no project yet: the row offers a folder instead. So
+  // has a folderless Cloud chat in the fresh folder its machine made for it (folderlessCloud.ts).
+  // a Cloud machine only, since an SSH machine's `~/chats/api` is a project like any other.
   const summaryOnCloud =
     summary?.hostKind === "cloud" ||
     (summary?.peer !== undefined && peerKinds[summary.peer] === "cloud") ||
@@ -604,10 +646,11 @@ export function ComposerContext({
     cloudPicked ||
     (!sandboxPicked &&
       (machineOnCloud || waiting !== undefined || (selectedComputer !== "local" && currentComputer?.kind === "cloud")));
-  // Cloud picked for a chat from this Mac: its folders are still its projects (a Cloud start copies the picked one,
-  // cloudRun.ts cloudStartFolder), listed with GitHub repositories (cmux#53226).
+  // Cloud picked for a chat from this Mac: this Mac's folders are still its projects (a Cloud start copies the
+  // picked one to the machine, cloudRun.ts cloudStartFolder), listed with the GitHub repositories (cmux#53226).
   const localOnCloud = cloudPicked && selectedComputer === "local" && !machineOnCloud && !routeElsewhere;
-  // Cloud picked on a page of this Mac: the menu lists this Mac's folders whatever machine the chip holds, never empty (cmux#53226).
+  // Cloud picked on a page of this Mac: its menu lists this Mac's folders whatever machine the chip holds now
+  // (a Cloud machine the last chat ran on, which New Tab starts on), never an empty menu (cmux#53226).
   const cloudListsThisMac = cloudPicked && !routeElsewhere;
   const madeThisMacFolders = useMemo(
     () =>
@@ -646,11 +689,11 @@ export function ComposerContext({
   const cloudFolders = useMemo(() => {
     if (!cloudSide || readOnly) return [];
     if (!machineOnCloud) return cloudSourceFolders(sessions, menuComputers, peerKinds);
-    // The active Cloud machine also supplies folders directly, before any chat used them.
+    // The active Cloud machine also supplies folders directly, before any chat has used them.
     const listed = folders.map(({ id }) => ({ cwd: id, peer: selectedComputer }));
     return cloudSourceFolders([...sessions, ...listed], menuComputers, { ...peerKinds, [selectedComputer]: "cloud" });
   }, [cloudSide, folders, machineOnCloud, menuComputers, peerKinds, readOnly, selectedComputer, sessions]);
-  // A started chat's picker lists only where it runs, with that machine's warning.
+  // A started chat's picker lists only where it runs, with that machine's warning too.
   const currentPickerComputer =
     pickerComputers.find((computer) => computer.id === selectedComputer) ?? pickerComputers[0];
   // The machine the pick waits for, once acpmux lists it ready: its own row, not the account's.
@@ -668,11 +711,12 @@ export function ComposerContext({
   useEffect(() => {
     if (arrivedId) arrive.current(arrivedId);
   }, [arrivedId]);
-  // Auto picked (autoWhereModel.ts): the Where chip looks Auto until the daemon says where.
+  // Auto picked (autoWhereModel.ts): the Where chip says Auto in its look until the daemon says where.
   const autoPicked = runMode?.auto?.picked === true && !readOnly;
   const autoLook = runMode?.auto?.look ?? AUTO_LOOK;
   const newChats = started && onNewChat !== undefined;
-  // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat running on its machine never lists this Mac's folders or Add folder…; a label while its start is out.
+  // What the folder chip opens (folderlessCloud.ts `folderMenu`): a Cloud chat's never lists this
+  // Mac's folders or Add folder… once it runs on its machine, and is a label while its start is out.
   const folderOpens = folderMenu({
     cloudStartOut,
     readOnly,
@@ -682,8 +726,9 @@ export function ComposerContext({
     cloudMachine: cloudSide || machineOnCloud || summaryOnCloud,
   });
   const branch = summary?.branch;
-  // The folder control names the repository (projectRepos.ts) and, with no branch control, a worktree's branch: "cmux · issue-22273".
-  // A folder inside a checkout always adds its path ("cmux · webviews").
+  // The folder control names the repository (projectRepos.ts), and a worktree's branch while no
+  // branch control follows it: "cmux · issue-22273", not the worktree folder's own name. A folder
+  // inside a checkout always adds its path below it ("cmux · webviews"), branch control or not.
   const currentLocation = currentFolder
     ? (folders.find((folder) => folder.id === currentFolder) ?? {
         id: currentFolder,
@@ -693,7 +738,7 @@ export function ComposerContext({
   const currentRepo = currentLocation ? folderRepo(currentLocation) : undefined;
   // A GitHub repository picked for a new Cloud chat (`github:owner/name`) reads `owner/name`.
   const currentGitHub = githubFolderRepo(currentFolder) ?? (currentFolder === pickedFolder ? pickedRepo : undefined);
-  // The chip names a GitHub repository standing for a folder of this Mac picked here (its checkout, sent to Cloud).
+  // The chip names a GitHub repository that stands for a folder of this Mac picked here (its checkout, sent to Cloud).
   const isGitHubCheckoutPick = pickedFolder?.startsWith("/") === true && isGitHubLocation(currentFolder);
   const place = !currentLocation
     ? undefined
@@ -729,9 +774,10 @@ export function ComposerContext({
             });
         }
       : undefined;
-  // A new chat's Add folder…: the host's folder panel, then the chat's folder. The panel only answers (deferPick) and the pick
-  // commits here, so a folder picked meanwhile wins over its late answer; a refusal or failure shows why beside Retry
-  // (retry-prompt-ok: it reopens the chooser, which only the person's click may).
+  // A new chat's Add folder…: the host's folder panel, then the chat's folder. As Add project's dialog
+  // did, the panel only answers (deferPick) and the pick commits here, so a folder picked while the
+  // panel was open wins over its late answer; a refused or failed panel says why beside a Retry
+  // (retry-prompt-ok: it raises the folder chooser again, which only the person's click may).
   const browseProject = onBrowseProject
     ? (): Promise<BrowseResult> => {
         const picks = folderPicks.current;
@@ -751,21 +797,24 @@ export function ComposerContext({
           });
       }
     : undefined;
-  // An account Cloud machine acpmux does not list runs its machine action (resume or open); the chat cannot start until acpmux links it.
-  // The pick waits (`waiting`): the control shows the machine as starting and the chat moves once its row is ready: one pick, not three.
+  // An account Cloud machine acpmux does not list runs its machine action (resume or open); the
+  // chat cannot start there until acpmux links it. The pick waits for that (`waiting`): the
+  // control names the machine as starting, and the chat moves there once its row is ready, so a
+  // paused machine is one pick, not a pick, a wait and the same pick again.
   const pickCloudMachine = (id: string, folder?: string) => {
     const machine = computers.find((computer) => computer.id === id)?.cloudMachine;
     const run = (picked: CloudMachine) => {
       onCloudMachinePicked?.(picked);
-      // Folders are the machine's: drop this machine's at once, not when (or if) it arrives (cmux#34527).
+      // Folders are the machine's: the pick drops this machine's at once, not when (or if) it arrives (cmux#34527).
       if (extraFolders?.draft) extraFolders.onChange(undefined);
       onCloudMachine(picked);
       setWaiting({ key: pickKey, id: picked.id, name: picked.name, folder });
       if (folder) onCloudFolderWaiting?.(true);
     };
     keptPicks.current += 1;
-    // A row kept from the last launch (cloudMachines.ts lastSeenAt) never acts: the control reads Checking cmux Cloud… during one fresh read,
-    // then the machine starts as listed; still unreachable says so (picking again retries); gone ends the wait.
+    // A row of the list kept from the last launch (cloudMachines.ts lastSeenAt) never acts on it: the
+    // control reads Checking cmux Cloud… while one fresh read runs, then the machine as that read lists
+    // it starts; cmux Cloud still unreachable says so (picking it again tries again); gone ends the wait.
     if (machine && !readOnly) {
       if (!cloudMachines && currentCloudLastSeenAt() !== undefined) {
         const turn = keptPicks.current;
@@ -781,12 +830,13 @@ export function ComposerContext({
     }
     return machine !== undefined;
   };
-  // A Cloud machine is Cloud's own pick: choosing one keeps Cloud; Cloud picked beside it is no conflict.
+  // A Cloud machine is Cloud's own pick: choosing one keeps Cloud, and Cloud picked beside it is no conflict.
   const isCloudComputer = (id: string) =>
     peerKinds[id] === "cloud" || menuComputers.some((computer) => computer.id === id && computer.kind === "cloud");
   const pickComputer = (id: string) => {
     if (!readOnly && id !== selectedComputer) {
-      // Another machine (Cloud too): a folder panel's answer or failure for the last one no longer applies.
+      // Another machine (a Cloud one too): a folder panel's answer or failure for the last one no
+      // longer applies.
       folderPicks.current += 1;
       setBrowseError(undefined);
     }
@@ -837,18 +887,20 @@ export function ComposerContext({
   // Its Move to… targets, beside or instead of that one move.
   const moving = started && environments && onMoveTo && moveTargets && moveTargets.length > 0 ? moveTargets : undefined;
   const moves = offload !== undefined || moving !== undefined;
-  // A first computer stays discoverable, even from a started local chat (#27083): with only this Mac listed, the picker keeps its connect actions.
+  // A first computer is discoverable, including from a started local chat (#27083): with only
+  // this Mac listed the picker keeps its connect actions after the chat starts.
   const onboardingConnect = !computers.some((computer) => computer.id !== "local") ? onConnect : undefined;
   const computerDisabled = readOnly && !moves && (started || !onConnect) && !onboardingConnect;
-  // The computer control is the environment picker where the surface asks.
+  // The computer control is the environment picker where the surface asks for it.
   const environmentsShown = environments && !computerDisabled;
   const savedRows = environmentsShown && !readOnly ? saved : undefined;
-  // A picked saved environment that is only a folder shows as that folder on This Mac.
+  // A picked saved environment that is only a folder is shown as that folder on This Mac, not here.
   const savedPick = savedRows?.environments.find(
     (environment) => environment.id === savedRows.current && !savedEnvironmentIsFolder(environment),
   );
-  // A folder pick is always the folder (the page's project, which Cloud sends and recent projects record), then any saved environment that is only that folder.
-  // A new chat on this Mac (not Cloud, Sandboxed, another machine or a saved environment).
+  // A folder pick is always the folder (the page's project, which Cloud sends and recent projects
+  // record), then the saved environment that is only that folder, if there is one.
+  // A new chat on this Mac (This Mac picked: not Cloud, not Sandboxed, not another machine or a saved environment).
   const gitHubHere = () =>
     !started &&
     !readOnly &&
@@ -873,10 +925,11 @@ export function ComposerContext({
     if (waiting) clearWaiting();
     onCloudMachinePicked?.(undefined);
     const repo = githubFolderRepo(cwd);
-    // A GitHub repository picked with This Mac runs here: this Mac's checkout (cloned first if none) in a new worktree.
+    // A GitHub repository picked with This Mac picked runs here: this Mac's checkout of it, cloned first when
+    // there is none, in a new worktree for the chat.
     if (repo && onGitHubHere && gitHubHere()) {
       const name = repo.toLowerCase();
-      // The repository's main checkout first (the host makes worktrees of the main one).
+      // The repository's main checkout first (a worktree's folder is one too, but the host makes worktrees of the main one).
       const candidates = [
         ...new Set(
           folders
@@ -888,17 +941,17 @@ export function ComposerContext({
       onGitHubHere(repo, candidates);
       return;
     }
-    // Elsewhere (another machine) a GitHub repository or Git URL runs on Cloud: the pick moves the new chat there.
-    const cloned = Boolean(repo) || isGitURLFolder(cwd);
-    if (cloned && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
-    // One of this Mac's folders listed with Cloud picked while the chip held a machine: the chat is this Mac's.
-    if (cloudListsThisMac && selectedComputer !== "local" && !cloned) setSelectedComputer("local");
+    // Anywhere else (another machine) a GitHub repository runs on Cloud: its pick moves the new chat there.
+    if (repo && runMode && runMode.mode !== "cloud" && !started && !readOnly) runMode.onMode("cloud");
+    // One of this Mac's folders, listed with Cloud picked while the chip held a machine: the chat is this Mac's.
+    if (cloudListsThisMac && selectedComputer !== "local" && !repo) setSelectedComputer("local");
     onProject?.(cwd);
     if (!repo && !routeElsewhere && (selectedComputer === "local" || cloudListsThisMac)) onFolderPicked?.(cwd);
     const environment = savedRows && savedFolders.find((candidate) => normalizeCwd(candidate.folder) === cwd);
     if (environment) savedRows.onPick(environment.id);
   };
-  // What the environment control names: the row the list checks, so this Mac reads "This Mac" (own name in the tooltip row), others their name.
+  // What the environment control names: the row the list checks, so this Mac reads "This Mac" (its
+  // own name stays in the tooltip's list row), any other machine its name.
   const placeName =
     waitingName ??
     (savedPick ? savedEnvironmentLabel(savedPick) : undefined) ??
@@ -923,8 +976,8 @@ export function ComposerContext({
     pickComputer(id);
   };
   const folderShown = !savedPick && !(readOnly && !newChats && !currentFolder);
-  // The new chat's extra folders on the picked machine (never the chat's own folder).
-  // Cloud or Sandboxed starts carry none (cmux#34403), so those modes offer no Add another folder… or +N.
+  // The new chat's extra folders on the picked machine (a pick of the chat's own folder is never one).
+  // A Cloud or Sandboxed start carries none (cmux#34403), so those modes offer no Add another folder… or +N.
   const extraShown =
     extraFolders && !readOnly && !cloudSide && !sandboxPicked
       ? draftFolders(extraFolders.draft, selectedComputer)
@@ -946,17 +999,19 @@ export function ComposerContext({
       : undefined;
   // The folder control says how many more folders the chat sees: "cmux +2".
   const extraCount = extraShown && extraShown.length > 0 ? ` +${extraShown.length}` : "";
-  // A started chat (or one that cannot change) keeps the one combined control.
+  // The strip's layout: a started chat (or one that cannot change) keeps the one combined control.
   const layout: StripLayout = readOnly || moves ? "combined" : stripLayout;
-  // A started chat on a Cloud machine: the chip's popover opens on its machine card and carries the machine's dot (MachineCard.tsx).
+  // A started chat on a Cloud machine: the chip's popover opens on its machine card, and the chip
+  // carries the machine's dot (MachineCard.tsx).
   const machineCardShown = started && environmentsShown && layout === "combined" && !waiting && !savedPick;
   const { card: machineCardRows, dot: machineDot } = useMachineCard(currentPickerComputer, Boolean(machineCardShown));
-  // The machine chip's live dot stays filled while the link comes up or back on its own, for the shared bound
-  // (ui/lasting.ts CONNECTION_QUIET_MS, schemas/notice-timing): a blip draws no ring or "Not connected"
-  // (Leo, 2026-11-14: "i also want all our connectivity stuff
+  // The machine chip's live dot keeps its filled look while the machine's link comes up or comes back
+  // on its own, for the shared bound (ui/lasting.ts CONNECTION_QUIET_MS, schemas/notice-timing): a
+  // blip draws no ring and no "Not connected" (Leo, 2026-11-14: "i also want all our connectivity stuff
   // to shut up and load faster"; 2026-11-16: "obviously if it isn't interactive im not connected").
-  // A refused sign-in, a needed update, or a sleeping Cloud machine show at once. The `peerLinks` link word comes first:
-  // a daemon folds authFailed, updateRequired and paused into the older `state` "offline" (acpmux protocol/peer_state.rs MachineLink::folded).
+  // A refused sign-in or an update the machine needs, and a Cloud machine asleep, show at once. The
+  // whole link word (`peerLinks`) comes first: a daemon folds authFailed, updateRequired and paused
+  // into the older `state` word "offline" (acpmux protocol/peer_state.rs MachineLink::folded).
   const computerState = (currentComputer ? peerLinks[currentComputer.id]?.link : undefined) ?? currentComputer?.state;
   const computerDipping =
     currentComputer !== undefined &&
@@ -968,7 +1023,7 @@ export function ComposerContext({
   const computerDipSaid = useConnectionQuiet(computerDipping);
   // After the last hook: nothing to show yet draws the bare strip.
   if (!currentComputer && !currentFolder && !projectChoices) return <div className="acpmux-composer-strip" />;
-  // Shared by every environment control: the list, the pick, setup and Cloud's run mode.
+  // What every environment control shares: the list, the pick, setup and Cloud's run mode.
   const pickerProps = {
     ...(unavailableGroup ? { unavailableGroup } : {}),
     ...(unavailableExpanded ? { unavailableExpanded } : {}),
@@ -976,7 +1031,8 @@ export function ComposerContext({
     current: selectedComputer,
     onPick: pickEnvironment,
     ...((!started || onboardingConnect) && onConnect ? { onConnect } : {}),
-    // A fresh home may lack a Cloud list reply: EnvironmentPicker offers Sign in only once the app said signed out.
+    // A fresh home may not have a Cloud list reply yet: EnvironmentPicker offers Sign in for Cloud
+    // (in place of Cloud) only once the app said signed out, never before it knows.
     cloudSignedIn,
     ...(cloudLastSeenAt !== undefined ? { cloudLastSeenAt } : {}),
     ...(savedRows ? { saved: savedRows } : {}),
@@ -990,7 +1046,9 @@ export function ComposerContext({
                 folderPicks.current += 1;
                 if (waiting) clearWaiting();
               }
-              // Cloud or Sandboxed picked while another of the person's machines is the pick: that route would take the Send (App `onOtherMachinePage`), so go back to this Mac first.
+              // Cloud or Sandboxed picked while another machine of the person's is the pick: that
+              // machine's route would take the Send (App `onOtherMachinePage`), so the pick goes back to
+              // this Mac first and the chat starts where Where says.
               if (
                 (mode === "cloud" || mode === "sandboxed") &&
                 selectedComputer !== "local" &&
@@ -1007,19 +1065,22 @@ export function ComposerContext({
     closeOnTrustAsk,
     ...(environmentFace ? { faceStyle: environmentFace } : {}),
   };
-  // Where it runs: Cloud (person's machine, a new one, or one from Machines…), Sandboxed, another machine (own, SSH), or this Mac.
-  // Each machine sits under where it runs, so the Where chip never contradicts its neighbor.
+  // Where it runs: Cloud (the person's machine or a new one, or one picked in Machines…), Sandboxed, another
+  // machine (the person's own, SSH), or this Mac. Each machine sits under where it runs, so the Where
+  // chip never contradicts the chip beside it.
   const pickedOff = selectedComputer !== "local" && !savedPick;
-  // A page whose own route reaches its Cloud machine (Cmd+D beside a Cloud chat, a new tab in its workspace) starts there: Cloud, never This Mac (cmux#47677).
+  // A page whose own route reaches its Cloud machine (Cmd+D beside a Cloud chat, a new tab in that
+  // chat's workspace): its chat starts on that machine, so it is Cloud, never This Mac (cmux#47677).
   const pageOnCloud = selectedComputer === "local" && !savedPick && machineOnCloud;
-  // What the folder chip says (folderlessCloud.ts): Cloud with no folder is No folder, a valid start in a fresh machine folder, never Choose folder.
+  // What the folder chip says (folderlessCloud.ts): with Cloud and no folder, No folder, a valid start
+  // in a fresh folder on the machine, never an empty Choose folder.
   const folderState = folderChipState({
     folder: currentFolder,
     newProject,
     noProject,
     cloud: !sandboxPicked && (cloudSide || summary?.hostKind === "cloud"),
   });
-  // A started Cloud chat in its machine's fresh folder names it, never No folder.
+  // A started Cloud chat in its machine's fresh folder names that folder, never No folder.
   const startedCloudFolder = startedCloudFolderName(summaryFolder, { cloud: summaryOnCloud, started });
   const folderValue =
     (startedCloudFolder !== undefined && folderState === "cloudFresh"
@@ -1031,7 +1092,7 @@ export function ComposerContext({
           : t(FOLDER_CHIP_LABELS[folderState])) + extraCount;
   const folderDetail =
     folderState === "cloudFresh" && startedCloudFolder === undefined ? t(FOLDERLESS_CLOUD_LABELS.detail) : undefined;
-  // A saved environment on this Mac is This Mac's; on an SSH machine, Other devices'.
+  // A saved environment on this Mac is This Mac's; one on an SSH machine is Other devices'.
   const offMac = !cloudSide && !sandboxPicked && (pickedOff || (savedPick !== undefined && savedPick.kind !== "local"));
   const whereName = autoPicked
     ? t("composer.auto")
@@ -1042,7 +1103,8 @@ export function ComposerContext({
         : offMac
           ? t("composer.otherDevices")
           : t("composer.thisMac");
-  // The Where control's accessible name and tooltip also name the machine, which a narrow strip shows only as an icon.
+  // The Where control's accessible name and tooltip also name the machine, which a narrow strip shows
+  // only as an icon.
   const wherePlace =
     (offMac || savedPick !== undefined || (cloudSide && !cloudPicked && !pageOnCloud)) && placeName
       ? `${whereName} · ${placeName}`
@@ -1056,17 +1118,20 @@ export function ComposerContext({
   ) : (
     <EnvironmentIcon kind="local" />
   );
-  // Cloud is one pick; Send reuses the person's machine or makes one (cmux-tui cloud.startChat), progress in the chat (CloudStartView).
-  // Leo, 2026-11-04: "after you pick Cloud, like,
-  // you shouldn't be seeing the new machine situation. Like, we can just get rid of that".
-  // A Cloud machine picked by name (Other devices, Machines…) is named on Where's face.
+  // Cloud is one pick, and Send reuses the person's machine or makes one (cmux-tui cloud.startChat),
+  // with its progress in the chat (CloudStartView). Leo, 2026-11-04: "after you pick Cloud, like,
+  // you shouldn't be seeing the new machine situation. Like, we can just get rid of that". A Cloud
+  // machine picked by name (Other devices, Machines…) is named on Where's own face.
   const cloudMachinePicked = cloudSide && !cloudPicked && !sandboxPicked;
   // The user, 2026-11-24: the strip is three pickers, "folder, (local, cloud or autocloud or machine),
-  // environment". A specific machine is Where's pick (Other devices holds Cloud machines too), named on its face: no third machine chip in `where-machine` layouts.
+  // environment". A specific machine is Where's pick (its Other devices list holds the Cloud machines
+  // too) and Where's face names it: no third machine chip in the `where-machine` layouts.
   const machinePicked = offMac || savedPick !== undefined || (cloudMachinePicked && !pageOnCloud);
   const runToggle = environmentsShown && layout === "cloud-toggle";
-  // The machine and Cloud chips' face: a server, the machine's name and live dot (Codex desktop's machine chip).
-  // This Mac shows its own name; Cloud with no machine says Cloud (Send reuses or makes one; Leo, 2026-11-04).
+  // The machine and Cloud chips' face: a server, the machine's name and its live dot (Codex desktop's
+  // machine chip). This Mac, where the machine chip shows it, is this Mac's own name; Cloud with no
+  // machine picked says Cloud (Send reuses the person's machine or makes one, so no New machine shows;
+  // Leo, 2026-11-04).
   const localMachine = currentComputer?.kind === "local" && !savedPick && !waiting;
   const machineValue =
     cloudPicked && cloudWorksOn
@@ -1084,7 +1149,7 @@ export function ComposerContext({
       : currentComputer
         ? environmentPickable(currentComputer) || (computerDipping && !computerDipSaid)
         : undefined;
-  // A sleeping Cloud machine (withCloudSleep): paused is the quiet ring, resuming a spinner.
+  // A Cloud machine that sleeps (withCloudSleep): paused is the quiet ring, resuming a spinner.
   const machineSleep =
     machineLive === false && (currentComputer?.state === "paused" || currentComputer?.state === "resuming")
       ? currentComputer.state
@@ -1113,7 +1178,7 @@ export function ComposerContext({
         {...(machineLive === false && !machineSleep ? { liveWords: t("composer.envNotConnected") } : {})}
       />
     );
-  // The one combined control's face (a started chat, and the `combined` arm).
+  // The one combined control's face (a started chat, and the `combined` arm): as before.
   const combinedFace =
     waiting && waitingName ? (
       <LocationFace icon={<EnvironmentIcon kind="cloud" name={waiting.name} />} value={waitingName} chevron />
@@ -1143,7 +1208,8 @@ export function ComposerContext({
               face={
                 <LocationFace
                   icon={
-                    // GitHub's mark only for a repository picked as one (FolderPopover isGitHubLocation); a folder of this Mac that Cloud starts as its repository stays a folder (cmux#53226).
+                    // GitHub's mark only for a repository picked as one (FolderPopover isGitHubLocation): a folder of
+                    // this Mac picked here that Cloud starts as its repository stays a folder (cmux#53226).
                     isGitHubLocation(currentFolder) && !isGitHubCheckoutPick ? (
                       <GitHubMark chip />
                     ) : isGitHubCheckoutPick ? (
@@ -1160,9 +1226,10 @@ export function ComposerContext({
                       <FolderIcon />
                     )
                   }
-                  // No folder is a settled choice, drawn like a picked folder: the chat starts in its own private folder
-                  // (Leo, 2026-11-09: "this no folder selected should be, like,
-                  // good as well"). Never a dimmed "Choose folder" (folderlessCloud.ts FOLDER_CHIP_LABELS, emptyFolderLabel).
+                  // No folder is a settled choice, drawn like a picked folder: the chat starts in its
+                  // own private folder (Leo, 2026-11-09: "this no folder selected should be, like,
+                  // good as well"). Never a dimmed "Choose folder" prompt (folderlessCloud.ts
+                  // FOLDER_CHIP_LABELS, emptyFolderLabel).
                   value={folderValue}
                   chevron
                   middle={currentFolder !== undefined && !newProject}
@@ -1171,7 +1238,7 @@ export function ComposerContext({
                 />
               }
               folders={menuFolders}
-              // Another machine's folders (its own menu or a route to it) need no icon from this Mac.
+              // Another machine's folders (its own menu, or a route that reaches it) ask this Mac for no icon.
               remote={!cloudListsThisMac && (selectedComputer !== "local" || routeElsewhere)}
               current={currentFolder}
               currentPeer={cloudSide ? selectedComputer : undefined}
@@ -1181,19 +1248,13 @@ export function ComposerContext({
               newProject={newProject}
               cloningRepository={cloningRepository}
               {...(pendingRepository ? { pendingRepository } : {})}
-              macPaths={cloudSide && cloudListsThisMac}
               onNewWorktree={
                 !cloudSide && currentFolder && onNewWorktree ? () => onNewWorktree(currentFolder) : undefined
               }
               {...(extra ? { extra } : {})}
               sources={
                 cloudSide
-                  ? {
-                      github,
-                      cloudFolders,
-                      onCloudFolder: pickCloudFolder,
-                      onEmpty: chooseNoFolder,
-                    }
+                  ? { github, cloudFolders, onCloudFolder: pickCloudFolder, onEmpty: chooseNoFolder }
                   : {
                       github: sandboxPicked ? undefined : github,
                       onClone: sandboxPicked ? undefined : onCloneRepository,
@@ -1227,7 +1288,8 @@ export function ComposerContext({
                         },
                       },
                     ]
-                  : // A new chat on its own Cloud or SSH machine: New Worktree as on this Mac, made there beside its repository (cmuxterm-hq#7856).
+                  : // A new chat on its own Cloud or SSH machine: New Worktree as on this Mac, made
+                    // there beside its repository (cmuxterm-hq#7856).
                     !readOnly && currentFolder && onNewWorktree && selectedComputer === initialComputer
                     ? [
                         {
@@ -1311,7 +1373,8 @@ export function ComposerContext({
                     )
                   }
                   rows="where"
-                  // Other devices lists the person's own machines, Cloud included: a pick there is where the chat runs.
+                  // Other devices opens the person's own machines in place, Cloud machines too: a
+                  // pick there is where the chat runs, and Where's face names it.
                   otherDevices
                   cloudDevices
                 />
@@ -1414,7 +1477,8 @@ export function ComposerContext({
   );
 }
 
-/// The branch picker a host draws in the composer's bottom row (`branchBelow`), which stays put as the draft grows.
+/// The branch control a host draws in the composer's bottom row (`branchBelow`): the same picker
+/// the strip draws, on the row that stays at the bottom as the draft grows.
 export function ComposerBranch({ branch }: { branch: string }) {
   return (
     <span className="acpmux-composer-branch">
@@ -1431,7 +1495,14 @@ function BranchPicker({ branch }: { branch: string }) {
         <MenuButton className="acpmux-location-button ui-ghost ui-ghost-sm" label={t("changes.scope.branch")}>
           <LocationFace icon={<BranchIcon />} value={branch} chevron />
         </MenuButton>
-        <MenuPopup side={side} flip={flip} anchor={anchor} className="acpmux-menu acpmux-location-menu" align="end">
+        <MenuPopup
+          side={side}
+          flip={flip}
+          anchor={anchor}
+          className="acpmux-menu acpmux-location-menu"
+          align="end"
+          resize={{ id: "composer.branch" }}
+        >
           <MenuRadioGroup value={branch} onValueChange={() => undefined}>
             <MenuRadioItem value={branch} disabled className="acpmux-menu-item">
               <span className="acpmux-menu-text">
@@ -1445,12 +1516,31 @@ function BranchPicker({ branch }: { branch: string }) {
   );
 }
 
-/// The shared ChatGPT/Claude branch glyph (BranchGlyph.tsx).
+/// The git-branch glyph Claude and ChatGPT draw for a branch (Leo 2026-11-22: "use the same branch
+/// icon as chatgpt and claude"): a trunk with one branch curving off to a node at its top right.
 function BranchIcon() {
-  return <BranchGlyph className="acpmux-icon acpmux-location-icon ui-ghost-icon" size={14} />;
+  return (
+    <svg
+      className="acpmux-icon acpmux-location-icon ui-ghost-icon"
+      width={14}
+      height={14}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.25}
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4.5 2.5v8" />
+      <circle cx="11.5" cy="4.5" r="1.75" />
+      <circle cx="4.5" cy="12.25" r="1.75" />
+      <path d="M11.5 6.25a5.25 5.25 0 0 1-5.25 5.25" />
+    </svg>
+  );
 }
 
-/// The machine a chat runs on: its peer (SSH or Cloud machine), else its Cloud host, else the page's own acpmux (chatMachine.ts, as in Session Info).
+/// The machine a chat runs on: its peer (an SSH or Cloud machine), else its Cloud host, else the page's
+/// own acpmux (chatMachine.ts, the source Session Info's machine row draws from).
 const computerId = (summary?: Summary): string => chatComputerId(summary);
 
 function availableComputers(
@@ -1488,7 +1578,8 @@ function formatFreeMemory(gb: number): string {
   return Number.isInteger(gb) ? String(gb) : gb.toFixed(1);
 }
 
-/// The folders the chip's menu lists for `computer`, merged by `chatFolderChoices` from its sessions' folders (plus this Mac's saved folder environments) and the host's `choices`.
+/// The folders the chip's menu lists for `computer`: its sessions' folders (with this Mac's saved folder
+/// environments on this Mac), then the host's list for it (`choices`), as `chatFolderChoices` merges them.
 function folderChoicesFor({
   computer,
   summaryPlace,
@@ -1536,13 +1627,13 @@ function availableFolders(summary: Summary | undefined, sessions: readonly Sessi
   if (summary && computerId(summary) === computer) add(summary.cwd);
   for (const session of sessions) {
     const sessionComputer = session.peer ?? (session.hostKind === "cloud" ? session.host : "local");
-    // Only person-picked folders: agent and Chief chats name their own (cmux#53226).
+    // Only folders the person picked: an agent's or a Chief's chat names its own (cmux#53226).
     if (sessionComputer === computer && startedByPerson(session)) add(session.cwd);
   }
   return folders;
 }
 
-/// Whether two summaries place their chat the same (`placeFields`).
+/// Whether two summaries put their chat in the same place (`placeFields`).
 function samePlace(left: Summary | undefined, right: Summary | undefined): boolean {
   if (left === right) return true;
   if (!left || !right) return false;
@@ -1555,7 +1646,10 @@ function normalizeCwd(cwd?: string): string | undefined {
   return normalized || (cwd.startsWith("/") ? "/" : cwd);
 }
 
-/// What every location control shows: optional icon, name (ellipsized, never wrapped), and a chevron on menu controls. A folder name (`middle`) is cut in the middle so its end survives: "atl…web" (design panel).
+/// What every location control shows: an optional icon, the name (cut with an ellipsis, never
+/// wrapped) and, on a control that opens a menu, a chevron. One look for the whole row. A folder's
+/// name (`middle`) is cut in the middle, so its end survives: "atl…web", never "atla…" (design
+/// panel, compact composer).
 export function LocationFace({
   icon,
   value,
@@ -1571,15 +1665,19 @@ export function LocationFace({
   value: string;
   chevron: boolean;
   middle?: boolean;
-  /// A machine's live dot: filled when a chat can start there, a ring when not.
+  /// A machine's live dot (the machine control): filled while a chat can start there, a ring when not.
   live?: boolean;
-  /// Marks a non-live machine whose Cloud machine sleeps: paused keeps the ring and says Paused; resuming shows a spinner and says Resuming (never a pulsing dot).
+  /// A machine that is not live because its Cloud machine sleeps: paused keeps the ring and says
+  /// Paused, resuming draws a spinner in the dot's place and says Resuming (never a pulsing dot).
   sleep?: "paused" | "resuming";
-  /// Screen-reader words for the live dot instead of Connected / Paused (Awake / Asleep on the machine card). A ring neither live nor asleep says only what the caller passes: the machine chip passes Not connected after its hold (computerDipSaid).
+  /// The live dot's words for screen readers in place of Connected / Paused (the machine card's
+  /// Awake / Asleep). A ring that is neither live nor asleep says only what its caller passes: the
+  /// machine chip passes Not connected once its hold (computerDipSaid) is past.
   liveWords?: string;
   /// The folder chip's state (folderlessCloud.ts), for tests.
   state?: FolderChipState;
-  /// One line on what the state means (e.g. a folderless Cloud chat's fresh folder): accessible description and tooltip, never strip narration.
+  /// One line on what the state means (a folderless Cloud chat's fresh folder): the label's
+  /// accessible description and tooltip, never narration in the strip.
   detail?: string;
 }) {
   const [head, tail] = middle ? splitForMiddleTruncation(value) : [value, ""];
@@ -1595,7 +1693,7 @@ export function LocationFace({
         <span
           className="acpmux-location-label"
           data-folder-state={state}
-          // tooltip-allow: the folderless Cloud chip's line on where the chat starts.
+          // tooltip-allow: the folderless Cloud chip's one line on where the chat starts.
           title={detail}
           aria-description={detail}
         >
@@ -1645,7 +1743,10 @@ function FolderIcon() {
 
 /// The computer chip's icon, in another machine's own color (machineColor); this Mac's stays quiet.
 function ComputerIcon({ name, peer }: { name?: string; peer?: string }) {
-  // Another machine draws its own device glyph once its daemon reports a kind (Leo 2026-11-14), else the laptop. This Mac always draws the MacBook (#65784: "bring back the old icon"). Only an SSH machine (`peer`) reads a kind; Cloud keeps the laptop.
+  // Another machine draws its own device glyph once its daemon says what it is (Leo 2026-11-14),
+  // else the laptop it always drew. This Mac always draws the MacBook, whatever kind this machine
+  // reports (#65784: "bring back the old icon"). Only an SSH machine (`peer`) reads a peer's kind;
+  // a Cloud machine keeps the laptop. The box keeps its size.
   const local = !name;
   const reported = useDeviceKind(local ? "" : (peer ?? ""));
   const device = local ? "macbook" : reported;
@@ -1678,7 +1779,8 @@ function ComputerIcon({ name, peer }: { name?: string; peer?: string }) {
   );
 }
 
-/// Machines and folders use the shared searchable Combobox. Only the folder picker accepts a typed absolute or ~/ path.
+/// Machines and folders use the shared searchable Combobox. Only the folder picker accepts a
+/// typed absolute or ~/ path; machines always submit a listed destination.
 function LocationPicker({
   label,
   menu,
@@ -1708,25 +1810,25 @@ function LocationPicker({
   icon?: React.ReactNode;
   /// The name is cut in the middle (a folder's).
   middle?: boolean;
-  /// "computer": the name gives way to its icon in a narrow strip.
+  /// "computer": the picker whose name gives way to its icon in a narrow strip.
   kind?: "computer";
   allowPath?: boolean;
   /// The folder popover's last row, Add folder…: the host's folder panel.
   onBrowse?(): void;
-  /// Rows after the choices that run something instead of picking (connect flows).
+  /// Rows after the choices that run something instead of picking (the connect flows).
   extras?: { id: string; label: string; detail?: string; onSelect(): void }[];
   onPick(id: string): void;
-  /// Called on open, then every few seconds while open (useMachineRefresh).
+  /// The list opened, and every few seconds while it stays open (useMachineRefresh).
   onOpen?(): void;
   /// A trust question takes precedence over an open destination picker.
   closeOnTrustAsk?: boolean;
-  /// Extra folders for a new chat on this machine (extraFolders.ts): Add another folder… turns the list into a pick of one more, and added ones are listed under it.
+  /// A new chat's extra folders on this machine (extraFolders.ts): Add another folder… turns the list into a
+  /// pick of one more folder of it, and the ones added are listed under it.
   extra?: ExtraFolderRows;
 }) {
   const [query, setQuery] = useState("");
   const [addingExtra, setAddingExtra] = useState(false);
   const { control, anchor, open, setOpen: setPopoverOpen, side, flip } = useLocationPopover();
-  const resize = locationMenuResize(kind);
   const setOpen = (next: boolean) => {
     if (next && closeOnTrustAsk) return;
     setPopoverOpen(next);
@@ -1746,7 +1848,7 @@ function LocationPicker({
     setQuery("");
   }, [closeOnTrustAsk, open, setPopoverOpen]);
   useMachineRefresh(open && !disabled, onOpen);
-  // Duplicate folder names get a short suffix, the path only on hover (projectSuffix.ts).
+  // A folder list names duplicates apart by a short suffix, its path only on hover (projectSuffix.ts).
   const suffixes = useMemo(
     () => (allowPath ? projectSuffixes(options.map((option) => ({ cwd: option.id, label: option.label }))) : undefined),
     [allowPath, options],
@@ -1756,14 +1858,14 @@ function LocationPicker({
     const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return options.filter(
       (option) =>
-        // While adding, the chat's folder and already-added ones are not offered.
+        // While adding, the chat's folder and the ones already added are not offered again.
         !(addingExtra && (option.id === selected || extraFolders?.includes(option.id))) &&
         words.every((word) =>
           [option.label, option.detail ?? "", suffixes?.get(option.id) ?? ""].join(" ").toLowerCase().includes(word),
         ),
     );
   }, [options, query, suffixes, addingExtra, selected, extraFolders]);
-  // Add another folder… gives the menu a fresh field (Combobox key); keep the keyboard in it.
+  // Add another folder… gives the menu a fresh field (the Combobox's key): the keyboard stays in it.
   useEffect(() => {
     if (!addingExtra) return;
     control.current?.ownerDocument
@@ -1789,7 +1891,7 @@ function LocationPicker({
     setQuery("");
   };
   const button = <LocationFace icon={icon} value={value} chevron middle={middle} />;
-  // The folder field suggests paths; a typed path matching none is offered as typed.
+  // The folder field suggests folder paths; a typed path that names none is offered as typed.
   const typedPath = allowPath && /^(?:\/|~\/)/.test(query.trim()) ? query.trim() : undefined;
   const suggestions = shown.map((option) => option.id);
   if (typedPath && !suggestions.includes(typedPath)) suggestions.push(typedPath);
@@ -1799,7 +1901,7 @@ function LocationPicker({
       ref={control}
       className="acpmux-location-picker"
       data-kind={kind}
-      // The folder chip's tooltip only names its key, if any.
+      // The folder chip shows its folder; its tooltip only names its key, when it has one.
       title={kind === "computer" ? label + ": " + value : shortcut ? label : undefined}
       data-tooltip-shortcut={shortcut}
     >
@@ -1821,7 +1923,7 @@ function LocationPicker({
         className="acpmux-menu acpmux-location-menu"
         side={side}
         flip={flip}
-        {...(resize ? { resize } : {})}
+        resize={{ id: "composer.location" }}
       >
         <Combobox
           key={addingExtra ? "extra" : "pick"}
@@ -1863,7 +1965,7 @@ function LocationPicker({
                 ? folder.section
                 : undefined;
             return (
-              // tooltip-allow: the row shows the folder name; the tooltip is its full path
+              // tooltip-allow: the row shows the folder's name; the tooltip is its full path
               <span
                 className="acpmux-menu-text acpmux-location-name"
                 data-section={section}
@@ -1936,7 +2038,7 @@ function LocationPicker({
             <button
               type="button"
               className="acpmux-menu-item acpmux-location-choose"
-              // Keep the field focused: its blur would close the picker before the click.
+              // The field keeps the keyboard: its blur closes the picker before the click.
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => {
                 setOpen(false);

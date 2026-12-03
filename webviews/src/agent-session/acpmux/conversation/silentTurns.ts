@@ -70,8 +70,7 @@ function hasEffects(items: readonly AcpmuxActivity[]): boolean {
 /// A prompt that is not the person's and is no fire: its turn may be silent.
 function agentOpener(row: AcpmuxRow): boolean {
   const incoming = row.incoming;
-  // The hidden opener of a turn carrying the person's steer (direct.ts `openCarriedTurn`) answers him.
-  if (row.kind !== "user" || !incoming || row.pending || row.failed || row.received || row.carries) return false;
+  if (row.kind !== "user" || !incoming || row.pending || row.failed || row.received) return false;
   if (incoming.kind === "inbox" || incoming.kind === "notice" || incoming.kind === "hidden") return true;
   // Another agent's message is words for the person; only a tool's notice that is no fire may go.
   return (

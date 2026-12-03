@@ -9,7 +9,7 @@
 //! since). Without either it is `unknown`, never a guess from missing
 //! credential files.
 
-pub(crate) mod agent_files;
+mod agent_files;
 pub mod auto;
 pub mod channel;
 mod codex_provider;
@@ -166,9 +166,6 @@ pub struct HealthService {
     ran: Mutex<HashMap<String, auto::AutoUpdateResult>>,
     /// One auto-update run at a time.
     updating: tokio::sync::Mutex<()>,
-    /// People waiting behind `checking` or `updating`: a background check or update holding
-    /// the lock stops queueing for background CLI slots while any wait (`background_cli`).
-    person: crate::background_cli::PersonWaits,
     pub(crate) turns: turns::InstallTurns,
 }
 
@@ -579,11 +576,7 @@ impl HealthService {
     /// The first check: callers that ask before any check ended share one (the
     /// daemon's own, or the first caller's) instead of each running a full check.
     pub async fn first_check(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
-        {
-            // Someone waits on the check that may be running (the daemon's background one).
-            let _waiting = self.person.wait();
-            drop(self.checking.lock().await);
-        }
+        drop(self.checking.lock().await);
         let rows = self.rows_for_subjects(&subjects);
         if rows.is_empty() { self.check(subjects, false).await } else { rows }
     }
@@ -600,48 +593,19 @@ impl HealthService {
 
     /// Checks every subject on this machine, and asks each channel for its
     /// newest version unless a fresh answer is kept (always with `check_latest`).
-    /// For someone who waits on it: a background check holding the lock stops queueing for
-    /// background CLI slots meanwhile, and this one takes none.
     pub async fn check(&self, subjects: Vec<Subject>, check_latest: bool) -> Vec<HarnessHealth> {
-        self.check_as(subjects, check_latest, crate::background_cli::Asker::Person).await
-    }
-
-    /// `check` that nobody waits on (the daemon's periodic one, the one after an auto-update):
-    /// each CLI it starts takes one of the daemon's background CLI slots and runs at background
-    /// priority (`background_cli`).
-    pub async fn check_in_background(&self, subjects: Vec<Subject>) -> Vec<HarnessHealth> {
-        self.check_as(subjects, false, crate::background_cli::Asker::Background).await
-    }
-
-    async fn check_as(
-        &self,
-        subjects: Vec<Subject>,
-        check_latest: bool,
-        asker: crate::background_cli::Asker,
-    ) -> Vec<HarnessHealth> {
-        let waiting = (asker == crate::background_cli::Asker::Person).then(|| self.person.wait());
         let _one = self.checking.lock().await;
-        drop(waiting);
         let settings = self.settings.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if settings.fixture.is_some() {
             return self.rows();
         }
         let previous = self.rows();
-        // Each subject starts its CLI (`--version`, `auth.check`): a few at a time
-        // (`local_check_slots`), in the background through the daemon's background CLI slots,
-        // and one `--version` per program however many profiles run it.
-        let versions = std::sync::Arc::new(Versions::default());
         let probes = subjects.into_iter().map(|s| {
             let home = settings.home.clone();
-            let versions = versions.clone();
-            move || local_with(s, &home, &versions)
+            tokio::task::spawn_blocking(move || local(s, &home))
         });
         let mut rows: Vec<HarnessHealth> =
-            run_bounded(probes, local_check_slots(), asker, &self.person)
-                .await
-                .into_iter()
-                .filter_map(Result::ok)
-                .collect();
+            futures::future::join_all(probes).await.into_iter().filter_map(Result::ok).collect();
         let now = now_ms();
         let mut asked: HashMap<String, Option<String>> = HashMap::new();
         for row in &mut rows {
@@ -749,85 +713,9 @@ fn save(path: &Path, rows: &[HarnessHealth]) {
     crate::config::write_atomic_later(path, body);
 }
 
-/// How many subjects a check probes at once. Every subject starts its agent CLI, and the
-/// daemon's first check asked them all together: on a new 2-CPU cloud VM, `claude`,
-/// `cursor-agent` and three `opencode` (one per profile on it) started beside the model probes
-/// held a load of 7.5 to 9 with 21 to 23 runnable tasks for the first 15 s. Half the cores,
-/// one on a 2-CPU guest, at most 4.
-fn local_check_slots() -> usize {
-    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    (cores / 2).clamp(1, 4)
-}
-
-/// Runs `jobs` on the blocking pool, at most `slots` at once, and answers in their order. A
-/// job holds its slot until it returns, even when the caller stopped waiting. A `Background`
-/// job also holds one of the daemon's background CLI slots (`background_cli::GATE`), unless a
-/// person comes to wait (`person`) before it got one, and starts its CLIs at background priority.
-async fn run_bounded<T, J>(
-    jobs: impl IntoIterator<Item = J>,
-    slots: usize,
-    asker: crate::background_cli::Asker,
-    person: &crate::background_cli::PersonWaits,
-) -> Vec<Result<T, tokio::task::JoinError>>
-where
-    T: Send + 'static,
-    J: FnOnce() -> T + Send + 'static,
-{
-    use crate::background_cli::{Asker, GATE, on_this_thread};
-    let gate = std::sync::Arc::new(tokio::sync::Semaphore::new(slots.max(1)));
-    let runs = jobs.into_iter().map(|job| {
-        let gate = gate.clone();
-        async move {
-            // The gate is never closed; if it ever were, the job still runs, without a slot.
-            let slot = gate.acquire_owned().await.ok();
-            let background = GATE.slot_unless(asker, person).await;
-            // Promoted (a person now waits): it runs as theirs.
-            let class = if background.is_some() { Asker::Background } else { Asker::Person };
-            tokio::task::spawn_blocking(move || {
-                let _slots = (slot, background);
-                on_this_thread(class, job)
-            })
-            .await
-        }
-    });
-    futures::future::join_all(runs).await
-}
-
-/// One check's `--version` answers by program path: profiles on the same CLI (OpenCode's
-/// `github-copilot` and `openrouter` beside `opencode`) share one run. A second asker waits
-/// for the first's answer.
-#[derive(Default)]
-struct Versions(
-    Mutex<HashMap<String, std::sync::Arc<std::sync::OnceLock<Result<String, String>>>>>,
-);
-
-impl Versions {
-    fn of(
-        &self,
-        path: &str,
-        ask: impl FnOnce(&str) -> Result<String, String>,
-    ) -> Result<String, String> {
-        let cell = self
-            .0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(path.to_owned())
-            .or_default()
-            .clone();
-        cell.get_or_init(|| ask(path)).clone()
-    }
-}
-
-/// `local_with` with no other subject to share a `--version` answer with.
-#[cfg(test)]
-fn local(s: Subject, home: &Path) -> HarnessHealth {
-    local_with(s, home, &Versions::default())
-}
-
 /// The part of a check that runs here: where the program is, how it was
-/// installed, its version (`versions`: this check's answers so far), its sign-in,
-/// and its update and login commands.
-fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
+/// installed, its version, its sign-in, and its update and login commands.
+fn local(s: Subject, home: &Path) -> HarnessHealth {
     // Bundled or installed, while Labs `labs.bundledCodexAppServer` is on; None while off.
     let codex_bundle = (s.family == "codex")
         .then(|| {
@@ -848,9 +736,7 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
             problem = Some(format!("`{}` is not installed", s.program));
             None
         }
-        (Some(path), _) => {
-            versions.of(path, probe::installed_version).map_err(|e| problem = Some(e)).ok()
-        }
+        (Some(path), _) => probe::installed_version(path).map_err(|e| problem = Some(e)).ok(),
     };
     let update =
         channel::update_plan(&install, found.as_deref().map(Path::new), real.as_deref(), home);
@@ -919,6 +805,6 @@ fn local_with(s: Subject, home: &Path, versions: &Versions) -> HarnessHealth {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "tests.rs"]
 mod tests;

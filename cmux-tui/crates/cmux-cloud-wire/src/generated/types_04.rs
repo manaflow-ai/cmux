@@ -4,38 +4,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-wire_enum! {
-    SsoConnectionKind {
-        Oidc = "oidc",
-        Saml = "saml",
-    }
-}
-
-wire_enum! {
-    SsoConnectionState {
-        Draft = "draft",
-        Active = "active",
-        Disabled = "disabled",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct SsoConnectionOidc {
-    pub issuer: String,
-    pub client_id: String,
-    pub scopes: Vec<String>,
-    pub authorization_endpoint: Option<String>,
-    pub token_endpoint: Option<String>,
-    pub jwks_uri: Option<String>,
-}
-
-wire_enum! {
-    SsoConnectionJitDefaultRole {
-        Member = "member",
-        Admin = "admin",
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SsoConnectionJit {
     pub enabled: bool,
@@ -757,24 +725,6 @@ pub struct TeamPolicyVersion {
 }
 
 wire_enum! {
-    TeamProviderKeyProvider {
-        E2b = "e2b",
-        Daytona = "daytona",
-        Freestyle = "freestyle",
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct TeamProviderKeyState {
-    pub provider: TeamProviderKeyProvider,
-    pub set: bool,
-    pub generation: i64,
-    pub updated_at: Option<i64>,
-    pub updated_by: Option<UserId>,
-    pub hint: Option<String>,
-}
-
-wire_enum! {
     TeamRole {
         Owner = "owner",
         Admin = "admin",
@@ -902,4 +852,49 @@ pub struct TriggerInputCron {
     pub r#type: LitCron,
     pub expr: String,
     pub tz: String,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputManual {
+    pub r#type: LitManual,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputWebhook {
+    pub r#type: LitWebhook,
+}
+
+wire_enum! {
+    TriggerInputEventSource {
+        Integration = "integration",
+        Machine = "machine",
+        Store = "store",
+        Task = "task",
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputEvent {
+    pub r#type: LitEvent,
+    pub source: TriggerInputEventSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    pub event: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filter: Option<BTreeMap<String, String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct TriggerInputMessage {
+    pub r#type: LitMessage,
+    pub conversation: String,
+    pub rule: String,
+}
+
+wire_enum! {
+    TriggerInputContinueUntilItem {
+        GoalMet = "goal_met",
+        Budget = "budget",
+        Stop = "stop",
+    }
 }

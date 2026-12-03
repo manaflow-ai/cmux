@@ -116,8 +116,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   route:
@@ -133,8 +133,6 @@ jobs:
     outputs:
       runs_on: ${{ steps.pick.outputs.runs_on }}
       reason: ${{ steps.pick.outputs.reason }}
-      # The Xcode the tour builds both trees with (cmux_next_media_runner.py tour_xcode_app()).
-      xcode_app: ${{ steps.pick.outputs.xcode_app }}
       wanted: ${{ steps.decide.outputs.wanted }}
       # The What's New clips a nightly tip records (whats-new-clips.py plan): the plan as compact JSON and
       # the commit its tip highlights' befores are recorded on.
@@ -185,7 +183,7 @@ jobs:
           # this is the files API's `.filename` set, less a change the base
           # already carries. The files API is the fallback; it lists at most
           # 3000, and past that the label decides.
-          if git fetch --no-recurse-submodules --no-tags --quiet --depth=2 --filter=blob:none origin "$GITHUB_SHA" \
+          if git fetch --no-tags --quiet --depth=2 --filter=blob:none origin "$GITHUB_SHA" \
             && git diff --name-only -z -M "$GITHUB_SHA^1" "$GITHUB_SHA" | tr '\0' '\n' > "$RUNNER_TEMP/changed.txt"; then
             echo "listed=true" >> "$GITHUB_OUTPUT"
           elif ! gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[].filename' \
@@ -257,22 +255,6 @@ jobs:
       # tour past PLAN_LIMIT left them waiting, or their spec came later), so it reads that much history:
       # commits and trees only, the highlights it reads are in the sparse checkout. Best effort: a failed
       # plan records no clips and leaves the pick as it was.
-      # The Xcode the tour builds both trees with: the pin when its gui or session labels have runners, else
-      # the newest Xcode the tip builds with that has them (cmux_next_media_runner.py tour_xcode_app()).
-      # Runs 46407060369 and 46409970234 (2026-11-30) pinned 27.2 with only xcode-26.6 gui runners and
-      # skipped the tour. The plan reads it too: an Xcode older than the before floor's builds those trees.
-      - name: Pick the tour's Xcode
-        id: xcode
-        if: ${{ steps.decide.outputs.wanted == 'true' }}
-        continue-on-error: true
-        env:
-          CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
-          POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
-          OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          PR_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
-          SAME_REPO: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
-        run: python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" --xcode-only
-
       - name: Plan the What's New clips
         id: clips
         # Also on a tip under the gap: a clip still waiting tours it anyway (the hold step below).
@@ -283,18 +265,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           BASE: ${{ inputs.base_sha || steps.last_toured.outputs.base || github.event.before }}
           HEAD: ${{ github.sha }}
-          TOUR_XCODE: ${{ steps.xcode.outputs.xcode_app }}
         run: |
           set -euo pipefail
           [[ "$BASE" =~ ^[0-9a-f]{40}$ ]] && [[ "$BASE" != 0000000000000000000000000000000000000000 ]] \
             || { echo "no previous tip ($BASE); no clips"; exit 0; }
           head_time="$(git show -s --format=%ct "$HEAD")"
           # One day past the window: the oldest highlight in it needs its commit's parent.
-          git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
+          git fetch --no-tags --quiet --filter=blob:none --shallow-since="@$((head_time - 8 * 86400))" origin "$HEAD"
           # The previous tip is in that history; a depth-1 fetch of it would cut the history at it.
-          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
+          git cat-file -e "$BASE^{commit}" 2>/dev/null || git fetch --no-tags --quiet --filter=blob:none --depth=1 origin "$BASE"
           python3 scripts/cmux-next/media/whats-new-clips.py plan --app mac --base "$BASE" --head "$HEAD" \
-            --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" ${TOUR_XCODE:+--xcode "$TOUR_XCODE"} | tee /dev/stderr
+            --out "$RUNNER_TEMP/clips-plan.json" --tours "$RUNNER_TEMP/clip-tours" | tee /dev/stderr
           echo "plan=$(python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1])), separators=(",", ":")))' "$RUNNER_TEMP/clips-plan.json")" >> "$GITHUB_OUTPUT"
           echo "base=$BASE" >> "$GITHUB_OUTPUT"
 
@@ -322,15 +303,13 @@ jobs:
           CI_RUNNER_STATE: ${{ vars.CI_RUNNER_STATE }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
-          # The tour's Xcode the plan used (steps.xcode), else the pin.
-          PR_XCODE_APP: ${{ steps.xcode.outputs.xcode_app || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '') }}
+          PR_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
           # A batch dispatch (docs/ci/cmux-next-batch.md#groups) tours a branch of this repository.
           SAME_REPO: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
           FORCE_MAC: ${{ contains(github.event.pull_request.labels.*.name, 'media-tour-mac') }}
           # A planned clip needs both apps whatever the paths say.
           CLIPS_PLAN: ${{ steps.clips.outputs.plan }}
         run: |
-          set -o pipefail
           force=()
           if [ "$FORCE_MAC" = true ]; then force=(--force-mac); fi
           if [ -n "$CLIPS_PLAN" ] && [ "$CLIPS_PLAN" != "[]" ]; then
@@ -338,14 +317,7 @@ jobs:
             force=(--force-mac)
           fi
           python3 scripts/ci/cmux_next_media_runner.py --same-repo "$SAME_REPO" \
-            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}" | tee "$RUNNER_TEMP/pick.txt"
-          # No Xcode has gui or session runners: a nightly fails loud with the operator command (a pull
-          # request's comment carries it as the reason, so its route still hands the tour off).
-          if [ "$GITHUB_EVENT_NAME" != pull_request ] && grep -q '^runs_on=$' "$RUNNER_TEMP/pick.txt" \
-              && grep -q 'set-owned-slots.sh' "$RUNNER_TEMP/pick.txt"; then
-            echo "::error title=media tour::$(sed -n 's/^reason=//p' "$RUNNER_TEMP/pick.txt")"
-            exit 1
-          fi
+            --paths-file "$RUNNER_TEMP/changed-paths.txt" "${force[@]}"
 
   tour:
     name: Tour the app
@@ -375,7 +347,7 @@ jobs:
       # What's New clips recorded on a nightly tip (the whats-new-clips job publishes them).
       clips: ${{ steps.clips.outputs.count }}
     env:
-      CMUX_CI_XCODE_APP: ${{ needs.route.outputs.xcode_app || ((github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '') }}
+      CMUX_CI_XCODE_APP: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository) && vars.CMUX_CI_XCODE_APP_PR || '' }}
       # GhosttyKit comes prebuilt; the ghostty CLI helper zig build is skipped.
       CMUX_SKIP_ZIG_BUILD: "1"
       CMUX_GHOSTTYKIT_PREPROVISIONED: "1"
@@ -447,7 +419,7 @@ jobs:
           merge_base="$(scripts/ci/media_merge_base.sh "$BASE_SHA" "$HEAD_SHA")"
           # The base app builds from it, and pin-cmux-tui.sh
           # resolve-newest-published searches its newest 50 commits.
-          git fetch --no-recurse-submodules --no-tags --quiet --depth=60 origin "$merge_base"
+          git fetch --no-tags --quiet --depth=60 origin "$merge_base"
           echo "MERGE_BASE=$merge_base" >> "$GITHUB_ENV"
           echo "merge base of $BASE_SHA and $HEAD_SHA: $merge_base"
 
@@ -505,8 +477,6 @@ jobs:
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -523,32 +493,18 @@ jobs:
         run: scripts/cmux-next/private-bun.sh
 
       # The webviews app's `vp build` must run on node (build-web-bundles.sh).
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.scope.outputs.is_ui == 'true'
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         timeout-minutes: 5
         if: steps.scope.outputs.is_ui == 'true'
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version
+          node-version: "24.22.1"
 
       # Tours run side by side on a Mac's session runners, each capturing only
       # its own app's window. Each claims a slot of its own: its tag's
@@ -565,7 +521,7 @@ jobs:
           ci=scripts/ci
           if ! grep -q -- '--slots' "$ci/media_tag_lock.py" 2>/dev/null \
             || ! grep -q -- '--slots' "$ci/prune_media_derived_data.py" 2>/dev/null; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-tags origin "$GITHUB_SHA"
             ci="$RUNNER_TEMP/media-ci"
             mkdir -p "$ci"
             for script in media_tag_lock.py prune_media_derived_data.py; do
@@ -600,7 +556,7 @@ jobs:
           ci="$GITHUB_WORKSPACE/scripts/ci"
           if [ ! -f "$ci/media_app_cache.py" ] || [ ! -f "$ci/media_build_app.sh" ] ||
               [ ! -f "$ci/media_tree_submodules.sh" ]; then
-            git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git fetch --no-tags origin "$GITHUB_SHA"
             ci="$RUNNER_TEMP/media-tour-ci"
             mkdir -p "$ci"
             for script in media_app_cache.py media_build_app.sh media_module_cache_stamp.py media_tree_submodules.sh; do
@@ -609,7 +565,7 @@ jobs:
             chmod +x "$ci/media_build_app.sh" "$ci/media_tree_submodules.sh"
           fi
           # The workflow itself comes from GITHUB_SHA (the merge ref of a pull request).
-          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+          git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$GITHUB_SHA"
           recipe="$({ cat "$ci/media_build_app.sh" "$ci/media_module_cache_stamp.py"
             git show "$GITHUB_SHA:.github/workflows/cmux-next-media.yml"
             env | grep -E '^(CMUX_SKIP_ZIG_BUILD|CMUX_GHOSTTYKIT_PREPROVISIONED|CMUX_CI_XCODE_APP)=' | sort
@@ -830,7 +786,7 @@ jobs:
           path: ${{ runner.temp }}/media-app/app.tar
           if-no-files-found: ignore
           compression-level: 1
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
       - name: Capture before and after interactions
         id: capture
@@ -890,15 +846,10 @@ jobs:
           # First, so the publish job runs on what was recorded even when an extra before app times out.
           echo "count=$(python3 -c 'import json, sys; print(len(json.load(open(sys.argv[1]))))' "$out/plan.json")" >> "$GITHUB_OUTPUT"
           # The clips stop 12 min before this job's own timeout-minutes, read from this file, so the
-          # deadline follows the cap whatever it is set to. Read with awk, not PyYAML: the minis'
-          # python3 has no yaml, so the read failed silently, the cap fell back to 120 of 180 min and
-          # the clips stopped an hour early (run 46220164293, job 141213039221: "Job cap 120 min",
-          # stopped at 05:14Z in the before app's reload, so every before was lost).
-          cap=$(awk '/^  tour:$/ { t = 1; next } t && /^  [^ #]/ { exit }
-                     t && /^    timeout-minutes:/ { print $2; exit }' .github/workflows/cmux-next-media.yml)
-          case "$cap" in
-            ''|*[!0-9]*) echo "::warning title=What's New clip::no tour timeout-minutes read; the clips use 120 min"; cap=120 ;;
-          esac
+          # deadline follows the cap whatever it is set to.
+          cap=$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"]["tour"]["timeout-minutes"])' \
+            .github/workflows/cmux-next-media.yml 2>/dev/null) || cap=120
+          case "$cap" in ''|*[!0-9]*) cap=120 ;; esac
           TOUR_DEADLINE=$(( ${TOUR_JOB_START:-$(date +%s)} + (cap - 12) * 60 ))
           echo "Job cap ${cap} min; clips stop in $(( TOUR_DEADLINE - $(date +%s) )) s."
           # A command, stopped with SIGTERM (tour.py unwinds and stops its app) at the job's clock.
@@ -931,7 +882,7 @@ jobs:
             tree="$RUNNER_TEMP/cmux-next-clip-before"
             # Each network step runs on the job's clock too: the ghostty-next clone alone took 5.5 min
             # in job 140119006420, and a stalled one must not run the step into the job's cap.
-            bounded git fetch --no-recurse-submodules --no-tags --quiet --depth=1 origin "$sha" \
+            bounded git fetch --no-tags --quiet --depth=1 origin "$sha" \
               && git worktree add -f -f --detach "$tree" "$sha" \
               && bounded "$MEDIA_TOUR_CI/media_tree_submodules.sh" "$tree" \
               && (cd "$tree" && GHOSTTY_SHA="$(git rev-parse HEAD:ghostty)" bounded ./scripts/download-prebuilt-ghosttykit.sh) \
@@ -962,7 +913,7 @@ jobs:
           set -uo pipefail
           tour=scripts/cmux-next/media/tour.py
           if ! grep -q -- '--stop' "$tour" 2>/dev/null; then
-            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-recurse-submodules --no-tags origin "$GITHUB_SHA"
+            git cat-file -e "$GITHUB_SHA^{commit}" 2>/dev/null || git fetch --no-tags origin "$GITHUB_SHA"
             tour="$RUNNER_TEMP/media-stop/tour.py"
             mkdir -p "${tour%/*}"
             git show "$GITHUB_SHA:scripts/cmux-next/media/tour.py" > "$tour"
@@ -982,7 +933,7 @@ jobs:
           name: cmux-next-media
           path: ${{ runner.temp }}/media
           if-no-files-found: ignore
-          retention-days: 1  # retention-class: handoff; the hand-off job dispatches the publish run at once; 140 MB a run
+          retention-days: 1  # the hand-off job dispatches the publish run at once; 140 MB a run
 
       - name: Unregister the base worktree
         if: ${{ always() }}
@@ -1059,16 +1010,11 @@ jobs:
     needs: [route, tour]
     if: ${{ github.event_name == 'pull_request' && !cancelled() && needs.route.result == 'success' && needs.route.outputs.wanted == 'true' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The dispatch takes seconds; the rest is its one wait for a reset when every identity is spent.
-    timeout-minutes: 70
+    timeout-minutes: 5
     # actions: write starts the publisher; nothing here can write pr-media.
     permissions:
       actions: write
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 70 * 60 ))" >> "$GITHUB_ENV"'
-
       # Data only: the publisher reads these with the tour artifact and takes the
       # pull request and its head from this run's own record, never from here.
       - name: Keep what the comment needs
@@ -1089,72 +1035,14 @@ jobs:
         with:
           name: cmux-next-media-context
           path: ${{ runner.temp }}/context/context.json
-          retention-days: 3  # retention-class: report
-      - name: Mint the dispatch's cmux-bot token
-        id: cmux-bot-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
+          retention-days: 3
       - name: Start the publisher on feat-cmux-next
         env:
-          # Tried in this order: the CI pool tokens (swapped by run id), cmux-bot, then github.token, the repository's
-          # job token every workflow shares (tests/test_ci_pr_dispatch_pool.py).
-          POOL_1: ${{ secrets.CI_POOL_TOKEN_1 }}
-          POOL_2: ${{ secrets.CI_POOL_TOKEN_2 }}
-          CMUX_BOT: ${{ steps.cmux-bot-token.outputs.token }}
-          JOB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
-          names=(); tokens=()
-          pools=("pool-1:$POOL_1" "pool-2:$POOL_2")
-          (( GITHUB_RUN_ID % 2 == 0 )) || pools=("pool-2:$POOL_2" "pool-1:$POOL_1")
-          for pair in "${pools[@]}" "cmux-bot:$CMUX_BOT" "github.token:$JOB_TOKEN"; do
-            [[ -n "${pair#*:}" ]] && { names+=("${pair%%:*}"); tokens+=("${pair#*:}"); }
-          done
-          err="$(mktemp)"
-          # Any refusal moves to the next identity at once; 2 means every one refused for the rate limit.
-          dispatch_all() {
-            local i spent=0
-            for i in "${!tokens[@]}"; do
-              if GH_TOKEN="${tokens[$i]}" "$@" 2>"$err"; then used="${names[$i]}"; return 0; fi
-              cat "$err" >&2
-              if grep -qiE 'rate limit|HTTP 429' "$err"; then spent=$((spent + 1)); fi
-              echo "::notice::${names[$i]} refused the dispatch; trying the next identity"
-            done
-            [[ "$spent" -lt "${#tokens[@]}" ]] && return 1
-            soonest=""
-            for i in "${!tokens[@]}"; do
-              r="$(GH_TOKEN="${tokens[$i]}" gh api rate_limit --jq '.resources.core.reset' 2>/dev/null || echo 0)"
-              [[ "$r" =~ ^[0-9]+$ && "$r" -gt 0 ]] && { [[ -z "$soonest" || "$r" -lt "$soonest" ]] && soonest="$r"; }
-            done
-            return 2
-          }
-          start() {
-            dispatch_all gh workflow run cmux-next-media.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-              -f publish_run="$GITHUB_RUN_ID"
-          }
-          rc=0; start || rc=$?
-          if [[ "$rc" == 2 ]]; then
-            [[ -n "$soonest" ]] || { echo "::error::every identity (${names[*]}) is rate limited and no reset was readable"; exit 1; }
-            wait_s=$(( soonest - $(date +%s) + 5 ))
-            [[ "$wait_s" -le 3900 ]] || { echo "::error::every identity (${names[*]}) is rate limited; the soonest resets in ${wait_s}s"; exit 1; }
-            echo "Every identity (${names[*]}) is rate limited; waiting ${wait_s}s for the soonest reset."
-            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
-            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
-              until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
-              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-              exit 1
-            fi
-            [[ "$wait_s" -le 0 ]] || sleep "$wait_s"
-            rc=0; start || rc=$?
-          fi
-          [[ "$rc" == 0 ]] || { echo "::error::could not start the publisher: $(tail -n 1 "$err")"; exit 1; }
-          echo "started the publisher on $used" >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          gh workflow run cmux-next-media.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
+            -f publish_run="$GITHUB_RUN_ID"
           echo "::notice::The tour is published by a cmux-next-media run on feat-cmux-next (publish_run=$GITHUB_RUN_ID)."
 
   publish:

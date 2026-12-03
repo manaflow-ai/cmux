@@ -35,11 +35,6 @@ pub struct Options {
     pub now_ms: u64,
     /// The walk stops past this many entries; the plan then says it is partial.
     pub max_entries: usize,
-    /// Also plan the repository's ended sub-agent worktrees (`paused_clean_worktrees`). Off by
-    /// default.
-    pub ended_worktrees: bool,
-    /// A worktree this long unused may go (with nothing only in it).
-    pub worktree_idle_ms: u64,
 }
 
 impl Default for Options {
@@ -49,8 +44,6 @@ impl Default for Options {
             cache_idle_ms: WEEK_MS,
             now_ms: now_ms(),
             max_entries: 2_000_000,
-            ended_worktrees: false,
-            worktree_idle_ms: WEEK_MS,
         }
     }
 }
@@ -64,8 +57,6 @@ fn now_ms() -> u64 {
 pub enum Why {
     BuildOutput,
     StaleCache,
-    /// A linked worktree with nothing only in it, unused for a week (`paused_clean_worktrees`).
-    EndedWorktree,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -253,11 +244,6 @@ pub fn plan(root: &Path, options: &Options) -> Plan {
                 items.push(Item { path: entry, bytes, why: Why::StaleCache });
             }
         }
-    }
-    if options.ended_worktrees && inside {
-        items.extend(crate::paused_clean_worktrees::ended(root, options, |p| {
-            measure(p, &mut walk).0
-        }));
     }
     items.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.path.cmp(&b.path)));
     let reclaim_bytes = items.iter().map(|i| i.bytes).sum::<u64>();

@@ -242,7 +242,7 @@ impl Hub {
             CursorRequest::CreatePlan => plan_request(&params),
         };
         // The agent's own session id, as in its session/request_permission.
-        request.set("sessionId", json!(session.read_meta(|m| m.agent_session_id.clone())));
+        request.set("sessionId", json!(session.meta().agent_session_id));
         let outcome =
             self.handle_permission_for(session, request, epoch, turn_id, None, None, None).await;
         Ok(match kind {

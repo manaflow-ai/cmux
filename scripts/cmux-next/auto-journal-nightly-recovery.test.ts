@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { recoveryStubScript, stubClaudeLogin, stubLogVerdict, assertJournalPrefix, assertMarker, assertRecovered, assertSnapshot, confirmDeleted, descendants, eventTuples, guestReadProgram, sameProcess, storeEvents, validateProvenance, verifyRuntimeFiles, waitStore } from "./auto-journal-nightly-recovery.ts";
+import { assertJournalPrefix, assertMarker, assertRecovered, assertSnapshot, claudeLoginFromEnv, confirmDeleted, descendants, eventTuples, guestReadProgram, sameProcess, storeEvents, validateProvenance, verifyRuntimeFiles, waitStore } from "./auto-journal-nightly-recovery.ts";
 
 const sha = "a".repeat(40), digest = "b".repeat(64);
 const good = () => ({ source_sha: sha, daemon_source_sha: sha, contains_sha: "96ee46878c55c81ed64316b870a01cf6e3f2c71f", workflow_run: 45922207552, app_build: "4592220755201", artifact_sha256: digest, published: true, app_signature_verified: true, binary_path: "/app/cmux-tui", binary_sha256: digest, runtime_binaries: { "cmux-tui": { path: "/app/cmux-tui", sha256: digest } }, feed_url: "https://files-next.cmux.com/nightly-next/appcast-arm64.xml", artifact_url: "https://files-next.cmux.com/app.zip" });
@@ -74,7 +74,7 @@ describe("published NIGHTLY recovery evidence", () => {
   test("requires exactly one successful native continuation, with no replayed tool", () => {
     assertRecovered(recovered(), 300, "nonce");
     for (const events of [recovered().slice(1), [...recovered(), { seq: 304, kind: "user_message", msg: { text: "extra" } }], [...recovered(), { seq: 304, kind: "resume_failed", msg: {} }], [...recovered(), { seq: 304, kind: "tool_call", msg: {} }], recovered().slice(0, 2), recovered().map(e => e.kind === "turn_result" ? { ...e, msg: { status: "error" } } : e)]) expect(() => assertRecovered(events, 300, "nonce")).toThrow();
-    expect(() => assertRecovered(recovered(), 300, "another-nonce")).toThrow("did not answer the recovery prompt");
+    expect(() => assertRecovered(recovered(), 300, "another-nonce")).toThrow("real agent");
   });
   test("follows all store pages and refuses stalls or gaps", async () => {
     const events = prefix(), calls: number[] = [];
@@ -97,41 +97,10 @@ describe("published NIGHTLY recovery evidence", () => {
     const result = spawnSync("python3", ["-c", "import ast,sys; ast.parse(sys.stdin.read())"], { input: script, encoding: "utf8" });
     expect(result.stderr).toBe(""); expect(result.status).toBe(0);
   });
-  test("the made-up login has a setup-token's form and differs per run", () => {
-    const a = stubClaudeLogin(), b = stubClaudeLogin();
-    expect(a).toMatch(/^sk-ant-oat01-journeystub-[0-9a-f]{48}$/); expect(a).not.toBe(b);
-  });
-  test("the shared model stub answers the three recovery turns as the script says", async () => {
-    const dir = mkdtempSync(path.join(tmpdir(), "rfd0080-stub-"));
-    const nonce = "n-1234", script = path.join(dir, "s.json"), ready = path.join(dir, "ready"), log = path.join(dir, "log");
-    writeFileSync(script, JSON.stringify(recoveryStubScript(nonce)));
-    const stubPath = path.resolve(import.meta.dir, "../../tests/fixtures/model-stub/model_stub.py");
-    const proc = Bun.spawn(["python3", stubPath, "--port", "0", "--script", script, "--nonce", nonce, "--log", log, "--ready-file", ready], { stdout: "ignore", stderr: "ignore" });
-    try {
-      for (let i = 0; i < 100 && !existsSync(ready); i++) await Bun.sleep(50);
-      const url = JSON.parse(readFileSync(ready, "utf8")).url;
-      const token = stubClaudeLogin();
-      const ask = async (messages: any[]) => {
-        const r = await fetch(`${url}/v1/messages`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify({ model: "claude", max_tokens: 10, tools: [{ name: "Bash", input_schema: {} }], messages }) });
-        return (await r.json()).content;
-      };
-      const lines = await ask([{ role: "user", content: "This is an isolated recovery test. Without tools, output exactly 700 numbered lines." }]);
-      expect(lines[0].text.split("\n")).toHaveLength(700);
-      expect(lines[0].text.length).toBeGreaterThan(32768);
-      const run = [{ role: "user", content: "Execute 'python3 silent.py' once in the foreground with a 600000ms timeout." }];
-      const call = await ask(run);
-      expect(call[0]).toMatchObject({ type: "tool_use", name: "Bash", input: { command: "python3 silent.py", timeout: 600000 } });
-      const resumed = await ask([...run, { role: "assistant", content: call }, { role: "user", content: [{ type: "tool_result", tool_use_id: call[0].id, content: "interrupted" }, { type: "text", text: "The machine this chat ran on went away while your previous turn was running" }] }]);
-      expect(resumed).toEqual([expect.objectContaining({ type: "text", text: `recovered ${nonce}` })]);
-      expect(stubLogVerdict("local", readFileSync(log, "utf8"), token).requests).toBe(3);
-    } finally { proc.kill(); rmSync(dir, { recursive: true, force: true }); }
-  });
-  test("stub log verdict requires chat turns on the made-up login", () => {
-    const token = stubClaudeLogin(), want = createHash("sha256").update(token).digest("hex");
-    const ok = [{ cred_sha256: want, tools: ["Bash"] }, { cred_sha256: want, tools: [], side: true }].map(r => JSON.stringify(r)).join("\n");
-    expect(stubLogVerdict("local", ok, token).requests).toBe(2);
-    expect(() => stubLogVerdict("guest", "", token)).toThrow("guest model stub: no chat turn");
-    expect(() => stubLogVerdict("guest", JSON.stringify({ cred_sha256: "0".repeat(64), tools: ["Bash"] }), token)).toThrow("did not carry the login");
+  test("requires real Claude login without exposing it in failures", () => {
+    const token = `sk-ant-oat01-${"x".repeat(20)}`;
+    expect(claudeLoginFromEnv({ CLAUDE_CODE_OAUTH_TOKEN: ` ${token} ` })).toBe(token);
+    expect(() => claudeLoginFromEnv({ CLAUDE_CODE_OAUTH_TOKEN: "bad-secret" })).toThrow("setup-token");
   });
   test("rejects invalid store wait cursors before any request", async () => {
     await expect(waitStore({ origin: "https://example.test", bearer: "bearer" }, "session", -1)).rejects.toThrow("non-negative integer");

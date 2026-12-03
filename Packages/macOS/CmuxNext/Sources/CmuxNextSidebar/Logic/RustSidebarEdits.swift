@@ -94,8 +94,84 @@ nonisolated struct RustSidebarEdits {
     }
 }
 
-// RustEditSection, RustEditWorkspace, RustEditGroup, RustEditMember and RustEditNode are Rust's `sidebar_edits`
-// types, generated at build time (cmux-tui/bindings/codegen/swift_ffi/sidebar.json).
+nonisolated struct RustEditSection: Codable {
+    var id: RustSectionID
+    var collapsed: Bool
+    var nodes: [RustEditNode]
+}
+
+nonisolated struct RustEditWorkspace: Codable {
+    var id: String
+    var machine: String
+}
+
+nonisolated struct RustEditGroup: Codable {
+    var id: String
+    var name: String
+    var parent: String?
+    var pinned: Bool
+    var collapsed: Bool
+    var members: [RustEditMember]
+}
+
+nonisolated enum RustEditMember: Codable {
+    case workspace(RustEditWorkspace)
+    case item(Int)
+
+    private enum Keys: String, CodingKey { case kind, workspace, ref }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try container.decode(String.self, forKey: .kind) {
+        case "workspace": self = try .workspace(container.decode(RustEditWorkspace.self, forKey: .workspace))
+        default: self = try .item(container.decode(Int.self, forKey: .ref))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case let .workspace(ws):
+            try container.encode("workspace", forKey: .kind)
+            try container.encode(ws, forKey: .workspace)
+        case let .item(ref):
+            try container.encode("item", forKey: .kind)
+            try container.encode(ref, forKey: .ref)
+        }
+    }
+}
+
+nonisolated enum RustEditNode: Codable {
+    case workspace(RustEditWorkspace)
+    case group(RustEditGroup)
+    case item(Int)
+
+    private enum Keys: String, CodingKey { case kind, workspace, group, ref }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        switch try container.decode(String.self, forKey: .kind) {
+        case "workspace": self = try .workspace(container.decode(RustEditWorkspace.self, forKey: .workspace))
+        case "group": self = try .group(container.decode(RustEditGroup.self, forKey: .group))
+        default: self = try .item(container.decode(Int.self, forKey: .ref))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: Keys.self)
+        switch self {
+        case let .workspace(ws):
+            try container.encode("workspace", forKey: .kind)
+            try container.encode(ws, forKey: .workspace)
+        case let .group(group):
+            try container.encode("group", forKey: .kind)
+            try container.encode(group, forKey: .group)
+        case let .item(ref):
+            try container.encode("item", forKey: .kind)
+            try container.encode(ref, forKey: .ref)
+        }
+    }
+}
 
 nonisolated struct RustEditPosition: Codable, Equatable {
     var section: RustSectionID
@@ -201,6 +277,11 @@ nonisolated struct RustEditRequest: Encodable {
         case op, sections, intent, prunes, ids, direction, group, step, keeping, id, name, machine, sidebars, local, global, moving, shown, rowed
         case localIndex = "local_index"
     }
+}
+
+nonisolated struct RustEditReply: Decodable {
+    var changed: Bool
+    var sections: [RustEditSection]?
 }
 
 nonisolated struct RustNamedGroup: Encodable {

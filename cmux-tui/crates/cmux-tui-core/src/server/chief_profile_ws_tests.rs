@@ -29,7 +29,7 @@ fn mux(label: &str) -> Arc<Mux> {
 fn connect(mux: &Arc<Mux>, transport: ClientTransport) -> Conn {
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(transport, writer.clone());
+    let client = mux.control_clients.register(transport, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     Conn { client, writer, outbound, scheduler }
@@ -220,9 +220,9 @@ fn a_paired_device_a_bound_agent_and_another_page_are_refused() {
     // A paired device: a pairing-store credential, with no page Origin and
     // with a home-channels Origin it sent itself (a native client can).
     let paired = websocket(&mux, None);
-    mux.control_clients().mark_person(paired.client);
+    mux.control_clients.mark_person(paired.client);
     let spoofed = connect(&mux, ClientTransport::WebSocket);
-    mux.control_clients().mark_person(spoofed.client);
+    mux.control_clients.mark_person(spoofed.client);
     set_page(&mux, spoofed.client, "home-channels".to_owned());
     // The daemon's own credential with a page Origin but no page-bound credential.
     let unscoped = connect(&mux, ClientTransport::WebSocket);

@@ -166,12 +166,11 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.place.size == .small && sizes == [.full, .small])
     }
 
-    /// With controls explicitly turned off: the top right card a click enlarges, with no drag, no
-    /// full size and no chip; a close takes it away, and the daemon's place or hidden card is not
-    /// drawn.
+    /// Labs > Show Preview Features off (the default): the top right card a click enlarges, with no
+    /// drag, no full size and no chip; a close takes it away, and the daemon's place or hidden card is
+    /// not drawn.
     @Test func withTheControlsOffTheCardIsTheTopRightOne() {
         let card = TerminalComputerUsePreview()
-        card.movable = false
         card.area = CGRect(x: 12, y: 12, width: 776, height: 576)
         var closed: [String] = []
         card.onClose = { closed.append($0) }
@@ -193,24 +192,5 @@ struct TerminalComputerUsePreviewTests {
         #expect(card.isHidden && !card.collapsed, "no chip")
         card.movable = true
         #expect(card.collapsed && !card.isHidden, "turned on, the hidden card shows as the chip")
-    }
-
-    @Test func cursorUsesKiteGradientGlidesAndRipplesOnClick() {
-        let card = TerminalComputerUsePreview()
-        #expect(card.movable, "dragging and controls are on by default")
-        card.frame = CGRect(x: 0, y: 0, width: 200, height: 100)
-        card.show(Self.card())
-        #expect(!card.cursor.isHidden)
-        #expect(card.cursor.colors?.count == 3, "three-stop cmux NEXT Computer Use kite gradient")
-        #expect(card.cursor.position == CGPoint(x: 100, y: 75))
-        var moved = Self.card()
-        moved.pointer = CGPoint(x: 0.75, y: 0.5)
-        moved.clicks = 3
-        card.show(moved)
-        #expect(card.cursor.position == CGPoint(x: 150, y: 50))
-        if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            #expect(card.cursor.animation(forKey: "glide") != nil)
-            #expect(card.ripple.animation(forKey: "click") != nil)
-        }
     }
 }

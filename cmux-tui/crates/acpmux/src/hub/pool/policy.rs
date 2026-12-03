@@ -66,10 +66,6 @@ pub struct PoolKey {
     pub model: Option<String>,
     /// The effort a Claude Code agent was started on (its `--effort`), as `model`.
     pub effort: Option<String>,
-    /// The owner's connection binding its delivered credential carries (`AgentCredential::
-    /// connection`), never a secret: a withdrawal of that binding (Cloud opt-out, Disconnect)
-    /// ends the entry as it ends the chats bound to it (`pool_withdraw_bindings`).
-    pub binding: Option<String>,
 }
 
 impl PoolKey {
@@ -97,7 +93,6 @@ impl PoolKey {
         check("settingsFile", self.settings_file == other.settings_file);
         check("model", self.model == other.model);
         check("effort", self.effort == other.effort);
-        check("binding", self.binding == other.binding);
         out
     }
 
@@ -593,23 +588,6 @@ impl<T> Pool<T> {
             .collect()
     }
 
-    /// Remove every entry whose key `pick` chooses, whatever it holds: a start still warming
-    /// for one finds its key gone and its session comes back to be ended (`complete`).
-    /// Returns the ready sessions, to end.
-    pub fn remove_keys(&mut self, pick: impl Fn(&PoolKey) -> bool) -> Vec<T> {
-        let (gone, kept): (Vec<_>, Vec<_>) =
-            std::mem::take(&mut self.entries).into_iter().partition(|e| pick(&e.key));
-        self.entries = kept;
-        let mut out = Vec::new();
-        for e in gone {
-            e.settle();
-            if let Slot::Ready(t) = e.slot {
-                out.push(t);
-            }
-        }
-        out
-    }
-
     /// Empty the pool (config reload, shutdown); returns every ready session.
     pub fn clear(&mut self) -> Vec<T> {
         let mut out = Vec::new();
@@ -642,6 +620,6 @@ impl<T> Pool<T> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "policy_tests.rs"]
 mod tests;

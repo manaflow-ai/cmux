@@ -390,6 +390,6 @@ fn write(path: &Path, chat: &str, drafts: &[Draft]) -> io::Result<()> {
     written
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "stash_tests.rs"]
 mod tests;

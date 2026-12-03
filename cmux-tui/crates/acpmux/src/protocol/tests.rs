@@ -26,9 +26,7 @@ fn protocol_ir_is_current() {
             "----- BEGIN acpmux-protocol.json -----\n{fresh}----- END acpmux-protocol.json -----"
         );
         panic!(
-            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1, regenerate the web types, and in the same commit \
-             regenerate the phone API contract built from this IR: cd cmux-next-ios/rust && \
-             CMUX_UPDATE_PHONE_API=1 cargo test -p cmux-mobile-host --test phone_api_contract",
+            "{} is stale: rerun with ACPMUX_PROTOCOL_BLESS=1 and regenerate the web types",
             path.display()
         );
     }

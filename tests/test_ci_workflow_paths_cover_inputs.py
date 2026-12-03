@@ -42,7 +42,12 @@ EXEMPT: dict[tuple[str, str], str] = {}
 # (workflow, input) -> why the "read" is a path the test names as data, not a file it opens. Each needs a reason; an
 # entry with no gap left behind it fails.
 NAMED_NOT_READ: dict[tuple[str, str], str] = {
-    # README.md and README.ja.md left with base's docs-only put-backs (scripts/ci/docs_only_paths.py).
+    (".github/workflows/ci.yml", "README.md"): (
+        "tests/test_ci_linux_guard_routing.py passes the name to the router as a changed path (docs skip the guards)"
+    ),
+    (".github/workflows/ci.yml", "README.ja.md"): (
+        "tests/test_ci_linux_guard_routing.py passes the name to the router as a changed path (docs skip the guards)"
+    ),
 }
 
 

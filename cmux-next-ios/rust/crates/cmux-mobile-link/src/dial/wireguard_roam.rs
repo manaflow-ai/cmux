@@ -594,7 +594,7 @@ enum Escalated {
 /// The roaming messages (JSON in one overlay UDP datagram).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "t", rename_all = "kebab-case")]
-pub enum RoamMessage {
+enum RoamMessage {
     /// This side's endpoints now; `gen` grows with every announcement.
     Endpoints {
         generation: u64,
@@ -1365,8 +1365,7 @@ impl Session {
                         });
                     }
                     Some(SessionEvent::Signal(SignalEnvelope {
-                        payload: SignalPayload::WgRelay { .. },
-                        ..
+                        payload: SignalPayload::WgRelay {}, ..
                     })) => {
                         relay_shared.ask();
                     }
@@ -2132,8 +2131,6 @@ async fn run_control(
 pub async fn network_changed() -> Vec<(String, Timeline)> {
     // The new network's proxy (and whether it inspects TLS) is asked afresh.
     crate::egress::network_changed();
-    // Relay placement's netcheck is measured again on the new network.
-    crate::netcheck::network_changed();
     let sessions = live();
     let roams =
         sessions.iter().map(|session| async move { (session.session_id.clone(), session.roam().await) });
@@ -2305,7 +2302,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                 let _ = session.signaling().send_signal(
                     &session.peer,
                     &session.session_id,
-                    SignalPayload::WgRelay { peer_relay: None },
+                    SignalPayload::WgRelay {},
                 );
             }
         } else {
@@ -2440,7 +2437,7 @@ async fn run_relay_watch(session: Weak<Session>) {
                     let _ = session.signaling().send_signal(
                         &session.peer,
                         &session.session_id,
-                        SignalPayload::WgRelay { peer_relay: None },
+                        SignalPayload::WgRelay {},
                     );
                 }
             }

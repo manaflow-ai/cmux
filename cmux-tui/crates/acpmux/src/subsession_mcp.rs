@@ -458,6 +458,6 @@ async fn wait(daemon: &Client, args: &Value) -> Value {
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "subsession_mcp_tests.rs"]
 mod tests;

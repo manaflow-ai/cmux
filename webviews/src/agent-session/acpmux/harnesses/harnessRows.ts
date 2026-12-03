@@ -37,12 +37,6 @@ export const INSTALL_COMMANDS: Readonly<Record<string, string>> = {
   ),
   opencode: npmOrNative("opencode-ai", "curl -fsSL https://opencode.ai/install | bash", "https://opencode.ai"),
   gemini: npmOrNative("@google/gemini-cli", "brew install gemini-cli", "https://registry.npmjs.org"),
-  // Google's own Antigravity CLI installer: puts `agy` in ~/.local/bin (acpmux harness_install.rs).
-  antigravity: withNetworkRetry(
-    // l10n-allow: a shell command Install runs, never shown as text
-    "curl -fsSL https://antigravity.google/cli/install.sh | bash",
-    { probeUrl: "https://antigravity.google" },
-  ),
 };
 
 export type HarnessRow = {

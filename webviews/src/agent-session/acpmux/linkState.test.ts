@@ -95,9 +95,3 @@ test("a note's whole state is read field by field, and a word acpmux never sends
   expect(link.state).toBe("reconnecting");
   expect(link.detail).toEqual({ link: "restarting", since: 1, nextRetryAt: 7 });
 });
-
-test("a link's offline reason is read from acpmux's kebab-case word; an unknown one is dropped", () => {
-  expect(readPeerLinkDetail({ link: "reconnecting", reason: "machine-stopped" })?.reason).toBe("machine-stopped");
-  expect(readPeerLinkDetail({ link: "offline", reason: "disk-full" })?.reason).toBe("disk-full");
-  expect(readPeerLinkDetail({ link: "offline", reason: "something-new" })?.reason).toBeUndefined();
-});

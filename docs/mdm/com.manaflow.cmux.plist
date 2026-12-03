@@ -1090,18 +1090,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Checks your installed extensions for new versions every few hours and sends a notification when one is available.</string>
-			<key>pfm_name</key>
-			<string>updates.checkExtensions</string>
-			<key>pfm_title</key>
-			<string>Check for Extension Updates</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<integer>600</integer>
 			<key>pfm_description</key>
 			<string>A nightly installs when you are idle, and never waits longer than this.</string>
@@ -1436,42 +1424,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>Turns off Cloud and computer use, and runs only the agents and models listed below.</string>
-			<key>pfm_name</key>
-			<string>sessions.lockdown</string>
-			<key>pfm_title</key>
-			<string>Lockdown Mode</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string></string>
-			<key>pfm_description</key>
-			<string>Agent ids such as claude, codex, comma separated. Empty allows every agent.</string>
-			<key>pfm_name</key>
-			<string>sessions.lockdownHarnesses</string>
-			<key>pfm_title</key>
-			<string>Lockdown Agents</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string></string>
-			<key>pfm_description</key>
-			<string>Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.</string>
-			<key>pfm_name</key>
-			<string>sessions.lockdownModels</string>
-			<key>pfm_title</key>
-			<string>Lockdown Models</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<true/>
 			<key>pfm_description</key>
 			<string>Agents suggest next tasks you can start as child chats.</string>
@@ -1612,9 +1564,9 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<true/>
+			<false/>
 			<key>pfm_description</key>
-			<string>Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.</string>
+			<string>Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.</string>
 			<key>pfm_name</key>
 			<string>cloud.useMyGitHubLogin</string>
 			<key>pfm_title</key>
@@ -6161,23 +6113,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>smooth</string>
-			<key>pfm_description</key>
-			<string>How a pulsing status dot fades. Stepped holds, then dims in even steps.</string>
-			<key>pfm_name</key>
-			<string>appearance.statusIndicator.pulse</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>smooth</string>
-				<string>stepped</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Pulse</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<string>codex</string>
 			<key>pfm_description</key>
 			<string>The marks for agent working, blocked, done and error on sidebar rows, tabs and badges.</string>
@@ -7257,24 +7192,6 @@
 			<string>string</string>
 		</dict>
 		<dict>
-			<key>pfm_default</key>
-			<string>off</string>
-			<key>pfm_description</key>
-			<string>Show how many tokens a running turn has written so far, after its time.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.liveLineTokens</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>off</string>
-				<string>total</string>
-				<string>split</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Tokens on the Working Line</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
 			<key>pfm_description</key>
 			<string>Comma-separated -ing verbs for the live status line.</string>
 			<key>pfm_name</key>
@@ -7348,22 +7265,6 @@
 			<real>0.0</real>
 			<key>pfm_title</key>
 			<string>Shimmer Width</string>
-			<key>pfm_type</key>
-			<string>real</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<integer>0</integer>
-			<key>pfm_description</key>
-			<string>Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.thinking.shimmerSteps</string>
-			<key>pfm_range_max</key>
-			<real>120</real>
-			<key>pfm_range_min</key>
-			<real>0.0</real>
-			<key>pfm_title</key>
-			<string>Shimmer Steps</string>
 			<key>pfm_type</key>
 			<string>real</string>
 		</dict>
@@ -7487,36 +7388,6 @@
 			<string>agentPane.display.ownHarnessUpdatesOnly</string>
 			<key>pfm_title</key>
 			<string>Only This Chat's Agent Updates</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<string>always</string>
-			<key>pfm_description</key>
-			<string>When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.modelMenu.searchField</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>always</string>
-				<string>typed</string>
-				<string>long</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Model Menu Search Field</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<true/>
-			<key>pfm_description</key>
-			<string>The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.</string>
-			<key>pfm_name</key>
-			<string>agentPane.display.modelMenu.accountRow</string>
-			<key>pfm_title</key>
-			<string>Account Row in Model Menu</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -12883,24 +12754,6 @@
 		</dict>
 		<dict>
 			<key>pfm_default</key>
-			<string>phrase</string>
-			<key>pfm_description</key>
-			<string>How each look in the Looks gallery is described.</string>
-			<key>pfm_name</key>
-			<string>experiments.lookDescriptions</string>
-			<key>pfm_range_list</key>
-			<array>
-				<string>phrase</string>
-				<string>name</string>
-				<string>tagged</string>
-			</array>
-			<key>pfm_title</key>
-			<string>Look Descriptions</string>
-			<key>pfm_type</key>
-			<string>string</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
 			<string>off</string>
 			<key>pfm_description</key>
 			<string>Groups results under Workspaces, Sessions, Commands and Agents, regrouping as you type, with the top match selected.</string>
@@ -13090,35 +12943,11 @@
 			<key>pfm_default</key>
 			<false/>
 			<key>pfm_description</key>
-			<string>Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.</string>
-			<key>pfm_name</key>
-			<string>experiments.quietToasts</string>
-			<key>pfm_title</key>
-			<string>Quiet Toasts</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
 			<string>Prompts over other apps, such as a teammate asking to control this Mac, use your theme's glass and colors.</string>
 			<key>pfm_name</key>
 			<string>experiments.themedPrompts</string>
 			<key>pfm_title</key>
 			<string>Themed Floating Prompts</string>
-			<key>pfm_type</key>
-			<string>boolean</string>
-		</dict>
-		<dict>
-			<key>pfm_default</key>
-			<false/>
-			<key>pfm_description</key>
-			<string>The find bar in chats sits on the same glass as the app's own find bar.</string>
-			<key>pfm_name</key>
-			<string>experiments.findGlass</string>
-			<key>pfm_title</key>
-			<string>Find Glass</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>
@@ -14277,6 +14106,18 @@
 			<string>developerTools.appPages</string>
 			<key>pfm_title</key>
 			<string>Developer Tools for cmux Pages</string>
+			<key>pfm_type</key>
+			<string>boolean</string>
+		</dict>
+		<dict>
+			<key>pfm_default</key>
+			<false/>
+			<key>pfm_description</key>
+			<string>Shows a banner above the composer when this Mac's load or swap is too high.</string>
+			<key>pfm_name</key>
+			<string>developerTools.overloadNotice</string>
+			<key>pfm_title</key>
+			<string>Overload Warning in Chats</string>
 			<key>pfm_type</key>
 			<string>boolean</string>
 		</dict>

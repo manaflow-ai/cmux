@@ -29,25 +29,6 @@ fn a_sign_in_challenge_after_its_request_failed_still_names_its_realm() {
     );
 }
 
-/// CDP may send a 401's `responseReceivedExtraInfo` before the request's
-/// `requestWillBeSent`; the realm waits for the request's URL.
-#[test]
-fn a_sign_in_challenge_before_its_request_still_names_its_realm() {
-    let mut tab = TabState::new("S1".into(), String::new(), String::new(), None);
-    let extra = json!({"requestId": "r1", "statusCode": 401,
-        "headers": {"WWW-Authenticate": "Basic realm=\"parity\""}});
-    assert!(event(&mut tab, "T1", "Network.responseReceivedExtraInfo", &extra).is_none());
-    assert!(tab.auth_challenges.is_empty());
-    let sent = json!({"requestId": "r1", "type": "Document",
-        "request": {"url": "http://a.test/basic", "method": "GET", "headers": {}}});
-    event(&mut tab, "T1", "Network.requestWillBeSent", &sent).unwrap();
-    assert_eq!(
-        tab.auth_challenges.iter().collect::<Vec<_>>(),
-        [&("http://a.test/basic".to_string(), "parity".to_string())]
-    );
-    assert!(tab.pending_challenges.is_empty());
-}
-
 #[test]
 fn a_request_reports_its_response_and_end() {
     let mut tab = TabState::new("S1".into(), String::new(), String::new(), None);

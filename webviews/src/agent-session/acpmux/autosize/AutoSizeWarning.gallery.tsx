@@ -58,7 +58,7 @@ export default componentEntry<AutoSizeWarningProps>({
   pane: true,
   height: 220,
   widths: { narrow: 360, normal: 620, wide: 820 },
-  covers: ["agent-session/acpmux/autosize/AutoSizeWarning.tsx#AutoSizeWarning"],
+  covers: ["agent-session/acpmux/autoSize/AutoSizeWarning.tsx#AutoSizeWarning"],
   styles: () => import("./autoSizeWarning.css"),
   load: () => import("./AutoSizeWarning").then((module) => module.AutoSizeWarning),
   variants: {

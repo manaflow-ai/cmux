@@ -20,7 +20,7 @@ use super::contract::{
 };
 use super::{
     DialArgs, DialService, ServeArgs, open_failure, parse, parse_key, parse_serve, public_key_line,
-    source, with_team_env,
+    with_team_env,
 };
 
 fn words(text: &str) -> Vec<String> {
@@ -691,25 +691,15 @@ fn the_team_comes_from_the_flag_else_the_environment_and_is_checked() {
 }
 
 #[test]
-fn the_connect_log_is_appended_and_a_full_one_moves_aside_for_the_next_line() {
-    use super::route_log::{MAX_BYTES, append, previous};
+fn the_connect_log_is_only_appended_and_stops_at_its_cap() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("carrier").join("connect.log");
-    append(&path, "a\n");
-    append(&path, "b\n");
+    super::route_log::append(&path, "a\n");
+    super::route_log::append(&path, "b\n");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "a\nb\n");
-    std::fs::write(&path, vec![b'x'; MAX_BYTES as usize - 1]).unwrap();
-    append(&path, "c\n");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "c\n", "a full log still takes lines");
-    assert_eq!(std::fs::metadata(previous(&path)).unwrap().len(), MAX_BYTES - 1);
-    std::fs::write(&path, vec![b'y'; MAX_BYTES as usize]).unwrap();
-    append(&path, "d\n");
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), "d\n");
-    assert_eq!(
-        std::fs::read(previous(&path)).unwrap()[0],
-        b'y',
-        "only the newest full log is kept"
-    );
+    std::fs::write(&path, vec![b'x'; super::route_log::MAX_BYTES as usize - 1]).unwrap();
+    super::route_log::append(&path, "c\n");
+    assert_eq!(std::fs::metadata(&path).unwrap().len(), super::route_log::MAX_BYTES - 1);
 }
 
 #[test]
@@ -912,61 +902,4 @@ async fn a_park_allocated_before_any_key_asks_once_more_and_pins_only_a_key() {
     let (_, keyless) = asks(vec![Ok(None)]);
     let failure = park_for_key(allocated(), keyless, every).await.unwrap_err();
     assert_eq!(failure, Failure::fatal(Step::Ticket, "the machine has no daemon key"));
-}
-
-/// The cmux API the person names with `--cloud-api` passes the egress gate in enforce
-/// mode; a host nobody named is still refused.
-#[test]
-fn the_named_cloud_api_passes_the_gate() {
-    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
-    let host = "cloud-api-carrier-test.org";
-    assert!(cmux_egress::check(host, "test").is_err());
-    let args = parse(&words(&format!(
-        "dial --machine {VM} --cloud-api https://{host} --cloud-token-file /t"
-    )))
-    .unwrap();
-    let _ = source(&args);
-    assert!(cmux_egress::check(host, "test").is_ok());
-    assert!(cmux_egress::check("unrelated-cloud-api-carrier-test.org", "test").is_err());
-}
-
-/// A `--cloud-api` the origin check refuses (plain http to a remote host) names nothing:
-/// its host stays refused by the egress gate.
-#[test]
-fn a_refused_cloud_api_names_nothing() {
-    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
-    let host = "refused-cloud-api-carrier-test.org";
-    let args = parse(&words(&format!(
-        "dial --machine {VM} --cloud-api http://{host} --cloud-token-file /t"
-    )))
-    .unwrap();
-    assert!(source(&args).is_err());
-    assert!(cmux_egress::check(host, "test").is_err());
-}
-
-#[test]
-fn ticket_split_reads_the_platforms_server_timing_into_the_phases_line() {
-    use super::answer::ticket_split;
-    use super::contract::with_ticket_split;
-    assert_eq!(
-        ticket_split("auth;dur=3, resume;dur=0, scope;dur=1400, sign;dur=5").as_deref(),
-        Some("auth:3,resume:0,scope:1400,sign:5")
-    );
-    // Fractions keep their whole ms; a desc-only, oddly named or unparsable entry is left out.
-    assert_eq!(
-        ticket_split(
-            r#"auth;dur=2.7, calls;desc="3", Bad;dur=1, x y;dur=1, scope;dur=-1, sign;dur=4"#
-        )
-        .as_deref(),
-        Some("auth:2,sign:4")
-    );
-    assert_eq!(ticket_split(""), None);
-    assert_eq!(ticket_split("calls;desc=\"1\""), None);
-    let line =
-        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r\n";
-    assert_eq!(
-        with_ticket_split(line.to_owned(), Some("auth:3,scope:1400")),
-        "carrier.phases machine=vm_x phase=connect outcome=ok ticket_ms=1 ms=2 net=wifi region=r ticket_split=auth:3,scope:1400\n"
-    );
-    assert_eq!(with_ticket_split(line.to_owned(), None), line);
 }

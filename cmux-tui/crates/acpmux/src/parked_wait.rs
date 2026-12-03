@@ -131,19 +131,11 @@ impl PlatformWaits for Parked {
     }
 }
 
-#[cfg(test)]
-thread_local! {
-    /// The [`aggressive`] calls on this thread: a test proves which hook answers read the file.
-    pub static POLICY_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
 /// Whether the machine runs the aggressive pause policy: the `machine.toml` its applier applied
 /// last, under `root` (`/` on a machine), says `[idle] policy = "aggressive"` (cmux-cloud-start-core
 /// `machine_config/idle.rs`). No file, a file that does not read, or any other value: off.
 pub fn aggressive(root: &std::path::Path) -> bool {
     use cmux_cloud_start_core::machine_config::{MAX_BYTES, idle::applied_path};
-    #[cfg(test)]
-    POLICY_READS.with(|n| n.set(n.get() + 1));
     let path = root.join(applied_path().trim_start_matches('/'));
     let Ok(meta) = std::fs::symlink_metadata(&path) else { return false };
     if !meta.is_file() || meta.len() > MAX_BYTES as u64 {
@@ -190,23 +182,6 @@ fn duration(word: &str) -> Option<f64> {
 /// in a `Bash` call is rewritten (`updatedInput`, no permission decision) into `words` (this
 /// binary) with [`ARG`], the call's id and the seconds. The caller checks [`aggressive`].
 pub fn rewrite(input: &Value, words: &[String]) -> Option<Value> {
-    let (seconds, call) = parkable(input)?;
-    let mut argv = words.to_vec();
-    argv.extend([ARG, "--call", call, "--seconds"].map(str::to_owned));
-    argv.push(seconds.to_string());
-    let mut tool_input = input.get("tool_input").filter(|t| t.is_object())?.clone();
-    cmux_json::JsonSet::set(&mut tool_input, "command", json!(crate::agent_tools::quoted(&argv)));
-    Some(json!({"hookSpecificOutput": {
-        "hookEventName": "PreToolUse",
-        "updatedInput": tool_input,
-    }}))
-}
-
-/// The seconds and call id of a call [`rewrite`] would park: a foreground `Bash` call with a call
-/// id whose command is exactly one long `sleep` ([`sleep_seconds`]). Reads no file, so the bg
-/// hook asks it before [`aggressive`]: on a Mac `/home` is an automount, and the policy file's
-/// stat cost every `Bash` call about 20 ms (cmux#65869).
-pub fn parkable(input: &Value) -> Option<(f64, &str)> {
     if input.get("tool_name").and_then(Value::as_str) != Some("Bash") {
         return None;
     }
@@ -216,7 +191,15 @@ pub fn parkable(input: &Value) -> Option<(f64, &str)> {
     let command = input.pointer("/tool_input/command")?.as_str()?;
     let seconds = sleep_seconds(command)?;
     let call = input.get("tool_use_id").and_then(Value::as_str).filter(|c| !c.is_empty())?;
-    Some((seconds, call))
+    let mut argv = words.to_vec();
+    argv.extend([ARG, "--call", call, "--seconds"].map(str::to_owned));
+    argv.push(seconds.to_string());
+    let mut tool_input = input.get("tool_input").filter(|t| t.is_object())?.clone();
+    cmux_json::JsonSet::set(&mut tool_input, "command", json!(crate::agent_tools::quoted(&argv)));
+    Some(json!({"hookSpecificOutput": {
+        "hookEventName": "PreToolUse",
+        "updatedInput": tool_input,
+    }}))
 }
 
 /// The wall clock, Unix ms.
@@ -267,7 +250,6 @@ fn nap(end_ms: u64, left_ms: u64) {
 
 /// How long a park or unpark may hold the waiter: a daemon that does not answer never delays
 /// the sleep's own end.
-// timeout: a best-effort park/unpark note; the sleep it rides on must end on time whatever the daemon does.
 const TELL_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Tells the chat's daemon (`method`, best effort, bounded by [`TELL_BUDGET`]).
@@ -292,9 +274,7 @@ pub fn main(args: &[String]) -> anyhow::Result<()> {
         .and_then(|s| s.parse().ok())
         .filter(|s: &f64| s.is_finite() && *s >= 0.0)
         .ok_or_else(|| anyhow::anyhow!("{ARG}: --seconds S is required"))?;
-    // `wall_ms` drops the part of a millisecond already gone, so the end is one past it: a wait
-    // ending at the first wall look at `end_ms` is never under `seconds`, as `sleep`'s is not.
-    let end_ms = wall_ms().saturating_add((seconds * 1000.0).ceil() as u64).saturating_add(1);
+    let end_ms = wall_ms().saturating_add((seconds * 1000.0).ceil() as u64);
     let session = std::env::var(crate::acpmux_mcp_names::SESSION_ENV).ok();
     let call = value("--call").map(str::to_owned);
     let ids = session.zip(call);
@@ -311,6 +291,6 @@ pub fn main(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "parked_wait_tests.rs"]
 mod tests;

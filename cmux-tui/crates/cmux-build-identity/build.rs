@@ -6,14 +6,6 @@ use std::process::{Command, Stdio};
 
 const BUILD_COMMIT_ENV: &str = "CMUX_TUI_BUILD_COMMIT";
 const BUILD_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY";
-/// A dirty identity handed in by `cmux live start --rust` (scripts/cmux-next/
-/// rust-live.py), fresh for every live build. It skips the source walk below:
-/// three `git ls-files` over the whole tree, a `git diff`, and ~18k
-/// rerun-if-changed paths Cargo stats on each build, which cost 1.5-4 s of
-/// every daemon edit-to-answer loop. Only this build script reads it, so
-/// setting it recompiles nothing else (`CMUX_TUI_BUILD_COMMIT` would: other
-/// crates read that one with `option_env!`).
-const LIVE_IDENTITY_ENV: &str = "CMUX_TUI_BUILD_IDENTITY_LIVE";
 /// Unix seconds of the source commit's committer time (cx-3r9mt): set by a
 /// build outside Git, else read from Git; 0 when unknown.
 const BUILD_TIME_ENV: &str = "CMUX_TUI_BUILD_TIME";
@@ -23,13 +15,12 @@ const _: () = cmux_tui_source_watch::ACTIVE;
 
 fn main() {
     println!("cargo:rerun-if-env-changed={BUILD_COMMIT_ENV}");
-    println!("cargo:rerun-if-env-changed={LIVE_IDENTITY_ENV}");
 
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR is unset"));
-    let set = |name: &str| env::var(name).ok().filter(|value| !value.is_empty());
-    let identity = set(BUILD_COMMIT_ENV)
-        .or_else(|| set(LIVE_IDENTITY_ENV))
+    let identity = env::var(BUILD_COMMIT_ENV)
+        .ok()
+        .filter(|value| !value.is_empty())
         .unwrap_or_else(|| source_revision(&manifest_dir));
     if identity.bytes().any(|byte| byte.is_ascii_control()) {
         panic!("{BUILD_COMMIT_ENV} contains a control character");

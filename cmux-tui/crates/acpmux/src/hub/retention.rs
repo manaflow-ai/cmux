@@ -71,7 +71,7 @@ impl Report {
         self.total.dropped += stats.dropped;
         self.total.trimmed += stats.trimmed;
         let freed = stats.bytes_before.saturating_sub(stats.bytes_after);
-        let name = session.read_meta(|m| m.name.clone());
+        let name = session.meta().name;
         self.largest.push((
             freed,
             json!({"sessionId": session.id, "name": name, "bytesBefore": stats.bytes_before, "bytesAfter": stats.bytes_after}),
@@ -219,7 +219,7 @@ impl Hub {
             CompactMode::Write { archive: req.archive.as_deref() }
         };
         let mut sessions = only.map_or_else(|| self.sessions(), |s| vec![s]);
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key(|s| s.meta().updated_at);
         let mut report = Report::default();
         for session in sessions {
             // A daemon shutting down ends the pass between two chats.
@@ -264,7 +264,6 @@ impl Hub {
             };
             match committed {
                 Ok(true) => {
-                    self.forget_history_fold(&session);
                     report.add(&session, stats);
                     if let Some(chat) = read_back {
                         report.read_back.push(json!({"sessionId": session.id,
@@ -408,6 +407,6 @@ impl Drop for Release {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "retention_tests.rs"]
 mod tests;

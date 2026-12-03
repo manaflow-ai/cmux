@@ -17,20 +17,15 @@
 //! Leo, 2026-11-24: "we absolutely need to rfd and stripmine those types of things and other
 //! actually incredible feats of engineering and sync-up".
 //!
-//! The replica is persisted beside the store so offline edits and the replica's actor id survive a
-//! restart: a base file (`synced-state.json`) plus an append-only journal (`synced-state.journal`)
-//! of one line per change (the entries it brought and the clock and vectors after). An edit costs
-//! one short line, never a rewrite of the whole replica (which holds every edit's history, 6 MB on
-//! a busy daemon, and was rewritten and synced per draft keystroke); the base is rewritten and the
-//! journal dropped only once the journal outgrows the base. A store with no folder (tests, memory)
-//! keeps it in memory.
+//! The replica is persisted whole beside the store (`synced-state.json`), so offline edits and the
+//! replica's actor id survive a restart; a store with no folder (tests, memory) keeps it in memory.
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex as StdMutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cmux_sync::{Actor, Delta, Entry, Replica, Snapshot, Vv};
+use cmux_sync::{Actor, Delta, Replica, Snapshot, Vv};
 use serde_json::Value;
 
 use std::sync::Arc;
@@ -42,9 +37,6 @@ use crate::rpc::RpcError;
 pub type Map = Replica<String, Value>;
 
 const FILE: &str = "synced-state.json";
-const JOURNAL_FILE: &str = "synced-state.journal";
-/// The journal may grow to this much before it is folded into the base, if the base is smaller.
-const MIN_JOURNAL_LIMIT: u64 = 1 << 20;
 const PENDING_FILE: &str = "synced-pending.json";
 /// Entries one push may carry: a client cannot hand the daemon an unbounded merge.
 const MAX_PUSH_ENTRIES: usize = 10_000;
@@ -122,38 +114,16 @@ pub struct Synced {
     /// Each peer daemon's vector as of the last exchange with it: a later local edit is pushed
     /// to it from there (`Hub::synced_tell_peers`).
     peers: StdMutex<HashMap<String, Vv>>,
-    /// Bytes this replica wrote to its file, for tests that count writes.
-    saved_bytes: std::sync::atomic::AtomicU64,
-    /// Size of the base file and of the journal beside it; a journal past the base folds in.
-    base_bytes: std::sync::atomic::AtomicU64,
-    journal_bytes: std::sync::atomic::AtomicU64,
 }
 
 impl Synced {
     /// Load the replica at `path`, or start a fresh one (a missing or unreadable file).
     pub fn open(path: Option<PathBuf>) -> Self {
-        let base = path.as_deref().and_then(|p| std::fs::read(p).ok());
-        let base_bytes = base.as_ref().map_or(0, |b| b.len() as u64);
-        let mut map = base
+        let map = path
+            .as_deref()
+            .and_then(|p| std::fs::read(p).ok())
             .and_then(|bytes| serde_json::from_slice::<Snapshot<String, Value>>(&bytes).ok())
             .map_or_else(|| Map::new(new_actor()), Map::restore);
-        // A journal line that does not parse (a write cut short) ends the replay; the next save
-        // folds what was read into a fresh base, so nothing is appended after the torn tail.
-        let mut journal_bytes = 0;
-        if let Some(bytes) =
-            path.as_deref().and_then(|p| std::fs::read(p.with_file_name(JOURNAL_FILE)).ok())
-        {
-            journal_bytes = bytes.len() as u64;
-            for line in bytes.split(|b| *b == b'\n').filter(|l| !l.is_empty()) {
-                match serde_json::from_slice::<Snapshot<String, Value>>(line) {
-                    Ok(line) => map.replay(line),
-                    Err(_) => {
-                        journal_bytes = u64::MAX / 2;
-                        break;
-                    }
-                }
-            }
-        }
         let pending = path
             .as_deref()
             .and_then(|p| std::fs::read(p.with_file_name(PENDING_FILE)).ok())
@@ -163,9 +133,6 @@ impl Synced {
             map: StdMutex::new(map),
             path,
             save: StdMutex::new(()),
-            saved_bytes: std::sync::atomic::AtomicU64::new(0),
-            base_bytes: std::sync::atomic::AtomicU64::new(base_bytes),
-            journal_bytes: std::sync::atomic::AtomicU64::new(journal_bytes),
             pending: StdMutex::new(pending),
             peers: StdMutex::new(HashMap::new()),
         }
@@ -269,7 +236,6 @@ impl Synced {
     /// Record a local edit. Writing the value already there is no edit, so applying a remote
     /// winner through the ordinary path does not echo back as a new local one.
     pub fn record(&self, key: String, value: Value) -> bool {
-        let mut edits = Vec::new();
         let wrote = {
             let mut map = self.lock();
             // A cleared value is a delete (a tombstone): on the wire an entry's value is an
@@ -278,18 +244,18 @@ impl Synced {
                 if map.get(&key).is_none() {
                     false
                 } else {
-                    edits = map.delete(key, wall_ms()).entries;
+                    map.delete(key, wall_ms());
                     true
                 }
             } else if map.get(&key) == Some(&value) {
                 false
             } else {
-                edits = map.set(key, value, wall_ms()).entries;
+                map.set(key, value, wall_ms());
                 true
             }
         };
         if wrote {
-            self.persist(edits);
+            self.persist();
         }
         wrote
     }
@@ -302,9 +268,8 @@ impl Synced {
     /// Merge a delta; returns the changed keys with their winning values (None: deleted), whether
     /// a gap is left to pull, and the vector after.
     pub fn push(&self, delta: &Delta<String, Value>) -> (Vec<(String, Option<Value>)>, bool, Vv) {
-        let (changed, gap, vv, moved) = {
+        let (changed, gap, vv) = {
             let mut map = self.lock();
-            let before = map.vv().clone();
             let applied = map.apply(delta, wall_ms());
             let changed = applied
                 .changed
@@ -314,14 +279,10 @@ impl Synced {
                     (k, v)
                 })
                 .collect::<Vec<_>>();
-            let moved = map.vv() != &before;
-            (changed, applied.gap, map.vv().clone(), moved)
+            (changed, applied.gap, map.vv().clone())
         };
-        // Saved only when the replica moved. A push with nothing new (every peer's exchange on
-        // each reconnect) used to rewrite the whole file, synced: on one busy lane VM a 5.7 MB
-        // file at about once a second, 4.85 GB in 15 min.
-        if !changed.is_empty() || moved {
-            self.persist(delta.entries.clone());
+        if !changed.is_empty() || !gap {
+            self.persist();
         }
         (changed, gap, vv)
     }
@@ -335,50 +296,15 @@ impl Synced {
         self.lock().entry(&key.to_owned()).map(|e| e.value.clone())
     }
 
-    /// Save a change: one journal line holding `edits` (the entries it brought), or, when the
-    /// journal has outgrown the base (or there is no base yet), the whole replica as a new base.
-    fn persist(&self, edits: Vec<(String, Entry<Value>)>) {
-        use std::sync::atomic::Ordering::Relaxed;
+    fn persist(&self) {
         let Some(path) = self.path.as_deref() else { return };
         let _one = self.save.lock().unwrap_or_else(|e| e.into_inner());
-        let base = self.base_bytes.load(Relaxed);
-        let journal = self.journal_bytes.load(Relaxed);
-        if base == 0 || journal >= base.max(MIN_JOURNAL_LIMIT) {
-            let snapshot = self.lock().snapshot();
-            let Ok(bytes) = serde_json::to_vec(&snapshot) else { return };
-            if let Err(e) = write_whole(path, &bytes) {
-                tracing::warn!(error = %e, path = %path.display(), "synced state not saved");
-                return;
-            }
-            // The base now holds everything the journal did; a failed removal leaves lines that
-            // replay as no-ops.
-            let _ = crate::home_fs::remove_file(path.with_file_name(JOURNAL_FILE));
-            self.base_bytes.store(bytes.len() as u64, Relaxed);
-            self.journal_bytes.store(0, Relaxed);
-            self.saved_bytes.fetch_add(bytes.len() as u64, Relaxed);
-            return;
+        let snapshot = self.lock().snapshot();
+        let Ok(bytes) = serde_json::to_vec(&snapshot) else { return };
+        if let Err(e) = write_whole(path, &bytes) {
+            tracing::warn!(error = %e, path = %path.display(), "synced state not saved");
         }
-        let line = self.lock().journal_line(edits);
-        let Ok(mut bytes) = serde_json::to_vec(&line) else { return };
-        bytes.push(b'\n');
-        if let Err(e) = append(&path.with_file_name(JOURNAL_FILE), &bytes) {
-            tracing::warn!(error = %e, path = %path.display(), "synced state not journaled");
-            // Fold the whole replica in at the next save instead.
-            self.journal_bytes.store(u64::MAX / 2, Relaxed);
-            return;
-        }
-        self.journal_bytes.fetch_add(bytes.len() as u64, Relaxed);
-        self.saved_bytes.fetch_add(bytes.len() as u64, Relaxed);
     }
-}
-
-/// Append `bytes` to the journal and make them durable (`sync_data`: a short line, not the base).
-fn append(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file =
-        crate::home_fs::OpenOptions::new().create(true).append(true).mode(0o600).open(path)?;
-    file.write_all(bytes)?;
-    file.sync_data()
 }
 
 /// Write through a temporary file in the same folder, synced, then renamed into place.
@@ -483,9 +409,7 @@ impl Hub {
         };
         let applied = match (field, value) {
             (Field::Title(_), Some(Value::String(name))) => {
-                if session.read_meta(|m| m.name.clone()) == *name
-                    || crate::session_name::validate(name).is_err()
-                {
+                if session.meta().name == *name || crate::session_name::validate(name).is_err() {
                     return;
                 }
                 self.rename(session, name.clone()).await
@@ -494,14 +418,13 @@ impl Hub {
             (Field::Read(_), Some(Value::Bool(false))) => self.mark_unread_answered(session),
             (Field::Pin(_), Some(Value::Bool(pinned))) => self.set_pinned(session, *pinned),
             (Field::Draft(_), Some(Value::String(text))) => {
-                if session.read_meta(|m| m.composer_draft.clone()).as_deref() == Some(text.as_str())
-                {
+                if session.meta().composer_draft.as_deref() == Some(text.as_str()) {
                     return;
                 }
                 self.set_composer_draft(session, text).map(drop)
             }
             (Field::Draft(_), None | Some(Value::Null)) => {
-                if session.read_meta(|m| m.composer_draft.clone()).is_none() {
+                if session.meta().composer_draft.is_none() {
                     return;
                 }
                 self.set_composer_draft(session, "").map(drop)
@@ -681,6 +604,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "synced_tests.rs"]
 mod tests;

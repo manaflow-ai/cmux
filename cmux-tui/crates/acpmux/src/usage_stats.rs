@@ -124,9 +124,9 @@ pub struct Source {
     pub argv: Option<Vec<String>>,
     /// The env its harness starts with (profile, preset, chat store, the chat's own).
     pub env: BTreeMap<String, String>,
-    /// No turn ran here, or every one ended with its agent gone before it answered (Claude Code
-    /// and Codex write their transcript before any model call), and it carries no conversation
-    /// from elsewhere (not adopted, watched, resumed or forked): none found means it spent nothing.
+    /// No turn ran on this chat here and it carries no conversation from elsewhere (not
+    /// adopted, watched, resumed or forked): its harness has written no transcript yet, so
+    /// none found means it spent nothing, not that it went unmeasured.
     pub unprompted: bool,
 }
 
@@ -311,11 +311,12 @@ impl Tracker {
         else {
             return false;
         };
-        // `home_fs::write` fills a new copy beside it and renames it over, through the held home;
-        // a failed write leaves the last save and no copy behind.
-        let written = path.parent().is_some_and(|dir| crate::home_fs::create_dirs(dir).is_ok())
-            && crate::home_fs::write(path, &bytes).is_ok();
+        let tmp = path.with_extension("json.tmp");
+        let written = path.parent().is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && std::fs::write(&tmp, &bytes).is_ok()
+            && std::fs::rename(&tmp, path).is_ok();
         if !written {
+            let _ = std::fs::remove_file(&tmp);
             return false;
         }
         self.saved = Some((now, mark));
@@ -386,67 +387,6 @@ impl Tracker {
             self.covered_since = Some(self.archived_since?);
         }
         Some(self.stats(source, now, window))
-    }
-
-    /// The stats a tracker loaded from its save ([`Self::load`]) gives as of `now` without
-    /// reading a transcript: only while every file it read is still the length it read it to,
-    /// so nothing was written since and its counts are the truth (a compressed copy found at the
-    /// save counts the same, nothing having been written since). None when a file grew, shrank
-    /// or went, or none was found: the pass reads those. A daemon's first read on a host too
-    /// loaded for its first pass to finish in time answered every row with no `usageStats`, so
-    /// every chat on it read as unmetered (2026-11-29, 43 chats of one host).
-    pub fn settled(&mut self, source: &Source, now: u64, models: &Models) -> Option<UsageStats> {
-        let read_to_end = |path: &Path, offset: u64| {
-            std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == offset)
-        };
-        match &self.main {
-            Some(tail) => {
-                if !read_to_end(&tail.path, tail.offset)
-                    || !self.subagents.iter().all(|(path, a)| read_to_end(path, a.tail.offset))
-                {
-                    return None;
-                }
-            }
-            None => {
-                self.archived_since?;
-            }
-        }
-        let cutoff = now.saturating_sub(DAY_MS);
-        self.minutes = self.minutes.split_off(&cutoff.saturating_sub(cutoff % MINUTE_MS));
-        if self.main.is_none() {
-            self.covered_since = self.archived_since;
-        }
-        let window =
-            self.context_window.or_else(|| self.model.as_deref().and_then(|m| models.window(m)));
-        Some(self.stats(source, now, window))
-    }
-
-    /// What the chat spent in each UTC hour its minute buckets keep (the last day): the hour's
-    /// start (unix ms) -> (tokens by model, cache reads by model). A purge keeps it after the
-    /// chat and its tracker go (`hub/purged_spend.rs`).
-    pub fn hours(&self) -> BTreeMap<u64, (BTreeMap<String, u64>, BTreeMap<String, u64>)> {
-        let mut hours = BTreeMap::<u64, (BTreeMap<String, u64>, BTreeMap<String, u64>)>::new();
-        for (minute, b) in &self.minutes {
-            let (tokens, cache_reads) = hours.entry(minute - minute % HOUR_MS).or_default();
-            for (into, from) in [(tokens, &b.by_model), (cache_reads, &b.cache_read_by_model)] {
-                for (model, n) in from {
-                    let total = into.entry(model.clone()).or_default();
-                    *total = total.saturating_add(*n);
-                }
-            }
-        }
-        hours
-    }
-
-    /// Since when (unix ms) the last refresh's reads cover every file: a window that starts at
-    /// or after it is known in full ([`Self::hours`] of an earlier one are lower than the truth).
-    pub fn known_since(&self) -> Option<u64> {
-        self.covered_since
-    }
-
-    /// The model of the chat's newest call, as its transcript names it.
-    pub fn model(&self) -> Option<&str> {
-        self.model.as_deref()
     }
 
     fn stats(&self, source: &Source, now: u64, window: Option<u64>) -> UsageStats {
@@ -1303,6 +1243,6 @@ pub(crate) fn civil_from_days(days: u64) -> (i64, u32, u32) {
     crate::clock_text::civil_from_days(i64::try_from(days).unwrap_or(i64::MAX))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "usage_stats_tests.rs"]
 mod tests;

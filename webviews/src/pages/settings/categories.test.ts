@@ -48,9 +48,6 @@ test("the categories are the approved ones, in order", () => {
     "chief",
     // Settings > Models: which subscription or key each Cloud thread runs on (model-connections.md).
     "models",
-    // Settings > Cloud: what Cloud chats run on, Cloud Environments and Cloud Workspaces; under AI,
-    // next to Models (#69330).
-    "cloud",
     // Settings > Automations: cloud automations, what sets an agent off and what it does (Leo
     // 2026-11-24: "having people be able to set up their own conditions for when autocloud will go off").
     "automations",
@@ -72,6 +69,8 @@ test("the categories are the approved ones, in order", () => {
     "mcpServers",
     // Settings > Extensions: each installed extension's own declared settings.
     "extensions",
+    // Settings > Cloud: what Cloud chats run on, Cloud Environments and Cloud Workspaces.
+    "cloud",
     // Keys: the keys agents keep and ask the person for (design/settings-keys.md).
     "keys",
     // Integrations: the integrations hub, linked accounts agents act through (Leo 2026-11-23: "an

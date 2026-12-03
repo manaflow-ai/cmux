@@ -88,7 +88,7 @@ pub(super) fn try_handle(
     let id = fields.remove("id");
     // Same-uid Unix alone is insufficient. Require the proved main app and
     // no terminal/agent binding, before parsing owner/CLI/key or any work.
-    if !mux.control_clients().is_unix(client)
+    if !mux.control_clients.is_unix(client)
         || mux.is_remote_client(client)
         || !origin_gate::is_user(mux, client)
         || !apps::user_origin_allowed(mux, client)
@@ -134,7 +134,7 @@ pub(super) fn try_handle(
     let owner = mux.clone();
     // Capture this owner's configured socket, but do not require it until
     // the kernel knows there is no durable receipt to replay.
-    let socket = mux.control_clients().agent_sessions.socket();
+    let socket = mux.control_clients.agent_sessions.socket();
     let output = writer.clone();
     let request_id = id.clone();
     let spawned = std::thread::Builder::new().name("mux-agent-cli-job".into()).spawn(move || {

@@ -366,13 +366,13 @@ pub(super) fn moving_begin_token(transfer_id: &str) -> Option<String> {
     is_begin_token(token).then(|| token.to_owned())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "auto_startup_tests.rs"]
 mod auto_startup_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "move_out_unlist_tests.rs"]
 mod move_out_unlist_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "restore_freeze_tests.rs"]
 mod restore_freeze_tests;
 #[path = "transfer_history.rs"]
@@ -649,7 +649,7 @@ impl Hub {
         }
         // A stopped chat moves (its bundle is its whole history); one that moved away never
         // does again.
-        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
+        if let Some(to) = session.meta().moved_to {
             return Err(moved_error(&to));
         }
         // An Auto chat changes machine only as a holder change in the Cloud store
@@ -701,7 +701,7 @@ impl Hub {
             None
         };
         // The wait may have outlasted the chat's stay here (another move took it meanwhile).
-        if let Some(to) = session.read_meta(|m| m.moved_to.clone()) {
+        if let Some(to) = session.meta().moved_to {
             return Err(moved_error(&to));
         }
         self.refuse_while_history_awaited(session)?;
@@ -977,7 +977,7 @@ impl Hub {
         }
         let files: Vec<Value> =
             files.into_iter().map(|(path, size)| json!({"path": path, "size": size})).collect();
-        let schema = if session.read_meta(|m| m.harness.clone()) == "cmux-harness" {
+        let schema = if session.meta().harness == "cmux-harness" {
             DURABLE_TRANSFER_SCHEMA
         } else {
             TRANSFER_SCHEMA
@@ -999,7 +999,7 @@ impl Hub {
         let settings = crate::user_settings::text();
         let memory = crate::memory_follow::outgoing(
             settings.as_deref(),
-            &session.read_meta(|m| m.session_env.clone()),
+            &session.meta().session_env,
             self.memory_route_back(),
         );
         if let Some(memory) = memory {
@@ -1032,7 +1032,7 @@ impl Hub {
     }
 
     /// A page of one of a move's bundle files.
-    pub(super) fn transfer_read(
+    fn transfer_read(
         &self,
         transfer_id: &str,
         path: &str,
@@ -1115,7 +1115,7 @@ impl Hub {
         Self::moving_as(session, transfer_id)?;
         // Committed already (by the source's own watch, or a retried commit). A stopped chat
         // is closed before its move, so the mark is where it went, not its status.
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.meta().moved_to.is_some() {
             return Ok(
                 json!({"sessionId": session.id, "transferId": transfer_id, "committed": true}),
             );
@@ -1146,7 +1146,7 @@ impl Hub {
         self.append(session, "mux", "transferred", moved);
         // Its close says where it went, outcome `moved`: recorded `daemon`/`unrecorded`, a lane's
         // old copy read `unfinished`, and lane-deaths restarted it on the machine it had left.
-        let why = moved_close_why(&to, &session.read_meta(|m| m.name.clone()));
+        let why = moved_close_why(&to, &session.meta().name);
         self.kill_why(session, false, why).await?;
         self.note_shipped(session, transfer_id);
         transfer_precopy::forget_prepared(&dir);
@@ -1186,7 +1186,7 @@ impl Hub {
         let current = require_valid_epoch(session)?;
         require_epoch(current, epoch)?;
         Self::moving_as(session, transfer_id)?;
-        if session.read_meta(|m| m.moved_to.clone()).is_some() {
+        if session.meta().moved_to.is_some() {
             return Err(transfer_error(
                 "closed",
                 "the move committed; the chat lives on the target",
@@ -1278,10 +1278,96 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "transfer_out_fencing_tests.rs"]
-mod fencing_tests;
+#[cfg(test)]
+mod fencing_tests {
+    use super::*;
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "transfer_out_after_turn_wait_tests.rs"]
-mod after_turn_wait_tests;
+    #[test]
+    fn a_tool_call_runs_unless_it_only_waits_on_a_permission() {
+        let mut doing = super::super::activity::TurnActivity::default();
+        assert!(!tool_runs(&doing, &[]), "no tool call: a move may stop the turn");
+        doing.open_tools.insert("t-1".into());
+        assert!(tool_runs(&doing, &[]), "a call in flight runs");
+        let asked = json!({"toolCall": {"toolCallId": "t-1"}});
+        assert!(!tool_runs(&doing, &[("r".into(), asked.clone())]), "it waits on the person");
+        doing.open_tools.insert("t-2".into());
+        assert!(tool_runs(&doing, &[("r".into(), asked)]), "another call runs beside it");
+        let past = super::super::activity::TurnActivity { open_past_cap: 1, ..Default::default() };
+        assert!(tool_runs(&past, &[]), "a call past the id cap runs");
+    }
+
+    #[test]
+    fn a_delayed_owner_is_rejected_for_every_transfer_write_path() {
+        // The four protocol operations all use the same fencing predicate. Keep this table
+        // explicit so a new endpoint cannot silently accept an old host's epoch.
+        for operation in ["read", "write", "commit", "abort"] {
+            let error = require_epoch(9, Some(8)).expect_err(operation);
+            assert!(error.message.contains("transfer.stale_epoch"));
+        }
+    }
+
+    #[test]
+    fn transfer_epoch_marker_survives_resume_and_only_moves_forward() {
+        let dir = std::env::temp_dir().join(format!("acpmux-epoch-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("epoch"), "4").unwrap();
+        assert_eq!(transfer_epoch(&dir).unwrap(), 4);
+        // A resumed owner can never accept the old epoch after a retry increments it.
+        assert!(require_epoch(5, Some(4)).is_err());
+        assert!(require_epoch(5, Some(5)).is_ok());
+        assert!(reject_stale_epoch(4, 5).is_ok());
+        assert!(reject_stale_epoch(5, 4).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn malformed_epoch_marker_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("acpmux-epoch-bad-{}", uuid::Uuid::now_v7()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("epoch"), "not-an-epoch").unwrap();
+        assert!(transfer_epoch_marker(&dir).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn epoch_parser_distinguishes_legacy_missing_from_malformed() {
+        assert_eq!(parse_epoch(None).unwrap(), None);
+        assert_eq!(parse_epoch(Some(&json!(7))).unwrap(), Some(7));
+        assert!(parse_epoch(Some(&json!("7"))).is_err());
+        assert!(parse_epoch(Some(&json!(null))).is_err());
+    }
+
+    #[test]
+    fn concurrent_transfer_claims_have_one_winner() {
+        use std::sync::{Arc, Mutex};
+        let moving = Arc::new(Mutex::new(None));
+        let mut threads = Vec::new();
+        for id in ["first", "second"] {
+            let moving = moving.clone();
+            threads.push(std::thread::spawn(move || {
+                let mut moving = moving.lock().unwrap();
+                claim_transfer(&mut moving, id)
+            }));
+        }
+        let winners = threads.into_iter().filter_map(|t| t.join().ok()).filter(|won| *won).count();
+        assert_eq!(winners, 1);
+    }
+}
+
+#[cfg(test)]
+mod after_turn_wait_tests {
+    use super::{AFTER_TURN_WAIT, after_turn_wait};
+    use serde_json::json;
+    use std::time::Duration;
+
+    /// Item C: the mover's `--timeout` bounds the daemon's wait for the turn, never past 15 min.
+    #[test]
+    fn the_movers_timeout_bounds_the_wait_for_the_turn() {
+        assert_eq!(after_turn_wait(&json!({})), AFTER_TURN_WAIT);
+        assert_eq!(
+            after_turn_wait(&json!({"afterTurnTimeoutMs": 30_000})),
+            Duration::from_secs(30)
+        );
+        assert_eq!(after_turn_wait(&json!({"afterTurnTimeoutMs": u64::MAX})), AFTER_TURN_WAIT);
+    }
+}

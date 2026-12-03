@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `status` answers while a slow writer holds a lock that request tasks take: a chat's append
 //! lock, the outbox's book (`crate::worker_lock`; Leo's daemon, 2026-11-22).
 

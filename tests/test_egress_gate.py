@@ -23,9 +23,8 @@ comments, tests, mocks and Rust #[cfg(test)] modules left out the same way.
 
 On a pull request (CMUX_GUARDS_BASE_SHA set) it reads only the files the change touched, at the base and at the
 head (tests/guard_delta.py), plus every file whose entry in egress_ungated.json the change edited, and reports the
-problems those files have at the head that they did not have at the base, and any entry the change raised over the
-base's (the list only shrinks, so a `--write` on a stale base cannot list again a site the base gated). A site is
-counted in its own file, so nothing else can change. A change to RULES scans everything, as does a branch's own run.
+problems those files have at the head that they did not have at the base. A site is counted in its own file, so
+nothing else can change. A change to RULES scans everything, as does a branch's own run.
 
 Run it: python3 tests/test_egress_gate.py. Rewrite the list after moving sites to the gate: --write.
 Print the count: --json.
@@ -134,21 +133,7 @@ def change_problems(base: str, paths: list[str], listed: dict[str, dict[str, int
                     {r: listed[r] for r in rels if r in listed})
     was = set(problems(found_in(guard_delta.blobs_at(base, rels, root, errors="replace")),
                        {r: base_listed[r] for r in rels if r in base_listed}))
-    return [p for p in head if p not in was] + growth(base_listed, listed)
-
-
-def growth(base_listed: dict[str, dict[str, int]], listed: dict[str, dict[str, int]]) -> list[str]:
-    """The list only shrinks: an entry the change raised over the base's. A `--write` run on a stale base puts back
-    entries the base had already gated (#61530 re-listed 7 sites #61822 had moved to the gate, so base went red); the
-    head's own files agree with that stale list, so only the list's growth shows it."""
-    out = []
-    for rel in sorted(listed):
-        for form, n in sorted(listed[rel].items()):
-            was = base_listed.get(rel, {}).get(form, 0)
-            if n > was:
-                out.append(f"{rel}: the change lists {n - was} more {form} site(s) than the base does: the list only "
-                           "shrinks; merge the base and rerun --write, or make the client through the gate")
-    return out
+    return [p for p in head if p not in was]
 
 
 def check(root: Path = ROOT, listed: dict[str, dict[str, int]] | None = None) -> list[str]:
@@ -216,23 +201,6 @@ def write(found: dict[str, dict[str, int]]) -> None:
         **summary(found), "files": found}, indent=1) + "\n")
 
 
-def bundle_mode_cases() -> tuple[tuple[list[str], list[str]], tuple[list[str], list[str]]]:
-    """(enforce ids, unset ids) from the Rust gate's bundle_mode test and the Swift gate's bundleMode test."""
-    rust = (ROOT / "cmux-tui/crates/cmux-egress/src/tests.rs").read_text()
-    body = rust[rust.find("fn a_bundle_id_names_its_build_channel_mode"):]
-    arrays = re.findall(r"for id in \[(.*?)\]", body, re.S)[:2]
-    swift = (ROOT / "Packages/Shared/CmuxEgress/Tests/CmuxEgressTests/CmuxEgressTests.swift").read_text()
-    sbody = swift[swift.find("func aBundleIDNamesItsBuildChannelMode"):]
-    sarrays = [re.search(rf"let {n} = \[(.*?)\]", sbody, re.S) for n in ("enforced", "unset")]
-
-    def ids(text: str) -> list[str]:
-        return re.findall(r'"([^"]*)"', text)
-
-    r = tuple(ids(a) for a in arrays) if len(arrays) == 2 else ([], [])
-    sw = tuple(ids(m.group(1)) if m else [] for m in sarrays)
-    return r, sw  # type: ignore[return-value]
-
-
 class EgressGate(unittest.TestCase):
     def test_no_new_ungated_site(self):
         bad = check()
@@ -261,15 +229,6 @@ class EgressGate(unittest.TestCase):
         self.assertEqual(swift_gate_hosts(), sorted(gate_hosts()),
                          "CmuxEgress/EgressHosts.swift differs from cmux-egress/hosts.txt: edit it to match "
                          "(it is hand-kept, sorted, one host per line)")
-
-    def test_the_swift_and_rust_gates_name_the_same_mode_per_bundle_id(self):
-        rust, swift = bundle_mode_cases()
-        self.assertTrue(rust[0] and rust[1], "cmux-egress tests: a_bundle_id_names_its_build_channel_mode not found")
-        for want, name in ((0, "enforce"), (1, "nil")):
-            missing = sorted(set(rust[want]) - set(swift[want]))
-            self.assertFalse(missing, f"CmuxEgressTests.aBundleIDNamesItsBuildChannelMode lacks the Rust gate's "
-                                      f"{name} ids {missing}: CmuxEgress.bundleMode and cmux-egress bundle_mode "
-                                      f"must name one mode per macOS bundle id")
 
     def test_a_connects_row_outside_the_generated_table_fails(self):
         doc = DOC.read_text()
@@ -313,12 +272,6 @@ class Matcher(unittest.TestCase):
         self.assertEqual(len(problems({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(len(problems({}, {"a.rs": {"ureq": 1}})), 1)
         self.assertEqual(problems({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 1}}), [])
-
-    def test_the_list_only_grows_back_with_a_failure(self):
-        self.assertEqual(len(growth({}, {"a.rs": {"ureq": 1}})), 1)
-        self.assertEqual(len(growth({"a.rs": {"ureq": 1}}, {"a.rs": {"ureq": 2}})), 1)
-        self.assertEqual(growth({"a.rs": {"ureq": 2}}, {"a.rs": {"ureq": 1}}), [])
-        self.assertEqual(growth({"a.rs": {"ureq": 1}}, {}), [])
 
 
 if __name__ == "__main__":

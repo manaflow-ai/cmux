@@ -34,30 +34,10 @@ fn idempotency_key(id: &str) -> String {
     }
 }
 
-/// The hub key of the forward of message `message_id` to `to` (`mesh_relay.rs`
-/// `forward_moved`): one post per message and destination, so a lease of the same message again
-/// (a lost ack, a restart) posts nothing new. A key the hub takes ([`idempotency_key`]): `to` is
-/// `HOST/SESSION`, and the hub answered 400 to the raw `MESSAGE~moved~HOST/SESSION`, so every
-/// forward of a moved chat's message was refused and its text lost (the super-highway ring's 71
-/// "the forward was refused: the hub answered 400" bounces, 2026-11-28 22:04Z).
-pub(crate) fn forward_key(message_id: &str, to: &str) -> String {
-    idempotency_key(&format!("{message_id}~moved~{to}"))
-}
-
-/// Whom `target` names: `HOST/ID`, `HOST/NAME`, a bare session id, or a bare name.
+/// Whom `target` names: `HOST/ID`, `HOST/NAME`, or a bare name.
 fn recipient(target: &str) -> Target {
     if target.starts_with('@') {
         return Target { team_address: Some(target.to_owned()), ..Target::default() };
-    }
-    // A bare session id, as `acpmux ls` prints a peer's or a hub-listed session's `sessionId`,
-    // goes as that id: the hub matches `name` only against names (cmux-platform `Core.ts`
-    // `resolveTarget`), so the id sent as a name matched nothing and came back
-    // `mesh.unknown_recipient` for a session `ls` showed running (2026-11-29, leo-relay's send to
-    // lane-host-b's 01a223d7-..., dead letter 01a225be-...). `send_check::bare_id`
-    // qualifies it to `HOST/ID` only when the hub's book answers within its wait; this holds
-    // when it does not.
-    if uuid::Uuid::try_parse(target).is_ok() {
-        return Target { session_id: Some(target.to_owned()), ..Target::default() };
     }
     match target.split_once('/') {
         // `HOST/ID` names that session by its id (session ids are UUIDs), as a read does
@@ -75,18 +55,13 @@ fn recipient(target: &str) -> Target {
 /// Whom `target` names at the hub, as [`recipient`] says, but a chat the hub lists by its
 /// handle (`HOST/Mango`, `Mango`) by its machine and id: the hub matches names only, and a
 /// handle is no name there (`Hub::mesh_book_handle`).
-/// A bare session id goes by that id, on the one machine the book lists it on when it does.
 fn recipient_in(hub: &Hub, target: &str) -> Target {
     if !target.starts_with('@')
         && let Some((host, id)) = hub.mesh_book_handle(target)
     {
         return Target { session_id: Some(id), host: Some(host), ..Target::default() };
     }
-    let mut to = recipient(target);
-    if to.session_id.as_deref() == Some(target) {
-        to.host = hub.mesh_book_host(target);
-    }
-    to
+    recipient(target)
 }
 
 /// Whom the relay reaches for `target` while its peer's link is down: the session the peer's
@@ -275,7 +250,7 @@ pub(super) async fn post_or_queue(
         Err(e) if crate::mesh_retry::transient(&e, true) => {
             Posted::Queue { why: waiting_reason(&e), post: message, unreached: e.never_reached() }
         }
-        Err(e) => Posted::Answered(Err(refusal(target, &message.to, e))),
+        Err(e) => Posted::Answered(Err(refusal(target, e))),
     }
 }
 
@@ -502,7 +477,7 @@ pub(super) async fn send(
     // out (the hub's `retryAfterSeconds`) rather than failing the send.
     let receipt = crate::mesh_retry::retry_send(|| mesh.send(&message))
         .await
-        .map_err(|e| refusal(target, &message.to, e))?;
+        .map_err(|e| refusal(target, e))?;
     if target.starts_with('@') {
         super::team::remember_sender(hub, conn, &receipt.message_id, target)?;
     } else {
@@ -608,22 +583,16 @@ fn status_of(receipt: &Receipt, target: &str) -> Value {
     })
 }
 
-/// The hub's refusal as this daemon's own. Its `mesh.unknown_recipient` says the hub matched no
-/// live session to the fields `to` asked by, which the text names, not that none exists
-/// (`hub::dead_letters::advice`).
-fn refusal(target: &str, to: &Target, e: HubError) -> RpcError {
+/// The hub's refusal as this daemon's own.
+fn refusal(target: &str, e: HubError) -> RpcError {
     if target.starts_with('@') {
         return RpcError::invalid_params(format!("team message was refused: {e}")).with_data(
             json!({"reason": e.code.as_deref().unwrap_or("team.refused"), "address": target}),
         );
     }
     match e.code.as_deref() {
-        Some("mesh.unknown_recipient") => RpcError::invalid_params(format!(
-            "no session: {target} (the mesh hub matched no live session when asked by {}; \
-             `acpmux resolve {target}` shows what this machine lists)",
-            crate::hub::dead_letters::asked_as(to)
-        ))
-        .with_data(json!({"reason": "no_session", "session": target})),
+        Some("mesh.unknown_recipient") => RpcError::invalid_params(format!("no session: {target}"))
+            .with_data(json!({"reason": "no_session", "session": target})),
         Some("mesh.ambiguous") => RpcError::invalid_params(format!(
             "{target:?} names sessions on several hosts; send to HOST/{target}"
         ))
@@ -655,6 +624,6 @@ pub(super) fn valid_team_address(address: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_send_tests.rs"]
 mod tests;

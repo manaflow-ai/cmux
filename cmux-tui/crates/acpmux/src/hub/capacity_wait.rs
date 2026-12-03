@@ -34,11 +34,6 @@ pub(crate) fn of(
 ) -> Option<CapacityWait> {
     let failed = last.filter(|l| l.get("status").and_then(Value::as_str) == Some("failed"));
     let error = failed.and_then(|l| l.get("errorText")).and_then(Value::as_str).unwrap_or_default();
-    // A route whose upstream account needs reauth is no capacity wait, even under a continuation
-    // scheduled as capacity before this reading (`turn_errors::is_route_account_signed_out`).
-    if super::turn_errors::is_route_account_signed_out(error) {
-        return None;
-    }
     let cut_by = (!error.is_empty())
         .then(|| super::turn_errors::resume_cause(error, error).and_then(RetryReason::from_cause))
         .flatten();
@@ -74,6 +69,6 @@ pub(crate) fn paused_line(wait: &Value) -> Option<String> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "capacity_wait_tests.rs"]
 mod tests;

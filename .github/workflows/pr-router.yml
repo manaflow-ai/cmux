@@ -44,8 +44,8 @@ concurrency:
   cancel-in-progress: ${{ !(github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('{0}', vars.CI_PR_ROUTER_HANDOFF_QUEUE) != '0') }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   route:
@@ -57,10 +57,7 @@ jobs:
     # re-ran it and the head stayed pending until a push) or the base (its diff moved).
     # Every other edit skips here with no runner. Each callee's own job `if:` still skips the edits it
     # does not read, so an edit routed for one callee starts no runner in another.
-    # A title edit that makes it a fix, or stops it being one, re-judges cmux/ui-proof: its fix-title rule
-    # (scripts/ci/ui_proof_verdict.py FIX_TITLE) reads the title, and before this a retitle never reached it
-    # (cmux#66469, 2026-11-29). startsWith is case-insensitive in Actions expressions.
-    if: ${{ (github.event.action != 'edited' || github.event.changes.base || github.event.changes.title && (startsWith(github.event.pull_request.title, 'fix') || startsWith(github.event.changes.title.from, 'fix') || startsWith(github.event.pull_request.title, 'hotfix') || startsWith(github.event.changes.title.from, 'hotfix') || startsWith(github.event.pull_request.title, 'bugfix') || startsWith(github.event.changes.title.from, 'bugfix')) || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ (github.event.action != 'edited' || github.event.changes.base || (github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:') || contains(github.event.pull_request.body, 'Classic API change:') || contains(github.event.changes.body.from, 'Classic API change:') || contains(github.event.pull_request.body, 'Swift-growth:') || contains(github.event.changes.body.from, 'Swift-growth:') || contains(github.event.pull_request.body, 'Visual:') || contains(github.event.changes.body.from, 'Visual:') || contains(github.event.pull_request.body, 'Visible-UI:') || contains(github.event.changes.body.from, 'Visible-UI:')))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
     env:
@@ -107,10 +104,6 @@ jobs:
       machine_channel_lto: ${{ steps.machine-channel.outputs.lto }}
       machine_channel_artifact_prefix: ${{ steps.machine-channel.outputs.artifact_prefix }}
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 5 * 60 ))" >> "$GITHUB_ENV"'
-
       - name: Checkout the router (the merge commit and the base tip)
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -131,7 +124,6 @@ jobs:
             scripts/ci/workflow_paths_cover_inputs.py
             scripts/ci/gh_expressions.py
             scripts/ci/head_tier.py
-            scripts/ci/pr_author.py
             scripts/ci/deadline_http.py
             scripts/ci/fast_track.py
             scripts/ci/risk_tier.py
@@ -151,11 +143,8 @@ jobs:
             scripts/cmux-next/cmux-tui-build-profiles.json
             scripts/cmux-next/cmux-tui-tree-inputs.txt
             ci/steps.toml
-            ci/steps.d/
-            ci/test-reads.txt
             .github/workflows/
             .gitmodules
-            scripts/ci/github_refusal.py
           sparse-checkout-cone-mode: false
       # A workflow whose reusable-workflow call asks for more permissions than its caller grants fails at startup on
       # every run, and a startup failure posts no check: #55503 merged green over two such calls to base-coalesce.yml
@@ -247,9 +236,6 @@ jobs:
           # A head that reaches no iOS target skips pr-pipeline.yml's ios fast verdict runner (pr_router.py
           # ios_fast_skip); 0 starts it on every pipeline.
           CI_IOS_FAST_ROUTER_SKIP: ${{ vars.CI_IOS_FAST_ROUTER_SKIP || '1' }}
-          # 1 (unset: as before) runs the ios fast verdict of a ready-to-land pull request only on the event that adds
-          # the label, not on each later push (pr_router.py ios_fast_at_land); cmux/ios-fast waits there for land's label.
-          CI_IOS_FAST_AT_LAND: ${{ vars.CI_IOS_FAST_AT_LAND }}
           # 0 turns the UI proof gate off (scripts/ci/ui_proof_verdict.py); cmux/ui-proof then posts success.
           CI_UI_PROOF: ${{ vars.CI_UI_PROOF }}
           # Heavy jobs run only on the event that hands a head to land (head_tier.py's heavy-at-land rule); 0 turns that off.
@@ -259,8 +245,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # Spares for a spent job-token hour (head_tier.read_with_spares): the App read token, then the pool tokens.
           CI_ROUTER_READ_TOKENS: ${{ steps.route-read-token.outputs.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          # Read on the App's own hour first, off the repository's shared GITHUB_TOKEN hour (head_tier.READ_FIRST_VAR).
-          CI_ROUTER_READ_FIRST: ${{ steps.route-read-token.outputs.token }}
         run: python3 -I scripts/ci/pr_router.py route
       # "does the machine channel need this commit", answered here: two tree keys from this checkout's git trees
       # (cmux_tui_tree_key.py reads no blob but the inputs list). It was a runner of its own with a fetch-depth 200
@@ -363,10 +347,7 @@ jobs:
               # installation without statuses: write on this repo) never posts here; it does not count as tried, so
               # it cannot keep the others' spent budgets from the wait below (job 140277453358, 2026-11-27 02:34Z:
               # both pool tokens answered that while cmux-bot and the job token were rate limited).
-              # A dead credential ("Bad credentials", HTTP 401) is the same: it never posts, so it is not tried (job
-              # 141205394949, 2026-11-29 02:51Z: both pool tokens answered 401, which kept the near-reset wait off).
-              if { grep -qi "not accessible by integration" "$err" || grep -qi "bad credentials\|HTTP 401" "$err"; } \
-                  && ! grep -qi "rate limit" "$err"; then
+              if grep -qi "not accessible by integration" "$err" && ! grep -qi "rate limit" "$err"; then
                 tried=$((tried - 1))
                 continue
               fi
@@ -386,12 +367,6 @@ jobs:
               [ "$wait_s" -ge 5 ] || wait_s=5
               if [ "$waited" = 0 ] && [ "$wait_s" -le "$max_wait" ]; then
                 echo "every token is rate-limited; the first budget resets in ${wait_s} s: waiting once"
-                # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
-                if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
-                  until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
-                  echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-                  exit 1
-                fi
                 sleep "$wait_s"
                 waited=1
                 continue
@@ -410,41 +385,17 @@ jobs:
           if [ "$tried" -gt 0 ] && [ "$limited" = "$tried" ] && [ -n "$reset" ]; then
             after=" after $(date -u -d "@$reset" +%H:%M:%SZ)"
           fi
-          # Past the reset bound with every token rate-limited, the land tier status post job (LAND_STATUS_LIMIT_GREEN)
-          # ends green with a warning: a red here was a false red a rerun turned green (10 of 34 cmux false reds
-          # 2026-11-29 00:45-04:45Z). The gate holds without it: land-judge reads this job having run with no
-          # cmux/land-tier at the head as gated (land_tier.CMUX_POSTER) and labels or pulses so a fresh run posts.
-          # Any other failure (a refused description, a 5xx past its rounds, no token at all) stays red.
-          if [ "${LAND_STATUS_LIMIT_GREEN:-0}" = 1 ] && [ "$tried" -gt 0 ] && [ "$limited" = "$tried" ]; then
-            echo "::warning::cmux/land-tier ($STATE) was not posted at $SHA: every token is rate-limited (last: $last); land-judge holds this head as land-tier pending until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
-            exit 0
-          fi
           echo "::error::cmux/land-tier ($STATE) was not posted at $SHA (last: $last): its land waits on the last state posted there until a post gets through (rerun${after}: gh run rerun $GITHUB_RUN_ID --failed)"
           exit 1
       # `cmux/ios-fast` (pr_router.py ios_status): success at once on a head that touches nothing iOS builds, so a
       # ruleset can require it; pending on an iOS-affecting head until ios-fast-status posts its verdict. Leo,
       # 2026-11-26 22:32Z: "how can those breaks be prevented in the future?"
-      # The pool secrets are pushed by the key home every 15 min with 40 min to go; when its pushes stop, both answer
-      # 401 and a spent job-token hour leaves no one to post (2026-11-30 04:20Z-06:41Z: 7 ios fast verdict status
-      # reds, rerun green). The cmux-bot App's own hour, minted here, is the spare that needs no push.
-      - name: Mint the cmux-bot spare token
-        id: status-spare-token
-        if: ${{ github.event.pull_request.head.repo.full_name == github.repository && vars.CMUX_BOT_APP_ID != '' && (steps.route.outputs.ios_status != '' || steps.route.outputs.ui_status != '') }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
       - name: Post the iOS fast verdict status
         if: ${{ steps.route.outputs.ios_status != '' && github.event.pull_request.head.repo.full_name == github.repository }}
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -459,7 +410,7 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         env:
-          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }} ${{ steps.status-spare-token.outputs.token }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -470,9 +421,8 @@ jobs:
   land-tier-status:
     # Runs only when the route job's post did not get through (spent budget, a refused description): when every
     # token is rate-limited it waits for the first budget reset only if that is within 10 minutes (read from
-    # GET /rate_limit), else stops at once instead of sleeping on a runner (the route job keeps #60544's 0 s: no wait); one short retry covers 5xx.
-    # A rate-limit-only refusal past that bound ends green with a warning (land-judge gates a head where this job ran
-    # with no status); any other failure fails red when it still cannot, so the PR shows a red check instead of a `pending` that nothing will move. `gh run rerun --failed`
+    # GET /rate_limit), else fails at once instead of sleeping on a runner (the route job keeps #60544's 0 s: no wait); one short retry covers 5xx; it fails red when it
+    # still cannot, so the PR shows a red check instead of a `pending` that nothing will move. `gh run rerun --failed`
     # posts it again. Same script as the route job's step (the land-tier-post anchor).
     name: land tier status post
     needs: [route]
@@ -482,10 +432,6 @@ jobs:
     permissions:
       statuses: write
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 14 * 60 ))" >> "$GITHUB_ENV"'
-
       - name: Mint the land tier status token
         id: land-status-token
         if: ${{ vars.CMUX_BOT_APP_ID != '' }}
@@ -513,9 +459,6 @@ jobs:
           # a near reset (the hourly cmux-bot refill) is worth 10 minutes of one runner: each one it
           # waits out is a land tier false red that would need a manual rerun (ledger 11-26..11-27).
           LAND_STATUS_MAX_WAIT_S: '600'
-          # past that bound a rate-limit-only refusal ends green with a warning; land-judge gates the head on this
-          # job having run with no status (leo-workspace land_tier.CMUX_POSTER)
-          LAND_STATUS_LIMIT_GREEN: '1'
         run: *land-tier-post
 
   machine-channel-pr-head:
@@ -548,8 +491,7 @@ jobs:
   size-budget:
     name: cmux-next size budget
     needs: [route, compile-preflight]
-    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (!cancelled() && !failure() && needs.compile-preflight.result == 'success' && (contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-size-budget.yml'))) }}
+    if: ${{ !cancelled() && !failure() && needs.compile-preflight.result == 'success' && (contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-size-budget.yml')) }}
     uses: ./.github/workflows/cmux-next-size-budget.yml
     with:
       web_bundle_key: ${{ needs.compile-preflight.outputs.web_bundle_key }}
@@ -558,22 +500,6 @@ jobs:
     permissions:
       contents: read
       id-token: write
-
-  cmux-next-pane-transport-bench:
-    name: cmux-next pane transport bench
-    needs: route
-    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-pane-transport-bench.yml') }}
-    uses: ./.github/workflows/cmux-next-pane-transport-bench.yml
-    permissions:
-      contents: read
-
-  cmux-next-ui-shells:
-    name: ui shells build
-    needs: route
-    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-ui-shells.yml') }}
-    uses: ./.github/workflows/cmux-next-ui-shells.yml
-    permissions:
-      contents: read
 
   cmux-next-sidebar-bench:
     name: cmux-next sidebar bench
@@ -586,8 +512,7 @@ jobs:
   swift-logic-ratchet:
     name: Swift logic ratchet
     needs: route
-    # Agent gate: a person's pull request skips it (Leo 2026-11-29, scripts/ci/pr_author.py).
-    if: ${{ (!startsWith(github.event_name, 'pull_request') || (github.event.pull_request.user.type == 'Bot' || endsWith(github.event.pull_request.user.login, '[bot]') || github.event.pull_request.user.login == 'teamleaderleo' || startsWith(github.event.pull_request.head.ref, 'lane/'))) && (contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-acpmux-protocol.yml')) }}
+    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'swift-acpmux-protocol.yml') }}
     uses: ./.github/workflows/swift-acpmux-protocol.yml
     with:
       check: ratchet
@@ -633,25 +558,6 @@ jobs:
     permissions:
       contents: read
 
-  cmux-chat-index-bench:
-    name: chat index bench
-    # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
-    # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-chat-index-bench.yml') }}
-    uses: ./.github/workflows/cmux-chat-index-bench.yml
-    permissions:
-      contents: read
-  cmux-relay-bench:
-    name: relay bench
-    # Cheap gate: starts after fast gates and not when they failed (fast-gates-fail-fast never cancels this run).
-    # Why: docs/ci/cmux-next-workflow-notes.md#note-cheap-gate
-    needs: [route, fast-gates]
-    if: ${{ !cancelled() && needs.route.result == 'success' && (needs.fast-gates.result != 'failure' || github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_HEAD_FAIL_FAST) == '0') && contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-relay-bench.yml') }}
-    uses: ./.github/workflows/cmux-relay-bench.yml
-    permissions:
-      contents: read
-
   nightly-pr-build:
     name: nightly pr build
     needs: route
@@ -668,24 +574,6 @@ jobs:
     needs: route
     if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-setup-check.yml') }}
     uses: ./.github/workflows/first-run-setup-check.yml
-    permissions:
-      contents: read
-
-  first-run-decisions-check:
-    name: first run decisions check
-    needs: route
-    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'first-run-decisions-check.yml') }}
-    uses: ./.github/workflows/first-run-decisions-check.yml
-    # pull-requests: write is the post job's, which puts the count in the PR's cmux status comment.
-    permissions:
-      contents: read
-      pull-requests: write
-
-  cmux-next-cef-shim-compile:
-    name: cmux next cef shim compile
-    needs: route
-    if: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-cef-shim-compile.yml') }}
-    uses: ./.github/workflows/cmux-next-cef-shim-compile.yml
     permissions:
       contents: read
 
@@ -737,9 +625,6 @@ jobs:
       source_ref: ${{ github.sha }}
       validate_live_base: true
       force_web: ${{ contains(fromJSON(needs.route.outputs.table || '[]'), 'web-browser') }}
-      # The bundles' only readers here: size-budget and web-pipeline (their `if:`s, start and table). Without them it
-      # validates the live base and uploads no artifact (the callee's publish input).
-      publish: ${{ contains(fromJSON(needs.route.outputs.start || '[]'), 'cmux-next-size-budget.yml') || (contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml') && contains(fromJSON(needs.route.outputs.table || '[]'), 'web-browser')) }}
     permissions:
       contents: read
       id-token: write
@@ -782,7 +667,6 @@ jobs:
     secrets:
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
-      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
     permissions:
       contents: read
       # The ios job's picker reads the queue and its runs (scripts/ci/ios_runner_pool.py).
@@ -808,7 +692,6 @@ jobs:
     secrets:
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
-      BASE_RED_READ_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN }}
     permissions:
       contents: read
       # The ios job's picker reads the queue and its runs (scripts/ci/ios_runner_pool.py).
@@ -824,24 +707,17 @@ jobs:
   # land handoff's run; one it started always gets a post, so its pending is never orphaned (cmux#57010).
   ios-fast-status:
     name: ios fast verdict status
-    needs: [route, fast-gates, pipeline]
-    # A head whose runner the route skipped (ios_fast_skip: CI_IOS_FAST_AT_LAND defers it to land's label) keeps the
-    # route's pending, which names that label: this job would post `error` for a verdict that was never to run.
-    if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && needs.route.outputs.ios_fast_skip != 'true' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
+    needs: [route, pipeline]
+    if: ${{ !cancelled() && needs.route.outputs.ios_status == 'pending' && (needs.pipeline.result != 'skipped' || contains(fromJSON(needs.route.outputs.start || '[]'), 'pr-pipeline.yml')) && github.event.pull_request.head.repo.full_name == github.repository }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # Long enough to wait out an hourly budget window: a post refused for every token's rate limit waits for the
-    # soonest reset (scripts/ci/ios_fast_verdict.py post_status) instead of going red at 240 s while the reset is
-    # 5-25 min out (8 false reds in the 24 h to 2026-11-30 11Z; jobs 141764218409, 141701361944, 141697724686).
-    timeout-minutes: 65
+    timeout-minutes: 5
     env:
-      GH_HTTP_DEADLINE_S: "3840"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
+      GH_HTTP_DEADLINE_S: "240"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
     permissions:
       contents: read
       statuses: write
       issues: read
       pull-requests: read
-      # The post names the fast gate that failed from this run's jobs.
-      actions: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
@@ -855,33 +731,16 @@ jobs:
             scripts/ci/gh_http.py
             scripts/ci/deadline_http.py
             ci/steps.toml
-            ci/steps.d/
-            ci/test-reads.txt
             .gitmodules
           sparse-checkout-cone-mode: false
           persist-credentials: false
-      # The cmux-bot App's own REST budget, as the land tier and fast-gates statuses post with: the job's
-      # GITHUB_TOKEN draws on the repository's hour, which every workflow drains.
-      - name: Mint the status token
-        id: status-token
-        if: ${{ vars.CMUX_BOT_APP_ID != '' }}
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-statuses: write
       - name: Post the verdict
         env:
-          TOKENS: ${{ steps.status-token.outputs.token }} ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
+          TOKENS: ${{ github.token }} ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           PIPELINE: ${{ needs.pipeline.result }}
-          FAST_GATES: ${{ needs.fast-gates.result }}
           RUN: ${{ needs.pipeline.outputs.ios_fast_run }}
           VERDICT: ${{ needs.pipeline.outputs.ios_fast_verdict }}
           SUMMARY: ${{ needs.pipeline.outputs.ios_fast_summary }}
@@ -893,14 +752,7 @@ jobs:
           # when it posts a record, so a head proved after the pipeline still turns green.
           NEED_PROOF: ${{ format('{0}', vars.CI_IOS_VERIFY_PROOF) != '0' }}
         run: |
-          if [ "$PIPELINE" = skipped ] && [ "$FAST_GATES" = failure ]; then
-            # Name the red gate: "pr pipeline did not start" read as an iOS failure on a head with no iOS change
-            # (cmux#68795: the cmux-tui compile timed out at 25 min and ios-fast showed red for it).
-            gate=$(gh api "repos/$REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-              --jq '[.jobs[] | select(.conclusion == "failure" and (.name | startswith("cmux-next fast gates / ")) and (.name | test("fail-fast") | not)) | .name | ltrimstr("cmux-next fast gates / ")] | first // empty' 2>/dev/null || true)
-            gate="${gate:-unnamed}"; gate="${gate:0:60}"
-            state=error; desc="No verdict: fast gate '$gate' failed, so the iOS build did not start; rerun it"
-          elif [ "$PIPELINE" = skipped ]; then
+          if [ "$PIPELINE" = skipped ]; then
             state=error; desc="No verdict: the pr pipeline did not start on this head (fast gates red, or skipped); rerun it"
           elif [ "$RUN" = false ]; then
             # A head that already passed on the same iOS inputs (scripts/ci/ios_fast_verdict.py reuse) says so.
@@ -920,9 +772,6 @@ jobs:
             if [ "$pstate" != success ]; then state="${pstate:-error}"; desc="Build passed; ${pdesc}"; fi
           fi
           python3 -I scripts/ci/ios_fast_verdict.py status "$state" "$desc"
-          # The row mirrors the posted verdict: a red `cmux/ios-fast` beside a green status row read as two answers
-          # (cmux#65265, cmuxterm-hq#40986 finding 3). Only `failure`: its verdict job is already red, so no new red.
-          if [ "$state" = failure ]; then echo "::error::cmux/ios-fast posted failure: $desc"; exit 1; fi
 
   # `cmux/ui-proof` at a visual head (the route posted `pending`): the proof record a look at this head posted
   # (scripts/cmux-next/hot-verify.py look --record, ci/proof-record/README.md), its screens diffed against NIGHTLY,

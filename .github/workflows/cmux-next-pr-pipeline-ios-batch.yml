@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       only:
-        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict), or ios-macos (that leg alone). Empty: every job."
+        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict). Empty: every job."
         type: string
         default: ""
       base:
@@ -38,10 +38,6 @@ concurrency:
   # back-to-back probes) evicted or cancelled each other, and each lost call was dispatched again (cmux runs 45988834788, 45997396504).
   group: cmux-next-pr-pipeline-ios-batch${{ inputs.sha && format('-{0}-{1}', inputs.sha, inputs.only) || format('-{0}', github.run_id) }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}
   cancel-in-progress: false
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # pr-pipeline.yml's ios-runner: an idle owned simulator Mac first, Blacksmith macOS 26 on a re-run. The markers let
@@ -110,7 +106,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -118,7 +114,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -126,7 +122,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
   # pr-pipeline.yml's ios job: every ios step but ios-kit-macos, on the Mac ios-runner picked, one iPhone simulator,
   # with its fleet pool steps (the kit's push run had them on every merge: kit-tests' sim-pool steps, then
@@ -136,8 +132,8 @@ jobs:
     # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
     env:
       CI_RUN_ALONE_ON_RED: "1"
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
+      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default off).
+      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '0' }}
     needs: [ios-runner]
     if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 && needs.ios-runner.outputs.retry_runs_on || needs.ios-runner.outputs.runs_on) }}
@@ -265,8 +261,7 @@ jobs:
   # this job's name (a caller's `<suite> / ios macos` too).
   ios-macos:
     name: ios macos
-    # Why: a probe of a red `ios macos` (only ios-macos) runs this job alone, not the simulator leg too.
-    if: ${{ (inputs.only == '' || inputs.only == 'ios' || inputs.only == 'ios-macos') && github.repository == 'manaflow-ai/cmux' }}
+    if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     # pr-pipeline.yml's bound for the same job.
     timeout-minutes: 70
@@ -275,8 +270,8 @@ jobs:
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
       id-token: write
     env:
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
+      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default off).
+      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '0' }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
     steps:
@@ -394,7 +389,7 @@ jobs:
         with:
           name: kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.build.outputs.out }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           compression-level: 0
           if-no-files-found: error
       # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first and, on a no, is left

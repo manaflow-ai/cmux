@@ -21,11 +21,9 @@ public nonisolated struct SettingsRust {
     public static func call(_ op: String, _ request: JSONValue) throws -> JSONValue {
         let body = Array(request.compactText.utf8)
         var out = CmuxSettingsBytes(ptr: nil, len: 0)
-        let status = bridgeCall("settings." + op) {
-            op.withCString { operation in
-                body.withUnsafeBufferPointer { bytes in
-                    cmux_settings_call(operation, bytes.baseAddress, bytes.count, &out)
-                }
+        let status = op.withCString { operation in
+            body.withUnsafeBufferPointer { bytes in
+                cmux_settings_call(operation, bytes.baseAddress, bytes.count, &out)
             }
         }
         BridgeByteMeter.record(op, sent: body.count, received: out.len)

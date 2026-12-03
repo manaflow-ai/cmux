@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxInstallAuthCore
 import CryptoKit
 import Foundation
 
@@ -37,8 +37,8 @@ actor MacTeamAuthOwner: InstallAuthTransport {
             guard bearer == "test-session" else { throw Failure.invalidRequest }
             if body["op"] as? String == "user.ensure" { return try reply(["ok": true, "value": ["id": user, "stack_user_id": "stack_1"]]) }
             guard body["op"] as? String == "install.register", let params = body["params"] as? [String: Any],
-                  let jwk = params["public_jwk"] as? [String: String], let x = jwk["x"].flatMap({ Self.base64URL($0) }),
-                  let y = jwk["y"].flatMap({ Self.base64URL($0) }) else { throw Failure.invalidRequest }
+                  let jwk = params["public_jwk"] as? [String: String], let x = jwk["x"].flatMap(Data.init(base64URLEncoded:)),
+                  let y = jwk["y"].flatMap(Data.init(base64URLEncoded:)) else { throw Failure.invalidRequest }
             let point = Data([4]) + x + y
             if refusesKnownKeys, !knownKeys.insert(point).inserted {
                 return try reply(["ok": false, "error": ["code": "validation.invalid", "message": "this public key is already registered"]])
@@ -59,7 +59,7 @@ actor MacTeamAuthOwner: InstallAuthTransport {
         }
         guard path == "/v1/auth/token", let nonce = body["nonce"] as? String,
               let context = contexts.removeValue(forKey: nonce), body["install"] as? String == context.install,
-              let key = keys[context.install], let signature = (body["signature"] as? String).flatMap({ Self.base64URL($0) }) else { throw Failure.invalidRequest }
+              let key = keys[context.install], let signature = (body["signature"] as? String).flatMap(Data.init(base64URLEncoded:)) else { throw Failure.invalidRequest }
         let proof = signature.count == 64 ? try P256.Signing.ECDSASignature(rawRepresentation: signature) : try P256.Signing.ECDSASignature(derRepresentation: signature)
         guard key.isValidSignature(proof, for: Data((context.prefix + nonce).utf8)) else { throw Failure.invalidRequest }
         if let team = context.team, denied.contains(team) { return try reply(["code": "auth.forbidden"], status: 403) }
@@ -73,23 +73,5 @@ actor MacTeamAuthOwner: InstallAuthTransport {
         let payload = try JSONSerialization.data(withJSONObject: claims, options: [.sortedKeys]).base64URLEncoded
         return try reply(["access_token": "eyJhbGciOiJFUzI1NiJ9.\(payload).c2ln", "user": user, "install": context.install,
                           "team": team, "grant": "grant_1", "expires_at": Date().addingTimeInterval(600).timeIntervalSince1970 * 1000])
-    }
-
-    /// base64url with or without padding: the install key's `x`, `y` and signature (CmuxNextCloud has only the encoder
-    /// since the Mac stopped linking CmuxInstallAuthCore, #57047).
-    private static func base64URL(_ text: String) -> Data? {
-        var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while base.count % 4 != 0 { base += "=" }
-        return Data(base64Encoded: base)
-    }
-}
-
-/// The decoder CmuxInstallAuthCore lent this owner until the Mac stopped linking it (#57047); CmuxNextCloud's
-/// InstallSigners.swift brought only the encoder (`Data.base64URLEncoded`).
-fileprivate extension Data {
-    init?(base64URLEncoded text: String) {
-        var base = text.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
-        while base.count % 4 != 0 { base += "=" }
-        self.init(base64Encoded: base)
     }
 }

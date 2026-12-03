@@ -40,8 +40,7 @@
 #                         live with only the production Stack project (never with --upload)
 #   --unsigned            no distribution identity needed: archive unsigned and run the
 #                         binary checks only (no export, no validation)
-#   --skip-validate       skip `altool --validate-app` (with --upload: --internal-only only;
-#                         the upload validates the same)
+#   --skip-validate       skip `altool --validate-app`
 #   --upload              upload the validated IPA to cmux INTERNAL (off by default)
 #   --no-asc              build host without App Store Connect access: skip every ASC
 #                         call; needs --unsigned, --marketing-version and --build-number
@@ -80,10 +79,6 @@
 #                       the keychain that the profile authorizes)
 #   CMUX_MOBILE_BUILDS_ROOT     output root (default ~/cmux-mobile-builds)
 #   CMUX_MOBILE_SPM_CACHE       Swift package clones, kept between builds (default <root>/.cache/spm)
-#   CMUX_MOBILE_COMPILATION_CACHE=1  Xcode's compilation cache for the archive: the managed fleet CAS on a
-#                       fleet Mac (scripts/ci/fleet-compilation-cache.sh), else CMUX_MOBILE_COMPILATION_CACHE_DIR
-#   CMUX_MOBILE_COMPILATION_CACHE_DIR  the local compilation cache, kept between builds (default
-#                       <root>/.cache/compilation-cache; Xcode caps it at COMPILATION_CACHE_LIMIT_SIZE, 3 GiB)
 #   CMUX_MOBILE_XCFRAMEWORK     use this CmuxMobileLinkFFI.xcframework instead of the cache or a build
 #
 #   CMUX_MOBILE_CI_ASC=1        CI only (.github/workflows/ios-internal-nightly.yml): App Store
@@ -144,15 +139,8 @@ while [[ $# -gt 0 ]]; do
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
-if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 ) ]]; then
-  echo "error: --upload cannot be combined with --allow-backend-down or --unsigned" >&2
-  exit 2
-fi
-# `altool --upload-app` runs Apple's same validation and refuses an invalid IPA, so an internal
-# upload may skip the separate --validate-app pass (41-64 s of the signer, runs 46232340084 and
-# 46218004146, 2026-11-29). A build App Review may take still validates first.
-if [[ $upload == 1 && $skip_validate == 1 && $internal_only != true ]]; then
-  echo "error: --upload --skip-validate needs --internal-only (a submittable build validates first)" >&2
+if [[ $upload == 1 && ( $allow_backend_down == 1 || $unsigned == 1 || $skip_validate == 1 ) ]]; then
+  echo "error: --upload cannot be combined with --allow-backend-down, --unsigned or --skip-validate" >&2
   exit 2
 fi
 # production: the production Worker (its address may be overridden with
@@ -448,12 +436,8 @@ else
 log "cmux-next-ios $config archive $sha -> $out"
 
 # --- Source (the commit only) ----------------------------------------------
-# A Swift package plugin's repo inputs (Plugins/*/*.swift `repo.appending`) belong here too:
-# #43444's device-glyph generator reads scripts/ and webviews/ files, and every INTERNAL archive
-# failed on them (run 46235967832). tests/test_ios_archive_inputs.py checks this list and ARCHIVE_PATHS.
 paths=(cmux-next-ios Packages vendor/stack-auth-swift-sdk-prerelease AppIcon.icon
-       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples
-       scripts/cmux-next/gen-device-glyph-swift.py webviews/src/ui/deviceGlyphKinds.json)
+       cmux-tui schemas backend/catalog backend/packages plans/cmux-next skills mux samples)
 if [[ ${CMUX_INTERNAL_SPARSE_ARCHIVE:-0} == 1 ]]; then
   # git archive can prefetch excluded blobs in a partial clone. Materialize
   # the tracked build inputs from this commit, even if the worktree is dirty.
@@ -481,36 +465,19 @@ mkdir -p "$(dirname "$xcf_dest")"
 # build-xcframework.sh reads, the checked-in Swift bindings among them, computed here at $sha. Only that workflow's
 # r2 job writes there (feat-cmux-next pushes, the next-cache-writer environment); the read is the public URL. A
 # missing object, a slow download (past 150 s) or any failure builds as before. CMUX_MOBILE_FFI_SEED=0 skips it.
-#
-# The seed is often still in flight when the archive asks (2026-11-29, Leo: "why dwould testflight each one take an
-# hour anyways?"): run 46234731244 built 2e3a1ec4, whose FFI inputs changed at 06:40:19Z; it asked R2 at 06:45:46Z
-# (404) and built for 6 min, and that key is in R2 now. A seed that builds takes 5-20 min (p90 291 s, max 1198 s over
-# 54 runs). So a miss starts the build and keeps asking R2 (a HEAD every CMUX_MOBILE_FFI_SEED_POLL s, default 20)
-# while it runs: a seed that lands first replaces the build, which is stopped. Never slower than building.
-#
-# A hit, seeded or built, is also kept by its exact key in CMUX_MOBILE_FFI_KEPT (default
-# ~/Library/Caches/cmux-mobile-ffi, outside the builds root, which is $RUNNER_TEMP on hosted fallback and so gone
-# every job), the newest CMUX_MOBILE_FFI_KEPT_N (default 6) entries: the next archive of the same inputs on this
-# host copies it.
-ffi_kept=${CMUX_MOBILE_FFI_KEPT:-$HOME/Library/Caches/cmux-mobile-ffi}
-ffi_key() {  # sets $narrow (32 hex) or "" when the key script cannot run at $sha
-  local py=python3
-  narrow=""
+seed_ffi() {
+  local dest=$1 py=python3 narrow url tmp started=$SECONDS
+  [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 ]] || return 1
+  command -v zstd >/dev/null 2>&1 || { log "xcframework: no zstd for the R2 seed"; return 1; }
   # ios_link_ffi_key.py needs tomllib (3.11+); a Mac's python3 may be the system 3.9 beside Homebrew's.
   python3 -I -c 'import tomllib' 2>/dev/null || py=/opt/homebrew/bin/python3
   # The key script as of $sha (scripts/ is not in the archived source).
-  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 0
+  git -C "$repo" show "$sha:scripts/ci/ios_link_ffi_key.py" >"$private/ios_link_ffi_key.py" 2>/dev/null || return 1
   narrow=$(cd "$repo" && "$py" -I "$private/ios_link_ffi_key.py" --ref "$sha" 2>/dev/null) || narrow=""
-  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || narrow=""
-}
-ffi_key
-seed_url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
-seed_on() { [[ ${CMUX_MOBILE_FFI_SEED:-1} != 0 && -n $narrow ]] && command -v zstd >/dev/null 2>&1; }
-seed_ffi() {  # <dest> [quiet]: download and unpack the seed into <dest>; 1 on any miss
-  local dest=$1 quiet=${2:-} tmp started=$SECONDS
-  seed_on || { [[ -n $quiet ]] || log "xcframework: no R2 seed (off, no key, or no zstd)"; return 1; }
+  [[ $narrow =~ ^[0-9a-f]{32}$ ]] || { log "xcframework: no R2 seed key"; return 1; }
+  url="${CMUX_MOBILE_FFI_SEED_URL:-https://ci-cache-next.cmux.com/v1/any/objects}/cmux-next-ios-link-ffi-xcf-fleet-v1-$narrow.tar.zst"
   tmp=$(mktemp -d "$private/ffi-seed.XXXXXX")
-  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$seed_url" 2>"$tmp/curl.err" &&
+  if curl --fail --silent --show-error --location --max-time 150 -o "$tmp/seed.tar.zst" "$url" 2>"$tmp/curl.err" &&
       mkdir "$tmp/xcf" && zstd -q -dc "$tmp/seed.tar.zst" | tar -xf - -C "$tmp/xcf" &&
       [[ -f "$tmp/xcf/Info.plist" ]] &&
       [[ -z $(find "$tmp/xcf" ! -type f ! -type d -print -quit) ]]; then
@@ -521,35 +488,19 @@ seed_ffi() {  # <dest> [quiet]: download and unpack the seed into <dest>; 1 on a
     notes+=("CmuxMobileLinkFFI.xcframework came from the R2 seed $narrow (ios-link-ffi-cache-seed.yml's build of the same inputs).")
     return 0
   fi
-  [[ -n $quiet ]] || log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building, and asking R2 again while it builds"
+  log "xcframework: no R2 seed $narrow ($(head -c 200 "$tmp/curl.err" 2>/dev/null)); building"
   rm -rf "$tmp"
   return 1
-}
-keep_ffi() {  # store $xcf_dest under both keys; prune the kept dir to its newest N
-  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
-  cp -R "$xcf_dest" "$cache/xcframework/$key/"
-  [[ -n $narrow ]] || return 0
-  mkdir -p "$ffi_kept" 2>/dev/null || return 0
-  local part="$ffi_kept/.$narrow.$$"
-  rm -rf "$part"; mkdir -p "$part" && cp -R "$xcf_dest" "$part/" && rm -rf "$ffi_kept/$narrow" && mv "$part" "$ffi_kept/$narrow" ||
-    { rm -rf "$part"; return 0; }
-  touch "$ffi_kept/$narrow"
-  # shellcheck disable=SC2012  # names are 32 hex
-  ls -1t "$ffi_kept" | grep -E '^[0-9a-f]{32}$' | tail -n "+$(( ${CMUX_MOBILE_FFI_KEPT_N:-6} + 1 ))" |
-    while read -r old; do rm -rf "${ffi_kept:?}/$old"; done
 }
 if [[ -n "${CMUX_MOBILE_XCFRAMEWORK:-}" ]]; then
   cp -R "$CMUX_MOBILE_XCFRAMEWORK" "$xcf_dest"
   notes+=("CmuxMobileLinkFFI.xcframework came from CMUX_MOBILE_XCFRAMEWORK, not built from this SHA.")
-elif [[ -n $narrow && -f "$ffi_kept/$narrow/CmuxMobileLinkFFI.xcframework/Info.plist" ]]; then
-  log "xcframework: kept on this host $narrow"
-  rm -rf "$xcf_dest"; cp -R "$ffi_kept/$narrow/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
-  touch "$ffi_kept/$narrow"
 elif [[ -d "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" ]]; then
   echo "xcframework: cache hit $key"
   cp -R "$cache/xcframework/$key/CmuxMobileLinkFFI.xcframework" "$xcf_dest"
 elif seed_ffi "$xcf_dest"; then
-  keep_ffi
+  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
+  cp -R "$xcf_dest" "$cache/xcframework/$key/"
 else
   log "xcframework: building (key $key)"
   mkdir -p "$cache/cmux-mobile-rust-target"
@@ -565,9 +516,6 @@ else
   xcf_pid=$!
   set +m
   xcf_start=$SECONDS
-  seed_poll=${CMUX_MOBILE_FFI_SEED_POLL:-20}
-  seed_asked=$SECONDS
-  seeded=""
   while kill -0 "$xcf_pid" 2>/dev/null; do
     if (( SECONDS - xcf_start > xcf_minutes * 60 )); then
       kill -TERM -- "-$xcf_pid" 2>/dev/null || true
@@ -577,29 +525,11 @@ else
       tail -40 "$out/logs/xcframework.log"
       die "xcframework build passed its ${xcf_minutes} min bound on $(hostname -s) (a cold build takes about 5 min; CMUX_MOBILE_XCFRAMEWORK_MINUTES raises it)"
     fi
-    if seed_on && (( seed_poll > 0 && SECONDS - seed_asked >= seed_poll )); then
-      seed_asked=$SECONDS
-      if curl --fail --silent --head --location --max-time 10 -o /dev/null "$seed_url" 2>/dev/null &&
-          seed_ffi "$private/seeded.xcframework" quiet; then
-        kill -TERM -- "-$xcf_pid" 2>/dev/null || true
-        sleep 2
-        kill -KILL -- "-$xcf_pid" 2>/dev/null || true
-        wait "$xcf_pid" 2>/dev/null || true
-        rm -rf "$xcf_dest"; mv "$private/seeded.xcframework" "$xcf_dest"
-        # A stopped build may leave its patched Cargo.lock or a half-copied generated Swift file: the commit's own.
-        bash "$work/src/cmux-next-ios/rust/scripts/restore-ios-patch-lock.sh" >/dev/null 2>&1 || true
-        ffi_swift=cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift
-        git -C "$repo" show "$sha:$ffi_swift" >"$work/src/$ffi_swift" ||
-          die "could not restore $ffi_swift at $short after stopping the xcframework build"
-        log "xcframework: the R2 seed landed $((SECONDS - xcf_start)) s into the build; stopped the build"
-        seeded=1
-        break
-      fi
-    fi
     sleep 5
   done
-  [[ -n $seeded ]] || wait "$xcf_pid" || { tail -30 "$out/logs/xcframework.log"; exit 1; }
-  keep_ffi
+  wait "$xcf_pid" || { tail -30 "$out/logs/xcframework.log"; exit 1; }
+  rm -rf "$cache/xcframework/$key"; mkdir -p "$cache/xcframework/$key"
+  cp -R "$xcf_dest" "$cache/xcframework/$key/"
 fi
 
 # --- Archive ----------------------------------------------------------------
@@ -652,70 +582,16 @@ for i in "${!resolve_waits[@]}"; do
        -clonedSourcePackagesDirPath "$spm_cache" > "$out/logs/resolve.log" 2>&1; then
     break
   fi
-  # A dead loopback git proxy (a fleet Mac's 127.0.0.1:18434, http.https://github.com/.proxy in its global
-  # git config) refuses every SwiftPM clone at once: run 46063492254 (2026-11-27) failed here with "Failed to
-  # connect to 127.0.0.1 port 18434" after its xcframework build. The job's git shim goes direct for its own
-  # calls, but SwiftPM's clones read the global config. Every later try goes direct, with no wait
-  # (hq docs/handbook/proxy-accepts-connect-never-answers.md).
-  if [[ ${resolve_direct:-0} == 0 ]] && grep -Eq "Failed to connect to (127\.0\.0\.1|localhost)|Proxy CONNECT|CONNECT tunnel failed|Received HTTP code [0-9]+ from proxy" "$out/logs/resolve.log"; then
-    echo "swift packages: the git proxy is down; resolving direct"
-    resolve_direct=1
-    export GIT_CONFIG_COUNT=4 GIT_CONFIG_KEY_2=http.proxy GIT_CONFIG_VALUE_2= \
-      GIT_CONFIG_KEY_3=http.https://github.com/.proxy GIT_CONFIG_VALUE_3=
-    unset HTTPS_PROXY https_proxy HTTP_PROXY http_proxy ALL_PROXY all_proxy
-    if xcodebuild -resolvePackageDependencies -project CmuxMobileApp.xcodeproj -scheme CmuxMobileApp \
-         -clonedSourcePackagesDirPath "$spm_cache" > "$out/logs/resolve.log" 2>&1; then
-      break
-    fi
-  fi
-  if ! grep -Eq "returned error: (403|429|5[0-9][0-9])|badResponseStatusCode\((403|429|5[0-9][0-9])\)|Could not resolve host|Connection (reset|refused|timed out)|Failed to connect|early EOF|RPC failed|Operation too slow|curl 92" "$out/logs/resolve.log" \
+  if ! grep -Eq "returned error: (403|429|5[0-9][0-9])|badResponseStatusCode\((403|429|5[0-9][0-9])\)|Could not resolve host|Connection (reset|refused|timed out)|early EOF|RPC failed|Operation too slow|curl 92" "$out/logs/resolve.log" \
      || (( i == ${#resolve_waits[@]} - 1 )); then
     grep -E "error:|fatal:" "$out/logs/resolve.log" | sort -u | head -20
     die "swift package resolve failed (logs/resolve.log)"
   fi
 done
 args+=(-disableAutomaticPackageResolution)
-# Xcode's compilation cache (2026-11-29, Leo: "speaking of. can we do faster iphone builds?"). Every INTERNAL
-# archive compiled every module cold: DerivedData lives in this build's own $work, and on a fleet Mac the whole root
-# is the job's temp. The compile was ~150 s of a ~12 min build (28 runs, 11-28 to 11-29). CMUX_MOBILE_COMPILATION_CACHE=1
-# turns the cache on: content-addressed, so a hit is the output of the same inputs, never a stale incremental state.
-# On a fleet Mac scripts/ci/fleet-compilation-cache.sh hands out the managed fleet CAS (the macOS nightly's Release
-# build reads the same one), with prefix mapping so another checkout root still hits; elsewhere the cache is
-# CMUX_MOBILE_COMPILATION_CACHE_DIR (INTERNAL keeps it under ~/Library/Caches, since its root is the job's temp).
-# A build that fails on the fleet cache runs once more on the local one
-# (lib/fleet-cache-fallback.sh, the nightly's rule).
-fleet_cache_lib="$repo/scripts/ci/lib/fleet-cache-fallback.sh"
-local_compilation_cache=${CMUX_MOBILE_COMPILATION_CACHE_DIR:-$cache/compilation-cache}
-compilation_cache=0
-if [[ ${CMUX_MOBILE_COMPILATION_CACHE:-0} == 1 && -f "$fleet_cache_lib" && -f "$repo/scripts/ci/fleet-compilation-cache.sh" ]]; then
-  compilation_cache=1
-  # shellcheck disable=SC1091
-  source "$fleet_cache_lib"
-fi
-archive_build() {
-  local settings=() setting
-  if [[ $compilation_cache == 1 ]]; then
-    settings=(COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_LIMIT_SIZE=3221225472)
-    while IFS= read -r setting; do settings+=("$setting"); done < <(bash "$repo/scripts/ci/fleet-compilation-cache.sh")
-    [[ " ${settings[*]} " == *" COMPILATION_CACHE_CAS_PATH="* ]] || settings+=(COMPILATION_CACHE_CAS_PATH="$local_compilation_cache")
-  fi
-  xcodebuild archive "${args[@]}" ${settings[@]+"${settings[@]}"}
-}
 log "xcodebuild archive"
-archive_started=$SECONDS
-if [[ $compilation_cache == 1 ]]; then
-  cmux_fleet_cache_in_use "$repo/scripts/ci" && echo "compilation cache: managed fleet CAS" || echo "compilation cache: local ($local_compilation_cache)"
-  cmux_fleet_cache_build "$repo/scripts/ci" "$out/logs/archive.log" archive_build > /dev/null \
-    || { grep -hE "error:|ARCHIVE FAILED" "$out/logs/archive.log"* | sort -u | head -20; die "archive failed (logs/archive.log)"; }
-  # Xcode's own tally ("N hits / M cacheable tasks"; release-build-summary.sh reads the same line).
-  last_log="$out/logs/archive.log"; [[ ! -f "$last_log.retry" ]] || last_log="$last_log.retry"
-  tally=$(grep -oE '[0-9]+ *(hits? *)?/ *[0-9]+ +cacheable tasks?' "$last_log" | tail -n 1 || true)
-  echo "compilation cache: ${tally:-no hits line}; archive $((SECONDS - archive_started)) s"
-else
-  archive_build > "$out/logs/archive.log" 2>&1 \
-    || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
-  echo "compilation cache: off; archive $((SECONDS - archive_started)) s"
-fi
+xcodebuild archive "${args[@]}" > "$out/logs/archive.log" 2>&1 \
+  || { grep -E "error:|ARCHIVE FAILED" "$out/logs/archive.log" | sort -u | head -20; die "archive failed (logs/archive.log)"; }
 fi
 archived_app="$archive/Products/Applications/CmuxMobileApp.app"
 if [[ -z "$from_archive" && -n "${CMUX_MOBILE_SIMULATOR_APP:-}" ]]; then
@@ -983,7 +859,6 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
     echo "validation: $validated"
   else
     validated="skipped (--skip-validate)"
-    [[ $upload == 0 ]] || validated="by the upload (--skip-validate, internal only)"
   fi
 
   if [[ $upload == 1 ]]; then
@@ -993,8 +868,7 @@ open(sys.argv[1],"w").write(k if k.endswith("\n") else k+"\n")' "$private/AuthKe
       --p8-file-path "$private/AuthKey_$asc_key_id.p8" --output-format json > "$out/logs/upload.json" 2>&1 \
       || { tail -30 "$out/logs/upload.json"; die "upload failed"; }
     log "wait for App Store Connect to process $build_number"
-    # 5 s, not asc's 30 s default: processing is 2.5-3 min, and the old poll ended up to 30 s late.
-    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --poll-interval 5s --output json > "$out/logs/process.json" 2>&1 \
+    asc_ builds wait --app "$app_id" --build-number "$build_number" --platform IOS --fail-on-invalid --timeout 45m --output json > "$out/logs/process.json" 2>&1 \
       || { tail -20 "$out/logs/process.json"; die "build $build_number did not finish processing"; }
     if [[ -n "$what_to_test" ]]; then
       # App Store Connect makes the en-US entry on processing: update it.

@@ -185,32 +185,6 @@ fn the_waiter_prints_nothing_and_exits_zero_like_sleep() {
     let start = std::time::Instant::now();
     let args: Vec<String> = ["--call", "toolu_1", "--seconds", "1"].map(str::to_owned).to_vec();
     main(&args).unwrap();
-    // Never under the second asked for: the wall clock's lost sub-millisecond made it end up to
-    // 1 ms early, most runs (an absolute realtime sleep ends right at the millisecond).
-    let took = start.elapsed();
-    assert!(took >= std::time::Duration::from_millis(1_000), "{took:?}");
+    assert!(start.elapsed() >= std::time::Duration::from_millis(1_000));
     assert!(main(&["--seconds".to_owned(), "x".to_owned()]).is_err());
-}
-
-/// [`parkable`] is exactly what [`rewrite`] parks: the bg hook reads the policy file only then.
-#[test]
-fn parkable_is_what_the_rewrite_parks() {
-    let words = ["/opt/acpmux".to_owned()];
-    let mut no_id = bash("sleep 600", false);
-    no_id.as_object_mut().unwrap().remove("tool_use_id");
-    let mut read = bash("sleep 600", false);
-    read["tool_name"] = json!("Read");
-    for input in [
-        bash("sleep 600", false),
-        bash("sleep 5m", false),
-        bash("sleep 600", true),
-        bash("sleep 1", false),
-        bash("git status", false),
-        bash("sleep 600 && make", false),
-        no_id,
-        read,
-    ] {
-        assert_eq!(parkable(&input).is_some(), rewrite(&input, &words).is_some(), "{input}");
-    }
-    assert_eq!(parkable(&bash("sleep 5m", false)), Some((300.0, "toolu_1")));
 }

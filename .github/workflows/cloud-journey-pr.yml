@@ -32,7 +32,6 @@ on:
       - cmux-tui/crates/cmux-tui/src/cli/cloud*/**
       - cmux-tui/crates/cmux-tui/src/cli/vm.rs
       - cmux-tui/crates/cmux-tui/src/cli/vm/**
-      - cmux-tui/crates/cmux-tui/src/cli/vm_usage.rs
       - cmux-tui/crates/cmux-tui/src/cli/machine_join*
       - cmux-tui/crates/cmux-tui/src/cli/machine_join/**
       - cmux-tui/crates/cmux-cloud-client/**
@@ -52,8 +51,6 @@ on:
       - scripts/cmux-next/cloud-journey-repo-seed.ts
       - scripts/cmux-next/cloud-journey-ci.sh
       - scripts/cmux-next/cloud-start-chat-headless.ts
-      - scripts/cmux-next/cloud-chat-token-readback.ts
-      - scripts/cmux-next/cloud-usage-readback.ts
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       # The AutoCloud readiness step: mark, instant start, sync (the storage sync probe it runs).
       - scripts/cmux-next/autocloud-readiness.ts
@@ -77,17 +74,6 @@ on:
       - cmux-tui/rust-toolchain.toml
       - scripts/cmux-next/cloud-journey-cargo-key.sh
       - .github/workflows/cloud-journey-pr.yml
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/cache-restore/action.yml
-      - .github/actions/cache-save/action.yml
-      - .github/actions/setup-cmux-tui-rust/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/cargo_target_strip.py
-      - scripts/ci/toolchain-r2.sh
-      - scripts/cmux-next/autocloud-readiness.ts
-      - scripts/cmux-next/cloud-journey-ci.sh
-      - scripts/cmux-next/cloud-start-chat-headless.ts
-      - scripts/cmux-next/cloud-usage-readback.ts
 
 permissions:
   contents: read
@@ -109,8 +95,7 @@ env:
   # the kernel SIGKILLed acpmux (run 46147374990; base seed 46157101135); cmux-tui's lib beside acpmux did the same
   # (run 46162259817). This wrapper compiles those three one at a time.
   RUSTC_WRAPPER: ${{ github.workspace }}/scripts/ci/rustc-heavy-lock.sh
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # Leo, 2026-11-23: "we're drowning in our own workflow". While journey-staging is red on feat-cmux-next, a pull
@@ -119,9 +104,8 @@ jobs:
   # vars.CI_SKIP_WHILE_BASE_RED == '0' turns it off).
   base-red:
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_PR_JOURNEY_FULL_CI_ONLY) == '0') && (github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) && github.event.pull_request.head.repo.full_name == github.repository) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # It reads secrets.BASE_RED_READ_TOKEN (its own App's pushed actions-read token) before github.token, and mints a
-    # GLAEDA_ROUTE_APP_KEY read token only as the 403 fallback while that secret is unset: off pull_request (this
-    # workflow is dispatchable) the key comes only through ci-routing-agent's branch policy (tests/test_supplychain_security.py).
+    # It mints a GLAEDA_ROUTE_APP_KEY read token: off pull_request (this workflow is dispatchable) the key comes
+    # only through ci-routing-agent's branch policy, as in ci.yml's router (tests/test_supplychain_security.py).
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 6
@@ -139,42 +123,22 @@ jobs:
           # pool VM; the next job's checkout removes this folder as untracked.
           path: .base-red-src
           sparse-checkout: scripts/ci
-      - name: Take a CI pool token over the routing App (base-red-token)
-        id: base-red-token-pool
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          # quota-goblin-9008/9009 (leo-workspace gh-app-roles.json push.actions_secrets), each its own installation
-          # hour: the routing App (manaflow-glaeda-route) is the build controller's, and workflow mints spent it
-          # unseen (2026-11-29 20:40Z: 932/5000 left, 192/min). A token at or under POOL_FLOOR core calls left, or
-          # expired, is passed over; none left mints the routing App as before (scripts/ci/pool-token-pick.sh).
-          POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          POOL_FLOOR: "1000"
-        run: bash scripts/ci/pool-token-pick.sh
       - name: Mint a read token with its own quota
-        id: base-red-token-mint
+        id: base-red-token
         # The repository's GITHUB_TOKEN quota answers 403 under load; this app token is read when it does.
-        if: ${{ (vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository) && steps.base-red-token-pool.outputs.token == '' }}
+        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
         continue-on-error: true
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-actions: read
-      - name: Routing read token (base-red-token)
-        id: base-red-token
-        if: vars.GLAEDA_ROUTE_APP_ID != '' && github.event.pull_request.head.repo.full_name == github.repository
-        env:
-          POOL: ${{ steps.base-red-token-pool.outputs.token }}
-          MINT: ${{ steps.base-red-token-mint.outputs.token }}
-        run: echo "token=${POOL:-$MINT}" >> "$GITHUB_OUTPUT"
       - name: Red on the base right now?
         id: decide
         env:
-          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
-          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || steps.base-red-token.outputs.token || '' }}
+          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN_FALLBACK: ${{ steps.base-red-token.outputs.token }}
         run: python3 -I .base-red-src/scripts/ci/base_red_skip.py decide --workflow backend.yml --job "journey-staging" >> "$GITHUB_OUTPUT"
 
   # On a pull request only with `full-ci` (the label, or CI_PR_JOURNEY_FULL_CI_ONLY=0 for every land-tier head):
@@ -184,8 +148,7 @@ jobs:
   journey:
     needs: base-red
     if: ${{ (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || format('{0}', vars.CI_PR_JOURNEY_FULL_CI_ONLY) == '0') && (!cancelled() && (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feat-cmux-next' || github.event.pull_request.head.repo.full_name == github.repository && needs.base-red.outputs.base_red != 'true')) && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (cmux-has-netem keeps it on a pool VM, off lane-host runners)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     environment:
       name: cmux-next-vm-image-dev
       deployment: false
@@ -264,9 +227,6 @@ jobs:
           restore-keys: ${{ steps.r2-cargo-key.outputs.registry-prefix }}
       - name: Build this pull request's Linux cmux-tui
         id: build-cmux-tui
-        # Bounded well past a normal build (11 to 18 min, 28 on a busy runner): a runner that compiles several times
-        # slower fails here, named, instead of running into the job's timeout-minutes and being cancelled.
-        timeout-minutes: 30
         working-directory: cmux-tui
         env:
           CARGO_NET_RETRY: "10"
@@ -278,7 +238,6 @@ jobs:
         run: |
           target_dir="${CARGO_TARGET_DIR:-target}"
           binary="$target_dir/debug/cmux-tui"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build -p cmux-tui --bin cmux-tui -p cmux-autocloud --bin cmux-autocloud --locked
           test -x "$binary"
           test -x "$target_dir/debug/cmux-autocloud"
@@ -325,7 +284,7 @@ jobs:
           PR: ${{ github.event.pull_request.number }}
           LABELED: ${{ contains(github.event.pull_request.labels.*.name, 'repo-seed') }}
         run: |
-          if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -x 'scripts/cmux-next/cloud-journey-repo-seed.ts' >/dev/null; then
+          if [ "$LABELED" = true ] || gh api "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --paginate --jq '.[].filename' 2>/dev/null | grep -qx 'scripts/cmux-next/cloud-journey-repo-seed.ts'; then
             echo runs=3 >> "$GITHUB_OUTPUT"
           fi
       - name: Cloud journey (staging, this pull request's CLI)
@@ -349,28 +308,6 @@ jobs:
           CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
           TARGET: staging
         run: bun scripts/cmux-next/cloud-start-chat-headless.ts
-      # cmux#68725: `cmux chat --on cloud|auto --cloud-token-file PATH` on a host with no app, 3 probes each: started,
-      # reply seconds, placement and Auto's stderr reason, in the job summary. A report, not a gate.
-      - name: cmux chat --cloud-token-file readback (staging, no app, this pull request's CLI)
-        if: ${{ !cancelled() }}
-        continue-on-error: true
-        timeout-minutes: 25
-        env:
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
-          TARGET: staging
-        run: bun scripts/cmux-next/cloud-chat-token-readback.ts
-      # cmux#68203: `cmux vm usage --json` (direct route, no app) against the meter it reads, cloud.usage.current,
-      # read just before and after it; each total must lie between the two readings. Dollars print as "$…".
-      - name: Usage readback (staging, cmux vm usage vs the meter)
-        if: ${{ !cancelled() }}
-        env:
-          CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-          CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}
-          CMUX_PATH: ${{ steps.build-cmux-tui.outputs.path }}
-          TARGET: staging
-        run: bun scripts/cmux-next/cloud-usage-readback.ts
       # AutoCloud readiness (scripts/cmux-next/autocloud-readiness.ts): mark, instant start and sync as three
       # pass/fail rows, from one storage sync probe run with this pull request's daemon as the laptop. A report,
       # not a gate: its rows go to the job summary and the artifact, and its red never fails the job.
@@ -401,7 +338,7 @@ jobs:
             ${{ runner.temp }}/cloud-journey/**/summary.md
             ${{ runner.temp }}/cloud-journey/autocloud-readiness/*.json
           if-no-files-found: warn
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
   # Builds the journey's cmux-tui on feat-cmux-next when its key's inputs change (the push paths above) and saves
   # the compiled dependencies to R2 for every pull request's `journey` to restore: a cold build was 11 to 31
@@ -410,8 +347,7 @@ jobs:
   # Why: docs/ci/cmux-next-workflow-notes.md#note-cloud-journey-pr-wall
   seed:
     if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (cmux-has-netem keeps it on a pool VM, off lane-host runners)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }}  # frozen-label: LINUX_RUNNER (#54437)
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }}  # frozen-label: LINUX_RUNNER (#54437)
     environment: ${{ github.ref == 'refs/heads/feat-cmux-next' && 'next-cache-writer' || '' }}
     timeout-minutes: 50
     env:
@@ -490,18 +426,13 @@ jobs:
       - name: Build the journey's Linux cmux-tui
         id: build
         if: ${{ steps.r2-cargo-key.outputs.target-key != '' && steps.r2-cargo-target.outputs.cache-hit != 'true' }}
-        # Bounded well past a normal build (11 to 18 min, 28 on a busy runner): a runner that compiles several times
-        # slower fails here, named, instead of running into the job's timeout-minutes and being cancelled.
-        timeout-minutes: 30
         working-directory: cmux-tui
         env:
           CARGO_NET_RETRY: "10"
           CARGO_HTTP_TIMEOUT: "120"
           GHOSTTY_ZIG_SOURCE: ghostty-next
           CMUX_GHOSTTY_SRC: ""
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build -p cmux-tui --bin cmux-tui --locked
+        run: cargo build -p cmux-tui --bin cmux-tui --locked
       # Dependencies only, as fast-tier-cargo saves them (scripts/ci/cargo_target_strip.py).
       - name: Strip the workspace's own output before the R2 save
         id: r2-cargo-strip

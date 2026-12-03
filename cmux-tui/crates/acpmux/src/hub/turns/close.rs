@@ -23,7 +23,7 @@ impl Hub {
         };
         tracing::info!(
             session = %session.id,
-            name = %session.read_meta(|m| m.name.clone()),
+            name = %session.meta().name,
             actor = %record.actor.kind,
             actor_session = ?record.actor.session,
             actor_host = ?record.actor.host,
@@ -131,7 +131,7 @@ impl Hub {
             }
         }
         if let Some(child) = session.child.lock().await.take() {
-            if let Some(sid) = session.read_meta(|m| m.agent_session_id.clone()) {
+            if let Some(sid) = session.meta().agent_session_id {
                 let _ = tokio::time::timeout(
                     std::time::Duration::from_millis(500),
                     child.notify(method::SESSION_CANCEL, json!({"sessionId": sid})),
@@ -150,10 +150,7 @@ impl Hub {
             // ends the session: end it without its protocol (frozen path).
             self.end_unadopted_host(session).await;
         }
-        // What it slept on as it ended, for its death record (RFD 0179 idea 18): read before the
-        // turn's row goes.
-        let wchan = session.death_wchan();
-        session.clear_turn();
+        *session.turn.lock().unwrap() = None;
         // A turn its agent ran on its own ends with the chat, whatever its agent's exit said or
         // did not say (a direct agent, a host whose link was lost): no line spins in a closed chat.
         self.end_background_turn(session, "exit");
@@ -169,11 +166,7 @@ impl Hub {
         if let Some(record) = record
             && !session.replaced.load(Ordering::SeqCst)
         {
-            // A goal still running tells its owner once, `cmux.chat.died/v1` (`chat_died.rs`).
-            if !purge {
-                self.chat_died_soon(session, record.actor.session.clone());
-            }
-            self.exit_record_soon(session, record, wchan);
+            self.exit_record_soon(session, record);
         }
         // Its inbox's timer stops and its senders are answered (`inbox.rs`).
         self.inbox_closed(session);
@@ -185,11 +178,6 @@ impl Hub {
         } else {
             // A starting agent ends on the stop count and releases its launch directory.
             crate::agent::copilot_auth::remove_legacy_session(&session.id);
-        }
-        // A closed chat's kept credential goes (`kept_credential.rs`); a chat an import replaces
-        // keeps it for the copy that takes its id.
-        if !session.replaced.load(Ordering::SeqCst) {
-            crate::kept_credential::forget(&session.id);
         }
         {
             let mut credential = session.credential.lock().unwrap_or_else(|e| e.into_inner());
@@ -206,12 +194,6 @@ impl Hub {
         #[cfg(unix)]
         if !purge && !session.replaced.load(Ordering::SeqCst) {
             self.free_closed_tmp_soon(session);
-        }
-        // What it spent stays countable after it goes (`hub/purged_spend.rs`): an ephemeral run
-        // (`acpmux run --ephemeral`, `acpmux exec`) is purged as its reply ends, and its spend
-        // left every count with it. A chat an import replaces did not end.
-        if purge && !session.replaced.load(Ordering::SeqCst) {
-            self.keep_purged_spend(session).await;
         }
         if purge {
             super::watches::before_purge(self, &session.id).await?;
@@ -287,7 +269,7 @@ impl Hub {
             // itself comes back under this id.
             if !replaced {
                 let id = session.id.clone();
-                let cwd = session.read_meta(|m| m.cwd.clone());
+                let cwd = session.meta().cwd.clone();
                 let _ = tokio::task::spawn_blocking(move || {
                     super::file_uploads::remove_session(&id);
                     super::turn_shots::remove_session(&id);
@@ -310,7 +292,7 @@ impl Hub {
             let _ = self.events.send(HubEvent {
                 session_id: session.id.clone(),
                 record: Arc::new(EventRecord {
-                    seq: session.read_meta(|m| m.last_seq) + 1,
+                    seq: session.meta().last_seq + 1,
                     at: now_ms(),
                     dir: "mux".into(),
                     kind: "purged".into(),
@@ -429,7 +411,7 @@ impl Hub {
         drop(slot);
         // Its next start runs the profile as it is now (`profile_respawn.rs`).
         self.settle_profile_respawn(session);
-        session.clear_turn();
+        *session.turn.lock().unwrap() = None;
         if session.status() != SessionStatus::Closed {
             self.set_status(session, NotWaiting::Idle);
         }

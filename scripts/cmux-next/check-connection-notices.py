@@ -171,8 +171,8 @@ PERSON_ACTIONS = re.compile(
     r"|\brun:\s*(?:\(\s*\)\s*=>(?!\s*(?:void|Promise\b|unknown\b))|\w+(?:\.\w+)*\.on[A-Z]\w*\b))"
 )
 # A literal piece of every PERSON_ACTIONS match: text with none of them skips its (slow, unanchored) search.
-PERSON_ACTION_STEMS = ("onClick", "onPress", "onSubmit", "Button", "button", "Action", "action", "#selector(",
-                       ".onTapGesture", "activate", "run:")
+PERSON_ACTION_STEMS = ("onClick", "onPress", "Button", "button", "Action", "action", "#selector(", ".onTapGesture",
+                       "activate", "run:")
 # Lines that are not UI text: logs, errors, assertions.
 NOT_UI_LINE = re.compile(
     r"\b(log(?:ger)?\.\w+|Logger|os_log|NSLog|print|debugPrint|console\.\w+|fatalError|precondition\w*|assert\w*"

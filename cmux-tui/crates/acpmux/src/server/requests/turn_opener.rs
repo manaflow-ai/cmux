@@ -38,6 +38,6 @@ fn starts_turn(rec: &crate::store::EventRecord) -> bool {
         && rec.msg.get("steer") != Some(&Value::Bool(true))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "turn_opener_tests.rs"]
 mod tests;

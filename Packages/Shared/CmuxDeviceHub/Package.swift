@@ -29,8 +29,7 @@ let package = Package(
         .package(path: "../CmuxEgress"),
     ],
     targets: [
-        .plugin(name: "DeviceGlyphGeneratorPlugin", capability: .buildTool(), path: "Plugins/DeviceGlyphGeneratorPlugin"),
-        .target(name: "CmuxDeviceHub", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")], swiftSettings: swiftSettings, plugins: ["DeviceGlyphGeneratorPlugin"]),
+        .target(name: "CmuxDeviceHub", dependencies: [.product(name: "CmuxEgress", package: "CmuxEgress")], swiftSettings: swiftSettings),
         .testTarget(name: "CmuxDeviceHubTests", dependencies: ["CmuxDeviceHub"], swiftSettings: swiftSettings),
     ]
 )

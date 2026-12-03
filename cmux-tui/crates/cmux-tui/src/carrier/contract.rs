@@ -342,18 +342,6 @@ pub(super) fn route_line(
 /// The longest route-line detail code.
 const MAX_DETAIL_CODE: usize = 24;
 
-/// The tunnel hop `cmux wg dial` names in ssh's stderr, and its code.
-const WG_HOPS: [(&str, &str); 2] = [
-    ("no wireguard handshake with the vm", "wg_no_handshake"),
-    // No "handshake": a cut stderr tail can end at "after the WireGuard".
-    ("tcp connect timed out after the wireguard", "wg_connect_timeout"),
-];
-
-/// A carrier key the platform refused until the VM's mesh access rules
-/// admit devices (cmux-platform#2780), and its code: not a bare 503, nor the
-/// WireGuard hop's timeout a key handed out early would end in.
-const MESH_PENDING: (&str, &str) = (super::answer::SSH_MESH_PENDING, "ssh_mesh_pending");
-
 /// Why an attempt failed, as one short code of `[a-z0-9_]` (at most
 /// [`MAX_DETAIL_CODE`]): the relay's WebSocket close code (`1013`), an HTTP
 /// status (`http_503`), the relay's error code (`slot_busy`), or a fixed
@@ -374,13 +362,13 @@ pub(super) fn detail_code(detail: &str) -> Option<String> {
     if let Some(code) = digits_after("(close ") {
         return Some(code);
     }
-    if lower.contains(MESH_PENDING.0) {
-        return Some(MESH_PENDING.1.into());
-    }
     // ssh exits 255 for any failure of its own; when `cmux wg dial` (its
     // ProxyCommand) said which tunnel hop failed (`provider::socks::
     // hub_reply_reason`, in ssh's stderr), that hop is the code instead.
-    for (marker, word) in WG_HOPS {
+    for (marker, word) in [
+        ("no wireguard handshake with the vm", "wg_no_handshake"),
+        ("tcp connect timed out after the wireguard handshake", "wg_connect_timeout"),
+    ] {
         if lower.contains(marker) {
             return Some(word.into());
         }
@@ -539,16 +527,6 @@ pub(super) fn phases_line_on(
     )
 }
 
-/// `line` (a phases line, newline-ended) with ` ticket_split=<name:ms,...>` last when the
-/// platform split the ticket, so readers that take the earlier fields by key read it as before.
-pub(super) fn with_ticket_split(mut line: String, split: Option<&str>) -> String {
-    if let Some(split) = split {
-        let at = line.len() - usize::from(line.ends_with('\n'));
-        line.insert_str(at, &format!(" ticket_split={split}"));
-    }
-    line
-}
-
 /// The carriers line, appended only to the connect log after an attempt's
 /// phases line (and after each resume's route line):
 /// `carrier.routes machine=<vm_id> phase=<connect|reconnect|resume> [ssh=<on|no_candidate|no_tunnel|no_key>] carrier=<relay:0|ssh:0|none> outcome=<ok|error_code> [why=<codes>] [ssh_stderr="<tail>"]`.
@@ -623,26 +601,17 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
     let mut rest = detail;
     let mut text = String::new();
     while let Some((before, after)) = rest.split_once(cmux_remote::provider::SSH_STDERR_MARK) {
-        let quoted = after.strip_prefix('"').and_then(|quoted| quoted.split_once('"'));
-        // The stderr stays out, but the tunnel hop it names (only the fixed
-        // marker) joins the part it explains, so `exit_255` becomes the hop.
-        let said = quoted.map_or(String::new(), |(said, _)| said.to_ascii_lowercase());
-        match WG_HOPS.iter().find(|(marker, _)| said.contains(marker)) {
-            Some((marker, _)) => {
-                text.push_str(before.trim_end().trim_end_matches(';'));
-                text.push(' ');
-                text.push_str(marker);
-            }
-            None => text.push_str(before),
-        }
-        rest = quoted.map_or("", |(_, tail)| tail);
+        text.push_str(before);
+        rest = after
+            .strip_prefix('"')
+            .and_then(|quoted| quoted.split_once('"'))
+            .map_or("", |(_, tail)| tail);
     }
     text.push_str(rest);
     let mut codes: Vec<String> = Vec::new();
     for part in text.split("; ") {
         let lower = part.to_ascii_lowercase();
         let code = [
-            MESH_PENDING,
             ("carrier ssh route dropped", "ssh_refused"),
             ("carrier ssh key: no authorization within", "ssh_key_timeout"),
             ("carrier ssh key:", "ssh_key"),
@@ -651,8 +620,8 @@ pub(super) fn why_codes_on(detail: &str, tried: Option<&'static str>) -> Option<
         .into_iter()
         .find(|(marker, _)| lower.contains(marker))
         .map(|(_, code)| match platform_refusal(&lower) {
-            Some(refusal) if code != MESH_PENDING.1 => format!("{code}_{refusal}"),
-            _ => code.to_string(),
+            Some(refusal) => format!("{code}_{refusal}"),
+            None => code.to_string(),
         })
         .or_else(|| {
             detail_code(part).map(|code| match route_of(&lower).or(tried) {

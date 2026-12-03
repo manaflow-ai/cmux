@@ -38,7 +38,7 @@ export interface UserState extends PushTargetsState, ChiefsState {
    * Revoked installs whose team SSH certificates still need a KRL entry in each team's TeamDO
    * (plans/cmux-next/team-vm-plan.md S4). UserDO's alarm delivers them and clears each one.
    */
-  readonly ssh_revoke_pending?: Readonly<Record<string, KrlNotice>>
+  readonly ssh_revoke_pending?: Readonly<Record<string, { readonly user: string; readonly teams: ReadonlyArray<string>; readonly at: number }>>
   /**
    * Verified addresses this account had before an email change, with the change time (cx-44j.45):
    * security notices also go to each one for PREVIOUS_EMAIL_WINDOW_MS (14 days), so a takeover
@@ -81,73 +81,6 @@ const ALL_CLASSES = ["read", "mutate-own", "mutate-shared", "execute", "send-ext
 const INSTALL_CLASSES = ["read", "mutate-own", "mutate-shared", "execute"] as const
 /** Install kinds only the server creates (CLOUD-LINK-FOLLOWUPS 4). */
 const SERVER_INSTALL_KINDS: ReadonlySet<string> = new Set(["vm", "team-vm", "daemon"])
-
-/** One pending KRL notice: the user, every team that may have signed for the install, when it was revoked. */
-export interface KrlNotice {
-  readonly user: string
-  readonly teams: ReadonlyArray<string>
-  readonly at: number
-  /** A server install (vm, team-vm, daemon): its notice also signs the host out of its team, so past the TTL it still reaches that team (krlNoticeTeams). */
-  readonly server?: true
-  /** A server install's host team (its bound_team when revoked), so the notice still knows it after MAX_REVOKED_INSTALLS prunes the install's record. */
-  readonly host?: string
-}
-
-/**
- * How long a client install's KRL notice is retried. Past it the notice can revoke nothing: a team SSH
- * certificate lives at most MAX_CERT_MS (1 h), an access token ACCESS_TOKEN_TTL_SECONDS (10 min), the
- * revoked install refreshes neither, and TeamDO itself forgets a revoked install after 24 h (team-ssh-ca.ts
- * RETAIN_MS). Without it a notice some team never confirms stayed in the head for good: the production probe
- * account held 6309 of them (1.4 MB) and every install.register answered owner.state_full.
- */
-export const KRL_NOTICE_TTL_MS = 24 * 60 * 60_000
-
-/**
- * How long a server notice whose host team is unknown (written before KrlNotice.host, its install record since
- * pruned by MAX_REVOKED_INSTALLS) keeps every team. Past it, it reaches none: well past every certificate's life
- * and TeamDO's own 24 h memory of a revoked install. Without it such notices waited on every team for good, and
- * the probe account's head, mostly pruned VM installs' notices, stayed full after cmux#68502.
- */
-export const KRL_NOTICE_HOSTLESS_MS = 7 * 24 * 60 * 60_000
-
-/**
- * The teams a notice still has to reach. Within KRL_NOTICE_TTL_MS, every team it names. Past it, a client
- * install's notice reaches none (above). A server install's reaches only the team its host was enrolled in
- * (the install's bound_team): that team alone holds the host the notice signs out, and every other team's
- * certificates for it expired long ago. Before this, a server notice waited on every team of the user for
- * good, so one team that never confirmed kept it, and a probe account that revokes VM installs every run
- * filled its head (owner.state_full after cmux#67828, probe run 46285071916).
- */
-export const krlNoticeTeams = (state: UserState, install: string, n: KrlNotice, now: number): ReadonlyArray<string> => {
-  if (n.at >= now - KRL_NOTICE_TTL_MS) return n.teams
-  if (n.server !== true) return []
-  // A host team not known (no host on the notice, no record, no bound team) keeps every team until KRL_NOTICE_HOSTLESS_MS.
-  const host = n.host ?? state.installs[install]?.bound_team
-  if (!host) return n.at < now - KRL_NOTICE_HOSTLESS_MS ? [] : n.teams
-  return n.teams.includes(host) ? (n.teams.length === 1 ? n.teams : [host]) : []
-}
-
-/** Whether a notice has no team left to reach (a client install's past its TTL; a server one's past it whose host team is not among its teams). */
-export const krlNoticeStale = (state: UserState, install: string, n: KrlNotice, now: number): boolean => krlNoticeTeams(state, install, n, now).length === 0
-
-/** Narrows the KRL notices past KRL_NOTICE_TTL_MS to the teams they still have to reach, dropping those left with none; the same state when none changes. */
-export const dropStaleKrlNotices = (state: UserState, now: number): UserState => {
-  const pending = state.ssh_revoke_pending
-  if (!pending) return state
-  let changed = false
-  const kept: Record<string, KrlNotice> = {}
-  for (const [install, n] of Object.entries(pending)) {
-    const teams = krlNoticeTeams(state, install, n, now)
-    if (teams === n.teams) kept[install] = n
-    else {
-      changed = true
-      // A narrowed server notice keeps its host on it, so the install's record may be pruned after.
-      const host = n.server === true ? (n.host ?? state.installs[install]?.bound_team) : undefined
-      if (teams.length > 0) kept[install] = { ...n, teams, ...(host ? { host } : {}) }
-    }
-  }
-  return changed ? { ...state, ssh_revoke_pending: kept } : state
-}
 
 export const grantFor = (state: UserState, p: Principal) => (p.grant ? state.grants[p.grant] : undefined)
 
@@ -370,7 +303,7 @@ export const evictStaleInstalls = (state: UserState, now: number, incoming = 1, 
     ...(confirm && keys && keyed.size > 0 ? { confirm: { ...confirm, presence_keys: keys, challenges: confirm.challenges.filter((c) => !keyed.has(c.install)), audit: [...confirm.audit, ...audit].slice(-homeUser.MAX_AUDIT) } } : {})
   }
   // Each victim's presence key goes with its install: a revoked key with no install is dead weight.
-  return { state: dropStaleKrlNotices(dropOrphanPresenceKeys(next), now), outbox, evicted: victims.map((i) => i.id) }
+  return { state: dropOrphanPresenceKeys(next), outbox, evicted: victims.map((i) => i.id) }
 }
 
 /**
@@ -391,9 +324,7 @@ const revokeOne = (state: UserState, cur: typeof Install.Type, now: number): Red
   // Every team whose CA may have signed for it (cx-44j.50): the personal team, the bound team, the team whose SSO
   // authorized it, and every team the user belongs to (any member may get a team certificate from any install).
   const teams = state.user ? [...new Set([state.user.personal_team, ...(cur.bound_team ? [cur.bound_team] : []), ...(cur.sso_team ? [cur.sso_team] : []), ...Object.keys(state.team_index ?? {})])] : []
-  const notice: KrlNotice | undefined = teams.length > 0 && state.user ? { user: state.user.id, teams, at: now, ...(SERVER_INSTALL_KINDS.has(cur.kind) ? { server: true as const, ...(cur.bound_team ? { host: cur.bound_team } : {}) } : {}) } : undefined
-  const kept = dropStaleKrlNotices(state, now).ssh_revoke_pending
-  const pending = notice ? { ...kept, [cur.id]: notice } : kept
+  const pending = teams.length > 0 && state.user ? { ...state.ssh_revoke_pending, [cur.id]: { user: state.user.id, teams, at: now } } : state.ssh_revoke_pending
   return {
     ok: true,
     state: {
@@ -518,7 +449,7 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
       case "install.register":
       case "install.register_server": {
         // Prune first, in this commit: a head already past the size limit heals on its next register.
-        const base = pruneRevokedInstalls(dropStaleKrlNotices(state, ctx.now))
+        const base = pruneRevokedInstalls(state)
         if (!base.user) return reject("validation.invalid", "call user.ensure first")
         const d = op === "install.register_server" ? decodeParams<typeof InstallRegisterServerParams.Type>({ params: InstallRegisterServerParams } as unknown as CloudOpDef, params) : decodeParams<typeof InstallRegister.params.Type>(InstallRegister, params)
         if (!d.ok) return d
@@ -678,15 +609,13 @@ export const makeUserDomain = (appIdHash: string): Domain<UserState> => withInst
         // UserDO's own alarm, after the listed teams of the notice confirmed the KRL entries.
         if (p.kind !== "system" || p.identity !== "system:user") return reject("auth.forbidden", "internal op of this UserDO")
         const { install, teams } = params as { install: string; teams?: ReadonlyArray<string> }
-        // Notices past their TTL leave in the same commit (KRL_NOTICE_TTL_MS).
-        const fresh = dropStaleKrlNotices(state, ctx.now)
-        const cur = fresh.ssh_revoke_pending?.[install]
-        if (!cur) return fresh === state ? { ok: true, state, value: { install }, changed: false } : { ok: true, state: fresh, value: { install } }
+        const cur = state.ssh_revoke_pending?.[install]
+        if (!cur) return { ok: true, state, value: { install }, changed: false }
         // The teams that confirmed leave the notice (cx-44j.51); without a list (older callers) every team did.
         const left = teams ? cur.teams.filter((t) => !teams.includes(t)) : []
-        if (left.length === cur.teams.length) return fresh === state ? { ok: true, state, value: { install, left }, changed: false } : { ok: true, state: fresh, value: { install, left } }
-        const { [install]: _done, ...rest } = fresh.ssh_revoke_pending!
-        return { ok: true, state: { ...fresh, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, value: { install, left } }
+        if (left.length === cur.teams.length) return { ok: true, state, value: { install, left }, changed: false }
+        const { [install]: _done, ...rest } = state.ssh_revoke_pending!
+        return { ok: true, state: { ...state, ssh_revoke_pending: left.length === 0 ? rest : { ...rest, [install]: { ...cur, teams: left } } }, value: { install, left } }
       }
       case "install.revoke": {
         const d = decodeParams<typeof InstallRevoke.params.Type>(InstallRevoke, params)

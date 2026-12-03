@@ -135,13 +135,9 @@ fn host_messages_round_trip() {
     .unwrap();
     assert!(displays.is_displays());
     assert_eq!(displays.fps, Some(120));
-    let shape = r#"{"id":"a","png":"AA==","w":0.1,"h":0.1,"hx":0.5,"hy":0.5,"pw":16,"ph":16}"#;
     let cursor =
-        ScreenHostMessage::decode(format!(r#"{{"t":"cursor","cursor":{shape}}}"#).as_bytes())
-            .unwrap();
-    assert_eq!(cursor.cursor.map(|c| (c.id, c.hx)), Some(("a".to_owned(), 0.5)));
-    // A shape missing a field (here `png`) is no message, as Swift's `ScreenCursorShape` reads it.
-    assert!(ScreenHostMessage::decode(br#"{"t":"cursor","cursor":{"id":"a","hx":0.5}}"#).is_none());
+        ScreenHostMessage::decode(br#"{"t":"cursor","cursor":{"id":"a","hx":0.5}}"#).unwrap();
+    assert_eq!(cursor.cursor, Some(json!({"id": "a", "hx": 0.5})));
 }
 
 #[test]
@@ -280,21 +276,9 @@ fn ffi_handles() {
         ffi::cmux_screen_stream_assembler_free(assembler);
 
         let cursor = ffi::cmux_screen_stream_cursor_new();
+        let shape = br#"{"id":"arrow","png":"AA=="}"#;
         let display = ffi::CmuxScreenStreamRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0 };
         let mut text = ffi::CmuxScreenStreamBytes { ptr: std::ptr::null_mut(), len: 0 };
-        // F2: a shape missing its `png` is refused, not sent.
-        let no_png = br#"{"id":"arrow","w":0.1,"h":0.1,"hx":0,"hy":0,"pw":16,"ph":16}"#;
-        assert_eq!(
-            ffi::cmux_screen_stream_cursor_prepare(
-                cursor,
-                no_png.as_ptr(),
-                no_png.len(),
-                display,
-                &mut text
-            ),
-            ffi::CMUX_SCREEN_STREAM_ERR_INVALID
-        );
-        let shape = br#"{"id":"arrow","png":"AA==","w":0.1,"h":0.1,"hx":0,"hy":0,"pw":16,"ph":16}"#;
         assert_eq!(
             ffi::cmux_screen_stream_cursor_prepare(
                 cursor,

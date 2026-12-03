@@ -307,7 +307,7 @@ impl Hub {
     ) {
         for job in jobs {
             let hub = Arc::clone(self);
-            let goal = session.read_meta(|m| m.goal.clone()).as_ref().map(|g| g.objective.clone());
+            let goal = session.meta().goal.as_ref().map(|g| g.objective.clone());
             self.scope.spawn_named("inbox-reader", async move {
                 let started = Instant::now();
                 let prompt = read_prompt(goal.as_deref(), &job.from, &job.text);
@@ -375,6 +375,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_reader_tests.rs"]
 mod tests;

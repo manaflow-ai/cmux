@@ -209,7 +209,7 @@ impl Hub {
         set.insert(DELETED_TAG.into(), Value::String(now.clone()));
         let by = if by.is_empty() { "cli" } else { by };
         set.insert(DELETED_BY_TAG.into(), Value::String(by.into()));
-        if !session.read_meta(|m| m.tags.clone()).contains_key(ARCHIVED_TAG) {
+        if !session.meta().tags.contains_key(ARCHIVED_TAG) {
             set.insert(ARCHIVED_TAG.into(), Value::String(now));
             set.insert(ARCHIVED_BY_TAG.into(), Value::String(ARCHIVED_BY_DELETE.into()));
         }
@@ -350,7 +350,7 @@ impl Hub {
         }
         let hosted = Self::live_host_sessions();
         let mut sessions = self.session_handles();
-        sessions.sort_by_key(|s| s.read_meta(|m| m.updated_at));
+        sessions.sort_by_key(|s| s.meta().updated_at);
         let (mut count, mut purged, mut bytes) = (0u64, 0u64, 0u64);
         let mut chats = Vec::new();
         let mut skipped: std::collections::BTreeMap<&'static str, u64> = Default::default();
@@ -557,6 +557,6 @@ fn copy_tree(from: &Path, to: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "history_delete_tests.rs"]
 mod tests;

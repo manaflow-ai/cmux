@@ -80,8 +80,6 @@ afterEach(() => {
 });
 
 afterAll(async () => {
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
-  setComposerSettings({ attachmentView: "strip" });
   await teardownDom(saved, { window: dom.window, scope });
 });
 
@@ -180,10 +178,6 @@ async function openComposer(
 ) {
   const { createRoot } = await import("react-dom/client");
   const { Composer } = await import("../src/agent-session/acpmux/Composer");
-  // These tests read each placed attachment's chip in the text: the inline view. The strip view (the
-  // default since #55723) draws no chip in its hidden nodes since #65738.
-  const { setComposerSettings } = await import("../src/agent-session/acpmux/composerSettings");
-  setComposerSettings({ attachmentView: "inline" });
   const handle = createRef<ComposerHandle>();
   opened = handle;
   const sessionId = newChat ? undefined : `chat-${++composerCount}`;

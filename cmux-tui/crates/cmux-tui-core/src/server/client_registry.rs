@@ -6,7 +6,6 @@
 mod facts;
 #[cfg(unix)]
 pub(super) mod machine_catalog;
-mod port;
 mod record;
 pub(super) use facts::ClientFacts;
 pub(super) use record::ClientRecord;
@@ -66,9 +65,8 @@ use std::time::Instant;
 
 /// First-attach announcement payload: (transport, name, kind).
 pub(super) type ClientAnnouncement = (String, Option<String>, Option<String>);
-// The size-report payload lives with the sizing state below `server`, so `Mux` names no server
-// type for it.
-pub(crate) use crate::mux::ClientSizeUpdate;
+/// Size-report update payload: (changed, name, kind, previous size).
+pub(crate) type ClientSizeUpdate = (bool, Option<String>, Option<String>, Option<(u16, u16)>);
 pub(super) const RETIRED_VIEW_LEASE_CAPACITY: usize = 1024;
 
 #[derive(Clone, Copy)]
@@ -337,11 +335,18 @@ pub(crate) struct ClientRegistry {
     #[cfg(unix)]
     pub(super) agent_sessions: agent_session_attach::AgentSessions,
     pub(crate) snapshot_viewers: terminal_snapshot::SnapshotViewers,
-    /// The mux's app supervisor slot (`Mux::apps`), shared so a leaving connection's app calls end with it.
-    pub(super) apps: Arc<crate::apps::AppsSlot>,
-    /// The mux's script sessions (`Mux::scripts`), shared so a leaving connection's scripts end with it.
-    pub(super) scripts: Arc<crate::scripts::ScriptsSlot>,
+    pub(super) apps: crate::apps::AppsSlot,
+    /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
+    pub(crate) tasks: crate::tasks_link::TasksLink,
+    /// Script sessions by connection (`script-*`, crate::scripts).
+    pub(crate) scripts: crate::scripts::ScriptsSlot,
     pub(super) origin_clock: crate::request_origin::OriginClock,
+    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
+    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
+    /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
+    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
+    /// The Linux and Windows Computer Use worker (computer_use_host.rs).
+    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
     pub(super) app_trust: app_trust::AppTrust,
     /// The binary's page listener opener (`ws-listen-v1`).
     pub(super) page_listener: Mutex<Option<super::PageListenerOpener>>,
@@ -357,8 +362,7 @@ pub(crate) struct ClientRegistry {
     pub(super) state: crate::published::Published<ClientRegistryState, ClientFacts>,
     /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`): the line and key paths read [`ClientFacts`] and the
     /// session's published routes instead of taking the registry and session locks.
-    /// The mux's switch (`Mux::input_lane`), shared.
-    pub(super) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+    pub(crate) input_lane: crate::rds_switch::InputLaneSwitch,
     /// Who created each live incognito workspace (incognito_orphans.rs).
     pub(super) incognito_creators: super::incognito_orphans::IncognitoCreators,
 }
@@ -400,12 +404,7 @@ fn validate_resource_client_label(
 
 impl ClientRegistry {
     /// `input_lane` is the mux's stage S1 switch (R-DAEMON-STATE): on, the registry publishes [`ClientFacts`].
-    /// `apps` and `scripts` are the mux's slots: a connection that leaves ends its calls and scripts in them.
-    pub(crate) fn new(
-        input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
-        apps: Arc<crate::apps::AppsSlot>,
-        scripts: Arc<crate::scripts::ScriptsSlot>,
-    ) -> Self {
+    pub(crate) fn new(input_lane: crate::rds_switch::InputLaneSwitch) -> Self {
         let publishing = input_lane.on();
         Self {
             detach_waker: Mutex::new(None),
@@ -422,9 +421,14 @@ impl ClientRegistry {
             #[cfg(unix)]
             agent_sessions: agent_session_attach::AgentSessions::new(publishing),
             snapshot_viewers: Default::default(),
-            apps,
-            scripts,
+            apps: crate::apps::AppsSlot::default(),
+            tasks: crate::tasks_link::TasksLink::default(),
+            scripts: crate::scripts::ScriptsSlot::default(),
             origin_clock: Default::default(),
+            browser_host: Default::default(),
+            remote_host: Default::default(),
+            remote_agents: Default::default(),
+            computer_use: Default::default(),
             app_trust: app_trust::AppTrust::default(),
             page_listener: Mutex::new(None),
             resource_stream_admission: ResourceWorkerAdmission::counting(),
@@ -442,6 +446,11 @@ impl ClientRegistry {
             input_lane,
             incognito_creators: Default::default(),
         }
+    }
+
+    /// The daemon's app supervisor slot (`app-screens-v1` checks installs).
+    pub(crate) fn apps(&self) -> &crate::apps::AppsSlot {
+        &self.apps
     }
 
     pub(super) fn register(&self, transport: ClientTransport, writer: MessageWriter) -> u64 {

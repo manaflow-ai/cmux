@@ -1,25 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  acceptance,
-  causeOf,
-  timingInvalid,
-  pauseHeld,
-  streakStop,
-  IDLE_STREAK,
-  earlyResume,
-  pauseWithReconciliation,
-  phasesOf,
-  restoreParts,
-  restoreSplit,
-  runWakeEcho,
-  settle,
-  startWithRetry,
-  summarize,
-  wakeEchoMarkdown,
-  runnerNow,
-  type WakeCycle,
-  senderOf,
-} from "./cloud-wake-echo.ts";
+import { acceptance, causeOf, timingInvalid, pauseHeld, streakStop, IDLE_STREAK, earlyResume, pauseWithReconciliation, phasesOf, restoreParts, restoreSplit, runWakeEcho, settle, startWithRetry, summarize, wakeEchoMarkdown, type WakeCycle } from "./cloud-wake-echo.ts";
 
 const cycle = (i: number, ok: boolean, marks: WakeCycle["marks_ms"]): WakeCycle => ({
   i, ok, error: ok ? "" : "boom", at: "", paused_ms: 1, answered_ms: 1, first_exec_ms: 1, offset_ms: 0, offset_rtt_ms: 1, offset_pre_ms: 0,
@@ -242,14 +222,6 @@ test("a pause held shows a gap of the hold since the arm; run 46176743563 cycle 
   expect(pauseHeld(short, null, 4_500)).toBe("");
   // With the clock offset and wake_at: where the gap sat against the start (guest = runner + offset).
   expect(pauseHeld(short, armedAt, 4_500, { offset: 500, wakeAt: armedAt + 3_000 })).toContain("stopped -1612 and resumed -500 ms from wake_at");
-  // Run 46208581520 (120 s hold): the guest ran again 3.4 s after it stopped; the probe names the flow that got data then.
-  const woken = JSON.stringify({ resumed_wall: armedAt + 3_000, wall_gap: 3_362, woke_by: [{ peer: "10.0.0.1:443", proc: 'users:(("cmuxd",pid=7,fd=9))', rcv_after_resume_ms: -40 }] });
-  expect(pauseHeld(woken, armedAt, 119_500)).toContain('data in at the resume: 10.0.0.1:443 users:(("cmuxd",pid=7,fd=9)) -40 ms');
-  // The sniffer's line for that resume: an inbound packet ahead of the guest's first send is the waker.
-  const sniffed = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "in", "tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0"], [1, "out", "tcp 10.0.0.2:5000>1.2.3.4:443 len 52 eth0"]] });
-  expect(pauseHeld([woken, sniffed].join("\n"), armedAt, 119_500)).toContain("in before any out: tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0");
-  const own = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "out", "tcp 10.0.0.2:5000>169.254.169.254:80 len 60 S eth0"]] });
-  expect(pauseHeld([woken, own].join("\n"), armedAt, 119_500)).toContain("none in before the guest's first send");
 });
 
 test("no-wake cycles do not count toward the failure streak; a long run of them still stops", () => {
@@ -342,93 +314,4 @@ test("acceptance is p95 over every asked cycle: failed, invalid or unrun cycles 
   expect(md2).not.toContain("Updater swap");
   const md3 = wakeEchoMarkdown([ok(0, 900)], { asked: 1, daemon_before: "c6cd14b", daemon_after: "d788eb8" });
   expect(md3).toContain("**Updater swap during the run**: daemon c6cd14b -> d788eb8");
-});
-
-test("runnerNow only moves forward and sits on the epoch", () => {
-  const a = runnerNow();
-  const b = runnerNow();
-  expect(b).toBeGreaterThanOrEqual(a);
-  expect(Math.abs(a - Date.now())).toBeLessThan(60_000);
-});
-
-test("senderOf names the process on an outbound packet's local port", () => {
-  expect(senderOf([3, "out", "tcp 169.254.77.2:34652>172.67.222.87:443 len 52 eth0"], { "34652": "cmux-tui" })).toBe(" (cmux-tui)");
-  expect(senderOf([3, "in", "tcp 172.67.222.87:443>169.254.77.2:34652 len 52 eth0"], { "34652": "cmux-tui" })).toBe("");
-  expect(senderOf([3, "out", "tcp 169.254.77.2:1>x:443"], undefined)).toBe("");
-});
-
-test("pollProvider reads one at a time every N ms until stopped, and keeps a failed read as its error", async () => {
-  const { pollProvider, providerRel } = await import("./cloud-wake-echo.ts");
-  let t = 0;
-  const reads = ["running", "pausing", "paused"];
-  let n = 0;
-  const p = pollProvider(async () => {
-    t += 40;
-    if (n++ === 3) throw new Error("HTTP 429");
-    return { state: reads.shift() ?? "paused", updatedAt: "u" };
-  }, 250, async (ms) => { t += ms; await Promise.resolve(); }, () => t);
-  for (let k = 0; k < 40 && n < 6; k++) await Promise.resolve();
-  const samples = await p.stop();
-  expect(samples.length).toBeGreaterThanOrEqual(5);
-  // Each sent 250 ms after the last was sent: a 40 ms read waits 210.
-  expect(samples.slice(0, 3).map((s) => [s[0], s[1], s[2]])).toEqual([[0, 40, "running"], [250, 290, "pausing"], [500, 540, "paused"]]);
-  expect(samples[3]![2]).toMatch(/^unread \(HTTP 429\)/);
-  expect(providerRel(samples.slice(0, 1), 1000)).toEqual([[-1000, -960, "running", "u"]]);
-});
-
-test("providerAt lines the provider's reads up with the guest's resume on one clock", async () => {
-  const { providerAt, providerAtText, heldTimes } = await import("./cloud-wake-echo.ts");
-  const trace: [number, number, string, string][] = [
-    [-6000, -5950, "running", ""], [-5000, -4950, "paused", ""], [-4000, -3950, "paused", ""], [-3000, -2950, "paused", ""],
-    [-2000, -1950, "paused", ""], [-1000, -950, "unread (HTTP 500)", ""], [100, 150, "running", ""],
-  ];
-  const t = heldTimes("the pause did not hold: since the arm the guest's longest tick gap was 1200 ms (3 gaps), stopped -5400 and resumed -3500 ms from wake_at, under");
-  expect(t).toEqual({ stopped: -5400, resumed: -3500 });
-  const at = providerAt(trace, t.stopped, t.resumed, 20);
-  expect(at.before_resume).toEqual([-4000, -3950, "paused", ""]);
-  expect(at.after_resume).toEqual([-3000, -2950, "paused", ""]);
-  // Freestyle said paused twice while the guest ran; it never left paused before wake_at (the unread is not a state).
-  expect(at.paused_while_guest_ran.length).toBe(2);
-  expect(at.left_paused_before_wake).toEqual([]);
-  expect(providerAtText(at)).toBe("provider read paused (sent -4000, answered -3950) before the guest's resume at -3500 and paused (sent -3000, answered -2950) after it; 2 reads of paused after the resume and before wake_at");
-  // The other shape: the provider itself leaves paused before any start was sent.
-  const left = providerAt([[-3000, -2950, "paused", ""], [-2000, -1950, "running", ""]], -4000, -2100, 20);
-  expect(left.left_paused_before_wake.map((x) => x[2])).toEqual(["running"]);
-  expect(left.paused_while_guest_ran).toEqual([]);
-  expect(heldTimes("no times here")).toEqual({ stopped: null, resumed: null });
-});
-
-test("a provider poll runs from before the pause until the start answers, and the report lists it", async () => {
-  let wakeAt = 0;
-  let seq = -1;
-  const exec = async (cmd: string) => {
-    if (cmd.includes("@@armed_at")) { seq++; return { code: 0, stdout: `@@probe ok\n@@armed_at ${Date.now()}`, stderr: "" }; }
-    if (cmd === "date +%s%3N") return { code: 0, stdout: String(Date.now()), stderr: "" };
-    if (cmd.includes(`result.${seq}.json`)) {
-      const g = wakeAt + 300;
-      return { code: 0, stdout: JSON.stringify({ seq, resumed_wall: g, wall_gap: 5000, mono_gap: 5000, net_up_at: g + 40, pty_attach_at: g + 30, input_at: g + 30, echo_at: g + 35 }) + "\n@@done", stderr: "" };
-    }
-    return { code: 0, stdout: "", stderr: "" };
-  };
-  let state = "running";
-  let reads = 0;
-  const cycles = await runWakeEcho({
-    exec, guest: "", netHost: "h", netPort: 443, holdMs: 0, log: () => {}, onCycle: () => {},
-    status: async () => "running",
-    pause: async () => { await new Promise((r) => setTimeout(r, 60)); state = "paused"; await new Promise((r) => setTimeout(r, 60)); return 120; },
-    wake: async () => { wakeAt = Date.now(); state = "running"; },
-    sleep: (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10))),
-    providerState: async () => { reads++; return { state }; }, providerPollMs: 20,
-  }, 1);
-  const c = cycles[0]!;
-  expect(c.provider_zero).toBe("wake_at");
-  expect(c.pause_sent_ms!).toBeLessThan(-100);
-  expect(c.provider_trace!.length).toBeGreaterThanOrEqual(3);
-  expect(c.provider_trace!.some((x) => x[2] === "paused" && x[0] < 0)).toBe(true);
-  expect(c.provider_at).toBeDefined();
-  // The poll ended with the cycle: no reads after the run.
-  const after = reads;
-  await new Promise((r) => setTimeout(r, 80));
-  expect(reads).toBe(after);
-  expect(wakeEchoMarkdown(cycles, { machine: "m" })).toContain("## Provider state through the pause (diagnostic)");
 });

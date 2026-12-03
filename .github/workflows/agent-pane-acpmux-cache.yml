@@ -22,7 +22,6 @@ on:
       - "cmux-tui/Cargo.lock"
       - "cmux-tui/**/Cargo.toml"
       - "cmux-tui/rust-toolchain.toml"
-      - ".cargo/config.toml"
       - "cmux-tui/.cargo/**"
       - ".github/workflows/agent-pane-acpmux-cache.yml"
       - ".github/actions/setup-cmux-tui-rust/**"
@@ -34,10 +33,6 @@ concurrency:
   # One save at a time; a burst of pushes builds the newest waiting head, never cancelling one mid-save.
   group: agent-pane-acpmux-cache-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   save:
@@ -64,7 +59,7 @@ jobs:
           # Why: docs/ci/cmux-next-workflow-notes.md#note-210 (pool runners keep different leftover toolchains)
           add-rust-environment-hash-key: false
           cache-bin: false
-          shared-key: agent-pane-real-acpmux-${{ hashFiles('cmux-tui/rust-toolchain.toml', 'cmux-tui/Cargo.lock', '.cargo/config.toml') }}
+          shared-key: agent-pane-real-acpmux
           save-if: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
           workspaces: cmux-tui -> target
 
@@ -72,6 +67,4 @@ jobs:
         if: ${{ steps.cargo-cache.outputs.cache-hit != 'true' }}
         working-directory: cmux-tui
         # The step's own build flags (ci/steps.toml agent-pane-real-acpmux), so the restored dependencies match.
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux
+        run: CARGO_INCREMENTAL=0 cargo build --locked -p acpmux --bin acpmux

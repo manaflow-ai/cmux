@@ -23,14 +23,8 @@ const MINT_TIMEOUT: Duration = Duration::from_secs(35);
 /// A token is asked for again this long before it expires.
 const REFRESH_EARLY: Duration = Duration::from_secs(60);
 
-/// How long a refusal is kept before the app is asked again: an app that did not answer.
+/// How long a refusal is kept before the app is asked again.
 const REFUSED_FOR: Duration = Duration::from_secs(20);
-
-/// How long a quick "not signed in" is kept. The app answers it at once, and right after it
-/// starts it is often still trading its stored sign-in for a token: 20 s held a refusal past
-/// the sign-in (chat-move readback passes 4 and 5, runs 46320921323 and 46331554035, whose
-/// first move came within a second of the copy's token).
-const SIGNED_OUT_FOR: Duration = Duration::from_secs(2);
 
 /// The most the CLI's answer may be.
 const MAX_ANSWER: usize = 64 << 10;
@@ -138,10 +132,9 @@ async fn mint(cmux: &OsString, dev_build: bool) -> Held {
     match tokio::time::timeout(MINT_TIMEOUT, run).await {
         Err(_) => refused("the cmux app did not answer the sign-in request"),
         Ok(Err(_)) => refused("the cmux app is not reachable to sign the request"),
-        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => Held {
-            answer: Err("cmux is not signed in".to_owned()),
-            until: Instant::now() + SIGNED_OUT_FOR,
-        },
+        Ok(Ok(output)) if !output.status.success() || output.stdout.len() > MAX_ANSWER => {
+            refused("cmux is not signed in")
+        }
         Ok(Ok(output)) => parse(&output.stdout, Instant::now(), dev_build),
     }
 }
@@ -179,6 +172,6 @@ impl OwnerSignIn for AppSignIn {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "sign_in_tests.rs"]
 mod tests;

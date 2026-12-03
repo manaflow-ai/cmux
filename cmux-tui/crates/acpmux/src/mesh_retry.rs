@@ -172,66 +172,6 @@ where
     }
 }
 
-/// How long a control to a daemon this machine already resolved (a move's target, a move's
-/// source) rides out the hub's `404 mesh.unknown_recipient`: two heartbeats
-/// (`server/mesh_relay.rs` `heartbeat_every`, 30 s) and a step. The hub lists a daemon only from
-/// its live heartbeat, so a daemon whose beat is late, or whose hub link is reconnecting, is
-/// briefly unknown to it though it is up. Before this the first such answer failed the move at
-/// once: gcp-agent-lane-21's moves to hetzner-2 on 2026-11-30 17:03..17:44Z failed 12 of 48 so
-/// while the other 35 landed, each leaving its chat frozen for the move's lease.
-pub const UNLISTED_RIDE: Duration = Duration::from_secs(65);
-
-/// Whether `e` is the hub saying it lists no such recipient (`404 mesh.unknown_recipient`).
-pub fn unlisted(e: &HubError) -> bool {
-    e.refused && e.status == Some(404) && e.code.as_deref() == Some("mesh.unknown_recipient")
-}
-
-/// Whether the failure `e` proves the hub holds nothing of the call: it never left this daemon,
-/// or the hub answered a 4xx refusal (it checks a send before it queues it). A lost answer or a
-/// 5xx may come after the hub took it.
-pub fn nothing_held(e: &HubError) -> bool {
-    e.unsent || (e.refused && e.status.is_some_and(|s| (400..500).contains(&s)))
-}
-
-/// What [`ride_out_listing`] ended on, when it failed.
-#[derive(Debug)]
-pub struct Unsent {
-    pub error: HubError,
-    /// Every try failed in a way that proves the hub holds nothing ([`nothing_held`]): the
-    /// caller may end what it began, for no message of it can arrive later.
-    pub nothing_held: bool,
-}
-
-/// [`ride_out`] for a send to a daemon the caller already resolved: a `404
-/// mesh.unknown_recipient` passes too, for [`UNLISTED_RIDE`] from the first try (and never past
-/// `deadline`). The failure says whether the hub provably holds nothing of the send.
-pub async fn ride_out_listing<T, F, Fut>(deadline: Instant, mut call: F) -> Result<T, Unsent>
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<T, HubError>>,
-{
-    let unlisted_until = Instant::now() + UNLISTED_RIDE;
-    let mut held_nothing = true;
-    loop {
-        let e = match tokio::time::timeout_at(deadline, call()).await {
-            Ok(Ok(value)) => return Ok(value),
-            Ok(Err(e)) => e,
-            Err(_) => {
-                let error = HubError::unavailable("the mesh hub did not answer in time");
-                return Err(Unsent { error, nothing_held: false });
-            }
-        };
-        held_nothing &= nothing_held(&e);
-        let passes = transient(&e, true) || (unlisted(&e) && Instant::now() < unlisted_until);
-        let wait = e.retry_after.map_or(OUTAGE_STEP, |after| after.max(OUTAGE_STEP));
-        if !passes || Instant::now() + wait >= deadline {
-            return Err(Unsent { error: e, nothing_held: held_nothing });
-        }
-        tracing::debug!(error = %e, "mesh hub send failed; riding it out");
-        tokio::time::sleep(wait).await;
-    }
-}
-
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_retry_tests.rs"]
 mod tests;

@@ -59,29 +59,5 @@ class Readers(unittest.TestCase):
             self.assertEqual(rw.mem_available_bytes(m), 8 * GIB)
 
 
-class TestCommands(unittest.TestCase):
-    """cargo test ran cmux-next-ios/rust's test binaries one at a time: 19.6 of its 23.9 min (cmux#54206,
-    job 141235613712). With nextest they run side by side, and the doctests nextest skips still run."""
-
-    def test_nextest_runs_the_binaries_and_cargo_test_the_doctests(self) -> None:
-        cmds = rw.test_commands(["--locked"], ["--features", "x"], nextest=True, doctests=True)
-        self.assertEqual(cmds, [
-            ("test", ["cargo", "nextest", "run", "--locked", "--workspace", "--no-tests=pass", "--features", "x"]),
-            ("doctest", ["cargo", "test", "--locked", "--workspace", "--doc", "--features", "x"]),
-        ])
-
-    def test_no_library_no_doctest_run(self) -> None:
-        self.assertEqual([n for n, _ in rw.test_commands([], [], nextest=True, doctests=False)], ["test"])
-
-    def test_without_nextest_cargo_test_as_before(self) -> None:
-        self.assertEqual(rw.test_commands([], [], nextest=False, doctests=True),
-                         [("test", ["cargo", "test", "--workspace"])])
-
-    def test_the_workflow_installs_the_pinned_nextest_before_the_run(self) -> None:
-        text = (ROOT / ".github/workflows/rust-workspaces.yml").read_text()
-        self.assertLess(text.index("bash scripts/ci/install-nextest.sh"),
-                        text.index("rust-workspaces.py run"))
-
-
 if __name__ == "__main__":
     unittest.main()

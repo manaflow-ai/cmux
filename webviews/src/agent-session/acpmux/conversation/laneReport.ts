@@ -66,8 +66,6 @@ export type LaneNoticePayload = {
   readonly text: string;
   readonly raw: string;
   readonly details?: unknown;
-  /** The sender's chat (its chip on the line), which a report's `details.session` names again. */
-  readonly sessionId?: string;
   /** True when acpmux has classified this payload as a lane report. */
   readonly report?: boolean;
   /** A person's own words (`IncomingMessage.fromPerson`): never a notice. */
@@ -81,10 +79,7 @@ export type LaneNoticePayload = {
 const parsed = new WeakMap<object, LaneNotice | undefined>();
 
 const REPORT_HEAD = /^(?:\[[^\]\n]+\]\s*)?lane report:\s*turn\s+(\d+)\s+ended,\s*([^.!\n]+)\.?/i;
-/// Its tail: `· turn N, STATE`, a state with its reason after a colon too (`blocked: …`).
-const NEW_TURN_TAIL = /(?:^|\s)·\s*turn\s+\d+\s*,\s*[\w -]+(?::[^\n]*)?$/i;
-/// The state the header's tail names (`idle`, `blocked: …`, `waiting on …`).
-const NEW_TURN_STATE = /(?:^|\s)·\s*turn\s+\d+\s*,\s*(.+?)\s*$/i;
+const NEW_TURN_TAIL = /(?:^|\s)·\s*turn\s+\d+\s*,\s*(?:idle|running|working|ended|[\w -]+)\s*$/i;
 const REVIEW = /Review\s*\([^)]*\):\s*(SHIP|BLOCK|FIX|HOLD)\s+at\s+([0-9a-f]{40})(?![0-9a-f])/i;
 const NEW_VERDICT = /^\s*(SHIP|BLOCK|FIX|HOLD)\s+at\s+([0-9a-f]{12,40})(?![0-9a-f])/i;
 const FINDING = /^\s*\[P([123])\]\s+(.+)$/i;
@@ -110,38 +105,11 @@ function firstSentence(text: string): string {
   );
 }
 
-/// What a report's Details hold that its card does not already show, as plain lines (never JSON):
-/// an empty field (`commits: []`) is no fact, and the session is the sender's chip on the line
-/// (IncomingMessageCard.tsx `SenderChip`), which opens that chat. Nothing left: no Details at all
-/// (Leo, on Details showing `{"commits": [], "session": "01a2…"}`: "idk what this output is
-/// supposed to be trying to do").
-function detailsText(value: unknown, legacy: string[], sessionId: string | undefined): string | undefined {
+function detailsText(value: unknown, legacy: string[]): string | undefined {
   if (typeof value === "string" && value.trim()) return value.trim();
-  if (value && typeof value === "object" && !Array.isArray(value)) {
-    const lines: string[] = [];
-    for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
-      if (field === null || field === undefined || field === "" || field === false) continue;
-      if (Array.isArray(field) && !field.length) continue;
-      // The lane's session is the line's chip: acpmux sends the sender's own id here.
-      if ((key === "session" || key === "sessionId") && sessionId !== undefined) continue;
-      const label = DETAIL_LABEL[key] ?? key;
-      const shown = Array.isArray(field)
-        ? field.map((item) => (typeof item === "string" ? item : JSON.stringify(item))).join(" ")
-        : typeof field === "object"
-          ? JSON.stringify(field)
-          : String(field);
-      lines.push(`${label}: ${shown}`);
-    }
-    return lines.length ? lines.join("\n") : undefined;
-  }
+  if (value && typeof value === "object") return JSON.stringify(value, null, 2);
   return legacy.length ? legacy.join("\n") : undefined;
 }
-
-// l10n-allow: the daemon's protocol field names, as its older text named them, not translated UI labels.
-const DETAIL_LABEL: Record<string, string> = { session: "Session", sessionId: "Session", commits: "Commits" };
-
-/// The same sentence however it is spaced, so a body line that only repeats the line reads as it.
-const same = (a: string, b: string) => a.replace(/\s+/g, " ").trim() === b.replace(/\s+/g, " ").trim();
 
 function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
   const lines = message.text.split("\n");
@@ -173,29 +141,12 @@ function reportNotice(message: LaneNoticePayload, legacy: boolean): LaneNotice {
       : legacy
         ? first
         : title.replace(NEW_TURN_TAIL, "").trim();
-  // acpmux's report (hub/lane_reports.rs `Report::text`): its first line is the line's preview and
-  // its turn and state, its next the reply's excerpt. Opened, the card says each once: no header
-  // again, no excerpt that only repeats the headline, and the state only when it is news (a lane
-  // that is not just idle).
-  const state = legacy ? undefined : NEW_TURN_STATE.exec(title)?.[1]?.trim();
   const bodyLines = lines
-    .map((line, index) =>
-      index === 0
-        ? legacy
-          ? ""
-          : state === undefined
-            ? title
-            : /^idle$/i.test(state)
-              ? ""
-              : `${state.charAt(0).toUpperCase()}${state.slice(1)}.`
-        : line.replace(/^\s*Last message:\s*/i, ""),
-    )
-    .filter((line, index) => legacy || index === 0 || !same(line, preview))
+    .map((line, index) => (legacy && index === 0 ? "" : line.replace(/^\s*Last message:\s*/i, "")))
     .filter((line) => !/^(?:Session:|Commits named:)/i.test(line) && !FOOTER.test(line));
-  // A report of its headline alone says it once in its card too.
-  const body = bodyLines.join("\n").trim() || (legacy ? "" : preview);
+  const body = bodyLines.join("\n").trim();
   const legacyDetails = lines.filter((line) => /^(?:Session:|Commits named:)/i.test(line) || FOOTER.test(line));
-  const details = detailsText(message.details, legacyDetails, message.sessionId);
+  const details = detailsText(message.details, legacyDetails);
   return {
     kind: "report",
     preview,

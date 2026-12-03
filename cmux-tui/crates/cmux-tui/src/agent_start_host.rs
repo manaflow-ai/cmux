@@ -68,10 +68,6 @@ const VM_KIND_FILE: &str = "vm-kind";
 const BAKE_INSTANCE_FILE: &str = "bake-instance-id";
 /// The Cloud image stamp (link/cloud_fs.rs reads it too).
 pub(crate) const IMAGE_STAMP_FILE: &str = "image-stamp";
-/// The session host's control socket recorded by the Cloud image bake
-/// (`cmux-host` `cloud/wire.rs` `DAEMON_SOCKET_FILE`).
-#[cfg(any(target_os = "linux", test))]
-pub(crate) const DAEMON_SOCKET_FILE: &str = "daemon-socket";
 const TEAM_FILES_ROOT: &str = "/srv/team";
 const TEAM_LOGIN_GROUP: &str = "cmux-ssh";
 const VM_ID_VAR: &str = "CMUX_VM_ID";
@@ -209,64 +205,6 @@ fn read_kind(etc: &CloudEtc) -> Option<String> {
     Some(text.trim().to_owned())
 }
 
-/// The Cloud session host's recorded daemon socket (`/etc/cmux/daemon-socket`),
-/// when the record is trusted and names an absolute path, or `/tmp/cmux-tui-<uid>/cloud.sock`
-/// when this machine has a Cloud marker and that socket exists. Opened without
-/// following a symlink and checked again on the open file, as [`read_kind`]
-/// does, so a user cannot plant or swap it.
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn read_daemon_socket(etc: &CloudEtc) -> Option<PathBuf> {
-    read_daemon_socket_with_fallback(etc, default_cloud_socket_path)
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn default_cloud_socket_path() -> PathBuf {
-    // SAFETY: geteuid has no preconditions and cannot fail.
-    let uid = unsafe { libc::geteuid() };
-    // Matches `cmux-host` `daemon_spec::session_socket` (`/tmp/cmux-tui-<uid>/cloud.sock`),
-    // independent of any per-session `TMPDIR` or `XDG_RUNTIME_DIR` acpmux sets for agents.
-    PathBuf::from(format!("/tmp/cmux-tui-{uid}/cloud.sock"))
-}
-
-#[cfg(any(target_os = "linux", test))]
-pub(crate) fn read_daemon_socket_with_fallback(
-    etc: &CloudEtc,
-    fallback: impl FnOnce() -> PathBuf,
-) -> Option<PathBuf> {
-    if let Some(socket) = read_recorded_daemon_socket(etc) {
-        return Some(socket);
-    }
-    let has_cloud_marker = trusted(&etc.file(IMAGE_STAMP_FILE), false, etc.owner, &etc.top)
-        .is_some()
-        || trusted(&etc.file(BAKE_INSTANCE_FILE), false, etc.owner, &etc.top).is_some();
-    if !has_cloud_marker {
-        return None;
-    }
-    let candidate = fallback();
-    candidate.exists().then_some(candidate)
-}
-
-#[cfg(any(target_os = "linux", test))]
-fn read_recorded_daemon_socket(etc: &CloudEtc) -> Option<PathBuf> {
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let path = etc.file(DAEMON_SOCKET_FILE);
-    trusted(&path, false, etc.owner, &etc.top)?;
-    let file =
-        std::fs::OpenOptions::new().read(true).custom_flags(libc::O_NOFOLLOW).open(&path).ok()?;
-    let meta = file.metadata().ok()?;
-    if !meta.file_type().is_file() || meta.uid() != etc.owner || meta.mode() & 0o022 != 0 {
-        return None;
-    }
-    let mut text = String::new();
-    file.take(4096).read_to_string(&mut text).ok()?;
-    let line = text.lines().next()?.trim();
-    if line.is_empty() {
-        return None;
-    }
-    let socket = PathBuf::from(line);
-    socket.is_absolute().then_some(socket)
-}
-
 /// The gid of group `name`, if it exists (getgrnam_r: the daemon has other
 /// threads by now).
 fn group_id(name: &str) -> Option<u32> {
@@ -293,7 +231,3 @@ fn group_id(name: &str) -> Option<u32> {
         return (status == 0 && !found.is_null()).then_some(group.gr_gid);
     }
 }
-
-#[cfg(test)]
-#[path = "agent_start_host_tests.rs"]
-mod tests;

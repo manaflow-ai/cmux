@@ -1,21 +1,28 @@
-// The chat header's Needs you badge and pinned list (Leo 2026-10-20), shaped like Discord's pinned messages: a header count, and a press opens every open ask. Each ask shows who asked and how long ago, answers in one click when simple (Allow, Deny, a choice), jumps to its source (Go to source) and opens a side question seeded with the ask (Ask about this). An ask leaves once acpmux says it was answered, anywhere (asks.ts).
+// The chat header's Needs you badge and its pinned list (Leo 2026-10-20), shaped like Discord's
+// pinned messages: a count in the header, and a press opens every open ask in one list. Each ask
+// says who asked and how long ago, answers in one click when the answer is simple (Allow, Deny, one
+// of its choices), jumps to where it was asked (Go to source) and can be asked about in a side
+// question seeded with the ask (Ask about this), so nobody re-reads a thread to answer it. An ask
+// leaves the list once acpmux says it was answered, wherever that was (asks.ts).
 //
 // A row has stages (Leo 2026-10-21: "THERE'S MULTIPLE STATES WHERE YOU CAN MAYBE EXPAND, ANSWER
 // INLINE AND MAYBE EXPAND FURTHER FOR THE CONTEXT AND MAYBE JUMP TO THAT WORKSPACE... OR OPEN NEW
-// WORKSPACE... OR OPEN ON RIGHT"): the one-line card; expanded (whole ask, every option, typed answer, ways to open its chat: right, its workspace, new workspace); and its context, the last turns before the ask.
+// WORKSPACE... OR OPEN ON RIGHT"): the one-line card; expanded, with the whole ask, every option
+// and a typed answer for a question, and the ways to open its chat (on the right, the default; the
+// workspace that shows it; a new workspace); and its context, the last turns before the ask.
 import {
   createContext,
   memo,
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
-  type RefObject,
-  useLayoutEffect,
   type CSSProperties,
   type FocusEvent,
+  type RefObject,
 } from "react";
 import { useStableCallback } from "../stableCallback";
 import { SessionMark } from "../../shared/AgentMark";
@@ -40,15 +47,15 @@ import { RowMemory, RowMemoryContext, useRowState } from "./rowMemory";
 import { reply as questionReply, selection, type AgentQuestion, type QuestionReply } from "../question/model";
 import "./needsYou.css";
 import {
+  answerButton,
   answerKey,
   askText,
+  keyedLetter,
+  lettered,
   sideQuestionPrompt,
   type NeedsYouActions,
   type NeedsYouMode,
   type NeedsYouPlace,
-  answerButton,
-  keyedLetter,
-  lettered,
 } from "./needsYouModel";
 import { cssEscape } from "../../../cssEscape";
 
@@ -71,17 +78,22 @@ const KINDS: Record<NeedsYouKind, StringKey> = {
 
 const CHIEF_AVATAR = new URL("../mascots/ChiefMascotOrb.png", import.meta.url).href;
 
-/// What a row calls on a press. One shared object calls the latest actions, so a new `actions` draws no row.
+/// What a row calls on a press. The panel hands every row the same object, which calls the latest
+/// actions, so a parent's new `actions` draws no row.
 type RowActions = Pick<NeedsYouActions, "answer" | "goTo" | "ask" | "reply" | "open">;
 
-/// The list's `actions` read during a draw (context, opensElsewhere), used only by expanded-row parts (AskContextTurns, OpenPlaces), which follow the chat without redrawing rows.
+/// What the list's `actions` say during a draw (the turns before an ask, whether its chat opens
+/// elsewhere), read only by an expanded row's parts (AskContextTurns, OpenPlaces): they follow the
+/// chat while no row redraws for them.
 const RowSources = createContext<Pick<NeedsYouActions, "context" | "opensElsewhere">>({});
 
-/// Rows in view plus NEEDS_YOU_OVERSCAN per side (about one 520 px list each way) are drawn and measured; ROW_ESTIMATE is a row's first guess.
+/// The list draws the rows in view and NEEDS_YOU_OVERSCAN more on each side (about one 520 px list
+/// of rows each way), each measured once drawn; ROW_ESTIMATE is a row's first guess before that.
 const NEEDS_YOU_OVERSCAN = 6;
-/// A list this short draws every row: about a list's rows plus overscan, so the window would save nothing.
+/// A list this short draws every row, as before the window: it is about the rows a list shows plus
+/// the overscan on both sides, so drawing them all costs no more than the window would.
 const WINDOW_FROM = 24;
-/// One shared style object for rows drawn outside the window, placed in the flow.
+/// A row drawn outside the window takes its place in the flow: one style object for all of them.
 const IN_FLOW: CSSProperties = Object.freeze({});
 const ROW_ESTIMATE: Record<NeedsYouMode, () => number> = {
   pinned: () => 88,
@@ -95,7 +107,7 @@ const kept = (id: string, part: string) => `${id}\u0000${part}`;
 const NO_PICKS: Readonly<Record<string, readonly string[]>> = {};
 const NO_OTHER: Readonly<Record<string, string>> = {};
 
-/// The header badge: the count of open asks; a press opens the list.
+/// The header's badge: the count of open asks; a press opens the list.
 export function NeedsYouButton({
   items,
   mode = "pinned",
@@ -112,10 +124,12 @@ export function NeedsYouButton({
   const [focus, setFocus] = useState<string>();
   const [button, setButton] = useState<HTMLButtonElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
-  // The list takes focus on open, not the first Go to source: a ring on that arrow looked like a bordered button (Leo 2026-10-21). Tab still reaches every row.
+  // The list takes focus on open, not its first row's Go to source: a ring on that arrow read as a
+  // bordered button (Leo 2026-10-21). Tab still reaches every row's tools from here.
   const panelRef = useRef<HTMLDivElement | null>(null);
   const trigger = usePopoverTrigger(open, setOpen);
-  // A `cmux://needs-you/<id>` chip in a reply opens the list on its ask (links.ts). Off (App Store item not installed) registers no opener.
+  // A `cmux://needs-you/<id>` chip in a reply opens the list on its ask (links.ts). Off (the App
+  // Store item not installed) registers no opener, so nothing can open a list that is not drawn.
   useEffect(
     () =>
       mode === "off"
@@ -140,7 +154,8 @@ export function NeedsYouButton({
         className="acpmux-header-tool acpmux-needs-you-button"
         data-count={count > 0 ? "" : undefined}
         aria-label={label}
-        // A tooltip only names an icon-only control (test/tooltip-rules.ts): with asks open the count shows and only aria-label stays; with none, the icon alone gets the title.
+        // A tooltip only names an icon-only control (test/tooltip-rules.ts): with asks open the
+        // count shows, so the button keeps just its aria-label; with none it is the inbox icon alone.
         {...(count > 0 ? {} : { title: label })}
         {...trigger}
       >
@@ -194,7 +209,7 @@ export function NeedsYouButton({
   );
 }
 
-/// The list: a title with the count, then asks newest first.
+/// The list itself: a title with the count, then each ask, newest first.
 export function NeedsYouPanel({
   items,
   mode = "pinned",
@@ -211,15 +226,17 @@ export function NeedsYouPanel({
   panelRef?: RefObject<HTMLDivElement | null>;
 }) {
   const t = useT();
-  // Asks answered here stay hidden until acpmux drops them, ANSWER_HOLD_MS at most (answerHold.ts); one acpmux never dropped (chat ended, answer lost) reappears, so list and pill count agree and it can be answered.
+  // Asks answered here, hidden until acpmux's change takes them off the list, ANSWER_HOLD_MS at most
+  // (answerHold.ts): one acpmux never took off (the chat ended, the answer was dropped) shows again,
+  // so the list and the pill's count never disagree for long and the ask can be answered.
   const { held: sent, add: holdSent, remove: releaseSent } = useAnswerHoldSet();
   const shown = items.filter((item) => !sent.has(item.id));
   const missing = focus !== undefined && !items.some((item) => item.id === focus);
-  // Each ask's row state, kept while its row is scrolled out of the window.
+  // Each ask's row state, kept while its row is scrolled out of the drawn window.
   const [memory] = useState(() => new RowMemory());
-  // The ask whose row has the keyboard stays drawn, so focus never leaves the list.
+  // The ask whose row has the keyboard: kept drawn, so focus never falls out of the list.
   const [focusWithin, setFocusWithin] = useState<string>();
-  // A y or n pressed for an ask outside the window: draw it, then press.
+  // A y or n pressed on the list for an ask outside the drawn window: drawn, then pressed.
   const [keyed, setKeyed] = useState<{ id: string; key: "y" | "n" }>();
   const activeId = focusWithin ?? keyed?.id ?? focus;
   const activeAt = activeId === undefined ? -1 : shown.findIndex((item) => item.id === activeId);
@@ -227,7 +244,9 @@ export function NeedsYouPanel({
     const slot = (event.target as Element).closest?.("[data-item-id]");
     setFocusWithin(slot?.getAttribute("data-item-id") ?? undefined);
   };
-  // y and n answer an approval like its card: the focused row, else the top one (the list's, drawn or not; outside the window it is drawn first). The key presses the row's own button, so it answers once and reports when acpmux refuses.
+  // y and n answer an approval as its card does: the row with focus, else the top one. The key
+  // presses the row's own button, so it answers once and says so when acpmux refuses. The top one
+  // is the list's, drawn or not: one outside the window is drawn first, then pressed.
   const panel = useRef<HTMLDivElement | null>(null);
   const onKey = useStableCallback((event: KeyboardEvent) => {
     const element = panel.current;
@@ -262,7 +281,7 @@ export function NeedsYouPanel({
     element.addEventListener("keydown", onKey);
     return () => element.removeEventListener("keydown", onKey);
   }, [onKey]);
-  // The keyed ask's row is drawn now: press its answer, once.
+  // The keyed ask's row is drawn now (it is the active row): press its answer, once.
   const pressedFor = useRef<typeof keyed>(undefined);
   useLayoutEffect(() => {
     if (!keyed || pressedFor.current === keyed) return;
@@ -270,7 +289,7 @@ export function NeedsYouPanel({
     const row = panel.current?.querySelector(`[data-item-id="${cssEscape(keyed.id)}"] .acpmux-needs-you-item`);
     if (row) answerButton(row, keyed.key)?.click();
   }, [keyed]);
-  // Stable row actions for the panel's life, each calling the current `actions`.
+  // One set of row actions for the panel's life, each calling what `actions` holds now.
   const answer = useStableCallback((item: NeedsYouItem, choice: NeedsYouAnswer) => actions.answer(item, choice));
   const goTo = useStableCallback((item: NeedsYouItem) => actions.goTo(item));
   const ask = useStableCallback((item: NeedsYouItem, question: string) => actions.ask(item, question));
@@ -314,7 +333,7 @@ export function NeedsYouPanel({
         <RowMemoryContext.Provider value={memory}>
           <RowSources.Provider value={sources}>
             {shown.length < WINDOW_FROM ? (
-              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- same list as the windowed one below, whose rows are placed divs
+              // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the same list element as the windowed one below, whose rows are placed divs
               <div className="acpmux-needs-you-list" role="list" aria-label={t("needsYou.title")}>
                 {shown.map((item, index) => (
                   <NeedsYouRow
@@ -334,7 +353,8 @@ export function NeedsYouPanel({
                 ))}
               </div>
             ) : (
-              // Only rows in and near view are drawn and measured; the focused row, a link's ask and a keyed ask stay drawn.
+              // Only the rows in and near view are drawn, each measured, with the row that has the
+              // keyboard, a link's ask or a keyed answer's ask kept drawn.
               <VirtualList
                 className="acpmux-needs-you-list"
                 // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- VirtualList draws its own element and takes the role
@@ -373,7 +393,8 @@ export function NeedsYouPanel({
   );
 }
 
-/// One ask, memoized: item by value, the rest by identity (rowProps.ts), so another ask's change, a focus move or a minute draws no other row.
+/// One ask. Its own component, drawn again only when its props change: its item by value, the rest
+/// by identity (rowProps.ts), so another ask's change, a focus move or a minute draws no other row.
 const NeedsYouRow = memo(function NeedsYouRow({
   item,
   index,
@@ -388,10 +409,10 @@ const NeedsYouRow = memo(function NeedsYouRow({
   onRefused: onRefusedId,
 }: {
   item: NeedsYouItem;
-  /// Place and list length for screen readers (aria-posinset, aria-setsize).
+  /// Its place in the list and the list's length, for screen readers (aria-posinset, aria-setsize).
   index: number;
   count: number;
-  /// Its place in the drawn window (VirtualList), stable while the place holds.
+  /// Its place in the drawn window (VirtualList), the same object while the place holds.
   style: CSSProperties;
   measure: ((element: Element | null) => void) | undefined;
   mode: NeedsYouMode;
@@ -408,7 +429,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
   const [failed, setFailed] = useRowState(kept(item.id, "failed"), false);
   const [sending, setSending] = useRowState<string | undefined>(kept(item.id, "sending"), undefined);
   const [asking, setAsking] = useRowState(kept(item.id, "asking"), false);
-  // Stage: one-line card, expanded, or expanded with context.
+  // The row's stage: the one-line card, expanded, or expanded with its context.
   const [stage, setStage] = useRowState<Stage>(kept(item.id, "stage"), "row");
   const expanded = stage !== "row";
   const itemId = item.id;
@@ -418,7 +439,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
     if (focused) row.current?.scrollIntoView({ block: "nearest" });
   }, [focused]);
   const answer = (choice: NeedsYouAnswer) => {
-    // Review opens a guest's held message on its card, where the owner reads and answers it.
+    // Review opens a guest's held message on its card, where the owner reads it whole and answers.
     if (choice.id === "review") {
       actions.goTo(item);
       return;
@@ -440,7 +461,7 @@ const NeedsYouRow = memo(function NeedsYouRow({
   const form = expanded && item.question && item.permissionId && actions.reply ? item.question : undefined;
   const toggle = () => setStage((now) => (now === "row" ? "expanded" : "row"));
   return (
-    // The window's placed, measured item; the row's look is on the inner element.
+    // The list's item, placed and measured by the window; the row's look is on the element inside.
     <div
       ref={measure}
       // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a placed, measured row inside the window's own elements, which an li cannot sit in
@@ -590,7 +611,8 @@ const NeedsYouRow = memo(function NeedsYouRow({
   );
 }, sameItemRowProps);
 
-/// Ways to open another chat's ask (right, its workspace, new workspace), shown expanded when its chat opens elsewhere; this chat's ask is already on screen.
+/// The ways to open another chat's ask (on the right, its workspace, a new workspace), in an
+/// expanded row when the list says its chat opens elsewhere; this chat's ask is already on screen.
 function OpenPlaces({ item, open }: { item: NeedsYouItem; open: NonNullable<RowActions["open"]> }) {
   const t = useT();
   const { opensElsewhere } = useContext(RowSources);
@@ -608,7 +630,8 @@ function OpenPlaces({ item, open }: { item: NeedsYouItem; open: NonNullable<RowA
   ));
 }
 
-/// An ask's age ("5m") on the pane's shared clock: wakes only when its text changes, drawing this label, not its row.
+/// An ask's age ("5m"), on the pane's shared clock: it wakes only at a minute its text changes, and a
+/// tick draws this label, not its row.
 function NeedsYouAge({ at }: { at: number }) {
   const t = useT();
   const now = useLabelClock(at, nextShortAge);
@@ -616,7 +639,8 @@ function NeedsYouAge({ at }: { at: number }) {
   return age ? <span className="acpmux-needs-you-age">{age}</span> : null;
 }
 
-/// The context stage: the last turns before the ask, read-only, oldest first. Another chat's shows only its latest message, and says so.
+/// The context stage: the last turns before the ask, read-only, oldest first. Another chat's is
+/// only its latest message, and says so.
 function AskContextTurns({ item }: { item: NeedsYouItem }) {
   const t = useT();
   const { context: contextOf } = useContext(RowSources);
@@ -643,7 +667,9 @@ function AskContextTurns({ item }: { item: NeedsYouItem }) {
   );
 }
 
-/// An expanded question: every item with all options (radio or checkbox), an Other field where typed text is allowed, and Submit, which sends the whole answer in the harness's shape (question/model.ts `reply`). A click picks, never sends, as in QuestionCard.
+/// An expanded question: every item with all its options (radio or checkbox), an Other field where
+/// the ask takes typed text, and Submit, which sends the whole answer in the harness's shape
+/// (question/model.ts `reply`). A click picks and never sends, as the ask's card (QuestionCard).
 function QuestionForm({
   id,
   question,
@@ -651,7 +677,7 @@ function QuestionForm({
   onSent,
   onRefused,
 }: {
-  /// The ask's id: picks and text are kept under it (rowMemory.ts).
+  /// The ask's id: the form's picks and text are kept under it (rowMemory.ts).
   id: string;
   question: AgentQuestion;
   send(sent: QuestionReply): Promise<unknown>;
@@ -675,7 +701,7 @@ function QuestionForm({
         : [optionId];
       return { ...before, [itemId]: next };
     });
-    // A single choice replaces typed text.
+    // One answer to a single choice: a picked option replaces typed text.
     if (!multi) setOther((before) => ({ ...before, [itemId]: "" }));
   };
   const type = (itemId: string, text: string, multi: boolean) => {
@@ -690,7 +716,7 @@ function QuestionForm({
         selections: Object.fromEntries(
           question.items.map((item) => {
             const chosen = picks[item.id] ?? [];
-            // Option ids in the item's order (question/model.ts `Selection`).
+            // Option ids in the order the item lists them (question/model.ts `Selection`).
             const ordered = item.options.map((option) => option.id).filter((id) => chosen.includes(id));
             return [item.id, selection(ordered, item.allowsOther ? other[item.id] : undefined)];
           }),
@@ -751,7 +777,9 @@ function QuestionForm({
   );
 }
 
-/// Ask about this: a side session about the asking chat, seeded with "What is going on here?". It opens beside that chat, where acpmux answers; the field closes once asked, and reports failure.
+/// Ask about this: a side session about the asking chat, seeded with "What is going on here?". It
+/// opens beside that chat (acpmux answers there, where the person can follow up); the field closes
+/// once it is asked, and says so when it could not be.
 function SideQuestion({ item, ask, onAsked }: { item: NeedsYouItem; ask: NeedsYouActions["ask"]; onAsked(): void }) {
   const t = useT();
   const [draft, setDraft] = useRowState(kept(item.id, "draft"), t("needsYou.askSeed"));

@@ -122,7 +122,7 @@ pub(super) struct Chase {
 pub(super) fn plan(file: &File, root: &str, now_ms: u64, bound_ms: u64) -> Vec<Chase> {
     let mut chases: Vec<(String, Vec<&Map<String, Value>>)> = Vec::new();
     for comment in file.sorted() {
-        if due_ms(comment, bound_ms).is_none_or(|due| due > now_ms) {
+        if !due_ms(comment, bound_ms).is_some_and(|due| due <= now_ms) {
             continue;
         }
         let Some(session) = comment.get("sentTo").and_then(Value::as_str) else { continue };
@@ -259,9 +259,7 @@ pub(super) fn arm(mux: &Arc<Mux>, directory: PathBuf, root: String) {
                 let next = {
                     let Some(mux) = mux.upgrade() else { break };
                     pass(&store, &root, now, bound, |session, prompt_id, text, meta| {
-                        (crate::server_hooks::server_hooks().acp_prompt_diff_comments)(
-                            &mux, session, prompt_id, text, meta,
-                        )
+                        mux.acp_prompt_diff_comments(session, prompt_id, text, meta)
                     })
                 };
                 let Some(next) = next else { break };

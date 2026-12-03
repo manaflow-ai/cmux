@@ -1,27 +1,23 @@
-//! A chat's delivered launch credential, kept across a daemon that ends before an agent carries
-//! it (a crash, a SIGKILL, a rollback's restart, a take-over before the chat's first start,
-//! cmux#57418): `agent_credentials.rs` "Left open".
+//! A hibernated chat's delivered launch credential, kept across a daemon that ends without a
+//! handoff (a crash, a SIGKILL, a rollback's restart): `agent_credentials.rs` "Left open".
 //!
 //! The credential lives in memory only (`agent_credentials.rs`): a live agent carries it in its
-//! env, which an adopting daemon reads back. A hibernated or not yet started chat has no agent, so before this the
+//! env, which an adopting daemon reads back. A hibernated chat has no agent, so before this the
 //! credential sat in the ending daemon's memory alone and the chat's next start ran on no login
 //! (Claude's "Not logged in"; the carrier chaos probe's agent daemon restart, cmuxterm-hq
 //! `goals/cloud-resume-no-lost-output.md`). While it sleeps, it is also kept in the kernel's
 //! per-user keyring (Linux `add_key(2)`): kernel memory, never a file, gone at reboot like the
 //! daemon's own. Only this user's processes can read it, the same ones that can read a live
-//! agent's `/proc/PID/environ`, the existing recovery source. It is kept whenever the chat comes
-//! to hold one (its `session/new`, a refresh, a fork, a move, an adoption; again at each
-//! hibernation, [`keep`]) until the chat closes, switches to the machine's login or its
-//! credential is withdrawn ([`forget`]), with a kernel timeout ([`TIMEOUT_S`]) for one never
-//! forgotten. A daemon that loads a chat the owner sent one (`owner_credential`) reads it back
-//! ([`read`]) through the same checks as an agent's env
+//! agent's `/proc/PID/environ`, the existing recovery source. It is kept from the hibernation
+//! ([`keep`]) until the chat is no longer hibernated or its credential is withdrawn ([`forget`]),
+//! with a kernel timeout ([`TIMEOUT_S`]) for a chat closed while asleep. A daemon that loads a
+//! hibernated chat reads it back ([`read`]) through the same checks as an agent's env
 //! (`agent_credentials::recovered_from_launch`). Elsewhere (not Linux, or a sandbox without
 //! keyrings) nothing is kept and a crash still loses it, as before. Names only are ever logged.
 
 use crate::agent_credentials::AgentCredential;
 
 /// A kept credential the kernel drops by itself: a chat closed or deleted while asleep.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) const TIMEOUT_S: u32 = 7 * 24 * 3600;
 
 fn description(session: &str) -> String {
@@ -64,7 +60,7 @@ pub(crate) fn keep(session: &str, credential: &AgentCredential) -> bool {
             "a hibernated chat's launch credential is kept in the user keyring"
         ),
         Err(e) => {
-            tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon that ends before an agent carries it loses it")
+            tracing::info!(session, ?names, error = %e, "the user keyring took no launch credential: a daemon crash while it sleeps loses it")
         }
     }
     kept.is_ok()
@@ -217,6 +213,35 @@ mod sys {
     pub(super) fn forget(_desc: &str) {}
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "kept_credential_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn credential() -> AgentCredential {
+        AgentCredential::parse(&serde_json::json!({
+            "env": {"CLAUDE_CODE_OAUTH_TOKEN": "sk-ant-oat01-kept-credential-test-token"}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn payload_reads_back_as_the_same_credential() {
+        let credential = credential();
+        assert_eq!(parse(&payload(&credential)).as_ref(), Some(&credential));
+    }
+
+    /// Kept, read back by a later reader, and forgotten. A kernel or sandbox without keyrings
+    /// (`keep` false) keeps nothing, and then nothing reads back.
+    #[test]
+    fn kept_credential_reads_back_until_forgotten() {
+        let session = format!("kept-test-{}", uuid::Uuid::now_v7());
+        let credential = credential();
+        let kept = keep(&session, &credential);
+        if cfg!(target_os = "linux") && !kept {
+            eprintln!("no user keyring in this sandbox: keep refused, nothing is kept");
+        }
+        assert_eq!(read(&session).as_ref(), kept.then_some(&credential));
+        forget(&session);
+        assert!(read(&session).is_none());
+    }
+}

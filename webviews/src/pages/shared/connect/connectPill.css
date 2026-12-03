@@ -9,7 +9,7 @@
   gap: var(--ds-space-1, 4px);
   max-width: 60%;
   padding: 0 var(--ds-space-2, 8px);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: color-mix(in srgb, var(--connect-tone) 12%, transparent);
   color: var(--text, CanvasText);
   font-size: var(--text-detail);

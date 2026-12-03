@@ -12,15 +12,12 @@
 use super::{error_result, ok};
 use serde_json::{Value, json};
 
-#[path = "acpmux_mcp_wrap_up_ask_gate.rs"]
-pub(crate) mod ask_gate;
-
 pub(super) const NAME: &str = "wrap_up";
 /// What every chat with the tool is told: when to call it and how.
 pub(super) const STEER: &str = "When a turn did work, call wrap_up as your last step: a two or \
-three sentence recap with what is not done or verified; ask and actions only when a decision \
+three sentence recap including what is not done or verified; ask and actions only when a decision \
 waits on the person; learned only after a correction or a failed then working command. Then end \
-the turn; do not repeat the recap.";
+the turn without repeating the recap.";
 /// The most answers the box draws.
 const MAX_ACTIONS: usize = 2;
 /// The longest answer a button takes.
@@ -47,7 +44,7 @@ pub(super) fn tool() -> Value {
             "properties": {
                 "recap": {"type": "string", "description": format!("Two or three sentences: changes, verification, unfinished work; at most {MAX_RECAP} characters (trimmed above {RECAP_CEILING}).")},
                 "ask": {"type": "string", "description": format!("Only a decision the person must make, at most {MAX_ASK} characters. Never ask them to click or switch tabs: focus or capture it yourself. An unanswered one still waits: do not ask it again.")},
-                "actions": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"label": {"type": "string"}, "run": {"type": "object", "properties": {"customize": {"type": "string", "enum": ["try", "keep", "revert", "go"]}, "target": {"type": "string", "description": "pr:N, branch:B, sha:S, dir:PATH or a profile; go: the pr:N tried on."}, "minutes": {"type": "integer", "description": "How long it stays on, 1 to 240."}}, "required": ["customize"]}}, "required": ["run"]}]}, "description": format!("With ask, up to {MAX_ACTIONS} buttons of at most {MAX_ACTION} characters, preferred first (default Yes, Not now). After a customization, {{customize: \"try\", target: \"pr:123\", minutes: 15}} tries it on (the card then offers Keep and Revert, and Go for a pr:N: merge-ready at the head seen); or customize keep or revert.")},
+                "actions": {"type": "array", "items": {"anyOf": [{"type": "string"}, {"type": "object", "properties": {"label": {"type": "string"}, "run": {"type": "object", "properties": {"customize": {"type": "string", "enum": ["try", "keep", "revert", "go"]}, "target": {"type": "string", "description": "pr:N, branch:B, sha:S, dir:PATH or a profile; go: the pr:N tried on."}, "minutes": {"type": "integer", "description": "How long it stays on, 1 to 240."}}, "required": ["customize"]}}, "required": ["run"]}]}, "description": format!("With ask, up to {MAX_ACTIONS} buttons of at most {MAX_ACTION} characters, preferred first (default Yes, Not now). After a customization, run {{customize: \"try\", target: \"pr:123\", minutes: 15}} tries it on (the card then offers Keep and Revert, and Go for a pr:N: merge-ready at the head seen); or customize keep or revert.")},
                 "learned": {"type": "array", "items": {"type": "string"}, "description": format!("After a correction or a failed then working command: up to {MAX_LEARNED} one-line project facts to accept, at most {MAX_FACT} characters each.")}
             },
             "required": ["recap"]
@@ -153,11 +150,6 @@ pub(super) fn check(args: &Value) -> Result<(Value, Vec<String>), String> {
     let recap = text("recap").ok_or("recap is required: two or three sentences on what changed")?;
     let recap = cut("recap", recap, RECAP_CEILING, &mut notes);
     let ask = text("ask").map(|a| cut("ask", a, MAX_ASK, &mut notes));
-    // A reversible decision handed to the person is the agent's to make (`ask_gate`): refused
-    // before anything is drawn, so the call fails and no box or card shows it.
-    if let Some(why) = ask.as_deref().filter(|_| ask_gate::on()).and_then(ask_gate::refusal) {
-        return Err(why.to_owned());
-    }
     let list = |key: &str, what: &str, notes: &mut Vec<String>| -> Result<Vec<String>, String> {
         let items = |list: &[Value]| -> Vec<String> {
             list.iter()
@@ -294,7 +286,7 @@ pub(super) fn call(args: &Value) -> Value {
     match check(args) {
         Ok((shown, mut notes)) => {
             notes.splice(0..0, said);
-            let text = if shown.get("ask").is_some_and(Value::is_string) {
+            let text = if shown["ask"].is_string() {
                 "Shown to the person under your answer, with the question. End your turn now; their answer comes as their next message."
             } else {
                 "Shown to the person under your answer. End your turn now."
@@ -313,8 +305,8 @@ pub(super) fn call(args: &Value) -> Value {
             // trims are named in the text above.
             let receipt = json!({
                 "drawn": true,
-                "question": shown.get("ask").is_some_and(Value::is_string),
-                "answers": shown.get("actions").and_then(Value::as_array).map_or(0, Vec::len),
+                "question": shown["ask"].is_string(),
+                "answers": shown["actions"].as_array().map_or(0, Vec::len),
                 "facts": shown.get("learned").and_then(Value::as_array).map_or(0, Vec::len),
             });
             ok(text, receipt)
@@ -323,6 +315,6 @@ pub(super) fn call(args: &Value) -> Value {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_wrap_up_tests.rs"]
 mod tests;

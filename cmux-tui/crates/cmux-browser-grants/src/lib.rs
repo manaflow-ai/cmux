@@ -15,12 +15,6 @@ use std::fmt;
 mod site;
 pub use site::{normalize_host, site_of};
 
-mod wall;
-pub use wall::{
-    CHIP_CHOICES, ChipChoice, ChipGrant, REMEMBER_LEASE_MS, WallAsks, WallChip, WallSignal,
-    sign_in_wall,
-};
-
 /// How long a lease lasts when the grant names no expiry: "scoped to that
 /// session, ending with it or after 8 hours" (D7.3).
 pub const DEFAULT_LEASE_MS: u64 = 8 * 60 * 60 * 1000;

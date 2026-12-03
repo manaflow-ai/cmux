@@ -50,10 +50,16 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     init(unread: UnreadState, activity: StatusIndicatorState, stackLimit: Int = SidebarRowBadgeStackCap.five.limit,
          detailed: Bool = true) {
         self.stackLimit = stackLimit
-        let reply = RowContentFFI.call(BadgesWire(unread, activity, detailed), as: Reply.self)
-        items = reply?.items.map(\.value) ?? []
-        pending = reply?.pending.map(\.value) ?? []
-        unreadCount = reply?.unread_count ?? 0
+        switch unread {
+        case .none: unreadCount = 0
+        case .dot: unreadCount = 1
+        case let .count(n): unreadCount = max(0, n)
+        }
+        var items: [StatusIndicatorState] = activity == .idle || activity == .success ? [] : [activity]
+        // Each unread item is a done dot; a finished workspace with nothing unread still shows one.
+        items += Array(repeating: .success, count: unreadCount == 0 && activity == .success ? 1 : unreadCount)
+        pending = items.sorted { Self.rank($0) < Self.rank($1) }
+        self.items = detailed ? pending : Self.simple(pending).map { [$0] } ?? []
     }
 
     /// The one state a row shows without detailed icons, one color per meaning (Lawrence msg 11983:
@@ -61,21 +67,25 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// you (`waiting`, one yellow dot whatever it waits for), else Ready (`success`, the blue dot)
     /// for something unread or done, else the work in progress (its progress kept), else nothing.
     /// Never two dots (Leo 2026-10-21, on a blue dot beside "Needs you": "why ISN'T THIS JUST A
-    /// YELLOW DOT!?"). The rule runs in Rust (`sidebar_row_content::badges::simple`).
+    /// YELLOW DOT!?").
     static func simple(_ items: [StatusIndicatorState]) -> StatusIndicatorState? {
-        struct Request: Encodable { let op = "simple"; var items: [RowStateWire] }
-        struct Answer: Decodable { var state: RowStateWire? }
-        return RowContentFFI.call(Request(items: items.map(RowStateWire.init)), as: Answer.self)?.state?.value
+        if items.contains(.error) { return .error }
+        if items.contains(where: { if case .waiting = $0 { true } else { false } }) { return .waiting }
+        let ready = items.contains { state in
+            switch state {
+            case .success: true
+            case .idle, .busy, .paused, .working, .waiting, .error: false
+            }
+        }
+        return ready ? .success : items.first { $0.isWorking || $0.isLoading }
     }
 
     /// Whether a row's badge going from `old` to `new` (the same workspace's) is its work finishing:
     /// a spinner (working or loading) showed and is gone, and a done glyph (`success`) shows. Only
     /// then do its done glyphs settle in (`RowBadgeView.configure(_:look:settles:)`).
     static func settles(from old: [StatusIndicatorState], to new: [StatusIndicatorState]) -> Bool {
-        struct Request: Encodable { let op = "settles"; var old: [RowStateWire], new: [RowStateWire] }
-        struct Answer: Decodable { var settles: Bool }
-        let request = Request(old: old.map(RowStateWire.init), new: new.map(RowStateWire.init))
-        return RowContentFFI.call(request, as: Answer.self)?.settles ?? false
+        func spins(_ state: StatusIndicatorState) -> Bool { state.isWorking || state.isLoading }
+        return old.contains(where: spins) && !new.contains(where: spins) && new.contains(.success)
     }
 
     var first: StatusIndicatorState? { items.first }
@@ -83,21 +93,16 @@ nonisolated struct WorkspaceRowBadges: Equatable {
     /// The items the stack leaves to the hover card.
     var overflow: Int { max(0, items.count - stackLimit) }
 
-    private struct BadgesWire: Encodable {
-        let op = "badges"
-        var unread: String, count: Int?, activity: RowStateWire, detailed: Bool
-
-        init(_ unread: UnreadState, _ activity: StatusIndicatorState, _ detailed: Bool) {
-            switch unread {
-            case .none: self.unread = "none"
-            case .dot: self.unread = "dot"
-            case let .count(n): (self.unread, count) = ("count", n)
-            }
-            (self.activity, self.detailed) = (RowStateWire(activity), detailed)
+    static func rank(_ state: StatusIndicatorState) -> Int {
+        switch state {
+        case .error: 0
+        case .waiting(kind: .permission?), .waiting(kind: .auth?): 1
+        case .waiting: 2
+        case .working, .busy, .paused: 3
+        case .success: 4
+        case .idle: 5
         }
     }
-
-    private struct Reply: Decodable { var items, pending: [RowStateWire], unread_count: Int }
 }
 
 /// How many glyphs the stack shows before the rest go to the tooltip and hover card (Debug

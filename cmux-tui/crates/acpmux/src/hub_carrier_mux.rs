@@ -16,11 +16,7 @@
 //!   Each stream starts with [`WINDOW_BYTES`] of credit, so a slow reader stalls only its stream
 //!   and the bytes held for it stay bounded.
 //! - FIN: the sender is done writing (a half close, as TCP's). RESET: the stream ends now.
-//! - PING / PONG (stream 0): the dialer's keepalive. A PONG whose payload is [`PAUSING_NOTE`],
-//!   sent unasked by the serving machine just before its VM pauses (`_acpmux/watchdog_hold`,
-//!   [`announce_pausing`]), tells the dialer to send nothing more on the circuit and not to reopen
-//!   it if it ends, until a real dial needs it: every packet resumes a paused Freestyle VM. Any
-//!   other record from the far side clears it. An older dialer reads it as a PONG and ignores it.
+//! - PING / PONG (stream 0): the dialer's keepalive.
 //!
 //! Liveness is by event. The circuit is dropped when the relay or the far machine closes it, when
 //! a record does not parse, when the dialer's keepalive hears nothing for two periods, and when
@@ -60,13 +56,6 @@ const PING: u8 = 7;
 const PONG: u8 = 8;
 const HEADER: usize = 5;
 
-#[path = "hub_carrier_quiet.rs"]
-mod quiet;
-#[cfg(test)]
-pub(crate) use quiet::IDLE_KEEPALIVE;
-use quiet::serving;
-pub(crate) use quiet::{KeepaliveTick, PAUSING_NOTE, announce_pausing, keepalive_tick};
-
 /// Each stream's credit: bytes a sender may have in flight before the receiver wrote them on.
 pub(crate) const WINDOW_BYTES: u32 = 256 * 1024;
 /// The service a kept circuit's hello names.
@@ -77,11 +66,6 @@ pub(crate) const NO_MUX_ASK_AGAIN: Duration = Duration::from_secs(600);
 /// How long an OPEN waits for its answer before the circuit is suspected: past it, the circuit
 /// counts as dead only if nothing at all came back since the OPEN (its PING's PONG included).
 pub(crate) const ANSWER_SUSPECT: Duration = Duration::from_secs(3);
-
-/// The refusal an OPEN comes to when its circuit is alive (it heard the far machine after the
-/// OPEN left) but the far service never answered it before the dial's wait ran out: nothing was
-/// admitted, nothing refused, and the stream was reset unread.
-pub(crate) const UNANSWERED: &str = "the machine did not answer the service hello in time";
 
 /// The owner of every kept circuit's tasks. Each ends on its own: a stream when both its
 /// directions end or it is reset, a circuit's reader when the circuit ends, its keepalive when
@@ -170,9 +154,6 @@ pub(crate) struct Mux {
     /// A held circuit (`hub_carrier_hold.rs`): it never idles out, so the next dial to the
     /// machine is a stream on it however long nobody dialed.
     held: AtomicBool,
-    /// The dialer's: the far machine said it is pausing ([`PAUSING_NOTE`]) and nothing came from
-    /// it since. No keepalive goes out, and a close does not reopen the circuit.
-    far_pausing: AtomicBool,
 }
 
 /// The most early bytes a stream open carries behind its OPEN ([`Mux::open`]): well inside a
@@ -210,7 +191,6 @@ impl Mux {
             open: Mutex::new(Some(crate::gauges::Held::on(&crate::gauges::links().hub_kept_open))),
             reopen: AtomicBool::new(role == Role::Dialer),
             held: AtomicBool::new(false),
-            far_pausing: AtomicBool::new(false),
         })
     }
 
@@ -230,15 +210,8 @@ impl Mux {
 
     /// Whether the circuit ended under its dialer, not by the dialer's choice: the carrier opens
     /// it again rather than leave the next dial a whole new handshake.
-    /// Not while the far machine is paused ([`Self::far_pausing`]): the reopen would wake it,
-    /// and the next real dial opens a circuit anyway.
     pub(crate) fn wants_reopen(&self) -> bool {
-        self.is_closed() && self.reopen.load(Ordering::SeqCst) && !self.far_pausing()
-    }
-
-    /// Whether the far machine said it is pausing and nothing came from it since.
-    pub(crate) fn far_pausing(&self) -> bool {
-        self.far_pausing.load(Ordering::SeqCst)
+        self.is_closed() && self.reopen.load(Ordering::SeqCst)
     }
 
     /// Hold the circuit: no idle close and no idle give-up on reopen (`hub_carrier_hold.rs`).
@@ -358,16 +331,6 @@ impl Mux {
                 continue;
             }
             let Some((kind, id, payload)) = parse(&record) else { break };
-            if self.role == Role::Dialer {
-                let pausing = kind == PONG && id == 0 && payload.as_ref() == PAUSING_NOTE;
-                if self.far_pausing.swap(pausing, Ordering::SeqCst) != pausing {
-                    tracing::info!(
-                        pausing,
-                        "hub carrier: the far machine of a kept circuit {}",
-                        if pausing { "is pausing: no keepalive to it" } else { "is back" }
-                    );
-                }
-            }
             match kind {
                 PING => {
                     if self.send(PONG, 0, &[]).await.is_err() {
@@ -723,7 +686,10 @@ impl Mux {
                     Err(_) => {
                         let _ = self.send(RESET, id, &[]).await;
                         self.remove(id);
-                        return Ok(Err(ServiceRefusal::new("service.bad_answer", UNANSWERED)));
+                        return Ok(Err(ServiceRefusal::new(
+                            "service.bad_answer",
+                            "the machine did not answer the service hello in time",
+                        )));
                     }
                 }
             }
@@ -762,17 +728,12 @@ impl Mux {
                 return;
             }
             let quiet = self.quiet_for() >= idle;
-            // A paused far machine hears nothing from here: no ping, and its silence is no death.
-            let tick = if self.far_pausing() {
-                KeepaliveTick::Wait
-            } else {
-                keepalive_tick(
-                    self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
-                    self.heard().elapsed(),
-                    pinged.elapsed(),
-                    every,
-                )
-            };
+            let tick = keepalive_tick(
+                self.streams() > 0 || self.quiet_since().elapsed() < every * 2,
+                self.heard().elapsed(),
+                pinged.elapsed(),
+                every,
+            );
             // Every close says why at info: a kept circuit that ends early costs the next dial a
             // whole new handshake (0.6 s against 0.07 s), and the reason was debug-only.
             let why = if owner.upgrade().is_none() {
@@ -808,6 +769,45 @@ impl Mux {
     }
 }
 
+/// How often the dialer pings a kept circuit with no stream: just under the relay's 10 min
+/// circuit idle close (`relays/cloudflare-do/src/abuse.rs` `CIRCUIT_IDLE_TIMEOUT_MS`), so the
+/// circuit stays open. Freestyle resumes a paused VM on any inbound packet; the 30 s ping every
+/// fleet machine's kept circuit sent woke a paused machine every 30 s (hq#38778: one machine
+/// woken and repaused 188 times in 93 min, `person_pause_rewoken` about 31 s apart). A dial on an
+/// idle circuit whose far end went away meanwhile hedges onto a fresh one in [`KEPT_HEDGE`]
+/// (`hub_carrier_kept_hedge.rs`), so the slow ping costs a dead link 0.5 s, not a whole timeout.
+///
+/// [`KEPT_HEDGE`]: super::kept_hedge::KEPT_HEDGE
+pub(crate) const IDLE_KEEPALIVE: Duration = Duration::from_secs(9 * 60);
+
+/// What one tick of a kept circuit's keepalive does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum KeepaliveTick {
+    /// Send a PING.
+    Ping,
+    /// Send nothing: an idle circuit between its slow pings.
+    Wait,
+    /// Close it: its last ping went unanswered for two periods.
+    Dead,
+}
+
+/// One keepalive tick, every `every`. `busy`: a stream rides the circuit or ended under two
+/// periods ago. `heard`: since any record came in. `pinged`: since the dialer's last PING (or the
+/// circuit opened). A circuit is dead when nothing came back for two periods after a ping; an idle
+/// one is pinged only every [`IDLE_KEEPALIVE`], since every packet wakes a paused far machine.
+pub(crate) fn keepalive_tick(
+    busy: bool,
+    heard: Duration,
+    pinged: Duration,
+    every: Duration,
+) -> KeepaliveTick {
+    let ping_unanswered = heard > pinged;
+    if heard >= every * 2 && (busy || (ping_unanswered && pinged >= every * 2)) {
+        return KeepaliveTick::Dead;
+    }
+    if busy || pinged + every > IDLE_KEEPALIVE { KeepaliveTick::Ping } else { KeepaliveTick::Wait }
+}
+
 /// Run the carrier's reopen loop ([`super::HubCarrier::keep_reopening`]) under this scope.
 pub(crate) fn spawn_reopening(task: impl std::future::Future<Output = ()> + Send + 'static) {
     scope().spawn_named("hub carrier kept circuit reopen", task);
@@ -839,7 +839,6 @@ pub(crate) async fn serve(
 ) {
     let mux = Mux::new(link, Role::Server, stats);
     debug_assert!(mux.role == Role::Server);
-    serving(&mux);
     mux.read(Some((incoming, from))).await;
 }
 
@@ -1027,14 +1026,164 @@ impl KeptCircuits {
 #[path = "hub_carrier_resume.rs"]
 mod resume;
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "hub_carrier_mux_live_tests.rs"]
-mod live;
+#[cfg(test)]
+mod live {
+    use super::super::{
+        CircuitService, HubCarrier, PlatformTickets, Tickets, Timings, service_hello,
+    };
+    use cmux_remote::link::FrameLink;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
-#[cfg(all(test, acpmux_tests_rest))]
+    /// A lane-gh broker ping over a live kept circuit, the request sent after the stream's ANSWER
+    /// and sent behind its OPEN (`dial_service_early`), interleaved, from this machine's own home
+    /// to the broker owner's daemon (run on demand, never in CI):
+    /// `CARRIER_BROKER_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
+    /// broker_early_live -- --ignored --nocapture`. A dialer only, as `carrier_stages_live`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "dials a live peer from this machine's home"]
+    async fn broker_early_live() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt};
+        let peer = std::env::var("CARRIER_BROKER_PEER").expect("CARRIER_BROKER_PEER=<daemonId>");
+        let runs: usize =
+            std::env::var("CARRIER_BROKER_RUNS").ok().and_then(|p| p.parse().ok()).unwrap_or(30);
+        let home = crate::config::default_home();
+        let config = crate::config::Config::load_from(&home.join("config.json")).unwrap();
+        let relay = config.mesh_relay.clone().expect("this home is not joined");
+        let tickets = Arc::new(PlatformTickets {
+            hub: crate::mesh_http::HttpHub::new(&relay).unwrap(),
+            shown: relay.shown(),
+        });
+        let key = crate::mesh_node_key::read_noise_static(&home).unwrap();
+        let carrier = HubCarrier::new(tickets, *key, Timings::default());
+        let request = b"{\"op\":\"ping\",\"check_push\":false}\n";
+        let call = |early: bool| {
+            let carrier = carrier.clone();
+            let peer = peer.clone();
+            async move {
+                let started = Instant::now();
+                let sent: &[u8] = if early { request } else { &[] };
+                let (mut stream, report) = carrier
+                    .dial_service_early(&peer, CircuitService::LaneGhBroker, sent)
+                    .await
+                    .unwrap();
+                if !early {
+                    stream.write_all(request).await.unwrap();
+                }
+                let mut line = String::new();
+                tokio::io::BufReader::new(stream).read_line(&mut line).await.unwrap();
+                assert!(line.ends_with('\n') && !line.contains("\"error\""), "{line}");
+                (started.elapsed(), report.kept)
+            }
+        };
+        let _ = call(true).await;
+        let (mut plain, mut early) = (Vec::new(), Vec::new());
+        for _ in 0..runs {
+            let (took, kept) = call(false).await;
+            assert!(kept);
+            plain.push(took);
+            let (took, kept) = call(true).await;
+            assert!(kept);
+            early.push(took);
+        }
+        let q = |xs: &mut Vec<Duration>, p: f64| {
+            xs.sort();
+            let at = ((xs.len() - 1) as f64 * p).round() as usize;
+            format!("{:.0}", xs[at].as_secs_f64() * 1e3)
+        };
+        eprintln!(
+            "BROKER-EARLY-LIVE n={runs} answer-first p50={} p90={} max={}; early p50={} p90={} max={}",
+            q(&mut plain, 0.5),
+            q(&mut plain, 0.9),
+            q(&mut plain, 1.0),
+            q(&mut early, 0.5),
+            q(&mut early, 0.9),
+            q(&mut early, 1.0),
+        );
+    }
+
+    /// Where one cold circuit's time goes, stage by stage, dialed from this machine's own home
+    /// to a live peer (run on demand, never in CI: it spends real tickets):
+    /// `CARRIER_STAGES_PEER=<daemonId> cargo test -p acpmux --features hub-carrier --lib
+    /// carrier_stages_live -- --ignored --nocapture`. A dialer only: it registers nothing, takes
+    /// no key lock (it reads the node key as the cmux link's path does) and leaves the running
+    /// daemon alone. `hello_ms` (service hello to its answer, the far side's sshd connect
+    /// included) is what a stream open on an already-open circuit costs: one OPEN, one ANSWER.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[ignore = "dials a live peer from this machine's home"]
+    async fn carrier_stages_live() {
+        let peer = std::env::var("CARRIER_STAGES_PEER").expect("CARRIER_STAGES_PEER=<daemonId>");
+        let port: u16 =
+            std::env::var("CARRIER_STAGES_PORT").ok().and_then(|p| p.parse().ok()).unwrap_or(22);
+        let runs: usize =
+            std::env::var("CARRIER_STAGES_RUNS").ok().and_then(|p| p.parse().ok()).unwrap_or(5);
+        let home = crate::config::default_home();
+        let config = crate::config::Config::load_from(&home.join("config.json")).unwrap();
+        let relay = config.mesh_relay.clone().expect("this home is not joined");
+        let tickets = Arc::new(PlatformTickets {
+            hub: crate::mesh_http::HttpHub::new(&relay).unwrap(),
+            shown: relay.shown(),
+        });
+        let key = crate::mesh_node_key::read_noise_static(&home).unwrap();
+        // CARRIER_STAGES_FRESH=1: a new carrier per run, so every dial is a first one (no kept
+        // ticket, no kept circuit): the cold dial before cut 5's ticket cache.
+        let fresh = std::env::var_os("CARRIER_STAGES_FRESH").is_some();
+        let mut carrier = HubCarrier::new(tickets.clone(), *key, Timings::default());
+        let ms = |d: Duration| format!("{:.0}", d.as_secs_f64() * 1e3);
+        for run in 0..runs {
+            // A raw TCP connect to the relay the ticket names, to split TCP from TLS+WS+allocate.
+            let answer = tickets.connect(&peer).await.unwrap();
+            let now_s = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs();
+            eprintln!("CARRIER-STAGES ticket expires_at={} now={now_s}", answer.expires_at);
+            let url = url::Url::parse(&answer.relay).unwrap();
+            let target = format!("{}:{}", url.host_str().unwrap(), url.port().unwrap_or(443));
+            let started = Instant::now();
+            let tcp = tokio::net::TcpStream::connect(&target).await.unwrap();
+            let tcp_ms = started.elapsed();
+            drop(tcp);
+
+            if fresh {
+                carrier = HubCarrier::new(tickets.clone(), *key, Timings::default());
+            }
+            let started = Instant::now();
+            let (secure, stages) = carrier.open_circuit(&peer).await.unwrap();
+            let step = Instant::now();
+            let hello = service_hello(CircuitService::CmuxTui { port }).unwrap();
+            HubCarrier::ask_service(&secure, hello, Duration::from_secs(10))
+                .await
+                .unwrap()
+                .map_err(|r| format!("{r:?}"))
+                .unwrap();
+            let hello_ms = step.elapsed();
+            let step = Instant::now();
+            let first = tokio::time::timeout(Duration::from_secs(10), secure.receive())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let byte_ms = step.elapsed();
+            assert!(first.starts_with(b"SSH-"), "{first:?}");
+            let total = started.elapsed();
+            eprintln!(
+                "CARRIER-STAGES run={run} ticket={} relay={} (tcp_alone={}) peer_join={} noise={} \
+                 hello={} first_byte={} total={}",
+                ms(stages.ticket),
+                ms(stages.relay),
+                ms(tcp_ms),
+                ms(stages.peer_join),
+                ms(stages.noise),
+                ms(hello_ms),
+                ms(byte_ms),
+                ms(total),
+            );
+            let _ = secure.close().await;
+        }
+    }
+}
+
+#[cfg(test)]
 #[path = "hub_carrier_idle_keepalive_tests.rs"]
 mod idle_keepalive_tests;
-
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "hub_carrier_far_pausing_tests.rs"]
-mod far_pausing_tests;

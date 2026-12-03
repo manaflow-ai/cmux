@@ -54,7 +54,7 @@ export async function withVaultApiRoute(
   );
 }
 
-// CLI authentication is shared infrastructure for model pool gateway and transcript
+// CLI authentication is shared infrastructure for Subrouter and transcript
 // vaults. It needs Stack Auth and Postgres, but not transcript object storage.
 export async function withCliAuthApiRoute(
   request: Request,

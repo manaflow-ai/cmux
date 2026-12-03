@@ -37,11 +37,6 @@ PKG_A_ARTIFACTS = json.dumps({"reason": "compiler-artifact", "package_id": "path
 FAKE_CARGO = """#!/usr/bin/env bash
 if [[ "$1" == metadata ]]; then
   [[ -n "${METADATA_FAILS:-}" ]] && { echo "error: failed to parse manifest" >&2; exit 101; }
-  if [[ " $* " == *" --locked "* ]]; then
-    printf 'metadata --locked\\n' >> "$METADATA_LOG"
-    [[ -n "${STALE_LOCK:-}" ]] && { echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2; exit 101; }
-    exit 0
-  fi
   cat "$CARGO_METADATA"
   exit
 fi
@@ -185,9 +180,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.kinds = {"cmux-root": ["bin"]}
         self.ratchet_log = self.tmp / "ratchet.log"
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log),
-                    "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log),
-                    "METADATA_LOG": str(self.tmp / "metadata-locked.log")}
-        self.env.pop("CARGO_TARGET_DIR", None)
+                    "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log)}
 
     def write_metadata(self) -> None:
         """`cargo metadata --no-deps` for the members and path dependencies the test declares."""
@@ -316,13 +309,10 @@ class ClippyChangedTests(unittest.TestCase):
             # 141020758253: lint done 16.5 min in, after a 15.5-min run: 23.5 min left, ~33 min needed.
             self.assertFalse(MODULE.autofix_fits(15.5 * 60, now=1000 + 16.5 * 60))
             self.assertTrue(MODULE.autofix_fits(2 * 60, now=1000 + 5 * 60))
-            # Without the budget (a local run) it always fits. The clippy job itself sets both, so clear them here.
-            for key in env:
-                os.environ.pop(key)
-            self.assertTrue(MODULE.autofix_fits(10 ** 6))
         finally:
             for key, value in old.items():
                 os.environ.pop(key, None) if value is None else os.environ.__setitem__(key, value)
+        self.assertTrue(MODULE.autofix_fits(10 ** 6))
 
     def test_autofixed_ok_is_strict_on_an_autofix_head(self) -> None:
         self.write("cmux-tui/crates/b/src/lib.rs", "pub fn changed() {}\n")
@@ -339,86 +329,6 @@ class ClippyChangedTests(unittest.TestCase):
         result = self.run_check("--base", self.base)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", *LINT]])
-
-    def test_a_target_the_base_seed_filled_lints_the_workspace_once(self) -> None:
-        # #48371: `-p` over the seed's `--workspace` build resolved other dependency features and rebuilt 44 crates,
-        # past the 25 min step limit three times; `--workspace` keeps the seed's resolve.
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        marker = target / ".cmux-clippy-workspace-seed"
-        marker.write_text("inputs\n")
-        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT]])
-        self.assertFalse(marker.exists())
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(self.calls()[-1], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
-                                            "pkg-d", *LINT])
-
-    def test_a_seeded_target_with_the_workspace_hack_lints_the_selection_and_the_hack(self) -> None:
-        # The hack carries the workspace's unified features, so `-p` keeps the seed's resolve without checking every
-        # member (#68986's `--workspace` took 12-35 min of cargo and killed compilers, against ~12 min for `-p`).
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
-                                                                 "CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
-                                         "cmux-workspace-hack", *LINT]])
-        # The panic ratchet after it lints the same resolve (#69780's handoff), not `--workspace`.
-        self.assertEqual((target / ".cmux-clippy-workspace-scope").read_text(), "hack\n")
-
-    def test_a_seeded_change_to_the_workspace_hack_names_it_once(self) -> None:
-        # Job 141684274763 (cmux#69312) changed only the hack and ran `-p cmux-workspace-hack -p cmux-workspace-hack`.
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change("cmux-tui/crates/hack/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "cmux-workspace-hack", *LINT]])
-
-    def test_a_seeded_workspace_run_still_leaves_out_a_base_red(self) -> None:
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
-                                                                 "CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
-                                         *LINT]])
-
-    def test_a_seeded_workspace_run_leaves_out_a_base_red_the_change_never_reaches(self) -> None:
-        # pkg-b reaches no pkg-d: a `-p` run never builds it, but a seeded `--workspace` run does, and failed on the
-        # base's red (the red of 2026-11-30, #68156).
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        target = self.tmp / "seeded-target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change("cmux-tui/crates/b/src/lib.rs")
-        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict),
-                                                                 "CARGO_TARGET_DIR": str(target)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", "--exclude", "pkg-d",
-                                         *LINT]])
 
     def test_a_compile_error_in_a_touched_package_fails_and_names_it(self) -> None:
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t2() {}\n")
@@ -442,53 +352,6 @@ class ClippyChangedTests(unittest.TestCase):
         text = summary.read_text()
         self.assertIn("1 lint(s), not blocking", text)
         self.assertIn("`cmux-tui/crates/a/src/lib.rs:3` clippy::needless_return", text)
-
-    def test_lints_on_changed_lines_fails_on_a_lint_on_a_line_the_change_adds(self) -> None:
-        # Leo, 2026-11-29: "lint level shit you would've seen block scompiles and thereforeshouldnt merge".
-        # The fake lint is at crates/a/src/lib.rs:3; the change writes line 3.
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
-        result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("::error file=cmux-tui/crates/a/src/lib.rs,line=3,col=5,"
-                      "title=clippy clippy%3A%3Aneedless_return (a line this change adds)::", result.stdout)
-        self.assertIn("1 lint(s) on lines this change adds or edits", result.stdout)
-        self.assertEqual([call[1:3] for call in self.calls()][:1], [["--locked", "--keep-going"]],
-                         "the clippy command is the one the check always runs (the warm target's fingerprints)")
-
-    def test_lints_on_changed_lines_passes_a_lint_on_a_line_the_change_does_not_touch(self) -> None:
-        # The base's own lints never block: the change edits line 1, the lint is on line 3.
-        self.write("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "base lint")
-        base = self.head()
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a2() {}\n\npub fn b() -> u8 { return 1; }\n")
-        result = self.run_check("--base", base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "warn"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("::error", result.stdout)
-        self.assertIn("::warning file=cmux-tui/crates/a/src/lib.rs,line=3", result.stdout)
-        self.assertIn("no lint on a line this change adds or edits", result.stdout)
-
-    def test_lints_on_changed_lines_judges_a_lint_cargo_stopped_on(self) -> None:
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
-        result = self.run_check("--base", self.base, "--lints-on-changed-lines", env_extra={"CLIPPY_JSON": "deny"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("(a line this change adds)", result.stdout)
-
-    def test_without_the_flag_a_lint_on_a_changed_line_still_passes(self) -> None:
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn a() {}\n\npub fn b() -> u8 { return 1; }\n")
-        result = self.run_check("--base", self.base, env_extra={"CLIPPY_JSON": "warn"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn("::error", result.stdout)
-
-    def test_changed_lines_follows_a_rename_and_counts_only_its_edits(self) -> None:
-        self.write("cmux-tui/crates/a/src/old.rs", "".join(f"fn f{i}() {{}}\n" for i in range(20)))
-        self.git("add", "-A")
-        self.git("commit", "-qm", "old")
-        base = self.head()
-        (self.repo / "cmux-tui/crates/a/src/old.rs").unlink()
-        self.change("cmux-tui/crates/a/src/new.rs",
-                    "".join(f"fn f{i}() {{}}\n" if i != 4 else "fn edited() {}\n" for i in range(20)))
-        self.assertEqual(dict(MODULE.changed_lines(self.repo, base)), {"crates/a/src/new.rs": {5}})
 
     def test_the_ratchets_lints_are_neither_printed_nor_annotated_by_the_clippy_run(self) -> None:
         # The clippy run turns them on only so the ratchet's run finds its units fresh; the ratchet judges them.
@@ -619,59 +482,9 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("::error title=cmux-tui clippy::clippy found compile errors in pkg-a, pkg-c", result.stdout)
         self.assertIn("(pkg-a, pkg-c): FAIL; not linted (red on the base): pkg-d", result.stdout)
 
-    def test_an_older_verdict_holds_while_its_red_files_are_unchanged(self) -> None:
-        # 2026-11-29: cmux-tui-lib's inputs moved ~30 times an hour, so the exact-input match never held and one
-        # base red failed 109 of 147 clippy-changed steps after ~580 s each.
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        row = json.loads(verdict.read_text())["red"]["pkg-d"]
-        self.assertEqual(row["file_oids"], {"cmux-tui/crates/d/src/lib.rs":
-                                            self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()})
-        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
-        self.change("cmux-tui/crates/d/tests/it.rs", "#[test]\nfn t2() {}\n")  # and pkg-d itself, elsewhere
-        base = self.head()
-        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
-        result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", *LINT]])
-        self.assertIn("its red files did not, so it is red there too", result.stdout)
-
-    def test_a_red_file_cargo_names_through_dotdot_keeps_its_id(self) -> None:
-        # cmux-tui-lib's sources are crates/cmux-tui-lib/../cmux-tui/src/...: git answers that path under its normal
-        # form, so the verdict kept no file_oids for it and every step on a later base linted the `rings` red in full
-        # (2026-11-29: the verdict at f2d9089fa825 recorded it; steps on e6988af93c9b and 9254d3d85951 linted ~560 s).
-        verdict = self.record_verdict("crates/c/../d/src/lib.rs")
-        row = json.loads(verdict.read_text())["red"]["pkg-c"]
-        self.assertEqual(row["file_oids"], {"cmux-tui/crates/c/../d/src/lib.rs":
-                                            self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()})
-        self.change("cmux-tui/crates/c/src/lib.rs", "pub fn moved() {}\n")  # pkg-c's inputs move on the base
-        base = self.head()
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn again() {}\n")
-        result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("its red files did not, so it is red there too", result.stdout)
-        # pkg-c is left out; its red is outside src/, so its user pkg-d is still linted.
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-d", *LINT]])
-
-    def test_tree_oids_answers_each_path_as_asked(self) -> None:
-        oids = MODULE.tree_oids(self.repo, "HEAD", ["cmux-tui/crates/c/../d/src/lib.rs", "cmux-tui/crates/d/src/lib.rs",
-                                                    "cmux-tui/crates/missing.rs"])
-        want = self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()
-        self.assertEqual(oids, {"cmux-tui/crates/c/../d/src/lib.rs": want, "cmux-tui/crates/d/src/lib.rs": want})
-
-    def test_a_verdict_from_after_the_base_is_not_trusted(self) -> None:
-        # 2026-11-29: 6 of 16 sampled base-red steps read a verdict newer than their base (the job took the newest).
-        # A red that landed after the base is not the base's, though its files' ids can match the base's.
-        self.change("cmux-tui/crates/b/src/lib.rs")
-        verdict = self.record_verdict("crates/d/src/lib.rs")  # recorded at a commit after self.base
-        self.change("cmux-tui/crates/a/src/lib.rs", "pub fn again() {}\n")
-        result = self.run_check("--base", self.base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("is not at or before the base", result.stdout)
-        self.assertNotIn("not linted (red on the base)", result.stdout)
-
     def test_an_older_verdict_whose_inputs_changed_since_is_not_trusted(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")
-        self.change("cmux-tui/crates/d/src/lib.rs", "pub fn fixed() {}\n")  # the red file itself moves on the base
+        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
         base = self.head()
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
         result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
@@ -792,31 +605,6 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(self.calls(), [])
         self.assertIn("cmux-tui/crates/ffi is not a cmux-tui workspace member", result.stdout)
 
-    def test_a_version_bump_in_a_path_dependency_outside_the_workspace_checks_the_lock(self) -> None:
-        # #67155's shape: cmux-rd-host (excluded, built by path by cmux-tui and cmux-tui-lib) went to 0.2.11 with
-        # cmux-tui/Cargo.lock still at 0.2.10; this check lints no member there and passed, and every --locked
-        # cmux-tui build on feat-cmux-next then stopped on the lock (cmux#67912).
-        self.change("cmux-tui/vendor/up/Cargo.toml", '[package]\nname = "up"\nversion = "0.2.11"\n')
-        result = self.run_check("--base", self.base, env_extra={"STALE_LOCK": "1"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("::error title=cmux-tui clippy (stale Cargo.lock)::cmux-tui/Cargo.lock does not match its "
-                      "manifests", result.stdout)
-        self.assertEqual(self.calls(), [])
-
-    def test_a_path_dependency_manifest_with_a_matching_lock_passes_and_its_source_is_not_resolved(self) -> None:
-        locked = self.tmp / "metadata-locked.log"
-        self.change("cmux-tui/vendor/up/Cargo.toml", '[package]\nname = "up"\nversion = "0.2.11"\n')
-        result = self.run_check("--base", self.base)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(locked.read_text().splitlines(), ["metadata --locked"])
-        self.assertIn("no cmux-tui workspace package changed", result.stdout)
-        locked.unlink()
-        base = self.git("rev-parse", "HEAD").strip()
-        self.change("cmux-tui/vendor/up/src/lib.rs")
-        result = self.run_check("--base", base, env_extra={"STALE_LOCK": "1"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(locked.exists())
-
     def test_workspace_wide_inputs_lint_the_whole_workspace(self) -> None:
         # A lockfile format change, a clippy config, the toolchain pin, and a workspace lint, dev profile or patch.
         self.change("cmux-tui/Cargo.toml", MANIFEST)
@@ -842,25 +630,6 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-b", *LINT]])
         self.assertIn("the workspace manifest or Cargo.lock change reaches pkg-b", result.stdout)
-
-    def test_size_out_counts_the_selection_without_linting(self) -> None:
-        # The workflow sizes the compile step time bound from this count (a fixed bound killed a 10-crate fan-out).
-        self.change("cmux-tui/Cargo.lock", lock(itoa="1.0.9"))
-        out = self.tmp / "size"
-        result = self.run_check("--base", self.base, "--size-out", str(out))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(out.read_text().strip(), "1")
-        self.assertEqual(self.calls(), [])
-
-    def test_selected_out_names_the_members_the_compile_would_lint(self) -> None:
-        # The workflow runs the first pass at 10 GiB a rustc when acpmux is among them (its clippy peaks at 9.2 GiB).
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        size, names = self.tmp / "size", self.tmp / "names"
-        result = self.run_check("--base", self.base, "--size-out", str(size), "--selected-out", str(names))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(size.read_text().strip(), "3")
-        self.assertEqual(names.read_text().split(), ["pkg-a", "pkg-c", "pkg-d"])
-        self.assertEqual(self.calls(), [])
 
     def test_a_members_own_lock_entry_reaches_it_and_its_dependents(self) -> None:
         # pkg-a gained serde (its Cargo.toml changed too, so it is selected either way); pkg-c and pkg-d use pkg-a.
@@ -953,100 +722,6 @@ class ClippyChangedTests(unittest.TestCase):
                                          "--lib", "--bins", "--examples", *PANIC]])
         self.assertIn('"build-finished"', out.read_text())
         self.assertEqual(self.ratchet_calls(), [self.judged(out)])
-
-    def seeded_clippy_then_ratchet(self, changed: str, text: str = "pub fn changed() {}\n"
-                                   ) -> tuple[subprocess.CompletedProcess[str], Path, Path]:
-        """The clippy step over a target the base seed filled, then the panic ratchet in the same target; each member's
-        lib artifact is in the ratchet run's JSON, as a `--workspace` run prints them."""
-        target = self.tmp / "seeded-target"
-        target.mkdir(exist_ok=True)
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change(changed, text)
-        env = {"CARGO_TARGET_DIR": str(target)}
-        result = self.run_check("--base", self.base, env_extra=env)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        artifacts = "\n".join(json.dumps({"reason": "compiler-artifact", "target": {"kind": ["lib"]},
-                                         "package_id": f"path+file:///w/cmux-tui/crates/{d}#pkg-{d}@0.1.0"})
-                              for d in "abcd")
-        out = self.tmp / "out" / "panic-clippy.jsonl"
-        result = self.run_check("--base", self.base, "--panic-ratchet", str(out),
-                                env_extra={**env, "ARTIFACTS": artifacts})
-        return result, out, target
-
-    def ratchet_packages(self, out: Path) -> list[str]:
-        return sorted(json.loads(line)["package_id"].rsplit("#", 1)[1].split("@")[0]
-                      for line in out.read_text().splitlines() if '"package_id"' in line)
-
-    def test_after_a_seeded_clippy_step_the_ratchet_lints_its_workspace_resolve_and_judges_the_selection(self) -> None:
-        # 2026-11-30 01:25-05:00Z pool: after a seeded `--workspace` clippy step the `-p` ratchet resolved other
-        # dependency features and rebuilt ~52 dependency units and ~52 members (20 of 24 such steps, 3m48s at job
-        # 34a58e9c); after a `-p` clippy step it rebuilt none (32 of 32). The same resolve keeps every unit Fresh.
-        result, out, target = self.seeded_clippy_then_ratchet("cmux-tui/crates/a/src/lib.rs")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "--workspace", *LINT],
-                                        ["clippy", "--locked", "--workspace", "--lib", "--bins", "--examples", *PANIC]])
-        # pkg-b is no part of the change: a `-p pkg-a -p pkg-c -p pkg-d` run never built it, so it is not judged.
-        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
-        self.assertIn('"build-finished"', out.read_text())
-        self.assertEqual(self.ratchet_calls(), [self.judged(out)])
-        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
-        # The hand-off is the clippy step's, one job's: a later ratchet on the reused target lints `-p` again.
-        result, out = self.run_ratchet("--base", self.base)
-        self.assertEqual(self.calls()[-1], ["clippy", "--locked", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
-                                            "--lib", "--bins", "--examples", *PANIC])
-
-    def test_the_seeded_ratchet_judges_a_dev_dependency_only_where_an_example_builds_it(self) -> None:
-        # pkg-c uses pkg-a in its tests only: `-p pkg-c -p pkg-d --lib --bins --examples` builds pkg-a only for an
-        # example of pkg-c.
-        result, out, _ = self.seeded_clippy_then_ratchet("cmux-tui/crates/c/src/lib.rs")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.ratchet_packages(out), ["pkg-c", "pkg-d"])
-        self.kinds["pkg-c"] = ["lib", "example"]
-        self.log.unlink()
-        result, out, _ = self.seeded_clippy_then_ratchet("cmux-tui/crates/c/src/lib.rs", "pub fn again() {}\n")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.ratchet_packages(out), ["pkg-a", "pkg-c", "pkg-d"])
-
-    def test_an_unseeded_clippy_step_leaves_the_ratchet_on_its_packages(self) -> None:
-        target = self.tmp / "target"
-        target.mkdir()
-        # A hand-off a crashed earlier job left: the clippy step that finds no seed clears it.
-        (target / ".cmux-clippy-workspace-scope").write_text("workspace\n")
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        env = {"CARGO_TARGET_DIR": str(target)}
-        self.run_check("--base", self.base, env_extra=env)
-        out = self.tmp / "out" / "panic-clippy.jsonl"
-        self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p",
-                                         "pkg-d", *LINT],
-                                        ["clippy", "--locked", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
-                                         "--lib", "--bins", "--examples", *PANIC]])
-
-    def test_a_hack_seeded_clippy_step_hands_the_ratchet_the_selection_plus_the_hack(self) -> None:
-        # With the workspace-hack the clippy step lints `-p SELECTION -p HACK` over the seed; the ratchet after it
-        # lints that same resolve, never `--workspace` (it would check every member, what #69312 removes).
-        self.write("cmux-tui/crates/hack/Cargo.toml", '[package]\nname = "cmux-workspace-hack"\n')
-        self.write("cmux-tui/crates/hack/src/lib.rs", "\n")
-        self.git("add", "-A")
-        self.git("commit", "-qm", "hack")
-        self.base = self.git("rev-parse", "HEAD").strip()
-        self.members["crates/hack"] = "cmux-workspace-hack"
-        target = self.tmp / "target"
-        target.mkdir()
-        (target / ".cmux-clippy-workspace-seed").write_text("inputs\n")
-        self.change("cmux-tui/crates/a/src/lib.rs")
-        env = {"CARGO_TARGET_DIR": str(target)}
-        self.run_check("--base", self.base, env_extra=env)
-        out = self.tmp / "out" / "panic-clippy.jsonl"
-        self.run_check("--base", self.base, "--panic-ratchet", str(out), env_extra=env)
-        calls = self.calls()
-        self.assertEqual(len(calls), 2, calls)
-        self.assertEqual(calls[0], ["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d",
-                                    "-p", "cmux-workspace-hack", *LINT])
-        self.assertNotIn("--workspace", calls[1])
-        self.assertEqual(calls[1][calls[1].index("-p"):calls[1].index("--lib")],
-                         ["-p", "pkg-a", "-p", "pkg-c", "-p", "pkg-d", "-p", "cmux-workspace-hack"])
-        self.assertFalse((target / ".cmux-clippy-workspace-scope").exists())
 
     def test_a_stale_lockfile_is_named_instead_of_a_lint(self) -> None:
         # #42133's shape: base moved a dependency, the merge ref's Cargo.lock no longer matched, and
@@ -1363,29 +1038,6 @@ class RatchetAgainstBaseTests(unittest.TestCase):
         self.assertEqual(self.judge(clippy_jsonl(700)).returncode, 1)
         self.assertEqual(self.judge(clippy_jsonl(693)).returncode, 0)
 
-
-
-class SeedSelectionTest(unittest.TestCase):
-    """--seed-members lints with_dependents(NAMES) with the pull request's arguments and never fails."""
-
-    def test_lints_the_members_and_their_dependents(self) -> None:
-        seen: list[list[str]] = []
-        original = MODULE.run_clippy
-
-        def fake(command, cwd, repo, text=None, hidden=frozenset()):
-            seen.append(command)
-            return MODULE.ClippyRun(101, [], None, [], 1, 0)
-
-        MODULE.run_clippy = fake
-        try:
-            rc = MODULE.seed_selection(Path("/r"), "core, nope", {"crates/core": "core", "crates/app": "app",
-                                                                  "crates/leaf": "leaf"},
-                                       {"core": {"app"}}, ["--all-targets"], frozenset())
-        finally:
-            MODULE.run_clippy = original
-        self.assertEqual(rc, 0)
-        self.assertEqual(seen, [["cargo", "clippy", "--locked", "--keep-going", "-p", "app", "-p", "core",
-                                 "--all-targets"]])
 
 if __name__ == "__main__":
     unittest.main()

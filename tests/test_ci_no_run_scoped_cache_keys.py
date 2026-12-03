@@ -68,9 +68,6 @@ ALLOWED: dict[str, str] = {
     "cmux-tui-spec.yml: Save the base's last test log":
         "a few hundred kB gzipped log per feat-cmux-next push of the acpmux tests; pull requests restore the newest by prefix "
         "so their reds need no rebuild of the merge parent",
-    "cmux-next-guards.yml: Save it for pull requests":
-        "a few-byte base-red verdict per guards run; pull requests miss the `-none` key and restore the newest by prefix "
-        "(scripts/ci/base_red_skip.py)",
     "cmux-tui-clippy-seed.yml: Save the clippy verdict to R2":
         "a few kB of red packages per seeded feat-cmux-next sha (at most one every 120 min), in R2, not the 10 GB store; "
         "clippy-changed reads the base's own key, else the newest by prefix, to skip base-red crates",
@@ -179,11 +176,6 @@ def _triggers(doc: dict) -> dict:
     return on if isinstance(on, dict) else {}
 
 
-# The branches a push-only save may run on: one long-lived ref each, so a key saved there is one copy, read by that
-# ref's next push. nightly-next is the nightly train's own branch (cmux-next-degenerate-lab.yml's day marker).
-BASE_BRANCHES = ("main", "feat-cmux-next", "nightly-next")
-
-
 def _workflow_base_only(doc: dict) -> bool:
     """True when every trigger runs only on a base branch (a push to main or feat-cmux-next, or a schedule)."""
     triggers = _triggers(doc)
@@ -192,19 +184,9 @@ def _workflow_base_only(doc: dict) -> bool:
     if "push" in triggers:
         push = triggers["push"]
         branches = push.get("branches") if isinstance(push, dict) else None
-        if not branches or any(b not in BASE_BRANCHES for b in branches):
+        if not branches or any(b not in ("main", "feat-cmux-next") for b in branches):
             return False
     return True
-
-
-PUSH_EVENT = re.compile(r"^\s*(\$\{\{\s*)?github\.event_name\s*==\s*'push'\s*&&")
-
-
-def _push_base_only(doc: dict) -> bool:
-    """True when the workflow's push trigger, if any, runs only on main or feat-cmux-next."""
-    push = _triggers(doc).get("push")
-    branches = push.get("branches") if isinstance(push, dict) else None
-    return bool(branches) and all(b in BASE_BRANCHES for b in branches)
 
 
 def per_ref_saves() -> list[str]:
@@ -245,11 +227,6 @@ def per_ref_saves() -> list[str]:
                 # (scripts/ci/react_shard_receipt.py, a green shard's result map and summaries, a few kB) is the same.
                 if str(inputs.get("path", "")).startswith(".same-tree/"):
                     continue
-                # The iOS verify park marker (cmux-next-ios-verify-auto.yml, #65950/#67026) is an empty file whose key
-                # names the parked pull request head; cmux-next-ios-verify-requeue.yml lists the keys and never restores
-                # the contents, so a per-pull-request copy holds no bytes in the 10 GB store.
-                if str(inputs.get("path", "")) == "${{ runner.temp }}/ios-verify-parked":
-                    continue
                 # A composite that takes its condition from an input leaves the ref to its callers.
                 # `github.base_ref == 'feat-cmux-next'` is true on every pull request into it, so a condition that ORs it
                 # with a base push still saves per pull request (ci-web.yml's agent-pane rust-cache, 53 GB in 6 h, 2026-11-24).
@@ -257,12 +234,7 @@ def per_ref_saves() -> list[str]:
                 if PR_REF.search(f"{step.get('if', '')} {inputs.get('save-if', '')}"):
                     found.append(f"{_label(path)}: {job_id}: {step.get('name') or uses.split('@')[0]}")
                     continue
-                # The R2 bucket (.github/actions/cache-save backend: r2) has no per-ref scoping: every ref reads it.
-                if uses.startswith("./.github/actions/cache-save") and str(inputs.get("backend", "")) == "r2":
-                    continue
-                # `github.event_name == 'push'` in a workflow whose push runs only on a base branch is a base push.
-                push_base_only = not composite and _push_base_only(doc) and PUSH_EVENT.search(str(step.get("if", "")))
-                if base_only or push_base_only or BASE_REF.search(condition) or (composite and "inputs." in condition):
+                if base_only or BASE_REF.search(condition) or (composite and "inputs." in condition):
                     continue
                 name = step.get("name") or uses.split("@")[0]
                 found.append(f"{_label(path)}: {job_id}: {name}")
@@ -296,8 +268,6 @@ class NoPerRefCacheSaves(unittest.TestCase):
         self.assertTrue(_workflow_base_only({"on": {"push": {"branches": ["feat-cmux-next"]}, "schedule": []}}))
         self.assertFalse(_workflow_base_only({"on": {"push": {"branches": ["**"]}}}))
         self.assertFalse(_workflow_base_only({"on": ["pull_request"]}))
-        self.assertTrue(PUSH_EVENT.search("github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'"))
-        self.assertFalse(PUSH_EVENT.search("github.event_name == 'push' || always()"))
 
 
 # --- rust-cache keys that move with the lockfile --------------------------------------------

@@ -89,7 +89,7 @@ impl Hub {
             .session_handles()
             .iter()
             .filter(|s| s.status() != SessionStatus::Closed)
-            .map(|s| (s.id.clone(), s.read_meta(|m| m.cwd.clone())))
+            .map(|s| (s.id.clone(), s.meta().cwd))
             .collect();
         let mut pass = FreedTmp::default();
         let mut aside = Vec::new();
@@ -110,7 +110,7 @@ impl Hub {
                 continue;
             }
             let mut cwds = open_cwds.clone();
-            cwds.push((session.id.clone(), session.read_meta(|m| m.cwd.clone())));
+            cwds.push((session.id.clone(), session.meta().cwd));
             use crate::agent::session_tmp::Freed;
             match crate::agent::session_tmp::free_closed_session(&session.id, &cwds) {
                 Freed::Aside(dir) => {
@@ -136,7 +136,7 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::super::former_names::tests::{chat, hub};
     use super::*;

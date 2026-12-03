@@ -70,9 +70,9 @@ import Testing
         #expect(ask.needsYou)
         let (stacks, _) = Self.stacks([Self.item("a4"), Self.item("a3"), ask, Self.item("a2"), Self.item("a1")])
         #expect(stacks.rows.map(\.id) == ["a4", FeedStacks.foldID(head: "a4"), "ask", "a2", FeedStacks.foldID(head: "a2")])
-        // An ask just above its chat's older events: they are not folded under it.
-        let (above, _) = Self.stacks([ask, Self.item("a2"), Self.item("a1")])
-        #expect(above.rows.map(\.id) == ["ask", "a2", FeedStacks.foldID(head: "a2")])
+        // An ask first (the Feed pins them): the chat's later events are not folded under it.
+        let (pinned, _) = Self.stacks([ask, Self.item("a2"), Self.item("a1")])
+        #expect(pinned.rows.map(\.id) == ["ask", "a2", FeedStacks.foldID(head: "a2")])
         // An answer on its way or a refused answer stays in sight too.
         var refused = Self.item("a2")
         refused.error = "The Mac refused it."
@@ -112,7 +112,7 @@ import Testing
     }
 
     @Test func mockContentHasAStackOfFour() {
-        let (stacks, _) = Self.stacks(FeedStore(items: FeedStore.mockItems(now: Date())).visibleItems)
+        let (stacks, _) = Self.stacks(FeedStore.pinningNeedsYou(FeedStore.mockItems(now: Date())))
         #expect(stacks.folds == [FeedStacks.foldID(head: "f-run-4"): FeedFold(count: 3, expanded: false)])
     }
 }

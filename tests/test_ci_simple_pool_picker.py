@@ -241,29 +241,10 @@ class BlacksmithStallTests(unittest.TestCase):
         self.assertTrue(picker.blacksmith_stalled(2, limit))
         self.assertTrue(picker.blacksmith_stalled(2, limit - 4, age=4))
         self.assertFalse(picker.blacksmith_stalled(0, 500))
-        small = picker.BLACKSMITH[1]
-        young = self.state({small: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}})
-        self.assertFalse({item.label: item for item in young.blacksmith}[small].stalled)
-        aged = self.state({small: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}}, age=2)
-        self.assertTrue({item.label: item for item in aged.blacksmith}[small].stalled)
-
-    def test_a_12vcpu_label_with_any_queued_job_is_routed_around_not_disabled(self):
-        """2026-11-29: compile admission 141274494514 waited 19.6 min on the single 12vcpu host (a 6vcpu job of the
-        run started in 49 s). With queued jobs and young ones, capacity - running still read free slots, so the run
-        (or its borrowed compile) took it. Now a queued job on it is no room; an empty one still is."""
-        large, small = picker.BLACKSMITH[0], picker.BLACKSMITH[1]
-        busy = self.state({large: {"queued": 4, "running": 1, "oldest_queued_minutes": 2},
-                           small: {"queued": 0, "running": 2}}, jobs=4)
-        by_label = {item.label: item for item in busy.blacksmith}
-        self.assertTrue(by_label[large].stalled)
-        choice = picker.pick(busy)
-        self.assertEqual((choice.label, choice.admission_label), (small, ""))
-        idle = self.state({large: {"queued": 0, "running": 1}, small: {"queued": 0, "running": 2}}, jobs=4)
-        self.assertEqual(picker.pick(idle).label, large)
-        only = self.state({large: {"queued": 4, "running": 1, "oldest_queued_minutes": 2},
-                           small: {"queued": 9, "running": 10, "oldest_queued_minutes": 2},
-                           picker.BLACKSMITH[2]: {"queued": 9, "running": 10, "oldest_queued_minutes": 2}})
-        self.assertIn(picker.pick(only).label, picker.BLACKSMITH, "a full snapshot still picks a label")
+        young = self.state({picker.BLACKSMITH[0]: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}})
+        self.assertEqual(picker.pick(young).label, picker.BLACKSMITH[0])
+        aged = self.state({picker.BLACKSMITH[0]: {"queued": 2, "running": 0, "oldest_queued_minutes": limit - 1}}, age=2)
+        self.assertNotEqual(picker.pick(aged).label, picker.BLACKSMITH[0])
 
     def test_a_dead_macos_26_label_with_its_queue_cleared_has_no_free_slot(self):
         """2026-10-30: blacksmith-12vcpu-macos-26 ran nothing and started no job for about a day; with its queue
@@ -386,21 +367,6 @@ class OwnedQueueTests(unittest.TestCase):
         state = observed([stale, current], {}, jobs=1)
         self.assertNotIn("glaeda-std-xcode-26.3", {pool.label for pool in state.owned})
         self.assertEqual(picker.pick(state).label, STD)
-
-    def test_a_pin_no_slot_names_routes_on_the_slots_xcode(self):
-        # 2026-11-28 23:18Z on: CMUX_CI_XCODE_APP_PR moved to 27.2 while every slot and runner
-        # label stayed 26.6, so no owned pool was eligible and every PR went to Blacksmith.
-        env = {**OWNED_ENV, "CMUX_CI_XCODE_APP_PR": "/Applications/Xcode_27.2.app"}
-        stderr = io.StringIO()
-        with contextlib.redirect_stderr(stderr):
-            state = observed([std_runner(0, busy=False)], {}, jobs=1, env=env)
-        choice = picker.pick(state)
-        self.assertEqual(choice.label, STD)
-        std = next(pool for pool in state.owned if pool.label == STD)
-        self.assertEqual(std.xcode_app, "/Applications/Xcode_26.6.app")
-        self.assertIn("::warning title=CMUX_CI_XCODE_APP_PR::", stderr.getvalue())
-        self.assertEqual(picker.routable_xcode_app("/Applications/Xcode_26.6.app", OWNED_ENV["CI_OWNED_POOL_SLOTS"]),
-                         ("/Applications/Xcode_26.6.app", ""))
 
     def test_many_queued_on_light_and_none_free_never_picks_light(self):
         # 2026-10-01 04:15Z: 25 jobs queued on the light family (14 root, 6

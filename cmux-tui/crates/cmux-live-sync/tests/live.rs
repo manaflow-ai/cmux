@@ -1,7 +1,5 @@
 //! Both sides for real: two folders, two watchers, the leader dialing the follower over a
-//! socketpair a test can cut (a paused VM, a dropped network, a Mac asleep) and restore. Unix only: the pair is a
-//! UnixStream socketpair and the cases check symlinks and the executable bit.
-#![cfg(unix)]
+//! socketpair a test can cut (a paused VM, a dropped network, a Mac asleep) and restore.
 
 use std::collections::BTreeMap;
 use std::fs;

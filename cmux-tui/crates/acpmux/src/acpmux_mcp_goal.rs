@@ -22,33 +22,33 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "goal_set",
-            "description": "Set this chat's goal: an objective and a checkable done-when (a command passes, a PR merged, a page loads). Both survive compaction; the person sees the goal above the composer. Without a harness goal, acpmux prompts you after every turn until goal_update complete or blocked, or a budget runs out. A new goal_set replaces the last and renames the chat. Refused in Codex: use its /goal.",
+            "description": "Set this chat's goal: an objective and a done-when that can be checked (a command that passes, a PR that merged, a page that loads). Both survive compaction, and the person sees the goal above the composer. Without a harness goal, acpmux prompts you to keep going after every turn until goal_update complete or blocked, or a budget runs out. A new goal_set replaces the last and renames the chat. Refused in Codex: use its /goal.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "objective": {"type": "string", "description": "What to get done, in a sentence (\"Make the webviews tests pass on feat-cmux-next\")."},
-                    "doneWhen": {"type": "string", "description": "How anyone can check it is done, concretely (\"bun test in webviews exits 0\", \"PR 123 is merged\")."},
-                    "tokenBudget": {"type": "integer", "minimum": 1, "description": "Stop once the goal's turns spent this many tokens (where the harness reports usage)."},
-                    "timeBudgetMinutes": {"type": "integer", "minimum": 1, "description": "Stop this many minutes after goal_set."}
+                    "objective": {"type": "string", "description": "What to get done, in one sentence (\"Make the webviews test suite pass on feat-cmux-next\")."},
+                    "doneWhen": {"type": "string", "description": "How anyone can check it is done, concretely (\"bun test in webviews exits 0\", \"PR 123 is merged\"). Not \"when it looks good\"."},
+                    "tokenBudget": {"type": "integer", "minimum": 1, "description": "Optional: stop once the goal's turns spent this many tokens (counted where the harness reports usage)."},
+                    "timeBudgetMinutes": {"type": "integer", "minimum": 1, "description": "Optional: stop once this many minutes passed since goal_set."}
                 },
                 "required": ["objective", "doneWhen"]
             }
         }),
         json!({
             "name": "goal_update",
-            "description": "Report on this chat's goal. complete: done-when holds (check it yourself), the evidence in note (\"bun test: 412 pass, 0 fail\"); prompting stops. blocked: you need the person (a decision, access, what only they can do), what in note; prompting stops and the person sees it. running: going on after blocked (needs goal_set).",
+            "description": "Report on this chat's goal. complete: done-when holds; say the evidence in note (\"bun test: 412 pass, 0 fail\"); acpmux stops prompting. blocked: you need the person (a decision, access, something only they can do); say what in note; acpmux stops prompting and the person sees it. running: going on again after blocked. running needs goal_set. Call complete only after checking done-when yourself.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "status": {"type": "string", "enum": ["running", "blocked", "complete"]},
-                    "note": {"type": "string", "description": "One line: the evidence (complete), what you need (blocked), or where things stand."}
+                    "note": {"type": "string", "description": "One line: the evidence for complete, what you need for blocked, or where things stand."}
                 },
                 "required": ["status"]
             }
         }),
         json!({
             "name": "goal_get",
-            "description": "Read this chat's goal: objective, doneWhen, status (running, stalled, paused or done), budgets and spend, and how many continuation prompts went; reread done-when after a compaction. Null with no goal.",
+            "description": "Read this chat's goal: objective, doneWhen, status (lifecycle running, stalled, paused or done), budgets and what was spent, and how many continuation prompts went. Use it after a compaction to reread done-when. Null with no goal.",
             "inputSchema": {"type": "object", "properties": {}}
         }),
     ]
@@ -113,6 +113,6 @@ fn stop_reason(goal: &Value) -> &str {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_goal_tests.rs"]
 mod tests;

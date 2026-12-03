@@ -824,14 +824,6 @@ fn is_zero(value: &usize) -> bool {
 // fields, which a `RawJson` cannot come through.
 impl<'de> Deserialize<'de> for ChatOp {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Known::<ChatOp>::deserialize(deserializer)?
-            .into_op::<D::Error>(&["row", "text", "patch", "queue", "presence"])
-    }
-}
-
-impl<'de> Deserialize<'de> for Known<ChatOp> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        type Op = ChatOp;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase")]
         struct Fields {
@@ -850,36 +842,39 @@ impl<'de> Deserialize<'de> for Known<ChatOp> {
         }
         let fields = Fields::deserialize(deserializer)?;
         let seq = fields.seq;
-        Ok(Known(match fields.op.as_str() {
-            "row" => Ok(Op::Row {
+        match fields.op.as_str() {
+            "row" => Ok(Self::Row {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
                 body_len: fields.body_len,
             }),
-            "text" => Ok(Op::Text {
+            "text" => Ok(Self::Text {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row_id: fields.row_id.ok_or_else(|| D::Error::missing_field("rowId"))?,
                 text: fields.text.ok_or_else(|| D::Error::missing_field("text"))?,
             }),
-            "patch" => Ok(Op::Patch {
+            "patch" => Ok(Self::Patch {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "queue" => Ok(Op::Queue {
+            "queue" => Ok(Self::Queue {
                 seq: seq.ok_or_else(|| D::Error::missing_field("seq"))?,
                 entry: fields.entry,
                 removed: fields.removed,
                 count: fields.count.ok_or_else(|| D::Error::missing_field("count"))?,
                 head: fields.head,
             }),
-            "presence" => Ok(Op::Presence {
+            "presence" => Ok(Self::Presence {
                 participants: fields
                     .participants
                     .ok_or_else(|| D::Error::missing_field("participants"))?,
                 trimmed: fields.trimmed.unwrap_or_default(),
             }),
-            _ => Err(fields.op),
-        }))
+            other => Err(D::Error::unknown_variant(
+                other,
+                &["row", "text", "patch", "queue", "presence"],
+            )),
+        }
     }
 }
 
@@ -891,9 +886,6 @@ pub struct ChatDelta {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
-    /// Ops of a kind this client does not know, from a newer daemon, are skipped
-    /// ([`known_ops`]): the frame's other ops still apply.
-    #[serde(deserialize_with = "known_ops")]
     pub ops: Vec<ChatOp>,
 }
 
@@ -966,9 +958,6 @@ pub struct DeltaFrame<T> {
     pub sid: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replay: Option<ReplayMark>,
-    /// Ops of a kind this client does not know, from a newer daemon, are skipped
-    /// ([`known_ops`]): the frame's other ops still apply.
-    #[serde(deserialize_with = "known_ops", bound(deserialize = "T: Deserialize<'de>"))]
     pub ops: Vec<DeltaOp<T>>,
 }
 
@@ -1011,20 +1000,6 @@ pub enum DeltaOp<T> {
 // RawValue. This keeps opaque extension bytes on the original JSON decoder.
 impl<'de, T: Deserialize<'de>> Deserialize<'de> for DeltaOp<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        Known::<DeltaOp<T>>::deserialize(deserializer)?.into_op::<D::Error>(&[
-            "summary",
-            "gone",
-            "queue",
-            "origin",
-            "folder",
-            "folderGone",
-        ])
-    }
-}
-
-impl<'de, T: Deserialize<'de>> Deserialize<'de> for Known<DeltaOp<T>> {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        type Op<T> = DeltaOp<T>;
         #[derive(Deserialize)]
         #[serde(rename_all = "camelCase", bound(deserialize = "T: Deserialize<'de>"))]
         struct Fields<T> {
@@ -1042,21 +1017,21 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Known<DeltaOp<T>> {
             folder: Option<String>,
         }
         let fields = Fields::<T>::deserialize(deserializer)?;
-        Ok(Known(match fields.op.as_str() {
-            "summary" => Ok(Op::Summary {
+        match fields.op.as_str() {
+            "summary" => Ok(Self::Summary {
                 seq: fields.seq,
                 summary: fields.summary.ok_or_else(|| D::Error::missing_field("summary"))?,
             }),
-            "gone" => Ok(Op::Gone {
+            "gone" => Ok(Self::Gone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 chat_id: fields.chat_id.ok_or_else(|| D::Error::missing_field("chatId"))?,
             }),
-            "queue" => Ok(Op::Queue {
+            "queue" => Ok(Self::Queue {
                 seq: fields.seq,
                 bytes: fields.bytes.ok_or_else(|| D::Error::missing_field("bytes"))?,
             }),
-            "origin" => Ok(Op::Origin {
+            "origin" => Ok(Self::Origin {
                 seq: fields.seq,
                 origin: Origin {
                     id: fields.id.ok_or_else(|| D::Error::missing_field("id"))?,
@@ -1065,72 +1040,20 @@ impl<'de, T: Deserialize<'de>> Deserialize<'de> for Known<DeltaOp<T>> {
                     extra: fields.extra,
                 },
             }),
-            "folder" => Ok(Op::Folder {
+            "folder" => Ok(Self::Folder {
                 seq: fields.seq,
                 row: fields.row.ok_or_else(|| D::Error::missing_field("row"))?,
             }),
-            "folderGone" => Ok(Op::FolderGone {
+            "folderGone" => Ok(Self::FolderGone {
                 seq: fields.seq,
                 origin: fields.origin.ok_or_else(|| D::Error::missing_field("origin"))?,
                 folder: fields.folder.ok_or_else(|| D::Error::missing_field("folder"))?,
             }),
-            _ => Err(fields.op),
-        }))
-    }
-}
-
-/// One decoded op, or the name of an op kind this client does not know.
-///
-/// Leo: "ok well we need to add better gracefulness for all our various version changes".
-/// A daemon one release ahead may send an op kind this client was built before. Inside a frame's
-/// `ops` that op is skipped and logged ([`known_ops`]); a malformed op of a known kind still fails.
-struct Known<Op>(Result<Op, String>);
-
-impl<Op> Known<Op> {
-    fn into_op<E: serde::de::Error>(self, expected: &'static [&'static str]) -> Result<Op, E> {
-        self.0.map_err(|op| E::unknown_variant(&op, expected))
-    }
-}
-
-/// Decodes a frame's `ops`, skipping op kinds this client does not know.
-fn known_ops<'de, D, Op>(deserializer: D) -> Result<Vec<Op>, D::Error>
-where
-    D: Deserializer<'de>,
-    Known<Op>: Deserialize<'de>,
-{
-    struct Ops<Op>(std::marker::PhantomData<Op>);
-    impl<'de, Op> serde::de::Visitor<'de> for Ops<Op>
-    where
-        Known<Op>: Deserialize<'de>,
-    {
-        type Value = Vec<Op>;
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a list of ops")
+            other => Err(D::Error::unknown_variant(
+                other,
+                &["summary", "gone", "queue", "origin", "folder", "folderGone"],
+            )),
         }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Op>, A::Error> {
-            let mut ops = Vec::with_capacity(seq.size_hint().unwrap_or(0).min(1024));
-            while let Some(Known(op)) = seq.next_element::<Known<Op>>()? {
-                match op {
-                    Ok(op) => ops.push(op),
-                    Err(kind) => note_skipped_op(&kind),
-                }
-            }
-            Ok(ops)
-        }
-    }
-    deserializer.deserialize_seq(Ops(std::marker::PhantomData))
-}
-
-/// Logs each skipped op kind once per process, by name only.
-fn note_skipped_op(kind: &str) {
-    use std::collections::HashSet;
-    use std::sync::{Mutex, OnceLock};
-    static SEEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-    let Ok(mut seen) = SEEN.get_or_init(Default::default).lock() else { return };
-    if seen.len() < 64 && seen.insert(kind.chars().take(64).collect()) {
-        eprintln!(
-            "acpmux-client: skipped op {kind:?}: this client does not know it (daemon newer than client?)"
-        );
     }
 }
 
@@ -1364,7 +1287,3 @@ mod raw_delta_tests;
 #[cfg(test)]
 #[path = "wire_other_delta_tests.rs"]
 mod other_delta_tests;
-
-#[cfg(test)]
-#[path = "wire_skew_tests.rs"]
-mod skew_tests;

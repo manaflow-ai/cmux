@@ -48,7 +48,7 @@ impl ConnectionError {
             Self::Crypto(CryptoError::LinkError(
                 LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_),
             ))
-            | Self::Crypto(CryptoError::UnexpectedEof { .. })
+            | Self::Crypto(CryptoError::UnexpectedEof)
             | Self::Crypto(CryptoError::HandshakeTimeout { .. })
             | Self::Link(LinkError::Closed | LinkError::Transport(_) | LinkError::Refused(_))
             | Self::Session(SessionError::Link(
@@ -87,15 +87,12 @@ impl fmt::Display for ConnectionError {
             Self::GenerationChanged { expected, actual } => {
                 write!(formatter, "connection generation changed from {expected} to {actual}")
             }
-            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectExhausted { attempts, last } => {
                 write!(formatter, "reconnect failed after {attempts} attempts: {last}")
             }
-            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectAttemptTimedOut { timeout } => {
                 write!(formatter, "reconnect attempt timed out after {}ms", timeout.as_millis())
             }
-            // retry-prompt-ok: reports the automatic reconnect loop giving up, not a prompt
             Self::ReconnectDeadlineExceeded { attempts } => {
                 write!(formatter, "reconnect deadline expired after {attempts} attempts")
             }
@@ -155,29 +152,3 @@ impl From<SessionError> for ConnectionError {
         Self::Session(error)
     }
 }
-
-/// The text a failed redial leaves as the link's last failure. An error of its own becomes the
-/// recovery's `last_cause`; a bound (the deadline, the attempt timeout) says that cause after
-/// itself, `; `-separated as the carrier's why codes read it (cloud-carrier-ssh-failover run
-/// 46230333611 said only `why=ssh_resume_deadline` after 4 attempts).
-pub(super) fn failure_with_cause(
-    error: &ConnectionError,
-    last_cause: &mut Option<String>,
-) -> String {
-    let text = error.to_string();
-    match error {
-        ConnectionError::ReconnectDeadlineExceeded { .. }
-        | ConnectionError::ReconnectAttemptTimedOut { .. } => match last_cause {
-            Some(cause) => format!("{text}; last attempt failed: {cause}"),
-            None => text,
-        },
-        _ => {
-            *last_cause = Some(text.clone());
-            text
-        }
-    }
-}
-
-#[cfg(test)]
-#[path = "failure_cause_tests.rs"]
-mod failure_cause_tests;

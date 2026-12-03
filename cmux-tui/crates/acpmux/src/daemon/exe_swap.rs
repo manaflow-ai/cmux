@@ -56,79 +56,6 @@ pub(crate) const RETRY_AFTER: [Duration; 5] = [
     Duration::from_secs(120),
 ];
 
-/// How long a swap the update watch started waits for chat starts in flight to finish. A swap
-/// restarts the daemon, and a chat whose start it cut ended `chat.lost` even though every
-/// running turn was handed over (a fleet lane host, 2026-11-30: `cmux chat --on auto` probes
-/// lost while the self-update timer swapped builds every few minutes). A client's swap request
-/// is not held: the app asks for it instead of stopping the daemon.
-// timeout: hazard is a start that never ends; fallback is the swap, as before this hold.
-pub(crate) const START_HOLD: Duration = Duration::from_secs(120);
-const START_LOOK: Duration = Duration::from_millis(200);
-
-/// Chat starts (`session/new` on this daemon) in flight now; see [`start_in_flight`].
-static STARTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
-/// One chat start in flight, for as long as this lives.
-pub(crate) struct StartInFlight(());
-
-impl Drop for StartInFlight {
-    fn drop(&mut self) {
-        STARTS.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-/// Mark a chat start in flight until the returned guard drops: the update watch holds a swap
-/// while any is ([`START_HOLD`]).
-pub(crate) fn start_in_flight() -> StartInFlight {
-    STARTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    StartInFlight(())
-}
-
-/// Wait while `starts` is above zero, at most `bound`; whether none was left at the end.
-pub(crate) async fn hold_for_starts(
-    starts: &std::sync::atomic::AtomicUsize,
-    bound: Duration,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + bound;
-    loop {
-        if starts.load(std::sync::atomic::Ordering::Relaxed) == 0 {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(START_LOOK).await;
-    }
-}
-
-/// How long a swap the update watch started waits for the host to stop being overloaded (1-minute
-/// load at or over its cores). A swap hands the home to a new process that reloads all state, and
-/// on a loaded host that cold reload piles onto the load that is already there (a fleet host at
-/// load 540: two swaps in four minutes, then the app, `cmux-tui` and `fseventsd` at 100%). The old
-/// daemon keeps serving meanwhile. A client's swap request is not held.
-// timeout: hazard is a host that never calms; fallback is the swap, as before this hold.
-pub(crate) const LOAD_HOLD: Duration = Duration::from_secs(600);
-const LOAD_LOOK: Duration = Duration::from_secs(5);
-
-/// Wait while `overloaded` says so, looking every `look`, at most `bound`; whether the host was
-/// calm at the end.
-pub(crate) async fn hold_for_calm(
-    mut overloaded: impl FnMut() -> bool,
-    bound: Duration,
-    look: Duration,
-) -> bool {
-    let deadline = tokio::time::Instant::now() + bound;
-    loop {
-        if !overloaded() {
-            return true;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            return false;
-        }
-        tokio::time::sleep(look).await;
-    }
-}
-
 /// The installed path and its identity when the watch started, for [`replaced`] and a client's
 /// swap request ([`request_swap`]).
 static WATCHED: std::sync::OnceLock<(PathBuf, super::home_watch::Owned)> =
@@ -208,59 +135,19 @@ pub(super) fn watch(args: Vec<String>) -> impl std::future::Future<Output = ()> 
                 tracing::info!("update: {why}; waiting for a build at {}", installed.display());
                 continue;
             }
-            // Who asked for the update, in this line and the host's restart ledger file.
-            let asked = dirs::home_dir().map_or_else(
-                || crate::update_caller::UNKNOWN.to_owned(),
-                |home| {
-                    caller_of_swap(
-                        &home,
-                        &crate::config::home(),
-                        &why,
-                        &installed,
-                        std::time::SystemTime::now(),
-                    )
-                },
-            );
-            if !matches!(wake, Wake::Asked) {
-                let held = STARTS.load(std::sync::atomic::Ordering::Relaxed);
-                if held > 0 {
-                    tracing::info!(
-                        "update: {held} chat start(s) in flight; holding the swap up to {}s",
-                        START_HOLD.as_secs()
-                    );
-                    if !hold_for_starts(&STARTS, START_HOLD).await {
-                        tracing::warn!(
-                            "update: chat starts still in flight after {}s; swapping anyway",
-                            START_HOLD.as_secs()
-                        );
-                    }
-                }
-            }
-            if !matches!(wake, Wake::Asked) && crate::gauges::host_overloaded() {
-                tracing::info!(
-                    "update: the host is overloaded; holding the swap up to {}s",
-                    LOAD_HOLD.as_secs()
-                );
-                if !hold_for_calm(crate::gauges::host_overloaded, LOAD_HOLD, LOAD_LOOK).await {
-                    tracing::warn!(
-                        "update: host still overloaded after {}s; swapping anyway",
-                        LOAD_HOLD.as_secs()
-                    );
-                }
-            }
             match wake {
                 Wake::Changed => {
                     tracing::warn!(
-                        "update: {why}; swapping to the build at {} ({asked})",
+                        "update: {why}; swapping to the build at {}",
                         installed.display()
                     )
                 }
                 Wake::Asked => tracing::warn!(
-                    "update: {why}; a client asked for the swap; swapping to the build at {} ({asked})",
+                    "update: {why}; a client asked for the swap; swapping to the build at {}",
                     installed.display()
                 ),
                 Wake::Retry => tracing::warn!(
-                    "update: {why}; trying the swap again (attempt {}) to the build at {} ({asked})",
+                    "update: {why}; trying the swap again (attempt {}) to the build at {}",
                     failed + 1,
                     installed.display()
                 ),
@@ -327,22 +214,6 @@ fn start() -> Option<Started> {
         return None;
     };
     Some((installed, owned, watcher, rx))
-}
-
-/// The swap's caller as its log line names it ("asked by host-a host update, from B1 to B2", or
-/// "caller unknown" when the updater left no fresh record: an older one), after appending the
-/// swap's row to the ledger under `home`; the record is read in `acpmux`, the daemon's acpmux home.
-pub(super) fn caller_of_swap(
-    home: &Path,
-    acpmux: &Path,
-    why: &str,
-    installed: &Path,
-    now: std::time::SystemTime,
-) -> String {
-    let caller = crate::update_caller::read(acpmux, now);
-    let row_why = format!("{why}; swapping to the build at {}", installed.display());
-    crate::update_caller::record(home, "exe swap", caller.as_ref(), &row_why, now);
-    crate::update_caller::swap_note(caller.as_ref())
 }
 
 /// A regular file this user may run.
@@ -552,10 +423,6 @@ fn service_restart() -> ServiceRestart {
         // SAFETY: getuid has no preconditions.
         let uid = unsafe { libc::getuid() };
         let pid = std::process::id();
-        #[allow(
-            clippy::needless_return,
-            reason = "the cfg(not(macos)) tail follows on other OSes"
-        )]
         return launchd_restart_plan(&label, uid, pid, |job| {
             let output =
                 cmux_process::Command::new("launchctl").args(["print", job]).output().ok()?;
@@ -633,6 +500,6 @@ fn launchd_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "exe_swap_tests.rs"]
 mod tests;

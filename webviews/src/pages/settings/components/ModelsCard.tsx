@@ -80,8 +80,10 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
   const connections = models?.personal.connections ?? [];
   const cloudRows = connections.filter(
     (c) =>
-      c.kind !== "native-login" &&
-      (isCloudSubscription(c) || (c.canServeCloud ?? c.servesCloud) || c.kind === "endpoint" || c.provider === "openrouter"),
+      c.kind !== "endpoint" &&
+      c.provider !== "openrouter" &&
+      !isLocalOnlyPlan(c) &&
+      (isCloudSubscription(c) || (c.canServeCloud ?? c.servesCloud)),
   );
   const routeRows = cloud ? cloudRows : connections.filter((c) => c.kind !== "native-login");
   const cloudTeamKeys = cloud && models?.organization.team ? models.organization.keys.filter((key) => key.set) : [];
@@ -115,30 +117,8 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
           defaultFor: [],
         }
       : undefined;
-  const nativeGoogleRows: ModelConnection[] = cloud
-    ? (
-        [
-          ["antigravity", "Antigravity", models?.cloudAntigravityLogin],
-          ["gemini", "Gemini", models?.cloudGeminiLogin],
-        ] as const
-      )
-        .filter(([, , login]) => login?.phase === "connected" && !!login.machine)
-        .map(([agent, label]) => ({
-          id: `${agent}-cloud-login`,
-          kind: "subscription",
-          provider: "google",
-          families: [agent],
-          label,
-          signedIn: true,
-          servesCloud: true,
-          enabled: true,
-          email: null,
-          plan: null,
-          defaultFor: [],
-        }))
-    : [];
   const displayed = cloud
-    ? [...(nativeCloud ? [nativeCloud] : []), ...nativeGoogleRows, ...routeRows]
+    ? [...(nativeCloud ? [nativeCloud] : []), ...routeRows]
     : [...routeRows, ...connections.filter((c) => c.kind === "native-login")];
   const claudeAvailable = models?.claudeCodeAvailable;
   const cloudClaudeMachine = cloud && !namedVisit && claudeLogin?.machineName;
@@ -174,12 +154,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
     explicitVisit,
     store,
   ]);
-  useEffect(() => {
-    if (available && cloud) {
-      void store.runModels({ action: "checkGoogleLogin", agent: "antigravity" });
-      void store.runModels({ action: "checkGoogleLogin", agent: "gemini" });
-    }
-  }, [available, cloud, store]);
   const now = Date.now();
   const cloudRunnerStatus = (connection: ModelConnection): "updating" | "offline" | "notReady" | undefined => {
     const runner = connection.launchHarness;
@@ -350,21 +324,12 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
       void rowRun({ action: "cancelClaudeToken" });
     } else if ((setup?.id === "claude" || setup?.id === "claude-login") && visitLogin && (busy || claudePending)) {
       void rowRun({ action: "cancelClaudeLogin", cloud, ...claudeScope });
-    } else if (cloud && (setup?.id === "antigravity" || setup?.id === "gemini")) {
-      const login = setup.id === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
-      if (login && ["preparing", "approving", "code"].includes(login.phase)) {
-        void rowRun({ action: "cancelGoogleLogin", agent: setup.id });
-      }
     }
   };
   const rowRun: Run = (gesture) => {
     setFormError(false);
     if (gesture.action === "signOutClaude" && cloud && claudeLogin?.machine) {
       return run({ ...gesture, machine: claudeLogin.machine });
-    }
-    if (gesture.action === "signOutGoogleLogin" && cloud) {
-      const login = gesture.agent === "antigravity" ? models?.cloudAntigravityLogin : models?.cloudGeminiLogin;
-      if (login?.machine) return run({ ...gesture, machine: login.machine });
     }
     return run(gesture);
   };
@@ -542,7 +507,6 @@ function ModelConnectionsCard({ focus, cloud, reveal }: { focus: string | null; 
         returnFocus={returnFocus}
         onClose={close}
         onDismiss={dismiss}
-        onPickProvider={(id) => pick({ id }, selection?.returnTo)}
       />
       {!cloud && (
         <>

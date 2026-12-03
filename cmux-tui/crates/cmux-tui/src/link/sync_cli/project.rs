@@ -1,25 +1,37 @@
-//! `cmux link project`: a Mac folder projected onto a Cloud machine, not copied (RFD 0007,
-//! "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
+//! `cmux link project`: a folder of this Mac projected onto a Cloud machine instead of copied (RFD
+//! 0007, "projected folders"; Leo, 2026-11-17: "Big folders: projection is the chosen design;
 //! build it next").
 //!
-//! Listed by the copy's rules ([`super::local::listed`]), sent as a stat-only manifest. The
-//! machine mounts it (`projection-v1`, `cmux_tui_core::projection`): the first turn starts at
-//! once, with every file, not a first pass. Bytes come from this Mac on first read; this
-//! process serves over its own dial, redialing on drop (the machine never dials in), against
-//! Cloud via `<socket>.quiet` so a dropped link never wakes a paused machine.
+//! The folder is listed by the copy's own rules ([`super::local::listed`]: in git the tracked and
+//! unignored files plus the allowed parts of `.git`, never secrets, heavy folders or links that
+//! leave it) and sent as a stat-only manifest: nothing is read or hashed. The machine mounts it at
+//! the chat's folder (`projection-v1`, `cmux_tui_core::projection`), so the agent's first turn
+//! starts as soon as the manifest is there, and every file of the folder is in it, not a first
+//! pass. A file's bytes come from this Mac when something on the machine first reads it: this
+//! process stays behind as the folder's server, answering over the dial it opened, and dials
+//! again when the link drops (the machine never dials this Mac). Against a Cloud machine it redials
+//! on `carrier serve`'s quiet socket (`<socket>.quiet`), which closes the dial instead of waking a
+//! machine that is asleep, so a dropped link never keeps a paused machine running.
 //!
-//! On by default for local-folder chats (GitHub-repo chats clone on the machine);
-//! `project disable` or `CMUX_PROJECTED_FOLDERS=0` turns it off.
+//! On by default for every chat started from a local folder, whatever its size and whether or
+//! not it is a git repository: a chat started from a GitHub repository the person picked is
+//! cloned on the machine instead, by its own path, never this one. `cmux link project disable` (or
+//! `CMUX_PROJECTED_FOLDERS=0`) turns it off, and `enable` turns it back on.
 //!
-//! Agent writes stay in the upper layer until Bring Back. `sync pull` uses a base kept
-//! here ([`keep_base`], survives redial; [`stand_in`] by size+mtime), so only remote changes
-//! are hashed and local changes conflict; `project back` plans from upper layer and
+//! What the agent writes lands in the mount's upper layer on the machine and stays there until
+//! Bring Back applies it here. `cmux link sync pull` takes it home like a copy's edits: the server
+//! keeps a base for it here as it projects ([`keep_base`], kept across a redial), each file named by its size and mtime
+//! ([`stand_in`]), so a pull reads and hashes only what the machine changed, and a file this Mac
+//! changed since is a conflict. `project back` plans the same from the upper layer and its
 //! whiteouts ([`super::project_back`]).
 //!
-//!     cmux link project serve|back|release|pins --socket S --at REMOTE FOLDER
-//!     (serve [--name N]; release [--why archived|deleted]; pin|unpin ... FOLDER PATH, offline)
-//!     cmux link project enable|disable|status
-//!     cmux link project sync-back|read-only on|off|status FOLDER  (RFD 0211, [`super::sync_back`])
+//!     cmux link project serve --socket S --at REMOTE [--name N] FOLDER
+//!     cmux link project back --socket S --at REMOTE FOLDER
+//!     cmux link project release --socket S --at REMOTE FOLDER [--why archived|deleted]
+//!     cmux link project pin | unpin --socket S --at REMOTE FOLDER PATH   (available offline)
+//!     cmux link project pins --socket S --at REMOTE FOLDER
+//!     cmux link project enable | disable | status
+//!     cmux link project sync-back off | on | status FOLDER   (RFD 0211, [`super::sync_back`])
 
 use std::collections::BTreeMap;
 use std::io::{BufRead as _, BufReader, Write as _};
@@ -185,8 +197,8 @@ struct Served {
 const USAGE: &str = "usage: cmux link project serve --socket S --at REMOTE [--name N] FOLDER | stop --at \
                      REMOTE | back --socket S --at REMOTE FOLDER | release --socket S --at REMOTE FOLDER [--why \
                      archived|deleted] | detach --socket S --at REMOTE [--name NAME] [--chat ID] FOLDER | pin --socket S --at REMOTE FOLDER PATH | unpin --socket S --at \
-                     REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | sync-status --socket S [--chat ID] [--name N] [--json] | enable | disable | status | \
-                     moves on|off | sync-back off|on|status FOLDER | read-only on|off|status FOLDER";
+                     REMOTE FOLDER PATH | pins --socket S --at REMOTE FOLDER | enable | disable | status | \
+                     moves on|off | sync-back off|on|status FOLDER";
 
 /// `cmux link project ...`: one JSON line on stdout, exit 0 on success.
 pub(crate) fn run(args: &[String]) -> i32 {
@@ -207,11 +219,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
         },
         Some("stop") => stop(args.get(1..).unwrap_or_default()),
         Some("sync-back") => super::sync_back::command(args.get(1..).unwrap_or_default()),
-        Some("read-only") => super::sync_back::read_only_command(args.get(1..).unwrap_or_default()),
         Some("back") => super::project_back::back_command(args.get(1..).unwrap_or_default()),
         Some("release") => super::project_back::release_command(args.get(1..).unwrap_or_default()),
         Some("detach") => super::project_back::detach_command(args.get(1..).unwrap_or_default()),
-        Some("sync-status") => super::project_sync::command(args.get(1..).unwrap_or_default()),
         Some(cmd @ ("pin" | "unpin" | "pins")) => {
             super::project_pin::command(cmd, args.get(1..).unwrap_or_default())
         }
@@ -1123,13 +1133,6 @@ fn ask(
         // The folder on this Mac: the machine names it in its mount table, for the agent.
         object.insert("from".into(), json!(from));
     }
-    // RFD 0211: a read-only folder (policy or this Mac's list) mounts with no upper layer.
-    let read_only = SERVED_FOLDER
-        .get()
-        .is_some_and(|from| super::sync_back::read_only(Path::new(from)).is_some());
-    if let (true, Some(object)) = (read_only, line.as_object_mut()) {
-        object.insert("read_only".into(), json!(true));
-    }
     let extra = match offer {
         Offer::Attach | Offer::Full => None,
         // The listing is in the store: the machine fetches it from there by this reference.
@@ -1164,28 +1167,7 @@ fn ask(
     reader.get_ref().set_write_timeout(Some(cmux_projection::link::MAC_IDLE))?;
     let answer: Value = serde_json::from_str(answer.trim())
         .with_context(|| format!("the machine answered {answer:?}"))?;
-    read_only_kept(read_only, &answer)?;
     Ok((reader, answer))
-}
-
-/// The error code when a read-only folder's machine mounted it writable (a daemon older than
-/// RFD 0211's `"read_only"` serve field ignores it).
-pub(crate) const READ_ONLY_UNSUPPORTED: &str = "projection.read_only_unsupported";
-
-/// `Err` when `read_only` was asked and the machine's mount answer does not say it is: the server
-/// stops serving rather than feed a writable mount of a folder that must stay read-only.
-pub(crate) fn read_only_kept(read_only: bool, answer: &Value) -> anyhow::Result<()> {
-    let mounted = answer.get("ok").and_then(Value::as_bool) == Some(true);
-    if read_only
-        && mounted
-        && answer.pointer("/data/read_only").and_then(Value::as_bool) != Some(true)
-    {
-        bail!(
-            "{READ_ONLY_UNSUPPORTED}: the machine mounted this read-only folder writable; update its \
-             cmux before projecting it"
-        );
-    }
-    Ok(())
 }
 
 /// The folder as the copy lists it ([`local::listed`], no cap), with every file's size and
@@ -1566,7 +1548,7 @@ impl Source for Listed {
             let stat = wire::Restat {
                 size: before.len(),
                 mtime_ns: mtime_ns(&before),
-                mode: local::permissions_of(before.mode()),
+                mode: super::local::permissions_of(before.mode()),
             };
             return Part::restated(stat, &bytes);
         }

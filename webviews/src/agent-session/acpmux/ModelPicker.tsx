@@ -46,7 +46,7 @@ import { groupVariants } from "./modelVariants";
 import { registerPicker, ChatViewParked, registerModelCommand } from "./pickerOpeners";
 import { OnNewTab } from "./newTabComposer";
 import { relevantModelSections } from "./relevantModels";
-import { type QuickFamily, type QuickModel, familyTabs, hostTabBrand, leadRoute } from "./quickModelMenuModel";
+import { type QuickFamily, type QuickModel, hostTabBrand } from "./quickModelMenuModel";
 import { QuickModelColumns } from "./QuickModelColumns";
 import { EffortPicker } from "./EffortPicker";
 import { PickerChoiceGroup } from "./PickerChoiceGroup";
@@ -84,25 +84,26 @@ type ModelChoice = {
   codexUpdateVersion?: string;
   efforts?: string[];
   effortsDeclared?: boolean;
-  /** The catalog's recommended level; a pick with no effort lands it. */
+  /** The level the catalog recommends (a pick with no effort of its own lands it). */
   defaultEffort?: string;
   fast?: boolean;
-  /** The catalog release an alias row stands for, named by the curated list. */
+  /** The catalog release an alias row stands for, which the curated list names. */
   release?: string;
-  /** Compact menu's one row for a model several providers serve: each provider's row. */
+  /** The compact menu's one row for a model several providers serve: each provider's row. */
   offers?: (ModelChoice & { provider: string })[];
-  /** The provider the row lands ("OpenRouter"), for a harness routing to several. */
+  /** The provider the row lands ("OpenRouter"), for a harness that routes to several. */
   provider?: string;
   /** A bracketed note the model's name carried ("New"). */
   tag?: string;
-  /** Prime Agent has no ACP model API; its default entry is informational only. */
+  /** Prime Agent has no ACP model API; its default entry is informational, not selectable. */
   defaultChoice?: boolean;
 };
 
-/// `choices` as one row per model (modelVariants.ts). A model several providers serve lands the
-/// running provider's row (`model`) if available, else the first available; `offers` holds all.
-/// Lists with no Provider row (search, Starred) need this, or an unavailable running provider
-/// would be the only way in. The name drops the provider; a bracketed note becomes `tag`.
+/// `choices` as one row per model (modelVariants.ts): a model several providers serve lands the
+/// running provider's row (`model`) while it is available, else the first one that is, and `offers`
+/// holds every provider's. A list with no Provider row (search, Starred) would otherwise leave an
+/// unavailable running provider as the model's only way in. Its name drops the provider; a
+/// bracketed note becomes its `tag`.
 function groupChoices(choices: readonly ModelChoice[], model: string | undefined): ModelChoice[] {
   return groupVariants(choices, model).map(({ model: grouped, name, tag, offers }): ModelChoice => {
     const choice = grouped.unavailable ? (offers.find((offer) => !offer.model.unavailable)?.model ?? grouped) : grouped;
@@ -128,11 +129,12 @@ function quickSections(
   return relevantModelSections(all, entry?.top, model);
 }
 
-/// A harness's models, each once: curated top models, else each family's newest (`latest`), then
-/// the rest (`older`, under More models). The agent-owned default sentinel is not selectable.
-/// Catalog models use their short name ("Opus 5.5"). Memoized per harness entry so owner-map keys
-/// stay stable; the cache also keeps the pane language of the Default row's name, so a language
-/// change renames it.
+/// A harness's models, each once: its curated top models, else each family's newest (`latest`),
+/// then every other model (`older`, folded under More models). The agent-owned default sentinel is not a
+/// user-selectable model row. A catalog model names
+/// itself by its short name under its harness ("Opus 5.5"). Choices are memoized per harness
+/// entry, so the owner map keys stay the same objects between renders.
+/// The cache also keeps the pane language its Default row was named in, so a language change renames it.
 const choiceCache = new WeakMap<
   HarnessChoice,
   { lang: string; sections: { latest: ModelChoice[]; older: ModelChoice[] } }
@@ -146,7 +148,7 @@ function sectionsFor(
   if (cached?.lang === lang) return cached.sections;
   const seen = new Set<string>();
   // A route of another brand's tab (Antigravity in Gemini's) lists only that brand's models.
-  const hostBrand = hostTabBrand(entry.acpmuxHarness ?? entry.id);
+  const hostBrand = hostTabBrand(entry.mark ?? entry.id);
   const choices = entry.models.flatMap((model): ModelChoice[] => {
     const defaultChoice = entry.family === "prime" && isDefaultChoice(model);
     if (isDefaultChoice(model) && !defaultChoice) return [];
@@ -160,8 +162,8 @@ function sectionsFor(
         ...(defaultChoice ? { defaultChoice: true } : {}),
         ...(model.family ? { family: model.family } : {}),
         ...(model.unavailable ? { unavailable: model.unavailable, codexUpdateVersion: model.codexUpdateVersion } : {}),
-        // Catalog normalization turns omitted capabilities into [] marked false; direct entries without
-        // provenance keep their explicit empty declaration.
+        // Catalog normalization materializes omitted capabilities as [] and marks them false;
+        // direct catalog entries without provenance retain their explicit empty declaration.
         ...((model.efforts?.length ?? 0) > 0 || (model.effortsDeclared !== false && model.efforts !== undefined)
           ? { efforts: model.efforts }
           : {}),
@@ -177,7 +179,7 @@ function sectionsFor(
   return sections;
 }
 
-/// `sectionsFor`, plus the chat's model after the top ones when it is folded
+/// `sectionsFor`, with the model the chat runs listed after the top ones when it is a folded one
 /// (Leo 2026-10-12: a New Tab chip on Claude's default, Sonnet 5, opened the whole fold).
 function shownSections(
   entry: HarnessChoice | undefined,
@@ -199,8 +201,8 @@ function choicesFor(entry: HarnessChoice | undefined, lang?: string): ModelChoic
   return [...latest, ...older];
 }
 
-/// Models matching a typed query among `entries`, each with its harness, in rail order; used by
-/// the full picker's and the compact menu's search.
+/// The models a typed query finds among `entries`, each with its harness, in rail order: the full
+/// picker's search and the compact menu's search field both list these.
 function searchModels(
   entries: readonly HarnessChoice[],
   query: ParsedQuery,
@@ -210,7 +212,7 @@ function searchModels(
   return matchingModels(choices, query, ({ model, entry }, parsed) => fitsQuery(model, entry.name, parsed));
 }
 
-/// A model as a row of compact-menu tab `family`, with its providers' rows if several.
+/// A model as a row of the compact menu's tab `family`, with its providers' rows when it has several.
 function quickRow(family: string, model: ModelChoice): QuickModel {
   return {
     id: model.id,
@@ -238,9 +240,9 @@ function quickRow(family: string, model: ModelChoice): QuickModel {
 /// The rail's Starred tab (never a harness id).
 const STARRED = "\u0000starred";
 
-/// Global launch configurations are distinct harness entries, never a Profile submenu. One whose
-/// own catalog entry lists models shows them; one with none launches from its tab. Never borrow
-/// another account's models.
+/// Global launch configurations are distinct harness entries, never a Profile submenu.
+/// One whose own catalog entry lists models shows them, as any harness tab does; only one with
+/// no models of its own launches from its tab. Do not borrow another account's models.
 function railByHarness(
   list: QuickFamily[],
   running: string | undefined,
@@ -250,8 +252,8 @@ function railByHarness(
 ): QuickFamily[] {
   const seen = new Set<string>();
   const byId = new Map(list.map((family) => [family.id, family]));
-  // Only a pickable row starts the entry; a failed probe (unavailable, or all rows disabled)
-  // keeps its launch tab.
+  // Only a row that can be picked starts the entry; one whose probe failed (the harness unavailable,
+  // or every row disabled) keeps its launch tab.
   const hasModels = (family: QuickFamily | undefined) =>
     !!family && !family.unavailable && [...family.models, ...family.more].some((model) => !model.disabled);
   return list.flatMap((family) => {
@@ -262,16 +264,16 @@ function railByHarness(
       ...profile,
       name: launchName(family.name, profile.name, profile.id),
     }));
-    // Resolve branded suffixes first: `claude-work` becomes Work (work), leaving a profile whose ID
-    // is `work` free to keep Work. Raw IDs distinguish remaining repeats.
+    // Resolve branded suffixes first: `claude-work` becomes Work (work), leaving a profile
+    // whose ID is just `work` free to keep Work. Raw IDs distinguish any names still repeated.
     const names = ensureDistinctLaunchNames(
       distinguishLaunchNames(distinguishLaunchNames(named, launchSuffix), readableLaunchId),
     );
     const currentName =
       names.find((profile) => profile.id === family.id)?.name ?? launchName(family.name, family.name, family.id);
     const alternate = launchSuffix(family.id) && family.id !== running && !hasModels(family) && !family.logInLabel;
-    // A launch tab starts its harness and lists no rows (stale failed-probe ones included), so arrow
-    // keys never reach a row that can't start a model.
+    // A launch tab starts its harness; it lists no rows (stale ones of a failed probe included), so
+    // reaching it with the arrow keys shows nothing that could start a model.
     const own = {
       ...family,
       name: currentName,
@@ -320,8 +322,8 @@ function distinguishLaunchNames(
   });
 }
 
-/// Keep every launch entry readable when a configured name contains another's suffix: the first
-/// keeps its name, later collisions get their readable id.
+/// Keep every readable launch entry when a configured name already contains another entry's suffix.
+/// The first entry keeps its readable name; later collisions receive their own readable id.
 function ensureDistinctLaunchNames(profiles: readonly PickerProfile[]): PickerProfile[] {
   const used = new Set<string>();
   return profiles.map((profile) => {
@@ -338,7 +340,7 @@ function ensureDistinctLaunchNames(profiles: readonly PickerProfile[]): PickerPr
   });
 }
 
-/// Prefer a configured readable name; distinguish generic brand names by an id suffix.
+/// Prefer a configured readable name; distinguish generic brand names by a meaningful id suffix.
 function launchName(brand: string, configured: string, id: string): string {
   const base = agentKey(id);
   const canonical = agentDisplayName(id);
@@ -359,7 +361,7 @@ function readableLaunchId(id: string): string | undefined {
   return id.length <= 32 && /^[a-z][a-z0-9_-]*$/i.test(id) ? id : undefined;
 }
 
-/// A folder profile row that can't start yet: awaiting the folder's Trust answer, or broken.
+/// A folder profile row the user cannot start yet: waiting for the folder's Trust answer, or broken.
 const blockedProfile = (entry: HarnessChoice | undefined) =>
   entry?.folder?.state === "needs-trust" || entry?.folder?.state === "error";
 
@@ -367,19 +369,19 @@ const blockedProfile = (entry: HarnessChoice | undefined) =>
 /// 2026-10-18).
 const railTab =
   "acpmux-mp-rail-tab grid size-8 flex-none cursor-default place-items-center rounded-full border-0 bg-transparent p-0 text-muted hover:bg-hover hover:text-fg aria-selected:bg-hover aria-selected:text-fg disabled:opacity-50 aria-disabled:opacity-50";
-/// A model row: one line, theme text. Fill is separate (`rowFill`): two background utilities on
-/// one element resolve by Tailwind's output order, not class order.
+/// A model row: one line, the theme's text. The fill is separate (`rowFill`): two background
+/// utilities on one element resolve by Tailwind's output order, not by the class list.
 const modelRow =
   "flex h-[var(--ui-row-height,28px)] w-full cursor-default items-center gap-2 rounded-[var(--ui-row-radius,5px)] border-0 px-2 text-left font-[inherit] text-control text-fg disabled:opacity-50";
-/// The active row (pointer or arrows) gets the hover wash; others on hover.
+/// The active row (pointer or arrows) has the hover wash; any other row gets it on hover.
 const rowFill = (active: boolean) => (active ? "bg-hover" : "bg-transparent hover:bg-hover");
 const emptyNote = "px-2.5 py-2 text-body text-muted";
-/// Whether the Claude Connect row (ClaudeConnectRow.tsx) leads `entry`'s section, by its mark.
+/// Whether the Claude Connect row (ClaudeConnectRow.tsx) leads `entry`'s section: its mark is the row's brand.
 const claudeConnectHere = (connect: ClaudeConnectRowProps | undefined, entry: Pick<HarnessChoice, "id" | "mark">) => {
   const brand = agentBrand(entry.mark ?? entry.id);
   return !!connect && brand !== undefined && connect.brands.includes(brand);
 };
-/// The update row's Update and Skip This Version: row-height text buttons sized to their words.
+/// The update row's Update and Skip This Version: row-height text buttons, as wide as their words.
 const updateButton =
   "flex h-[var(--ui-row-height,28px)] flex-none cursor-default items-center rounded-[var(--ui-row-radius,5px)] border-0 px-2 font-[inherit] text-control text-fg";
 
@@ -397,7 +399,7 @@ function StarGlyph({ filled, size }: { filled: boolean; size: number }) {
   );
 }
 
-/// The model list's scroller: the ScrollArea viewport.
+/// The model list's scroller: the ScrollArea viewport the rows scroll in.
 const MODELS_VIEWPORT = "acpmux-mp-models-viewport";
 
 type ModelRowProps = {
@@ -414,12 +416,12 @@ type ModelRowProps = {
   /** The row's harness mark (Starred and search list several harnesses). */
   showMark: boolean;
   mark?: string;
-  /** Searched effort and fast mode the pick lands with ("High · Fast"). */
+  /** A searched effort and fast mode the pick lands with ("High · Fast"). */
   combo?: string;
   unavailable?: string;
   /** Why the row is disabled, its tooltip. */
   reason?: string;
-  /** The update for a release-only model (Update Codex), replacing the unavailable note. */
+  /** The update that brings a release-only model (Update Codex), in place of the unavailable note. */
   update?: ReactNode;
   disabled: boolean;
   favorite: boolean;
@@ -431,9 +433,9 @@ type ModelRowProps = {
   onStar(modelId: string): void;
 };
 
-/// One model row. Props are values and stable callbacks, and `style` is stable while the row
-/// keeps its place (virtualRowStyle), so hover re-renders only the two rows whose highlight moves,
-/// and scroll only newly shown rows.
+/// One model row. Its props are values and stable callbacks, and the list's `style` is the same
+/// object while the row keeps its place (virtualRowStyle), so a hover re-renders the two rows whose
+/// highlight moves, one model's change its own row, and a scroll only the rows it brings in.
 const ModelRow = memo(function ModelRow({
   rowId,
   modelId,
@@ -505,19 +507,24 @@ const ModelRow = memo(function ModelRow({
   );
 });
 
-/// A scroller's height, or the window's when unlaid out (JSDOM), so the list still draws rows.
+/// A scroller's height, or the window's while it has no layout (a pane not laid out yet, JSDOM),
+/// so the list still draws a viewport of rows rather than none.
 const laidOutHeight = (scroller: Element, height: number) =>
   height || (scroller.ownerDocument.defaultView?.innerHeight ?? 0);
 
-/// Where model rows sit in their scroller: the spacer's offset (folder profiles and the Connect
-/// row come first), the row height (--ui-row-height), and the scroller's height.
+/// Where the model rows sit in their scroller: the spacer's offset in it (folder profiles and the
+/// Connect row come first), the row height the density and interface scale give (--ui-row-height),
+/// and the scroller's height.
 type RowsView = { margin: number; row: number; height: number };
 
-/// Draws only the model rows in view plus one viewport each side, and the active row (so
-/// aria-activedescendant names a DOM row), in a spacer as tall as all rows: long catalogs (router
-/// hundreds, cross-harness search) stay cheap. Rows share one height, so the range is arithmetic
-/// on scroll position. Rows scroll with the rest of the list in its ScrollArea. The active row
-/// scrolls into view (nearest edge) when it changes, on open and arrow moves, in the same commit.
+/// The model rows the list's viewport shows, one viewport more on each side, and the active row
+/// (so aria-activedescendant names a row in the DOM), placed in a spacer as tall as every row: a
+/// long catalog (a router's hundreds of models, a search across harnesses) draws what is in view.
+/// Rows are one height, so the range is arithmetic on the scroll position, no pass over the rows.
+/// The rows scroll with the rest of the list (folder profiles above, More models below) in its
+/// ScrollArea. The active row comes into view (nearest edge) when it changes, as the picker opens
+/// on the chat's model and the arrows move it: the render that moves it draws the rows at the
+/// place it scrolls to, and the scroll follows in the same commit.
 function ModelRows({
   count,
   active,
@@ -545,7 +552,7 @@ function ModelRows({
   };
   const [view, setView] = useState<RowsView>();
   const [top, setTop] = useState(0);
-  // The active row last brought into view, and the scroll position that took.
+  // The active row the list last brought into view, and the scroll position that takes.
   const [followed, setFollowed] = useState<string>();
   const [scrollTo, setScrollTo] = useState<number>();
   if (view && followed !== activeKey) {
@@ -579,9 +586,9 @@ function ModelRows({
     };
     // oxlint-disable-next-line react-hooks/exhaustive-deps -- subscribes once; `scroller` and `measure` read refs.
   }, []);
-  // After each render: the rows' start may move (a folder row above loads), and a jump's scroll
-  // lands; the write is read back since the scroller clamps. Each state set keeps its value when
-  // nothing moved, so renders settle.
+  // After each render: the place the rows start may move (a folder row above loads), and a jump's
+  // scroll lands. Its write is read back, as the scroller clamps it. Every state it sets keeps its
+  // value when nothing moved, so the render it asks for settles.
   // oxlint-disable-next-line react-hooks/exhaustive-deps -- reads the layout each commit; settles as above.
   useLayoutEffect(() => {
     const viewport = scroller();
@@ -614,9 +621,9 @@ function ModelRows({
 const sameView = (a: RowsView, b: RowsView) =>
   Math.abs(a.margin - b.margin) < 0.5 && a.row === b.row && a.height === b.height;
 
-/// The composer model picker: one harness-and-model button opens a stable two-column picker. The
-/// search field focuses immediately, and the selected harness's fixed model order keeps keyboard
-/// muscle memory.
+/// The composer model picker: one harness-and-model button opens a stable two-column picker.
+/// The real search field receives focus immediately, and the selected harness's fixed model order
+/// keeps keyboard muscle memory intact between openings.
 export function ModelPicker(props: ModelPickerProps) {
   const {
     catalog,
@@ -655,7 +662,7 @@ export function ModelPicker(props: ModelPickerProps) {
     },
     [cloudServed],
   );
-  // A linked guest can use credentials the Settings sign-in probe can't see.
+  // A linked guest can use credentials the Settings sign-in probe cannot see.
   const offersLinkedClaudeConnect = useCallback(
     (entry: Pick<HarnessChoice, "id">) => entry.id === "claude" && linkedClaude?.families.claude === false,
     [linkedClaude],
@@ -675,7 +682,7 @@ export function ModelPicker(props: ModelPickerProps) {
     (entry: HarnessChoice) => pickerState(entry) === undefined && !!entry.unavailable,
     [pickerState],
   );
-  /// The local login command; Cloud readiness replaces local install and sign-in when known.
+  /// The local login command; Cloud readiness replaces local installation and sign-in when known.
   const loginFor = useCallback(
     (entry: HarnessChoice) =>
       pickerState(entry) === undefined ? signedOut?.[entry.acpmuxHarness ?? entry.id] : undefined,
@@ -685,24 +692,24 @@ export function ModelPicker(props: ModelPickerProps) {
     (entry: HarnessChoice) => missingHere(entry) || cloudNeedsConnection(entry) || loginFor(entry) !== undefined,
     [cloudNeedsConnection, loginFor, missingHere],
   );
-  /// A family Cloud can run with no connection yet. It lists models, levels and Fast as locally,
-  /// with saved picks, plus a Connect row, matching the local picker.
+  /// A family Cloud can run that has no connection yet. Its models, levels and Fast list as they do
+  /// locally, with the person's saved picks, plus a Connect row, so the Cloud picker matches the local one.
   const cloudDisconnected = useCallback(
     (entry: Pick<HarnessChoice, "id" | "folder">) => pickerState(entry) === "disconnected",
     [pickerState],
   );
-  /// Whether `entry`'s models list: set up here, or a Cloud family awaiting connection.
+  /// Whether `entry`'s models list: set up here, or a Cloud family waiting for its connection.
   const listsModels = useCallback(
     (entry: HarnessChoice) => !needsSetup(entry) || cloudDisconnected(entry),
     [cloudDisconnected, needsSetup],
   );
-  /// A harness the search and rail offer: set up here, or one a pick sets up (onSetUpPick).
+  /// A harness the search and the rail offer: set up here, or one a pick sets up (onSetUpPick).
   const offered = useCallback(
     (entry: HarnessChoice) => !needsSetup(entry) || (pickerState(entry) === undefined && onSetUpPick !== undefined),
     [needsSetup, onSetUpPick, pickerState],
   );
-  /// A pick of `model` on a harness needing setup goes to the composer, which installs, signs in
-  /// and starts the chat on it. False when the harness is set up.
+  /// A pick of `model` on a harness that needs setting up hands it to the composer, which installs
+  /// the harness, signs it in and starts the chat on the model. False when the harness is set up.
   const setUpPick = (owner: HarnessChoice, model: string, effort?: string, fast?: boolean) => {
     if (pickerState(owner) !== undefined || !needsSetup(owner) || !onSetUpPick) return false;
     const login = loginFor(owner);
@@ -717,23 +724,9 @@ export function ModelPicker(props: ModelPickerProps) {
     });
     return true;
   };
-  /// Install for a missing harness: the composer's in-place setup with no model (a pick of none).
-  const installHere = useCallback(
-    (owner: HarnessChoice) =>
-      pickerState(owner) === undefined && onSetUpPick
-        ? () =>
-            onSetUpPick({
-              harness: owner.acpmuxHarness ?? owner.id,
-              name: owner.name,
-              model: "",
-              notInstalled: owner.notInstalled === true,
-            })
-        : undefined,
-    [pickerState, onSetUpPick],
-  );
   const t = useT();
   const showChipIcon = useModelChipIcon();
-  // The Default row's name follows the pane language (`sectionsFor`), so model rows do too.
+  // The Default row's name follows the pane language (`sectionsFor`), so the model rows do too.
   const lang = usePaneLanguage();
   const newTab = useContext(OnNewTab);
   /// The chat's agent CLI has an update (hq#2569 #12): a row in the menu and the picker and a line
@@ -783,12 +776,12 @@ export function ModelPicker(props: ModelPickerProps) {
   const [open, setOpen] = useState(false);
   // The compact menu (QuickModelMenu) a click opens when `quick` is set; More models opens the full one.
   const [quickOpen, setQuickOpen] = useState(false);
-  // Once opened, keep the lists through Base UI's close fade; only a never-opened picker skips
-  // catalog work.
+  // Once opened, retain the lists through Base UI's close fade. Only a never-opened picker
+  // skips catalog work; reopening keeps its existing menu and selection lifecycle.
   const [hasOpened, setHasOpened] = useState(false);
   const modelsNeeded = hasOpened || open || quickOpen;
-  // With Cloud picked, each opening rereads what serves Cloud (cloudServed.ts) so Connect rows
-  // match Settings; the picker opens several ways, so this is their one sign.
+  // With Cloud picked, each opening reads again what serves Cloud (cloudServed.ts), so the Connect rows
+  // match Settings when the person looks. The picker has several ways to open; this is their one sign.
   const refreshCloudServed = cloudSetup?.refresh;
   const refreshCloudServedRef = useRef(refreshCloudServed);
   refreshCloudServedRef.current = refreshCloudServed;
@@ -820,24 +813,25 @@ export function ModelPicker(props: ModelPickerProps) {
   });
   const search = useRef<HTMLInputElement>(null);
   const restoreFocus = useRef(false);
-  // A pick hands the keyboard to the composer's prompt, not the model button (promptFocus.ts).
+  // A pick hands the keyboard to the composer's prompt, not back to the model button (promptFocus.ts).
   const toPrompt = useRef(false);
   const focusPrompt = usePromptFocus();
-  // The compact menu's pick does the same once it has closed: while open it keeps the keyboard on
-  // its rows, and its close leaves focus where the pick put it (ui/Menu.tsx).
+  // The compact menu's pick does the same once the menu has closed: while it is open it keeps the
+  // keyboard on its rows, and its close leaves focus where the pick put it (ui/Menu.tsx).
   const quickPicked = useRef(false);
-  // Inline effort picks use the compact menu's close path, so the prompt gets focus after the
-  // harness option update, like a model pick.
+  // Inline effort picks use the compact menu's close path, so the prompt receives focus after
+  // the harness option update just like a model pick.
   const quickEffort = quick?.effort;
   const menuId = useId();
   const allHarnesses = useMemo(
     () => uniqueHarnesses(catalog.filter((entry) => entry.id !== "unii" || harness === "unii")),
     [catalog, harness],
   );
-  // A started chat lists its own harness alone. One acpmux hasn't listed yet (first open after
-  // launch) keeps the whole rail. One that can fork lists its own and every `fork.targets` harness
-  // with models, as a New Tab does; another's pick is held for the next message (Leo 2026-11-06:
-  // "it should only need to necessarily fork when you enter a message on that new model").
+  // A started chat lists its own harness alone. One acpmux has not listed yet (the first open after
+  // launch) keeps the whole rail rather than an empty menu. One that can fork lists its own and
+  // every harness Continue In… can take (`fork.targets`), each with its models, as a New Tab does:
+  // a pick of another's is held for the next message (Leo 2026-11-06: "it should only need to
+  // necessarily fork when you enter a message on that new model").
   const ownHarness = useMemo(
     () => allHarnesses.filter((entry) => entry.ids.includes(harness ?? "")),
     [allHarnesses, harness],
@@ -857,19 +851,21 @@ export function ModelPicker(props: ModelPickerProps) {
   );
   const harnessFixed = !cloudServed && props.harnessFixed === true && ownHarness.length > 0 && !forkHarnesses;
   const harnesses = cloudServed ? allHarnesses : harnessFixed ? ownHarness : (forkHarnesses ?? allHarnesses);
-  // A started chat that can fork holds the pick its next message forks to, and while held marks
-  // what it ran (UsedMark). With nothing held the running row's check says it; a second mark read
-  // as an unexplained clock (Leo 2026-11-09, relaying Lucas: "What's this new clock icon?").
+  // A started chat that can fork holds the pick its next message forks to, and while one is held marks
+  // what it ran (UsedMark). With nothing held the running row's check says it, and a second mark beside
+  // the check reads as an unexplained clock (Leo 2026-11-09, relaying Lucas: "What's this new clock icon?").
   const held = forkHarnesses ? fork?.held : undefined;
   const used = held ? (fork?.used ?? "glyph") : undefined;
-  // A launch profile folded into its family's tab (pickerProfiles.ts) is no entry of its own.
+  // A launch profile folded into its family's tab (pickerProfiles.ts) is no entry of its own: its tab
+  // is the family's.
   const heldEntry = held
     ? (harnesses.find((entry) => entry.ids.includes(held.harness)) ??
       harnesses.find((entry) => props.profiles?.[entry.id]?.some((profile) => profile.id === held.harness)))
     : undefined;
-  // Folder profiles supply models and trust/enable state but are never harness choices or rail tabs.
+  // Folder profiles remain available for the current machine's models and trust/enable state, but
+  // they are not harness choices and never become tabs in the picker rail.
   const railHarnesses = useMemo(() => harnesses.filter((entry) => !entry.folder), [harnesses]);
-  // A started chat offers no Add harness… row: it adds none to the chat.
+  // A started chat offers no Add harness… row: it adds no harness to the chat.
   const onAddAgent = props.harnessFixed || cloudServed ? undefined : addAgent;
   const navigableHarnesses = useMemo(
     () =>
@@ -880,19 +876,9 @@ export function ModelPicker(props: ModelPickerProps) {
   );
   const currentEntry = harnesses.find((entry) => entry.ids.includes(harness ?? ""));
   const current = currentEntry ?? harnesses[0];
-  // The chip draws one harness: the one being switched to (or held for the next prompt), else the
-  // running one. The menu opens on it and checks no row of the harness being left, so chip, rail and
-  // list agree (cmux#66540: a switch from OpenCode drew "Claude Code" over OpenCode's tab). A
-  // switch the summary already runs (harnessSwitch.ts) draws its picked model: a launch profile
-  // folded into a family tab ("Claude Code SR2 internal") is in no tab's ids and drew its harness
-  // name until the session answered (#65875). A switch not yet named draws its target harness.
-  const switchingTo =
-    switching && switching.harness !== harness && !current?.ids.includes(switching.harness) ? switching : undefined;
-  const switchEntry = switchingTo ? harnesses.find((entry) => entry.ids.includes(switchingTo.harness)) : undefined;
-  const chipEntry = switchingTo ? switchEntry : current;
   const currentCloudUnavailable =
     !!cloudServed && (!currentEntry || (cloudNeedsConnection(currentEntry) && !cloudDisconnected(currentEntry)));
-  // The rail's first tab lists every harness's starred models; each row keeps its harness.
+  // The rail's first tab lists the starred models of every harness; each row keeps its harness.
   const starredView = selectedHarness === STARRED;
   const selected = starredView
     ? undefined
@@ -912,13 +898,13 @@ export function ModelPicker(props: ModelPickerProps) {
   const searching = query.trim() !== "";
   // The chat's model, on its own harness's tab only.
   const runsHere = selected?.ids.includes(harness ?? "") ? props.model : undefined;
-  // The search's keys, made once per catalog (and pane language) while open: a key filters with
-  // them, typing on filters the last matches (modelSearch.ts).
+  // The search's keys, made once per catalog (and pane language) while the picker is open: a key
+  // then filters with them, typing on filters the last matches (modelSearch.ts).
   const searchIndex = useMemo(
     () =>
       modelsNeeded
         ? new ModelSearchIndex(
-            // A harness that isn't installed lists no models, in search too (Lucas 2026-11-25).
+            // A harness that is not installed lists no models, also in a search (Lucas 2026-11-25).
             harnesses.filter(
               (entry) => entry.pickable && !blockedProfile(entry) && !missingHere(entry) && offered(entry),
             ),
@@ -932,28 +918,14 @@ export function ModelPicker(props: ModelPickerProps) {
     const owner = new Map<ModelChoice, HarnessChoice>();
     if (!modelsNeeded) return owner;
     if (searching && searchIndex) {
-      // searchModels' matches, in its order, from the index's keys (nothing per model per key).
+      // searchModels' matches, in its order, from the index's keys (nothing made per model per key).
       for (const row of searchIndex.find(parsed)) owner.set(row.model, row.entry);
     } else if (starredView) {
-      const picked: { model: ModelChoice; entry: HarnessChoice; running: boolean }[] = [];
-      const seen = new Map<string, number>();
-      for (const entry of harnesses) {
-        if (entry.folder || needsSetup(entry)) continue;
-        const running = entry.ids.includes(harness ?? "");
-        for (const model of choicesFor(entry, lang)) {
-          if (!favorites.has(model.id)) continue;
-          const at = seen.get(model.id);
-          if (at === undefined) {
-            seen.set(model.id, picked.length);
-            picked.push({ model, entry, running });
-          } else if (running && !picked[at]!.running) {
-            picked[at] = { model, entry, running };
-          }
-        }
-      }
-      for (const { model, entry } of picked) owner.set(model, entry);
+      for (const entry of harnesses)
+        if (!entry.folder && !needsSetup(entry))
+          for (const model of choicesFor(entry, lang)) if (favorites.has(model.id)) owner.set(model, entry);
     } else if (selected && listsModels(selected)) {
-      // Every model past the top ones folds under More models until opened (cx-jqkx, cx-espus).
+      // Every model past the top ones folds under More models until it opens (cx-jqkx, cx-espus).
       const { latest, older } = shownSections(selected, runsHere, lang);
       const shown = olderOpen ? [...latest, ...older] : latest;
       // Another folder profile with only the informational Default row keeps its New chat row.
@@ -982,7 +954,7 @@ export function ModelPicker(props: ModelPickerProps) {
   ]);
   const visible = useMemo(() => [...owners.keys()], [owners]);
   const rowCount = visible.length;
-  // Memoized: shownSections scans the harness's models, and hover re-renders the picker.
+  // Memoized: shownSections scans the harness's models, and a hover re-renders the picker.
   const olderCount = useMemo(
     () =>
       !modelsNeeded || searching || starredView || (selected && !listsModels(selected))
@@ -1014,17 +986,18 @@ export function ModelPicker(props: ModelPickerProps) {
       : label;
   })();
   useEffect(() => {
-    // A host event is authoritative: its fetching, updated or error state replaces the previous
-    // click's local promise state.
+    // A host event is authoritative: let its fetching, updated, or error state replace
+    // the local promise state from the previous click.
     if (catalogRefresh?.status && catalogRefresh.status !== "idle") setLocalRefreshStatus(undefined);
   }, [catalogRefresh?.date, catalogRefresh?.status]);
-  // Opens on the side with room for the picker's floor, not just its pre-load size: above the chip,
-  // else below (Leo: the menu stays inside the page). New Tab goes below first (newTabComposer.ts).
+  // Opens on the side that has room for the picker's floor, not only for what it measures before its
+  // models load: above the chip, else below it (Leo: the menu stays inside the page). On New Tab,
+  // below first (newTabComposer.ts).
   const menuStyle = useUiAnchor(trigger, menu, open, {
     side: newTab ? "below" : "above",
     align: "start",
     minHeight: MODEL_PICKER_MIN_HEIGHT,
-    // Inside the chat column, never over the session rail or sidebar.
+    // Inside the chat column, never over the session rail or sidebar beside it.
     boundary: CHAT_COLUMN,
   });
   useLayoutEffect(() => {
@@ -1039,9 +1012,10 @@ export function ModelPicker(props: ModelPickerProps) {
     setOpenHeight(height);
     if (!cloudServed) rememberLocalPickerHeight(height);
   }, [cloudServed, menuStyle.visibility, open, openHeight]);
-  // Quantize the narrow horizontal harness rail to whole cells: a fractional viewport leaves the max
-  // scroll between snap points, clipping a mark at the far edge. Measure the stable menu container,
-  // not the width we set; leave fitting rails alone.
+  // Quantize the narrow horizontal harness rail to complete cells. A fractional viewport
+  // leaves the browser's maximum scroll position between snap points, which would expose a
+  // clipped mark at the far edge. Measure the stable menu container, never the width we set,
+  // and leave fitting rails untouched.
   useLayoutEffect(() => {
     if (!open || menuStyle.visibility !== "visible") return;
     const rail = menu.current?.querySelector<HTMLElement>(".acpmux-mp-rail-scroll");
@@ -1077,14 +1051,16 @@ export function ModelPicker(props: ModelPickerProps) {
   );
   useEffect(() => {
     if (open) return;
-    // A pick's prompt focus belongs to its own close: a reopen before the frames run cancels them;
-    // the next close (Escape) returns to the model button.
+    // A pick's prompt focus belongs to its own close: a reopen before the frames below run cancels
+    // them, and the next close (Escape) returns to the model button.
     const picked = toPrompt.current;
     toPrompt.current = false;
     if (!restoreFocus.current) return;
     restoreFocus.current = false;
-    // A pointerup can apply its default focus after React closes the popup, so defer restoring focus.
-    // The second frame covers the narrow drill's late focus handoff (press-drag-release selection).
+    // A pointerup can still apply its default focus after React closes the popup. Defer the
+    // restoration until that browser action has finished. A second frame also covers the
+    // narrow drill's late focus handoff, matching the popup's final focus contract for
+    // press-drag-release selection.
     let second: number | undefined;
     const first = requestAnimationFrame(() => {
       second = requestAnimationFrame(() => {
@@ -1096,9 +1072,10 @@ export function ModelPicker(props: ModelPickerProps) {
       if (second !== undefined) cancelAnimationFrame(second);
     };
   }, [open, focusPrompt]);
-  // The compact menu stays open after a pick (#50998) and closes later (Escape, chip, outside press).
-  // The prompt takes focus only when the close left it nowhere, never from a field the outside press
-  // focused. Two frames, like the columns menu's return to the chip: a pointerup's focus lands first.
+  // The compact menu stays open after a pick (#50998), so it closes later: by Escape, the chip, or a
+  // press outside it. The prompt takes the keyboard then only when the close left it nowhere (the
+  // page, the chip, the menu that went), never from a field or control the outside press focused.
+  // Two frames, as the columns menu's own return to the chip: a pointerup's focus lands first.
   useEffect(() => {
     if (quickOpen || !quickPicked.current) return;
     quickPicked.current = false;
@@ -1124,14 +1101,12 @@ export function ModelPicker(props: ModelPickerProps) {
     };
   }, [quickOpen, focusPrompt]);
   const show = useCallback(() => {
-    // A held pick of another harness opens on its tab (the next message runs it); a switch under way
-    // opens on its target, the harness the chip names.
-    const opensOn = heldEntry ?? switchEntry;
-    setSelectedHarness(opensOn?.id ?? harness ?? current?.id);
+    // A held pick of another harness opens on its tab: the picker shows what the next message runs.
+    setSelectedHarness(heldEntry?.id ?? harness ?? current?.id);
     setActiveHarness(
       Math.max(
         0,
-        railHarnesses.findIndex((entry) => (opensOn ? entry === opensOn : entry.ids.includes(harness ?? ""))),
+        railHarnesses.findIndex((entry) => (heldEntry ? entry === heldEntry : entry.ids.includes(harness ?? ""))),
       ),
     );
     setQuery("");
@@ -1150,7 +1125,7 @@ export function ModelPicker(props: ModelPickerProps) {
     setOpen(true);
     if (open) search.current?.focus();
     else trigger.current?.focus();
-  }, [current, harness, heldEntry, switchEntry, lang, open, props.model, railHarnesses]);
+  }, [current, harness, heldEntry, lang, open, props.model, railHarnesses]);
   const showRef = useRef(show);
   useLayoutEffect(() => {
     showRef.current = show;
@@ -1168,15 +1143,16 @@ export function ModelPicker(props: ModelPickerProps) {
   useEscapeCloses(open, close);
 
   useLayoutEffect(() => {
-    // The anchor's first render is hidden while measuring. Browsers can't focus search until the menu
-    // is visible, though JSDOM accepts early focus.
+    // The anchor's first render is hidden while it measures. Browsers cannot focus search
+    // until the positioned menu is visible, even though JSDOM accepts that early focus.
     if (open && menuStyle.visibility === "visible") {
       search.current?.focus({ preventScroll: true });
     }
   }, [open, menuStyle.visibility]);
-  // Keep the highlighted row in view (Lawrence 2026-10-09 recording: ArrowDown moved the highlight below
-  // the visible rows). Nearest scroll moves only when the row is outside the viewport, so hover never
-  // scrolls. The list draws only nearby rows, so ModelRows scrolls to the active row by index.
+  // The highlighted row stays in view (Lawrence 2026-10-09 recording: ArrowDown moved the highlight below the
+  // visible rows and the list did not follow). The nearest scroll only moves when the row is outside the list's
+  // viewport, so a pointer hover (always over a visible row) never scrolls.
+  // The list draws only the rows near its viewport, so ModelRows scrolls to the active row by index.
   const activeRowId = visible[active] ? modelRowId(visible[active].id) : undefined;
   useEffect(() => {
     if (!open) return;
@@ -1184,8 +1160,8 @@ export function ModelPicker(props: ModelPickerProps) {
       if (!root.current?.contains(event.target as Node)) close(false);
     };
     const blur = () => close(false);
-    // Capture phase, like Base UI's menus: a press outside only closes the picker and nothing under it
-    // sees the press (menuPressGuard.ts).
+    // In the capture phase, as Base UI's menus close: a press outside only closes the picker, and
+    // nothing under it sees the press (menuPressGuard.ts).
     document.addEventListener("pointerdown", away, true);
     window.addEventListener("blur", blur);
     return () => {
@@ -1193,14 +1169,14 @@ export function ModelPicker(props: ModelPickerProps) {
       window.removeEventListener("blur", blur);
     };
   }, [close, open]);
-  // Parked under a New Tab page (unseen, inert): the page's own picker has the palette and key.
+  // Parked under a New Tab page (unseen, inert): the page's own picker has the palette and the key.
   const parked = useContext(ChatViewParked);
   useEffect(
     () =>
       parked
         ? undefined
         : registerPicker(modelText, () => {
-            // A picker parked under a New Tab page (inert) is not the one to open.
+            // A picker parked under a New Tab page (inert, unseen) is not the one to open.
             if (root.current?.closest("[inert]")) return;
             if (quick === undefined) showRef.current();
             else if (open) close();
@@ -1215,8 +1191,8 @@ export function ModelPicker(props: ModelPickerProps) {
       if (event.metaKey && event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
         event.preventDefault();
         if (quick !== undefined) {
-          // While the compact menu is visible, the full picker replaces it.
-          // `open` stays false until `show` runs.
+          // While the compact menu is visible, replace it with the full picker.
+          // `open` is the full picker state, so it remains false until `show` runs.
           if (open || quickOpen) showRef.current();
           else setQuickOpen(true);
         } else showRef.current();
@@ -1226,14 +1202,14 @@ export function ModelPicker(props: ModelPickerProps) {
     return () => window.removeEventListener("keydown", key);
   }, [quick, open, quickOpen, parked]);
   useEffect(() => {
-    if (!open) setSelectedHarness(switchEntry?.id ?? harness);
-  }, [harness, switchEntry?.id, open]);
+    if (!open) setSelectedHarness(harness);
+  }, [harness, open]);
   useEffect(() => {
     if (active >= rowCount) setActive(Math.max(rowCount - 1, 0));
   }, [active, rowCount]);
 
-  /// The chat's level as `model` takes it: the same level, else the nearest listed; none if the model's
-  /// levels are unknown or the chat has no level.
+  /// The chat's level as `model` takes it: the same level, else the nearest one it lists; none for a
+  /// model whose levels are unknown or a chat with no level (the model then starts on its own).
   const carriedEffort = (model: ModelChoice) => {
     const now = props.effort;
     if (!now || isDefaultChoice({ id: now }) || !model.efforts?.length) return undefined;
@@ -1245,9 +1221,9 @@ export function ModelPicker(props: ModelPickerProps) {
   const selectModel = (model: ModelChoice) => {
     const owner = owners.get(model);
     if (model.unavailable || model.defaultChoice || !owner?.pickable || cloudDisconnected(owner)) return;
-    // A typed effort/fast mode, or a model of another harness, lands as one combo. A plain pick of another
-    // model keeps the chat's nearest level and its Fast where supported (#48444: model, reasoning and Fast
-    // are independent; Codex resets its level on a switch).
+    // A typed effort or fast mode, or a model of another harness, lands as one combo. A plain pick of
+    // another model keeps the chat's level (the nearest one the model has) and its Fast where the model
+    // runs it (#48444: model, reasoning and Fast are independent; Codex resets its level on a switch).
     const carries = !searching && !(model.id === props.model && owner.ids.includes(harness ?? ""));
     const effort = searching ? modelEffort(model, parsed.effort) : carries ? carriedEffort(model) : undefined;
     const fast = searching
@@ -1276,26 +1252,27 @@ export function ModelPicker(props: ModelPickerProps) {
     onLand(model.id);
     close();
   };
-  /// The compact menu's search: the full picker's search over the menu's harnesses. Rows name their
-  /// harness when the menu has a rail, and carry the typed effort and fast mode ("gpt high fast") into the pick.
+  /// The compact menu's search field: the full picker's search over the harnesses the menu offers.
+  /// A row names its harness when the menu has a rail, and the effort and fast mode the query named
+  /// ("gpt high fast"), which its pick lands with.
   const quickSearch = (text: string, typed = parseQuery(text, vocabulary)): QuickModel[] => {
-    // The chat's own harness once started, else every one the rail offers.
+    // The chat's own harness once it has started, else every one the rail offers.
     const searchable = harnesses.filter(
       (entry) =>
         entry.pickable &&
         !blockedProfile(entry) &&
         entry.folder?.state !== "needs-enable" &&
-        // An uninstalled harness lists no models, also in search (Lucas 2026-11-25: "we
+        // A harness that is not installed lists no models, also in a search (Lucas 2026-11-25: "we
         // should not display their models if they are not installed"). Its tab offers Install.
         !missingHere(entry) &&
         offered(entry) &&
-        // A harness whose probe failed has stale rows: search skips them unless it runs the chat.
+        // A harness whose probe failed has stale rows: the search finds none of them, unless it runs the chat.
         (!staleHere(entry) || entry.ids.includes(harness ?? "")),
     );
-    // Harnesses set up here first, then those a pick signs in first.
+    // The harnesses set up here first, then those a pick signs in first.
     const rank = (entry: HarnessChoice) => (needsSetup(entry) ? 1 : 0);
     const found = searchModels(searchable, typed, lang);
-    // A model several providers serve is one match, at its best-ranked provider's row.
+    // A model several providers serve is one match, in the place of its best-ranked provider's row.
     const groupOf = new Map<ModelChoice, ModelChoice>();
     for (const entry of new Set(found.map((match) => match.entry))) {
       const matches = found.filter((match) => match.entry === entry).map((match) => match.model);
@@ -1312,7 +1289,8 @@ export function ModelPicker(props: ModelPickerProps) {
       if (seen.has(model)) return [];
       seen.add(model);
       const effort = modelEffort(model, typed.effort);
-      // The menu heads each harness's matches with its name; one a pick signs in first says so.
+      // The harness travels on its own: the menu heads each harness's matches with its name. One
+      // that a pick signs in first says so.
       const setup = signInNoteFor(entry);
       const hint = [model.provider, effort, typed.fast ? fastText : undefined, setup].filter(Boolean).join(" · ");
       const row = quickRow(entry.id, model);
@@ -1329,27 +1307,42 @@ export function ModelPicker(props: ModelPickerProps) {
       ];
     });
   };
-  // The compact menu's rail (Leo 2026-10-18): Starred if any model is starred, then each startable
-  // harness with numbered top models and the rest under More models.
+  // The compact menu's rail (Leo 2026-10-18): Starred when any model is starred, then each harness
+  // that can start here, its top models numbered and the rest under More models.
   const pickerStyle = useModelPickerStyle();
   const quickFamilies = useMemo(() => {
-    // A started chat's compact menu lists its own harness's models with no rail; More models opens the
-    // full picker, also railless. A folder profile is a machine choice, so it keeps the plain list.
-    // Model Picker Style "menu" (chatDisplay.ts MODEL_PICKER_STYLE_KEY) makes every chip, a New Tab's
-    // too, open the compact menu; More models still opens the full picker.
+    // A started chat's compact menu lists its own harness's models with no rail; More models
+    // opens the full picker, which has no rail either.
+    // A folder profile is a machine choice, so its current models stay in the plain compact list
+    // while the harness-only rail remains absent.
+    // Model Picker Style "menu" (chatDisplay.ts MODEL_PICKER_STYLE_KEY, a look's pick, after the
+    // Claude Code app): every chip opens that compact menu, a New Tab's too; More models still
+    // opens the full picker with every harness.
     if (!quick || (!cloudServed && (harnessFixed || current?.folder)) || pickerStyle === "menu") return undefined;
-    // Keep the columns trigger mounted before its first press: replacing the list trigger as it opens
-    // loses that click, so another popover never gets its outside dismissal. Rows stay lazy until open.
+    // Keep the columns trigger mounted before its first press. Replacing the list trigger as it
+    // opens loses that press's click, so another popover never receives its outside dismissal.
+    // The rows stay lazy until the picker opens.
     if (!modelsNeeded) return [];
     const row = (entry: HarnessChoice, model: ModelChoice) => quickRow(entry.id, model);
-    // A started chat that forks lists every harness, like a New Tab; its own stays the chat's.
-    // Installed harnesses lead the rail, those to install follow (railOrder.ts).
+    // A started chat that forks lists every harness, as a New Tab does; its own stays the chat's.
+    // The harnesses this Mac has lead the rail; the ones to install follow (railOrder.ts).
     const startable = installedFirst(
       (!cloudServed && forkHarnesses ? allHarnesses : harnesses).filter(
         (entry) => !entry.folder && entry.pickable && !blockedProfile(entry),
       ),
     );
     const list: QuickFamily[] = [];
+    // A harness whose probe failed lends no rows to Starred (they are stale), unless it runs the chat.
+    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
+    const starred = startable
+      .filter((entry) => !needsSetup(entry) && !stale(entry))
+      .flatMap((entry) =>
+        groupChoices(
+          choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
+          entry.ids.includes(harness ?? "") ? props.model : undefined,
+        ).map((model) => row(entry, model)),
+      );
+    if (starred.length) list.push({ id: STARRED, name: starredText, starred: true, models: starred, more: [] });
     for (const entry of startable) {
       const signInNote = signInNoteFor(entry);
       const signInAction = signInActionFor(entry);
@@ -1359,8 +1352,8 @@ export function ModelPicker(props: ModelPickerProps) {
         ? quickSections(entry, entry.ids.includes(harness ?? "") ? props.model : undefined, undefined, lang)
         : { shown: [], more: [] };
       const ownModelless = !missing && !signInNote && picksOwnModel(entry.family);
-      // A failed local probe means stale models. A started chat keeps its working route; a named
-      // launch setup can still start from its tab.
+      // A failed local probe has stale models. A started chat keeps its working route, and a
+      // named launch setup can still start from its tab.
       const unavailable = staleHere(entry) && !(forkHarnesses && entry.ids.includes(harness ?? ""));
       const unavailableHere = unavailable && !missing && !signInNote && !launchSuffix(entry.id);
       const tabRow = (model: ModelChoice) => (locked ? { ...row(entry, model), disabled: true } : row(entry, model));
@@ -1375,11 +1368,8 @@ export function ModelPicker(props: ModelPickerProps) {
         ...(unavailable ? { unavailable: true } : {}),
         ...(ownModelless ? { note: t("picker.chiefOwnModel") } : {}),
         ...(unavailableHere ? { note: unavailableText } : {}),
-        ...(missing ? { note: t("harnesses.notInstalled"), notInstalled: true } : {}),
-        // Install runs the CLI's installer in place when the composer can (harnessSetup.ts: install,
-        // look again, sign in), with no model picked yet: the tab then lists its models
-        // (cmux#68911: a started chat had no Install at all, only "Not installed").
-        ...(missing && (installHere(entry) ?? onAddAgent) ? { setUp: (installHere(entry) ?? onAddAgent)! } : {}),
+        ...(missing ? { note: t("harnesses.notInstalled") } : {}),
+        ...(missing && onAddAgent ? { setUp: onAddAgent } : {}),
         ...(signInNote ? { note: signInNote } : {}),
         ...(pickerState(entry) === "unsupported" ? { cloudSoon: true } : {}),
         ...(locked ? { locked: true, cloudReason: signInNote } : {}),
@@ -1394,12 +1384,11 @@ export function ModelPicker(props: ModelPickerProps) {
           : {}),
       });
     }
-    // One tab per model family (QuickModelMenu's familyTabs): entries running one brand's models are
-    // routes of its tab, chosen in the menu's Account row.
-    const running = harness ?? current?.id;
+    // One tab per model family (QuickModelMenu's familyTabs): the entries that run one brand's
+    // models are routes of its tab, chosen in the menu's Account row.
     const rail = railByHarness(
       list,
-      running,
+      harness ?? current?.id,
       props.profiles,
       (id) => signedOut?.[id] !== undefined,
       cloudServed
@@ -1426,48 +1415,18 @@ export function ModelPicker(props: ModelPickerProps) {
           }
         : undefined,
     );
-    // A started chat lists models of its own harness and each profile Continue In… can take (Leo
-    // 2026-11-06: "Everybody wants to see the models"), including launch profiles expanded from a folded
-    // catalog family; a pick of another's is held for the next message, never a fork now.
-    const filterFork = !cloudServed && !!forkTargets && !!forkHarnesses;
-    const takes = (id: string) => id === current?.id || !!forkTargets?.has(id);
-    const visibleRail = filterFork ? rail.filter((family) => takes(family.id)) : rail;
-    // Deduplicate Starred across routes of the same family (and harnesses sharing a model id),
-    // preferring the chat's running harness, then each family tab's lead route, while keeping rail order.
-    const tabs = familyTabs(visibleRail);
-    const leadIds = new Set(tabs.map((tab) => leadRoute(tab, running).id));
-    const tabOf = new Map(tabs.flatMap((tab) => tab.routes.map((route) => [route.id, tab.key] as const)));
-    // A harness whose probe failed lends no stale rows to Starred, unless it runs the chat.
-    const stale = (entry: HarnessChoice) => staleHere(entry) && !entry.ids.includes(harness ?? "");
-    const starred: QuickModel[] = [];
-    const seenStarred = new Map<string, { index: number; rank: number }>();
-    for (const entry of startable) {
-      if (needsSetup(entry) || stale(entry) || (filterFork && !takes(entry.id))) continue;
-      const isRunning = entry.ids.includes(harness ?? "");
-      const rank = isRunning ? 2 : leadIds.has(entry.id) ? 1 : 0;
-      const tabKey = tabOf.get(entry.id);
-      const grouped = groupChoices(
-        choicesFor(entry, lang).filter((model) => favorites.has(model.id)),
-        isRunning ? props.model : undefined,
-      ).map((model) => row(entry, model));
-      for (const model of grouped) {
-        const keys = [model.id];
-        if (tabKey && !model.provider) keys.push(`${tabKey}\u0000${model.name}`);
-        const existing = keys.map((key) => seenStarred.get(key)).find((hit) => hit !== undefined);
-        if (!existing) {
-          const slot = { index: starred.length, rank };
-          starred.push(model);
-          for (const key of keys) seenStarred.set(key, slot);
-        } else if (rank > existing.rank) {
-          starred[existing.index] = model;
-          existing.rank = rank;
-          for (const key of keys) seenStarred.set(key, existing);
-        }
+    if (cloudServed || !forkTargets || !forkHarnesses) return rail;
+    // A started chat lists the models of its own harness and of each profile Continue In… can take
+    // (Leo 2026-11-06: "Everybody wants to see the models"), launch profiles expanded from a folded
+    // catalog family among them; a pick of another's is held for the next message, never a fork now.
+    const takes = (id: string) => id === current?.id || forkTargets.has(id);
+    return rail.flatMap((family): QuickFamily[] => {
+      if (family.starred) {
+        const models = family.models.filter((model) => takes(model.family));
+        return models.length ? [{ ...family, models }] : [];
       }
-    }
-    return starred.length
-      ? [{ id: STARRED, name: starredText, starred: true, models: starred, more: [] }, ...visibleRail]
-      : visibleRail;
+      return takes(family.id) ? [family] : [];
+    });
   }, [
     modelsNeeded,
     quick,
@@ -1489,7 +1448,6 @@ export function ModelPicker(props: ModelPickerProps) {
     staleHere,
     pickerState,
     onAddAgent,
-    installHere,
     favorites,
     starredText,
     harness,
@@ -1502,8 +1460,8 @@ export function ModelPicker(props: ModelPickerProps) {
     unavailableText,
   ]);
   /// A compact-menu pick: this harness's model lands in place; another harness's starts a chat there.
-  /// A searched row with effort or fast mode lands as one combo. Returns true when the pick sets its
-  /// harness up first (install, sign-in), which the menu shows.
+  /// A searched row with an effort or fast mode lands as one combo, as the full picker's does.
+  /// True when the pick sets its harness up first (installs it, signs it in): the menu shows that.
   const pickQuick = (model: QuickModel): boolean => {
     const owner = harnesses.find((entry) => entry.id === model.family);
     if (!owner || model.disabled || !owner.pickable) return false;
@@ -1527,7 +1485,7 @@ export function ModelPicker(props: ModelPickerProps) {
     registerModelCommand((text) => {
       const typed = parseQuery(text, effortWords(harnesses.flatMap((entry) => entry.models)));
       if (!typed.effort && !typed.fast) return undefined;
-      // A submitted command must match every word, including the last.
+      // A submitted command must match every word, including its last one.
       const candidates = quickSearch(text, { ...typed, typing: undefined }).filter(
         (row) => !row.disabled && !row.setupNote,
       );
@@ -1540,14 +1498,14 @@ export function ModelPicker(props: ModelPickerProps) {
       return true;
     }),
   );
-  /// A compact-menu pick from the rail or search: the prompt takes the keyboard once it closes.
+  /// A compact-menu pick from the rail or the search: the prompt takes the keyboard once it closes.
   const pickQuickToPrompt = (model: QuickModel) => {
     quickPicked.current = true;
     return pickQuick(model);
   };
-  /// An Account pick: the harness's other profile starts a chat there, or in a started chat is held
-  /// as the next message's fork target. `id` is an acpmux profile; one a tab folded
-  /// (pickerProfiles.ts) is no harness entry.
+  /// An Account pick: the harness's other profile starts a chat there, or, in a started chat, is
+  /// held as the next message's fork target. `id` is an acpmux profile: one a tab folded
+  /// (pickerProfiles.ts) is no harness entry of its own.
   const pickProfile = (id: string) => {
     const state = cloudPickerState(cloudServed, id);
     if (id === harness || (state === undefined && signedOut?.[id] !== undefined)) return;
@@ -1556,7 +1514,7 @@ export function ModelPicker(props: ModelPickerProps) {
     if (owner && needsSetup(owner)) return;
     const target = owner?.acpmuxHarness ?? id;
     if (forkTargets && props.harnessFixed) {
-      // The route's label as the menu shows it ("Claude (work)"), for the chip and tooltip.
+      // The route's label as the menu shows it ("Claude (work)"), for the chip and its tooltip.
       const name = quickFamilies?.find((family) => family.id === id)?.name ?? owner?.name;
       if (forkTargets.has(target)) fork?.hold(target, name);
     } else if (!harnessFixed) onHarness?.(target);
@@ -1593,8 +1551,8 @@ export function ModelPicker(props: ModelPickerProps) {
     },
     [setFavorites],
   );
-  // Row handlers take the row's index and keep stable identity, so a memoized row re-renders only when
-  // its own values change; a pick reads the list as last drawn.
+  // The model rows' handlers take the row's index and stay the same functions, so a memoized row
+  // re-renders only when its own values change; a pick reads the list as last drawn.
   const hoverRow = useCallback((index: number) => setActive(index), [setActive]);
   const pickLatest = useRef<(index: number) => void>(() => {});
   useLayoutEffect(() => {
@@ -1651,8 +1609,8 @@ export function ModelPicker(props: ModelPickerProps) {
     }
   };
   const move = (step: number) => {
-    // An empty search still has a rail action: ArrowDown reaches Add harness instead of trapping focus
-    // in the search field.
+    // An empty search still has a rail action: ArrowDown reaches Add harness instead of
+    // trapping focus at the search field when no model rows match.
     if (step > 0 && rowCount === 0 && onAddAgent) {
       focusRail(addRailIndex);
       return;
@@ -1714,9 +1672,9 @@ export function ModelPicker(props: ModelPickerProps) {
       trigger.current?.focus();
     }
   };
-  // `app.keyStyle`. The search field keeps its typing (Emacs' Ctrl-N/P already are its own); Vim's Esc
-  // (Emacs' Ctrl-G) hands the keyboard to the model list, where j/k, gg/G, l, h, Esc act as the
-  // field's arrows, Return, Left, Escape, and / returns to the field.
+  // `app.keyStyle`. The search field keeps its typing (Emacs' Ctrl-N/P are its own already); Vim's
+  // Esc (Emacs' Ctrl-G) gives the keyboard to the model list. There j/k, gg/G, l, h and Esc are the
+  // field's arrows, Return, Left and Escape, and / goes back to the field.
   const modelListTakesKeys = useKeyStyleSettings().keyStyle !== "standard";
   const modelsListElement = () => menu.current?.ownerDocument.getElementById(`${menuId}-models`) ?? null;
   const fieldStyleKeys = useListKeys({
@@ -1749,22 +1707,25 @@ export function ModelPicker(props: ModelPickerProps) {
   });
   const modelListKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     listStyleKeys(event);
-    // The list has the keyboard only after a key style's leave; the field's own keys still work there
-    // (arrows, Return, Escape, a digit), except on a row a Tab reached.
+    // The list has the keyboard only after a key style's leave: the field's own keys still work
+    // there (arrows, Return, Escape, a digit), except on a row a Tab reached.
     if (!event.defaultPrevented && event.target === event.currentTarget)
       keyDown(event as unknown as ReactKeyboardEvent<HTMLInputElement>);
   };
-  // Browsing another harness in the open menu changes neither the chip's mark nor name.
-  // A folder profile draws its own mark (icon or family), like its rail tab; a switch draws its
-  // target's mark, else that harness's own.
+  // The chip draws one harness: the one a switch to another harness is starting, else the running
+  // one. Browsing another harness in the open menu changes neither its mark nor its name.
+  const switchingTo = switching && !current?.ids.includes(switching.harness) ? switching : undefined;
+  // A folder profile draws its own mark (its icon or family), as its rail tab does, not its id's.
+  // A switch draws its target's mark: the one it names, else that harness's own.
   const switchingMark = switchingTo
     ? (switchingTo.mark ??
       harnesses.find((entry) => entry.ids.includes(switchingTo.harness))?.mark ??
       switchingTo.harness)
     : undefined;
-  // The chip's logo, name and effort are one ``ChipFace`` (chipFace.ts): a switch names only its target
-  // harness; else the composer's face for the model it names, else one made here from the held,
-  // running or predicted model. The logo is that model's provider, never its harness.
+  // The chip's logo, name and effort are one ``ChipFace`` (chipFace.ts): a switch names its target
+  // harness alone; else the face the composer made from the model it names, else one made here from
+  // the model this chip names (a held pick's, else the running or predicted one). The logo is that
+  // model's provider, never the harness that runs it.
   const face = switchingTo
     ? harnessFace(switchingMark, switchingTo.name)
     : (props.face ??
@@ -1780,14 +1741,11 @@ export function ModelPicker(props: ModelPickerProps) {
   const chipHarness = face.mark;
   const detail = reasoningMenu === "separate" && layoutEffort ? undefined : face.detail;
   const detailShort = detail ? face.detailShort : undefined;
-  // A level the start model lacks: drawn as the person's, marked, its title saying why.
-  const unfit = detail ? face.detailUnfit : undefined;
-  const unfitAttrs = unfit ? { "data-effort-unfit": "", title: unfit } : {};
   const forkText = held ? t("picker.forkNext", { harness: held.name }) : undefined;
   const chipLabel = face.name;
-  // The controls row's chip forms (composerRowFit.ts); a switch draws its target's name whole.
+  // The controls row's forms of the chip (composerRowFit.ts); a switch draws its target's name whole.
   const rowChip = switchingTo ? undefined : chip;
-  // The chip's name drops the vendor its mark draws ("Opus 5.5"); the title keeps it whole.
+  // The name the chip writes: without the vendor its mark draws ("Opus 5.5"), the title keeps it whole.
   const chipName = switchingTo ? chipLabel : withoutVendor(chipLabel, chipHarness);
   const chipShort = rowChip?.short && rowChip.short !== chipName ? rowChip.short : undefined;
   const chipFamily = rowChip?.family && rowChip.family !== (chipShort ?? chipName) ? rowChip.family : undefined;
@@ -1814,7 +1772,7 @@ export function ModelPicker(props: ModelPickerProps) {
   const columnEffort = reasoningMenu === "column" && !selectedOther ? layoutEffort : undefined;
   const folderProfiles = cloudServed ? [] : harnesses.filter((entry) => entry.folder);
   // Several harness profiles can draw one brand's mark (Claude Code, Claude Agent, a subrouter
-  // route), so tooltips add the profile id.
+  // route): their tooltips add the profile id, so each tab says which one it starts.
   const markCounts = new Map<string, number>();
   for (const entry of harnesses) {
     const mark = entry.mark ?? agentBrand(entry.id) ?? entry.id;
@@ -1834,16 +1792,11 @@ export function ModelPicker(props: ModelPickerProps) {
   const fastOn = held ? held.fast === true : fastMode !== undefined && fastModeIsOn(fastMode);
   const fastModeText = t("picker.fastMode");
   // With its logo hidden, the chip's shortest name also stands in for the row's icon step
-  // (composerRowFit.ts `modelMark`), so a narrow row never shows an empty chip.
+  // (composerRowFit.ts `modelMark`), so a narrow row keeps naming the model, never an empty chip.
   const asIcon = showChipIcon ? "" : " icon";
   const effortFace = detail && (
     <>
-      <span
-        className="acpmux-model-detail"
-        data-fit-part="effort"
-        data-fit-forms={detailShort ? "full" : "full short"}
-        {...unfitAttrs}
-      >
+      <span className="acpmux-model-detail" data-fit-part="effort" data-fit-forms={detailShort ? "full" : "full short"}>
         {detail}
       </span>
       {detailShort && (
@@ -1852,7 +1805,6 @@ export function ModelPicker(props: ModelPickerProps) {
           data-fit-part="effort"
           data-fit-forms="short"
           data-label={detailShort}
-          {...unfitAttrs}
         />
       )}
     </>
@@ -1904,7 +1856,7 @@ export function ModelPicker(props: ModelPickerProps) {
     </>
   );
   // The held pick's fork mark (Leo 2026-11-06: "it should only need to necessarily fork when you
-  // enter a message on that new model"): the next message forks the chat.
+  // enter a message on that new model"): the next message forks the chat, and the mark says so.
   const forkGlyph = forkText && (
     <span className="acpmux-model-fork">
       <Icon name={FORK_ICON} size={12} />
@@ -1912,8 +1864,9 @@ export function ModelPicker(props: ModelPickerProps) {
     </span>
   );
   // The chip's right-click customizes it (Leo 2026-11-08: "make right clicking the model picker let
-  // you customize"). Its menu host is display: contents so the composer row's chips keep their
-  // siblings and fit (composerRowFit.ts). Right-click inside its open menu or picker keeps theirs.
+  // you customize"). Its menu host wraps the chip's button inside the chip, drawn as display:
+  // contents, so the composer row's chips keep their siblings and fit (composerRowFit.ts). A
+  // right-click inside its open menu or picker keeps theirs.
   const chipMenu = [
     {
       id: "model-chip-icon",
@@ -1926,7 +1879,7 @@ export function ModelPicker(props: ModelPickerProps) {
     <span
       ref={root}
       className="acpmux-picker acpmux-model"
-      // Its right-click is its own customize menu, not its picker (composerChipMenu.ts).
+      // Its right-click is its own customize menu (above), not its picker (composerChipMenu.ts).
       data-own-context-menu=""
       data-chip-icon={showChipIcon ? undefined : "off"}
       style={{ position: "relative" }}
@@ -1935,13 +1888,14 @@ export function ModelPicker(props: ModelPickerProps) {
     >
       <ContextMenu className="acpmux-model-chip-menu" targets="own" ignore=".acpmux-mp" items={chipMenu}>
         {quick ? (
-          // The compact menu's chip is its Base UI menu button (submenus need one); a press while the full
-          // picker is open only closes it.
+          // The compact menu's chip is its Base UI menu button (submenus need one); a press while
+          // the full picker is open only closes it.
           <>
             <QuickModelColumns
               open={quickOpen}
               onOpenChange={(next) => {
-                // A close is only the compact menu's own; a chip press while the full picker is open closes that.
+                // A close is only ever the compact menu's own; a press on the chip while the full
+                // picker is open closes that one instead.
                 if (!next) setQuickOpen(false);
                 else if (open) close();
                 else setQuickOpen(true);
@@ -1950,7 +1904,7 @@ export function ModelPicker(props: ModelPickerProps) {
               chip={{
                 "data-menu": modelText,
                 label: modelText,
-                /* tooltip-allow: the chip drops the vendor its mark draws; the title keeps it */
+                /* tooltip-allow: the chip drops the vendor its mark draws; the title keeps the full name */
                 title: [chipLabel, forkText, fastOn ? fastModeText : undefined, sessionAuthText, usage, updateText]
                   .filter(Boolean)
                   .join(" · "),
@@ -1958,9 +1912,8 @@ export function ModelPicker(props: ModelPickerProps) {
               }}
               menu={{
                 ...quick,
-                // The running session's Fast and levels are the harness being left's, not the switch's.
-                ...(currentCloudUnavailable || switchingTo ? { fast: undefined } : {}),
-                ...(quickEffort && !currentCloudUnavailable && !switchingTo
+                ...(currentCloudUnavailable ? { fast: undefined } : {}),
+                ...(quickEffort && !currentCloudUnavailable
                   ? {
                       effort: {
                         ...quickEffort,
@@ -1983,44 +1936,40 @@ export function ModelPicker(props: ModelPickerProps) {
                 ...(!cloudServed && update && updateText ? { update: { text: updateText, run: update.update } } : {}),
                 ...(!cloudServed && updates ? { updates } : {}),
                 ...(!cloudServed && props.setup ? { setup: props.setup } : {}),
-                // This harness's top models, including the running one; a signed-out harness lists none.
+                // This harness's top models, the running one among them; a signed-out harness lists none.
                 models:
-                  modelsNeeded && chipEntry && listsModels(chipEntry)
+                  modelsNeeded && current && listsModels(current)
                     ? quickSections(
-                        chipEntry,
-                        switchingTo ? undefined : props.model,
+                        current,
+                        props.model,
                         (model) => !model.unavailable || !!model.codexUpdateVersion,
                         lang,
                       ).shown.map((model) => quickRow("", model))
                     : [],
                 // The running model's row: an alias row ("opus") whose release the session reports
-                // ("claude-opus-5-5") is the running one. Matching raw id alone found no row: the Effort column
-                // showed the first row's levels and a level pick switched model.
-                current:
-                  currentCloudUnavailable || switchingTo
-                    ? undefined
-                    : (props.predictedModel ??
-                      (modelsNeeded &&
-                      props.model &&
-                      current &&
-                      !current.models.some((model) => model.id === props.model)
-                        ? (current.models.find((model) => model.release === props.model)?.id ?? props.model)
-                        : props.model)),
-                ...(picksOwnModel(chipEntry?.family) ? { ownModel: true } : {}),
+                // ("claude-opus-5-5") is the running one. Matched on the raw id alone, no row ran:
+                // the Effort column showed the first row's levels and a level pick switched model.
+                current: currentCloudUnavailable
+                  ? undefined
+                  : (props.predictedModel ??
+                    (modelsNeeded && props.model && current && !current.models.some((model) => model.id === props.model)
+                      ? (current.models.find((model) => model.release === props.model)?.id ?? props.model)
+                      : props.model)),
+                ...(picksOwnModel(current?.family) ? { ownModel: true } : {}),
                 onModel: (id) => {
                   quickPicked.current = true;
                   onLand(id);
                 },
                 inlineEffort: onCombo !== undefined,
                 onModelEffort: (id, effort) => {
-                  if (chipEntry) pickQuickToPrompt({ id, name: id, family: chipEntry.id, effort });
+                  if (current) pickQuickToPrompt({ id, name: id, family: current.id, effort });
                 },
                 search: { find: quickSearch, pick: pickQuickToPrompt },
                 ...(quickFamilies
                   ? {
                       families: {
                         list: quickFamilies,
-                        current: switchingTo ? switchEntry?.id : cloudServed ? currentEntry?.id : current?.id,
+                        current: cloudServed ? currentEntry?.id : current?.id,
                         onPick: pickQuickToPrompt,
                         ...(onAddAgent ? { onAddHarness: onAddAgent } : {}),
                         ...(forkHarnesses || (!harnessFixed && onHarness) ? { onLaunch: pickProfile } : {}),
@@ -2059,7 +2008,7 @@ export function ModelPicker(props: ModelPickerProps) {
               className="acpmux-picker-button"
               data-menu={modelText}
               aria-label={modelText}
-              /* tooltip-allow: the chip drops the vendor its mark draws; the title keeps it */
+              /* tooltip-allow: the chip drops the vendor its mark draws; the title keeps the full name */
               title={[chipLabel, forkText, fastOn ? fastModeText : undefined, sessionAuthText, usage, updateText]
                 .filter(Boolean)
                 .join(" · ")}
@@ -2096,8 +2045,8 @@ export function ModelPicker(props: ModelPickerProps) {
           className="ui-popup ui-glass ui-picker-popup acpmux-mp z-(--layer-dropdown) flex w-[min(310px,var(--available-width,calc(100vw-24px)))] overflow-hidden rounded-[var(--ui-popup-radius,8px)] text-control text-fg"
           // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- the popover is positioned by the shared anchor helper.
           aria-label={modelText}
-          // The anchor's room above or below the chip, between the picker's min and max heights; a fixed
-          // height collapsed a menu opened before its models loaded.
+          // The anchor's room above or below the chip, between the picker's minimum and maximum
+          // heights; a fixed height here collapsed a menu that opened before its models loaded.
           style={{
             ...menuStyle,
             ...pickerHeightBounds(menuStyle.maxHeight, openHeight, cloudServed ? cloudPickerFloor() : 0),
@@ -2149,7 +2098,7 @@ export function ModelPicker(props: ModelPickerProps) {
                     disabled={!entry.pickable}
                     data-harness-index={index}
                     className={`acpmux-mp-harness ${railTab}`}
-                    // A started chat's own harness: the tab draws the "used here" mark (UsedMark).
+                    // A started chat's own harness: the "used here" mark (UsedMark), drawn by the tab.
                     data-used={used && entry === current ? used : undefined}
                     title={railTitle(entry)}
                     selected={cloudServed ? entry === selected : entry.ids.includes(selectedHarness ?? "")}
@@ -2165,8 +2114,8 @@ export function ModelPicker(props: ModelPickerProps) {
                         search.current?.focus();
                       }
                     }}
-                    // Hover only warms the harness; models show on click or arrow key (Leo 2026-10-11: a list that
-                    // swaps under the pointer picks the wrong row).
+                    // Hover only warms the harness; its models show on a click or an arrow key
+                    // (Leo 2026-10-11: a list that swaps under the pointer picks the wrong row).
                     onPointerEnter={() => onHarnessHint?.(entry.acpmuxHarness ?? entry.id)}
                     onClick={() => {
                       if (enableProfile(entry)) return;
@@ -2234,7 +2183,7 @@ export function ModelPicker(props: ModelPickerProps) {
               <PickerComboboxInput
                 ref={search}
                 type="search"
-                // The picker opens with focus here; the row shows the focus, not an inner ring.
+                // The picker opens with focus here; its row shows the focus, not a ring inside it.
                 data-focus-ring="none"
                 className="h-full min-w-0 flex-1 appearance-none border-0 bg-transparent p-0 font-[inherit] text-body text-fg outline-none placeholder:text-muted [&::-webkit-search-cancel-button]:appearance-none"
                 aria-label={searchText}

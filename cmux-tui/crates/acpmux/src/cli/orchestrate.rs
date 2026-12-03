@@ -17,7 +17,7 @@ use std::sync::Arc;
 
 pub(crate) const SKILL: &str = include_str!("../../skills/agents/SKILL.md");
 mod presets;
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod wait_tests;
 pub(crate) use presets::{defaults, preset};
 
@@ -275,7 +275,7 @@ async fn wait_inner(
         }
     }
     if code != 0 {
-        crate::cli::errors::exit_code(code);
+        std::process::exit(code);
     }
     Ok(())
 }
@@ -564,7 +564,7 @@ pub(crate) fn split_target(spec: &str) -> (String, Option<String>) {
 }
 
 /// `HARNESS[/MODEL]` as written.
-pub(crate) fn split_target_raw(spec: &str) -> (String, Option<String>) {
+fn split_target_raw(spec: &str) -> (String, Option<String>) {
     match spec.split_once('/') {
         Some((h, m)) if !m.is_empty() => (h.to_owned(), Some(m.to_owned())),
         Some((h, _)) => (h.to_owned(), None),
@@ -685,12 +685,7 @@ pub(crate) async fn ensure(
                     let cwd = match (&host, cwd.clone()) {
                         (_, Some(c)) => Some(c),
                         (Some(_), None) => None,
-                        (None, None) => {
-                            Some(default_ensure_cwd(crate::cli::session_folder::implicit_cwd(
-                                std::env::current_dir()?,
-                                &crate::config::home(),
-                            )?))
-                        }
+                        (None, None) => Some(default_ensure_cwd(std::env::current_dir()?)),
                     };
                     if let Some(c) = cwd {
                         p.set("cwd", json!(c));
@@ -754,7 +749,7 @@ fn unreadable_fallback(
     home.filter(|h| denied && std::fs::read_dir(h).is_ok())
 }
 
-#[cfg(all(test, acpmux_tests_cli, unix))]
+#[cfg(all(test, unix))]
 mod ensure_cwd_tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;

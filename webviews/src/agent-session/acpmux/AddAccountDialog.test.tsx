@@ -8,7 +8,6 @@ import { JSDOM } from "jsdom";
 import { AddAccountDialog } from "./AddAccountDialog";
 import { accountIdFor } from "./addAccountDialogModel";
 import type { NewChatAccount } from "./chatAccounts";
-import { ACCOUNT_ACTIONS, type AccountRunParams } from "../../pages/shared/signIn/accountSignIn";
 
 let dom: JSDOM | undefined;
 let root: Root | undefined;
@@ -42,17 +41,7 @@ afterEach(async () => {
   saved.clear();
 });
 
-type Extra = Partial<
-  Pick<Parameters<typeof AddAccountDialog>[0], "signIn" | "logIn" | "harnessName" | "onClose" | "onAdded">
->;
-
-async function render(
-  family: string,
-  added: NewChatAccount[],
-  existing: string[] = [],
-  refusal?: string,
-  extra: Extra = {},
-) {
+async function render(family: string, added: NewChatAccount[], existing: string[] = [], refusal?: string) {
   dom = new JSDOM("<!doctype html><html><body><main id=root></main></body></html>", {
     url: "http://localhost/",
     pretendToBeVisual: true,
@@ -85,7 +74,6 @@ async function render(
         }}
         onClose={() => undefined}
         onAdded={() => undefined}
-        {...extra}
       />,
     );
   });
@@ -233,88 +221,4 @@ test("a refused token shows the host's reason and leaves the dialog open", async
     "The token could not be stored in the Keychain.",
   );
   expect(dialog.querySelector<HTMLButtonElement>('footer button[type="submit"]')!.disabled).toBe(false);
-});
-
-// cmux#68911: Add account on a one-login CLI (Antigravity's `agy`, Gemini CLI, Copilot, OpenCode)
-// offered "Use the agy login on this Mac", which added a route to the login the harness already ran
-// on and nothing happened. It now runs the CLI's own sign-in, and says why when it cannot.
-test("a one-login CLI's Add account runs its own sign-in and adds no route", async () => {
-  const added: NewChatAccount[] = [];
-  const runs: string[] = [];
-  let closed = 0;
-  const dialog = await render("antigravity", added, [], undefined, {
-    harnessName: "Antigravity",
-    logIn: async () => (runs.push("login"), "opened"),
-    onClose: () => closed++,
-  });
-  const ways = [...dialog.querySelectorAll(".acpmux-add-account-way strong")].map((node) => node.textContent);
-  expect(ways).toEqual(["Sign in with Antigravity", "Use an API key"]);
-  expect(dialog.querySelector('input[name="name"]')).toBeNull();
-  expect(dialog.querySelector('button[type="submit"]')?.textContent).toContain("Sign In");
-  await submit(dialog);
-  expect(runs).toEqual(["login"]);
-  expect(added).toEqual([]);
-  expect(closed).toBe(1);
-});
-
-test("a sign-in with no login command or no terminal says so in the sheet", async () => {
-  const none = await render("gemini", [], [], undefined, { harnessName: "Gemini CLI", logIn: async () => "none" });
-  await submit(none);
-  expect(none.querySelector('[role="alert"]')?.textContent).toContain("doesn’t know how Gemini CLI signs in");
-  act(() => root?.unmount());
-  root = undefined;
-  const refused = await render("copilot", [], [], undefined, { harnessName: "Copilot", logIn: async () => "refused" });
-  await submit(refused);
-  expect(refused.querySelector('[role="alert"]')?.textContent).toContain("couldn’t open a terminal");
-});
-
-// cmux#68911: Sign in with Claude wrote a route to an empty folder nobody signed in to. It now runs
-// the daemon's own sign-in, and the account is added (listed) only once that finished.
-test("a new Claude login signs in in place and is added only once signed in", async () => {
-  const added: NewChatAccount[] = [];
-  const runs: AccountRunParams[] = [];
-  let done = 0;
-  const signIn = {
-    run: async (params: AccountRunParams) => {
-      runs.push(params);
-      if (params.action === ACCOUNT_ACTIONS.start)
-        return {
-          ok: true as const,
-          value: {
-            signIn: {
-              account: "claude-2",
-              loginId: "login-1",
-              url: "https://claude.ai/oauth/authorize",
-              needsCode: true,
-              expiresAtMs: Date.now() + 60_000,
-              added: true,
-            },
-          },
-        };
-      return { ok: true as const, value: { finished: { signedIn: true, account: "claude-2" } } };
-    },
-  };
-  const dialog = await render("claude", added, [], undefined, { signIn, onAdded: () => done++ });
-  await submit(dialog);
-  expect(runs[0]).toMatchObject({ action: ACCOUNT_ACTIONS.start, family: "claude", name: "Claude 2" });
-  // The paste card replaces the form; no route was written.
-  expect(dialog.querySelector('[data-testid="add-account-signin"]')).not.toBeNull();
-  expect(added).toEqual([]);
-  expect(done).toBe(0);
-  const field = dialog.querySelector<HTMLInputElement>('[data-testid="add-account-signin"] input')!;
-  await typeInto(field, "pasted-code");
-  await act(async () => {
-    field.closest("form")!.dispatchEvent(new dom!.window.Event("submit", { bubbles: true, cancelable: true }));
-  });
-  await settleReact();
-  expect(runs.at(-1)).toMatchObject({ action: ACCOUNT_ACTIONS.finish, loginId: "login-1", code: "pasted-code" });
-  expect(done).toBe(1);
-});
-
-test("a refused Claude sign-in shows its failure, never nothing", async () => {
-  const signIn = { run: async () => ({ ok: false as const, error: { reason: "cli_missing" } }) };
-  const dialog = await render("claude", [], [], undefined, { signIn });
-  await submit(dialog);
-  const card = dialog.querySelector('[data-testid="add-account-signin"]');
-  expect(card?.textContent).toContain("Claude Code");
 });

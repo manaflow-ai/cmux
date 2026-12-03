@@ -129,13 +129,14 @@ pub(super) fn call(
         // Forking creates a machine/transcript descendant and is owner-only. Shared Cloud
         // attachments may read and drive their pinned chat, but must not spend owner resources.
         AgentSessionCommand::Fork(_) if attachment.author.is_some() => Err(Refusal::NotTrusted),
-        AgentSessionCommand::Fork(ForkParams { through_seq, live, name, .. }) => {
-            if name.as_ref().is_some_and(|name| name.len() > 256) {
+        AgentSessionCommand::Fork(ForkParams { through_seq, name, .. }) => {
+            if through_seq == 0 || name.as_ref().is_some_and(|name| name.len() > 256) {
                 return Err(Refusal::BadRequest.into());
             }
-            // `through_seq` a positive turn, or `live` (the chat as it is now), never both.
-            let mut params =
-                side::boundary(session, live, through_seq).ok_or(Refusal::BadRequest)?;
+            let mut params = json!({
+                "sessionId": session,
+                "throughSeq": through_seq,
+            });
             if let (Some(name), Some(fields)) =
                 (name.filter(|name| !name.trim().is_empty()), params.as_object_mut())
             {

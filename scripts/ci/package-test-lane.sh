@@ -43,7 +43,7 @@
 #             Lanes: cmux-ci run --class light --script
 #             scripts/ci/package-test-lane.sh --ref SHA --arg=suite
 #             --arg=Packages/macOS/CmuxNext --arg=SuiteA,SuiteB,SuiteC
-#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_27.2.app
+#             --env CMUX_CI_XCODE_APP=/Applications/Xcode_26.6.app
 #             each:WORD (macOS) is every suite whose name holds WORD, each in
 #             its own `swift test` process: `--arg=each:Sidebar` for the
 #             whole-Sidebar run, which as one `--filter Sidebar` process
@@ -239,7 +239,7 @@ ensure_parent() {
   # .git/shallow and truncates history for every worktree sharing it.
   local depth=()
   [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=2)
-  git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
+  git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} "$remote" "$(git rev-parse HEAD)" || true
 }
 
 # A package whose manifest names GhosttyKit.xcframework has a binaryTarget on
@@ -388,7 +388,7 @@ select_xcode() {
 
 # SDKROOT is the macOS SDK of the Xcode whose swiftc runs, for every phase.
 # Without it an xcrun shim picks its own: on 2026-10-07 the /usr/bin/python3
-# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_27.2,
+# shim that starts hung_test_watchdog.py, with DEVELOPER_DIR=Xcode_26.6,
 # exported SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX.sdk (Swift
 # 6.4) to `swift test`, and every suite failed with "Invalid manifest" after a
 # good build. An SDKROOT from the environment is replaced: it may be that leak.
@@ -1247,7 +1247,7 @@ run_compile_tests() {
     if ! git cat-file -e "$compile_base^{commit}" 2>/dev/null; then
       local depth=()
       [ "$(git rev-parse --is-shallow-repository)" = true ] && depth=(--depth=1)
-      git fetch --no-recurse-submodules --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
+      git fetch --no-tags --no-write-fetch-head ${depth[@]+"${depth[@]}"} \
         "$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)" "$compile_base" \
         || { echo "compile-tests: could not fetch the merge base $compile_base" >&2; exit 3; }
     fi

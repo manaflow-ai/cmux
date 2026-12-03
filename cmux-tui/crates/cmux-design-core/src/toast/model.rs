@@ -566,12 +566,6 @@ impl Toast {
         self.action.as_ref().is_some_and(|a| a.is_undo)
     }
 
-    /// An action that is not Details (Undo, Retry, Reopen, Open, Restart), or a prompt's second
-    /// choice (CmuxToast.hasRealAction).
-    pub fn has_real_action(&self) -> bool {
-        self.action.as_ref().is_some_and(|a| !a.reveals_details) || self.secondary_action.is_some()
-    }
-
     /// A toast that ends on its own, with no second choice and no action of its own beyond
     /// Details, offers Don't Show Again.
     pub fn offers_never_show(&self) -> bool {
@@ -595,9 +589,6 @@ pub struct ToastStack {
     /// The undo toasts' serials.
     #[serde(default)]
     pub undo: Vec<i64>,
-    /// serial -> kind of each notice showing (a toast with no real action), for one card per kind.
-    #[serde(default)]
-    pub notice_kinds: Vec<(i64, String)>,
 }
 
 impl ToastStack {
@@ -607,36 +598,15 @@ impl ToastStack {
         self.ids.iter().find(|(s, _)| *s == serial).map(|(_, id)| id.as_str())
     }
 
-    fn notice_kind_of(&self, serial: i64) -> Option<&str> {
-        self.notice_kinds.iter().find(|(s, _)| *s == serial).map(|(_, kind)| kind.as_str())
-    }
-
-    /// Pushes a toast; returns the serials it removed (same id, then the oldest past the limit).
-    /// With `keeps_slot` it takes the slot of the toast with its id (a working toast's result)
-    /// instead of resting newest. With `notice_kind` (a notice: no real action) it also replaces
-    /// every notice of that kind: one card per kind, never a stack of them.
-    pub fn push(
-        &mut self,
-        serial: i64,
-        id: &str,
-        undo: bool,
-        keeps_slot: bool,
-        notice_kind: Option<&str>,
-    ) -> Vec<i64> {
+    /// Pushes a toast; returns the serials it removed (same id first, then the oldest past the limit).
+    pub fn push(&mut self, serial: i64, id: &str, undo: bool, keeps_slot: bool) -> Vec<i64> {
         let slot = if keeps_slot {
             self.serials.iter().position(|s| self.id_of(*s) == Some(id))
         } else {
             None
         };
-        let mut removed: Vec<i64> = self
-            .serials
-            .iter()
-            .copied()
-            .filter(|s| {
-                self.id_of(*s) == Some(id)
-                    || (notice_kind.is_some() && self.notice_kind_of(*s) == notice_kind)
-            })
-            .collect();
+        let mut removed: Vec<i64> =
+            self.serials.iter().copied().filter(|s| self.id_of(*s) == Some(id)).collect();
         for old in removed.clone() {
             self.remove(old);
         }
@@ -644,10 +614,6 @@ impl ToastStack {
         self.serials.insert(at, serial);
         self.ids.retain(|(s, _)| *s != serial);
         self.ids.push((serial, id.to_string()));
-        self.notice_kinds.retain(|(s, _)| *s != serial);
-        if let Some(kind) = notice_kind {
-            self.notice_kinds.push((serial, kind.to_string()));
-        }
         if undo && !self.undo.contains(&serial) {
             self.undo.push(serial);
         }
@@ -662,7 +628,6 @@ impl ToastStack {
     pub fn remove(&mut self, serial: i64) {
         self.serials.retain(|s| *s != serial);
         self.ids.retain(|(s, _)| *s != serial);
-        self.notice_kinds.retain(|(s, _)| *s != serial);
         self.undo.retain(|s| *s != serial);
     }
 

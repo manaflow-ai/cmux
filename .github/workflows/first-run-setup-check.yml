@@ -37,12 +37,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: first-run-setup-check-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
+  group: first-run-setup-check-${{ github.event.pull_request.number || github.run_id }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The gateway runner's hook takes only job ids ending in -fleet (nightly-pr-build.yml, run 45799805163).
@@ -64,10 +60,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           sparse-checkout: |
-            /.gitmodules
             scripts/ci/fleet_compile_result.py
-            .gitmodules
-            scripts/ci/fleet_client_fetch.py
           sparse-checkout-cone-mode: false
       - name: Read the head's app from the build fleet
         id: app
@@ -95,7 +88,19 @@ jobs:
             # (as nightly-pr-build.yml and fleet-scheme-app.sh do).
             [[ -n "$CONTROLLER" ]] || { echo "::warning title=first run setup::no cmux-ci client and no controller; not judged"; exit 0; }
             fresh="$RUNNER_TEMP/fleet-client"; mkdir -p "$fresh"
-            python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"
+            curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json"
+            python3 -I - "$fresh" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
             printf '#!/bin/sh\nCMUX_CI_CONTROLLER=%q exec python3 -I %q "$@"\n' "$CONTROLLER" "$fresh/ci-client.py" > "$fresh/cmux-ci"
             chmod +x "$fresh/cmux-ci"
             client="$fresh/cmux-ci"

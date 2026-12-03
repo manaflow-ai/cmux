@@ -102,16 +102,6 @@ struct AgentPaneAttachExternalTests {
             "attachments": .array([.object(["name": .string("Screenshot.png"), "mimeType": .string("image/png"),
                                             "bytes": .number(1234), "source": .string("Screenshot")])]),
             "text": .string("what is this"),
-            "start_refused": .null,
-        ]))
-        // A refused start's reason passes through from the page (externalAttach.ts `start_refused`).
-        let refused: JSONValue = .object([
-            "text": .string("Customize cmux: x"), "attachments": .array([]),
-            "start_refused": .object(["error": .string("trust_required: not trusted"), "at": .number(1000)]),
-        ])
-        #expect(AgentPaneModel.composerJSON(session: nil, page: refused, kept: []) == .object([
-            "session": .null, "attachments": .array([]), "text": .string("Customize cmux: x"),
-            "start_refused": .object(["error": .string("trust_required: not trusted"), "at": .number(1000)]),
         ]))
         let kept = [AgentPaneWakeState.Attachment(id: "1", kind: "image", name: "a.png", mimeType: "image/png", size: 10,
                                                   source: AttachmentSource(name: "Preview"))]
@@ -120,7 +110,6 @@ struct AgentPaneAttachExternalTests {
             "attachments": .array([.object(["name": .string("a.png"), "mimeType": .string("image/png"),
                                             "bytes": .number(10), "source": .string("Preview")])]),
             "text": .string(""),
-            "start_refused": .null,
         ]))
     }
 

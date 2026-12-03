@@ -33,7 +33,8 @@ lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_linux_archive.py"
-lane = "linux-guard"
+lane = "manual"
+reason = "No workflow step runs it (lane derived by --write). Run it yourself: python3 tests/test_cmux_linux_archive.py"
 
 [[test]]
 path = "tests/test_cmux_machine_channel.py"
@@ -48,10 +49,6 @@ lane = "linux-guard"
 path = "tests/test_cmux_machine_channel_pr_head.py"
 lane = "manual"
 reason = "Checks scripts/ci/cmux_machine_channel_pr_head.py find (PR_HEAD_FAST_LANE): the merge takes its PR head's thin build only for a same-repo squash into feat-cmux-next with the same v2 tree key and both artifacts, waits a bounded time for a build still running, and otherwise builds; run python3 tests/test_cmux_machine_channel_pr_head.py yourself after changing it (no network)."
-
-[[test]]
-path = "tests/test_cmux_machine_channel_roll_request.py"
-lane = "linux-guard"
 
 [[test]]
 path = "tests/test_cmux_machine_channel_router_plan.py"
@@ -162,26 +159,6 @@ reason = "No workflow step runs it (lane derived by --write). Run it yourself: p
 
 [[test]]
 path = "tests/test_cmux_next_fast_gates.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fast_tier_seed_coalesce.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fast_tier_seed_prune_deadline.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fast_tier_seed_reserved.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fast_tier_seed_retry_window.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_next_fixture_daemon_capabilities.py"
 lane = "linux-guard"
 
 [[test]]
@@ -566,10 +543,6 @@ path = "tests/test_cmux_tui_republish_same_commit.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_select_targets.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_stranded_owner_sweep.py"
 lane = "linux-guard"
 
@@ -595,6 +568,10 @@ path = "tests/test_cmux_tui_tree_handoff.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_cmux_tui_tree_key_verb.py"
 lane = "linux-guard"
 
@@ -603,21 +580,17 @@ path = "tests/test_cmux_tui_tree_request_pr.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_tree_request_rechecks_after_wait.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_tree_request_rerun.py"
 lane = "linux-guard"
 
 [[test]]
-path = "tests/test_cmux_tui_tree_request_same_key_neighbour.py"
-lane = "linux-guard"
-
-[[test]]
-path = "tests/test_cmux_tui_tree_request_waits_out_limit.py"
-lane = "linux-guard"
-
-[[test]]
 path = "tests/test_cmux_tui_tree_takeover.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_vmd_autocloud_template.py"
+lane = "linux-guard"
+
+[[test]]
+path = "tests/test_cmux_vmd_host_artifacts.py"
 lane = "linux-guard"

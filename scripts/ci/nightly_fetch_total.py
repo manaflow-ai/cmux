@@ -10,28 +10,21 @@ submodules, shim fallbacks) and the largest "github.com git fetches this job: N"
 scripts/ci/nightly-source.sh printed. The last line is the one grep:
 
     github.com git fetches this run: N
-
-The line before it counts the jobs whose runner had no ready cmux git mirror (the mirror step printed "no ready cmux
-mirror on this host", so the job's checkout came from github.com): the runner class behind those fetches, by label.
-
-    jobs on a runner with no ready cmux mirror this run: N
 """
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gh_pages  # noqa: E402
 import glaeda_log  # noqa: E402
 
 FROM_GITHUB = re.compile(r"^\S*\s*From https://github\.com/", re.M)
 STATED = re.compile(r"github\.com git fetches this job: (\d+)")
-# The mirror step's own output, never its echoed source (a step's script lines are echoed with \x1b[36;1m).
-NO_MIRROR = re.compile(r"^(?!.*\x1b\[36;1m).*no ready cmux mirror on this host", re.M)
 
 
 def count(log: str) -> int:
@@ -39,17 +32,15 @@ def count(log: str) -> int:
     return max([len(FROM_GITHUB.findall(log)), *stated])
 
 
-def no_mirror(log: str) -> bool:
-    """Whether the job's mirror step found no ready cmux mirror on its runner."""
-    return NO_MIRROR.search(log) is not None
-
-
 def gh(*args: str) -> str:
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
 def run_logs(repo: str, run: str):
-    for job in gh_pages.items(gh_pages.gh_json, f"repos/{repo}/actions/runs/{run}/jobs?filter=latest"):
+    pages = gh("api", "--paginate", f"repos/{repo}/actions/runs/{run}/jobs?filter=latest&per_page=100",
+               "--jq", ".jobs[] | {id, name, conclusion}")
+    for line in pages.splitlines():
+        job = json.loads(line)
         if job.get("conclusion") in (None, "skipped"):
             continue
         # this host's glaeda-gh keeps job logs: no API read for one its daemon saw
@@ -75,7 +66,7 @@ def main(argv: list[str]) -> int:
         jobs = run_logs(args.repo, args.run)
     else:
         parser.error("give a RUN_ID or --logs DIR")
-    total = unread = missed = 0
+    total = unread = 0
     for name, log in jobs:
         if log is None:
             unread += 1
@@ -83,11 +74,8 @@ def main(argv: list[str]) -> int:
             continue
         n = count(log)
         total += n
-        miss = no_mirror(log)
-        missed += miss
-        print(f"{n:>3}  {name}" + ("  (no ready cmux mirror)" if miss else ""))
+        print(f"{n:>3}  {name}")
     suffix = f" ({unread} job logs unreadable)" if unread else ""
-    print(f"jobs on a runner with no ready cmux mirror this run: {missed}{suffix}")
     print(f"github.com git fetches this run: {total}{suffix}")
     return 0
 

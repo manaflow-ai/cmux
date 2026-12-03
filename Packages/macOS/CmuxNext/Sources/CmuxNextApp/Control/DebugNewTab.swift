@@ -34,6 +34,10 @@ enum DebugNewTab {
         case "open_and_leave": return openAndType(params, services: services, leave: true)
         case "switch_and_type": return switchAndType(params, services: services)
         case "field": return await field(params, services)
+        case "open_tab":
+            // Clicks Open Tabs row `index` of the focused split page (cx-jfo7), as a person does.
+            let index = params["index"]?.intValue ?? 0
+            return await field(params, services, before: "document.querySelectorAll('.nt-open-tab')[\(index)]?.click();")
         case "bench_close", "bench_bang", "bench_open", "bench_settings":
             guard let controller = controller(params, services) else { return .object(["error": .string("no such window")]) }
             if params["action"]?.stringValue == "bench_settings" { return await DebugNewTabBench.settings(controller, services) }
@@ -60,7 +64,7 @@ enum DebugNewTab {
             services.newTabSpares.retarget(window)
             return await state(services)
         default:
-            return .object(["error": .string("unknown action; use state, open_and_type, open_and_leave, field, capacity")])
+            return .object(["error": .string("unknown action; use state, open_and_type, open_and_leave, field, open_tab, capacity")])
         }
     }
 
@@ -144,8 +148,10 @@ enum DebugNewTab {
         let script = """
             \(before)
             const field = document.querySelector('.nt-field, .acpmux-newtab-field');
+            const openTabs = [...document.querySelectorAll('.nt-open-tab .nt-row-title')].map((title) => title.textContent);
             return JSON.stringify({ text: field ? (field.acpmuxMarkdownField?.plainText() ?? field.value) : null,
-                                    focused: !!field && field.contains(document.activeElement) });
+                                    focused: !!field && field.contains(document.activeElement),
+                                    open_tabs: openTabs });
             """
         guard let text = try? await view.callPageScript(script) as? String,
               let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)), let value = JSONValue(foundation: object) else {

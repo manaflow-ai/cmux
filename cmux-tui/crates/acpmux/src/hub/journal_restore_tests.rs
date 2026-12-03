@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `journal_restore.rs` against a purge that races it (review of #37284 at df095c5d, F2).
 
 use super::*;

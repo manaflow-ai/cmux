@@ -46,12 +46,12 @@ permissions: {}
 # checker's REASON_LINE does (pattern pr-edit-fans-out-ci in cmuxterm-hq docs/handbook: 130 HOLD-line
 # edits on 2026-11-17 queued this workflow 41 times).
 concurrency:
-  group: cmux-next-size-budget-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:'))) && format('-edit-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}${{ github.event.action == 'labeled' && contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) && format('-{0}-{1}', github.event.label.name, github.event.pull_request.head.sha) || '' }}
+  group: cmux-next-size-budget-${{ github.event.pull_request.number }}${{ github.event.action == 'edited' && !(github.event.changes.body && (contains(github.event.pull_request.body, 'size:') || contains(github.event.changes.body.from, 'size:'))) && format('-edit-{0}', github.run_id) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: true
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan:
@@ -262,6 +262,8 @@ jobs:
       # published its bundles already (same key, same pinned toolchain): fetch, don't rebuild.
       - name: The base's published web bundles
         id: published
+        env:
+          CMUX_WEB_NODE_VERSION: "24.22.1"
         run: |
           set -euo pipefail
           key="$(python3 -I scripts/cmux-next/web-bundle-key.py . --source)"
@@ -290,31 +292,17 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.published.outputs.hit != 'true'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         timeout-minutes: 5
         if: steps.published.outputs.hit != 'true'
         with:
-          node-version-file: .build/node-pin/.node-version
+          node-version: "24.22.1"
       - name: Build and measure
         id: measure
         env:
@@ -351,6 +339,8 @@ jobs:
       # head has already been built by the base push or another workflow.
       - name: Source key of the web bundles
         id: web-bundle-key
+        env:
+          CMUX_WEB_NODE_VERSION: "24.22.1"
         run: echo "key=$(python3 scripts/cmux-next/web-bundle-key.py . --source)" >> "$GITHUB_OUTPUT"
 
       - name: Validate the producer source key
@@ -416,17 +406,17 @@ jobs:
         with:
           bun-version: "1.4.4"
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.web-bundle-run.outputs.hit != 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: steps.web-bundle-run.outputs.hit != 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
       - name: Build and measure
         id: measure
         env:
@@ -461,35 +451,6 @@ jobs:
               echo "::warning title=Startup JS over budget::$(head -1 "$RUNNER_TEMP/web-entry-js.md" | tr -d '*`')"
             fi
           fi
-
-  web-host:
-    # The web client's static site (scripts/cmux-next/build-web-host.sh, cmuxterm-hq
-    # docs/rfd/0083-cmux-web-client.md step 3): its first load, gzip, held under
-    # webviews/scripts/web-host/first-load-budget.json. Over it warns (first-load-size.mjs says why it
-    # does not fail yet); the summary shows the number on every PR.
-    name: cmux-next size budget (web host first load)
-    needs: plan
-    if: ${{ needs.plan.outputs.web == 'true' && github.event.action != 'edited' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') }}
-      - name: Build the web host and check its first load
-        run: |
-          set -euo pipefail
-          (cd webviews && bun install --frozen-lockfile >/dev/null)
-          ./scripts/cmux-next/build-web-host.sh --out "$RUNNER_TEMP/web-host"
-          (cd webviews && bun scripts/web-host/first-load-size.mjs "$RUNNER_TEMP/web-host" --report) | tee "$RUNNER_TEMP/web-host.txt"
-          { echo '### Web host first load (gzip)'; echo '```'; cat "$RUNNER_TEMP/web-host.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
   size-budget:
     # An edit with no `size:` line skips this job, and a skipped job reads as success for a check:
@@ -608,28 +569,11 @@ jobs:
             echo "The base has no size budget yet; nothing to check."
             exit 0
           fi
-          needs_verdict() {  # scripts/ci/needs_verdict.py SHELL_RULE, copied verbatim (tests/test_needs_verdict.py)
-            local what=$1 failed="" unjudged="" pair name result; shift
-            for pair in "$@"; do
-              name=${pair%%=*}; result=${pair#*=}
-              if [[ "$name" == *"?" ]]; then name=${name%"?"}; [[ "$result" == skipped ]] && result=success; fi
-              case "${result%%[ :]*}" in
-                success) ;;
-                failure|invalid) failed+=" $name: $result;" ;;
-                *) unjudged+=" $name ${result:-none}," ;;
-              esac
-            done
-            if [[ -n "$failed" ]]; then echo "::error::summary red: $what:${failed%;}"; return 1; fi
-            if [[ -n "$unjudged" ]]; then
-              echo "::error::no verdict: $what:${unjudged%,}; nothing it summarizes was judged: re-run the run"; return 3
-            fi
-            echo "$what: every job passed"
-          }
-          if [[ "$WEB" == true ]]; then
-            # The base's counts came from plan (its published bundles) when web-base was skipped for them.
-            base="web-base"; [[ "$WEB_BASE_FROM_PLAN" == true ]] && base="web-base?"
-            # A failed web build is red; a cancelled or abandoned one measured nothing: no verdict (exit 3).
-            needs_verdict "bundle size web builds" "$base=$WEB_BASE_RESULT" "web-head=$WEB_HEAD_RESULT"
+          # The base's counts came from plan (its published bundles) when web-base was skipped for them.
+          [[ "$WEB_BASE_FROM_PLAN" == true && "$WEB_BASE_RESULT" == skipped ]] && WEB_BASE_RESULT=success
+          if [[ "$WEB" == true && ( "$WEB_BASE_RESULT" != success || "$WEB_HEAD_RESULT" != success ) ]]; then
+            echo "::error title=Bundle size not measured::a web build failed (base: $WEB_BASE_RESULT, head: $WEB_HEAD_RESULT)"
+            exit 2
           fi
           # The base commit's checker and budget, read through git: no file of the head runs.
           git show HEAD^1:scripts/cmux-next/bundle-size-pr.py > "$RUNNER_TEMP/bundle-size-pr.py"

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! Listing an open chat reads its metadata, never enumerates its event segments.
 use super::*;
 #[cfg(target_os = "linux")]

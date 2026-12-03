@@ -167,10 +167,7 @@ pub(super) fn provider_presentation(snapshot: &protocol::SnapshotResult) -> Prov
                 name: scope.display_name.clone(),
                 kind: match scope.kind {
                     protocol::ScopeKind::Personal => ProviderScopeKind::Personal,
-                    // A newer provider's kind: still listed, labelled as shared.
-                    protocol::ScopeKind::Team | protocol::ScopeKind::Unsupported => {
-                        ProviderScopeKind::Team
-                    }
+                    protocol::ScopeKind::Team => ProviderScopeKind::Team,
                 },
                 can_admin: scope.can_admin,
             })
@@ -190,11 +187,6 @@ pub(super) fn provider_presentation(snapshot: &protocol::SnapshotResult) -> Prov
                     }
                     protocol::ProviderActionTarget::Unsupported => return None,
                 };
-                // A field kind from a newer provider: this build cannot collect it, so the
-                // action is not offered (the same as an unknown target).
-                if action.fields.iter().any(|f| f.kind == protocol::ActionFieldKind::Unsupported) {
-                    return None;
-                }
                 Some(ProviderActionDescriptor {
                     id: action.id.as_str().to_string(),
                     label: localization::catalog()
@@ -219,10 +211,6 @@ pub(super) fn provider_presentation(snapshot: &protocol::SnapshotResult) -> Prov
                                 protocol::ActionFieldKind::Email => ProviderActionFieldKind::Email,
                                 protocol::ActionFieldKind::Integer => {
                                     ProviderActionFieldKind::Integer
-                                }
-                                // Filtered out above.
-                                protocol::ActionFieldKind::Unsupported => {
-                                    ProviderActionFieldKind::Text
                                 }
                             },
                             required: field.required,

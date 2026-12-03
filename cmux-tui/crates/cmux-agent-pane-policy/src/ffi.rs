@@ -202,9 +202,6 @@ impl Pane {
 /// - `page_request` `{method, params}`: `{"case": name|"unsupported"|null,
 ///   ..fields}`, the request a page message asks the host for, its params
 ///   checked ([`crate::page_request`]); null when the host decodes it itself.
-/// - `handshake_reply` `{step: "host_error"|"failure", ..}`: whether a host
-///   error is transient or a planned restart, and the `error.details` of a
-///   failed `ready`/`reconnect` ([`crate::handshake_reply`]).
 /// - `prompt_*`: the presentation and answer rules shared by the Swift and
 ///   Rust hosts ([`crate::prompt`]); these never grant an option that was not
 ///   offered exactly once.
@@ -212,16 +209,6 @@ impl Pane {
 ///   stripped|null, "initialize_keys": [..], "dropped": [..], "params":
 ///   cause|null, "answers": cause|null}` ([`frame_rules`]), the params and
 ///   answers rules for a host that keeps its own pane state.
-/// - `agent_pane_tunables` `{}`: `{"tunables": [..], "choices": {..}}`, the
-///   agent pane's Debug Settings declarations ([`crate::agent_pane_tunables`]).
-/// - `agent_pane_document` `{top_strip, thought_header, thought_fold,
-///   needs_you, needs_you_pill, icon_family|null}`: `{"attributes": {..},
-///   "script": text|null}`, a new page's `<html>` `data-*` attributes.
-/// - `pull_request_view` (gh's `pr view --json` object itself): `{"pullRequest":
-///   fields|null}`, what Swift `AgentPanePullRequest(ghView:)` reads from it
-///   ([`crate::pull_request::view`]).
-/// - `pull_request` `{kind, rollup, failingOnBase?}`: a check rollup counted
-///   the way `AgentPanePullRequest` counts it ([`crate::pull_request::call`]).
 pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
     let text = |key: &str| request.get(key).and_then(Value::as_str);
     match op {
@@ -260,8 +247,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "service_wait" => crate::service_wait::call(request).ok_or(ERR_INVALID),
         "page_request" => crate::page_request::call(request).ok_or(ERR_INVALID),
-        "path_check" => crate::path_policy::call(request).ok_or(ERR_INVALID),
-        "handshake_reply" => crate::handshake_reply::call(request).ok_or(ERR_INVALID),
         "prompt_scrub" => {
             let value = request.get("text").and_then(Value::as_str).ok_or(ERR_INVALID)?;
             let prefix = request.get("prefix").and_then(Value::as_bool).unwrap_or(false);
@@ -305,10 +290,6 @@ pub fn call(op: &str, request: &Value) -> Result<Value, i32> {
         }
         "session_routing" => crate::session_routing::call(request).ok_or(ERR_INVALID),
         "frame_rules" => frame_rules(request).ok_or(ERR_INVALID),
-        "agent_pane_tunables" => Ok(crate::agent_pane_tunables::table()),
-        "agent_pane_document" => crate::agent_pane_tunables::document(request).ok_or(ERR_INVALID),
-        "pull_request_view" => crate::pull_request::call_view(request).ok_or(ERR_INVALID),
-        "pull_request" => crate::pull_request::call(request).ok_or(ERR_INVALID),
         // A pane's own op without a pane.
         op if PANE_OPS.contains(&op) => Err(ERR_NULL),
         _ => Err(ERR_UNKNOWN_OP),

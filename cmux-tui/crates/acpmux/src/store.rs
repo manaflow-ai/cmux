@@ -21,8 +21,6 @@ pub use compact::{CompactMode, Compaction, Staged};
 mod deferred;
 pub use deferred::{Deferral, HeldBack, Keep, held_file};
 mod cold;
-#[cfg(test)]
-pub(crate) use cold::REHYDRATE_PAUSES;
 pub(crate) mod cold_segments;
 pub use cold::{COLD_FILE, ColdStats, RehydrateHook, StagedCold};
 pub use cold_segments::{ColdMoved, ColdWarmed, SealHook, StagedColdSegments};
@@ -314,34 +312,6 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_back(id, after, before, skip, visit)
     }
-    /// [`Store::scan_back_indexed`] for a read a strict scan follows (a log load's first read
-    /// back, `Hub::catch_up_locked`): a file store makes a segment's copy by reading every line,
-    /// so the strict scans take it instead of reading the segment again (`ReadBackMode::Checked`).
-    fn scan_back_checked(
-        &self,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        self.scan_back_indexed(id, after, before, skip, visit)
-    }
-    /// [`Store::scan_back_checked`] when `checked`, else [`Store::scan_back_indexed`].
-    fn scan_back_read(
-        &self,
-        checked: bool,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        match checked {
-            true => self.scan_back_checked(id, after, before, skip, visit),
-            false => self.scan_back_indexed(id, after, before, skip, visit),
-        }
-    }
     /// `scan_back` for a reader that wants only some records: a line `may_match(line, dir, kind)`
     /// is false for holds none of them, and a file store passes it without parsing it (a store
     /// that holds parsed records may ignore it; `visit` still decides on the rest). A subagent
@@ -543,21 +513,6 @@ pub trait Store: Send + Sync {
     ) -> Result<()> {
         self.scan_heads(id, &mut |head| head.seq < from || visit(head, None))
     }
-    /// The heads a fold of an adoption whose host has not started yet steps
-    /// (`hub/hosts/journal.rs`): before `raw_from`, the records of
-    /// [`kind_index::ADOPTION_KINDS`] and the tool calls that name a subagent, with no place,
-    /// which a file store reads from its segments' kind copies; from `raw_from` on (and in the
-    /// open segment), every head with its place, as `scan_heads_from`. A store with no copies
-    /// shows every head, which such a fold passes as it is.
-    fn scan_adoption_heads(
-        &self,
-        id: &str,
-        raw_from: u64,
-        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
-    ) -> Result<()> {
-        let _ = raw_from;
-        self.scan_heads_from(id, 0, None, visit)
-    }
     /// The adoption checkpoint of `id` (`hub/hosts/checkpoint.rs`), as saved. None in a store
     /// that keeps none.
     fn adoption_checkpoint(&self, _id: &str) -> Option<Vec<u8>> {
@@ -599,12 +554,6 @@ pub trait Store: Send + Sync {
     /// How durable its appends are (`server/durable_gate.rs`). None: appends are not journaled,
     /// and no connection waits for them.
     fn durability(&self) -> Option<Durability> {
-        None
-    }
-    /// The LSN of the last record appended so far, which [`Durability::durable`] passes once it
-    /// and every record before it is durable (a new chat's folder synced too). None: appends are
-    /// not journaled, and `flush_session` is the only way to make a chat's log durable.
-    fn appended_lsn(&self) -> Option<u64> {
         None
     }
     /// Why the store asks the daemon to stop with a restart, as it changes: `Some(reason)` once
@@ -842,7 +791,7 @@ pub(crate) fn newest_window_by_scan<S: Store + ?Sized>(
 }
 
 mod log_line;
-pub use log_line::{RecordHead, line_head};
+pub use log_line::RecordHead;
 
 /// Where a log line is: its segment's number and the byte offset its line starts at
 /// (`Store::scan_heads_from`).
@@ -857,7 +806,7 @@ pub(crate) use log_line::PARSED_LINES;
 
 use log_line::{
     first_seq, for_each_line_rev, for_each_line_rev_between, for_each_line_rev_from, offset_of_seq,
-    parse_record, record_dir, record_kind, record_reads, record_seq, start_of_seq,
+    parse_record, record_dir, record_kind, record_seq, start_of_seq,
 };
 
 pub fn open(config: &StoreConfig, root: &Path) -> Result<Box<dyn Store>> {
@@ -1560,12 +1509,9 @@ impl Store for LocalStore {
         self.scan_lines(id, after, true, None, visit)
     }
 
-    /// Reads from `hint` when the line there holds `from`, or holds `from - 1` and is passed (an
-    /// adoption's checkpoint: no byte before it), else from the start of the segment that holds
-    /// `from`, passing the lines before `from` on their `seq` alone. A checkpoint kept at the
-    /// log's end names its own last line: the line after it was not written yet, and without a
-    /// place each later adoption read that whole segment again (12 MB of a 103 MB god chat at
-    /// every restart, `stress::god_chat`).
+    /// Reads from `hint` when the line there holds `from` (an adoption's checkpoint: no byte
+    /// before it), else from the start of the segment that holds `from`, passing the lines
+    /// before `from` on their `seq` alone.
     fn scan_heads_from(
         &self,
         id: &str,
@@ -1583,16 +1529,8 @@ impl Store for LocalStore {
                 BufReader::with_capacity(64 * 1024, crate::config::private_state_file(path).ok()?);
             reader.seek(SeekFrom::Start(h.offset)).ok()?;
             line.clear();
-            let n = reader.read_until(b'\n', &mut line).ok()?;
-            let seq = record_seq(&line)?;
-            if seq == from {
-                return Some((index, h.offset, reader));
-            }
-            // The checkpoint's own last line, whole: the scan starts at the line after it.
-            (from > 0 && seq == from - 1 && line.ends_with(b"\n")).then(|| {
-                line.clear();
-                (index, h.offset + n as u64, reader)
-            })
+            reader.read_until(b'\n', &mut line).ok()?;
+            (record_seq(&line) == Some(from)).then_some((index, h.offset, reader))
         });
         let (start, mut first) = match hinted {
             Some((index, offset, reader)) => (index, Some((offset, reader))),
@@ -1638,15 +1576,6 @@ impl Store for LocalStore {
             }
         }
         Ok(())
-    }
-
-    fn scan_adoption_heads(
-        &self,
-        id: &str,
-        raw_from: u64,
-        visit: &mut dyn FnMut(&RecordHead<'_>, Option<LinePos>) -> bool,
-    ) -> Result<()> {
-        self.scan_adoption_heads_in(id, raw_from, visit)
     }
 
     /// None once the log was compacted since it was saved: a compaction cuts records' strings
@@ -1883,7 +1812,7 @@ impl Store for LocalStore {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        self.scan_back_in(id, after, before, skip, None, visit, kind_index::ReadBackMode::Raw)
+        self.scan_back_in(id, after, before, skip, None, visit, false)
     }
 
     fn scan_back_matching(
@@ -1895,8 +1824,7 @@ impl Store for LocalStore {
         may_match: &dyn Fn(&[u8], &[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let mode = kind_index::ReadBackMode::Raw;
-        self.scan_back_in(id, after, before, skip, Some(may_match), visit, mode)
+        self.scan_back_in(id, after, before, skip, Some(may_match), visit, false)
     }
 
     fn scan_back_indexed(
@@ -1907,20 +1835,7 @@ impl Store for LocalStore {
         skip: &dyn Fn(&[u8], &[u8]) -> bool,
         visit: &mut dyn FnMut(EventRecord) -> bool,
     ) -> Result<()> {
-        let mode = kind_index::ReadBackMode::Indexed;
-        self.scan_back_in(id, after, before, skip, None, visit, mode)
-    }
-
-    fn scan_back_checked(
-        &self,
-        id: &str,
-        after: u64,
-        before: u64,
-        skip: &dyn Fn(&[u8], &[u8]) -> bool,
-        visit: &mut dyn FnMut(EventRecord) -> bool,
-    ) -> Result<()> {
-        let mode = kind_index::ReadBackMode::Checked;
-        self.scan_back_in(id, after, before, skip, None, visit, mode)
+        self.scan_back_in(id, after, before, skip, None, visit, true)
     }
 
     fn flush(&self) -> Result<()> {

@@ -49,32 +49,6 @@ from typing import Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
 
-try:
-    import job_deadline  # noqa: E402
-except ImportError:
-    # A sparse checkout or `git show REF:scripts/ci/gh_http.py` copy that ships gh_http.py and
-    # deadline_http.py but not job_deadline.py (ui-proof-stale-sweep, the fast-gates verifier copy)
-    # still loads: the same earliest-of reading, inline (tests/test_ci_standalone_files.py).
-    class job_deadline:  # noqa: N801
-        ENV = "JOB_END_EPOCH"
-
-        @staticmethod
-        def end_epoch(env=None):
-            env = os.environ if env is None else env
-            found = []
-            for value in (env.get("JOB_END_EPOCH"), env.get("GH_HTTP_DEADLINE_AT")):
-                try:
-                    found.append(float(str(value or "").strip()))
-                except ValueError:
-                    pass
-            ledger = Path(env.get("RUNNER_TEMP") or env.get("TMPDIR") or "/tmp") / "gh-budget-wait" / "deadline"
-            try:
-                found.append(float(ledger.read_text().strip()))
-            except (OSError, ValueError):
-                pass
-            found = [at for at in found if at > 0]
-            return min(found) if found else None
-
 TRIES = 4
 BUDGET_S = 110.0
 MAX_WAIT_S = 60.0
@@ -114,18 +88,16 @@ def share_deadline(env=None, now: Callable[[], float] = time.time) -> None:
 
 def deadline_left(clock: Callable[[], float] = time.monotonic, now: Callable[[], float] = time.time,
                   env=None) -> float | None:
-    """Seconds left before the job's bound, or None when no bound is set: the earliest of job_deadline.end_epoch
-    (JOB_END_EPOCH, GH_HTTP_DEADLINE_AT written by the job's first reader) and GH_HTTP_DEADLINE_S from this
-    process's start."""
+    """Seconds left before the job's bound, or None when no bound is set: GH_HTTP_DEADLINE_AT (epoch, written by
+    the job's first reader) else GH_HTTP_DEADLINE_S from this process's start."""
     env = os.environ if env is None else env
-    lefts = []
-    end = job_deadline.end_epoch(env)  # JOB_END_EPOCH, GH_HTTP_DEADLINE_AT, gh_budget_wait's recorded deadline
-    if end is not None:
-        lefts.append(max(0.0, end - now()))
+    at = _bound(env, DEADLINE_AT_ENV)
+    if at is not None:
+        return max(0.0, at - now())
     bound = _bound(env, DEADLINE_ENV)
-    if bound is not None and _bound(env, DEADLINE_AT_ENV) is None:
-        lefts.append(max(0.0, bound - (clock() - STARTED)))
-    return min(lefts) if lefts else None
+    if bound is None:
+        return None
+    return max(0.0, bound - (clock() - STARTED))
 
 
 share_deadline()
@@ -218,12 +190,10 @@ def request(req: urllib.request.Request | str, seconds: float = CALL_S, *, raise
             if error is not None:
                 raise error
             until = limited_until(headers, now())
-            cut = job_left is not None and clock() - start + wait > budget_s
-            # Cut short by the job's deadline: a named ::error, so the red says when to rerun.
-            log(("::error title=GitHub rate limit::" if cut and until else "")
-                + f"gh_http: {what}; gave up after {attempt + 1} tries"
+            log(f"gh_http: {what}; gave up after {attempt + 1} tries"
                 + (f"; rate-limited until {until}" if until else "")
-                + (f"; the job's deadline ({job_deadline.ENV} / {DEADLINE_ENV}) leaves no time to wait" if cut else ""))
+                + (f"; the job's {DEADLINE_ENV} bound leaves no time to wait" if job_left is not None
+                   and clock() - start + wait > budget_s else ""))
             break
         log(f"gh_http: {what}; asking again in {wait:.0f} s (try {attempt + 2} of {tries})")
         sleep(wait)

@@ -3,15 +3,6 @@
 
 use super::*;
 
-/// `tab.create_browser` takes `after`: a tab of the target pane the new tab goes right after
-/// (mux/browser_tab_create.rs). The CLI sends it only to a daemon that says so.
-pub const TAB_CREATE_BROWSER_AFTER_CAPABILITY: &str = "tab-create-browser-after-v1";
-
-/// `tab.create_terminal` takes `after`, as `tab.create_browser` does: a tab of the target pane
-/// the new terminal goes right after (mux/resource_topology/terminal_tab_attach.rs). The CLI
-/// and MCP send it only to a daemon that says so.
-pub const TAB_CREATE_TERMINAL_AFTER_CAPABILITY: &str = "tab-create-terminal-after-v1";
-
 /// Verified app registrations may include the `agent_cli` family.
 #[cfg(unix)]
 const AGENT_CLI_APP_PROVIDER_CAPABILITY: &str = "agent-cli-app-provider-v1";
@@ -50,7 +41,6 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(cloud_attachments::CAPABILITY);
         capabilities.push(cloud_conversations::SELFHOST_CAPABILITY);
         capabilities.push("cloud-environments-v1");
-        capabilities.push("vault-env-v1");
     }
     if mux.host_replica().is_some_and(|replica| replica.running()) {
         capabilities.push(cloud_host_replica::CAPABILITY);
@@ -67,7 +57,6 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_ATTACH_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_CONTENT_CAPABILITY);
         capabilities.push(AGENT_SESSION_FORK_CAPABILITY);
-        capabilities.push(agent_session_attach::AGENT_SESSION_FORK_LIVE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_SIDE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_PRESENCE_CAPABILITY);
         capabilities.push(agent_session_attach::AGENT_SESSION_ATTENTION_CAPABILITY);
@@ -121,9 +110,6 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.push(AGENT_SESSION_START_OWNER_CLOUD_CAPABILITY);
         // The owner's model credential with the start and its refresh (agent_session_start.rs).
         capabilities.push(AGENT_SESSION_START_CREDENTIALS_CAPABILITY);
-        capabilities.push(
-            agent_session_attach::agent_session_start::AGENT_SESSION_START_ENDPOINT_CREDENTIALS_CAPABILITY,
-        );
         capabilities
             .push(agent_session_attach::agent_session_start::CLAUDE_MACHINE_LOGIN_CAPABILITY);
         capabilities
@@ -135,10 +121,6 @@ pub(super) fn identify_capabilities(mux: &Mux) -> Vec<&'static str> {
         capabilities.extend_from_slice(mux.endpoint_start_harnesses());
         // The owner's coming start warmed ahead (agent_session_prewarm.rs, cmux#45953).
         capabilities.push(AGENT_SESSION_PREWARM_CAPABILITY);
-        // With the start's Claude auth choice, which keys the warmed agent (agent_session_prewarm.rs).
-        capabilities.push(
-            agent_session_attach::agent_session_start::AGENT_SESSION_PREWARM_CLAUDE_AUTH_CAPABILITY,
-        );
         // With no folder, the chat's own `~/chats/<id>` (agent_session_prewarm.rs).
         if agent_session_attach::chat_folder_prewarm_on() {
             capabilities.push(AGENT_SESSION_PREWARM_CHAT_FOLDER_CAPABILITY);
@@ -285,7 +267,6 @@ pub fn build_capabilities() -> Vec<&'static str> {
             && *capability != crate::blob_fetch::BLOB_FETCH_CAPABILITY
             && *capability != crate::projection::PROJECTION_CAPABILITY
             && *capability != crate::projection::PROJECTION_EXTEND_CAPABILITY
-            && *capability != crate::live_sync::CAPABILITY
             && *capability != BROWSER_RUNTIME_CAPABILITY
     });
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
@@ -383,7 +364,6 @@ pub(super) fn advertised_capabilities(
         TERMINAL_PORTS_CAPABILITY,
         SERVER_STATS_CAPABILITY,
         PROCESS_CENSUS_CAPABILITY,
-        crate::live_auto::LIVE_AUTO_CAPABILITY,
         DAEMON_SHUTDOWN_RESTART_CAPABILITY,
         DAEMON_STOP_IF_IDLE_CAPABILITY,
         TERMINAL_IDLE_CLOSE_CAPABILITY,
@@ -574,8 +554,6 @@ pub(super) fn advertised_capabilities(
         crate::computer_use_host::COMPUTER_USE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_ACTIVATE_CAPABILITY,
         crate::mux::FRONTEND_BROWSER_INSERT_AFTER_CAPABILITY,
-        TAB_CREATE_BROWSER_AFTER_CAPABILITY,
-        TAB_CREATE_TERMINAL_AFTER_CAPABILITY,
         crate::mux::tab_strip::tab_place::CAPABILITY,
         clipboard_read::CAPABILITY,
         chief_inspect::CAPABILITY,
@@ -595,8 +573,6 @@ pub(super) fn advertised_capabilities(
     capabilities.extend(crate::blob_fetch::advertised());
     #[cfg(unix)]
     capabilities.extend(crate::projection::advertised());
-    #[cfg(unix)]
-    capabilities.extend(crate::live_sync::advertised());
     #[cfg(unix)]
     capabilities.push(BROWSER_RUNTIME_CAPABILITY);
     #[cfg(unix)]

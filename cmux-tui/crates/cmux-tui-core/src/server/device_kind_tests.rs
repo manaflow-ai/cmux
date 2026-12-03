@@ -14,7 +14,7 @@ fn os_device_kinds_reach_open_clients_and_read_as_unknown_for_older_clients() {
     mux.pin_latest_size_policy_for_test(surface.id);
     let join = |device_kind: &str, capabilities: Value| {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         handle_command(
             &mux,
             client,

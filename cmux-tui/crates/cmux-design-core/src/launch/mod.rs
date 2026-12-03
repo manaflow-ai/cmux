@@ -7,8 +7,6 @@
 pub mod deferral;
 pub mod display;
 pub mod files;
-pub mod first_frame;
-pub mod read;
 pub mod record;
 pub mod settle;
 pub mod shell;
@@ -194,34 +192,6 @@ pub fn call(name: &str, request: &Value) -> OpResult {
             "capMs": settle::CAP_MS,
             "displayEnvironmentKey": display::ENVIRONMENT_KEY,
         })),
-        "firstFrameGate" => {
-            let (state, effects) = crate::app::run_events(
-                request,
-                first_frame::Gate::default,
-                first_frame::Gate::apply,
-            )?;
-            reply(&json!({"state": state, "effects": effects}))
-        }
-        "firstFrameHold" => {
-            let (state, effects) = crate::app::run_events(
-                request,
-                first_frame::Hold::default,
-                first_frame::Hold::apply,
-            )?;
-            reply(&json!({"state": state, "effects": effects}))
-        }
-        "readVerdict" => {
-            let r: ReadRequest = parse(request)?;
-            reply(&read::verdict(r.size, r.maximum_bytes))
-        }
         _ => Err(OpError::Unknown),
     }
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct ReadRequest {
-    #[serde(default)]
-    size: Option<i64>,
-    maximum_bytes: i64,
 }

@@ -696,7 +696,7 @@ struct Args {
     freeing_idle: Option<std::time::Duration>,
     /// `--measure-freeing-clock-fifo`: a FIFO the bench writes seconds to, each line letting that
     /// long pass for the freeing timer (`idle_freeing.rs`, the measure clock).
-    measure_freeing_clock_fifo: Option<PathBuf>,
+    measure_freeing_clock_fifo: Option<std::path::PathBuf>,
     exit_with_pid: Option<local_owner::ExitWith>,
 }
 
@@ -1150,7 +1150,7 @@ fn build_stamp() -> cmux_tui_core::server::BuildStamp {
     // The source commit's time (`identify {revisions: true}`): what
     // `link machine update --if-older` orders two builds by.
     #[cfg(unix)]
-    let build_time = build_identity::time();
+    let build_time = crate::build_identity::time();
     #[cfg(not(unix))]
     let build_time = 0;
     // Test seam, debug builds only: a daemon that reports another build time,
@@ -1193,8 +1193,8 @@ fn version_report_json() -> serde_json::Value {
     let stamp = build_stamp();
     #[cfg(unix)]
     let (build_identity, build_time, remote_protocol) = (
-        Some(build_identity::identity()),
-        build_identity::time(),
+        Some(crate::build_identity::identity()),
+        crate::build_identity::time(),
         Some(u64::from(cmux_remote_protocol::REMOTE_PROTOCOL_VERSION)),
     );
     #[cfg(not(unix))]
@@ -1891,14 +1891,14 @@ pub fn main() -> std::process::ExitCode {
     cmux_tui_core::startup_timings::process_mark("process.start");
     // SAFETY: the first statements of main: no other thread runs yet (G4).
     unsafe { startup_env::take_link_token_from_env() };
-    // SAFETY: still one thread. Under a test, name every process this one starts (cx-leo45).
+    // SAFETY: still the first statements of main: one thread. Under a test,
+    // name the test process for every process this one starts (cx-leo45).
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     unsafe {
         cmux_tui_core::test_owner::adopt();
     }
     // Before any mode can serve `identify` or `ping`, or run acpmux.
     cmux_tui_core::server::install_build_stamp(build_stamp());
-    cmux_tui_core::server::hooks::install_hooks();
     cmux_tui_core::release::install_distribution_version(version_report::DISTRIBUTION_STAMP);
     acpmux::hub::install_build(acpmux_build_id::build());
     // acpmux is headless; its interactive commands open the terminal UI this binary links.
@@ -1931,18 +1931,9 @@ pub fn main() -> std::process::ExitCode {
 
 /// The programs this binary runs when argv[0]'s file name is theirs (links
 /// beside bin/cmux, scripts/cmux-next/link-folded-hosts.sh, CMUX-570).
-/// The Cloud app server is `cmux-cloud-plugin`: `cmux-cloud` is the cmux Cloud
-/// CLI that people install and type, and bin/ comes first on PATH in every
-/// cmux terminal (CMUX-938).
 #[cfg(unix)]
 pub const FOLDED_HOSTS: &[&str] =
-    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection", "cmux-cloud-plugin"];
-
-/// Old argv[0] names this binary still answers as, but that no bundle links
-/// anymore: an app whose first-party manifest is older than this binary (a
-/// hot-applied bin/) still starts its Cloud server as bin/cmux-cloud.
-#[cfg(unix)]
-const LEGACY_FOLDED_HOSTS: &[&str] = &["cmux-cloud"];
+    &["cmux-browser-host", "cmux-app-host", "cmux-agent-screen-detection", "cmux-cloud"];
 
 /// Set to `1` on a run through a folded name: the binary prints
 /// `folded-hosts: <name>...` ([`FOLDED_HOSTS`]) and exits, so the bundle
@@ -1966,7 +1957,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         let exe = std::fs::canonicalize(std::env::current_exe().ok()?).ok()?;
         return cmux_tui_core::tool_packs::run_as(name, &exe).map(low_byte);
     }
-    if !FOLDED_HOSTS.contains(&name) && !LEGACY_FOLDED_HOSTS.contains(&name) {
+    if !FOLDED_HOSTS.contains(&name) {
         return None;
     }
     if std::env::var_os(FOLDED_HOSTS_PROBE_ENV).is_some_and(|value| value == "1") {
@@ -1981,7 +1972,7 @@ fn run_folded_host() -> Option<std::process::ExitCode> {
         // unwind: `cli::run` installs that hook (its own build is panic=abort).
         "cmux-agent-screen-detection" => cmux_agent_screen_detection::cli::run(args()),
         // What a `main` returning `io::Result` prints and exits with on an error.
-        "cmux-cloud-plugin" | "cmux-cloud" => match cmux_cloud::run_stdio() {
+        "cmux-cloud" => match cmux_cloud::run_stdio() {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("Error: {error:?}");
@@ -2049,7 +2040,8 @@ fn run_main() {
     if let Some(code) = private_mode::run(&raw_args) {
         client_log::exit(code);
     }
-    cli::normalize_args(&mut raw_args);
+    cli::rewrite_help_word(&mut raw_args);
+    cli::hoist_leading_json(&mut raw_args);
     // Private process mode used by the daemon when it launches one durable
     // terminal host per PTY. Keep this out of public help and dispatch it
     // before installing the interactive daemon's signal handlers: the host
@@ -2076,7 +2068,7 @@ fn run_main() {
     // Terminal hosts this process starts run from the slim cmux-tui-host
     // beside it when that is this build (macOS; host_exe.rs).
     #[cfg(unix)]
-    cmux_tui_core::host_exe::use_sibling_host(build_identity::identity());
+    cmux_tui_core::host_exe::use_sibling_host(crate::build_identity::identity());
     // `cmux acp …` (and `cmux harness|chats …` = `cmux acp harness|chats …`) runs acpmux in
     // this process. It needs none of the mux's provider credentials or signal handlers.
     // `cmux share screens|start|stop|move …`: the screen shares, read and changed by this
@@ -2852,7 +2844,11 @@ fn run_server(
     // source/working-tree checks keep local development installs untouched.
     let _plugin_auto_update = plugin_manager::start_auto_update();
     mux.configure_browser_host(&socket_path);
-    remote_host::configure_daemon(&mux, &socket_path);
+    // The agent-share audit rows go to the host's own audit log (remote_host/config.rs).
+    if let Ok(dir) = remote_host::config::dir() {
+        cmux_tui_core::remote_host::set_agent_share_audit_dir(dir);
+    }
+    mux.configure_remote_host(&socket_path);
     #[cfg(target_os = "linux")]
     let _provider_management = provider_management_listener
         .map(|listener| cmux_tui_core::provider_management::serve(listener, mux.clone()))

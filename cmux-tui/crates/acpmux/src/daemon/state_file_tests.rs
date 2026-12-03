@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_rest)]
 //! Tests of `daemon.rs`: its state files and readiness line.
 use super::*;
 
@@ -198,53 +197,6 @@ async fn managed_unit_still_stopping_keeps_the_wait() {
     .await
     .unwrap();
     assert_eq!(served, Some(3), "a stopping unit sent the command to a detached daemon");
-}
-
-/// A self-update swap restarts `acpmux.service`: between the old daemon's exit and the new one
-/// taking the lock nobody holds the home. A command that may not start a daemon (`cmux chat`)
-/// waits for the unit's next daemon instead of failing with "no acpmux daemon" in that gap.
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_command_without_autostart_waits_across_a_unit_restart() {
-    let scratch = cmux_unix_socket::short_test_dir("managed-swap-gap");
-    let dir = scratch.path();
-    let home = dir.join("home");
-    std::fs::create_dir_all(&home).unwrap();
-    let socket = crate::config::socket_path_for(&home, None);
-    let systemctl = fake_unit_in_state(dir, &home, "activating");
-    let probes = dir.join("probes");
-    let served = connect_with_systemctl(&systemctl, &home, &socket, false, || {
-        let probes = probes.clone();
-        async move {
-            let seen = std::fs::read_to_string(&probes).unwrap_or_default().lines().count();
-            if seen >= 2 { Ok(seen) } else { Err(anyhow!("the unit's next daemon is not up")) }
-        }
-    })
-    .await
-    .expect("a command failed in the gap of a unit restart");
-    assert!(served >= 2);
-}
-
-/// With no live unit for this home, a command without autostart still fails at once.
-#[cfg(target_os = "linux")]
-#[tokio::test]
-async fn a_command_without_autostart_and_no_live_unit_fails_at_once() {
-    for state in ["inactive", "failed"] {
-        let scratch = cmux_unix_socket::short_test_dir("managed-no-unit");
-        let dir = scratch.path();
-        let home = dir.join("home");
-        std::fs::create_dir_all(&home).unwrap();
-        let socket = crate::config::socket_path_for(&home, None);
-        let systemctl = fake_unit_in_state(dir, &home, state);
-        let started = std::time::Instant::now();
-        let result: Result<()> =
-            connect_with_systemctl(&systemctl, &home, &socket, false, || async {
-                Err(anyhow!("no daemon"))
-            })
-            .await;
-        assert!(result.unwrap_err().to_string().contains("no acpmux daemon"), "{state}");
-        assert!(started.elapsed() < START_BUDGET, "a {state} unit kept the wait");
-    }
 }
 
 /// A unit systemd marked inactive or failed has no daemon coming: the command takes the

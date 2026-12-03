@@ -1,6 +1,6 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
-import { CcError, ccApiUrl, ccKey, freestyle } from "./vm.ts"
+import { CcError, freestyle } from "./vm.ts"
 
 /**
  * Files and snapshots of the Chief's sandboxes (plans/cmux-next/chief-vm-freestyle-parity.md batch 3;
@@ -109,7 +109,7 @@ export const fileVerb = async (b: ChiefBrainDO, vm: string, verb: string, req: R
 
 /** A raw-bytes call with the team key (an upload chunk). */
 const fetchRaw = async (b: ChiefBrainDO, method: string, path: string, body: Uint8Array): Promise<Response> =>
-  await fetch(`${(ccApiUrl(b.doEnv) || "https://api.freestyle.sh").replace(/\/+$/, "")}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(120_000), headers: { authorization: `Bearer ${ccKey(b.doEnv)}`, "content-type": "application/octet-stream" }, body }).catch((e: unknown) => {
+  await fetch(`${(b.doEnv.CHIEF_CC_FREESTYLE_API_URL || "https://api.freestyle.sh").replace(/\/+$/, "")}${path}`, { method, redirect: "manual", signal: AbortSignal.timeout(120_000), headers: { authorization: `Bearer ${b.doEnv.CHIEF_CC_FREESTYLE_API_KEY}`, "content-type": "application/octet-stream" }, body }).catch((e: unknown) => {
     throw new CcError(`${method} upload chunk: no answer (${String(e).slice(0, 200)})`)
   })
 

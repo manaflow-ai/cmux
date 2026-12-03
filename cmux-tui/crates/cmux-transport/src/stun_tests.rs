@@ -22,26 +22,3 @@ fn foreign_transactions_are_refused() {
     assert_eq!(parse_binding_success(&response, &[0; 12]), Err(StunError::WrongTransaction));
     assert_eq!(parse_binding_success(&binding_request(TX), &TX), Err(StunError::NotBindingSuccess));
 }
-
-#[test]
-fn binding_requests_name_their_transaction() {
-    assert_eq!(parse_binding_request(&binding_request(TX)), Some(TX));
-    // A client's own attributes (here an 8-byte SOFTWARE) are ignored.
-    let mut with_software = binding_request(TX);
-    with_software[2..4].copy_from_slice(&12u16.to_be_bytes());
-    with_software.extend_from_slice(&[0x80, 0x22, 0x00, 0x08]);
-    with_software.extend_from_slice(b"cmux-tst");
-    assert_eq!(parse_binding_request(&with_software), Some(TX));
-}
-
-#[test]
-fn only_binding_requests_are_answered() {
-    let response = binding_success(TX, "203.0.113.9:1".parse().expect("address"));
-    assert_eq!(parse_binding_request(&response), None);
-    assert_eq!(parse_binding_request(&[0xC1, 1, 0, 0]), None);
-    assert_eq!(parse_binding_request(&[4, 0, 0, 0, 0, 0, 0, 0]), None);
-    // A request whose declared body does not match its length is not STUN.
-    let mut short = binding_request(TX);
-    short[3] = 4;
-    assert_eq!(parse_binding_request(&short), None);
-}

@@ -82,7 +82,6 @@ except Exception:  # noqa: BLE001
 import docs_only_paths  # noqa: E402
 import fast_track  # noqa: E402
 import head_tier  # noqa: E402
-import pr_author  # noqa: E402
 import workflow_paths_cover_inputs as filters  # noqa: E402
 
 ROOT = HERE.parents[1]
@@ -378,9 +377,8 @@ def route(event: dict, callees: dict, files: list[str] | None,
                          f"${SAME_HEAD_RERUN_VAR}=0 runs it)")
             continue
         gates, gate_reason = landing_gates(config, files) if landing_affected else ([], "")
-        if (name == IOS_VERDICT_CALLEE and (head_tier.land_affected((tier, tier_reason))
-                                             or head_tier.land_ask_held((tier, tier_reason))) and ios_verdict_on()
-                and ios_touched(files) and not ios_fast_at_land(event)):
+        if (name == IOS_VERDICT_CALLEE and head_tier.land_affected((tier, tier_reason)) and ios_verdict_on()
+                and ios_touched(files)):
             # A landing head on the affected tier starts no full-tier job, so without this nothing iOS compiles
             # before the merge and the base breaks for the iOS developer an hour later (IOS_VERDICT_CALLEE).
             start.append(name)
@@ -478,37 +476,6 @@ def preflight_web(event: dict, callees: dict, files: list[str] | None, start: li
     return (True, f"{why}: runs") if web else (False, f"{why}: skips")
 
 
-# The same-head rerun rule (same_head_carry) keeps a callee off by leaving it out of `start`, but pr-router.yml calls
-# the compile preflight on every head with no `start` gate: only `preflight_web` keeps its web job off. So a head the
-# land hands over again (ready-to-land re-added, marked ready, reopened) rebuilt the web bundles it had just built
-# green: 2-4 runner-min per event, three or four events per head (pr-router runs 2026-11-29 03:30Z..04:30Z,
-# ~/lane-scratch/ci100k/label-dedupe-1129.md). The rule already counts the preflight among the callees it keeps off
-# (SameHeadRerunTests); this makes that answer reach the web job. A tier-none head (route never reaches the rule for
-# it, though the preflight still runs) is asked on its own, with the same proof: every preflight job green, a minute
-# or more, its workflow file and pr-router.yml unchanged on the base since. Leo, 2026-11-21: "whatever we need to
-# cut, we cut. whatever we can reuse, we reuse."
-def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, same_head: set[str],
-                        candidates: set[str] | None, web: tuple[bool, str], carry=None) -> tuple[bool, str]:
-    """WEB (preflight_web's answer), turned off when the compile preflight passed at this exact head in an earlier
-    router run. SAME_HEAD/CANDIDATES: what main's same_head_carry answered and was asked; the preflight is read again
-    only when it was not asked there (a tier-none head). CARRY: same_head_carry (tests pass a fake)."""
-    if not web[0] or PREFLIGHT_CALLEE not in callees:
-        return web
-    why = (f"{SAME_HEAD_RERUN_REASON}: an earlier router run at this exact head built the web bundles green with "
-           f"this workflow file: skips ({FULL_CI} or ${SAME_HEAD_RERUN_VAR}=0 runs it)")
-    if PREFLIGHT_CALLEE in same_head:
-        return False, why
-    if candidates is not None and PREFLIGHT_CALLEE in candidates:
-        return web  # asked above and not proved: an earlier run was red, short, unread or a workflow moved
-    carry = carry or same_head_carry
-    asked = decided if decided[0] != "none" else ("pr", "the compile preflight runs at every tier")
-    try:
-        kept = carry(event, asked, callees, candidates={PREFLIGHT_CALLEE})
-    except Exception:  # noqa: BLE001 - the router routes more, never less, and never fails on it
-        return web
-    return (False, why) if PREFLIGHT_CALLEE in kept else web
-
-
 # The callee whose ios fast verdict (pr-pipeline.yml ios-fast-runner, ios-fast) a landing head on the affected tier
 # (head_tier.land_affected) still starts when it touches iOS: its table jobs are full-tier-only, so the hourly full
 # tier rule started nothing there and `cmux/ios-fast` posted a carried success with no iOS build behind it. 11-23 to
@@ -517,42 +484,6 @@ def preflight_same_head(event: dict, decided: tuple[str, str], callees: dict, sa
 # just kept getting bottled on random stuff that we can juts fix fundamentally in terms of decisions and/or just
 # setting up more capacity and stuff". vars.CI_IOS_FAST_VERDICT=0 turns the verdict, and this start, off.
 IOS_VERDICT_CALLEE = "pr-pipeline.yml"
-
-
-# vars.CI_IOS_FAST_AT_LAND=1 (unset: as before): with ready-to-land on, only the `labeled` event that hands the pull
-# request to land (adding ready-to-land, or full-ci) runs the ios fast verdict, not every later push while the label
-# sits (an agent's push, land's update-branch, a base merge), as CI_PR_LINUX_AT_LAND does for pr-pipeline.yml's linux.
-# That event is also the one `cmux ios verify (auto)` runs on (CI_IOS_VERIFY_AT_LAND), so the build and the proof start
-# together. Such a head posts `cmux/ios-fast` pending with the label-gate words (IOS_AT_LAND_PENDING; land-judge's
-# land_tier.GATE_SAID): land-judge re-adds ready-to-land at the head it lands (engine.ios_fast_refusal's label_cycle),
-# the same pulse CI_PR_LINUX_AT_LAND already makes there, and that event runs the verdict (a pass on the same iOS
-# inputs is reused, no Mac). Nothing lands without `cmux/ios-fast` success at its head. pr pipeline / ios fast verdict
-# was 1,114 runner-min in the 3 h to 2026-11-29 11Z (about 8.9k a day). Leo, 2026-11-29: "whatever we need to cut,
-# we cut."
-IOS_AT_LAND_VAR = "CI_IOS_FAST_AT_LAND"
-IOS_AT_LAND_PENDING = ("iOS-affecting: the fast verdict runs when ready-to-land is added again at this head "
-                       "(CI_IOS_FAST_AT_LAND=1; land re-adds it)")
-
-
-def ios_fast_at_land(event: dict) -> bool:
-    """Whether EVENT's head defers the ios fast verdict to the land handoff (IOS_AT_LAND_VAR): the switch is 1, the
-    land rule applies (a ready same-repo pull request into feat-cmux-next), ready-to-land is on, and EVENT is not the
-    `labeled` event adding ready-to-land or full-ci."""
-    if os.environ.get(IOS_AT_LAND_VAR, "").strip() != "1" or not head_tier.land_rule_applies(event):
-        return False
-    if head_tier.LAND_LABEL not in head_tier.labels_of(event):
-        return False
-    added = str((event.get("label") or {}).get("name") or "") if event.get("action") == "labeled" else ""
-    return added not in (head_tier.LAND_LABEL, FULL_CI)
-
-
-def ios_fast_deferred(event: dict, start: list[str], decided: tuple[str, str] | None) -> bool:
-    """Whether the ios fast verdict would have run at EVENT's head and IOS_AT_LAND_VAR defers it: the pipeline starts
-    there, or the head is one route() starts the verdict alone on (the affected or land-ask tier)."""
-    if not ios_fast_at_land(event):
-        return False
-    tiered = decided is not None and (head_tier.land_affected(decided) or head_tier.land_ask_held(decided))
-    return IOS_VERDICT_CALLEE in start or tiered
 
 
 # The step table's steps that mirror a nightly step (ci/steps.toml `nightly`: the notices generation) run on a landing
@@ -569,22 +500,9 @@ def nightly_gate_on() -> bool:
     return os.environ.get("CI_NIGHTLY_GATE_ON_LAND", "").strip() != "0"
 
 
-# An unreadable step table used to route no nightly gate (fail open): from #67120 the route job's sparse checkout
-# lacked a step's `inputs_from` file (ci/test-reads.txt), ci_steps.load raised, and every affected-tier landing ran
-# only phone-speed-icount, so #67655 and #67751 merged red past next-base-red-classifier. A table that does not load
-# now runs the gate jobs' whole route (fail closed); test_every_sparse_table_checkout_loads_the_table is the detector.
-def table_error(table: Path | None = None) -> str:
-    """Why the step table does not load, or "" when it does."""
-    try:
-        ci_steps.load(table or ci_steps.TABLE)
-    except Exception as err:  # noqa: BLE001
-        return str(err) or type(err).__name__
-    return ""
-
-
 def nightly_gates(config: dict, files: list[str] | None, table: Path | None = None) -> list[str]:
     """The nightly-mirroring steps of CONFIG's table jobs FILES route. Unknown files route every such step; an
-    unreadable table routes none here, and nightly_gate_table then runs those jobs' whole route (fail closed)."""
+    unreadable table routes none here (the full tier and the post-merge batch still run it)."""
     jobs = [job for job in config.get("table_jobs", []) if job in NIGHTLY_GATE_JOBS]
     if not jobs:
         return []
@@ -614,9 +532,6 @@ def landing_gates(config: dict, files: list[str] | None, table: Path | None = No
             if name not in gates:
                 gates.append(name)
             reasons.append(f"phone speed gate: runs only {name}")
-        broken = table_error(table)
-        if broken:
-            reasons = [f"step table does not load ({broken}): runs the whole {', '.join(NIGHTLY_GATE_JOBS)} route"]
     return gates, "; ".join(reasons)
 
 
@@ -643,12 +558,8 @@ def ios_touched(files: list[str] | None) -> bool:
 # so the router skips the runner exactly where its plan would say run=false. Unknown, unreadable or any error starts it.
 # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period." vars.CI_IOS_FAST_ROUTER_SKIP=0
 # starts the runner on every pipeline again.
-def ios_fast_skip(files: list[str] | None, event: dict | None = None) -> tuple[bool, str]:
-    """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why). EVENT: the pull_request event, for
-    IOS_AT_LAND_VAR (a later push of a ready-to-land pull request skips; its status waits for the land's label)."""
-    if event is not None and ios_fast_at_land(event):
-        return True, (f"{IOS_AT_LAND_VAR}=1: a later push of a {head_tier.LAND_LABEL} pull request; the verdict runs "
-                      f"on the {head_tier.LAND_LABEL} event land adds at the head it lands")
+def ios_fast_skip(files: list[str] | None) -> tuple[bool, str]:
+    """(whether pr-pipeline.yml's ios fast verdict runner skips at this head, why)."""
     if os.environ.get("CI_IOS_FAST_ROUTER_SKIP", "1").strip() == "0":
         return False, "CI_IOS_FAST_ROUTER_SKIP=0: the runner plans"
     if not files:
@@ -767,12 +678,7 @@ def run_jobs(run: dict | None, repo: str, token: str) -> list | None:
                          "X-GitHub-Api-Version": "2022-11-28"})
             status, body, _ = head_tier.read_with_spares(
                 req, lambda r: deadline_http.request(r, head_tier.VERDICT_SECONDS))
-            if status != 200:
-                from github_refusal import refusal  # noqa: PLC0415 - only a refusal needs it
-                print(f"pr router: this run's jobs unread, everything stays on: HTTP {status} ({refusal(body, _)})",
-                      file=sys.stderr)
-                return None
-            data = json.loads(body)
+            data = json.loads(body) if status == 200 else None
             if not isinstance(data, dict) or not isinstance(data.get("jobs"), list):
                 return None
             out += data["jobs"]
@@ -847,9 +753,6 @@ def check(callees: dict, entry_text: str, workflows: Path) -> list[str]:
     return problems
 
 
-HUMAN_DESC = "A person's pull request: agent gates do not apply (scripts/ci/pr_author.py)"
-
-
 def land_status(event: dict, decided: tuple[str, str]) -> str:
     """The `cmux/land-tier` commit status for EVENT's head (pr-router.yml posts it): `pending` while the land rule holds
     it on the cheap tier (or idle), `success` once it runs the full tier, lands on the affected tier (the hourly
@@ -858,14 +761,11 @@ def land_status(event: dict, decided: tuple[str, str]) -> str:
     (head_tier.same_head_carried), empty where the land rule does not apply."""
     if (os.environ.get("CI_LAND_TIER", "1").strip() in ("0", "")) or not head_tier.land_rule_applies(event):
         return ""
-    if not pr_author.agent_pr(event):
-        return "success"
     return ("success" if decided[0] == "full" or head_tier.carried(decided) or head_tier.land_affected(decided)
             or head_tier.full_carried(decided) or head_tier.same_head_carried(decided) else "pending")
 
 
-def ios_status(event: dict, files: list[str] | None, start: list[str], land: str,
-               decided: tuple[str, str] | None = None) -> tuple[str, str]:
+def ios_status(event: dict, files: list[str] | None, start: list[str], land: str) -> tuple[str, str]:
     """The `cmux/ios-fast` commit status for EVENT's head (pr-router.yml posts it; the ios fast verdict's own result
     replaces a `pending` one, pr-router.yml's ios-fast-status job): ("", "") where the land rule does not apply.
     `success` at once for a head that touches nothing iOS builds (scripts/ci/ios_fast_verdict.py affects, the ios-kit
@@ -874,15 +774,10 @@ def ios_status(event: dict, files: list[str] | None, start: list[str], land: str
     carries `success` only where cmux/land-tier does (LAND, land_status), else waits for the land handoff."""
     if not head_tier.land_rule_applies(event):
         return "", ""
-    if not pr_author.agent_pr(event) and "pr-pipeline.yml" not in start:
-        return "success", HUMAN_DESC
     if not ios_verdict_on():
         return "success", "iOS fast verdict is off (vars.CI_IOS_FAST_VERDICT=0): the ios job's kit tests still run"
     if not ios_touched(files):
         return "success", "Touches nothing iOS builds (cmux-next-ios, the packages it links, the FFI's Rust crates)"
-    if ios_fast_deferred(event, start, decided):
-        # Never a carried success: this head is one the verdict would have built, so it waits for land's label.
-        return "pending", IOS_AT_LAND_PENDING
     if "pr-pipeline.yml" in start:
         return "pending", "iOS fast verdict runs on this head: the changed iOS targets, the app and its UI tests compile"
     if land == "success":
@@ -898,8 +793,6 @@ def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
     we'll need to do better before getting them in but you know"."""
     if not head_tier.land_rule_applies(event):
         return "", ""
-    if not pr_author.agent_pr(event):
-        return "success", HUMAN_DESC
     if os.environ.get("CI_UI_PROOF", "").strip() == "0":
         return "success", "UI proof is off (vars.CI_UI_PROOF=0)"
     try:
@@ -909,7 +802,7 @@ def ui_status(event: dict, files: list[str] | None) -> tuple[str, str]:
         need = "app"
     if not need:
         return "success", "Touches nothing a user sees (docs, copy, tests, CI, iOS has cmux/ios-fast)"
-    return "pending", f"Visual change ({need}): waiting for a look at this head (cmux-ci hot-verify N --look --record)"
+    return "pending", f"Visual change ({need}): waiting for a look at this head (hot-verify.py look --record)"
 
 
 def plan_for(decided: tuple[str, str], facts: dict | None, callees: dict) -> tuple[set[str], set[str]]:
@@ -1093,9 +986,6 @@ def nightly_gate_table(callees: dict, files: list[str] | None, decided: tuple[st
     only = [step for name, config in sorted(callees.items()) if name in start
             for step in landing_gates(config, files)[0]]
     jobs = [job for job in NIGHTLY_GATE_JOBS if only and job not in table]
-    if jobs and table_error():
-        # Fail closed: an unreadable table cannot say which gates FILES route, so the gate jobs run their whole route.
-        return table + jobs, []
     return (table + jobs, only) if jobs else (table, [])
 
 
@@ -1207,8 +1097,8 @@ def main(argv: list[str]) -> int:
         # The same-head rerun rule: callees that passed in an earlier router run at this exact head stay off. Its
         # passes are this head's own, so it holds no land status (as the base merge rule's previous-head ones do).
         land_update = land_update_head(event, callees)
-        candidates = same_head_candidates(event, callees, files, decided, land_update, carried)
-        same_head = same_head_carry(event, decided, callees, candidates=candidates) - carried
+        same_head = same_head_carry(event, decided, callees, candidates=same_head_candidates(
+            event, callees, files, decided, land_update, carried)) - carried
         start, why = route(event, callees, files, decided=decided, land_update=land_update,
                            carried=carried, same_head=same_head)
         labels = head_tier.labels_of(event)
@@ -1224,12 +1114,10 @@ def main(argv: list[str]) -> int:
         # A rerun of the red-head base merge rule leaves the land tier to come (pending); the full-ci base merge carry
         # rule's rerun is the land tier itself, on the label land pulsed, so it keeps success (else land pulses again).
         held = (carried or rows) and not head_tier.full_rerun(decided)
-        status = "pending" if status and held and pr_author.agent_pr(event) else status
-        write_outputs(start, why, files, table, status, ios_status(event, files, start, status, decided),
-                      ui_status(event, files), only,
-                      preflight_same_head(event, decided, callees, same_head, candidates,
-                                          preflight_web(event, callees, files, start)),
-                      ios_fast_skip(files, event))
+        status = "pending" if status and held else status
+        write_outputs(start, why, files, table, status, ios_status(event, files, start, status),
+                      ui_status(event, files), only, preflight_web(event, callees, files, start),
+                      ios_fast_skip(files))
         return 0
     if mode == "check":
         problems = check(callees, ENTRY.read_text(), ENTRY.parent)

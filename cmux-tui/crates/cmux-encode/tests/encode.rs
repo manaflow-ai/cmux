@@ -675,8 +675,8 @@ fn openh264_names_the_cause_of_every_idr_it_was_not_asked_for() {
 #[cfg(target_os = "macos")]
 #[test]
 fn videotoolbox_loss_recovery_bench_idr_vs_ltr() {
-    use cmux_encode::H264Encoder;
     use cmux_encode::videotoolbox::VideoToolbox;
+    use cmux_encode::{H264Encoder, VideoEncoder};
 
     fn run(use_ltr: bool) -> (usize, usize) {
         let mut enc =

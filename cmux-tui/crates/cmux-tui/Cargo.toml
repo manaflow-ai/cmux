@@ -186,11 +186,6 @@ cmux-device-kind = { path = "../cmux-device-kind" }
 # The hidden `__computer-use-worker` mode (computer_use_worker.rs): the Linux
 # and Windows Computer Use worker the daemon supervises. macOS runs it in the
 # signed cmux Remote host instead.
-[target.'cfg(all(target_os = "linux", target_env = "musl"))'.dependencies]
-# The daemon's allocator on musl Linux, the shipped packages (src/bin/cmux-tui.rs), as acpmux's
-# (acpmux-standalone, RFD 0156); gnu builds keep glibc's malloc and its tuning (malloc_arenas.rs).
-mimalloc = { version = "0.1", default-features = false }
-
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 cmux-computer-use = { workspace = true, features = ["desktop", "server"] }
 
@@ -228,8 +223,6 @@ cmux-file-lock.workspace = true
 cmux-install-check.workspace = true
 # Projected folders (link/sync_cli/project.rs): the manifest and the stream the machine reads through.
 cmux-projection.workspace = true
-# `cmux link live` (link/sync_cli/live.rs): the Mac half of an AutoCloud chat's live two-way sync.
-cmux-live-sync.workspace = true
 cmux-no-checkout.workspace = true
 # `cmux vnc`: the RFB client and the zlib compression of its Kitty graphics frames.
 cmux-vnc.workspace = true
@@ -241,8 +234,6 @@ zstd.workspace = true
 tar.workspace = true
 # `cmux host …`, the machine supervisor and process roles (server.md 5.1).
 cmux-host.workspace = true
-# The nightly-live channel's staged share (`rollout.pct`, hq RFD 0224): `daemon_updates::look`.
-cmux-rollout.workspace = true
 # `cmux app try`: the Screen Sharing helper a live try swaps in is checked against the installed
 # helper's designated requirement, as the share host's staging checks it (cli/app/try_cmd/helper.rs).
 cmux-signed-bundle.workspace = true

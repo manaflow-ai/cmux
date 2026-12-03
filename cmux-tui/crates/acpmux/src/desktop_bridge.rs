@@ -205,6 +205,6 @@ pub fn reply_hint(from: App) -> String {
     )
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "desktop_bridge_tests.rs"]
 mod tests;

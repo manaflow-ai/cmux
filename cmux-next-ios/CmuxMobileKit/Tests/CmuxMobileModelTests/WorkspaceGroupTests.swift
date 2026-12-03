@@ -382,30 +382,6 @@ import Testing
         #expect(ws(store, "b").group?.isCollapsed == false)
     }
 
-    /// Quick folder taps, every one refused (2026-11-28: the list's channel closed under eight taps):
-    /// the folder ends as the Mac has it, never on an earlier tap the Mac refused too, and a refusal
-    /// is said only when undoing it changes what shows.
-    @Test(arguments: [2, 3, 8]) func quickTapsAllRefusedEndOnTheMacsGroup(taps: Int) async {
-        let (store, creator, recorder, mac) = setup()
-        recorder.holds = true
-        recorder.fail = "daemon channel closed"
-        var failures: [String] = []
-        creator.onManageFailure = { _, what, _ in failures.append(what) }
-        for tap in 0..<taps {
-            creator.setGroupCollapsed(ws(store, "b").group!, on: mac, tap % 2 == 0)
-        }
-        #expect(ws(store, "b").group?.isCollapsed == (taps % 2 == 1))
-        for _ in 0..<taps {
-            await recorder.waitHeld(1)
-            recorder.held.removeFirst().resume()
-        }
-        await creator.settle()
-        // The Mac has Red open: an even run asked for that last, so nothing is undone and nothing
-        // is said; an odd run's last tap (a collapse) is undone, said once.
-        #expect(ws(store, "b").group?.isCollapsed == false && ws(store, "c").group?.isCollapsed == false)
-        #expect(failures == (taps % 2 == 1 ? ["Couldn't collapse Red"] : []))
-    }
-
     /// Both taps accepted: the Mac gets them in tap order, so it ends where the phone does.
     @Test func quickTapsReachTheMacInOrder() async {
         let (store, creator, recorder, mac) = setup()

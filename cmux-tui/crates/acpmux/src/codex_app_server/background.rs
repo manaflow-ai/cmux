@@ -19,7 +19,6 @@
 
 use cmux_codex_acp::Out;
 use cmux_json::JsonGet as _;
-use cmux_json::JsonSet as _;
 use serde_json::{Value, json};
 
 /// The app-server method that stops a background terminal, and the method
@@ -200,7 +199,7 @@ impl Background {
             // to the chat (`hub/harness_end_wake.rs`), with the last of what it printed.
             let mut extra = json!({"exitCode": item.get("exitCode"), END_WAKES: true});
             if let Some(tail) = item.get_nonempty_str("aggregatedOutput").map(output_tail) {
-                extra.set(OUTPUT_TAIL, json!(tail));
+                extra[OUTPUT_TAIL] = json!(tail);
             }
             return vec![update(&exec, state, extra)];
         }

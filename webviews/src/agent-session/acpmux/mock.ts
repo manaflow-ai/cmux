@@ -384,8 +384,6 @@ export class MockAcpmuxSocket {
   private queue: Promise<unknown> = Promise.resolve();
   /// Prompts sent and not yet finished; one sent while another runs is reported queued.
   private pending = 0;
-  /// The text of the prompt whose turn runs now: a `/compact` makes a prompt sent behind it `afterCompaction`.
-  private runningText: string | undefined;
   /// The first-user journey cell this daemon serves (`?journey=HARNESS:STATE`), if any.
   private readonly journey: JourneyCell | undefined;
 
@@ -1298,30 +1296,16 @@ export class MockAcpmuxSocket {
             return { id, mimeType, ...(block.name ? { name: block.name } : {}), ...size };
           });
         const queued = this.pending > 0 && promptId !== undefined;
-        // The prompt next in line behind a running compaction starts when it ends: its bubble stays in the
-        // transcript (acpmux hub/queue.rs `afterCompaction`), never a composer queue row.
-        const afterCompaction = queued && this.pending === 1 && /^\/compact\b/.test(this.runningText?.trim() ?? "");
         // A queued prompt's record names its images too, so its row shows them (ComposerQueue.tsx).
-        if (queued)
-          this.emit(target, {
-            mux: "queued",
-            msg: {
-              promptId,
-              text,
-              ...(images.length && { images }),
-              ...(afterCompaction && { afterCompaction: true }),
-            },
-          });
+        if (queued) this.emit(target, { mux: "queued", msg: { promptId, text, ...(images.length && { images }) } });
         this.pending += 1;
         const turn = this.queue
           .then(() => {
             if (queued) this.emit(target, { mux: "dequeued", msg: { promptId } });
-            this.runningText = text;
             return this.prompt(target, text, promptId, images, recorded.pasted.length ? recorded : undefined);
           })
           .finally(() => {
             this.pending -= 1;
-            if (this.runningText === text) this.runningText = undefined;
           });
         this.queue = turn.catch(() => undefined);
         return turn;

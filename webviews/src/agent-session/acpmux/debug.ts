@@ -8,20 +8,14 @@ import { chatSnapshotTimes } from "./chatSnapshot/live";
 import { openPicker, pickerLabels } from "./pickerOpeners";
 import { takeNativePosts } from "./native";
 import type { StreamOptions } from "./streamDebug";
-import type {
-  LoadRunOptions,
-  LoadTickOptions,
-  LoadToolsOptions,
-  SessionChurnOptions,
-  LoadStreamStartOptions,
-} from "./loadDebug";
+import type { LoadRunOptions, LoadTickOptions, LoadToolsOptions, SessionChurnOptions } from "./loadDebug";
 import { shownPresence } from "./multiplayer/livePresenceModel";
 import { acpWire, type AcpWireLog } from "./wire";
 import { tickWatch } from "./tickWatch";
 import { focusRoute } from "../../ui/focusRoute";
 import { wantAllSessions } from "./sessionPages";
 import { followTrace } from "./followTrace";
-import { composerChips, composerFrames, layoutWatch, type LayoutWatchOptions } from "./layoutWatch";
+import { composerChips, layoutWatch, type LayoutWatchOptions, composerFrames } from "./layoutWatch";
 import type { IdleProbeOptions } from "./idleProbe";
 import { queuedRowsState } from "./queuedRowsState";
 import { composerAttachmentsState } from "./composerAttachmentsState";
@@ -31,48 +25,59 @@ import type { SeedSnapshotFields } from "./waitingSteersFixture";
 import type { PasteProbeOptions } from "./pasteProbe";
 import type { TypingLoadOptions } from "./typingLoadDebug";
 
-// `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket method. The first
-// measurement call enables acpmuxPerf; until then it costs nothing. `acpLog`/`acpLogExport`
-// read the always-kept ACP wire log (wire.ts).
+// `window.cmuxAcpmuxDebug`, called by the DEBUG `debug.agent_pane` socket
+// method. The first measurement call turns on measurement (acpmuxPerf.enabled);
+// until then the pane pays nothing for it. openMenu opens a composer menu for
+// automation and captures. `acpLog` and `acpLogExport` read the pane's ACP
+// wire log (wire.ts), which is always kept.
 
-/// `distance_px` caps the fling's travel from the bottom (default: to the top of what is loaded). Chats of
-/// different lengths then fling at the same speed; otherwise frames would measure speed, not the chat.
-export type FlingOptions = { nominal_ms?: number; wait?: boolean; distance_px?: number };
+export type FlingOptions = { nominal_ms?: number; wait?: boolean };
 
 export type AcpmuxDebug = {
-  /// Replaces the transcript with `count` synthetic rows, or a named `fixture`: "worked-turn" (workedTurn.ts),
-  /// "incoming" (incomingFixture.ts), "link" (linkFixture.ts), "organization" (organizationFixture.ts),
-  /// "tool-summary" (toolSummaryFixture.ts), "shared" (multiplayer/sharedFixture.ts), "subagents" (step `count`
-  /// 0-5, else 0; subagentsFixture.ts), "waiting-steers" (waitingSteersFixture.ts), "goal" (goalFixture.ts),
-  /// "subagent-report" (subagentReportFixture.ts), "mermaid" (mermaidFixture.ts), "image" (imageFixture.ts),
-  /// or "images" (prompts each carrying a screenshot; imagesFixture.ts).
+  /// Replaces the transcript with `count` synthetic rows, with the worked turn of
+  /// workedTurn.ts when `fixture` is "worked-turn", or with received agent messages
+  /// (incomingFixture.ts) when it is "incoming", or with a turn linking a synthetic pull request page
+  /// (linkFixture.ts) when it is "link", or with a turn organized as Claude Code desktop
+  /// draws one (organizationFixture.ts) when it is "organization", or with a run of shell calls
+  /// summarized as Claude Code desktop summarizes one (toolSummaryFixture.ts) when it is
+  /// "tool-summary", or with a shared chat (teammates' prompts, who
+  /// answered an ask, who else is here and typing; multiplayer/sharedFixture.ts) when it is "shared",
+  /// or with step `count` (0-5, else 0) of the subagent tray's life (subagentsFixture.ts) when it is
+  /// "subagents", or with three steers waiting under a running turn (waitingSteersFixture.ts) when it is
+  /// "waiting-steers", or with the worked turn under a running goal, the Goal banner over the composer
+  /// (goalFixture.ts), when it is "goal", or with two finished subagents whose report cards a capture opens
+  /// (subagentReportFixture.ts) when it is "subagent-report", or with a reply holding the user's ```mermaid
+  /// chart (mermaidFixture.ts) when it is "mermaid".
   seedRows(count?: number, fixture?: string, agents?: number): Promise<Record<string, unknown>>;
   startFling(seconds?: number, options?: FlingOptions): Promise<Record<string, unknown>>;
   flingStats(): Record<string, unknown>;
   perfStats(options?: { raw?: boolean }): Record<string, unknown>;
-  /// The transcript's frames while real wheel input scrolls it (tickWatch.ts): starts a watch; with `stop`
-  /// ends it and returns frames, work, wheel events and the page's own offset writes.
+  /// The transcript's frames while real wheel input scrolls it (tickWatch.ts): starts a watch, or with
+  /// `stop` ends it and returns its frames, work, wheel events and the page's own offset writes.
   tickWatch(options?: { stop?: boolean; nominal_ms?: number }): Record<string, unknown>;
   agentLatency(): Record<string, unknown>;
   typingStats(): Record<string, unknown>;
-  /// Typing samples held now (no copy), so a bench can wait for its last key's sample.
+  /// How many typing samples are held now (cheap: no copy), so a bench can wait for its last key's sample.
   typingKeys(): number;
-  /** Clears the typing samples; with `draft` N, first types N characters at the prompt's end so keys
-   * measure a long prompt (`chars` is what it then holds). */
+  /** Clears the typing samples; with `draft` N, first types N characters at the prompt's end, so the measured
+   *  keys go into a long prompt (one paragraph of words; `chars` is what the prompt then holds). */
   resetTyping(draft?: number): Promise<Record<string, unknown>>;
-  /// Opens the composer menu labelled `label`; resolves once painted.
+  /// Opens the composer menu labelled `label` and resolves once it has painted.
   openMenu(label: string): Promise<Record<string, unknown>>;
+  /** The newest `limit` wire log entries (all when omitted) and the log's stats. */
   acpLog(options?: { limit?: number }): Record<string, unknown>;
   /** The wire log as JSON Lines. */
   acpLogExport(): string;
-  /** Shows `text` as a pane toast, as a refusal or click feedback does (captures drive toasts with it). */
+  /** Shows `text` as a pane toast, as a refusal or a click's feedback does (captures drive the toasts with it). */
   toast(text: string): Record<string, unknown>;
-  /** Selects characters `from` to `to` of the first `selector` match's text, then ends it with pointerup as a
-   * drag does, so the selection and Reply chip show (no drag reaches a Chromium page in a capture slot). */
+  /** Selects characters `from` to `to` of the text in the first element matching `selector` (across its lines and
+   * child elements), then ends it as a drag does (pointerup), so the selection and its Reply chip show as a
+   * person's would: captures of the chat's selection (no drag reaches a Chromium page in a capture slot). */
   selectText(selector: string, from: number, to: number): Record<string, unknown>;
-  /** Has the pane read every chat, as the composer's @ chat search asks (sessionPages.ts `wantAllSessions`). */
+  /** Has the pane read every chat, not only the first page's, as the composer's @ chat search asks
+   *  (sessionPages.ts `wantAllSessions`). */
   wantAllSessions(): void;
-  /** Automation (automation.ts): readable chat state and drivable verbs. */
+  /** Automation (automation.ts): the chat state a script reads, and the verbs it drives. */
   chatState(): Record<string, unknown>;
   sendPrompt(text: string): Promise<Record<string, unknown>>;
   newChat(harness?: string, cwd?: string): Promise<Record<string, unknown>>;
@@ -88,32 +93,28 @@ export type AcpmuxDebug = {
   openChanges(): Record<string, unknown>;
   setModel(model: string, effort?: string): Promise<Record<string, unknown>>;
   models(): Record<string, unknown>;
-  /** What moved on the page after first content, watched for `ms` (layoutWatch.ts). */
+  /** What moved on the page after it first showed its content, watched for `ms` (layoutWatch.ts). */
   layoutWatch(options?: LayoutWatchOptions): Promise<Record<string, unknown>>;
-  /** What the page asks for while idle, by call site, over `ms` (idleProbe.ts). */
+  /** What the page asks for while nobody touches it, by call site, over `ms` (idleProbe.ts). */
   idleProbe(options?: IdleProbeOptions): Promise<Record<string, unknown>>;
-  /** Streams a scripted reply into a long synthetic transcript; reports frames (streamDebug.ts). */
+  /** Streams a scripted reply into a long synthetic transcript and reports the frames (streamDebug.ts). */
   stream(options?: StreamOptions): Promise<Record<string, unknown>>;
-  /** Opens a mock session of `turns` heavy (or `light`: two rows, opened whole) turns with `queued` prompts
-   * waiting, through the real client (loadDebug.ts). */
+  /** Opens a mock session of `turns` heavy turns (or `light` ones, two rows each, opened whole), with `queued` prompts
+   * waiting in its queue, through the real client (loadDebug.ts). */
   loadSeed(turns?: number, options?: { light?: boolean; queued?: number }): Promise<Record<string, unknown>>;
-  /** Streams a turn at full speed into it while scrolling; reports every frame (loadDebug.ts). */
+  /** Streams a turn at full speed into it while scrolling, and reports every frame (loadDebug.ts). */
   loadRun(options?: LoadRunOptions): Promise<Record<string, unknown>>;
-  /** Starts a reply streaming into the open load session and returns at once, scroll left to the caller
-   * (transcript-scroll-roundtrip.bench.ts STREAM=1); `loadStreamDone` resolves with counts (loadDebug.ts). */
-  loadStreamStart(options?: LoadStreamStartOptions): Promise<Record<string, unknown>>;
-  loadStreamDone(): Promise<Record<string, unknown>>;
   typingLoad(options?: TypingLoadOptions): Promise<Record<string, unknown>>;
-  /** Scrolls while a tool call runs and another chat changes; counts row renders (loadDebug.ts). */
+  /** Scrolls it while a tool call runs and another chat changes, and counts row renders (loadDebug.ts). */
   loadTick(options?: LoadTickOptions): Promise<Record<string, unknown>>;
   /** Changes listed sessions at a steady rate, as the daemon's `session_changed` does (loadDebug.ts). */
   sessionChurn(options?: SessionChurnOptions): Promise<Record<string, unknown>>;
-  /** Adds short tool calls (call, then result) to the running turn (loadDebug.ts). */
+  /** Adds short tool calls (each its call, then its result) to its running turn (loadDebug.ts). */
   loadTools(options?: LoadToolsOptions): Promise<Record<string, unknown>>;
   /** Committed renders per component since the last call (perf.ts `renders`: `row:<id>`, `content:<id>`,
-   * `mount:<id>`), then resets; the first call enables measurement (transcript bench PROBE=1). */
+   * `mount:<id>`), then counts from zero; the first call turns measurement on (transcript bench PROBE=1). */
   renders(): Record<string, number>;
-  /** Requests posted to the native host by method since the last call (native.ts), then resets. */
+  /** Requests the page posted to the native host by method since the last call (native.ts), then counts from zero. */
   nativePosts(): Record<string, number>;
   /** Pastes a Retina screenshot into the composer and times each step until its chip shows (pasteProbe.ts). */
   pasteProbe(options?: PasteProbeOptions): Promise<Record<string, unknown>>;
@@ -123,7 +124,7 @@ const NO_AUTOMATION = { error: "the page has no automation host" };
 
 const WARMUP_FRAMES = 30;
 
-/** The open menu's rows: count, how many show whole in the page, and whether it overflowed the window. */
+/** The open menu's rows: how many, how many show whole in the page, and whether it went past the window. */
 function openMenuRows(
   popup = [...document.querySelectorAll<HTMLElement>("[role=menu],[role=listbox]")].at(-1) ?? null,
 ): Record<string, unknown> | null {
@@ -142,7 +143,7 @@ function openMenuRows(
     shown_in_page: whole.length,
     height: Math.round(frame.height),
     ...(dialog ? { dialog_height: Math.round(dialog.getBoundingClientRect().height) } : {}),
-    // A Base UI menu marks its positioner; a self-positioned list doesn't (popupHost.ts).
+    // A Base UI menu marks its positioner; a list the page positions itself, itself (popupHost.ts).
     escaped: popup.hasAttribute("data-escaped") || (popup.parentElement?.hasAttribute("data-escaped") ?? false),
   };
 }
@@ -153,10 +154,10 @@ function nextFrame(): Promise<number> {
 
 export function createAcpmuxDebug(
   host: {
-    /// `fields`: snapshot fields a fixture's rows need (a waiting steer's `newestOwnSteer`).
+    /// `fields`: the snapshot fields a fixture's rows need beside them (a waiting steer's `newestOwnSteer`).
     replaceRows(rows: AcpmuxRow[], fields?: SeedSnapshotFields): void;
     rowCount(): number;
-    /// Shown transcript row ids (loadDebug.ts `loadTick` separates history from the new turn).
+    /// The shown transcript's row ids (loadDebug.ts `loadTick` tells the history from the new turn).
     rowIds?(): string[];
     sessionId?(): string | undefined;
     /// The pane's toasts (paneNotices `transient`).
@@ -166,12 +167,12 @@ export function createAcpmuxDebug(
   wire: AcpWireLog = acpWire,
 ): AcpmuxDebug {
   let timestamps: number[] = [];
-  /// The live presence the shared fixture replaced (`null`: fixture not shown).
+  /// The live presence the shared fixture replaced (`null`: the fixture is not shown).
   let beforeShared: ReturnType<typeof shownPresence.get> | null = null;
   let nominal = 1000 / 60;
   let running = false;
   let generation = 0;
-  /** The last fling's distance and viewport, in CSS pixels. */
+  /** How far the last fling scrolled and the view it scrolled, in CSS pixels. */
   let geometry = { distance: 0, viewport: 0 };
 
   const flingStats = () => {
@@ -183,12 +184,12 @@ export function createAcpmuxDebug(
       ...frameStats(timestamps, nominal),
       distance_px: Math.round(geometry.distance),
       viewport_px: geometry.viewport,
-      // Scroll per frame in viewports: beyond what the transcript mounts ahead, frames blank.
+      // The scroll per frame, in viewports: past what the transcript mounts ahead, frames blank.
       viewports_per_frame: geometry.viewport > 0 ? round2(perFrame / geometry.viewport) : 0,
     };
   };
 
-  // Subagents fixture steps share step 0's start time so rows keep their places.
+  // The subagents fixture's steps share the time its step 0 began, so its rows keep their places.
   let subagentsAt: number | undefined;
   return {
     async seedRows(count = 5000, fixture, agents) {
@@ -202,7 +203,6 @@ export function createAcpmuxDebug(
         LINKED_GITHUB_PULL_REQUEST,
         selectionRows,
         mermaidRows,
-        imageViewerRows,
         organizationRows,
         toolSummaryRows,
         SUBAGENT_TRAY_STEPS,
@@ -215,7 +215,6 @@ export function createAcpmuxDebug(
         subagentReportLog,
         CAPPED_ID,
         goalSnapshot,
-        imageRows,
       } = await import("./debugFixtures");
       const trayStep = (count: number) =>
         Number.isInteger(count) && count > 0 && count < SUBAGENT_TRAY_STEPS ? count : 0;
@@ -241,24 +240,20 @@ export function createAcpmuxDebug(
                       ? selectionRows(Date.now() - 60_000)
                       : fixture === "mermaid"
                         ? mermaidRows(Date.now() - 60_000)
-                        : fixture === "image"
-                          ? imageViewerRows(Date.now() - 60_000)
-                          : fixture === "organization"
-                            ? organizationRows(Date.now() - 120_000)
-                            : fixture === "tool-summary"
-                              ? toolSummaryRows(Date.now() - 60_000)
-                              : fixture === "shared"
-                                ? sharedRows(Date.now() - 1_020_000)
-                                : fixture === "waiting-steers"
-                                  ? waitingSteersRows(Date.now() - 90_000)
-                                  : fixture === "subagent-report"
-                                    ? subagentReportRows(Date.now() - 5_000_000)
-                                    : fixture === "images"
-                                      ? imageRows(Math.max(3, Math.floor(count)))
-                                      : syntheticRows(
-                                          Math.max(3, Math.floor(count)),
-                                          fixture === "short" ? "short" : "mixed",
-                                        );
+                        : fixture === "organization"
+                          ? organizationRows(Date.now() - 120_000)
+                          : fixture === "tool-summary"
+                            ? toolSummaryRows(Date.now() - 60_000)
+                            : fixture === "shared"
+                              ? sharedRows(Date.now() - 1_020_000)
+                              : fixture === "waiting-steers"
+                                ? waitingSteersRows(Date.now() - 90_000)
+                                : fixture === "subagent-report"
+                                  ? subagentReportRows(Date.now() - 5_000_000)
+                                  : syntheticRows(
+                                      Math.max(3, Math.floor(count)),
+                                      fixture === "short" ? "short" : "mixed",
+                                    );
       const start = performance.now();
       const committed = acpmuxPerf.nextCommit();
       host.replaceRows(
@@ -270,15 +265,16 @@ export function createAcpmuxDebug(
             : undefined,
       );
       if (fixture === "subagent-report") {
-        // The capped card's Show more reads the subagent's own records: showcase mock daemon only
-        // (`live` unset on a real one), seeded into the chat the rows replaced.
+        // The capped card's Show more reads its subagent's own records: on the showcase's mock
+        // daemon only (`live` is unset on a real one), seeded into the chat the rows replaced.
         const { MockAcpmuxSocket } = await import("./mock");
         const sessionId = host.sessionId?.();
         if (sessionId) MockAcpmuxSocket.live?.seedSubagentLog(sessionId, CAPPED_ID, subagentReportLog());
       }
       if (fixture === "shared") {
-        // The presence to restore on leaving: kept across uninterrupted repeat seeds of this chat, retaken after
-        // live presence or a switch displaced the fixture. The fixture's faces over another chat are never a baseline.
+        // The presence to restore on leaving: kept across uninterrupted repeat seeds of this chat,
+        // taken again once live presence or a switch displaced the fixture. The fixture's own
+        // faces over another chat are never a baseline.
         const now = shownPresence.get();
         const sessionId = host.sessionId?.();
         const showing = now?.presence === SHARED_PRESENCE;
@@ -287,8 +283,8 @@ export function createAcpmuxDebug(
         }
         shownPresence.set(sessionId, SHARED_PRESENCE);
       } else if (beforeShared !== null) {
-        // Leaving the shared fixture: its faces go; the prior live presence returns unless the chat's acpmux
-        // has since set a newer one.
+        // Leaving the shared fixture: its made-up faces go, and the live presence from before
+        // comes back unless the chat's own acpmux has set a newer one since.
         if (shownPresence.get()?.presence === SHARED_PRESENCE) {
           shownPresence.set(beforeShared?.sessionId, beforeShared?.presence);
         }
@@ -298,8 +294,9 @@ export function createAcpmuxDebug(
       return { rows: rows.length, commit_ms: at === undefined ? null : round2(at - start) };
     },
 
-    // Scrolls to the bottom, measures idle frame interval (unless `nominal_ms` is given), then scrolls
-    // linearly to the top over `seconds`, one step per frame.
+    // Scrolls to the bottom, measures the idle frame interval (unless
+    // `nominal_ms` is given), then scrolls linearly from the bottom to the
+    // top over `seconds`, one step per animation frame.
     async startFling(seconds = 3, options = {}) {
       acpmuxPerf.enable();
       const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
@@ -315,7 +312,8 @@ export function createAcpmuxDebug(
         const warmup: number[] = [];
         for (let frame = 0; frame < WARMUP_FRAMES; frame += 1) warmup.push(await nextFrame());
         if (run !== generation || !requested()) {
-          // Cancelling during warm-up returns before animation; clear the flag so flingStats() isn't stuck running.
+          // Cancellation during warm-up returns before the animation phase, so clear the
+          // diagnostic flag here rather than leaving flingStats() stuck at running.
           if (run === generation) running = false;
           return;
         }
@@ -325,9 +323,7 @@ export function createAcpmuxDebug(
             : Math.max(1, median(warmup.slice(1).map((time, index) => time - warmup[index])));
         scroller.scrollTop = scroller.scrollHeight;
         const from = scroller.scrollTop;
-        const cap = options.distance_px;
-        const distance = cap !== undefined && cap > 0 ? Math.min(from, cap) : from;
-        geometry = { distance, viewport: scroller.clientHeight };
+        geometry = { distance: from, viewport: scroller.clientHeight };
         acpmuxPerf.resetFrames();
         await new Promise<void>((resolve) => {
           let start: number | undefined;
@@ -336,7 +332,7 @@ export function createAcpmuxDebug(
             start ??= now;
             timestamps.push(now);
             const progress = Math.min(1, (now - start) / duration);
-            scroller.scrollTop = from - distance * progress;
+            scroller.scrollTop = from * (1 - progress);
             announceScroll(scroller);
             acpmuxPerf.markFrame(
               now,
@@ -424,8 +420,8 @@ export function createAcpmuxDebug(
 
     // Not a measurement, so it leaves acpmuxPerf off.
     async openMenu(label) {
-      // "/" or "@query" types into the prompt as key presses do, opening the commands or file list
-      // (file list once results arrive).
+      // "/" or "@query" types into the prompt, as key presses do: the commands list or the file
+      // list opens (the file list once its results arrive).
       if (label.startsWith("/") || label.startsWith("@")) {
         const prompt = document.querySelector<HTMLElement>(
           ".acpmux-composer-prompt[contenteditable='true'], .acpmux-composer-prompt [contenteditable='true']",
@@ -447,7 +443,7 @@ export function createAcpmuxDebug(
       const button = [...document.querySelectorAll<HTMLElement>("button[data-menu]")].find(
         (node) => node.dataset.menu === label,
       );
-      // The menu may hand rows to the window's host a frame after showing (popupHost.ts).
+      // The menu may hand its rows to the window's host a frame after it shows (popupHost.ts).
       await nextFrame();
       await nextFrame();
       return {
@@ -495,7 +491,7 @@ export function createAcpmuxDebug(
     },
 
     toast(text) {
-      // No text, no toast: an empty toast used to read back as `shown`.
+      // No text is no toast: a capture that sent none drew an empty toast and read it back as `shown`.
       if (typeof text !== "string" || !text.trim()) return { shown: false, text: "", error: "toast needs text" };
       host.toast?.(text);
       return { shown: host.toast != null, text };
@@ -510,30 +506,30 @@ export function createAcpmuxDebug(
         ? {
             ...automation.automationState(host.automation),
             follow: followTrace.snapshot(),
-            // The summary card as drawn (summary/SummaryCard.tsx), and this pane's subagent.
+            // The summary card as drawn (summary/SummaryCard.tsx), and the subagent this pane shows.
             summaryCard: summaryCardState(),
-            // Prompts as drawn, top first: sender, bubble, collapsed view line.
+            // The prompts as drawn, top first: who sent each, its bubble, and the collapsed view line.
             userBubbles: userBubblesState(),
-            // Queued prompts as drawn: row text, image ids, thumbnail states.
+            // The queued prompts as drawn: each row's text, its image ids and each thumbnail's state.
             queued: queuedRowsState(),
-            // A subagent view draws close and Resume in the corner (subagents/SubagentViewCorner.tsx).
+            // A subagent's view draws its close and Resume in the corner (subagents/SubagentViewCorner.tsx).
             subagentCorner: document.querySelector(".cv-subagent-corner") !== null,
-            // Composer chips as drawn (model, effort, access), keyed by menu label.
+            // The composer's chips as drawn (model, effort, access), keyed by their menu label.
             composer: composerChips(),
-            // Where the composer's controls are drawn: a mode or place switch moves none.
+            // Where the composer's controls are drawn: a mode or place switch moves none of them.
             composerFrames: composerFrames(),
-            // What the access chip based its face on at its last render (chipProbe.ts).
+            // What the access chip decided its face from on its last render (chipProbe.ts).
             composerInputs: chipProbe.last,
             // What decides whether the run row is offered now.
             runPlace: host.automation.compose?.runPlace?.() ?? null,
-            // Composer attachment tiles as drawn: loading (upload percent), failed (why) or staged.
+            // The composer's attachment tiles as drawn: loading (with its upload's percent), failed (why) or staged.
             attachments: composerAttachmentsState(),
-            // Cloud auth state used by EnvironmentPicker; undefined is the fresh-home
-            // absent/unknown state that still offers sign-in.
+            // The Cloud auth state consumed by EnvironmentPicker; undefined is the fresh-home
+            // absent/unknown state that still offers the sign-in action.
             cloudSignedIn: cloudSignedInForDebug(),
             focused: document.hasFocus(),
-            // Transcript scroll offset and height in CSS px (null with no transcript): swapping tabs and back
-            // reads the same offset (scripts/cmux-next/media/tours/terminal-chat-swap.json).
+            // The transcript's scroll offset and height in CSS pixels (null with no transcript drawn): a swap
+            // to another tab and back reads the same offset (scripts/cmux-next/media/tours/terminal-chat-swap.json).
             ...transcriptScroll(),
           }
         : NO_AUTOMATION;
@@ -600,14 +596,6 @@ export function createAcpmuxDebug(
       const { loadRun } = await import("./loadDebug");
       return loadRun({ sessionId: () => host.sessionId?.(), rowCount: host.rowCount }, options);
     },
-    async loadStreamStart(options = {}) {
-      const { startLoadStream } = await import("./loadDebug");
-      return startLoadStream(host.sessionId?.(), options);
-    },
-    async loadStreamDone() {
-      const { loadStreamDone } = await import("./loadDebug");
-      return loadStreamDone();
-    },
     async typingLoad(options = {}) {
       const { typingLoad } = await import("./typingLoadDebug");
       return typingLoad(host.sessionId?.(), options);
@@ -636,7 +624,7 @@ export function createAcpmuxDebug(
   };
 }
 
-/// The `.acpmux-scroll` offset and scroll height in rounded CSS px; null if none drawn.
+/// The transcript's `.acpmux-scroll` offset and scroll height, rounded to CSS pixels; null with none drawn.
 function transcriptScroll() {
   const scroller = document.querySelector<HTMLElement>(".acpmux-scroll");
   return {
@@ -645,8 +633,8 @@ function transcriptScroll() {
   };
 }
 
-/// Prompts as drawn, top first: sender ("Sent from <Chief>" label or author chip, "Sam (guest)"),
-/// collapsed view line and bubble.
+/// The prompts as drawn, top first: who it is from (the "Sent from <Chief>" label, or a person's author
+/// chip, "Sam (guest)"), the collapsed view line and the bubble.
 function userBubblesState() {
   return [...document.querySelectorAll<HTMLElement>(".cv-user")].slice(0, 8).map((row) => ({
     from: (row.querySelector(".cv-user__from") ?? row.querySelector(".cv-author__name"))?.textContent ?? null,
@@ -656,7 +644,7 @@ function userBubblesState() {
   }));
 }
 
-/// Summary card rows as drawn: each subagent's name and status; null with no card.
+/// The summary card's rows as drawn: each subagent's name and status, or null with no card.
 function summaryCardState() {
   const card = document.querySelector(".acpmux-summary-card");
   if (!card) return null;
@@ -670,8 +658,8 @@ function summaryCardState() {
   };
 }
 
-/// Wall-clock times when this document drew the chat's saved copy and when the live page took over
-/// (`perf_stats` `launch`): the relaunch bench's `copyPainted` and `copySwapped`.
+/// When this document drew the chat's saved copy and when the live page took over from it, on the wall clock
+/// (`perf_stats` `launch`, beside the page's launch marks): the relaunch bench's `copyPainted` and `copySwapped`.
 function copyTimeline(): Record<string, number> {
   const times = chatSnapshotTimes();
   if (!times || !Number.isFinite(performance.timeOrigin)) return {};

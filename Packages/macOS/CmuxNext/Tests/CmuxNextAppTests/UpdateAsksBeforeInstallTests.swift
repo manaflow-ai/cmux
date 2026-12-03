@@ -39,7 +39,7 @@ import Testing
         updater.announcementsFetch = false
         updater.notesLoader = { _ in nil }
         let effects = Effects()
-        updater.acceptAvailable = { _ in effects.downloads += 1; return false }
+        updater.acceptAvailable = { effects.downloads += 1 }
         updater.installStaged = { effects.installs += 1 }
         updater.cancelStaged = { effects.cancels += 1; return true }
         updater.preflightOverride = { nil }
@@ -154,9 +154,7 @@ import Testing
         let (updater, effects) = Self.make(identity, optIn: false)
         updater.debugIndicatorPhase = .checking
         updater.debugIndicatorPhase = .available(version: "2.0.0")
-        // Downloads off is Notify Only: the notice card asks, not the footer's quiet icon (cmux#66319).
-        #expect(updater.card == .available(version: "2.0.0"), "\(identity.track): the found update did not ask on the card")
-        #expect(updater.availableButton == nil, "\(identity.track): the found update asked twice")
+        #expect(updater.availableButton == UpdateAvailableButton(version: "2.0.0"), "\(identity.track): the found update did not ask")
         #expect(effects.downloads == 0, "\(identity.track): the found update downloaded without an answer")
         #expect(updater.readyCard == nil)
     }

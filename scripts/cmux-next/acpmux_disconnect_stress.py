@@ -113,17 +113,6 @@ sys.exit(child.wait())
 '''
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def now() -> float:
     return time.time()
 
@@ -257,7 +246,7 @@ def make_handler(hub: FakeHub):
             # A waiting poll whose daemon went away (its connection closed) ends.
             try:
                 import select
-                r, _, _ = (_readable([self.connection], 0), [], [])
+                r, _, _ = select.select([self.connection], [], [], 0)
                 if r and not self.connection.recv(1, socket.MSG_PEEK):
                     return False
             except OSError:

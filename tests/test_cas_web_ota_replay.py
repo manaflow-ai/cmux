@@ -87,60 +87,6 @@ def test_token_stays_on_github():
     assert seen == {"api": "Bearer t0k", "blob": None}, seen
 
 
-def test_blob_busy_retries():
-    """Blob storage answers 503 ServerBusy ("Egress is over the account limit") under load
-    (cas/1 W1 run 46502152080): the download backs off and retries instead of failing the row;
-    a store that stays busy past the wait budget skips the row as RateLimited."""
-    import http.server
-    import importlib.util
-    import threading
-    hits = []
-
-    class Blob(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            hits.append(self.path)
-            if self.path == "/always" or len(hits) <= 2:
-                body = b'<Error><Code>ServerBusy</Code><Message>Egress is over the account limit.</Message></Error>'
-                self.send_response(503)
-                self.send_header("Content-Length", str(len(body)))
-                self.end_headers()
-                self.wfile.write(body)
-                return
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"zip")
-
-        def log_message(self, *a):
-            pass
-
-    blob = http.server.HTTPServer(("127.0.0.1", 0), Blob)
-    threading.Thread(target=blob.serve_forever, daemon=True).start()
-    spec = importlib.util.spec_from_file_location("web_ota_replay", SCRIPT)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    slept = []
-
-    class NoSleep:
-        @staticmethod
-        def sleep(want, what="", **_kw):
-            slept.append(want)
-
-    mod.job_deadline = NoSleep
-    try:
-        body = mod.api(f"http://127.0.0.1:{blob.server_port}/once", "t0k", raw=True)
-        assert body == b"zip" and slept == [5, 10], (body, slept)
-        slept.clear()
-        try:
-            mod.api(f"http://127.0.0.1:{blob.server_port}/always", "t0k", raw=True, budget=[30])
-        except mod.RateLimited as e:
-            assert "server busy (HTTP 503)" in str(e), e
-        else:
-            raise AssertionError("a store busy past the budget must raise RateLimited")
-        assert slept == [5, 10], slept
-    finally:
-        blob.shutdown()
-
-
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         runs = os.path.join(tmp, "runs")
@@ -177,7 +123,6 @@ def main():
                                capture_output=True, text=True, env=env)
         assert gated.returncode == 1, gated
     test_token_stays_on_github()
-    test_blob_busy_retries()
     print("ok test_cas_web_ota_replay")
 
 

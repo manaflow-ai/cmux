@@ -235,12 +235,6 @@ VERDICT_SECONDS = 20.0
 # Spare read tokens (space-separated), tried in turn after the request's own token when GitHub answers that its hourly
 # budget is spent: pr-router.yml's route step passes the cmux-bot App's read token and the CI pool tokens here.
 READ_TOKENS_VAR = "CI_ROUTER_READ_TOKENS"
-# A read token asked before the request's own (pr-router.yml's route step: the cmux-bot App's read token). The job's
-# GITHUB_TOKEN draws on the repository's REST hour that every workflow shares; the App installation has an hour of its
-# own, so reading on it first keeps the router's 2-6 reads a run (about 670 runs/h on 2026-11-29 23Z) off the shared
-# hour. Any answer but a 200 from it falls back to the request's own token, then the spares, as before (the App read
-# token has no checks: read, so a check-runs read is refused there and asked again on the job token).
-READ_FIRST_VAR = "CI_ROUTER_READ_FIRST"
 
 
 def rate_limited(status: int, body: bytes | str | None) -> bool:
@@ -250,32 +244,19 @@ def rate_limited(status: int, body: bytes | str | None) -> bool:
 
 
 def read_with_spares(req: urllib.request.Request, call) -> tuple:
-    """CALL(REQ) (a (status, body, headers) answer) with $CI_ROUTER_READ_FIRST's token when it answers 200, else with REQ's
-    own token, then with each $CI_ROUTER_READ_TOKENS token
+    """CALL(REQ) (a (status, body, headers) answer) with REQ's own token, then with each $CI_ROUTER_READ_TOKENS token
     while GitHub answers that the budget is spent. The job's GITHUB_TOKEN draws on the repository's hour, which ran
     dry within minutes of each reset on 2026-11-28 (router run 46159124593 at 15:18Z: "rate-limited until 15:55Z"):
     every previous-head read then failed open, so a ready-to-land update-branch onto a head whose land tier and runs
     had all passed ran the affected landing tier instead of the green or carry rule's none or cheap tier. Over
     14:32Z..15:41Z, 61 heavy router runs (702 wall-min) were such update-branch heads, 50 of them onto a land-tier
     success head. A permission refusal or any other answer is returned as it is (no spare asked)."""
-    own = req.get_header("Authorization") or ""
-    first = os.environ.get(READ_FIRST_VAR, "").strip()
-    tried = {own}
-    if first and f"Bearer {first}" != own:
-        req.add_header("Authorization", f"Bearer {first}")
-        tried.add(f"Bearer {first}")
-        try:
-            answer = call(req)
-        except Exception:  # noqa: BLE001 - the request's own token answers instead
-            answer = None
-        if answer is not None and answer[0] == 200:
-            return answer
-        req.add_header("Authorization", own)
     answer = call(req)
+    own = req.get_header("Authorization") or ""
     for token in os.environ.get(READ_TOKENS_VAR, "").split():
         if not rate_limited(answer[0], answer[1]):
             break
-        if f"Bearer {token}" in tried:
+        if f"Bearer {token}" == own:
             continue
         req.add_header("Authorization", f"Bearer {token}")
         answer = call(req)
@@ -346,9 +327,14 @@ def sync_merge(facts: dict | None) -> bool:
 
 def green_previous(runs: list | None) -> bool:
     """Whether a commit's Actions runs (the runs API's `workflow_runs`) are all green: the newest run of each
-    workflow that did anything (newest_runs: a skipped run does not hide an earlier verdict) ended in GREEN. No runs,
-    or any run not completed, is not green."""
-    newest = newest_runs(runs)
+    workflow ended in GREEN. No runs, or any run not completed, is not green."""
+    newest: dict = {}
+    for run in runs or []:
+        if not isinstance(run, dict):
+            return False
+        key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
+        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
+            newest[key] = run
     return bool(newest) and all(run.get("status") == "completed" and run.get("conclusion") in GREEN
                                 for run in newest.values())
 
@@ -669,20 +655,13 @@ def workflow_file(ref: str | None) -> str:
 
 
 def newest_runs(runs: list | None) -> dict:
-    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict. A run that
-    concluded `skipped` (the workflow's `if:` ruled the event out, e.g. a PR body `edited` event) did nothing, so it
-    is the newest only when no run of that workflow at the commit did anything: it never hides an earlier verdict.
-    cmux#66206 at 24e25b3f4a: pr-router.yml's run 46224822372 failed (its ios fast verdict hung), a later body edit
-    started run 46228835848, skipped, and the next base merge read "every run green" and carried cmux/land-tier and
-    cmux/ios-fast success over the failed iOS tests."""
+    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict."""
     newest: dict = {}
     for run in runs or []:
         if not isinstance(run, dict):
             return {}
         key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        have = newest.get(key)
-        rank = (run.get("conclusion") != "skipped", int(run.get("id") or 0))
-        if have is None or rank > (have.get("conclusion") != "skipped", int(have.get("id") or 0)):
+        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
             newest[key] = run
     return newest
 
@@ -707,14 +686,6 @@ def land_affected(decided: tuple[str, str]) -> bool:
     """Whether DECIDED is the hourly full tier rule's cheap tier for a landing head: its green verdict is the land's
     (pr_router.land_status posts cmux/land-tier success on it)."""
     return decided[0] == "cheap" and str(decided[1]).startswith(LAND_AFFECTED_REASON)
-
-
-def land_ask_held(decided: tuple[str, str]) -> bool:
-    """Whether DECIDED is the land-ask rule's cheap tier: a later push of a ready-to-land pull request, whose full
-    tier waits for land's pulse. land-judge's iOS gate (rules/ios_tier.py, before land_tier) refuses a pending
-    `cmux/ios-fast` and never reaches that pulse, so the iOS fast verdict alone must still run at such a head
-    (pr_router.route; 2026-11-29: cmux#64037 sat pending 50+ min at 61cd686c)."""
-    return decided[0] == "cheap" and str(decided[1]).startswith(LAND_ASK_REASON)
 
 
 HEAVY_AT_LAND_REASON = "heavy at land (CI_HEAVY_AT_LAND=1)"

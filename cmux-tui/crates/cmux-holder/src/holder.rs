@@ -1,11 +1,22 @@
 //! The holder's single-threaded event loop.
 //!
-//! `poll` set: listener, daemon link, pre-HELLO and superseded links, a SIGCHLD/SIGTERM
-//! self-pipe, child start reports, PTY masters. Nothing waits: SPAWN forks, SPAWNED follows
-//! the report. Detached, output fills a newest-bytes ring. Attached, nothing is lost: masters
-//! read under [`UNSENT_HIGH_WATER`] unsent, [`wire::CREDIT_WINDOW`] past the ack; fast shells
-//! block in their PTY. Pumps rotate fairly; small frames (echo) skip bulk. `poll` times out
-//! only for a CLOSE grace, handshake deadline or idle exit.
+//! One `poll` set: the listening socket, the daemon link, connections that
+//! have not said HELLO yet, links another daemon superseded that still
+//! finish their last frame, a self-pipe for SIGCHLD (and a launchd SIGTERM),
+//! the start report of each child that has not run its program yet, and
+//! every PTY master. No handler waits: a SPAWN forks and returns, and its
+//! SPAWNED (or its error) follows when the child's report arrives. While no
+//! daemon is attached to a terminal its output is read as soon as it is
+//! ready and its ring keeps the newest bytes. While a daemon is attached
+//! nothing is lost: the holder reads a
+//! master only while fewer than [`UNSENT_HIGH_WATER`] bytes wait unsent,
+//! sends at most [`wire::CREDIT_WINDOW`] past what the daemon acknowledged
+//! it parsed, and a shell that prints faster than that blocks in its PTY,
+//! as on a direct PTY. Terminals share the link fairly: each pump starts at
+//! the next terminal in turn and gives each one an equal share, and a small
+//! frame (an echo) goes ahead of queued bulk output. No timers: `poll`
+//! waits forever unless a CLOSE grace, a handshake deadline or the idle
+//! exit is pending.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::io;
@@ -22,32 +33,47 @@ use crate::{ExitStatus, Listed, SpawnRequest, pty};
 
 /// Output kept per terminal for a daemon that reconnects.
 pub const RING_BYTES: usize = 1 << 20;
-/// Link queue cap; the rest waits in the rings.
+/// Output queued on the link before the holder stops making DATA frames
+/// (the rest waits in the rings).
 const LINK_QUEUE_BYTES: usize = 1 << 20;
 /// Largest DATA payload.
 const DATA_CHUNK: usize = 256 * 1024;
-/// Small frames jump bulk, unless their terminal has bulk queued.
+/// A frame this small goes ahead of queued bulk output (unless its own
+/// terminal has bulk queued: a terminal's frames never pass each other).
 const URGENT_FRAME_BYTES: usize = 4 * 1024;
-/// Min per-pump link share per terminal.
+/// The least share of the link a terminal gets per pump, however many
+/// terminals print.
 const MIN_SHARE: usize = 16 * 1024;
-/// Unsent ring bytes before reading a master stops; under [`RING_BYTES`], so none drop.
+/// Unsent output an attached terminal may hold in its ring before the
+/// holder stops reading its master. Well under [`RING_BYTES`], so the ring
+/// never drops a byte an attached daemon has not been sent.
 pub const UNSENT_HIGH_WATER: usize = 256 * 1024;
-/// Per-master read per wakeup, against starvation.
+/// Output read from one master per wakeup, so one flooding terminal cannot
+/// starve the others.
 const READ_PER_TURN: usize = 256 * 1024;
 /// How long a new connection may take to authenticate.
 const HANDSHAKE: Duration = Duration::from_secs(5);
-/// Idle exit with no terminal or link; it keeps nothing.
+/// A holder with no terminal and no daemon link exits after this long: it
+/// keeps nothing, and the next daemon starts a holder of its own build.
 pub const IDLE_EXIT: Duration = Duration::from_secs(30);
-/// Poison pill (terminal-host-model-DESIGN.md section 3): strikes in [`STRIKE_WINDOW`]
-/// drop the ring tail on restore.
+/// Poison pill (terminal-host-model-DESIGN.md section 3): a terminal whose
+/// stream ended this many times without DETACH within [`STRIKE_WINDOW`]
+/// is restored from its prologue without the ring tail, so one byte
+/// stream that crashes the daemon's parser cannot crash every restart.
 const POISON_STRIKES: usize = 2;
 const STRIKE_WINDOW: Duration = Duration::from_secs(10);
 
-/// Old-link reads a takeover makes (`Holder::link_ended`) to drain a dead daemon's frames.
+/// Reads of the old link a takeover makes to see whether that daemon
+/// already ended (`Holder::link_ended`): enough for the frames a dead
+/// daemon left (each read takes up to the reader's chunk).
 const LINK_END_READS: usize = 16;
 
-/// Child exit ends the terminal once the master is drained, despite background jobs. Not
-/// on Linux: its async flip buffer can hold last output; there EOF ends it.
+/// A child's end ends its terminal once the master has nothing more to
+/// read, even while a background job keeps the PTY open. Not on Linux: a
+/// slave's last write reaches the master through an asynchronous flip
+/// buffer, so "nothing to read" right after the child's end can still miss
+/// its last output; there the terminal ends at end of file (which Linux
+/// gives only after that buffer drained).
 const ENDS_ON_CHILD_EXIT: bool = !cfg!(target_os = "linux");
 
 /// Error codes of [`Kind::Error`].
@@ -61,8 +87,12 @@ pub mod error_code {
     pub const CHAN_IN_USE: u16 = 9;
     /// Another daemon authenticated and took this link's place.
     pub const SUPERSEDED: u16 = 10;
-    /// Out of descriptors on [`crate::wire::STREAM_FAULT`]: ends the link. Passing descriptors
-    /// costs none ([`Terminal::descriptors`]).
+    /// The holder is out of descriptors (request kind
+    /// [`crate::wire::STREAM_FAULT`]): it could not take the descriptors
+    /// the daemon's frame passed, and ends that link. Passing descriptors
+    /// to a daemon (a WELCOME's listing, a SPAWNED) costs the holder none
+    /// ([`Terminal::descriptors`]), so nothing else is refused for want of
+    /// them.
     pub const NO_DESCRIPTORS: u16 = 11;
 }
 
@@ -73,7 +103,8 @@ struct Terminal {
     pid: libc::pid_t,
     /// This holder started the child, so it reaps it and reads its status.
     own_child: bool,
-    /// Child start unreported: nothing sent, not ended.
+    /// The child has not reported its start yet: nothing is sent for the
+    /// terminal, and it has not ended, until it did.
     starting: Option<Starting>,
     ring: Ring,
     status: Option<ExitStatus>,
@@ -82,36 +113,49 @@ struct Terminal {
     exit_sent: bool,
     /// Next offset to send the attached daemon; `None` while not attached.
     sent: Option<u64>,
-    /// A SPAWN's first offset or ADOPT's `resume`, until ATTACH, DETACH or link end: reading
-    /// stops [`UNSENT_HIGH_WATER`] past it, so no byte drops before ATTACH's credit (SPAWN
-    /// and ATTACH are two writes).
+    /// A SPAWN's first offset or an ADOPT's `resume`, until its daemon
+    /// ATTACHes (or DETACHes, or the link ends): reading stops
+    /// [`UNSENT_HIGH_WATER`] past it, as it would attached, so the ring
+    /// never runs past the credit the ATTACH sets up and drops no byte the
+    /// daemon has not been sent. (The daemon sends SPAWN and its ATTACH
+    /// back to back, but as two writes: a holder that reads freely in
+    /// between can lose a new terminal's first output to the ring.)
     held: Option<u64>,
     /// Offset the attached daemon acknowledged it parsed up to.
     acked: u64,
-    /// CLOSE asked: forget once ended and EXIT sent.
+    /// A CLOSE asked for its end: the holder forgets it once it ended and
+    /// its EXIT went to an attached daemon.
     closing: bool,
     /// Input waiting for the PTY to accept it.
     input: VecDeque<u8>,
     /// SIGKILL the terminal's groups at this time (a CLOSE's grace).
     kill_at: Option<Instant>,
-    /// VT replay of the screen at `prologue_base` (adoption or newest SNAPSHOT), sent before the
-    /// ring on request. If older than the ring it still restores modes.
+    /// A VT replay of the screen at `prologue_base`, sent before the ring
+    /// to a daemon that asks: the daemon's parsed screen when this holder
+    /// adopted the terminal, or the newest SNAPSHOT the daemon sent. A
+    /// prologue older than the ring still restores modes; the daemon
+    /// cancels the sequence the ring's first byte may be inside.
     prologue: Vec<u8>,
     prologue_base: u64,
-    /// DETACH-less link ends while streaming (poison pill).
+    /// When daemon links ended without DETACH while they streamed this
+    /// terminal (the poison-pill count).
     strikes: Vec<Instant>,
 }
 
-/// Forked child yet to report ([`pty::Start`]).
+/// A terminal whose child was forked and has not reported its start
+/// ([`pty::Start`]).
 struct Starting {
     start: pty::Start,
-    /// Custody fds ([`Terminal::descriptors`]).
+    /// The daemon's custody copies, passed with SPAWNED once the program
+    /// runs ([`Terminal::descriptors`]).
     custody: Vec<Arc<OwnedFd>>,
-    /// SPAWN's link ([`Link::id`]); SPAWNED fds fit its version.
+    /// The link whose SPAWN started it ([`Link::id`]): only that link gets
+    /// its SPAWNED, whose descriptors were made for that link's version.
     link: u64,
 }
 
-/// Queued frame with fds shared with its terminal, open until it starts.
+/// One frame waiting for the link, with the descriptors it passes (shared
+/// with their terminal, kept open until the frame's first byte is written).
 struct OutFrame {
     chan: u32,
     bytes: Vec<u8>,
@@ -128,7 +172,8 @@ struct Link {
     reader: wire::Reader,
     /// The daemon acknowledges what it parsed (wire version 2).
     credit: bool,
-    /// Ring segments ([`wire::FLAG_RING`]).
+    /// The daemon takes ring segments and reads ring layout 2
+    /// ([`wire::RING_VERSION`], [`wire::FLAG_RING`]).
     rings: bool,
     /// The wire version the link settled on.
     version: u16,
@@ -137,7 +182,8 @@ struct Link {
     /// Small frames, written before `bulk`.
     urgent: VecDeque<OutFrame>,
     bulk: VecDeque<OutFrame>,
-    /// Per-channel bulk count; small frames queue behind their own.
+    /// Frames each channel has in `bulk`: a small frame of such a channel
+    /// queues behind them, so one terminal's frames keep their order.
     bulk_per_chan: HashMap<u32, usize>,
     /// Bytes queued and not yet written.
     out_bytes: usize,
@@ -175,10 +221,17 @@ impl Link {
     }
 }
 
-/// A link ended while its daemon can hear why: superseded (ERROR SUPERSEDED, so two daemons
-/// don't trade the holder), or unreadable (ERROR on [`wire::STREAM_FAULT`]: no descriptors or
-/// bad frames). Queued frames drop; the partial frame finishes, then ERROR. Polled for
-/// POLLOUT until written (a DATA chunk plus header at most) or the daemon is gone.
+/// A link the holder ends while its daemon is still there to hear why:
+/// another daemon of the session took its place (ERROR SUPERSEDED, so it
+/// does not take the holder back: two daemons would take it from each
+/// other in turn), or its stream could not be read on (ERROR on request
+/// kind [`wire::STREAM_FAULT`]: the holder is out of descriptors, or the
+/// frames were not frames of the wire). Its queued frames are dropped, as
+/// for any link that ends; the frame the socket took part of is finished,
+/// so the stream stays well formed, and the ERROR follows as its last
+/// frame, whatever was queued. Polled for POLLOUT until it is written: at
+/// most a DATA chunk and a header, which the daemon's reader thread drains,
+/// or a write error once that daemon is gone.
 struct Retiring {
     stream: UnixStream,
     bytes: Vec<u8>,
@@ -186,7 +239,8 @@ struct Retiring {
 }
 
 impl Retiring {
-    /// Rest of the partial frame, then ERROR on channel 0.
+    /// `link`'s last bytes: the rest of the frame its socket took part of,
+    /// then ERROR `code` about `request_kind` on channel 0.
     fn new(link: Link, request_kind: u16, code: u16, message: &str) -> Self {
         let mut bytes = link
             .current
@@ -198,7 +252,9 @@ impl Retiring {
         Self { stream: link.stream, bytes, written: 0 }
     }
 
-    /// Writes what fits; true when all written or daemon gone.
+    /// Write what the socket takes. True once there is nothing more to do:
+    /// every byte is written (the stream closes as it drops), or the
+    /// daemon is gone.
     fn write(&mut self) -> bool {
         while self.written < self.bytes.len() {
             let rest = self.bytes.get(self.written..).unwrap_or_default();
@@ -213,14 +269,17 @@ impl Retiring {
     }
 }
 
-/// Unauthenticated connection; can't touch or drop the current link.
+/// A connection that has not authenticated yet. It never touches the
+/// current link: a liveness probe, a stale token or any local tool cannot
+/// drop the daemon that is attached.
 struct Pending {
     stream: UnixStream,
     reader: wire::Reader,
     deadline: Instant,
 }
 
-/// WELCOME's terminals: channel, LISTED, fds.
+/// Every terminal for a new link's WELCOME: channel, LISTED payload and
+/// the descriptors it passes.
 type Listing = Vec<(u32, Vec<u8>, Vec<Arc<OwnedFd>>)>;
 
 /// What one [`Holder::read_terminal`] call ended on.
@@ -237,11 +296,13 @@ enum ReadEnd {
 /// Why a link is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LinkDrop {
-    /// Ended or broke: strikes its terminals.
+    /// It ended or broke (a daemon crash or exit): a strike against each
+    /// terminal it streamed.
     Lost,
     /// Another daemon of the session took the holder.
     Superseded,
-    /// Unreadable ([`wire::Fault`]); daemon alive, no strike.
+    /// Its stream could not be read on ([`wire::Fault`]): the daemon is
+    /// still there and hears why. No strike: it did not die parsing.
     Faulted,
 }
 
@@ -264,8 +325,13 @@ impl LinkBreak {
     }
 }
 
-/// Orphan wait start, two clocks: Mac `Instant` (`CLOCK_UPTIME_RAW`) skips sleep, so
-/// [`crate::ABANDONED_GRACE`] took weeks (cmuxterm-hq#8377, 2026-11-21); wall time doesn't.
+/// When a holder's orphan wait began, by two clocks. `Instant` is the awake
+/// clock on a Mac (`CLOCK_UPTIME_RAW`): it stops while the Mac sleeps, so a
+/// laptop that sleeps every night took weeks to count
+/// [`crate::ABANDONED_GRACE`] (cmuxterm-hq#8377, 2026-11-21). The wall clock
+/// counts sleep; a wall clock set back counts nothing, and the awake time
+/// still does. `poll` wakes at least once a minute, so a sleep is seen within
+/// a minute of waking.
 #[derive(Debug, Clone, Copy)]
 struct OrphanSince {
     awake: Instant,
@@ -287,7 +353,10 @@ impl OrphanSince {
 /// The holder state.
 pub struct Holder {
     listener: UnixListener,
-    /// Accept short of fds/memory: listener unpolled, retried each turn ([`Self::accept`]).
+    /// The last accept failed for a want of the holder's (a descriptor,
+    /// kernel memory) and left its connection queued: the listener stays
+    /// out of the poll set, and each turn ends with another accept
+    /// ([`Self::accept`]).
     accept_stalled: bool,
     /// The socket file, removed when the holder exits.
     socket: Option<PathBuf>,
@@ -299,26 +368,32 @@ pub struct Holder {
     retiring: Vec<Retiring>,
     pending: Vec<Pending>,
     terminals: BTreeMap<u32, Terminal>,
-    /// Child ended, master not at EOF: drain, then stop.
+    /// Terminals whose child ended but whose master is not at end of file
+    /// yet: read what the child printed, then stop reading.
     ending: Vec<u32>,
     /// Terminals with `closing` set.
     closing: usize,
-    /// Next pump's round-robin start channel.
+    /// The next pump starts at the first sending terminal at or after this
+    /// channel (round robin).
     pump_cursor: u32,
     /// The soft `RLIMIT_NOFILE` children get back.
     child_open_file_limit: Option<u64>,
     /// No terminal and no link since this time.
     idle_since: Option<Instant>,
     idle_exit: Duration,
-    /// Unlinked this long ends all terminals (DEV/debug/test builds);
-    /// `None`: never (D1).
+    /// End every terminal once no daemon was linked for this long (a DEV
+    /// build's, debug build's or test's grace, as its terminal hosts get);
+    /// `None`: never (normal installs, decision D1).
     orphan_grace: Option<Duration>,
     /// Terminals and no daemon link since this time.
     orphan_since: Option<OrphanSince>,
-    /// `holder.token` ([`crate::TOKEN_FILE_ENV`]); gone or foreign, an
-    /// orphan ends after [`UNADOPTABLE_GRACE`].
+    /// The session's `holder.token` file ([`crate::TOKEN_FILE_ENV`]): while
+    /// orphaned, a holder whose file is gone or names another token can
+    /// never be linked again, and ends its terminals after
+    /// [`UNADOPTABLE_GRACE`] instead of the orphan grace.
     token_file: Option<PathBuf>,
-    /// Last `token_file` read: when, adoptable.
+    /// The last read of `token_file`: when, and whether it could still
+    /// adopt this holder. Read at most every [`TOKEN_FILE_RECHECK`].
     token_checked: Option<(Instant, bool)>,
     /// Orphaned and unadoptable since this time.
     unadoptable_since: Option<OrphanSince>,
@@ -327,15 +402,20 @@ pub struct Holder {
     sigchld: OwnedFd,
 }
 
-/// Unadoptable orphan's grace (token file gone/foreign). CI deletes
-/// Nightly state roots; week-long [`crate::ABANDONED_GRACE`] kept ~119
-/// shells/run, five filled a Mac's ptys (ptmx_max 511, 2026-11-27).
+/// How long an orphaned holder whose session's token file is gone (or names
+/// another token) keeps its terminals: no daemon can link it again, so it
+/// waits only out a token file being rewritten. CI runs a Nightly from a
+/// state root under the job's temp folder and deletes it; the week of
+/// [`crate::ABANDONED_GRACE`] then kept ~119 shells per run, and five runs
+/// used every pty of a CI Mac (kern.tty.ptmx_max 511, 2026-11-27).
 pub const UNADOPTABLE_GRACE: Duration = Duration::from_secs(60);
 
 /// How often an orphaned holder reads its token file.
 const TOKEN_FILE_RECHECK: Duration = Duration::from_secs(10);
 
-/// False only when gone or naming another token; read errors adopt.
+/// Whether the token file at `path` still names `token`: `false` only when
+/// it is gone, or holds another well-formed token. Any other read failure
+/// (a permission, an I/O error) keeps the holder adoptable.
 pub(crate) fn token_file_adopts(path: &Path, token: &[u8; 32]) -> bool {
     match std::fs::read_to_string(path) {
         Ok(text) => crate::parse_token(text.trim()).is_none_or(|found| &found == token),
@@ -359,7 +439,9 @@ extern "C" fn on_sigchld(_: libc::c_int) {
     wake_loop();
 }
 
-/// Only init/launchd's SIGTERM (logout) ends the holder, not group kills.
+/// SIGTERM ends the holder only when launchd (or init) sends it, at logout
+/// or shutdown. A daemon's exit, a test or a cleanup script that signals
+/// the whole group cannot end the shells.
 extern "C" fn on_sigterm(_: libc::c_int, info: *mut libc::siginfo_t, _: *mut libc::c_void) {
     if info.is_null() {
         return;
@@ -441,32 +523,38 @@ impl Holder {
         })
     }
 
-    /// Children's soft `RLIMIT_NOFILE` (cmux's own).
+    /// Give every child this soft `RLIMIT_NOFILE` (the one cmux started
+    /// with); `None` keeps the holder's own.
     pub fn set_child_open_file_limit(&mut self, soft: Option<u64>) {
         self.child_open_file_limit = soft;
     }
 
-    /// Default [`IDLE_EXIT`].
+    /// Exit after `idle` with no terminal and no daemon link
+    /// (default [`IDLE_EXIT`]).
     pub fn set_idle_exit(&mut self, idle: Duration) {
         self.idle_exit = idle;
     }
 
-    /// `None` (default): never.
+    /// End every terminal after `grace` with no daemon link (`None`, the
+    /// default: never).
     pub fn set_orphan_grace(&mut self, grace: Option<Duration>) {
         self.orphan_grace = grace;
     }
 
-    /// `None` (default): only the orphan grace applies.
+    /// The session's token file ([`crate::TOKEN_FILE_ENV`]); `None`, the
+    /// default: only the orphan grace ends an orphan's terminals.
     pub fn set_token_file(&mut self, path: Option<PathBuf>) {
         self.token_file = path;
     }
 
-    /// For tests; capped at the default.
+    /// A shorter unadoptable grace (a test's); never longer than
+    /// [`UNADOPTABLE_GRACE`].
     pub fn set_unadoptable_grace(&mut self, grace: Duration) {
         self.unadoptable_grace = grace.min(UNADOPTABLE_GRACE);
     }
 
-    /// Token file still names our token (cached).
+    /// Whether a daemon can still link this holder: its token file (read at
+    /// most every [`TOKEN_FILE_RECHECK`]) still names its token.
     fn adoptable(&mut self, now: Instant) -> bool {
         let Some(path) = &self.token_file else { return true };
         if let Some((at, adoptable)) = self.token_checked
@@ -479,7 +567,8 @@ impl Holder {
         adoptable
     }
 
-    /// Serve until SIGTERM or idle; remove the socket.
+    /// Serve until launchd ends the holder or it has been idle for its idle
+    /// exit, then remove the socket file.
     pub fn run(&mut self) -> io::Result<()> {
         loop {
             self.turn()?;
@@ -527,8 +616,10 @@ impl Holder {
             }
         }
         let first_terminal = fds.len();
-        // EOF terminals stay out (POLLHUP forever); so do full ones with no
-        // input to write.
+        // A terminal at end of file stays out of the set: its master would
+        // report POLLHUP forever. So does one with no room while it has no
+        // input to write: the shell waits in its PTY until the daemon took
+        // the output.
         let mut chans = Vec::new();
         for (chan, terminal) in &self.terminals {
             if terminal.eof {
@@ -560,7 +651,8 @@ impl Holder {
         if revents(1) != 0 {
             self.reap();
         }
-        // Backward: swap_remove moves only handled ones.
+        // From the back, before anything adds to `retiring`: swap_remove
+        // moves only entries already handled.
         for index in (0..retiring_count).rev() {
             if revents(first_retiring + index) != 0
                 && self.retiring.get_mut(index).is_some_and(Retiring::write)
@@ -568,7 +660,8 @@ impl Holder {
                 self.retiring.swap_remove(index);
             }
         }
-        // A reaped child's pipe still holds its report.
+        // A child that was reaped wrote its report (or nothing) before it
+        // ended: its pipe has the answer even if `poll` saw the exit first.
         for (index, chan) in starts.iter().enumerate() {
             let reaped = self.terminals.get(chan).is_some_and(|terminal| terminal.status.is_some());
             if revents(first_start + index) != 0 || reaped {
@@ -593,7 +686,8 @@ impl Holder {
         {
             self.break_link(why);
         }
-        // Backward: swap_remove moves only handled ones.
+        // From the back: a handled connection leaves with swap_remove,
+        // which moves only connections already handled.
         for index in (0..pending_count).rev() {
             if revents(first_pending + index) != 0 {
                 self.read_pending(index);
@@ -608,7 +702,8 @@ impl Holder {
         self.pump();
         self.retire_closed();
         self.end_orphans(now);
-        // Last: only a turn frees descriptors.
+        // Last: only a turn frees a descriptor of the holder's, and this
+        // turn's work is done.
         if self.accept_stalled {
             self.accept();
         }
@@ -617,7 +712,9 @@ impl Holder {
         Ok(())
     }
 
-    /// Past the orphan grace, CLOSE all terminals (2 s SIGKILL); then idle exit.
+    /// With an orphan grace: once no daemon was linked for that long, hang
+    /// up every terminal (a CLOSE each, its 2 s SIGKILL grace too); the
+    /// ended ones are forgotten and the holder exits idle.
     fn end_orphans(&mut self, now: Instant) {
         let orphaned = self.link.is_none() && !self.terminals.is_empty();
         self.orphan_since = if orphaned {
@@ -657,7 +754,9 @@ impl Holder {
         self.retire_closed();
     }
 
-    /// Output past credit doesn't count: it waits for an ACK.
+    /// Whether some attached terminal has output (or its EXIT) the link may
+    /// take now. Output past a terminal's credit does not count: it waits
+    /// for an ACK, not for the socket.
     fn unsent_output(&self, credit: bool) -> bool {
         self.terminals.values().any(|terminal| terminal.sendable(credit))
     }
@@ -666,7 +765,8 @@ impl Holder {
         let kill = self.terminals.values().filter_map(|terminal| terminal.kill_at).min();
         let handshake = self.pending.iter().map(|pending| pending.deadline).min();
         let idle = self.idle_since.map(|since| since + self.idle_exit);
-        // Skip once all are hung up, or poll spins.
+        // Only while some terminal is still to be hung up: a past deadline
+        // must not spin `poll` while the closed ones end.
         let orphan = self
             .orphan_since
             .zip(self.orphan_grace)
@@ -675,7 +775,8 @@ impl Holder {
                 let now = Instant::now();
                 now + grace.saturating_sub(since.elapsed_at(now, SystemTime::now()))
             });
-        // Wake to reread the token, or to end terminals.
+        // An orphan with a token file wakes to read it again, and once it is
+        // unadoptable, to end its terminals on time.
         let open = self.terminals.values().any(|terminal| !terminal.closing);
         let unadoptable = self.unadoptable_since.filter(|_| open).map(|since| {
             let now = Instant::now();
@@ -693,13 +794,18 @@ impl Holder {
             .min()
     }
 
-    /// Queue new connections in `pending` until they authenticate.
+    /// Take new connections. They wait in `pending` until they authenticate;
+    /// the attached daemon keeps its link meanwhile.
     ///
-    /// On Linux an accept failing for lack of descriptors (EMFILE, ENFILE)
-    /// or kernel memory leaves the connection queued and would spin the
-    /// loop. So stop polling the listener ([`Self::accept_stalled`]) and
-    /// retry at each turn's end: only a turn frees a descriptor, so no timer
-    /// is needed.
+    /// An accept that fails for a want of the holder's (no descriptor left:
+    /// EMFILE, ENFILE; no kernel memory) leaves its connection queued on
+    /// Linux, so the listener would report it again at once and the loop
+    /// would spin for as long as the holder is full. The holder then stops
+    /// polling the listener ([`Self::accept_stalled`]) and tries again at
+    /// the end of each turn: a descriptor of its own frees only in a turn
+    /// (a terminal forgotten, a link, pending connection or retiring link
+    /// dropped), so it takes the connection on the first turn after one
+    /// did, with no timer and no wakeup of its own.
     fn accept(&mut self) {
         self.accept_stalled = false;
         loop {
@@ -721,7 +827,8 @@ impl Holder {
                 continue;
             }
             wire::tune_socket(stream.as_raw_fd());
-            // No cap: dropping the oldest lost a daemon behind slow ones.
+            // Every connection waits its HANDSHAKE: one descriptor each, on a socket only
+            // this user reaches. A cap that dropped the oldest lost a daemon behind slow ones.
             self.pending.push(Pending {
                 stream,
                 reader: wire::Reader::default(),
@@ -730,8 +837,10 @@ impl Holder {
         }
     }
 
-    /// A HELLO with the owner token becomes the link; anything else is
-    /// dropped, the current link kept.
+    /// Read a connection that has not authenticated. Its first frame must
+    /// be a HELLO with the owner token: then it becomes the daemon link
+    /// (replacing the old one), else it is dropped. Anything else keeps
+    /// the attached daemon's link as it was.
     fn read_pending(&mut self, index: usize) {
         let Some(pending) = self.pending.get_mut(index) else { return };
         match pending.reader.fill(pending.stream.as_raw_fd()) {
@@ -761,16 +870,22 @@ impl Holder {
             }
             Err(code) => code,
         };
-        // Best effort: the peer may be gone.
+        // Best effort: the refused peer may already be gone, and dropping
+        // it closes the connection either way.
         let payload = Out::default().u16(Kind::Hello as u16).u16(code).0;
         let frame = wire::encode(Kind::Error, 0, &payload);
         let _ = wire::send_with_fds(pending.stream.as_raw_fd(), &frame, &[]);
     }
 
-    /// The replaced daemon always hears SUPERSEDED ([`Retiring`]).
+    /// Make an authenticated connection the daemon link. The daemon it
+    /// replaces always hears SUPERSEDED, however much was queued for it
+    /// ([`Retiring`]), so it does not take the holder back.
     fn promote(&mut self, pending: Pending, version: u16, listing: Listing) {
-        // Unread frames of a dead daemon: a lost link (strike), not a takeover;
-        // a post-crash restart's HELLO can arrive in that same turn.
+        // A daemon that died with frames still unread (its last ACKs) ended
+        // before this one connected: its end is a lost link (a strike, the
+        // poison pill), not a takeover. A restart after a parser crash
+        // connects at once, so the holder can see the new HELLO in the turn
+        // that still reads the dead link's last bytes.
         if self.link_ended() {
             self.drop_link(LinkDrop::Lost);
         }
@@ -806,9 +921,12 @@ impl Holder {
         }
     }
 
-    /// End a broken link. A live peer ([`LinkBreak::Fault`]) gets ERROR
-    /// `NO_DESCRIPTORS`/`BAD_PAYLOAD`, chan 0, kind [`wire::STREAM_FAULT`],
-    /// after any partial frame. Only a lost link strikes.
+    /// End the link reading it found broken. A daemon that is still there
+    /// (a [`LinkBreak::Fault`]) hears why: ERROR `NO_DESCRIPTORS` when the
+    /// holder could not take the descriptors it passed, `BAD_PAYLOAD` when
+    /// its bytes were not frames of the wire, on channel 0 with request
+    /// kind [`wire::STREAM_FAULT`], after the frame its socket had taken
+    /// part of. Only a lost link counts a strike.
     fn break_link(&mut self, why: LinkBreak) {
         match why {
             LinkBreak::Lost => {
@@ -826,8 +944,10 @@ impl Holder {
         }
     }
 
-    /// Forget and return the link. Only a lost link strikes its streamed
-    /// terminals (poison pill).
+    /// Forget the link and return it (dropping it closes it). A link that
+    /// was lost counts a strike against each terminal it was streaming (the
+    /// poison pill); a DETACH before it ended, another daemon taking the
+    /// holder, or a stream the holder could not read on, does not.
     fn drop_link(&mut self, why: LinkDrop) -> Option<Link> {
         let link = self.link.take()?;
         let now = Instant::now();
@@ -854,8 +974,10 @@ impl Holder {
         self.drain_link_frames()
     }
 
-    /// True if the link ended or broke. Stops at a would-block or after
-    /// [`LINK_END_READS`] reads (a writer is alive).
+    /// Read and handle what the link has buffered, up to its end: true when
+    /// it ended or broke. A live link stops at the first read that would
+    /// block, or after [`LINK_END_READS`] reads (a daemon that keeps
+    /// writing is alive).
     fn link_ended(&mut self) -> bool {
         for _ in 0..LINK_END_READS {
             let Some(link) = self.link.as_mut() else { return false };
@@ -873,7 +995,8 @@ impl Holder {
         false
     }
 
-    /// Error: why the link ends.
+    /// Handle every complete frame the link has buffered; an error says
+    /// why the link ends.
     fn drain_link_frames(&mut self) -> Result<(), LinkBreak> {
         loop {
             let Some(link) = self.link.as_mut() else { return Ok(()) };
@@ -886,7 +1009,8 @@ impl Holder {
         }
     }
 
-    /// An error ends the link.
+    /// Handle one frame from the authenticated daemon. An error ends the
+    /// link.
     fn handle(&mut self, frame: Frame) -> Result<(), LinkBreak> {
         let (raw_kind, chan) = (frame.kind, frame.chan);
         let result = match Kind::from_u16(raw_kind) {
@@ -923,8 +1047,6 @@ impl Holder {
                 self.queue(Kind::Pong, 0, &frame.payload, Vec::new());
                 Ok(())
             }
-            Some(Kind::SuspendNotice) => self.suspend_notice(&frame.payload),
-            Some(Kind::Resumed) => self.resumed(&frame.payload),
             _ => Err((error_code::UNKNOWN_KIND, "unknown kind".to_string())),
         };
         if let Err((code, message)) = result {
@@ -934,7 +1056,8 @@ impl Holder {
         Ok(())
     }
 
-    /// Agreed version, or the refusal code.
+    /// The wire version both peers speak, or the error code that refuses
+    /// the HELLO.
     fn check_hello(&self, payload: &[u8]) -> Result<u16, u16> {
         let mut input = In(payload);
         let (Ok(version), Ok(token)) = (input.u16(), input.array::<32>()) else {
@@ -949,9 +1072,11 @@ impl Holder {
         Ok(version.min(wire::VERSION))
     }
 
-    /// WELCOME list: master, plus ring if `rings` ([`wire::RING_VERSION`];
-    /// older ones could pass layout 2 to a layout-1 holder). No dup:
-    /// lists all when short of fds.
+    /// Every terminal for a new link's WELCOME, with its master and
+    /// (`rings`: a daemon of [`wire::RING_VERSION`]) its ring segment; an
+    /// older daemon gets no segment (it could hand a layout 2 segment to a
+    /// holder that knows only layout 1). No dup ([`Terminal::descriptors`]),
+    /// so a holder short of descriptors still lists every terminal with both.
     fn listing(&self, rings: bool) -> Listing {
         self.terminals
             .iter()
@@ -989,20 +1114,27 @@ impl Holder {
         let spawned = pty::spawn(&request, self.child_open_file_limit)
             .map_err(|error| (error_code::SPAWN_FAILED, error.to_string()))?;
         let mut terminal = Terminal::new(request.id, spawned.master, spawned.pid, true, 0);
-        // Until ATTACH (from 0), read as if attached.
+        // Until the daemon's ATTACH (from 0) arrives, read no more than an
+        // attached stream would.
         terminal.held = Some(terminal.ring.end());
         let (link, rings) = self.link.as_ref().map_or((0, false), |link| (link.id, link.rings));
         let custody = terminal.descriptors(rings);
-        // Insert now for the next ATTACH; silent until started.
+        // Known at once, so the ATTACH right behind the SPAWN finds it;
+        // nothing is sent for it until its child reported its start.
         terminal.starting = Some(Starting { start: spawned.start, custody, link });
         self.terminals.insert(chan, terminal);
         Ok(())
     }
 
-    /// A starting child reported ([`pty::Start::poll`]). Started: hang up
-    /// a pending CLOSE, send SPAWNED (custody fds) to the asking link.
-    /// Failed: ERROR SPAWN_FAILED, forget the terminal (child exits 127 or
-    /// is killed; reaped), also to a link that attached meanwhile.
+    /// A starting terminal's child reported ([`pty::Start::poll`]): once
+    /// its program runs, the hang-up of a CLOSE that came meanwhile, and
+    /// SPAWNED with the custody descriptors to the link that asked; when it could
+    /// not start, ERROR SPAWN_FAILED with what it
+    /// could not do, and the terminal is forgotten (the child exits 127, or
+    /// is killed when its report could not be read, and is reaped like any
+    /// other). The error also goes to a link that attached the terminal
+    /// meanwhile (a daemon that reconnected while it started), so its
+    /// stream ends instead of waiting for ever.
     fn finish_start(&mut self, chan: u32) {
         let Some(terminal) = self.terminals.get_mut(&chan) else { return };
         let Some(result) = terminal.starting.as_mut().and_then(|starting| starting.start.poll())
@@ -1015,7 +1147,9 @@ impl Holder {
         let asked = self.link.as_ref().is_some_and(|link| link.id == starting.link);
         match result {
             Ok(()) => {
-                // A CLOSE came while starting: hang up now (unless already reaped).
+                // A CLOSE came while it started and its SIGKILL is still
+                // due: the program runs now, with its own dispositions (a
+                // child reaped already is not signaled: its pid is free).
                 if terminal.closing && terminal.kill_at.is_some() && !reaped {
                     terminal.hang_up();
                 }
@@ -1067,10 +1201,14 @@ impl Holder {
             return Err((error_code::BAD_PAYLOAD, "adopt carried no descriptor".to_string()));
         };
         pty::set_nonblocking(master.as_raw_fd());
-        // Reuse the dead holder's ring: the daemon gets the unsent bytes. A
-        // segment that is not a ring or ends before `resume` (stale) gets a
-        // fresh ring: a stale one would number output below what the daemon
-        // parsed, and it would be dropped silently.
+        // The dead holder's ring, with every byte it read: the daemon
+        // re-attaches from where it is and gets the bytes nobody sent. Any
+        // other segment starts a fresh ring where the stream continues: one
+        // that is not a ring, and one that ends before `resume` (a stale
+        // segment, say the one the daemon kept after an earlier adoption fell
+        // back to a fresh ring it never heard of). Continuing a stale ring
+        // would number new output below what the daemon already parsed, and
+        // the daemon would drop it as received: a silent splice.
         let mut ring = with_ring
             .then(|| fds.next())
             .flatten()
@@ -1083,11 +1221,14 @@ impl Holder {
             ring.upgrade_layout();
         }
         let mut terminal = Terminal::with_ring(id, master, pid, false, ring);
-        // Until ATTACH, read as if attached from `resume`.
+        // The daemon ATTACHes right after its ADOPT: until then read no
+        // more than an attached stream from `resume` would.
         terminal.held = Some(resume);
         terminal.prologue = input.rest().to_vec();
         terminal.prologue_base = base;
-        // Name the ring this holder writes, so custody never passes a dead one.
+        // Tell the daemon which ring this holder writes (the one it was
+        // handed, or a fresh one), so the custody copy it hands the next
+        // holder is never one nobody writes.
         let adopted = (version >= wire::RING_VERSION).then(|| {
             let payload = Out::default().u64(terminal.ring.oldest()).u64(terminal.ring.end()).0;
             let fds: Vec<Arc<OwnedFd>> = terminal.ring.segment().cloned().into_iter().collect();
@@ -1101,9 +1242,12 @@ impl Holder {
         Ok(())
     }
 
-    /// Stream from `from`; with [`wire::FLAG_WITH_PROLOGUE`] the prologue
-    /// first. Poison pill skips the ring tail. Credit counts from the
-    /// parsed offset (v5).
+    /// Stream a terminal to the link from `from`. With
+    /// [`wire::FLAG_WITH_PROLOGUE`] (a restarted daemon) the prologue goes
+    /// first and the stream starts at its base; a terminal whose streams
+    /// keep ending without DETACH skips its ring tail (the poison pill).
+    /// The credit counts from the offset the daemon says it parsed (version
+    /// 5), so bytes it received and has not parsed stay in the window.
     fn attach(&mut self, chan: u32, flags: u16, payload: &[u8]) -> Result<(), (u16, String)> {
         let mut input = In(payload);
         let from = input.u64().map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
@@ -1116,13 +1260,16 @@ impl Holder {
         if with_prologue && !terminal.prologue.is_empty() {
             let payload = Out::default().u64(terminal.prologue_base).bytes(&terminal.prologue).0;
             frames.push(wire::encode_flagged(Kind::Data, wire::FLAG_PROLOGUE, chan, &payload));
-            // Prologue covers the ring up to its base.
+            // The prologue is the screen at its base: the ring before it
+            // would replay twice.
             start = start.max(terminal.prologue_base.min(end));
         } else if from < oldest {
             frames.push(wire::encode(Kind::Gap, chan, &Out::default().u64(from).u64(oldest).0));
         }
         if with_prologue && terminal.poisoned(Instant::now()) {
-            // Poison pill: two quick link ends parsing this; skip the tail (GAP).
+            // Twice within a few seconds a daemon's link ended while it
+            // parsed this terminal: its ring tail may be what crashes the
+            // parser. Restore without it (the daemon hears a GAP).
             if end > start {
                 frames.push(wire::encode(Kind::Gap, chan, &Out::default().u64(start).u64(end).0));
             }
@@ -1131,8 +1278,11 @@ impl Holder {
         }
         terminal.sent = Some(start);
         terminal.held = None;
-        // Unparsed `from - parsed` counts against the window: the ring holds
-        // at most window + UNSENT_HIGH_WATER past it.
+        // The `from - parsed` bytes the daemon holds unparsed count against
+        // its window (moved past a GAP with the stream): after an adoption
+        // or a resume the holder sends at most the window past what the
+        // daemon parsed, and the ring never holds more than the window plus
+        // UNSENT_HIGH_WATER past it.
         terminal.acked = match parsed {
             Some(parsed) => start.saturating_sub(from.saturating_sub(parsed.min(from))),
             None => start,
@@ -1146,7 +1296,8 @@ impl Holder {
         Ok(())
     }
 
-    /// Keep the newest in-range VT replay as prologue.
+    /// Keep a newer VT replay of the daemon's screen as the terminal's
+    /// prologue. An older one, or one past the ring's end, is ignored.
     fn snapshot(&mut self, chan: u32, payload: &[u8]) -> Result<(), (u16, String)> {
         let mut input = In(payload);
         let base = input.u64().map_err(|error| (error_code::BAD_PAYLOAD, error.to_string()))?;
@@ -1186,7 +1337,9 @@ impl Holder {
         let was_closing = terminal.closing;
         terminal.closing = true;
         if terminal.ended() {
-            // Attached: `retire_closed` forgets it after its EXIT; else now.
+            // An attached daemon still has to get the rest of its output
+            // and its EXIT: `retire_closed` forgets it after the pump sent
+            // them. Otherwise it goes now.
             let exit_pending = terminal.sent.is_some() && !terminal.exit_sent;
             if !exit_pending {
                 self.terminals.remove(&chan);
@@ -1198,8 +1351,10 @@ impl Holder {
             }
             return Ok(());
         }
-        // Unexec'd child: holder dispositions, maybe no group; hang up in
-        // [`Self::finish_start`]. The SIGKILL reaches it anyway.
+        // A child that has not run its program yet still has the holder's
+        // signal dispositions (the hang-up ignored) and may lead no group
+        // yet: its hang-up goes once the program runs ([`Self::finish_start`]),
+        // and the grace's SIGKILL reaches it whatever stage it is at.
         if terminal.starting.is_none() {
             terminal.hang_up();
         }
@@ -1227,14 +1382,21 @@ impl Holder {
         }
     }
 
-    /// Read the master (non-blocking) into the ring: at most its room and
-    /// [`READ_PER_TURN`] per wakeup. The ring is a shared segment the daemon
-    /// dups, so a holder crash loses no read byte.
+    /// Read the master (non-blocking) straight into the ring: at most the
+    /// terminal's room, and at most [`READ_PER_TURN`] per wakeup. Each read
+    /// is in the ring (a shared segment the daemon keeps a dup of) the
+    /// moment it returns, so a holder crash loses no byte it read.
     ///
-    /// After a short read, a zero-timeout `poll` checks for more first,
-    /// skipping the `EAGAIN` read (one per keystroke echo): each ring read
-    /// publishes `reading`, so a holder killed in it left a false loss
-    /// marker, and the daemon put a CAN there, often mid-escape.
+    /// After a read that returned less than its room, the master is asked
+    /// whether it has more (a zero-timeout `poll`) before another read
+    /// starts: the read that would only say `EAGAIN` (the last one of
+    /// nearly every turn, one per keystroke echo) is never made. Every ring
+    /// read publishes `reading` before it starts, so a holder killed inside
+    /// such a read left a marker for a loss that did not happen, and the
+    /// daemon put a CAN at that read boundary, often inside an escape
+    /// sequence. A read is now made only when the master is readable, so a
+    /// marker names a read that could take bytes. A flood still reads the
+    /// whole turn's share in one turn.
     fn read_terminal(&mut self, chan: u32) -> ReadEnd {
         let Some(terminal) = self.terminals.get_mut(&chan) else { return ReadEnd::Eof };
         let mut read = 0;
@@ -1274,8 +1436,10 @@ impl Holder {
         }
     }
 
-    /// A dead child ends its terminal once its output is read; PTY-holding
-    /// jobs or daemon dups can't delay it.
+    /// A child that ended ends its terminal once the holder read what it
+    /// printed, as on the local path: a background job that still holds
+    /// the PTY open does not keep the terminal, and no master dup the
+    /// daemon holds can delay the end.
     fn finish_ending(&mut self) {
         if self.ending.is_empty() {
             return;
@@ -1357,7 +1521,8 @@ impl Holder {
         }
     }
 
-    /// Forget ended closed terminals once EXIT went out.
+    /// Forget closed terminals that ended, once an attached daemon got
+    /// their EXIT. Nothing else frees a terminal no daemon claims.
     fn retire_closed(&mut self) {
         if self.closing == 0 {
             return;
@@ -1370,9 +1535,11 @@ impl Holder {
         self.closing = self.terminals.values().filter(|terminal| terminal.closing).count();
     }
 
-    /// Queue DATA (EXIT after the last byte) and write. Round robin from
-    /// the last start, equal shares, so a quiet echo never waits on lower
-    /// channels.
+    /// Make DATA (and EXIT after the last byte) for the attached daemon,
+    /// then write what the link takes. Each pump starts at the terminal
+    /// after the one the last pump started at and gives every terminal
+    /// with output an equal share of the queue, so a quiet terminal's echo
+    /// never waits for the lower channels to run dry.
     fn pump(&mut self) {
         let Some(link) = self.link.as_mut() else { return };
         let credit = link.credit;
@@ -1393,7 +1560,8 @@ impl Holder {
             for chan in after.iter().chain(before) {
                 let Some(terminal) = self.terminals.get_mut(chan) else { continue };
                 let Some(mut sent) = terminal.sent else { continue };
-                // Ring-dropped unsent bytes become a GAP.
+                // Never splice output silently: bytes the ring dropped
+                // before they were sent are a GAP the daemon hears about.
                 let oldest = terminal.ring.oldest();
                 if sent < oldest {
                     let gap = Out::default().u64(sent).u64(oldest).0;
@@ -1449,7 +1617,9 @@ impl Holder {
         }
     }
 
-    /// Write until would-block: partial frame, small, bulk. False: lost.
+    /// Write queued frames until the socket would block: a frame the
+    /// socket took part of first, then small frames, then bulk. False when
+    /// lost.
     fn flush_link(&mut self) -> bool {
         let Some(link) = self.link.as_mut() else { return true };
         loop {
@@ -1519,8 +1689,12 @@ impl Terminal {
         }
     }
 
-    /// Master, plus the shared ring segment if `rings`. Shared handles,
-    /// not dups: open until the frame is written, and cost no descriptor.
+    /// What a frame passes a daemon for this terminal: the master, then
+    /// (with `rings`, when the ring is shared) the ring segment. Handles
+    /// shared with the terminal, not dups: the frame keeps both open until
+    /// its first byte is written, even if the terminal is forgotten before,
+    /// and making them costs the holder no descriptor, so a holder short of
+    /// descriptors never lists or answers a SPAWN without one.
     fn descriptors(&self, rings: bool) -> Vec<Arc<OwnedFd>> {
         let mut fds = vec![self.master.clone()];
         if rings && let Some(segment) = self.ring.segment() {
@@ -1529,14 +1703,18 @@ impl Terminal {
         fds
     }
 
-    /// Child gone (or adopted) and output drained; never before its start
-    /// report (a failed start isn't ended).
+    /// The child ended (or, adopted, cannot be waited for) and no more
+    /// output will be read. Never before the child reported its start: a
+    /// terminal whose child could not start is forgotten with an error, not
+    /// ended.
     fn ended(&self) -> bool {
         self.starting.is_none() && self.eof && (self.status.is_some() || !self.own_child)
     }
 
-    /// Readable now: attached or held, up to [`UNSENT_HIGH_WATER`]
-    /// unsent; else unbounded (ring keeps newest).
+    /// Bytes the holder may read from the master now. Attached (or adopted
+    /// and waiting for its ATTACH), at most [`UNSENT_HIGH_WATER`] bytes wait
+    /// unsent; unattached, the ring keeps the newest bytes and reading never
+    /// stops.
     fn room(&self) -> usize {
         match self.sent.or(self.held) {
             Some(sent) => {
@@ -1547,12 +1725,15 @@ impl Terminal {
         }
     }
 
-    /// Credit limit when acking (wire v2).
+    /// Offset the attached daemon may be sent up to: its credit, when it
+    /// acknowledges (wire version 2).
     fn send_limit(&self, credit: bool) -> u64 {
         if credit { self.acked.saturating_add(wire::CREDIT_WINDOW) } else { u64::MAX }
     }
 
-    /// A GAP, credited output or EXIT is due; nothing before SPAWNED.
+    /// Whether the attached daemon may be sent something now: a GAP, output
+    /// within its credit, or the EXIT after the last byte. Nothing before
+    /// its SPAWNED: its child has not reported its start yet.
     fn sendable(&self, credit: bool) -> bool {
         self.starting.is_none()
             && self.sent.is_some_and(|sent| {
@@ -1563,15 +1744,19 @@ impl Terminal {
             })
     }
 
-    /// SIGHUP, then SIGTERM, to its groups.
+    /// Hang up the terminal's groups: SIGHUP, then SIGTERM
+    /// ([`pty::signal_terminal`]).
     fn hang_up(&self) {
         for signal in [libc::SIGHUP, libc::SIGTERM] {
             pty::signal_terminal(self.pid, self.master.as_raw_fd(), signal);
         }
     }
 
-    /// Signal the unexec'd child directly: before `setsid` it leads no group,
-    /// so group signals miss it. Unreaped, its pid is still ours.
+    /// Send `signal` to the child itself while it has not run its program
+    /// yet: before its `setsid` it leads no group and the PTY has no
+    /// foreground group, so a group signal misses it (a CLOSE or SIGNAL
+    /// right behind its SPAWN). It is this holder's own child and is not
+    /// reaped yet, so its pid is still its own.
     fn signal_starting_child(&self, signal: libc::c_int) {
         if self.starting.is_some() && self.status.is_none() {
             // SAFETY: signals this holder's own child, not reaped yet.
@@ -1601,7 +1786,8 @@ fn pollfd(fd: RawFd, events: libc::c_short) -> libc::pollfd {
     libc::pollfd { fd, events, revents: 0 }
 }
 
-/// Non-blocking check: bytes or closed slaves.
+/// Whether a read of `master` would not block now: it has bytes, or its
+/// slaves closed (the read then reports the end). Never waits.
 fn readable_now(master: RawFd) -> bool {
     let mut fds = [pollfd(master, libc::POLLIN)];
     loop {
@@ -1654,9 +1840,6 @@ fn peer_uid(fd: RawFd) -> Option<libc::uid_t> {
     } == 0;
     ok.then_some(cred.uid)
 }
-
-#[path = "holder_suspend.rs"]
-mod suspend_frames;
 
 #[cfg(test)]
 #[path = "holder_orphan_since_tests.rs"]

@@ -186,7 +186,7 @@
 }
 .cmux-app-scene-circle,
 .cmux-app-scene-capsule {
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
 }
 .cmux-app-scene-roundedrectangle {
   border-radius: var(--grid-base);
@@ -516,7 +516,7 @@
   width: 100%;
   height: var(--grid-base);
   overflow: hidden;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   background: var(--agent-control);
 }
 .cmux-app-scene-progress-fill {

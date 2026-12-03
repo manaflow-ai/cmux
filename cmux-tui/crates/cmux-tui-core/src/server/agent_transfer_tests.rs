@@ -237,7 +237,7 @@ fn the_remote_relay_denies_every_agent_transfer_verb() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let client = mux.control_clients().register(ClientTransport::Remote, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Remote, writer.clone());
     for frame in every_verb(surface, &home.text("work/project")) {
         assert!(remote_relay::gate::check_frame(&frame.to_string()).is_err());
         remote_relay::handle_frame(&mux, client, &frame.to_string(), &writer);
@@ -255,10 +255,10 @@ fn every_verb_is_refused_on_every_untrusted_connection() {
     let surface = agent_tab(&mux, Some(SESSION));
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     // A Unix connection that carries a paired install's link stamp is remote.
     mux.record_remote_check("inst_peer").unwrap();
-    let stamped = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let stamped = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let peer = crate::remote_relay_state::LinkPeer {
         install: "inst_peer".into(),
         user: "42".into(),

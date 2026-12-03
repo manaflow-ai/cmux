@@ -68,7 +68,5 @@ export function usePendingShown(delivery: PromptDelivery | undefined, queued = f
 
 /// What a prompt still on its way says: the one sentence its footer shows.
 export function pendingLabel(delivery: PromptDelivery): StringKey {
-  // A send that wakes its paused Cloud machine says so at once (cloudWake.ts; lost in #57226's merge, cmux#66354).
-  if (delivery.waitingForMachine) return "composer.heldForWake";
   return delivery.waitingForHost ? "prompt.delivery.whenReady" : "prompt.delivery.sending";
 }

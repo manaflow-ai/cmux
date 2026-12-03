@@ -112,7 +112,7 @@ fn a_host_call_is_refused_from_remote_links_and_with_bad_params() {
     // A WebSocket or remote link is never a process on this machine.
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound: outbound.clone(), control: None });
-    let websocket = mux.control_clients().register(ClientTransport::WebSocket, writer.clone());
+    let websocket = mux.control_clients.register(ClientTransport::WebSocket, writer.clone());
     let frame = json!({"id":1,"cmd":"agent-session-host-call","agent_session":SESSION,
         "operation":"workspace.rename","params":{"name":"x"}});
     assert_eq!(

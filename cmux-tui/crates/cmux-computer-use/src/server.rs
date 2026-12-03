@@ -405,7 +405,7 @@ fn submit_call(shared: &Arc<Shared>, session: &str, run: impl FnOnce() + Send + 
         shared.lanes.submit(&session, move || {
             let attached = lock(&expiry.attached);
             let mut detached = lock(&expiry.detached);
-            if detached.take_expiry(&ended, ticket) && attached.get(&ended).is_none_or(|n| *n == 0)
+            if detached.take_expiry(&ended, ticket) && !attached.get(&ended).is_some_and(|n| *n > 0)
             {
                 expiry.engine.end_session(&ended);
             }

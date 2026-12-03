@@ -4,7 +4,6 @@ import CmuxNextApps
 import CmuxNextCompat
 public import CmuxNextDesign
 import CmuxNextHome
-import CmuxNextHomeModel
 public import CmuxNextHomeEngine
 public import CmuxNextSidebar
 import Foundation
@@ -133,9 +132,8 @@ public final class ChiefSidebar {
     /// Whether Home's list dots the Chief's conversation `chief`: one of `home`'s unread conversations (unread
     /// messages or Mark as Unread, never a muted one). Read in the status observation, so a change re-yields.
     public static func isUnread(_ chief: String?, in home: HomeSidebarSource) -> Bool {
-        nonisolated struct Request: Encodable { var chief: String?; var unread: [String] }
-        let request = Request(chief: chief, unread: home.unreadConversations.map(\.rawValue))
-        return SidebarRules.call("chief_sidebar_is_unread", request, fallback: false)
+        guard let chief else { return false }
+        return home.unreadConversations.contains { $0.rawValue == chief }
     }
 
     /// The Home item's look: it is the Chief (the person, 2026-11-20: "replace home with chief"; David Beyer: the
@@ -149,8 +147,7 @@ public final class ChiefSidebar {
         (info.title, info.symbol, info.icon, info.favicon) = (home.title, home.symbol, home.icon, nil)
         decorate(&info)
         // The top row dots for any of the person's unread chats (the Chief's own among them), not only the Chief's.
-        nonisolated struct Request: Encodable { var homeUnread: Int }
-        info.unreadDot = SidebarRules.call("chief_sidebar_home_dot", Request(homeUnread: homeUnread), fallback: homeUnread > 0)
+        info.unreadDot = homeUnread > 0
     }
 
     /// Whether a click on an item with `ref` opens the Chief's chat (``openAction``): the Home item, app or built-in,
@@ -161,10 +158,10 @@ public final class ChiefSidebar {
     /// subagent fold on any item but the Chief, Archive on a band tile (`isTile`: Pinned, custom and app
     /// sections draw no dimmed look; plans/cmux-next/archiving-DESIGN.md).
     public static func menuRemovals(isApp: Bool, isChief: Bool, isTile: Bool = false) -> Set<ActionID> {
-        nonisolated struct Request: Encodable { var isApp: Bool; var isChief: Bool; var isTile: Bool }
-        let ids: [String] = SidebarRules.call("chief_sidebar_menu_removals",
-                                              Request(isApp: isApp, isChief: isChief, isTile: isTile), fallback: [])
-        return Set(ids.map(ActionID.init(rawValue:)))
+        var removed: Set<ActionID> = isApp ? [] : ["sidebar.item.hideApp"]
+        if !isChief { removed.insert(toggleIdleAction) }
+        if isTile { removed.insert("sidebar.item.toggleArchive") }
+        return removed
     }
 
     /// Binds Open Chief, Open Chief Subagent and the fold, and starts following the lanes into `status`.
@@ -258,30 +255,15 @@ public final class ChiefSidebar {
     /// - Returns: Whether the link showed or is opening something.
     public func openSubagentLink(session: String, chiefHost: String, registry: ActionRegistry, besideTab: String? = nil,
                                  reveal: ((String) -> Bool)? = nil) -> Bool {
-        guard let host else { return false }
-        // Rust's `chief_sidebar_link_plan` orders the steps; the app runs them.
-        let shown = host.tab(session, chiefHost)
-        let plan = SidebarRules.linkPlan(.init(chiefHost: chiefHost, appHost: host.chiefHost(), shown: shown != nil,
-                                               besideTab: besideTab, canOpenRight: host.openRight != nil,
-                                               canCheckKept: host.keeps != nil, opening: opening.contains(session)))
-        for step in plan.steps {
-            switch step {
-            case .reveal:
-                if let shown, (reveal ?? host.reveal)(shown) { return true }
-            case .openRight:
-                if let besideTab, let openRight = host.openRight, openRight(session, chiefHost, besideTab) { return true }
-            }
-        }
-        switch plan.then {
-        case .unhandled: return false
-        case .alreadyOpening: return true
+        guard let host, let appHost = host.chiefHost() else { return false }
+        if let shown = host.tab(session, chiefHost), (reveal ?? host.reveal)(shown) { return true }
+        if chiefHost == appHost, let besideTab, let openRight = host.openRight, openRight(session, chiefHost, besideTab) { return true }
         // No tab shows it (its spawn made no workspace, as when this Mac was out of PTYs): open
         // the workspace its spawn would have, a chat tab on its session (no PTY).
-        case .openHere: return openSubagent(session, chiefHost: chiefHost, registry: registry)
+        if chiefHost == appHost { return openSubagent(session, chiefHost: chiefHost, registry: registry) }
         // Another home: only a session its acpmux keeps, so a link cannot open an arbitrary id.
-        case .checkKept: break
-        }
-        guard let keeps = host.keeps, opening.insert(session).inserted else { return true }
+        guard let keeps = host.keeps else { return false }
+        guard opening.insert(session).inserted else { return true }
         // task-owner: one disk check, then one open
         Task { [weak self] in
             let kept = await keeps(session, chiefHost)
@@ -328,40 +310,5 @@ public final class ChiefSidebar {
 extension ChiefSidebar.Status {
     init(_ status: (activity: StatusIndicatorState, badge: Int?), unread: Bool = false) {
         self.init(activity: status.activity, badge: status.badge, unread: unread)
-    }
-}
-
-/// The sidebar's Chief rules (cmux-home-rules `dock.chief_sidebar_*`). A failure (the linked library
-/// without the op, a reply that does not decode) stops a debug build and returns `fallback` in a release one.
-nonisolated enum SidebarRules {
-    static func call<In: Encodable, Out: Decodable>(_ name: String, _ input: In, fallback: @autoclosure () -> Out) -> Out {
-        do {
-            return try HomeRules.call("dock.\(name)", input)
-        } catch {
-            assertionFailure(String(describing: error))
-            return fallback()
-        }
-    }
-
-    /// `openSubagentLink`'s request (`dock::chief_sidebar::LinkRequest`).
-    nonisolated struct LinkRequest: Encodable {
-        var chiefHost: String
-        var appHost: String?
-        var shown: Bool
-        var besideTab: String?
-        var canOpenRight: Bool
-        var canCheckKept: Bool
-        var opening: Bool
-    }
-
-    nonisolated struct LinkPlan: Decodable {
-        nonisolated enum Step: String, Decodable { case reveal, openRight }
-        nonisolated enum Then: String, Decodable { case unhandled, openHere, alreadyOpening, checkKept }
-        var steps: [Step]
-        var then: Then
-    }
-
-    static func linkPlan(_ request: LinkRequest) -> LinkPlan {
-        call("chief_sidebar_link_plan", request, fallback: LinkPlan(steps: [], then: .unhandled))
     }
 }

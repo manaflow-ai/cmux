@@ -56,7 +56,7 @@ extension ActionRegistry {
             rows([.action("browserScreenshotPage"), .action("bookmark.manager"), .action("browser.extensions.manage")]),
             rows([.action("splitBrowserRight"), .action("toggleBrowserFocusMode"), .action("palette.browserOpenDefault"),
                   .action(chromium ? "browser.openInWebKit" : "browser.openInChromium")]),
-            rows([.action("tabGroup.create"), .choices("tabGroup.addTab")]),
+            rows([.action("tabGroup.create"), .action("tabGroup.addTab")]),
             footer,
         ]
         guard sections.contains(where: { !$0.isEmpty }) else { return nil }

@@ -152,7 +152,7 @@ fn the_daemons_ssh_runs_in_its_own_low_weight_scope() {
         ]
     );
     // Below the daemon's own weight, so its children never outrank it or the agents.
-    const { assert!(HELPER_WEIGHT < crate::daemon_priority::UNIT_WEIGHT) };
+    assert!(HELPER_WEIGHT < crate::daemon_priority::UNIT_WEIGHT);
     // A test (and a Mac, a terminal) runs the program itself.
     let (program, lead) = low_weight(std::ffi::OsStr::new("ssh"));
     assert_eq!((program.to_str(), lead.len()), (Some("ssh"), 0));

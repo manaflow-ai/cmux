@@ -61,8 +61,8 @@ struct CloudStartChat {
             if let refused = CloudStartCore().refusal(cloudDisabled: false, signedIn: true, requestedTeam: start.team, activeTeam: services.cloud.auth.teamID) { return AgentPaneReply.failure(code: refused, message: refused, details: nil, retryable: true, origin: "native") }
             // The copy's preflight (a read of the folder, no machine) runs beside Cloud first use's read below, not after it (cmux#45953).
             let folder = start.home || start.repository != nil ? nil : (start.cwd ?? tab.cwd).flatMap(CloudMoveFolder.init(chat:)).flatMap { $0.isTooBroad ? nil : $0 }
-            if start.allowsHybridStart, let tabs, let cli = services.cloud.move.cli, let flags = CloudHybridGUIStart.runsHere(.init(plan: services.cloudPlanID, signedIn: services.cloud.isSignedIn, cloudDisabled: !services.cloud.mayCallCloud, folder: folder != nil, repository: start.repository != nil, team: start.team != nil, replacesChat: start.replacesChat != nil, environment: start.environment != nil, harness: start.harness, catalog: await QuitAgents.environment(services)?.harnessCatalog(), attachments: !start.attachments.isEmpty), logger: services.cloud.logger) {
-                tabs.firstSessionWaits[tab.id] = { [logger = services.cloud.logger] session in CloudHybridGUIStart.begin(session: session, flags: flags, cli: cli, logger: logger) }; return AgentPaneReply.failure(code: CloudMachineCap.runHereCode, message: CloudMachineCap.runHereCode) }
+            if start.allowsHybridStart, let tabs, let cli = services.cloud.move.cli, CloudHybridGUIStart.runsHere(.init(plan: services.cloudPlanID, signedIn: services.cloud.isSignedIn, cloudDisabled: !services.cloud.mayCallCloud, folder: folder != nil, repository: start.repository != nil, team: start.team != nil, replacesChat: start.replacesChat != nil, environment: start.environment != nil, harness: start.harness, catalog: await QuitAgents.environment(services)?.harnessCatalog()), logger: services.cloud.logger) {
+                tabs.firstSessionWaits[tab.id] = { [logger = services.cloud.logger] session in CloudHybridGUIStart.begin(session: session, cli: cli, logger: logger) }; return AgentPaneReply.failure(code: CloudMachineCap.runHereCode, message: CloudMachineCap.runHereCode) }
             let preflight = folder.flatMap { folder in services.cloud.move.cli.map { CloudStartPreflight(root: folder.root, cli: CloudMoveCLI(binary: $0, timeout: services.cloud.move.timeout)) } }
             defer { preflight?.cancel() } // unused when the start ends before it, or takes another folder
             let account = services.cloud.account, setup = services.cloud.setup
@@ -92,7 +92,7 @@ struct CloudStartChat {
             // A failure a retry can help gets the card's Retry; a plan refusal keeps its code and the teams (CloudStartView).
             let plan = CloudMachineCreation.proRefusal(error) != nil
             if !plan, let move = error as? CloudMove.Failure { failed = .init(code: move.code, message: message, retryable: move.retry != nil || move.sendAgain) }
-            return AgentPaneReply.failure(code: plan ? "cloud_plan_required" : (error as? CloudMove.Failure)?.code ?? "cloud_start_failed", message: message, details: plan ? AgentPaneCloudMachines.Plan.requiredDetails(services.cloud.auth.planRefusalTeams) : CloudStartCore().paneSurfaceDetails(code: (error as? CloudMove.Failure)?.code, message: message), retryable: (error as? CloudMove.Failure).map { $0.retry != nil || $0.sendAgain } ?? false, origin: "native")
+            return AgentPaneReply.failure(code: plan ? "cloud_plan_required" : (error as? CloudMove.Failure)?.code ?? "cloud_start_failed", message: message, details: plan ? AgentPaneCloudMachines.Plan.requiredDetails(services.cloud.auth.planRefusalTeams) : nil, retryable: (error as? CloudMove.Failure).map { $0.retry != nil || $0.sendAgain } ?? false, origin: "native")
         }
     }
 
@@ -148,8 +148,8 @@ struct CloudStartChat {
             let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
             // The account may have changed while the machine connected: copy nothing then.
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-            let size = AgentPaneCloudStart.sizeText(machine.machine.size) // Remote approvals and GitHub login run in parallel beside the copy, awaited before the chat opens.
-            let copy: Copied = try await RemoteApprovalPreparations.owned({ [services] in async let carry: Void = { _ = await services.cloud.machineAPI.carryGitHubLogin(machine.machineID, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)) }(); let ready = await services.cloud.restartWithApprovalsIfIdle(machine, plan.madeForStart ? .daemonSaidSafe : .checkStatus) { account == services.cloud.account }; await carry; return ready }) {
+            let size = AgentPaneCloudStart.sizeText(machine.machine.size) // Remote approvals run beside the copy, awaited before the chat opens.
+            let copy: Copied = try await RemoteApprovalPreparations.owned({ [services] in _ = await services.cloud.machineAPI.carryGitHubLogin(machine.machineID, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings)); return await services.cloud.restartWithApprovalsIfIdle(machine, .checkStatus) { account == services.cloud.account } }) {
                 report(.init(name: "folder", folder: folderName, machine: name, size: size))
                 guard await CloudMoveFolder.isFolder(folder.root) else { throw CloudMoveFolder.Gone() } // removed while the machine came up
                 // Each copy goes to a new folder of the send's own, under its account as its pin; a retry whose
@@ -272,16 +272,16 @@ struct CloudStartChat {
         await AgentSessionAttachClient.trustCopiedFolder(cwd, sourceTrusted: trusted, surface: opened.surface.rawValue, ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon))
         // The agent the page's first send will start, warmed now beside the page's load and its first send (cmux#45953): after the copied folder's trust, which the daemon's prewarm checks as the start does. A background step, logged with its own time and kept off the send's steps.
         let credentials = services.cloud.agentCredentials, machineID = machine.machineID, logger = services.cloud.logger
-        CloudAgentPrewarm.begin(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode, claudeAuth: claudeAuth,
-                                supports: { daemon.supports($0) }, surface: opened.surface.rawValue,
+        CloudAgentPrewarm.begin(cwd: cwd, harness: start.harness, model: start.model, mode: start.mode,
+                                supports: { claudeAuth == nil && daemon.supports($0) }, surface: opened.surface.rawValue,
                                 endpoint: AgentTabRemoteHost.endpoint(on: daemon), ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink,
                                 permissionMode: services.agentTabs.startPermissionMode(), credentials: { [services, account = origin.account] in
             guard account == services.cloud.account else { throw CancellationError() }
             let credential = try await (choice.connectionID != nil
-                ? credentials.launchCredentialOrMachineRoute(for: choice, harness: start.harness, model: start.model)
+                ? credentials.launchCredential(for: choice, harness: start.harness, model: start.model)
                 : credentials.launchCredential(chat: opened.key, machine: machineID, harness: start.harness, model: start.model))
             guard account == services.cloud.account else { throw CancellationError() }
-            return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model, connection: credentials.credentialBinding($0) ?? $0.connectionID) }
+            return credential.map { .init(env: $0.env, endpoint: $0.endpoint, harness: $0.harness, model: $0.model ?? start.model) }
         }) { logger.info("cloud start prewarm: \($0, privacy: .public)") }
         if let gateway { _ = await gateway.value } // a first turn through this Mac's gateway waits for it here, after the tab, trust and prewarm
         try Self.checkAccount(origin.account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
@@ -302,11 +302,12 @@ struct CloudStartChat {
         guard let binary = services.cloud.move.cli else { throw ActionFailure(message: CloudStrings.noClient) }
         report(.init(name: "machine"))
         let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
-        let (machine, plan, claudeAuth) = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) { try await self.machine(for: start, from: origin, cli: cli, invocation: invocation) { await CloudChatPick(work: services.work).read(folder: nil, tab: tab) } }; timeline?.mark("machine")
+        let (machine, plan, claudeAuth) = try await CloudSizeLocked.naming(start.size, bytes: start.folderBytes) { try await self.machine(for: start, from: origin, cli: cli, invocation: invocation) { await CloudChatPick(work: services.work).read(folder: nil, tab: tab) } }
         return try await services.cloud.startGate.holding(machine.machineID, entered: true) { try await plan.releasing(sameAccount: { account == services.cloud.account }, delete: { try await cli.strandThenDelete(key: start.key, account: CloudStartCore().accountText(account), machine: machine.machineID) { try await services.cloud.deleteMachine($0) } }) { // a start that can't go on deletes its machine
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
-            // No harness login: remote approvals alone are prepared before the first prompt, beside the clone as a copy's are (they were awaited before it).
-            let cwd = try await RemoteApprovalPreparations.owned({ [services] in await services.cloud.restartWithApprovalsIfIdle(machine, plan.madeForStart ? .daemonSaidSafe : .checkStatus) { account == services.cloud.account } }) { defer { timeline?.mark("copy") }; return try await start.cloneRepository(on: .init(api: services.cloud.machineAPI, machineID: machine.machineID), machineName: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size), gitHubLogin: .init(carry: await services.cloud.machineAPI.carryGitHubLogin(machine.machineID, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings))), report: report) }; timeline?.mark("approvals")
+            // No harness login: remote approvals alone are prepared before the first prompt.
+            try await RemoteApprovalPreparations.owned({ [services] in await services.cloud.restartWithApprovalsIfIdle(machine, .checkStatus) { account == services.cloud.account } }) {}
+            let cwd = try await start.cloneRepository(on: .init(api: services.cloud.machineAPI, machineID: machine.machineID), machineName: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size), gitHubLogin: .init(carry: await services.cloud.machineAPI.carryGitHubLogin(machine.machineID, if: CloudNewWorkspaceSetting.useMyGitHubLogin(services.settings))), report: report)
             try Self.checkAccount(account, now: services.cloud.account, listCurrent: services.cloud.hasLoadedCurrentMachines)
             report(.init(name: "opening", machine: machine.machine.title, size: AgentPaneCloudStart.sizeText(machine.machine.size),
                          start: .init(environmentId: plan.environmentId, setup: plan.setup)))
@@ -369,8 +370,8 @@ extension CloudStartChat {
             guard let host = services?.agentTabs.host as? AcpmuxHost,
                   let environment = try? await host.readyEnvironment() else { return nil }
             let (changes, continuation) = AsyncStream.makeStream(of: Void.self, bufferingPolicy: .bufferingNewest(1))
-            let socket = environment.watchConnectionChanges(onEnd: { continuation.finish() },
-                                                            onReady: { continuation.yield(()) }) { continuation.yield(()) }
+            let socket = environment.watchConnections(onEnd: { continuation.finish() },
+                                                      onReady: { continuation.yield(()) }) { _ in continuation.yield(()) }
             continuation.onTermination = { _ in socket.cancel() }
             return changes
         }
@@ -379,9 +380,9 @@ extension CloudStartChat {
         services.cloud.setup.claudeMachines = { [weak services] in
             services.map { app in app.machines.cloud.filter { app.cloud.listedMachineIDs.contains($0.machineID) }.map(\.machine) } ?? []
         }
-        services.cloud.setup.readMachineLogin = { [weak services] id, agent in
-            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.isLive else { return false }
-            return await AgentSessionAttachClient.isAgentSignedIn(agent, endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
+        services.cloud.setup.readClaudeMachineLogin = { [weak services] id in
+            guard let machine = services?.machines.session(id), machine.effectiveStatus == .running, machine.daemon.liveIdentity != nil else { return false }
+            return await AgentSessionAttachClient.isClaudeSignedIn(endpoint: AgentTabRemoteHost.endpoint(on: machine.daemon),
                                                                   ownerLink: CloudMachineLinks(appLink: machine.appLink).ownerLink)
         }
         services.cloud.setup.machineHarnesses = { [weak services] id in

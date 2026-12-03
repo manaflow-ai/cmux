@@ -405,6 +405,6 @@ pub(crate) fn evict(dir: &Path, now: SystemTime, keep_for: Duration, keep_bytes:
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "ci_log_cache_tests.rs"]
 mod tests;

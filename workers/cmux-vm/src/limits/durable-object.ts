@@ -11,7 +11,7 @@ import type { GeneratedCreation, GeneratedCreationPage } from "../domain/generat
 import { DurableObject } from "cloudflare:workers";
 import type { AddressCensus } from "../upstream/address-census.ts";
 import { AddressReserve } from "./address-reserve.ts";
-import { CreateAdmissionQueue, type CreateAdmission, type CreateQueueSnapshot } from "./create-admission.ts";
+import { CreateAdmissionQueue, type CreateAdmission } from "./create-admission.ts";
 import {
   TenantLedger,
   type LedgerStorage,
@@ -54,7 +54,7 @@ export class TenantLimitsObject extends DurableObject {
    * `internal`: ours or a spare, which may not take the customer address reserve (limits/address-reserve.ts) at
    * `reserveRatio`; checked before the queue, and every create the queue admits counts against the free addresses.
    */
-  async admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number, resume?: boolean, startSlots?: number): Promise<CreateAdmission> {
+  async admitCreate(holder: string, cap: number, queueWaitMs: number, leaseMs: number, background?: boolean, tenant?: string, internal?: boolean, reserveRatio?: number): Promise<CreateAdmission> {
     await this.loadReserve();
     const refusal = this.addressReserve.check(holder, internal === true, reserveRatio ?? 0, Date.now());
     if (refusal !== null) {
@@ -62,12 +62,11 @@ export class TenantLimitsObject extends DurableObject {
       const { inFlight, queued } = this.createQueue.state;
       return { admitted: false, reason: "address_reserve", waitedMs: 0, inFlight, queued, retryAfterMs: refusal.retryAfterMs };
     }
-    const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs, ...(startSlots !== undefined && startSlots > 0 ? { startSlots } : {}) }, background === true, tenant, resume === true);
+    const outcome = await this.createQueue.admit(holder, { cap, queueWaitMs, leaseMs }, background === true, tenant);
     if (outcome.admitted) this.addressReserve.took(holder);
     return outcome;
   }
   releaseCreate(holder: string): Promise<void> { return this.createQueue.release(holder); }
-  readCreateQueue(): Promise<CreateQueueSnapshot> { return this.createQueue.snapshot(); }
   /** The last address census (src/upstream/address-census.ts), kept by the queue object for admission to read. */
   async recordAddressCensus(census: AddressCensus): Promise<void> {
     await this.ctx.storage.put(ADDRESS_CENSUS_KEY, census);

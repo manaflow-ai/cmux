@@ -6,7 +6,7 @@ import { Effect, Layer, Redacted } from "effect";
 import { makeWebHandler } from "./app.ts";
 import { stackLayers } from "./auth/credentials.ts";
 import { ciTrustLayer, parseCiTrust } from "./auth/ci-trust.ts";
-import { parseServiceKeys, serviceKeysLayer } from "./auth/service-keys.ts";
+import { serviceKeysLayer } from "./auth/service-keys.ts";
 import { checkSchema, makeSchemaGate } from "./db/schema-check.ts";
 import { hyperdriveSqlLayer, withRequestConnection } from "./db/sql.ts";
 import { parseDbFault, withDbFault } from "./db/fault.ts";
@@ -16,7 +16,6 @@ import type { PausedReplicaObject } from "./replica/durable-object.ts";
 import { durableObjectReplicaLayer } from "./replica/store.ts";
 import { durableObjectLimitsLayer } from "./limits/service.ts";
 import { durableObjectCreateAdmission, parseCreateAdmission, parseInternalBackground, PROVIDER_CREATE_QUEUE_NAME } from "./limits/create-admission.ts";
-import { CREATE_QUEUE_READ_PATH, handleCreateQueueRead } from "./handlers/create-queue-read.ts";
 import { parseEnvironment, parseTenantList, parseVmQuotas, tenantPolicyLayer, withCiTeamQuotas } from "./policy.ts";
 import { parseHttpsProxyOrigins } from "./network-origin.ts";
 import { entitlementsFromPolicyLayer } from "./proofs/tenant-may-create.ts";
@@ -94,8 +93,6 @@ export interface Env {
   readonly CMUX_VM_TEAM_KEYS?: string;
   /** Provider creates in flight per environment; the rest queue (src/limits/create-admission.ts). Default 3 (measured); "none" turns the queue off. */
   readonly PROVIDER_CREATE_CONCURRENCY?: string;
-  /** Slots for a person's start beside the create slots (limits/create-admission.ts startSlots); unset or 0 is off. */
-  readonly PROVIDER_START_SLOTS?: string;
   /** The longest a create waits in that queue before a retryable 503, in ms (0..120000). Default 25000 (the platform's 270 s create budget less 245 s of create work). */
   readonly PROVIDER_CREATE_QUEUE_WAIT_MS?: string;
   /** Usable addresses of a provider network every VM outside a listed private network shares (src/upstream/address-census.ts). Unset: none is assumed, and the address reserve has nothing to keep. */
@@ -158,7 +155,7 @@ const liveServices = (env: Env) => {
 
 /** The environment's one provider create queue (limits/create-admission.ts), unless PROVIDER_CREATE_CONCURRENCY is "none". */
 const createAdmissionOf = (env: Env) => {
-  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS);
+  const settings = parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS);
   if (settings === null) return {};
   const namespace = env.TENANT_LIMITS;
   const reserve = { internalTenants: new Set(parseTenantList(env.MANAFLOW_TEAM_TENANT_IDS)), ratio: parseAddressReserve(env.CUSTOMER_ADDRESS_RESERVE), internalBackground: parseInternalBackground(env.INTERNAL_CREATES_BACKGROUND) };
@@ -339,22 +336,8 @@ export const withCommit = (response: Response, env: Pick<Env, "COMMIT_SHA">): Re
   return named;
 };
 
-/** The operator read of the provider create queue (handlers/create-queue-read.ts); platform-wide service keys only. */
-const readCreateQueue = (request: Request, env: Env): Promise<Response> => {
-  const namespace = env.TENANT_LIMITS;
-  const queue = () => namespace.get(namespace.idFromName(PROVIDER_CREATE_QUEUE_NAME));
-  return handleCreateQueueRead(request, {
-    serviceKeys: parseServiceKeys(env.CMUX_VM_SERVICE_KEYS).keys,
-    settings: parseCreateAdmission(env.PROVIDER_CREATE_CONCURRENCY, env.PROVIDER_CREATE_QUEUE_WAIT_MS, env.PROVIDER_START_SLOTS),
-    read: () => queue().readCreateQueue(),
-    addresses: () => queue().addressCensus(),
-    now: () => Date.now(),
-  });
-};
-
 export default {
   async fetch(request: Request, env: Env, context: ExecutionContext): Promise<Response> {
-    if (new URL(request.url).pathname === CREATE_QUEUE_READ_PATH) return readCreateQueue(request, env);
     const response = await served(env).handler(request, (work) => context.waitUntil(work));
     return new URL(request.url).pathname === "/healthz" ? withCommit(response, env) : response;
   },

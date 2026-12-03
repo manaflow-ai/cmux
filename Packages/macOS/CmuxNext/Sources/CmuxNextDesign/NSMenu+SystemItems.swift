@@ -20,21 +20,13 @@ extension NSMenu {
     }
 
     /// Whether AppKit may add rows of its own to this menu (`withoutSystemItems()` not applied).
-    /// The rule is cmux-design-core's `menu.allowsSystemItems` (Writing Tools nil before macOS 15.2).
     public var allowsSystemItems: Bool {
-        var writingTools: Bool?
-        if #available(macOS 15.2, *) { writingTools = automaticallyInsertsWritingToolsItems }
-        return DesignCore.value("menu.allowsSystemItems",
-                                SystemItemsRequest(contextMenuPlugIns: allowsContextMenuPlugIns, writingTools: writingTools),
-                                else: true)
+        if allowsContextMenuPlugIns { return true }
+        if #available(macOS 15.2, *) { return automaticallyInsertsWritingToolsItems }
+        return false
     }
 
     /// `menu` with ``withoutSystemItems()``: what every view's `menu(for:)` returns, so a right-click menu
     /// cmux builds never gets AppKit's rows (the "Ask Siri" field, Services, Writing Tools).
     public static func withoutSystemItems(_ menu: NSMenu?) -> NSMenu? { menu?.withoutSystemItems() }
-
-    private nonisolated struct SystemItemsRequest: Encodable {
-        let contextMenuPlugIns: Bool
-        let writingTools: Bool?
-    }
 }

@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 895,
+  "count": 883,
   "sections": [
     {
       "id": "general",
@@ -2001,30 +2001,6 @@
           "group": "Agent Sessions"
         },
         {
-          "key": "sessions.lockdown",
-          "title": "Lockdown Mode",
-          "help": "Turns off Cloud and computer use, and runs only the agents and models listed below.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Agent Sessions"
-        },
-        {
-          "key": "sessions.lockdownHarnesses",
-          "title": "Lockdown Agents",
-          "help": "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Sessions"
-        },
-        {
-          "key": "sessions.lockdownModels",
-          "title": "Lockdown Models",
-          "help": "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
-          "kind": "text",
-          "default": "",
-          "group": "Agent Sessions"
-        },
-        {
           "key": "sessions.promptSuggestions",
           "title": "Suggest Follow-Up Tasks",
           "help": "Agents suggest next tasks you can start as child chats.",
@@ -2323,14 +2299,6 @@
             "canary",
             "dev"
           ]
-        },
-        {
-          "key": "updates.checkExtensions",
-          "title": "Check for Extension Updates",
-          "help": "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Updates"
         },
         {
           "key": "updates.daemon",
@@ -2812,19 +2780,6 @@
           ]
         },
         {
-          "key": "agentPane.display.liveLineTokens",
-          "title": "Tokens on the Working Line",
-          "help": "Show how many tokens a running turn has written so far, after its time.",
-          "kind": "choice",
-          "default": "off",
-          "group": "Agent Chat",
-          "values": [
-            "off",
-            "total",
-            "split"
-          ]
-        },
-        {
           "key": "agentPane.display.minimap",
           "title": "Chat Minimap",
           "help": "What runs down the chat's edge.",
@@ -2844,27 +2799,6 @@
           "kind": "toggle",
           "default": true,
           "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.modelMenu.accountRow",
-          "title": "Account Row in Model Menu",
-          "help": "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
-          "kind": "toggle",
-          "default": true,
-          "group": "Agent Chat"
-        },
-        {
-          "key": "agentPane.display.modelMenu.searchField",
-          "title": "Model Menu Search Field",
-          "help": "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
-          "kind": "choice",
-          "default": "always",
-          "group": "Agent Chat",
-          "values": [
-            "always",
-            "typed",
-            "long"
-          ]
         },
         {
           "key": "agentPane.display.modelPickerStyle",
@@ -3185,19 +3119,6 @@
             "min": 600,
             "max": 4000,
             "unit": "milliseconds"
-          }
-        },
-        {
-          "key": "agentPane.display.thinking.shimmerSteps",
-          "title": "Shimmer Steps",
-          "help": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
-          "kind": "number",
-          "default": 0,
-          "group": "Agent Chat",
-          "range": {
-            "min": 0,
-            "max": 120,
-            "unit": "count"
           }
         },
         {
@@ -4445,18 +4366,6 @@
             "shapes",
             "bars",
             "letters"
-          ]
-        },
-        {
-          "key": "appearance.statusIndicator.pulse",
-          "title": "Pulse",
-          "help": "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
-          "kind": "choice",
-          "default": "smooth",
-          "group": "Loading Indicator",
-          "values": [
-            "smooth",
-            "stepped"
           ]
         },
         {
@@ -7612,17 +7521,7 @@
           "title": "Site Engines",
           "help": "Sites that always open in chromium or webkit, such as spotify.com.",
           "kind": "string_map",
-          "default": {
-            "amazon.com/gp/video": "webkit",
-            "disneyplus.com": "webkit",
-            "hulu.com": "webkit",
-            "max.com": "webkit",
-            "music.apple.com": "webkit",
-            "netflix.com": "webkit",
-            "primevideo.com": "webkit",
-            "spotify.com": "webkit",
-            "tv.apple.com": "webkit"
-          },
+          "default": {},
           "group": "Engine"
         },
         {
@@ -8804,9 +8703,9 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "title": "Use My GitHub Login on Cloud Machines",
-          "help": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+          "help": "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.",
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "group": "Cloud Workspaces"
         },
         {
@@ -8938,6 +8837,14 @@
           "help": "Inspect Element and ⌥⌘I in chats, Home, Markdown and Settings.",
           "kind": "toggle",
           "default": true,
+          "group": "Developer Tools"
+        },
+        {
+          "key": "developerTools.overloadNotice",
+          "title": "Overload Warning in Chats",
+          "help": "Shows a banner above the composer when this Mac's load or swap is too high.",
+          "kind": "toggle",
+          "default": false,
           "group": "Developer Tools"
         },
         {
@@ -9093,14 +9000,6 @@
           "group": "Experiments"
         },
         {
-          "key": "experiments.findGlass",
-          "title": "Find Glass",
-          "help": "The find bar in chats sits on the same glass as the app's own find bar.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
           "key": "experiments.foldSummaryCounts",
           "title": "Fold Summary Counts",
           "help": "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -9149,19 +9048,6 @@
           "group": "Experiments"
         },
         {
-          "key": "experiments.lookDescriptions",
-          "title": "Look Descriptions",
-          "help": "How each look in the Looks gallery is described.",
-          "kind": "choice",
-          "default": "phrase",
-          "group": "Experiments",
-          "values": [
-            "phrase",
-            "name",
-            "tagged"
-          ]
-        },
-        {
           "key": "experiments.menuRowStates",
           "title": "Menu Row States",
           "help": "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -9203,14 +9089,6 @@
           "key": "experiments.quietConnect",
           "title": "Quiet Connections",
           "help": "Hide Resuming… and connection waits that end within 10 seconds.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Experiments"
-        },
-        {
-          "key": "experiments.quietToasts",
-          "title": "Quiet Toasts",
-          "help": "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
           "kind": "toggle",
           "default": false,
           "group": "Experiments"
@@ -9323,14 +9201,6 @@
           "key": "labs.appStore",
           "title": "Show App Store",
           "help": "Browse, install and update apps for cmux. Still being shaped.",
-          "kind": "toggle",
-          "default": false,
-          "group": "Labs"
-        },
-        {
-          "key": "labs.automations",
-          "title": "Automations",
-          "help": "Show the cloud automations and webhook editor in Settings. Still being shaped.",
           "kind": "toggle",
           "default": false,
           "group": "Labs"

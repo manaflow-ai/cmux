@@ -11,7 +11,6 @@ import os
 import re
 import subprocess
 import sys
-import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -212,7 +211,6 @@ _NON_RUNNING_FILES = frozenset({
     ".github/ISSUE_TEMPLATE/config.yml",
     ".github/ISSUE_TEMPLATE/feature_request.yml",
     ".github/actionlint.yaml",
-    ".github/artifact-retention.json",
     ".github/change-classes.json",
     ".github/checkout-lean.json",
     ".github/cloud-backend-paths.json",
@@ -302,62 +300,12 @@ def _tree_is_complete(root: str) -> bool:
         return False
 
 
-# One `git grep` of the whole tree takes about 3 s on a runner, and the helper walk runs one per token.
-# cmux#62625 touched 110 scripts: ~165 searches, many of them the same token again, ran past the `changes`
-# job's 5-minute timeout, so every CI run of it ended cancelled. While classify_files() runs, answers are
-# kept per token (the tree does not change under it), and past HELPER_WALK_BUDGET_ENV seconds the walk
-# answers every area, as for a tree it cannot search: the route is wider, never narrower, and it ends.
-HELPER_WALK_BUDGET_ENV = "CMUX_CI_HELPER_WALK_BUDGET_S"
-DEFAULT_HELPER_WALK_BUDGET_S = 150.0
-_naming_cache: Optional[dict[tuple[str, str], Optional[list[str]]]] = None
-_walk_deadline: Optional[float] = None
-
-
-def _helper_walk_budget_s() -> float:
-    try:
-        return max(0.0, float(os.environ.get(HELPER_WALK_BUDGET_ENV) or DEFAULT_HELPER_WALK_BUDGET_S))
-    except ValueError:
-        return DEFAULT_HELPER_WALK_BUDGET_S
-
-
-class _helper_walk_scope:
-    """Keeps _files_naming() answers and one deadline for a classification; nested scopes share the
-    outermost. Outside a scope every call searches the tree and no deadline applies, as before."""
-
-    def __enter__(self) -> None:
-        global _naming_cache, _walk_deadline
-        self._outer = _naming_cache is not None
-        if not self._outer:
-            _naming_cache = {}
-            _walk_deadline = time.monotonic() + _helper_walk_budget_s()
-
-    def __exit__(self, *exc: object) -> None:
-        global _naming_cache, _walk_deadline
-        if not self._outer:
-            _naming_cache = None
-            _walk_deadline = None
-
-
-def _helper_walk_out_of_time() -> bool:
-    return _walk_deadline is not None and time.monotonic() > _walk_deadline
-
-
 def _files_naming(root: Path, token: str) -> Optional[list[str]]:
     """Tracked files that name `token` as a whole name, not inside a longer one.
 
     `tests/test_foo.py` names the test, not `foo`; the test is its own
     referrer and is judged by its own rule.
     """
-    key = (str(root), token)
-    if _naming_cache is not None and key in _naming_cache:
-        return _naming_cache[key]
-    named = _files_naming_uncached(root, token)
-    if _naming_cache is not None:
-        _naming_cache[key] = named
-    return named
-
-
-def _files_naming_uncached(root: Path, token: str) -> Optional[list[str]]:
     if not _tree_is_complete(str(root)):
         return None
     result = subprocess.run(
@@ -975,8 +923,6 @@ def ci_helper_areas(
         if token in visited_tokens:
             continue
         visited_tokens.add(token)
-        if _helper_walk_out_of_time():
-            return every_area(f"the helper walk passed its {_helper_walk_budget_s():g} s budget ({HELPER_WALK_BUDGET_ENV})")
         referrers = _files_naming(root, token)
         if referrers is None:
             return every_area(f"could not search for {token}")
@@ -1247,6 +1193,7 @@ SHARED_WEB_WORKFLOW_EXACT = frozenset({
 
 RELAY_PARAMS_RULE = frozenset({
     "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/AcpmuxPaneMethods+Params.swift",
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
 })
 
@@ -1384,8 +1331,7 @@ def web_bundle_input_matcher(root: str):
         print(f"web bundle inputs unavailable ({error}); web routes on its own list only.", file=sys.stderr)
         return None
     try:
-        # checked_inputs: the routed inputs and the paths a webviews file (a test included) reads by name.
-        return key.pathspec_matcher(getattr(key, "checked_inputs", key.routed_inputs)(root))
+        return key.pathspec_matcher(key.routed_inputs(root))
     except (Exception, SystemExit) as error:  # noqa: BLE001  (fall back, never fail the router)
         print(f"web bundle inputs not derived ({error}); using the key's declared inputs.", file=sys.stderr)
         return key.pathspec_matcher(key.INPUTS)
@@ -1993,20 +1939,6 @@ def classify_files(paths: Iterable[str], *,
     helper_root = Path(os.environ.get(HEAD_TEST_REFERENCE_ROOT_ENV) or ".")
     macos_ios_packages = load_macos_ios_package_closure()
 
-    with _helper_walk_scope():
-        return _classify_paths(
-            paths, ci_workflow_areas=ci_workflow_areas, macos_workflow_areas=macos_workflow_areas,
-            test_registry_linux_only=test_registry_linux_only, fallbacks=fallbacks,
-            macos=macos, web=web, agent_session_web=agent_session_web, release_build=release_build,
-            swift_package_candidates=swift_package_candidates, test_references=test_references,
-            helper_root=helper_root, macos_ios_packages=macos_ios_packages,
-        )
-
-
-def _classify_paths(paths, *, ci_workflow_areas, macos_workflow_areas, test_registry_linux_only, fallbacks,
-                    macos, web, agent_session_web, release_build, swift_package_candidates,
-                    test_references, helper_root, macos_ios_packages) -> ChangeAreas:
-    """classify_files()'s per-path loop, inside one helper-walk scope."""
     for raw_path in paths:
         path = normalize_path(raw_path)
         if not path:

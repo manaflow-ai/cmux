@@ -244,7 +244,7 @@ impl Drop for Permit {
 }
 
 fn family_of(session: &Session) -> String {
-    session.read_meta(|m| m.family.clone()).unwrap_or_default()
+    session.meta().family.unwrap_or_default()
 }
 
 impl Hub {
@@ -379,6 +379,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "capacity_gate_tests.rs"]
 mod tests;

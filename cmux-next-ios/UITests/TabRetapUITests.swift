@@ -51,7 +51,7 @@ final class TabRetapUITests: XCTestCase {
     func testFeedTabRetapClearsNewPill() {
         let app = launch(tab: "feed", environment: ["CMUX_MOBILE_FEED_STRESS": "300", "CMUX_MOBILE_FEED_STRESS_LIVE": "3"])
         let all = feedChipsAfterSetup(app)
-        // The Finished filter: plain events only; live events arrive on top.
+        // The Finished filter: no open asks pinned above the events, so live events arrive on top.
         app.buttons["Finished"].firstMatch.tap()
         let topFrame = all.frame
         for _ in 0..<8 { app.swipeUp(velocity: .fast) }

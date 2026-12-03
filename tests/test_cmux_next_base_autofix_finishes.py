@@ -573,64 +573,75 @@ sys.exit(subprocess.run(["jq", "-r", jq], input=json.dumps(body), text=True).ret
         self.assertEqual(self.mac_busy({7: [("action exports (Mac)", "completed")]},
                                        self_run=9, older_only=True), "mac_busy=false\n")
 
-    def since(self, markers: list[tuple[int, str, str]], fail: bool = False, branch: str = "feat-cmux-next"
+    def since(self, runs: list[tuple[int, str, bool]], fail: str = "", markers: list[int] | None = None
               ) -> tuple[str, list[str]]:
-        """Runs base-autofix-since.sh with a gh stand-in that applies its --jq filter (with jq) to an artifact
-        listing. `markers` lists own-exports markers, newest first, as (run id, head branch, head sha); `fail`
-        makes every gh call fail. Returns its output and the calls made."""
+        """Runs base-autofix-since.sh with a gh stand-in. `runs` lists successful push runs, newest first, as (id,
+        head sha, whether its autofix job uploaded the own-exports marker); `markers` overrides the marker listing;
+        `fail` names a listing ("runs", "artifacts" or "all") that fails. Returns its output and the calls made."""
         work = Path(tempfile.mkdtemp())
         self.addCleanup(subprocess.run, ["rm", "-rf", str(work)])
         (work / "bin").mkdir()
-        data = work / "artifacts.json"
-        data.write_text(json.dumps({"artifacts": [
-            {"name": "base-autofix-own-exports", "expired": n % 2 == 1,
-             "workflow_run": {"id": i, "head_branch": b, "head_sha": sha}} for n, (i, b, sha) in enumerate(markers)]}))
+        data = work / "runs.json"
+        data.write_text(json.dumps({"runs": runs, "markers": markers}))
         log = work / "calls.log"
         gh = work / "bin/gh"
         gh.write_text(f"""#!/usr/bin/env python3
-import subprocess, sys
+import json, sys
+data = json.load(open({str(data)!r}))
 path = sys.argv[2]
 open({str(log)!r}, "a").write(path + "\\n")
-if {fail!r} or "/artifacts?" not in path:
-    sys.exit(1)  # the marker listing is the only one this script needs
-assert "name=base-autofix-own-exports" in path, path
-assert sys.argv[3] == "--jq", sys.argv
-sys.exit(subprocess.run(["jq", "-r", sys.argv[4], {str(data)!r}]).returncode)
+fail = {fail!r}
+if "/artifacts?" in path:
+    if fail in ("artifacts", "all"):
+        sys.exit(1)
+    assert "name=base-autofix-own-exports" in path, path
+    ids = data["markers"] if data["markers"] is not None else [i for i, _, own in data["runs"] if own]
+    for i in ids:
+        print(i)
+elif "/workflows/cmux-next-base-autofix.yml/runs?" in path:
+    if fail in ("runs", "all"):
+        sys.exit(1)
+    assert "status=success" in path and "event=push" in path, path
+    for i, sha, _ in data["runs"]:
+        print(i, sha)
+else:
+    sys.exit(1)  # nothing else is a listing this script needs
 """)
         gh.chmod(0o755)
-        done = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/base-autofix-since.sh"), branch],
-                              capture_output=True, text=True,
-                              env={**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}"})
+        done = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/base-autofix-since.sh")], capture_output=True,
+                              text=True, env={**os.environ, "PATH": f"{work / 'bin'}:{os.environ['PATH']}"})
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout, (log.read_text().splitlines() if log.exists() else [])
 
-    def test_since_is_the_newest_run_on_the_branch_that_made_its_own_exports(self):
+    def test_since_is_the_newest_successful_run_that_made_its_own_exports(self):
         # A run that made its own exports (or had none to make) uploads the marker from its autofix job; a run that
         # deferred them, and the run of the bot's own repair push (every job skipped), upload none.
-        self.assertEqual(self.since([(9, "feat-cmux-next", "c" * 40), (7, "feat-cmux-next", "a" * 40)])[0],
-                         "c" * 40 + "\n")
-        # Another branch's marker is not this branch's start.
-        self.assertEqual(self.since([(9, "lane/x", "c" * 40), (7, "feat-cmux-next", "a" * 40)])[0], "a" * 40 + "\n")
+        self.assertEqual(self.since([(9, "c" * 40, False), (8, "b" * 40, False), (7, "a" * 40, True)])[0],
+                         "a" * 40 + "\n")
+        self.assertEqual(self.since([(9, "c" * 40, True), (8, "b" * 40, False)])[0], "c" * 40 + "\n")
 
-    def test_since_reaches_a_marker_past_any_number_of_superseded_runs(self):
-        # 2026-11-29: the newest 30 completed runs were 29 superseded (completed/cancelled) and 1 failure, so the
-        # runs listing never reached the marker run (46197053838) and every run repaired all areas cold (run
-        # 46301641807). One call to the marker listing, however many runs came after it.
-        out, calls = self.since([(46197053838, "feat-cmux-next", "5" * 40)])
-        self.assertEqual((out, len(calls)), ("5" * 40 + "\n", 1), calls)
+    def test_since_reads_two_listings_however_many_runs_deferred(self):
+        # 2026-11-22 01:14Z: all 30 listed runs had deferred, and each lookup read every run's jobs (31 GITHUB_TOKEN
+        # calls, twice a run) to print nothing. The marker listing names the runs that made their own exports.
+        runs = [(100 - n, f"{n:040x}", False) for n in range(30)]
+        out, calls = self.since(runs)
+        self.assertEqual(out, "")
+        self.assertEqual(len(calls), 2, calls)
+        out, calls = self.since(runs[:-1] + [(70, "f" * 40, True)])
+        self.assertEqual((out, len(calls)), ("f" * 40 + "\n", 2), calls)
+
+    def test_since_ignores_a_marker_of_a_run_that_did_not_succeed(self):
+        # A run that failed after (or despite) uploading a marker is not in the success listing.
+        self.assertEqual(self.since([(9, "c" * 40, False), (7, "a" * 40, True)], markers=[11, 10, 7])[0],
+                         "a" * 40 + "\n")
 
     def test_since_is_empty_when_no_run_qualifies_or_github_cannot_be_read(self):
         # The caller then runs every repair: a missing marker or an unread listing only widens the range.
+        self.assertEqual(self.since([(9, "c" * 40, False)])[0], "")
         self.assertEqual(self.since([])[0], "")
-        self.assertEqual(self.since([(9, "lane/x", "c" * 40)])[0], "")
-        self.assertEqual(self.since([(7, "feat-cmux-next", "a" * 40)], fail=True)[0], "")
-
-    def test_since_shell_test_passes(self):
-        # scripts/cmux-next/tests/base-autofix-since.test.sh: the 2026-11-29 page of 29 cancelled runs and 1 failure
-        # (it fails on the runs-listing script, "got ''"), another branch's marker, an expired one, a refused read.
-        done = subprocess.run(["bash", str(ROOT / "scripts/cmux-next/tests/base-autofix-since.test.sh")],
-                              capture_output=True, text=True)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for fail in ("runs", "artifacts", "all"):
+            with self.subTest(fail=fail):
+                self.assertEqual(self.since([(7, "a" * 40, True)], fail=fail)[0], "")
 
     def test_only_a_run_that_kept_its_exports_uploads_the_marker(self):
         # The marker's condition is the deferred job's, negated (mac-exports-deferred): autofix already skips the

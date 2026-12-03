@@ -437,20 +437,6 @@ class PullRequestRunsOnTheLandTierTests(unittest.TestCase):
         self.assertIn("contains(github.event.pull_request.labels.*.name, 'ready-to-land')", condition)
         self.assertIn("(github.event.action != 'labeled' || github.event.label.name == 'ready-to-land')", condition)
         self.assertIn("github.event.pull_request.draft != true", condition)
-        # 2026-11-29: once, at the land handoff. A later push of a labeled head still plans, and its carry step
-        # (test_compile_carry.py) compiles only when the previous head's verdict was red or open (cmux#57047).
-        self.assertNotIn("CI_HEAVY_AT_LAND", condition)
-        carry = plan.split("      - name: Carry the previous head's verdict unless it was red\n", 1)[1].split("\n      - name: ", 1)[0]
-        self.assertIn("if: ${{ github.event.action != 'labeled' && (vars.CI_HEAVY_AT_LAND || '1') != '0' }}", carry)
-        self.assertIn("scripts/ci/test_compile_carry.py", carry)
-        self.assertIn("|| word=compile", carry)
-        self.assertIn("BEFORE: ${{ github.event.before }}", carry)
-        self.assertLess(plan.index("id: carry"), plan.index("id: plan"))
-        self.assertIn('if [[ "${CARRIED:-}" == true ]]; then', plan)
-        self.assertIn("      checks: read", plan)
-        self.assertIn("      statuses: read", plan)
-        group = re.search(r"(?m)^  group: (.*)$", WORKFLOW.read_text()).group(1)
-        self.assertIn("github.event.action == 'labeled' && format('-label-{0}', github.run_id)", group)
         # The compile job needs the plan, so a skipped plan skips it.
         job = WORKFLOW.read_text().split("\n  compile:\n", 1)[1]
         self.assertRegex(job, r"(?m)^    needs: plan$")
@@ -489,8 +475,7 @@ class ControllerReadTests(unittest.TestCase):
     warning and a verdict of none that lets the gateway fallback run (2026-11-25)."""
 
     def read(self, word: str, needed: str = "true", packages: str = "CmuxNext CmuxUpdater",
-             reader: bool = True, phase_aware: bool = True,
-             handoff_aware: bool = True) -> tuple[subprocess.CompletedProcess, list[str], str]:
+             reader: bool = True, phase_aware: bool = True) -> tuple[subprocess.CompletedProcess, list[str], str]:
         with tempfile.TemporaryDirectory() as scratch:
             work = Path(scratch)
             argv = work / "argv"
@@ -498,8 +483,6 @@ class ControllerReadTests(unittest.TestCase):
             if reader:
                 (work / "scripts" / "ci").mkdir(parents=True)
                 marker = '"test-compile"' if phase_aware else '"app-debug"'
-                if handoff_aware:
-                    marker += " --handoff"
                 (work / "scripts" / "ci" / "fleet_compile_result.py").write_text(
                     f"# {marker}\nimport sys\nopen({str(argv)!r}, 'w').write('\\n'.join(sys.argv[1:]))\n"
                     f"print('fleet compile result for {'a' * 40}: {word} (because)', file=sys.stderr)\n"
@@ -539,21 +522,6 @@ class ControllerReadTests(unittest.TestCase):
                 self.assertIn("::warning", done.stdout)
                 self.assertNotIn("::error", done.stdout)
                 self.assertEqual(out, "verdict=none\n")
-
-    def test_handed_off_is_green_at_once(self) -> None:
-        # 2026-11-29: the controller posts cmux-next/test-compile itself, so the runner does not wait the compile.
-        done, argv, out = self.read("handed_off")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("--handoff", argv)
-        self.assertIn("::notice", done.stdout)
-        self.assertIn("cmux-next/test-compile", done.stdout)
-        self.assertEqual(out, "verdict=handed_off\n")
-
-    def test_a_base_reader_without_handoff_is_read_as_before(self) -> None:
-        done, argv, out = self.read("pass", handoff_aware=False)
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertNotIn("--handoff", argv)
-        self.assertEqual(out, "verdict=pass\n")
 
     def test_no_plan_reads_nothing(self) -> None:
         done, argv, out = self.read("fail", needed="false")
@@ -601,49 +569,3 @@ class PlanAndFallbackTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-
-
-class ReaderHandoffTests(unittest.TestCase):
-    """fleet_compile_result.read with handoff: a running record the controller posts is handed_off; without it,
-    or with no "status_poster", the read waits as before."""
-
-    def setUp(self) -> None:
-        sys.path.insert(0, str(ROOT / "scripts" / "ci"))
-        import fleet_compile_result
-        self.fcr = fleet_compile_result
-        self.sha = "a" * 40
-
-    def records(self, *bodies):
-        seen = []
-        clock = [0.0]
-
-        def fetch(url, timeout):
-            seen.append(url)
-            body = bodies[min(len(seen) - 1, len(bodies) - 1)]
-            return 200, body, None
-
-        def sleep(s):
-            clock[0] += s
-        return seen, fetch, (lambda: clock[0]), sleep
-
-    def record(self, state, poster=None):
-        r = {"sha": self.sha, "repo": "manaflow-ai/cmux", "recipe_version": 2, "configuration": "test-compile",
-             "state": state}
-        if poster:
-            r["status_poster"] = poster
-        return r
-
-    def test_handoff_ends_on_the_controllers_claim(self) -> None:
-        seen, fetch, now, sleep = self.records(self.record("queued"), self.record("running", "controller"))
-        word, _ = self.fcr.read(self.sha, "manaflow-ai/cmux", pr="12", wait=600, phase="test-compile",
-                                packages="CmuxA", fetch=fetch, now=now, sleep=sleep, handoff=True)
-        self.assertEqual(word, "handed_off")
-        self.assertEqual(len(seen), 2)
-        self.assertIn("handoff=status", seen[0])
-
-    def test_no_handoff_waits_for_the_verdict(self) -> None:
-        seen, fetch, now, sleep = self.records(self.record("running", "controller"), self.record("pass"))
-        word, _ = self.fcr.read(self.sha, "manaflow-ai/cmux", pr="12", wait=600, phase="test-compile",
-                                packages="CmuxA", fetch=fetch, now=now, sleep=sleep)
-        self.assertEqual(word, "pass")
-        self.assertNotIn("handoff", seen[0])

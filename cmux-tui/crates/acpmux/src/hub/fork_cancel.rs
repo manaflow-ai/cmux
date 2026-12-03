@@ -50,15 +50,13 @@ impl Hub {
         fork.release_agent_fork_hold();
         // Its agent may have reported its own session id while it started (Claude's
         // `--fork-session`): read after the kill, which ended that start.
-        let Some(copy) = fork.read_meta(|m| m.agent_session_id.clone()) else { return Ok(()) };
-        let shared =
-            parent.as_ref().is_some_and(|p| {
-                p.agent_session_id.as_deref() == Some(copy.as_str())
-                    || p.previous_agent_session_ids.contains(&copy)
-            }) || self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(|s| {
-                s.id != fork.id
-                    && s.read_meta(|m| m.agent_session_id.clone()).as_deref() == Some(copy.as_str())
-            });
+        let Some(copy) = fork.meta().agent_session_id else { return Ok(()) };
+        let shared = parent.as_ref().is_some_and(|p| {
+            p.agent_session_id.as_deref() == Some(copy.as_str())
+                || p.previous_agent_session_ids.contains(&copy)
+        }) || self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().any(
+            |s| s.id != fork.id && s.meta().agent_session_id.as_deref() == Some(copy.as_str()),
+        );
         if !shared {
             let family = meta.family.clone().unwrap_or_else(|| meta.harness.clone());
             super::btw::remove_transcript(&family, &store_env, &copy);
@@ -213,6 +211,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fork_hammer_tests.rs"]
 mod fork_hammer_tests;

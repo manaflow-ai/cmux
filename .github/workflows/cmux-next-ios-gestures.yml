@@ -19,9 +19,8 @@ name: cmux-next iOS gesture conflicts
 # 112 min per run: 31 runs and 3,468 runner-min in 6 h to 11:34Z on 11-28 (~13.9k/day, the second job in NOW's
 # ci_minutes), nearly all of it the runner waiting for a simulator. Same cut as cmux-next-ios-try-ahead.yml
 # (#63497), nightly-pr-build.yml and cmux-next-split-table.yml. Leo, 2026-11-27: "de facto, im asking for 99%
-# fewer minutes of ci time, period." CI_IOS_GESTURES_DETACH=0 or a client and controller without --detach wait
-# here as before; a dispatch on a branch name resolves to its commit first (the check needs a commit SHA) and
-# waits only when that lookup fails.
+# fewer minutes of ci time, period." CI_IOS_GESTURES_DETACH=0, a dispatch on a branch name (the check needs a
+# commit SHA) or a client and controller without --detach wait here as before.
 
 on:
   pull_request:
@@ -56,10 +55,6 @@ concurrency:
   group: cmux-next-ios-gestures-${{ github.event.pull_request.number || inputs.sha || github.sha }}${{ inputs.sha && format('-call-{0}', github.run_id) || '' }}${{ (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id)) || '' }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   gestures-fleet:
     name: Gesture conflicts on a fleet simulator
@@ -86,18 +81,11 @@ jobs:
       DETACH: ${{ vars.CI_IOS_GESTURES_DETACH || '1' }}
       REPORT_CHECK: Gesture conflicts (fleet simulator verdict)
     steps:
-      # The composite action and the scripts the step starts: the suite runs on a fleet Mac or an ios-live slot,
-      # not here. #67988 started scripts/ci/ios_sim_run.py without adding it, and every run that reached the step
-      # failed with "can't open file" (46288636077); tests/test_ci_sparse_checkout_runs.py holds the class.
+      # Only the composite action's folder: the step runs on a fleet Mac, not here.
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
-          sparse-checkout: |
-            .github/actions/fleet-client
-            .gitmodules
-            scripts/ci/fleet_client_fetch.py
-            scripts/ci/ios_sim_run.py
-            scripts/ios-live/
+          sparse-checkout: .github/actions/fleet-client
           sparse-checkout-cone-mode: false
 
       # A gateway Mac's own ~/.local/bin/cmux-ci can predate --detach; the controller's client
@@ -112,19 +100,8 @@ jobs:
       - name: Run GestureConflictUITests
         env:
           REF: ${{ inputs.sha || inputs.ref || github.event.pull_request.head.sha || github.sha }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
-          # A dispatch on a branch or tag name resolves to its commit, so it detaches too: the waiting fallback held a
-          # gateway runner up to the 240-min timeout while the simulator class queued (p90 ~300 min on 11-28).
-          if ! [[ "$REF" =~ ^[0-9a-f]{40}$ ]]; then
-            sha="$(curl -fsS --max-time 20 -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github.sha" \
-              "${GITHUB_API_URL:-https://api.github.com}/repos/$GITHUB_REPOSITORY/commits/$REF" 2>/dev/null || true)"
-            if [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "Gesture conflicts: $REF is $sha"
-              REF="$sha"
-            fi
-          fi
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
           if ! [[ -x "$client" ]]; then
             echo "::warning title=Gesture conflicts::$client is not installed on runner $RUNNER_NAME; not run"
@@ -137,9 +114,7 @@ jobs:
             detach=(--repo "$GITHUB_REPOSITORY" --report-check "$REPORT_CHECK" --detach)
           fi
           status=0
-          # A warm ios-live slot first (minutes, no queue), the fleet (detached as above) when no slot is free or this
-          # runner has no `reach` (scripts/ci/ios_sim_run.py; Leo, 2026-11-29: "ios takes priority on ios").
-          python3 -I scripts/ci/ios_sim_run.py --client "$client" --ref "$REF" --timeout 5400 --sim-features none \
+          "$client" run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref "$REF" --timeout 5400 --sim-features none \
             --arg test --arg ui=GestureConflictUITests ${detach[@]+"${detach[@]}"} 2>&1 | tee "$log" || status=${PIPESTATUS[0]}
           if [[ ${#detach[@]} -gt 0 && "$status" == 0 ]] && grep -q ') detached; check run' "$log"; then
             # Submitted: the controller posts "$REPORT_CHECK" on the head when the step ends; no runner waits.

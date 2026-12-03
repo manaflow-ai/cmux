@@ -25,7 +25,6 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     var mode: AgentSessionAttachClient.Mode = .attach
     /// Present only for a Cloud VM resolved by the native machine registry, with the signed-in person's name a teammate's machine shows.
     var cloudMachineID: String?, personName: String?
-    var savedChat: (@Sendable (String) async -> Data?)? // a Cloud chat's tail from cmux Cloud's own copy (``CloudSavedChat``), for a cold open that kept none (peerSnapshot)
     var cloudAccount: [String?]?
     /// The App opens this Cloud chat's hand-off turns (``CloudHandoffTurnOpener``).
     var cloudHandoffs = false
@@ -42,8 +41,6 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     /// The machine's daemon relays a chat's own sign-in (`agent-session-login-v1`) and opens its side
     /// chats there (`agent-session-side-v1`): a new chat's page offers Sign in and New side chat.
     var servesLogin = false, servesSide = false
-    /// The machine's daemon forks a chat through a turn there (`agent-session-fork-v1`): a new chat's page offers Fork.
-    var servesFork = false
     /// A new chat signs its agent in there before it has a session (`agent-session-login-machine-v1`).
     var servesMachineLogin = false
     /// After Claude Code signs in from a chat, retire the Mac's legacy model connections.
@@ -68,8 +65,9 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
     static func notesChats(of machine: String) -> RemoteAcpmuxWire.ChatNoted { { AgentTurnStateStore.shared.noteRemote($0, host: $1, machine: machine) } }
 
     func cloudRepository(method: String, params: [String: any Sendable], timeout: Duration?) async throws -> Data {
-        try await AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint, method: method, params: params, timeout: timeout) }
-    func peerSnapshot(sessionId: String) async -> Data? { await savedChat?(sessionId) }
+        try await AgentSessionAttachClient.forwardingCloudRepository(surface: surface, reconnect: reconnect, endpoint: endpoint,
+                                                              method: method, params: params, timeout: timeout)
+    }
 
     /// The keyed restart of the machine's acpmux (an SSH machine, or a paired server on the ssh
     /// route); nil where the app has no exec channel of its own (cx-0q7o).
@@ -128,7 +126,7 @@ nonisolated struct AgentTabRemoteHost: AgentPaneHostProviding {
                     let client = AgentSessionAttachClient(surface: started.surface, reconnect: reconnect, endpoint: endpoint)
                     return (AgentTabRemoteClient(client: client, mode: .attach), started.session, started.surface)
                 }, host: hostID, linksAlias: linksHost, trust: servesTrust ? ask : nil, ownerCloud: ownerCloud, cloudRepositoryStart: AgentSessionAttachClient.forwardingStartedCloudRepository(reconnect: reconnect, endpoint: endpoint),
-                servesLogin: servesLogin, servesSide: servesSide, servesFork: servesFork, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, milestone: cloudSendMark.map { mark -> RemoteAcpmuxWire.Milestone in { step in mark(step, nil) } }, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
+                servesLogin: servesLogin, servesSide: servesSide, machineSignIn: machineSignIn, machineLogin: servesMachineLogin ? machineLogin : nil, claudeSignedIn: claudeSignedIn, milestone: cloudSendMark.map { mark -> RemoteAcpmuxWire.Milestone in { step in mark(step, nil) } }, chatNoted: chatNoted, chatOwned: ownerLink.map { link -> RemoteAcpmuxWire.ChatOwned in { @Sendable in await link() != nil } }, hostCall: hostCall)
             }
         } else {
             throw AgentRemoteStartRefusal.startUnsupported(machine: machine)

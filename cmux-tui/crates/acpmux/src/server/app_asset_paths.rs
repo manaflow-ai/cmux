@@ -17,12 +17,7 @@ pub(crate) fn asset(path: &str) -> Option<(&str, &'static str)> {
         | "__snapshot/chat.js" => "text/javascript; charset=utf-8",
         _ => {
             let (directory, name) = relative.split_once('/')?;
-            // A lazy chunk's classic copy (agent-pane/classicScript.mjs): chunks/c/<chunk>.js.
-            let (directory, name) = match (directory, name.strip_prefix("c/")) {
-                ("chunks", Some(name)) if name.ends_with(".js") => ("chunks/c", name),
-                _ => (directory, name),
-            };
-            if !matches!(directory, "chunks" | "chunks/c" | "locales")
+            if !matches!(directory, "chunks" | "locales")
                 || name.starts_with('.')
                 || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
             {

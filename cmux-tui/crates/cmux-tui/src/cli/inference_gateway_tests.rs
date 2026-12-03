@@ -510,23 +510,6 @@ fn interactive_calls_pass_when_background_used_the_unreserved_share() {
     assert!(PASS_HEADERS.contains(&PRIORITY_HEADER), "the priority goes upstream too");
 }
 
-/// The cmux API and the upstream the person names pass the egress gate in enforce mode;
-/// a host nobody named is still refused.
-#[test]
-fn the_named_api_and_upstream_pass_the_gate() {
-    cmux_egress::set_mode(cmux_egress::Mode::Enforce);
-    let (api_host, up_host) =
-        ("api-inference-gateway-test.org", "upstream-inference-gateway-test.org");
-    assert!(cmux_egress::check(api_host, "test").is_err());
-    assert!(cmux_egress::check(up_host, "test").is_err());
-    let (api, upstream) = (format!("https://{api_host}"), format!("https://{up_host}/v1/"));
-    let words = args(&["--api", &api, "--upstream", &upstream, "--token-file", "/t"]);
-    assert!(parse(&words, &no_env).is_ok());
-    assert!(cmux_egress::check(api_host, "test").is_ok());
-    assert!(cmux_egress::check(up_host, "test").is_ok());
-    assert!(cmux_egress::check("unrelated-inference-gateway-test.org", "test").is_err());
-}
-
 /// The 11-23 and 11-24 "at its call limit" bursts: the API's Worker never fires `request.signal` (its
 /// compatibility date predates request-signal-by-default), so a machine that walks away from a call (a timeout, an
 /// interrupt, a retry) never sends `cancel`, and the gateway still runs that call. Calls nobody cancels fill the
@@ -637,72 +620,6 @@ fn busy_retry_after_is_full_jitter_within_its_bound() {
     assert!(samples.iter().all(|s| (1..=BUSY_RETRY_AFTER_MAX_S).contains(s)));
     let distinct: std::collections::HashSet<_> = samples.iter().collect();
     assert!(distinct.len() > 5, "spread out, not one value: {distinct:?}");
-}
-
-/// Seeded secrets on the wire (cmux_egress::capture), both of this site's clients: a proxied call
-/// sends the upstream key only in `Authorization` to the upstream (the prompt only in its body), and
-/// the backend socket's upgrade sends the gateway's bearer only in `Authorization` and the team only
-/// in `x-cmux-team`. Neither secret reaches the other host.
-/// tests/egress_seeded.json names this test for `cmux_tui::cli::inference_gateway`.
-#[tokio::test]
-async fn seeded_secrets_ride_only_where_the_gateway_needs_them() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    cmux_egress::capture::install().unwrap();
-    let key = "SEEDgwUpstreamKey-77e1";
-    let token = "SEEDgwBackendBearer-0b5a";
-    let team = "SEEDgwTeam-e3c9";
-    let prompt = "SEEDgwPrompt-41fd";
-    let dir = tempfile::tempdir().unwrap();
-    let key_file = dir.path().join("key");
-    std::fs::write(&key_file, format!("{key}\n")).unwrap();
-    let upstream =
-        Upstream::Proxy { base: "https://api.anthropic.com/v1".into(), key_file: Some(key_file) };
-    let provider = Arc::new(Provider::new(upstream.clone(), upstream_client().unwrap()));
-    let (tx, mut rx) = mpsc::channel(32);
-    let body = format!(r#"{{"model":"m","messages":[{{"role":"user","content":"{prompt}"}}]}}"#);
-    answer(&provider, "c1", pending("/v1/messages", &body), &tx).await;
-    let _ = frames(&mut rx).await;
-    let options = Options {
-        api: "https://cloud-api.cmux.dev".into(),
-        team: Some(team.to_owned()),
-        personal: false,
-        token: TokenSource::App,
-        upstream,
-        supervised: false,
-        enable_once: None,
-    };
-    let (_stop, stop) = watch::channel(false);
-    let ended = session(&options, token, provider, Arc::new(Slots::default()), stop).await;
-    assert!(!matches!(ended, Ended::Shutdown), "{ended:?}");
-
-    let upstream_sent = cmux_egress::capture::requests_to("api.anthropic.com");
-    assert!(upstream_sent.iter().any(|r| r.target == "/v1/messages"), "{upstream_sent:?}");
-    let backend_sent = cmux_egress::capture::requests_to("cloud-api.cmux.dev");
-    assert!(backend_sent.iter().any(|r| r.target.starts_with(CONNECT_PATH)), "{backend_sent:?}");
-    let places = cmux_egress::capture::leaks(key);
-    assert!(!places.is_empty(), "{upstream_sent:?}");
-    assert!(
-        places
-            .iter()
-            .all(|p| p.starts_with("api.anthropic.com ") && p.ends_with(": header authorization")),
-        "{places:?}"
-    );
-    let places = cmux_egress::capture::leaks(prompt);
-    assert!(
-        places.iter().all(|p| p.starts_with("api.anthropic.com ") && p.ends_with(": body")),
-        "{places:?}"
-    );
-    let places = cmux_egress::capture::leaks(token);
-    assert!(!places.is_empty(), "{backend_sent:?}");
-    assert!(
-        places
-            .iter()
-            .all(|p| p.starts_with("cloud-api.cmux.dev ") && p.ends_with(": header authorization")),
-        "{places:?}"
-    );
-    let places = cmux_egress::capture::leaks(team);
-    assert!(!places.is_empty(), "{backend_sent:?}");
-    assert!(places.iter().all(|p| p.ends_with(": header x-cmux-team")), "{places:?}");
 }
 
 /// A keep-alive fake proxy: answers every request on every socket `200 ok`, and counts the sockets it accepted.
@@ -846,17 +763,8 @@ async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
     std::fs::write(&auth, login.to_string()).unwrap();
     let http = cmux_egress::client_builder("cmux_tui::cli::inference_gateway").build().unwrap();
     let provider = Provider::new(Upstream::Codex { auth }, http);
-    // Its own machine id: capture is one per test process, and other seeded tests (inference setup,
-    // gateway admin) send the shared `pending` one to the cmux API where it belongs.
-    let machine = "SEEDgatewayCodexMachine-41c7";
-    let mut call = pending("/v1/responses", r#"{"model":"m"}"#);
-    for (name, value) in &mut call.headers {
-        if name == "x-cmux-machine" {
-            *value = machine.to_owned();
-        }
-    }
     let (tx, mut rx) = mpsc::channel(32);
-    answer(&provider, "c1", call, &tx).await;
+    answer(&provider, "c1", pending("/v1/responses", r#"{"model":"m"}"#), &tx).await;
     let _ = frames(&mut rx).await;
     let sent = cmux_egress::capture::requests_to("chatgpt.com");
     assert!(sent.iter().any(|r| r.target == "/backend-api/codex/responses"), "{sent:?}");
@@ -867,7 +775,7 @@ async fn seeded_codex_login_rides_only_where_chatgpt_needs_it() {
         assert!(!places.is_empty(), "{secret}: {sent:?}");
         assert!(places.iter().all(|p| p.ends_with(place)), "{secret}: {places:?}");
     }
-    for secret in [refresh, id_token, machine] {
+    for secret in [refresh, id_token, "vm_abcdefghij0123456789"] {
         assert_eq!(cmux_egress::capture::leaks(secret), Vec::<String>::new(), "{secret}");
     }
 }
@@ -882,122 +790,4 @@ fn an_incomplete_call_expires_after_pending_for() {
     ]
     .into();
     assert_eq!(expired(&since, now, PENDING_FOR), vec!["old".to_owned()]);
-}
-
-/// A fake proxy that answers its Nth request with `replies[N]` (raw HTTP, one request per socket), the last
-/// reply again past the end, and counts the requests.
-async fn sequenced_upstream(
-    replies: Vec<&'static str>,
-) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let count = Arc::new(AtomicUsize::new(0));
-    let seen = count.clone();
-    tokio::spawn(async move {
-        loop {
-            let (mut sock, _) = listener.accept().await.unwrap();
-            let n = seen.fetch_add(1, Ordering::SeqCst);
-            let reply = replies[n.min(replies.len() - 1)];
-            let mut got = Vec::new();
-            let mut buf = [0u8; 4096];
-            loop {
-                let read = sock.read(&mut buf).await.unwrap();
-                got.extend_from_slice(&buf[..read]);
-                if let Some(end) = got.windows(4).position(|w| w == b"\r\n\r\n") {
-                    let head = String::from_utf8_lossy(&got[..end]).to_ascii_lowercase();
-                    let len = head
-                        .lines()
-                        .find_map(|l| l.strip_prefix("content-length:"))
-                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
-                    if got.len() >= end + 4 + len {
-                        break;
-                    }
-                }
-                if read == 0 {
-                    break;
-                }
-            }
-            sock.write_all(reply.as_bytes()).await.unwrap();
-            sock.shutdown().await.unwrap();
-        }
-    });
-    (base, count)
-}
-
-const OVERLOADED: &str = "HTTP/1.1 529 Site Overloaded\r\ncontent-type: application/json\r\nretry-after: 600\r\nconnection: close\r\ncontent-length: 66\r\n\r\n{\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"x\"}}";
-
-/// Two 529s from the provider, then its 200: the machine sees one call, the 200 and its body, and none of the 529s
-/// (passed through, two 529s once became a 274 s first reply through the agent's backoff).
-#[tokio::test]
-async fn the_providers_529s_are_sent_again_here_and_the_machine_sees_only_the_answer() {
-    use std::sync::atomic::Ordering;
-    let (base, count) = sequenced_upstream(vec![
-        OVERLOADED,
-        OVERLOADED,
-        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\nevent: a\ndata: 1\n\n",
-    ])
-    .await;
-    let provider = Provider::new(Upstream::Proxy { base, key_file: None }, test_client());
-    let (tx, mut rx) = mpsc::channel(32);
-    let started = Instant::now();
-    answer(&provider, "c1", pending("/v1/messages", r#"{"model":"m"}"#), &tx).await;
-    let got = frames(&mut rx).await;
-    assert_eq!(count.load(Ordering::SeqCst), 3);
-    assert_eq!(got[0]["t"], "head");
-    assert_eq!(got[0]["status"], 200);
-    assert!(got.iter().all(|f| f["status"] != 529), "{got:?}");
-    assert_eq!(got.last().unwrap()["t"], "end");
-    // Two waits of 0.5..=2.5 s each.
-    let took = started.elapsed();
-    assert!(took >= Duration::from_millis(1000) && took < Duration::from_secs(8), "{took:?}");
-}
-
-/// A provider that stays overloaded: three retries, then its 529 goes to the machine as it was, with a
-/// Retry-After of at most the gateway's own busy bound, not the 600 s it asked for.
-#[tokio::test]
-async fn a_provider_that_stays_overloaded_gets_three_retries_then_a_bounded_529() {
-    use std::sync::atomic::Ordering;
-    let (base, count) = sequenced_upstream(vec![OVERLOADED]).await;
-    let provider = Provider::new(Upstream::Proxy { base, key_file: None }, test_client());
-    let (tx, mut rx) = mpsc::channel(32);
-    answer(&provider, "c1", pending("/v1/messages", r#"{"model":"m"}"#), &tx).await;
-    let got = frames(&mut rx).await;
-    assert_eq!(count.load(Ordering::SeqCst), 1 + UPSTREAM_RETRIES as usize);
-    assert_eq!(got[0]["status"], 529);
-    assert_eq!(got[0]["headers"]["retry-after"], BUSY_RETRY_AFTER_MAX_S.to_string());
-    let body: Vec<u8> = got[1..got.len() - 1]
-        .iter()
-        .flat_map(|f| {
-            base64::engine::general_purpose::STANDARD.decode(f["data"].as_str().unwrap()).unwrap()
-        })
-        .collect();
-    assert!(String::from_utf8(body).unwrap().contains("overloaded_error"));
-    assert_eq!(got.last().unwrap()["t"], "end");
-}
-
-#[test]
-fn only_a_529_is_sent_again_within_its_count_and_budget() {
-    for _ in 0..200 {
-        let wait = upstream_retry_wait(529, 0, Duration::ZERO).unwrap();
-        assert!(UPSTREAM_RETRY_WAIT_MS.contains(&(wait.as_millis() as u64)), "{wait:?}");
-    }
-    for status in [200, 400, 401, 429, 500, 502, 503] {
-        assert_eq!(upstream_retry_wait(status, 0, Duration::ZERO), None, "{status}");
-    }
-    assert_eq!(upstream_retry_wait(529, UPSTREAM_RETRIES, Duration::ZERO), None);
-    assert_eq!(upstream_retry_wait(529, 0, UPSTREAM_RETRY_BUDGET), None);
-}
-
-#[test]
-fn a_529s_retry_after_is_bounded_and_every_other_answer_keeps_its_own() {
-    assert_eq!(answer_retry_after(529, "600"), BUSY_RETRY_AFTER_MAX_S.to_string());
-    assert_eq!(answer_retry_after(529, "3"), "3");
-    assert_eq!(
-        answer_retry_after(529, "Wed, 21 Oct 2026 07:28:00 GMT"),
-        "Wed, 21 Oct 2026 07:28:00 GMT"
-    );
-    assert_eq!(answer_retry_after(429, "600"), "600");
-    assert_eq!(answer_retry_after(200, "3"), "3");
 }

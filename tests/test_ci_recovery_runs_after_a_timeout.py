@@ -53,14 +53,6 @@ FAILURE_ONLY = {
         "a revert needs a compile that judged the merge; a stopped admission judged nothing",
     ("cmux-next-fast-gates.yml", "fast-gates-fail-fast", "fast-gates"):
         HEAD_FAIL_FAST,
-    ("cmux-next-fast-gates.yml", "compile-swift-fail-fast", "compile-swift"):
-        HEAD_FAIL_FAST,
-    ("cmux-next-fast-gates.yml", "compile-swift-tests-fail-fast", "compile-swift-tests"):
-        HEAD_FAIL_FAST,
-    ("cmux-next-fast-gates.yml", "compile-rust-fail-fast", "compile-rust"):
-        HEAD_FAIL_FAST,
-    ("cmux-next-fast-gates.yml", "cargo-locks-fail-fast", "cargo-locks"):
-        HEAD_FAIL_FAST,
     ("cmux-next-guards.yml", "tooling-tests-fail-fast", "tooling-tests"):
         HEAD_FAIL_FAST,
     ("cmux-next.yml", "app-compile-fleet-fail-fast", "app-compile-fleet"):

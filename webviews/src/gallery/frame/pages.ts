@@ -456,7 +456,7 @@ export async function mountCloudPage(state: CloudPageVariant, _context: StageCon
   document.documentElement.dataset.cmuxPage = "cloud";
   document.documentElement.dataset.cmuxWebviewKind = "cloud";
   document.documentElement.dataset.cloudMachinesLayout = state.layout ?? "rows";
-  document.documentElement.dataset.cloudSpendLimit = state.pool || state.spendLimitSwitch ? "on" : "off";
+  document.documentElement.dataset.cloudSpendLimit = state.pool ? "on" : "off";
   if (state.hash) location.hash = state.hash;
   await import("../../pages/cloud/main");
   if (state.action === "select-machine") clickLater(".cloud-machine");

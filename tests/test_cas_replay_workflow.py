@@ -35,9 +35,6 @@ CAS_PATHS = [
     "tests/test_cas_acpmux_update_replay.py",
     "tests/test_cas_replay_workflow.py",
     "tests/test_verify_cas_replay_artifact.py",
-    ".github/actions/r2-artifact/download/action.yml",
-    ".github/actions/r2-artifact/upload/action.yml",
-    ".github/actions/setup-cmux-tui-rust/action.yml",
 ]
 
 
@@ -78,9 +75,6 @@ class CasReplayWorkflow(unittest.TestCase):
             "tests/test_cas_acpmux_update_replay.py",
             "tests/test_cas_replay_workflow.py",
             "tests/test_verify_cas_replay_artifact.py",
-            ".github/actions/r2-artifact/download/action.yml",
-            ".github/actions/r2-artifact/upload/action.yml",
-            ".github/actions/setup-cmux-tui-rust/action.yml",
         ])
         self.assertEqual(trigger["pull_request"]["paths"], CAS_PATHS)
         self.assertIn("workflow_dispatch", trigger)
@@ -166,65 +160,6 @@ class CasReplayWorkflow(unittest.TestCase):
             download_indexes = [i for i, step in enumerate(steps) if "Download cas-replay executable" in step.get("name", "")]
             verify_index = next(i for i, step in enumerate(steps) if step.get("name") == "Verify cas-replay provenance and install it")
             self.assertTrue(all(index < verify_index for index in download_indexes))
-
-    def test_b1_pull_request_replays_only_when_its_inputs_change(self) -> None:
-        b1 = self.jobs["b1"]
-        checkout = next(step for step in b1["steps"] if step.get("uses", "").startswith("actions/checkout@"))
-        self.assertEqual(checkout["with"]["fetch-depth"], 2)
-        scope = named_step(b1, "Decide whether this run needs the seed replay")
-        self.assertEqual(scope["id"], "scope")
-        gated = {
-            "Download cas-replay executable from R2",
-            "Download cas-replay executable without OIDC",
-            "Verify cas-replay provenance and install it",
-            "Replay main's newest DerivedData seeds (B1)",
-            "Keep the rows",
-        }
-        for step in b1["steps"]:
-            if step.get("name") in gated:
-                self.assertIn("steps.scope.outputs.replay == 'true'", step.get("if", ""), step["name"])
-        # The driver's own unit test still runs on every pull request.
-        self.assertNotIn("if", named_step(b1, "Test the replay driver"))
-
-        cases = [
-            ("pull_request", ["tests/test_cas_mac_update_replay.py"], "false"),
-            ("pull_request", ["scripts/cas/web_ota_replay.py", "README.md"], "false"),
-            ("pull_request", ["scripts/cas/derived_data_replay.py"], "true"),
-            ("pull_request", ["cmux-tui/crates/cmux-cas/src/lib.rs"], "true"),
-            ("pull_request", [".github/workflows/cas-replay.yml"], "true"),
-            ("push", ["tests/test_cas_mac_update_replay.py"], "true"),
-            ("workflow_dispatch", [], "true"),
-        ]
-        for event, files, want in cases:
-            with self.subTest(event=event, files=files):
-                self.assertEqual(self._run_scope(scope["run"], event, files), want)
-        # No parent to diff against: replay rather than skip.
-        self.assertEqual(self._run_scope(scope["run"], "pull_request", None), "true")
-
-    @staticmethod
-    def _run_scope(script: str, event: str, files: list[str] | None) -> str:
-        import os
-        import subprocess
-        import tempfile
-
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
-            repo.mkdir()
-            git = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, capture_output=True)
-            git("init", "-q")
-            git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base")
-            if files is not None:
-                for name in files or ["unrelated.txt"]:
-                    path = repo / name
-                    path.parent.mkdir(parents=True, exist_ok=True)
-                    path.write_text("x\n", encoding="utf-8")
-                git("add", "-A")
-                git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "change")
-            out = Path(tmp) / "out"
-            env = {**os.environ, "EVENT": event, "GITHUB_OUTPUT": str(out)}
-            subprocess.run(["bash", "-c", script], cwd=repo, env=env, check=True, capture_output=True)
-            lines = out.read_text(encoding="utf-8").splitlines()
-            return dict(line.split("=", 1) for line in lines)["replay"]
 
 
 if __name__ == "__main__":

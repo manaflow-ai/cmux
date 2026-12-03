@@ -10824,86 +10824,6 @@
     },
     {
       "arguments" : [
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : true,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : {
-            "target" : "workspace"
-          },
-          "name" : "workspace",
-          "suggestions" : null,
-          "title" : "Workspace"
-        }
-      ],
-      "category" : "pane",
-      "cliName" : "pane move-to-workspace",
-      "computed" : {
-        "canonical_action_id" : "pane.moveToWorkspace",
-        "cli" : true,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : null,
-      "description" : null,
-      "focuses" : false,
-      "group" : "WorkspaceVerbActionCatalog",
-      "hint" : null,
-      "id" : "pane.moveToWorkspace",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "pane",
-        "split",
-        "workspace",
-        "send",
-        "other",
-        "another"
-      ],
-      "mainMenu" : null,
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : "offered",
-        "contextMenuExemption" : "pointerMenuTrim",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard"
-      ],
-      "symbol" : "arrow.right.circle",
-      "targets" : [
-        "pane"
-      ],
-      "title" : "Move Pane to Workspace…",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
 
       ],
       "category" : "pane",
@@ -68760,168 +68680,6 @@
 
       ],
       "category" : "notifications",
-      "cliName" : "action agent-triage-next",
-      "computed" : {
-        "canonical_action_id" : "agent.triage.next",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : {
-        "key" : ";",
-        "modifiers" : [
-          "ctrl",
-          "cmd"
-        ]
-      },
-      "description" : null,
-      "focuses" : true,
-      "group" : "NotificationActionCatalog",
-      "hint" : null,
-      "id" : "agent.triage.next",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : false,
-      "keywords" : [
-        "agent",
-        "triage",
-        "blocked",
-        "waiting",
-        "oldest",
-        "approval",
-        "question",
-        "plan",
-        "needs input",
-        "next"
-      ],
-      "mainMenu" : "window",
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "focusMove"
-        },
-        "contextMenuExemption" : "focusMove",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "menu"
-      ],
-      "symbol" : "hourglass",
-      "targets" : [
-
-      ],
-      "title" : "Go to Longest-Waiting Agent",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "notifications",
-      "cliName" : "action agent-triage-answer",
-      "computed" : {
-        "canonical_action_id" : "agent.triage.answer",
-        "cli" : false,
-        "default_aliases" : [
-
-        ],
-        "is_palette_visible" : true,
-        "palette_family" : null,
-        "palette_suggestion_rank" : null,
-        "palette_tier" : "standard"
-      },
-      "defaultChord" : null,
-      "defaultShortcut" : {
-        "key" : "y",
-        "modifiers" : [
-          "ctrl",
-          "cmd"
-        ]
-      },
-      "description" : null,
-      "focuses" : true,
-      "group" : "NotificationActionCatalog",
-      "hint" : null,
-      "id" : "agent.triage.answer",
-      "isDebugOnly" : false,
-      "isDestructive" : false,
-      "isGlobalHotKey" : false,
-      "isPersonOnly" : true,
-      "keywords" : [
-        "agent",
-        "triage",
-        "allow",
-        "approve",
-        "answer",
-        "permission",
-        "plan",
-        "question",
-        "waiting",
-        "next"
-      ],
-      "mainMenu" : "window",
-      "opensWorkspaceContent" : false,
-      "paletteTarget" : null,
-      "paletteTargetSource" : null,
-      "requires" : [
-
-      ],
-      "shortcutFamily" : null,
-      "shortcutLabel" : null,
-      "startsTerminal" : false,
-      "surfacePlan" : {
-        "cli" : {
-          "exempt" : "guiOnly"
-        },
-        "contextMenuExemption" : "guiOnly",
-        "contextMenus" : [
-
-        ],
-        "mcpExemption" : null,
-        "palette" : "offered"
-      },
-      "surfaces" : [
-        "palette",
-        "keyboard",
-        "menu"
-      ],
-      "symbol" : "checkmark.bubble",
-      "targets" : [
-
-      ],
-      "title" : "Allow and Go to Next Waiting Agent",
-      "waitsForKeyedCreate" : false,
-      "waitsForPerson" : false,
-      "waitsForResult" : false
-    },
-    {
-      "arguments" : [
-
-      ],
-      "category" : "notifications",
       "cliName" : "notification jump-to-latest-unread",
       "computed" : {
         "canonical_action_id" : "jumpToUnread",
@@ -83310,17 +83068,6 @@
           "isTargetDescription" : false,
           "isTargetName" : false,
           "kind" : "string",
-          "name" : "provider",
-          "suggestions" : null,
-          "title" : "Provider"
-        },
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : false,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
           "name" : "name",
           "suggestions" : null,
           "title" : "Name"
@@ -83418,7 +83165,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Creates a Cloud machine; returns machine_id, title, status, target, bootstrap, machine_config and enrollment once the server has it. After 30 s, pending: true while it goes on; check `cmux cloud list-machines` before another. Options: --provider gcp|own-host|freestyle (else the server's), --size small|medium|large|xlarge or VCPUxGIB (6x12: vCPUs x GiB in plan; 2 vCPU floor), --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane: a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in it). An agent's create may ask the person first.",
+      "description" : "Creates a Cloud machine; returns machine_id, title, status and target once the server has it. After 30 s it answers pending: true and the create goes on: check `cmux cloud list-machines` before another. Options: --size small|medium|large|xlarge, --name, --persistent (no idle pause), --bootstrap-script FILE (--bootstrap lane for a lane host), --machine-config FILE (a .cmux/machine.toml), --environment ID|NAME (boot in that Cloud environment), answering bootstrap, machine_config and enrollment. An agent's create may ask the person first.",
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -84507,7 +84254,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Sets where the chat of the tab runs: mode local, cloud or auto, of the modes Settings offers (Experiments' Cloud Toggle: all three; else AutoCloud: local or auto). Cloud moves a chat of this Mac to its own Cloud machine now, local brings one on Cloud back, auto lets Auto decide. A chat mid-move keeps its mode (Cancel Chat Move stops the move); a move refused at once fails with why and offers Retry. Its queued and hasDraft tell the move what the chat holds. Only a person runs it: an agent's or a socket run is refused.",
+      "description" : null,
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -84585,7 +84332,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Turns Keep Running on (priority high) or off (priority normal) for the chat; any other value is refused. Whether the chat holds a slot, waits for one or moves first when this Mac goes away follows from it on the next read. Only a person runs it: an agent's or a socket run is refused.",
+      "description" : null,
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -84656,7 +84403,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Asks to stop the chat's running move to or from Cloud: the move stops and the chat stays where it was, unless it is too far along, when it finishes. Never refused for an unavailable Cloud; an agent's or a socket run is refused.",
+      "description" : null,
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -84745,7 +84492,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Runs the chat's failed move again, as the person's: a chat of this Mac to the Cloud machine its first try was for, a chat on Cloud back to this Mac. Fails with why when the move does not start. Its queued and hasDraft tell the move what the chat holds. Only a person runs it: an agent's or a socket run is refused.",
+      "description" : null,
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -88271,7 +88018,7 @@
       },
       "defaultChord" : null,
       "defaultShortcut" : null,
-      "description" : "Removes one stored Cloud secret (secret */NAME, or owner/repo/NAME for one repo, picked from the names its index lists): deletes its value from this Mac's Keychain and its index entry, as cmux cloud secret rm does. Destructive: the app asks first. Returns the CLI's answer; no value is typed or shown. Only a person runs it.",
+      "description" : null,
       "focuses" : false,
       "group" : "CloudActionCatalog",
       "hint" : null,
@@ -89723,6 +89470,7 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "coderouter",
         "codex",
         "chatgpt",
         "claude",
@@ -89792,6 +89540,7 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "coderouter",
         "detect",
         "sign-in"
       ],
@@ -89946,6 +89695,7 @@
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
+        "coderouter",
         "login",
         "codex login",
         "claude login",
@@ -91609,7 +91359,7 @@
       "hint" : null,
       "id" : "remote.install",
       "isDebugOnly" : false,
-      "isDestructive" : false,
+      "isDestructive" : true,
       "isGlobalHotKey" : false,
       "isPersonOnly" : false,
       "keywords" : [
@@ -92143,17 +91893,6 @@
           "name" : "model",
           "suggestions" : null,
           "title" : "Model"
-        },
-        {
-          "isAskedInPalette" : false,
-          "isRequired" : false,
-          "isSuppliedByTarget" : false,
-          "isTargetDescription" : false,
-          "isTargetName" : false,
-          "kind" : "string",
-          "name" : "connection",
-          "suggestions" : null,
-          "title" : "Connection"
         }
       ],
       "category" : "cloud",
@@ -123397,6 +123136,7 @@
       "keywords" : [
         "apps",
         "open",
+        "coderouter",
         "page",
         "add account",
         "subscription"
@@ -123485,6 +123225,7 @@
       "keywords" : [
         "apps",
         "command",
+        "coderouter",
         "status",
         "accounts",
         "usage",
@@ -131963,12 +131704,6 @@
       "palette.moveTabToNewWorkspace" : [
         "move to new workspace",
         "send tab to new workspace"
-      ],
-      "pane.moveToWorkspace" : [
-        "move pane to workspace",
-        "move pane to other workspace",
-        "send pane to workspace",
-        "move split to workspace"
       ],
       "pane.setBackground" : [
         "background"

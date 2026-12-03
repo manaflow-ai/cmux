@@ -26,15 +26,6 @@ describe("providerStall", () => {
     expect(providerStall(25760, 39606, 1)).toContain("first exec 13846 ms after the create returned");
   });
 
-  test("roll 46265509897: guests stalled 7.1 s and 9.4 s before their first exec are the provider's", () => {
-    expect(providerStall(1000, 8081, 1)).toContain("first exec 7081 ms after the create returned");
-    expect(providerStall(1000, 10371, 1)).toContain("first exec 9371 ms after the create returned");
-  });
-
-  test("roll 46224219811: the slowest healthy first exec (3.4 s) with no daemon is still the image's", () => {
-    expect(providerStall(1000, 4363, 1)).toBeUndefined();
-  });
-
   test("a guest that answered promptly and has no daemon is the image's", () => {
     expect(providerStall(4371, 5037, 1)).toBeUndefined();
   });

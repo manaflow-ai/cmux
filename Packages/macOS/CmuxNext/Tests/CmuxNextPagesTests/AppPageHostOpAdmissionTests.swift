@@ -18,7 +18,6 @@ struct AppPageHostOpAdmissionTests {
         (PageNativeOp.historyNavigate, ["back": true, "g": 1]),
         (PageNativeOp.swipeRelease, ["g": 1]),
         (PageNativeOp.pageHeartbeat, ["handled": 1]),
-        (PageNativeOp.pageSight, [:]),
         (PageNativeOp.popupShow, ["id": "p", "x": 0, "y": 0]),
         (PageNativeOp.popupUpdate, ["id": "p"]),
         (PageNativeOp.popupHide, [:]),
@@ -35,7 +34,6 @@ struct AppPageHostOpAdmissionTests {
         router.historyNavigate = { _, _ in ran.ops.append(PageNativeOp.historyNavigate); return true }
         router.swipeRelease = { _ in ran.ops.append(PageNativeOp.swipeRelease) }
         router.heartbeat = { _, _, _ in ran.ops.append(PageNativeOp.pageHeartbeat); return true }
-        router.inSight = { ran.ops.append(PageNativeOp.pageSight); return true }
         router.popup = { op, _ in ran.ops.append(op); return ["shown": true] }
         router.contextMenu = { _ in ran.ops.append(PageNativeOp.contextMenu); return ["picked": .null] }
     }

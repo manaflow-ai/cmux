@@ -20,7 +20,7 @@ import Testing
         #expect(machine.handle(.dialSucceeded(generation: 1, path: .turnTLS)) == [])
         #expect(machine.phase == .connected(.wireGuard, .turnTLS, rttMillis: nil))
         _ = machine.handle(.linkUpdated(generation: 1, path: .turnTLS, rttMillis: 27))
-        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
+        #expect(machine.phase.statusLine(macName: "Studio") == nil)
     }
 
     @Test func offlineMacIsNotDialed() {
@@ -66,44 +66,11 @@ import Testing
         #expect(machine.phase == .connecting(.webRTC, attempt: 2))
         #expect(machine.handle(.dialFailed(generation: 2, reason: "ICE timed out")) == [.scheduleRetry(generation: 3, after: .seconds(1))])
         #expect(machine.phase == .waiting(.webRTC, attempt: 2, reason: "ICE timed out", retryIn: .seconds(1)))
-        #expect(machine.phase.statusLine(macName: "Studio") == "Reconnecting…")
+        #expect(machine.phase.statusLine(macName: "Studio") == nil)
         #expect(machine.handle(.retryDue(generation: 3)) == [.dial(generation: 4, macID: "m1", transport: .webRTC)])
         #expect(machine.handle(.dialFailed(generation: 4, reason: "x")) == [.scheduleRetry(generation: 5, after: .seconds(2))])
         // A stale timer is ignored.
         #expect(machine.handle(.retryDue(generation: 3)) == [])
-    }
-
-    /// Fast foreground retry: the backoff's 10/15/30 s tail is capped at 5 s while the
-    /// app is in the foreground, not in the background; every wait is within +-20% of
-    /// its step, and the same seed gives the same waits.
-    @Test func fastForegroundRetryCapsAndJitters() {
-        func waits(seed: UInt64, background: Bool) -> [Duration] {
-            var machine = LinkMachine(transport: .webRTC)
-            machine.useFastForegroundRetry(seed: seed)
-            _ = machine.handle(.target(mac))
-            if background { _ = machine.handle(.background) }
-            var out: [Duration] = []
-            var effects = machine.handle(.dialFailed(generation: 1, reason: "x"))
-            for _ in 0..<30 {
-                guard case .dial(let gen, _, _)? = effects.first else { break }
-                let failed = machine.handle(.dialFailed(generation: gen, reason: "x"))
-                guard case .scheduleRetry(let next, let after)? = failed.first else { break }
-                out.append(after)
-                effects = machine.handle(.retryDue(generation: next))
-            }
-            return out
-        }
-        let steps = [1, 2, 2, 3, 3] + Array(repeating: 5, count: 13) + [10, 15, 30]
-        let foreground = waits(seed: 7, background: false)
-        #expect(foreground.count == 30)
-        for (index, wait) in foreground.enumerated() {
-            let step = Double(min(steps[min(index, steps.count - 1)], LinkMachine.fastForegroundCap))
-            #expect(wait >= .milliseconds(Int64(step * 800)) && wait <= .milliseconds(Int64(step * 1200)), "\(index): \(wait)")
-        }
-        #expect(foreground == waits(seed: 7, background: false))
-        #expect(foreground != waits(seed: 8, background: false))
-        let background = waits(seed: 7, background: true)
-        #expect(background.last! >= .seconds(24), "the background keeps the 30 s tail: \(background)")
     }
 
     @Test func transportSwitchRedialsAndIgnoresLateResult() {
@@ -128,7 +95,7 @@ import Testing
         #expect(machine.handle(.relayOnly(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .webRTC)])
         #expect(machine.relayOnly)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turn)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
+        #expect(machine.phase.statusLine(macName: "Studio") == nil)
     }
 
     /// Settings → Developer "Block UDP": a change redials, like relay only.
@@ -140,7 +107,7 @@ import Testing
         #expect(machine.handle(.blockUDP(true)) == [.close, .dial(generation: 2, macID: "m1", transport: .wireGuard)])
         #expect(machine.blockUDP)
         #expect(machine.handle(.dialSucceeded(generation: 2, path: .turnTLS)) == [])
-        #expect(machine.phase.statusLine(macName: "Studio") == "Connected")
+        #expect(machine.phase.statusLine(macName: "Studio") == nil)
         // WebRTC ignores it: a change there does not redial.
         var webRTC = LinkMachine(transport: .webRTC)
         _ = webRTC.handle(.target(mac))
@@ -892,7 +859,7 @@ private struct LinkOf: MacLinkDialer {
         let link = setupDaemon(log)
         let prepared = await WorkspaceSync.prepare(try await link.openChannel(service: "daemon", args: [:]), deviceID: "d", deviceName: "iPhone")
         _ = await prepared.replies.value
-        #expect(log.count == 8, "six setup requests, the sidebar layout (#51114) and the sidebar document (#68879)")
+        #expect(log.count == 7, "six setup requests and the sidebar layout (#51114)")
         let sync = WorkspaceSync(deviceID: "d", deviceName: "iPhone")
         var trees: [DaemonTree] = []
         sync.onTree = { trees.append($0) }
@@ -900,7 +867,7 @@ private struct LinkOf: MacLinkDialer {
         #expect(trees.count == 1)
         #expect(sync.tree?.workspaces.map(\.id) == ["k1"])
         #expect(sync.daemon != nil)
-        #expect(log.count == 8, "binding sent another request")
+        #expect(log.count == 7, "binding sent another request")
     }
 
     /// `prepare` runs once per dial, before the link is handed over, and its

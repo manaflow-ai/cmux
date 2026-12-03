@@ -216,7 +216,7 @@ async fn ik_to_the_wrong_key_fails_the_handshake() {
     assert!(
         matches!(
             error,
-            CryptoError::Noise(_) | CryptoError::LinkError(_) | CryptoError::UnexpectedEof { .. }
+            CryptoError::Noise(_) | CryptoError::LinkError(_) | CryptoError::UnexpectedEof
         ),
         "{error:?}"
     );

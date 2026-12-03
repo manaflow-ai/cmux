@@ -28,7 +28,8 @@ describe("composer trailing glyphs", () => {
       expect(body).toContain("height: var(--acpmux-composer-trail-glyph");
       expect(body).toContain("stroke-width: var(--acpmux-composer-trail-stroke");
     }
-    // + shares their rule (test/composer-action-glyph-parity.test.ts holds every rule that sizes it).
+    // + takes the same tokens in the same rule (composer-icon-parity.test.ts checks no later rule
+    // draws it at another size, as #52622's 18 px did: cmux#66236).
     const plus = block(
       css("composerLocation.css"),
       ":is(.acpmux-composer, .nt-composer) .acpmux-composer-plus .acpmux-picker-button > .acpmux-icon,",

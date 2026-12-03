@@ -1,8 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useRef, useState, useEffect } from "react";
 import { Combobox } from "../../ui/Combobox";
 import { Popover } from "../../ui/Popover";
 import { usePopoverTrigger } from "../../ui/popoverTrigger";
-import { BranchGlyph } from "./BranchGlyph";
 import type { BrowseRequest, BrowseResult } from "./browseProject";
 import { useLocationShortcut } from "./composerControls";
 import { MenuFolderIcon, PlusIcon } from "./ComposerPickers";
@@ -11,7 +10,7 @@ import type { ExtraFolderRows } from "./extraFolders";
 import { widestLines, type FitLine } from "./folderFit";
 import { LockIcon, GitHubGlyph } from "./GitHubIcons";
 import { folderUsedAt, mergeByRecentUse, readAddedRepos, rememberAddedRepo, type AddedRepo } from "./addedRepos";
-import { githubFolder, githubFolderRepo, type GitHubStatus, reopenAfterConnect } from "./githubRepos";
+import { githubFolder, githubFolderRepo, type GitHubStatus } from "./githubRepos";
 import { isGitHubLocation, keptRows, shownRows, type RowBlock, type ShownRows } from "./folderRows";
 import { useT } from "./i18n";
 import { FOLDER_MENU_LIST_CAP, folderMenuShortest, useLocationOpener, useLocationPopover } from "./locationPopover";
@@ -34,13 +33,15 @@ const NO_REPOS: readonly AddedRepo[] = [];
 /// A folder named by a bare UUID (a chat's or a workspace's private folder): never a project to pick (cmux#53226).
 const UUID_FOLDER = /\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/*$/i;
 
+/// A folder the popover offers: its path (`id`), name and, when known, its repository.
 export type FolderChoice = { id: string; label: string; repo?: ProjectRepo };
 
-/// The composer folder chip. Projects scroll above the actions; Add project opens the source picker.
-/// One list, most recently used first (cmux#53226): folders plus GitHub repos added as projects (addedRepos.ts),
-/// never the whole account. A folder cloned from a repo (`origin`) is that repo's one row, with the GitHub glyph;
-/// a repo is listed apart only while no folder is a clone of it. GitHub is read only when Add project opens.
-/// A Cloud machine's folders keep their machine heading.
+/// The composer folder chip. Projects scroll above the actions, and Add project opens the source picker.
+/// One list, most recently used first (cmux#53226): the folders, and among them the GitHub repositories the
+/// person added as a project (addedRepos.ts), never every repository on the account and never under a
+/// section of their own. A folder that is a clone of a GitHub repository (its `origin`) is that repository's
+/// one row, with the GitHub glyph; a repository is listed apart only while no folder here is a clone of it.
+/// Nothing is read from GitHub until Add project opens. A Cloud machine's folders keep their machine's heading.
 export function FolderPopover({
   label,
   menu,
@@ -57,7 +58,6 @@ export function FolderPopover({
   sources,
   cloningRepository,
   pendingRepository,
-  macPaths = false,
   remote = false,
 }: {
   label: string;
@@ -66,7 +66,8 @@ export function FolderPopover({
   /// The strip control's face (icon, name, chevron).
   face: React.ReactNode;
   folders: FolderChoice[];
-  /// The folders belong to another machine (SSH environment, remote chat), so rows never ask this Mac for a project icon (ProjectBadge reads this Mac's disk).
+  /// The folders are another machine's (an SSH environment, a remote chat's machine): their rows never
+  /// ask this Mac for a project icon (ProjectBadge reads this Mac's disk).
   remote?: boolean;
   current?: string;
   currentPeer?: string;
@@ -77,35 +78,34 @@ export function FolderPopover({
   onNewWorktree?(): void;
   /// Clear the selected folder so the chat starts in its private folder.
   onNoProject?(): void;
-  /// A new empty project is chosen: it has no folder yet, but it is not No folder.
+  /// A new empty project is the choice: it has no folder yet, but No folder is not what was picked.
   newProject?: boolean;
+  /// The extra folders the new chat can see beside its project.
   extra?: ExtraFolderRows;
   /// New-chat project sources. Other consumers open directly on the folder list.
   sources?: SourcePickerOptions;
   cloningRepository?: string;
-  /// A GitHub repo picked with This Mac, not yet checked out: Return checks it out (cmux#53226).
+  /// A GitHub repository picked with This Mac picked, not checked out yet: Return checks it out (cmux#53226).
   pendingRepository?: string;
-  /// Cloud picked for a chat from this Mac, whose list is this Mac's folders (ComposerContext cloudListsThisMac):
-  /// a typed Mac path is offered too, and the Cloud start copies it.
-  macPaths?: boolean;
 }) {
   const t = useT();
   const [query, setQuery] = useState("");
   const typed = query.trim();
   const [sourcesOpen, setSourcesOpen] = useState(false);
-  // Add project's page to reopen on: GitHub, after a Connect to GitHub.
+  // Add project's page to open on: its GitHub page when it opens again after a Connect to GitHub.
   const [sourcesPage, setSourcesPage] = useState<"github">();
-  // Connect to GitHub sends the person to the browser and closes the palette. If it ends connected, the palette
-  // reopens on its GitHub page (cmux#53226: "it should connect and then this menu should remain open with all of the github repositories afterwards").
-  // Armed by that close with the status GitHub had; the next status read decides. Connected reopens; anything else
-  // (cancelled in the browser) disarms, so a later connect elsewhere never opens it unasked.
+  // Connect to GitHub from Add project sends the person to the browser, and the palette closes. When the connect
+  // ends connected, the palette opens again on its GitHub page with the repositories (cmux#53226: "it should
+  // connect and then this menu should remain open with all of the github repositories afterwards").
+  // Armed by the close a Connect to GitHub causes, with the status GitHub had then: the next status read decides
+  // (the app back from the browser, or the app saying GitHub changed). Connected: the palette opens again; anything
+  // else (the person cancelled in the browser) disarms it, so a later connect elsewhere never opens it unasked.
   const [reopenGitHub, setReopenGitHub] = useState<{ from: GitHubStatus | undefined }>();
   const githubState = sources?.github?.state;
   const githubConnectOut = githubState !== undefined && (githubState.waiting || githubState.connecting === true);
-  const reopen = reopenGitHub && githubState ? reopenAfterConnect(reopenGitHub.from, githubState) : "wait";
-  if (reopenGitHub && reopen !== "wait") {
+  if (reopenGitHub && githubState?.connecting !== true && githubState?.status !== reopenGitHub.from) {
     setReopenGitHub(undefined);
-    if (reopen === "reopen") {
+    if (githubState?.status?.state === "ready") {
       setSourcesPage("github");
       setSourcesOpen(true);
     }
@@ -115,8 +115,8 @@ export function FolderPopover({
   const cloudFolders = sources?.cloudFolders;
   const cloud = cloudFolders !== undefined;
   const github = sources?.github;
-  // The repo wanted when Connect or Choose more repositories… started came back listed: it becomes the chat's
-  // folder with no second click (Leo 2026-11-25).
+  // The repository the person wanted when Connect or Choose more repositories… started came back listed (the app
+  // finished GitHub's return): it becomes the chat's folder with no second click (Leo 2026-11-25).
   const returned = github?.state.returned;
   const takeReturned = github?.onTakeReturned;
   const returnedPrivate = github?.state.repos?.find((item) => item.fullName === returned)?.private ?? false;
@@ -127,17 +127,20 @@ export function FolderPopover({
     rememberAddedRepo({ fullName: returned, private: returnedPrivate });
     if (githubFolder(returned) !== current) onPick(githubFolder(returned));
   }, [returned, takeReturned, returnedPrivate, current, onPick]);
-  // Repos whose worktrees are open, by folder: a repo whose details arrive while open (new group key from its GitHub origin) stays open (`openKeys`).
+  // The repositories whose worktrees are open under their row, by their folders: a repository whose details arrive
+  // while it is open (its GitHub origin, so a new group key) stays open (`openKeys`).
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [searchCollapsed, setSearchCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  // A click on a worktree count holds the menu's height while the pointer stays in it. The menu fits its rows and is pinned at the chip, so opening or closing worktrees would move every row. Leaving or closing refits.
+  // A click on a worktree count holds the menu's height while the pointer stays in it, so the rows under the
+  // pointer stay put (the menu fits its rows and is pinned at the chip: opening or closing worktrees would move
+  // its top edge and every row with it). Leaving the menu, or closing it, lets it fit its rows again.
   const [heldHeight, setHeldHeight] = useState<number>();
   const highlighted = useRef<string | undefined>(undefined);
   const [highlightBy, setHighlightBy] = useState<"keyboard" | "pointer" | "none">("none");
   const trigger = useRef<HTMLButtonElement>(null);
   // Escape (not a blur) closes back to the strip's control.
   const escaped = useRef(false);
-  // Its side is chosen for its own taller list and actions, not the shared location list's.
+  // Its side is chosen for its own taller list and its own actions, not the shared location list's.
   const {
     control,
     anchor,
@@ -146,7 +149,9 @@ export function FolderPopover({
     side,
     flip,
   } = useLocationPopover({ listCap: FOLDER_MENU_LIST_CAP });
-  // The filesystem root is no project; typing / still offers it as a path. A closed menu offers none: grouping thousands of folders by repo on every change cost about 7 ms a second per page at 10K chats (bench/session-scale-typing.bench.ts).
+  // The filesystem root is no project. Typing / still offers it as a path. A closed menu offers none: the folders
+  // change with every chat that works in another one, and grouping thousands of them by repository on each change
+  // of a menu nobody opened cost each page about 7 ms a second at 10K chats (bench/session-scale-typing.bench.ts).
   const offered = useMemo(
     () => (open ? folders.filter((folder) => !/^\/+$/.test(folder.id) && !UUID_FOLDER.test(folder.id)) : NO_FOLDERS),
     [open, folders],
@@ -157,7 +162,7 @@ export function FolderPopover({
     [groups, current],
   );
   const worktreeActionGroup = !cloud && onNewWorktree ? currentGroup?.key : undefined;
-  // Repos sharing a name (two clones called "cmux") are told apart by path.
+  // Repositories that share a name (two clones both called "cmux") are told apart by their path.
   const suffixes = useMemo(
     () => projectSuffixes(groups.map((group) => ({ cwd: group.lead.id, label: group.name }))),
     [groups],
@@ -167,7 +172,7 @@ export function FolderPopover({
     [groups, expanded],
   );
   const rows = useMemo(() => shownRepoRows(groups, query, openKeys), [groups, query, openKeys]);
-  // Each shown folder's row: a repo's (`group` only) or a worktree's under it.
+  // Each shown folder's row: a repository's (`group` only) or a worktree's under it.
   const shown = useMemo(() => {
     const byValue = new Map<
       string,
@@ -209,10 +214,11 @@ export function FolderPopover({
       return next;
     });
   };
-  const typedPath = (!cloud || macPaths) && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
-  // GitHub repos added as projects, read as the menu opens.
+  const typedPath = !cloud && /^(?:\/|~\/)/.test(typed) && !shown.has(typed) ? typed : undefined;
+  // The GitHub repositories added as projects, read as the menu opens.
   const [added, setAdded] = useState<readonly AddedRepo[]>(NO_REPOS);
-  // Repos a listed folder is a clone of: that folder is their row. Listing account repos beside folders drew a local clone twice.
+  // The repositories a listed folder is a clone of: that folder is their row. Listing the account's
+  // repositories beside the folders drew this Mac's clone of one twice, once by folder, once by name.
   const cloned = useMemo(
     () => new Set(offered.flatMap((folder) => (folder.repo?.github ? [folder.repo.github.toLowerCase()] : []))),
     [offered],
@@ -235,14 +241,17 @@ export function FolderPopover({
       ),
     [cloudFolders, typed],
   );
-  // Actions stay under the folders; arrows reach them after the last folder.
-  // Add project… and No folder (always there; checked while nothing is picked and no new project is chosen).
+  // Actions stay under the folders; the arrows reach them after the last folder.
+  // The two actions under the list: Add project… and No folder (always there; checked while nothing is
+  // picked and no new project is the choice).
   const pinned = sources ? [ACTION_ADD, ...(onNoProject ? [ACTION_NONE] : [])] : onBrowse ? [ACTION_BROWSE] : [];
   const rowBlocks = useMemo(
     () => orderedRows({ cloud, cloudRows, githubRows, shown, typed, typedPath }),
     [cloud, cloudRows, githubRows, shown, typed, typedPath],
   );
-  // The rows first shown, kept while the menu stays open with nothing typed (keptRows). Typing, or opening/closing a repo's worktrees, deliberately restarts from the current list.
+  // The rows the menu first showed, kept while it stays open with nothing typed (keptRows). Typing orders by the
+  // search, and opening or closing a repository's worktrees moves the rows on purpose: both start from the list as it
+  // is then.
   const folds = typed ? undefined : expanded;
   const [kept, setKept] = useState<ShownRows>();
   const keeping = open && !typed && rowBlocks.some((block) => block.rows.length > 0);
@@ -253,7 +262,8 @@ export function FolderPopover({
     () => (keptNow ? keptRows(keptNow, rowBlocks, current) : rowBlocks.flatMap((block) => block.rows)),
     [keptNow, rowBlocks, current],
   );
-  // Each machine's heading sits on its first folder as shown: the kept order, not the live one, so a folder arriving first for its machine while open never takes the heading off shown rows.
+  // Each machine's heading is on its first folder as the list shows it: the kept order, not the live one, so a folder
+  // that arrives first for its machine while the menu is open never takes the heading off the rows shown.
   const sections = useMemo(() => {
     const headings = new Map<string, string>();
     let previousPeer: string | undefined;
@@ -269,12 +279,16 @@ export function FolderPopover({
   const dividerOf = (value: string) => (sections.has(value) && value !== listValues[0] ? "" : undefined);
   const suggestions = [...pinned, ...listValues];
   const actionCount = pinned.length + (!cloud ? (extra?.folders.length ?? 0) : 0);
-  // A worktree or subfolder leading its row is named by branch or path; the main checkout needs none.
+  // A worktree or subfolder leading its row is named by its branch or path; the main checkout needs none.
   const leadSuffix = (folder: FolderChoice) =>
     folderRepo(folder) && !isMainCheckout(folder) ? worktreeName(folder) : suffixes.get(folder.id);
-  // The menu is as wide as its fullest row needs (composerLocation.css `.acpmux-folder-fit`).
-  // The list mounts only visible rows, so they give the popup no width: the longest rows' words are listed again, unseen, and measured.
-  // Only while open. Every worktree a repo can open counts, open or not, in one order expanding never changes: the widest lines are picked by estimate, so a different order measured a different line and moved the width a few px.
+  // The menu is as wide as its fullest listed row needs (composerLocation.css `.acpmux-folder-fit`).
+  // The list mounts only the rows in view and places them itself, so the rows give the popup no
+  // width: the longest rows' words are listed once more, unseen, and the browser measures those.
+  // Only while open: a closed menu measures nothing, whatever re-renders its composer.
+  // Every worktree a repository can open counts too, open or not, in one order that expanding never changes: the
+  // kept widest lines are picked by an estimate, so a different order on expand measured a different line and the
+  // width moved a few px.
   const listed = new Set(listValues);
   const worktreeLines: FitLine[] = open
     ? rows
@@ -312,9 +326,10 @@ export function FolderPopover({
     if (next) {
       setHighlightBy("none");
       if (!open) {
-        // Repos added as projects, as now: one added since the last open is listed.
-        // Only where a repo can be picked: none in a Sandboxed chat (no GitHub source) or a menu with no sources.
-        // The chip's own repo, picked before this store kept them (or from another surface), is listed too, never an empty menu under a repo chip.
+        // The repositories added as projects, as they are now: one added since the last open is listed.
+        // Only where a repository can be picked: none in a Sandboxed chat (no GitHub source), or a menu with no sources.
+        // The chip's own repository is one the person added, picked before this store kept them (or from
+        // another surface): it is listed, never an empty menu under a repository chip.
         const currentRepo = github && current ? githubFolderRepo(current) : undefined;
         const known = github ? readAddedRepos() : NO_REPOS;
         if (currentRepo && !known.some((repo) => repo.fullName.toLowerCase() === currentRepo.toLowerCase())) {
@@ -326,7 +341,7 @@ export function FolderPopover({
           });
           setAdded(readAddedRepos());
         } else setAdded(known);
-        // The closed menu grouped nothing: find the current folder's repo once, at open.
+        // The closed menu grouped nothing: find the current folder's repository once, at the open.
         const opening = groupByRepo(
           folders.filter((folder) => !/^\/+$/.test(folder.id)),
           current,
@@ -359,7 +374,7 @@ export function FolderPopover({
   };
   const submit = (value: string) => {
     if (value === ACTION_ADD) {
-      // GitHub is read here as its repos are offered, never before (cmux#53226).
+      // GitHub is read here, as its repositories are offered, never before (cmux#53226).
       github?.onOpen();
       if (github?.state.query) github.onSearch(null);
       close();
@@ -460,7 +475,7 @@ export function FolderPopover({
       return (
         <span
           className="acpmux-location-row"
-          // tooltip-allow: the row shows the branch; the tooltip is the full path
+          // tooltip-allow: the row shows the worktree's branch; the tooltip is its full path
           title={worktree.id}
           data-worktree=""
           data-current={worktree.id === current ? "" : undefined}
@@ -480,14 +495,14 @@ export function FolderPopover({
     const suffix = leadSuffix(folder);
     const { disclosure } = place;
     const repo = folderRepo(folder);
-    // With Cloud picked the chip names a clone of a GitHub repo by that repo.
+    // With Cloud picked the chip names a clone of a GitHub repository by that repository.
     const leadCurrent =
       folder.id === current ||
       (repo?.github !== undefined && githubFolderRepo(current)?.toLowerCase() === repo.github.toLowerCase());
     return (
       <span
         className="acpmux-location-row"
-        // tooltip-allow: the row shows the name; the tooltip is the full path
+        // tooltip-allow: the row shows the folder's name; the tooltip is its full path
         title={folder.id}
         data-current={leadCurrent ? "" : undefined}
         data-expanded={disclosure ? String(disclosure.open) : undefined}
@@ -512,7 +527,8 @@ export function FolderPopover({
           )}
         </span>
         {disclosure && (
-          // The count opens or closes the repo's other worktrees; pressing it never picks the row (arrows do the same from the field).
+          // The count opens or closes the repository's other worktrees; a press here never picks
+          // the row (the arrows do the same from the field).
           <button
             className="acpmux-location-worktrees"
             type="button"
@@ -548,7 +564,7 @@ export function FolderPopover({
       </span>
     );
   };
-  // While searching, horizontal arrows edit text until the person navigates to a row.
+  // With a search in progress, horizontal arrows edit text until the person navigates to a row.
   const arrow = (key: string) => {
     if ((typed && highlightBy !== "keyboard") || (key !== "ArrowRight" && key !== "ArrowLeft")) return false;
     const place = highlighted.current ? shown.get(highlighted.current) : undefined;
@@ -566,7 +582,8 @@ export function FolderPopover({
         type="button"
         className="acpmux-location-button ui-ghost ui-ghost-sm"
         aria-label={label}
-        // tooltip-allow: the fixed footer column may truncate a long folder name; with none picked the tooltip names the control, so its key (data-tooltip-shortcut) still shows.
+        // tooltip-allow: the fixed footer column may truncate a long folder name; with none picked the
+        // tooltip names the control, so its key (data-tooltip-shortcut) still shows.
         title={pendingRepository || current || label}
         data-tooltip-shortcut={shortcut}
         {...press}
@@ -596,7 +613,7 @@ export function FolderPopover({
         label={label}
         className={
           "acpmux-menu acpmux-location-menu acpmux-folder-popover" +
-          // Short of room the list keeps up to three rows over the actions (composerLocation.css).
+          // Short of room the list keeps up to three of its rows over the actions (composerLocation.css).
           ` acpmux-folder-rows-${Math.min(3, listValues.length)}` +
           (sources ? " acpmux-folder-choices" : "") +
           (highlightBy === "none" && !typed ? " acpmux-folder-highlight-auto" : "") +
@@ -636,7 +653,7 @@ export function FolderPopover({
             highlighted.current = value;
             setHighlightBy(by);
           }}
-          // Tab completes a folder's path into the field, never an action's or GitHub row's.
+          // Tab completes a folder's path into the field, never an action's or a GitHub row's.
           onCommand={(event) => {
             if (event.nativeEvent.isComposing) return;
             const worktreeArrow =
@@ -668,8 +685,9 @@ export function FolderPopover({
           renderItem={row}
           autoHighlight
           inline
-          // Thousands of projects (Leo 2026-11-04): only visible rows mount.
-          // A heading changes a row's margin, not its box, and a hairline makes it taller: either change remeasures.
+          // Thousands of projects (Leo 2026-11-04): only the rows in view mount.
+          // A heading changes a row's margin, not its box: the row is measured again when it changes.
+          // A heading with its hairline is taller than one without: either change measures it again.
           virtualRows={{
             estimate: 28,
             sizeKey: (value) => (sections.get(value) ?? "") + (dividerOf(value) ?? "\u0000"),
@@ -697,7 +715,7 @@ export function FolderPopover({
           }}
           onBrowse={onBrowse && browse}
           onPick={(value) => {
-            // A GitHub repo added as a project is listed in this menu from now on (cmux#53226).
+            // A GitHub repository added as a project is listed in this menu from now on (cmux#53226).
             const name = githubFolderRepo(value);
             if (name)
               rememberAddedRepo({
@@ -714,7 +732,10 @@ export function FolderPopover({
   );
 }
 
-/// The list's values in order: each repo's rows (lead, New Worktree, open worktrees) stay together, placed by its newest folder's use, with added repos among them by theirs. With words typed: folders in search order, the typed path, then matching repos. Cloud appends each machine's folders.
+/// The list's values in order: each
+/// repository's rows (its lead, New Worktree, its open worktrees) kept together and placed by when its newest
+/// folder was used, the added repositories among them by theirs; with words typed, the folders in the search's
+/// order, the typed path, then the repositories that match. Cloud adds each machine's folders after them.
 function orderedRows({
   cloud,
   cloudRows,
@@ -752,7 +773,7 @@ function orderedRows({
   return [...mergeByRecentUse(blocks, repos), ...path, ...machines];
 }
 
-/// A row's icon for `location` (isGitHubLocation), marked with the one drawn (`data-icon`).
+/// A row's icon for `location` (isGitHubLocation), marked with the one it drew (`data-icon`).
 export function LocationIcon({ location }: { location: string | undefined }) {
   const github = isGitHubLocation(location);
   return (
@@ -762,7 +783,7 @@ export function LocationIcon({ location }: { location: string | undefined }) {
   );
 }
 
-/// When a chat here last worked in any of `members`, if ever.
+/// When a chat here last worked in any of `members`, if one did.
 function newestUse(members: readonly FolderChoice[]): number | undefined {
   let at: number | undefined;
   members.forEach((member) => {
@@ -810,9 +831,27 @@ function CheckIcon() {
   );
 }
 
-/// The folder picker's branch glyph: the composer's ChatGPT/Claude one (BranchGlyph.tsx).
 function BranchIcon() {
-  return <BranchGlyph className="acpmux-icon" size={12} />;
+  return (
+    <svg
+      className="acpmux-icon"
+      width={12}
+      height={12}
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.5}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <circle cx="4.5" cy="3.5" r="1.5" />
+      <circle cx="4.5" cy="12.5" r="1.5" />
+      <circle cx="11.5" cy="5.5" r="1.5" />
+      <path d="M4.5 5v6M11.5 7c0 2.5-2 3-7 4" />
+    </svg>
+  );
 }
 
 function ChevronRightIcon() {

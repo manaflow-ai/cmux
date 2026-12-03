@@ -159,12 +159,9 @@ TRACK_HOSTED = f"github.ref != 'refs/heads/nightly-next' && '{JIT_LABEL}' ||"
 # switch (vars.CI_NIGHTLY_MINI_SIGNER == 'macos-26') is gone: hosted macOS starts nothing either. These tests check
 # the owned route behind the switch.
 _PUBLISHER_SWITCH = f"vars.CI_NIGHTLY_MINI_PUBLISHER == 'ubuntu-24.04' && '{JIT_LABEL}' || "
-# republish-nightly-deltas needs no Mac (R2 and feed uploads), so on nightly-next it takes the JIT label unless
-# vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER == 'on' (docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md).
-_REPUBLISH_OFF_SIGNER = f"vars.NIGHTLY_NEXT_REPUBLISH_ON_SIGNER != 'on' && '{JIT_LABEL}' || "
 HOSTED_SIGNING_SWITCHES = {
     "publish-nightly": _PUBLISHER_SWITCH,
-    "republish-nightly-deltas": _REPUBLISH_OFF_SIGNER + _PUBLISHER_SWITCH,
+    "republish-nightly-deltas": _PUBLISHER_SWITCH,
 }
 
 
@@ -409,6 +406,8 @@ class PublishersHoldTheWholeMini(unittest.TestCase):
             with self.subTest(job=name):
                 route = manaflow_route(name)
                 if name not in PROMOTE_ROUTE:
+                    self.assertIn("needs.pick-nightly-sign-runner.outputs.attempt == github.run_attempt && "
+                                  "needs.pick-nightly-sign-runner.outputs.sign_owned_pool", route)
                     self.assertIn(f"vars.CI_NIGHTLY_MINI != '' && '{SIGNER}'", route)
                 self.assertNotRegex(route, NOT_OURS)
                 self.assertNotIn("CI_NIGHTLY_ONLY_RUNNER", route)

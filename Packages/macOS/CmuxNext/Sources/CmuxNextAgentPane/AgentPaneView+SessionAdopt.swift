@@ -36,7 +36,7 @@ extension AgentPaneView {
         // first sample, which would otherwise read the New Tab page's hidden cover as the chat's saved
         // frame and count the cover that follows in the same turn as a flash (cmux#32448).
         showsLoadingState = true
-        beginLoadingState(openKind: .adopt)
+        beginLoadingState()
         // The chat's surface (R55), not the New Tab page's; the loading state takes its color.
         applyTheme()
         // The chat's kept tail rides on the event: the page draws it in the event's own render,

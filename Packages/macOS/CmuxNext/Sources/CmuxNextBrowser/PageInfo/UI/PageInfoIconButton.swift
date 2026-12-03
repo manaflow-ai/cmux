@@ -20,7 +20,7 @@ final class PageInfoIconButton: NSButton {
         layer?.cornerRadius = PageInfoStyle.buttonCornerRadius
         target = self
         action = #selector(press)
-        let side = PageInfoStyle.iconButtonSide
+        let side = PageInfoStyle.rowHeight - 4
         NSLayoutConstraint.activate([widthAnchor.constraint(equalToConstant: side), heightAnchor.constraint(equalToConstant: side)])
     }
 

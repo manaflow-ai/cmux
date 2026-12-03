@@ -41,27 +41,21 @@ answered by `ready`; later `config` and `approvals` (`forget`, `always`, `never`
 host, which routes it to an attached cmux client and answers `allow_once`,
 `allow_session`, `always`, `deny`, `never` or `unavailable`.
 
-Every worker also sends `activity` lines (`cmux-computer-use/src/activity.rs`,
-and cmux Remote's Swift worker the same): which agent session acted (its label
-and the app it acted on, with the app's pid, and the time), at most every half
-second per session, and one with `ended` when the session's cursor hides. The
-host keeps the latest per session: cmux Remote as
-`workers["computer-use"].activity` in a DEV build, the cmux-tui daemon's own
-host (`computer_use_host/activity.rs`) in Release, NIGHTLY, Linux and Windows.
-Either way the daemon sends each change to the app as `computer-use-activity`
+On macOS the worker also sends `activity` lines: which agent session acted
+(its label and the app it acted on, with the time), at most every half second
+per session, and one with `ended` when the session's cursor hides. cmux Remote
+keeps the latest per session as `workers["computer-use"].activity`; the cmux-tui
+daemon sends each change to the app as `computer-use-activity`
 (cmux-tui/spec/events.md), and the app shows a dot on its menu bar icon while
 an agent acted within the last 2 seconds, and the sessions in the menu's
-Computer Use row. While any session acts, the daemon also watches that
-worker's live preview (`preview/watch`).
+Computer Use row.
 
 ### Stop, Resume, Show Cursor and Show Window
 
 The cmux menu bar's Computer Use row lists each agent session with Stop (or
 Resume), Show Cursor and Show Window. They reach the worker as the daemon's
 `remote-host-call computer_use.session` and the host's `session`,
-`cursor/spotlight` and `window/raise` control lines: cmux Remote's worker in a
-DEV build, the daemon's own worker everywhere else (each answered by
-`{"type":"session","id","result"|"error"}`).
+`cursor/spotlight` and `window/raise` control lines.
 
 - Stop: the engine marks the session stopped (`crate::stop`). Its running call
   ends at its next checkpoint (between batch steps, between paced keys, between
@@ -73,8 +67,7 @@ DEV build, the daemon's own worker everywhere else (each answered by
   keeps running; other agents are unaffected. The stop lives in memory (a
   restarted worker forgets it).
 - Resume (the verified app only): the session's calls run again.
-- Show Cursor: rings the agent's cursor where it is, or where it last was
-  (the Rust worker shows its kite there for 4 s).
+- Show Cursor: rings the agent's cursor where it is, or where it last was.
 - Show Window: the worker raises the window the agent last captured within its
   app (`AXRaise`), and the app brings that app to the front, since the person
   asked.
@@ -83,20 +76,6 @@ An agent can tag its cursor with an optional `cursor_tag` argument on any
 acting tool (60 characters at most); the tag stays for the session's later
 calls. Without one, the tag is the agent's cmux workspace name. When the tag
 shows is `computerUse.cursorTag` (`hover`, `always`, `never`).
-
-## Live preview
-
-While an agent acts, the window it drives shows live in its own chat (or
-terminal pane): `cmux-computer-use/src/preview.rs` keeps one card per session,
-the daemon watches the worker (`preview/watch`) and sends each card on as
-`computer-use-preview`. The frames come from the platform: cmux Remote's
-worker streams the cards' windows with ScreenCaptureKit; the Rust worker
-(Release, NIGHTLY, Linux) captures them a few times a second through the
-engine's own window capture (`preview_poll.rs`). Each frame passes the policy
-check: no frame while the app is denied, protected or Never, while Computer
-Use is off, or while the screen is locked. A still window sends no frame, a
-done card's window is only checked for its close, and nothing is captured
-while no agent acts. `computerUse.livePreview` turns it off.
 
 ## Batch
 

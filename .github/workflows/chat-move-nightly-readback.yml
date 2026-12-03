@@ -23,23 +23,13 @@ on:
         required: false
         default: ""
         type: string
-      check:
-        description: "chat-move: every CLI move (chat-move-nightly-readback.sh); autocloud-toggle: a chat's own AutoCloud switch by pointer (autocloud-toggle-look.sh)"
-        required: false
-        default: chat-move
-        type: choice
-        options: [chat-move, autocloud-toggle]
 
 permissions:
   contents: read
 
 concurrency:
-  group: chat-move-nightly-readback-${{ inputs.check || 'chat-move' }}-${{ inputs.build || github.run_id }}
+  group: chat-move-nightly-readback-${{ inputs.build || github.run_id }}
   cancel-in-progress: false
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The job id ends in -fleet: the gateway runner hook (glaeda scripts/glaeda-cmux-runner-hook) takes a home-repo
@@ -67,11 +57,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /.gitmodules
-            /.github/actions/fleet-client/
-            /scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/actions/fleet-client
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -81,7 +67,6 @@ jobs:
         id: readback
         env:
           BUILD: ${{ inputs.build }}
-          CHECK: ${{ inputs.check || 'chat-move' }}
           REF_SHA: ${{ github.sha }}
           # The client's `--sign-in agent` account, and the Stack project a NIGHTLY signs in to (production;
           # scripts/cmux-next/dev-signin-token.py BACKENDS; a publishable key is public).
@@ -104,28 +89,22 @@ jobs:
             echo "::error::$client is not installed on runner $RUNNER_NAME; nothing was read back."
             exit 1
           fi
-          # Leo, 2026-11-27 (ask-06a0d163f1): "remember we need to be able to toggle a chat on and off of autocloud".
-          # The same signed-in display step runs either driver; only this job holds the agent account.
-          case "$CHECK" in
-            chat-move) script=scripts/measure/chat-move-nightly-readback.sh; report=.build/chat-move-nightly-readback/report.tgz ;;
-            autocloud-toggle) script=scripts/measure/autocloud-toggle-look.sh; report=.build/autocloud-toggle-look/report.tgz ;;
-            *) echo "::error::unknown check: $CHECK"; exit 1 ;;
-          esac
           out="$RUNNER_TEMP/chat-move-nightly-readback"
           mkdir -p "$out"
           args=()
           if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          # Every readback is urgent: the exclusive display queue's p90 wait (517-846 min, line ~45) outlasts the
-          # 3 h queue wait, so an ordinary step never starts (exit 75): dispatched runs 46145802408 and 46163427711,
-          # then push run 46208592783 (ordinary because "this file changed"), whose red then stood on base.
+          # A dispatched readback is a Leo ask's receipt: the exclusive display queue's p90 wait (517-764 min,
+          # line ~45) outlasts the 3 h queue wait, so runs 46145802408 and 46163427711 never started (exit 75).
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
-          # A push runs only when this file changes, so it adds about one urgent step per workflow edit.
-          args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # Push runs (this file changed) stay ordinary.
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+            args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt, dispatched by $GITHUB_ACTOR")
+          fi
           status=0
           "$client" run --class exclusive --display --sign-in agent \
-            --script "$script" --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "$CHECK-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
-            --artifact "$report" \
+            --script scripts/measure/chat-move-nightly-readback.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
+            --key "chat-move-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
+            --artifact .build/chat-move-nightly-readback/report.tgz \
             --timeout 2400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
           if [[ "$status" == 75 && -n "$step" ]]; then
@@ -136,7 +115,7 @@ jobs:
             "$client" artifact "$step" "$out/report.tgz" || "$client" artifact --failed "$step" "$out/report.tgz" || true
           fi
           echo "fleet step ${step:-none} exited $status; report: $([[ -s "$out/report.tgz" ]] && echo returned || echo none)"
-          grep -E '^(CMV |CHAT_MOVE_READBACK |ATL |AUTOCLOUD_TOGGLE_LOOK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
+          grep -E '^(CMV |CHAT_MOVE_READBACK )' "$out/step.log" >> "$GITHUB_STEP_SUMMARY" || true
           # No step id means the controller never took the step (a refusal, no route): that is the rig, whatever the
           # client's exit code. Run 46086119436 reported a refused step (HTTP 400) as a product failure.
           if [[ -z "$step" && "$status" != 0 ]]; then
@@ -158,4 +137,4 @@ jobs:
           name: chat-move-nightly-readback
           path: ${{ runner.temp }}/chat-move-nightly-readback
           if-no-files-found: warn
-          retention-days: 3  # retention-class: report
+          retention-days: 14

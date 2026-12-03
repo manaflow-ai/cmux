@@ -377,6 +377,6 @@ fn on_frame(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "link_sweep_tests.rs"]
 mod sweep_tests;

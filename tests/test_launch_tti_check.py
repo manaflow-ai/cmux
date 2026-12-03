@@ -7,11 +7,9 @@ later key) gives no echo, and the first key the app wrote toward the pty (socket
 """
 from __future__ import annotations
 
-import os
 import plistlib
 import sys
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 
@@ -53,20 +51,8 @@ class PlanTests(unittest.TestCase):
             self.assertEqual([(path.name, args) for path, args in plan], [
                 ("cmux", ["--cmux-prewarm-launch"]), ("cmux", ["--version"]), ("cmux-tui", ["--version"]),
                 ("cmux Helper (GPU)", ["--version"]), ("cmux Helper (Renderer)", ["--version"]),
-                ("cmux", ["--cmux-prewarm-chromium"]), ("cmux", ["--cmux-prewarm-launch"]),
+                ("cmux", ["--cmux-prewarm-chromium"]),
             ])
-
-    def test_await_unlinked_returns_once_the_link_count_is_back(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            main = Path(tmp) / "cmux"
-            main.write_bytes(b"x")
-            os.link(main, Path(tmp) / "clone")
-            threading.Timer(0.3, os.unlink, [Path(tmp) / "clone"]).start()
-            seen = tti.await_unlinked(main, 1, timeout=5)
-            self.assertTrue(seen["unlinked"])
-            self.assertGreaterEqual(seen["waited_ms"], 200)
-            os.link(main, Path(tmp) / "kept")
-            self.assertFalse(tti.await_unlinked(main, 1, timeout=0.2)["unlinked"])
 
 
 class TerminalReadingTests(unittest.TestCase):
@@ -344,19 +330,6 @@ class KeptMarksTests(unittest.TestCase):
         value = tti.load_1m()
         self.assertTrue(value is None or value >= 0)
 
-
-
-class KeepHelpersTests(unittest.TestCase):
-    def test_every_measured_launch_keeps_the_dev_builds_helpers(self):
-        env = tti.keep_helpers({"HOME": "/h"})
-        self.assertEqual("1", env["CMUX_DEV_KEEP_HELPERS"])
-        launched = tti.launch_env(env, Path("/h/probe.csv"), "in_app")
-        self.assertEqual("1", launched["CMUX_DEV_KEEP_HELPERS"])
-
-    def test_the_variable_is_the_one_the_app_reads(self):
-        swift = (Path(__file__).resolve().parents[1] / "Packages" / "macOS" / "CmuxNext" / "Sources" / "CmuxNextDaemon"
-                 / "Launch" / "DevBuildReaper.swift").read_text()
-        self.assertIn(f'keepHelpersKey = "{tti.KEEP_HELPERS_VARIABLE}"', swift)
 
 if __name__ == "__main__":
     unittest.main()

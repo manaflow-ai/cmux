@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! `gauges.attach` and `gauges.fanout` on the wire: an attach is a sample, and a chat's record
 //! is timed until every attached connection's fan-out queued it (`gauges.rs`).
 

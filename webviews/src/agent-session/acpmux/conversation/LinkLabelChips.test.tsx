@@ -48,10 +48,7 @@ test("a relative path in code is its file's chip once the host finds it, else co
   setChipHost(async () => ({}));
   try {
     const source = "Lab: `outputs/lab/background-visibility-lab.html`.";
-    // Its hyphenated name is one run: no line ends at a hyphen in code (softBreaksModel.tsx `codeBreaks`).
-    expect(html(source)).toContain(
-      '<code class="cv-code">outputs/lab/<span class="cv-nobr">background-visibility-lab.</span>html</code>',
-    );
+    expect(html(source)).toContain('<code class="cv-code">outputs/lab/background-visibility-lab.html</code>');
     seedLinkStore({ paths: { "outputs/lab/background-visibility-lab.html": { place: "root", folder: false } } });
     expect(labels(source)).toEqual(["background-visibility-lab.html"]);
     expect(html(source)).toContain('data-path="outputs/lab/background-visibility-lab.html"');

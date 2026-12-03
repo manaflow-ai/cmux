@@ -47,17 +47,6 @@ result = {"tag": o.tag, "host": o.host, "viewer": o.viewer, "relay_only": o.rela
           "comparison_ready": False, "steps": []}
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def log(step, ok, **detail):
     result["steps"].append({"step": step, "ok": ok, **detail})
     print(("PASS " if ok else "FAIL ") + step, json.dumps(detail)[:400], flush=True)
@@ -180,9 +169,6 @@ def source_readiness():
 
 # Carriers a production pane may report as `transport` (test_live.py checks the Swift producer).
 VALID_TRANSPORTS = frozenset({"rd_wg", "link", "webrtc"})
-# Carriers the pane reports that never carry a host's stream, so the attestation refuses them:
-# `replay` plays a recorded file with no host peer (MacScreenSession.beginReplay, #64138).
-REFUSED_TRANSPORTS = frozenset({"replay"})
 
 
 def pane_attestation(row, host_id):
@@ -330,7 +316,7 @@ def observe_pane(row, host_id):
         # source marker after launch, then create the signal in this unique run
         # directory.
         ready_line = ""
-        if observer.stdout and (_readable([observer.stdout], 10), [], [])[0]:
+        if observer.stdout and select.select([observer.stdout], [], [], 10)[0]:
             ready_line = observer.stdout.readline().strip()
         if ready_line != "OBSERVER_READY":
             observer.terminate()

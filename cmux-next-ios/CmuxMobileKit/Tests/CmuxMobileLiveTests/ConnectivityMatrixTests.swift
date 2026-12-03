@@ -199,7 +199,7 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
                 "outage_s": outage.seconds, "reconnect_ms": (reconnected?.seconds ?? -1) * 1000, "dials": timeline.dials,
             ])
             #expect(reconnected != nil && reconnected! <= .seconds(2), "\(variant): reconnected \(String(describing: reconnected)) after the network came back")
-            #expect(timeline.statusLines(from: lost, to: back) == ["Reconnecting…"], "\(variant): \(timeline.statusLines(from: lost, to: back))")
+            #expect(timeline.statusLines(from: lost, to: back).isEmpty, "\(variant): \(timeline.statusLines(from: lost, to: back))")
             // Retries back off: an 8 h outage is not a dial every second.
             #expect(Double(timeline.dials) <= outage.seconds / 15 + 10, "\(variant): \(timeline.dials) dials")
             results.append(reconnected ?? .seconds(3600))
@@ -328,7 +328,7 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         var summary: [String: [String: Double]] = [:]
         // before: the old backoff, no presence signal; after: today's backoff and presence's
         // return; probe: that and the network-return watch.
-        for variant in ["before", "after", "probe", "fgcap"] {
+        for variant in ["before", "after", "probe"] {
             var external: [(Duration, LinkMachine.Event)] = [(.zero, .target(studio))]
             for flap in flaps {
                 external.append((flap.lost, .linkDropped(generation: Timeline.currentLink, reason: "network lost")))
@@ -344,8 +344,6 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
             }
             var timeline = Timeline()
             if variant == "before" { timeline.machine.backoff = [1, 2, 4, 8, 15, 30] }
-            // fgcap: today's backoff capped at 5 s in the foreground, jittered +-20%.
-            if variant == "fgcap" { timeline.machine.useFastForegroundRetry(seed: UInt64(seed)) }
             timeline.run(world: world, external: external, until: end)
             var samples: [Bool: [Double]] = [true: [], false: []]
             var unrecovered = 0
@@ -380,12 +378,6 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         let probe = summary["probe_no_path"] ?? [:]
         #expect((probe["max_ms"] ?? .infinity) <= 2000, "no path change with the return watch, worst: \(probe)")
         #expect((probe["p95_ms"] ?? .infinity) < (after["p95_ms"] ?? 0), "return watch p95: \(probe) vs \(after)")
-        // The foreground cap: no path change and no return signal, the long tail shrinks.
-        let fgcap = summary["fgcap_no_path"] ?? [:]
-        #expect((fgcap["p95_ms"] ?? .infinity) <= (after["p95_ms"] ?? 0), "fgcap p95: \(fgcap) vs \(after)")
-        // The worst return is a dial hung to its 25 s timeout; the cap can't shorten that and the
-        // jitter moves where it lands, so the worst case is after's bound plus one jitter step.
-        #expect((fgcap["max_ms"] ?? .infinity) <= 30_000 + 5 * 0.2 * 1000, "fgcap worst: \(fgcap) vs \(after)")
     }
 
     /// Wi-Fi to cellular: the link drops when the old path dies; one redial
@@ -493,7 +485,7 @@ private let timeoutReason = LinkController.reason(LinkError(code: "timeout", mes
         let connected = timeline.connected(after: .zero)
         report("app_killed_and_relaunched", "small", ["connect_ms": (connected?.seconds ?? -1) * 1000])
         #expect(connected == dialTime)
-        #expect(timeline.statusLines(from: .zero, to: dialTime) == ["Reconnecting…"])
+        #expect(timeline.statusLines(from: .zero, to: dialTime).isEmpty)
     }
 
     /// A memory warning while connected gives memory back without touching

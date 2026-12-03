@@ -18,10 +18,12 @@ public nonisolated enum ProfileBarLogic {
     /// is entered from its ends: Next lands on the first space and Previous
     /// on the last, so no step skips the first space or does nothing.
     public static func step(from current: ProfileKey?, by delta: Int, in order: [ProfileKey]) -> ProfileKey? {
-        struct Request: Encodable { let op = "step"; var current: Int?, delta: Int, count: Int }
         guard !order.isEmpty, delta != 0 else { return nil }
-        let request = Request(current: current.flatMap { order.firstIndex(of: $0) }, delta: delta, count: order.count)
-        return RowContentFFI.call(request, as: RowContentFFI.Index.self)?.index.flatMap { order.indices.contains($0) ? order[$0] : nil }
+        guard let index = current.flatMap({ order.firstIndex(of: $0) }) else {
+            return order[delta > 0 ? min(delta - 1, order.count - 1) : max(order.count + delta, 0)]
+        }
+        let target = min(max(index + delta, 0), order.count - 1)
+        return target == index ? nil : order[target]
     }
 
     /// The strip of spaces in a bar `width` wide (cx-5k3r, Lawrence
@@ -47,24 +49,48 @@ public nonisolated enum ProfileBarLogic {
     public static func strip(count: Int, active: Int?, width: Double, center: Double, minLeading: Double = 0,
                              slot: Double, plus: Double, fullMinimum: Double, compactMinimum: Double,
                              plusRidesContent: Bool = false) -> SpaceStrip {
-        let request = StripWire(count: count, active: active, width: width, center: center, min_leading: minLeading, slot: slot,
-                                plus: plus, full_minimum: fullMinimum, compact_minimum: compactMinimum,
-                                plus_rides_content: plusRidesContent)
-        guard let reply = RowContentFFI.call(request, as: StripWire.Reply.self) else {
-            return SpaceStrip(slots: [], plus: (max(minLeading, width - plus), plus), compact: false)
+        // The furthest the "+" may start: the dots always end on or before it.
+        let plusX = max(minLeading, width - plus)
+        guard count > 0 else { return SpaceStrip(slots: [], plus: (plusX, plus), compact: false) }
+        let room = max(0, plusX - minLeading)
+        var widths = Array(repeating: slot, count: count)
+        var compact = false
+        if Double(count) * slot > room {
+            let even = room / Double(count)
+            if even >= fullMinimum {
+                widths = Array(repeating: even, count: count)
+            } else if let active, widths.indices.contains(active), count > 1 {
+                compact = true
+                let rest = max(compactMinimum, (room - slot) / Double(count - 1))
+                widths = widths.indices.map { $0 == active ? slot : rest }
+            } else {
+                widths = Array(repeating: max(compactMinimum, even), count: count)
+                compact = even < fullMinimum
+            }
         }
-        return SpaceStrip(slots: reply.slots.map { ($0.x, $0.width) }, plus: (reply.plus.x, reply.plus.width),
-                          compact: reply.compact, scrolled: reply.scrolled)
+        let total = widths.reduce(0, +)
+        let scrolled = total > room + 0.5
+        var start = max(minLeading, min(center - total / 2, plusX - total))
+        if scrolled, let active, widths.indices.contains(active) {
+            // The active dot's trailing edge sits on or before the "+".
+            let activeEnd = minLeading + widths[...active].reduce(0, +)
+            start = minLeading - max(0, activeEnd - plusX)
+        }
+        var x = start
+        let slots = widths.map { width -> (x: Double, width: Double) in
+            defer { x += width }
+            return (x, width)
+        }
+        // Right after the last dot; a scrolled strip keeps the "+" on the bar's edge unless it rides the dots.
+        return SpaceStrip(slots: slots, plus: (plusRidesContent ? x : min(x, plusX), plus), compact: compact, scrolled: scrolled)
     }
 
     /// The hover background of a space (F2): its slot inset by `inset` on
     /// every side, at most as tall as it is wide, centered in the slot.
     public static func chipRect(slot: CGRect, inset: CGFloat) -> CGRect {
-        struct Rect: Codable { var x, y, width, height: Double }
-        struct Request: Encodable { let op = "chip_rect"; var slot: Rect, inset: Double }
-        let sent = Rect(x: slot.minX, y: slot.minY, width: slot.width, height: slot.height)
-        guard let rect = RowContentFFI.call(Request(slot: sent, inset: inset), as: Rect.self) else { return .zero }
-        return CGRect(x: rect.x, y: rect.y, width: rect.width, height: rect.height)
+        let width = max(0, slot.width - inset * 2)
+        let height = min(width, max(0, slot.height - inset * 2))
+        return CGRect(x: slot.midX - width / 2, y: slot.midY - height / 2, width: width, height: height)
     }
 
     /// The position a dot dragged from slot `from` takes when its center is at `x`, given the
@@ -75,8 +101,10 @@ public nonisolated enum ProfileBarLogic {
     /// beyond a center (the old `firstIndex { x < center }`) never passed the first dot, and no
     /// drag put a space first.
     public static func dropPosition(from: Int, x: Double, centers: [Double]) -> Int {
-        struct Request: Encodable { let op = "drop_position"; var from: Int, x: Double, centers: [Double] }
-        return RowContentFFI.call(Request(from: from, x: x, centers: centers), as: RowContentFFI.Index.self)?.index ?? from
+        guard centers.indices.contains(from) else { return from }
+        let passedLeft = centers[..<from].filter { x <= $0 }.count
+        let passedRight = centers[(from + 1)...].filter { x >= $0 }.count
+        return from - passedLeft + passedRight
     }
 
     /// The `move-profile` index (an index into the order before removal) that puts the space at
@@ -91,25 +119,16 @@ public nonisolated enum ProfileBarLogic {
     ///     Position allows it, the edge moves refuse it ("already at the edge").
     /// - Returns: The insertion index, or nil when `to` is off the strip or a refused stay.
     public static func moveInsertion(from: Int, to: Int, count: Int, allowsStay: Bool = false) -> Int? {
-        struct Request: Encodable { let op = "move_insertion"; var from, to, count: Int, allows_stay: Bool }
-        let request = Request(from: from, to: to, count: count, allows_stay: allowsStay)
-        return RowContentFFI.call(request, as: RowContentFFI.Index.self)?.index
+        guard (0..<count).contains(from), (0..<count).contains(to), allowsStay || to != from else { return nil }
+        return to > from ? to + 1 : to
     }
 
     /// The final position a dragged dot at `from` lands in after insertion
     /// at `index` (for local optimistic order). Nil when it does not move.
     public static func finalIndex(from: Int, insertion index: Int, count: Int) -> Int? {
-        struct Request: Encodable { let op = "final_index"; var from, index, count: Int }
-        return RowContentFFI.call(Request(from: from, index: index, count: count), as: RowContentFFI.Index.self)?.index
-    }
-
-    /// `strip`'s request and answer.
-    private struct StripWire: Encodable {
-        struct Slot: Decodable { var x, width: Double }
-        struct Reply: Decodable { var slots: [Slot], plus: Slot, compact, scrolled: Bool }
-        let op = "strip"
-        var count: Int, active: Int?, width, center, min_leading, slot, plus, full_minimum, compact_minimum: Double
-        var plus_rides_content: Bool
+        let target = index > from ? index - 1 : index
+        let clamped = min(max(target, 0), max(count - 1, 0))
+        return clamped == from ? nil : clamped
     }
 }
 
@@ -136,34 +155,44 @@ public nonisolated struct SpaceStrip: Sendable {
 /// trackpad gesture whose horizontal travel passes `threshold` and clearly
 /// dominates vertical travel switches the profile once per gesture.
 public nonisolated struct ProfileSwipeTracker: Sendable {
-    public enum Phase: String, Sendable { case began, changed, ended, momentum }
+    public enum Phase: Sendable { case began, changed, ended, momentum }
 
     public var threshold: Double
-    /// A swipe's travel so far (`sidebar_row_content::profile_bar::Swipe`).
-    private struct SwipeWire: Codable, Sendable { var dx = 0.0, dy = 0.0, fired = false, active = false }
-
-    private var swipe = SwipeWire()
+    private var dx = 0.0
+    private var dy = 0.0
+    private var fired = false
+    private var active = false
 
     public init(threshold: Double = 60) { self.threshold = threshold }
 
     /// Whether the gesture so far is horizontal (the sidebar should not
     /// scroll vertically for it).
-    public private(set) var isHorizontal = false
+    public var isHorizontal: Bool { active && abs(dx) > abs(dy) * 2 && abs(dx) > 4 }
 
     /// Whether the gesture so far can no longer turn horizontal: it moved more than 4 points and
     /// not mostly sideways. Once the gesture has moved, exactly one of this and `isHorizontal` holds.
-    public private(set) var isVertical = false
+    public var isVertical: Bool { active && abs(dy) * 2 >= abs(dx) && max(abs(dx), abs(dy)) > 4 }
 
     /// Feeds one scroll event. Returns -1 (previous) or +1 (next) once per
     /// gesture when it qualifies. Positive `deltaX` is a swipe to the right
-    /// (content moves right), which goes to the previous profile. The rule runs in Rust
-    /// (`sidebar_row_content::profile_bar::Swipe`).
+    /// (content moves right), which goes to the previous profile.
     public mutating func feed(deltaX: Double, deltaY: Double, phase: Phase) -> Int? {
-        struct Request: Encodable { let op = "swipe"; var swipe: SwipeWire, dx, dy: Double, phase: String, threshold: Double }
-        struct Reply: Decodable { var swipe: SwipeWire, step: Int?, horizontal, vertical: Bool }
-        let request = Request(swipe: swipe, dx: deltaX, dy: deltaY, phase: phase.rawValue, threshold: threshold)
-        guard let reply = RowContentFFI.call(request, as: Reply.self) else { return nil }
-        (swipe, isHorizontal, isVertical) = (reply.swipe, reply.horizontal, reply.vertical)
-        return reply.step
+        switch phase {
+        case .began:
+            dx = deltaX
+            dy = deltaY
+            fired = false
+            active = true
+        case .changed:
+            guard active else { return nil }
+            dx += deltaX
+            dy += deltaY
+        case .ended, .momentum:
+            active = false
+            return nil
+        }
+        guard !fired, abs(dx) >= threshold, abs(dx) > abs(dy) * 2 else { return nil }
+        fired = true
+        return dx > 0 ? -1 : 1
     }
 }

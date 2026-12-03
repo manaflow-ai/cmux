@@ -60,10 +60,6 @@ final class MacScreenPageService: InternalPageProvider {
             guard let services = self?.services else { return }
             CmuxSignInOffer(registry: services.registry, isSignedIn: { services.cloud.isSignedIn }).signIn()
         }
-        events.openTerminal = { [weak self] target, command in
-            guard let services = self?.services else { return }; let machines = services.machines
-            Task { await ViewedMachineTerminal(app: (machines.cloud.map(\.machineID) + machines.ssh.map(\.machineID) + machines.servers.map(\.machineID)).map { (id: $0, name: machines.machineName($0)) }, joined: services.joinedMachines.machines, joinedByMachine: services.serverReach.signedIn.joinedByMachine, window: services.windows.active?.window, registry: services.registry) { MachineRowActions.signedInDial(services, newWorkspace: $0) }.open(name: target.name, machineID: target.machineID, command: command) } // task-owner: one open (More › Open Terminal), ends with its answer
-        }
         events.storeTabID = { [weak self] key in
             guard let self, let services = self.services, let pane = services.paneController(showingTab: key),
                   let id = services.pages.stripID(showing: key, in: pane), id.rawValue != key else { return nil }
@@ -222,13 +218,6 @@ extension AppServices {
     /// cmux Remote (docs/cmux-remote.md): the daemon's signed host for Computer Use and Screen
     /// Sharing; ``CmuxRemoteService`` does the work, this only passes it the app's parts.
     func startCmuxRemote(_ settings: SettingsController) {
-        // Every build (Release and NIGHTLY embed no cmux Remote: the daemon's own worker sends these). The menu bar
-        // icon's dot while an agent acts and an open menu's rows; each driven window live in its agent's own pane.
-        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
-            self?.menuBarExtra.computerUseActive = acting
-            self?.menuBarExtra.computerUseSessionsChanged()
-        }
-        computerUsePreviews.follow(daemon.store)
         let auth = cloud.auth
         guard let devices = cmuxRemote.start(bundleID: environment.launch.bundleID ?? "com.cmuxterm.app.next", loginKeychain: loginKeychain, deviceHub: deviceHub, pages: macScreenPages,
                                              tokens: { try await auth.tokens().access }) else { return }
@@ -251,8 +240,19 @@ extension AppServices {
         cmuxRemote.followComputerUse { [weak self, weak settings] in
             guard let self, let settings else { return nil }
             _ = daemon.identity?.capabilities.count // a reconnected daemon gets the policy again
-            return CmuxRemoteComputerUsePolicy(settings: settings.snapshot)
+            let snapshot = settings.snapshot
+            let speed = snapshot.animationSpeed
+            let animates = snapshot.motionCategories.enabled && !snapshot.motionCategories.disabled.contains(.cursor) && speed != .off
+            return CmuxRemoteComputerUsePolicy(policy: snapshot.computerUse.policyConfigJSON(), cursorAnimates: animates,
+                                               cursorSpeed: speed.timeScale > 0 ? 1 / speed.timeScale : 1)
         }
+        // The worker's agent sessions: the menu bar icon's dot while one acts, and an open menu's row.
+        cmuxRemote.followComputerUseActivity(daemon.store) { [weak self] acting in
+            self?.menuBarExtra.computerUseActive = acting
+            self?.menuBarExtra.computerUseSessionsChanged()
+        }
+        // The window each agent drives, live, in that agent's own chat or terminal pane.
+        computerUsePreviews.follow(daemon.store)
     }
 
     /// The device hub follows the hub address (`deviceHub.url` in DEV builds) and the cmux account.
@@ -260,7 +260,7 @@ extension AppServices {
         // cmux Remote (its hub is made with its device identity), then the acpmux daemon's share host, which owns this Mac's device.
         startCmuxRemote(settings)
         ShareHostDevice.prefer(in: deviceHub, build: environment.build, bundleID: environment.launch.bundleID, loginKeychain: loginKeychain) { [auth = cloud.auth] in try await auth.tokens().access }
-        deviceHub.start(settings: settings, deviceKind: { [weak daemon = self.daemon] in daemon?.identity?.machineDevice })
+        deviceHub.start(settings: settings)
         cloud.willSignOut.append { [weak self] in self?.deviceHub.willSignOut() }
     }
 

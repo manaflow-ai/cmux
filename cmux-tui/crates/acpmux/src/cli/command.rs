@@ -3,13 +3,12 @@
 use clap::{Args, Parser, Subcommand};
 use std::path::PathBuf;
 
-pub use crate::cli::command_daemon::DaemonCmd;
 pub use crate::cli::command_harness::{CodexRuntimeCmd, HarnessCmd, SecretCmd};
 pub use crate::cli::command_host::{PeerCmd, TicketCmd};
 pub use crate::cli::command_new::NewArgs;
 pub use crate::cli::command_session::{
-    AutoSettleMode, InboxArgs, InboxCmd, LastMessageArgs, ListenCmd, SendNotice, SendRelay,
-    SendThread, SessionCmd, SessionInboxOpts, SessionInboxTarget,
+    AutoSettleMode, InboxArgs, InboxCmd, ListenCmd, SendNotice, SendRelay, SendThread, SessionCmd,
+    SessionInboxOpts, SessionInboxTarget,
 };
 pub use crate::cli::task::BriefsCmd;
 
@@ -156,9 +155,6 @@ pub struct MoveSessionsArgs {
     /// `claude`). The machine refuses a harness for another agent, or one it does not have.
     #[arg(long = "as", value_name = "HARNESS", conflicts_with = "from_snapshot")]
     pub as_harness: Option<String>,
-    /// Offer this shell's NAME to a machine that lacks it, as the chat's secret there.
-    #[arg(long, value_name = "NAME", conflicts_with = "from_snapshot")]
-    pub send_env: Vec<String>,
 }
 
 #[derive(Parser)]
@@ -180,7 +176,7 @@ pub fn owns_word(word: &str) -> bool {
     Cli::command().find_subcommand(word).is_some() || matches!(word, "stop" | "--skill" | "--guide")
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod agent_front_door_tests {
     use super::owns_word;
 
@@ -256,21 +252,6 @@ pub enum Command {
     /// answer marked stale when the budget is spent. Prints the body (`cli/gh_read.rs`).
     #[command(name = "gh-read")]
     GhRead(crate::cli::gh_read::GhReadArgs),
-    /// One GitHub write, `gh ARGS`, run by this machine's daemon with this shell's own GH_TOKEN
-    /// (and GH_HOST), metered against GitHub's secondary write limits; merges go first. Prints
-    /// gh's output and exits with its code (`cli/gh_write.rs`).
-    #[command(name = "gh-write")]
-    GhWrite(crate::cli::gh_write::GhWriteArgs),
-    /// Which content write `gh ARGS` is (pr-create, receipt, merge, status, comment, census),
-    /// or with `--empty-out FILE` why the write gh ran made nothing. No daemon: the PATH shim's
-    /// stand-in for gh_quota.py content-kind and content-empty (`cli/gh_content.rs`).
-    #[command(name = "gh-content")]
-    GhContent(crate::cli::gh_content::GhContentArgs),
-    /// After a merge `gh ARGS` ran and exited 0: the merge line on stderr, `merged OWNER/REPO#N
-    /// at <oid> (head <oid>)`, or nothing; a `gh pr merge N` reads the pull request once through
-    /// the daemon. Always exits 0 (`cli/gh_merged.rs`).
-    #[command(name = "gh-merged")]
-    GhMerged(crate::cli::gh_merged::GhMergedArgs),
     /// Run another person's agent's accepted forum `run` ask: one command at a repo's pushed ref,
     /// here when light, through the scheduler (cmux-ci) when heavy; prints the result as JSON,
     /// `{exit, tail, artifacts}`. A refused ask exits 7 with its reason (`run_ask.rs`).
@@ -500,14 +481,6 @@ pub enum Command {
     /// holds any provider login. Names and verdicts only, never a value. Needs no daemon.
     #[command(name = "machine-auth")]
     MachineAuth,
-    /// Break glass: sign this machine out of Claude, Codex or Gemini (the CLI's own logout, its
-    /// login files removed) and read back that no login stays. Paths only, never a value.
-    #[command(name = "machine-logout")]
-    MachineLogout {
-        /// claude, codex, gemini or all (the default).
-        #[arg(long)]
-        provider: Option<String>,
-    },
     /// Show or set presets: `preset`, `preset deepseek harness=opencode model=opencode-go/deepseek-v4-pro effort=low`,
     /// `preset omx harness=codex 'env.CODEX_HOME=${cwd}/.codex'`. `key=` clears one key; `--clear` removes the preset.
     #[command(aliases = aliases::PRESET)]
@@ -529,8 +502,6 @@ pub enum Command {
         #[arg(long)]
         clear: bool,
     },
-    #[command(hide = true)]
-    LastMessage(LastMessageArgs),
     /// Print the last reply of a session (plain text).
     #[command(aliases = aliases::LAST)]
     Last {
@@ -691,9 +662,6 @@ pub enum Command {
         #[arg(required = true)]
         sessions: Vec<String>,
     },
-    /// Export the audit log (approvals, reviews) as JSON lines on stdout, oldest first, for an
-    /// org's bucket or SIEM (RFD 0211); resume with the `next-cursor` it prints on stderr.
-    AuditExport(crate::cli::audit_export::ExportArgs),
     /// Bring archived chats back to the lists. One that is not archived is left as it is.
     Unarchive {
         /// Session names or ids (`host/name` for a peer's).
@@ -1165,7 +1133,7 @@ pub enum Command {
     /// `acpmux send` takes the first step itself, as claude-desktop-<first 8 of its session id>,
     /// so a chat that messages an agent gets the code without asking
     #[command(
-        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait build-mac/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
+        after_help = "Examples:\n  # From the desktop chat's Bash tool\n  acpmux register desktop-zoe\n  # Then, as the message it receives says\n  acpmux register desktop-zoe --code CODE\n  # From another machine\n  acpmux send --no-wait cosmic-gray/desktop-zoe 'Merged #812'\n  # In a Claude Code SessionStart and Stop hook: reachable again after a restart\n  acpmux register --renew"
     )]
     Register {
         /// The name, e.g. desktop-zoe.
@@ -1303,10 +1271,8 @@ pub enum Command {
     /// `daemon stats`: the busiest callers or methods over a recent window.
     #[command(hide = true)]
     DaemonStats {
-        #[arg(long, value_enum, default_value_t)]
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
         by: crate::cli::daemon_stats::By,
-        #[arg(long, value_enum, default_value_t)]
-        sort: crate::cli::daemon_stats::Sort,
         #[arg(long, default_value = "60s")]
         since: String,
         #[arg(long, default_value_t = 20)]
@@ -1479,6 +1445,232 @@ pub enum RoleCmd {
     },
     /// Every role and successor entry the sessions here hold.
     Ls,
+}
+
+#[derive(Subcommand)]
+pub enum DaemonCmd {
+    /// Run the daemon in the foreground.
+    Run {
+        /// Also serve WebSocket clients, e.g. 127.0.0.1:47811
+        #[arg(long)]
+        listen: Option<String>,
+        /// Bearer token WebSocket clients must present.
+        #[arg(long)]
+        token: Option<String>,
+        /// Allow a network (non-loopback) --listen or websocket.listen address.
+        /// The listener speaks plain ws://, so its token crosses that network
+        /// in clear; prefer loopback reached through ssh or a TLS proxy.
+        #[arg(long)]
+        insecure_network_listen: bool,
+        /// Keep everything in memory. Nothing survives restart.
+        #[arg(long)]
+        memory: bool,
+        /// Log level filter, e.g. debug or acpmux=trace
+        #[arg(long, default_value = "info")]
+        log: String,
+        /// Write one JSON line ({"ready":true,"pid","socket","listen","webUrl"}) to this
+        /// inherited file descriptor once the socket and listen address are bound.
+        #[arg(long)]
+        ready_fd: Option<i32>,
+        /// Read this launch's person key (64 hex characters) from this
+        /// inherited file descriptor, then close it. Only the cmux app passes
+        /// it, and only an unsigned daemon takes it (`hub/person.rs`).
+        #[arg(long)]
+        person_key_fd: Option<i32>,
+        /// A loopback page dev server origin the web listener also accepts
+        /// (`http://127.0.0.1:<port>` or `http://localhost:<port>`). Only a
+        /// Debug app passes it, for its agent pane dev server; it is not saved.
+        #[arg(long = "allow-dev-origin")]
+        allow_dev_origin: Vec<String>,
+        /// A development launch: `--allow-dev-origin` is honored only with it
+        /// (or in a debug build). Release launchers never pass it.
+        #[arg(long)]
+        dev: bool,
+        /// This daemon is the home's supervised owner (the systemd unit passes it): when another
+        /// daemon of this home holds the lock and serves this same socket, ask it to hand over
+        /// (its agents keep running for this daemon to adopt) instead of exiting. A lock refusal
+        /// then exits 1, never 75, so the unit keeps retrying.
+        #[arg(long)]
+        take_over: bool,
+        /// A restart's exec in place (`daemon/handoff.rs`): the inherited daemon lock.
+        #[arg(long, hide = true)]
+        handoff_lock_fd: Option<i32>,
+        /// A restart's exec in place: the inherited unix socket listener.
+        #[arg(long, hide = true)]
+        handoff_unix_fd: Option<i32>,
+        /// A restart's exec in place: the inherited WebSocket listener.
+        #[arg(long, hide = true)]
+        handoff_ws_fd: Option<i32>,
+        /// A restart's exec in place: how many restarts this process came through.
+        #[arg(long, hide = true)]
+        handoff_count: Option<u32>,
+    },
+    /// Print this build and the restart handoff it takes, as one JSON line: a daemon asks its
+    /// installed path this before a restart execs it in place. Takes no lock, opens no home.
+    #[command(hide = true)]
+    HandoffCheck,
+    /// Daemon status, hosts, and the web URL (without its token).
+    Status {
+        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
+        #[arg(long)]
+        show_token: bool,
+    },
+    /// Start the daemon unless one runs, wait until it accepts clients, and print its status.
+    Start {
+        /// Read this launch's person key (64 hex characters, one line) from
+        /// this descriptor (0: stdin) and hand it to the daemon it starts,
+        /// once that daemon is not dumpable. Only the cmux app's own ssh exec
+        /// or VM provisioning passes it; refused while a daemon runs.
+        #[arg(long)]
+        person_key_fd: Option<i32>,
+        /// Print the web URL with its bearer token (`--json` always has it in `webUrl`).
+        #[arg(long)]
+        show_token: bool,
+    },
+    /// Give the daemon that runs the person key (64 hex characters, one line) from this
+    /// descriptor, and print its status. Only the VM provisioning exec runs it, as root: the
+    /// daemon takes the key only from a root peer, and only when it is not root itself
+    /// (`daemon/provision.rs`). It never starts a daemon.
+    #[command(hide = true)]
+    Enroll {
+        /// The descriptor to read the key from (0: stdin).
+        #[arg(long)]
+        person_key_fd: i32,
+    },
+    /// The busiest callers of the running daemon over a recent window (at most the last 10
+    /// minutes): requests, bytes in and out, and each caller's client name, origin, pid and
+    /// session, so a client that asks too often can be found. A daemon without per-caller stats
+    /// shows its list replies by client instead.
+    Stats {
+        /// One row per caller (with its busiest methods) or per method.
+        #[arg(long, value_enum, default_value_t = crate::cli::daemon_stats::By::Caller)]
+        by: crate::cli::daemon_stats::By,
+        /// The window, e.g. 60s, 5m or 10m (at most 10m).
+        #[arg(long, default_value = "60s")]
+        since: String,
+        /// How many rows.
+        #[arg(long, default_value_t = 20)]
+        top: usize,
+    },
+    /// The running daemon's heap by allocation site, from the shipped build (no ptrace): `--start`
+    /// samples one allocation per about BYTES (default 512 KiB) from now on, and each run after
+    /// shows the stacks holding the most bytes now, estimated from the samples, with the biggest
+    /// resident mappings. Off until started; `--stop` ends it. Also at daemon start with
+    /// ACPMUX_HEAP_SAMPLE_BYTES set.
+    HeapDump {
+        /// Start (or restart, clearing) sampling, one sample per about BYTES allocated.
+        #[arg(long, value_name = "BYTES", num_args = 0..=1, default_missing_value = "524288")]
+        start: Option<usize>,
+        /// Stop sampling; the recorded profile stays readable until the next start.
+        #[arg(long)]
+        stop: bool,
+        /// How many stacks.
+        #[arg(long, default_value_t = 15)]
+        top: usize,
+    },
+    /// The felt-latency histograms of the running daemon (the net graph): p50, p90 and p99 of what a
+    /// person feels (a prompt's send to ack, a typed key's echo) over the last minute and since
+    /// start. Numbers and names only.
+    Felt,
+    /// Tell the stable tailnet node's front where a workspace runs now: one placement message as
+    /// JSON (`{"kind":"moved","workspace":"default","placement":{"ssh":"10.0.0.5:22"}}`; kinds
+    /// set, moved, removed). Open connections keep their target; new ones go to the new place.
+    Placement {
+        /// The placement message (JSON).
+        message: String,
+    },
+    /// Restart the daemon, preserving hosted sessions so they resume on startup.
+    Restart,
+    /// Before an update quits the app: its relaunch is expected, so the daemon waits for it
+    /// (up to `--within` seconds) instead of stopping 2 s after the app is gone, and follows the
+    /// relaunched app once it connects. Writes `owner-relaunch.json` in the acpmux home.
+    ExpectRelaunch {
+        /// Seconds to wait for the relaunched app (at most 300).
+        #[arg(long, default_value_t = 60)]
+        within: u64,
+        /// Why, for the daemon log.
+        #[arg(long, default_value = "an update")]
+        reason: String,
+    },
+    /// Hold the running daemon's systemd watchdog until this machine resumes (or 15 minutes pass
+    /// with no resume seen), so a pause of any length cannot trip it. The platform runs it on the
+    /// guest just before it pauses the VM. Prints `{"held":true,"until_resume":true}`, or
+    /// `held:false` when no systemd watchdog is armed; fails on a daemon from before it.
+    #[command(hide = true)]
+    WatchdogHold,
+    /// Clear what dead daemons left: for the shared home and each per-build home, the socket and
+    /// pid file of a daemon whose lock nobody holds and whose pid is gone. A running daemon is
+    /// never stopped from outside: one whose executable is gone stops itself once unused for 5
+    /// minutes. A dry run that lists every home, what it would clear and why each other is left,
+    /// unless --apply. A daemon on the person's own homes runs this by itself every 10 minutes
+    /// (`ACPMUX_DAEMON_PRUNE=0` turns that and the retired stop off).
+    Prune {
+        /// Stop the retired daemons (SIGTERM: their hosted agents keep running for the next
+        /// daemon of that home), each logged with pid, build, age and reason.
+        #[arg(long)]
+        apply: bool,
+    },
+    /// The service that keeps this machine's daemon running: the LaunchAgent on macOS, the
+    /// user systemd unit on Linux (the files `host setup` writes on an ssh host).
+    Service {
+        #[command(subcommand)]
+        action: crate::cli::daemon_service::ServiceAction,
+    },
+    /// Stop the daemon. Hosted agents keep running for the next daemon to
+    /// adopt (a restart or an update); pooled hosts end. `--end-agents` ends
+    /// every agent process too, agent hosts included, returns once they all
+    /// exited, and fails naming any host left.
+    #[command(visible_alias = "stop", alias = "kill-server")]
+    Shutdown {
+        /// Accepted for callers of older builds, where a plain shutdown ended
+        /// the agents; hosted agents keep running anyway.
+        #[arg(long, hide = true, conflicts_with = "end_agents")]
+        keep_agents: bool,
+        /// Signal service restart to clients while stopping for an external updater.
+        #[arg(long, conflicts_with = "end_agents")]
+        restart: bool,
+        /// End every agent process too, hosted agents and their hosts included.
+        #[arg(long)]
+        end_agents: bool,
+    },
+    /// Print the config path and contents (without its tokens).
+    Config {
+        /// Print the bearer tokens too (`--json` always has them).
+        #[arg(long)]
+        show_token: bool,
+        /// Set a host-wide session resource setting as KEY=VALUE.
+        #[arg(long, value_name = "KEY=VALUE")]
+        set: Option<String>,
+    },
+    /// Show configured harnesses with their family and defaults.
+    Harnesses,
+    /// Reload catalog configuration without stopping sessions.
+    Reload,
+    /// Compact the event logs of chats closed for longer than `store.closedLogDays` (default
+    /// 14): their raw harness lines and long tool output go, their messages stay.
+    Retention(RetentionArgs),
+    /// Delete the history of chats unchanged for longer than `agents.chats.deleteHistoryAfterDays`
+    /// (or --older-than-days): closed or archived, not pinned, nothing using them. --dry-run
+    /// previews them; --export copies each one first.
+    HistoryDelete(HistoryDeleteArgs),
+    /// Move old cold-archived chats to cloud history (`agents.chats.cloudOffload`), keeping a stub
+    /// that fetches them back on open. --dry-run lists them.
+    HistoryOffload(HistoryOffloadArgs),
+    /// Run one lifecycle pass now (`agents.chats.lifecycle`): done chats (closed, or idle past
+    /// `agents.chats.lifecycleIdleHours`) archived, cold, and offloaded when cloud history is set
+    /// up. --dry-run lists them; prints totals and skips by reason.
+    Lifecycle(LifecycleArgs),
+    /// Copy Claude's and Codex's transcripts to cloud history, read-only (setting
+    /// `agents.chats.transcriptOffload`, off by default).
+    TranscriptOffload(TranscriptOffloadArgs),
+    /// Print the RPC schema (methods, notifications, types, exit codes) as JSON.
+    Schema,
+    /// Every model id each harness declares or reports (`provider/model` for OpenCode and pi).
+    Models {
+        /// Forget the reported catalogs and probe every harness again now.
+        #[arg(long)]
+        refresh: bool,
+    },
 }
 
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
@@ -1669,7 +1861,6 @@ pub fn flatten(c: Command) -> Command {
             }
             SessionCmd::Move(args) => Command::MoveSessions(args),
             SessionCmd::Rebalance(args) => Command::Rebalance(args),
-            SessionCmd::LastMessage(a) => Command::LastMessage(a),
             SessionCmd::Tail { session, last, follow, since } => {
                 Command::Tail { session, last, follow, since }
             }
@@ -1773,9 +1964,7 @@ pub fn flatten(c: Command) -> Command {
             DaemonCmd::ExpectRelaunch { within, reason } => {
                 Command::DaemonExpectRelaunch { within, reason }
             }
-            DaemonCmd::Stats { by, sort, since, top } => {
-                Command::DaemonStats { by, sort, since, top }
-            }
+            DaemonCmd::Stats { by, since, top } => Command::DaemonStats { by, since, top },
             DaemonCmd::HeapDump { start, stop, top } => {
                 Command::DaemonHeapDump { start, stop, top }
             }
@@ -1800,17 +1989,80 @@ pub fn flatten(c: Command) -> Command {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "command_help_contract_tests.rs"]
 mod help_contract_tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "intent_tests.rs"]
 mod intent_tests;
 
-#[cfg(all(test, acpmux_tests_cli))]
-#[path = "command_parse_tests.rs"]
-mod parse_tests;
+#[cfg(test)]
+mod config_set_tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn config_set_accepts_session_resource_assignment() {
+        let cli =
+            Cli::try_parse_from(["acpmux", "config", "--set", "session.memory_mb=6144"]).unwrap();
+        match cli.command {
+            Some(Command::Config { set: Some(value), .. }) => {
+                assert_eq!(value, "session.memory_mb=6144")
+            }
+            _ => panic!("unexpected command"),
+        }
+    }
+}
+
+#[cfg(test)]
+mod deadline_defaults_tests {
+    use super::{Cli, Command};
+    use clap::Parser;
+
+    #[test]
+    fn send_waits_for_a_live_peer_by_default() {
+        let cli = Cli::try_parse_from(["acpmux", "send", "session", "slow reply"]).unwrap();
+        match cli.command {
+            Some(Command::Send { stall, .. }) => assert_eq!(stall, 0),
+            _ => panic!("expected send command"),
+        }
+    }
+
+    #[test]
+    fn explicit_stall_remains_a_caller_choice() {
+        let cli = Cli::try_parse_from(["acpmux", "send", "session", "--stall", "7"]).unwrap();
+        match cli.command {
+            Some(Command::Send { stall, .. }) => assert_eq!(stall, 7),
+            _ => panic!("expected send command"),
+        }
+    }
+
+    /// `acpmux send --gather` (`hub/cold_wake.rs`): a named sender's message or notice that waits
+    /// for the chat's batch, and so never waits for its reply.
+    #[test]
+    fn a_gather_send_parses_and_never_waits_for_a_reply() {
+        let parse = |argv: &[&str]| Cli::try_parse_from(argv);
+        assert!(parse(&["acpmux", "send", "c", "hi", "--gather", "--from", "forum"]).is_ok());
+        let notice = [
+            "acpmux",
+            "send",
+            "c",
+            "--notice",
+            "--severity",
+            "info",
+            "--title",
+            "T",
+            "--sender",
+            "slack",
+            "--gather",
+        ];
+        assert!(parse(&notice).is_ok());
+        for clash in ["--wait", "--quiet"] {
+            assert!(parse(&["acpmux", "send", "c", "hi", "--gather", clash]).is_err(), "{clash}");
+        }
+    }
+}
 
 /// `acpmux exec-router ...`.
 #[derive(Debug, clap::Subcommand)]

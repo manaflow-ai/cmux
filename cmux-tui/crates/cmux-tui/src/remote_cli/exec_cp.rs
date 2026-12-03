@@ -498,7 +498,7 @@ fn spawn_stdin_reader() -> anyhow::Result<tokio::sync::mpsc::Receiver<StdinChunk
 const STDIN_WRITES_IN_FLIGHT: usize = 16;
 
 /// A write's acknowledgement: true when the daemon accepted it.
-type StdinAck<'a> = std::pin::Pin<Box<dyn Future<Output = bool> + 'a>>;
+type StdinAck<'a> = std::pin::Pin<Box<dyn std::future::Future<Output = bool> + 'a>>;
 
 /// Sends local stdin to the process in order, with up to
 /// STDIN_WRITES_IN_FLIGHT writes unacknowledged, and EOF at local EOF. It runs
@@ -540,7 +540,8 @@ pub(super) async fn forward_stdin_chunks<'a, S>(
         u64,
         Vec<u8>,
         bool,
-    ) -> std::pin::Pin<Box<dyn Future<Output = Option<StdinAck<'a>>> + 'a>>,
+    )
+        -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<StdinAck<'a>>> + 'a>>,
 {
     let window = window.max(1);
     let mut in_flight: VecDeque<StdinAck<'a>> = VecDeque::new();
@@ -653,8 +654,6 @@ async fn stream_process(
                     ProcessEvent::Exit { code, signal, .. } => {
                         return final_status(exit_status_code(*code, *signal), lost);
                     }
-                    // An event a newer server added: this client skips it.
-                    ProcessEvent::Unknown => Ok(()),
                 };
                 if let Err(error) = written {
                     if error
@@ -758,8 +757,6 @@ pub(super) async fn run_remote(
                     String::from_utf8_lossy(&stderr).into(),
                 ));
             }
-            // An event a newer server added: this client skips it.
-            ProcessEvent::Unknown => {}
         }
     }
 }

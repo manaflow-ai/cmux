@@ -415,10 +415,7 @@ async fn claude_recovery_keeps_the_token_if_the_launcher_cannot_use_the_machine_
         .await
         .unwrap();
     let error = hub.use_claude_machine_login(&session).await.unwrap_err();
-    let data = error.data.unwrap();
-    assert_eq!(data["reason"], "route.unavailable");
-    // Every route refusal names the check that fired (production probe 2026-11-29 10:00Z).
-    assert!(data["gate"].as_str().is_some_and(|gate| gate.starts_with("claude.")), "{data}");
+    assert_eq!(error.data.unwrap()["reason"], "route.unavailable");
     let status = hub.credential_status(&session.id).await.unwrap();
     assert_eq!(status["held"], true);
     assert!(status["claudeTokenRecovery"].is_null());
@@ -740,34 +737,6 @@ async fn a_named_cloud_connection_refuses_respawn_until_the_owner_redelivers() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn resending_a_bound_chats_credential_keeps_its_agent() {
-    // A Cloud chat's credential is bound to its connection; the Mac resends it. Its warm agent
-    // already runs on that token, so the resend restarts nothing and is acknowledged at once.
-    let hub = hub();
-    let bound = AgentCredential::parse(&json!({
-        "env": {CLAUDE_OAUTH: FIRST}, "connection": "personal-models"
-    }))
-    .unwrap();
-    let session = hub
-        .new_session(NewRequest {
-            cwd: Some(std::env::temp_dir()),
-            credential: Some(bound.clone()),
-            ..NewRequest::default()
-        })
-        .await
-        .unwrap();
-    let before = hub.child_for(&session).await.unwrap().generation;
-    for _ in 0..3 {
-        let reply = hub.update_credential(&session.id, bound.clone(), false).await.unwrap();
-        assert_eq!(reply["restart"], "none");
-    }
-    assert_eq!(hub.child_for(&session).await.unwrap().generation, before, "the same agent");
-    assert!(!session.respawn_when_quiet.load(std::sync::atomic::Ordering::SeqCst));
-    assert_ne!(hub.session_summary(&session)["credentialOnlyHere"], true, "the agent carries it");
-    hub.shutdown_all().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn legacy_refresh_cannot_replace_a_bound_chatgpt_credential() {
     let hub = hub_for("codex", &["python3", FAKE, "app-server"]);
     let credential =
@@ -850,80 +819,7 @@ async fn a_chat_asleep_through_a_daemon_crash_wakes_on_its_sent_login() {
         Some(FIRST),
         "the woken chat started signed out"
     );
-    // Kept while it is held: a woken agent that crashes before its next sleep still has it.
-    assert_eq!(crate::kept_credential::read(&woken.id), Some(credential(FIRST)));
-    restarted.kill(&woken, false).await.unwrap();
-    assert!(crate::kept_credential::read(&woken.id).is_none(), "closed, it is still kept");
-    restarted.shutdown_all().await;
-}
-
-/// cmux#57418 (staging journey, 2 of 16 fresh-account runs): a Cloud chat created with the
-/// owner's sent login, its daemon ended (a take-over or a crash) with its agent before the chat
-/// ever slept. A create starts its agent before it returns (`lifecycle.rs`
-/// `ensure_checked_child`), so the gap is any chat that never slept, not only one whose agent
-/// never started.
-/// No agent carried the login and the chat was not asleep, so the next daemon held none and the
-/// first reply said "this Cloud machine lost the Claude sign-in your Mac sent". It starts on
-/// the login it was sent. Where the kernel keeps no key (no keyring here) the test says so.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_chat_whose_daemon_ends_before_it_ever_slept_starts_on_its_sent_login() {
-    let hub = hub();
-    let session = hub
-        .new_session(NewRequest {
-            cwd: Some(std::env::temp_dir()),
-            credential: Some(credential(FIRST)),
-            ..NewRequest::default()
-        })
-        .await
-        .unwrap();
-    assert_eq!(launched(&session).get(CLAUDE_OAUTH).map(String::as_str), Some(FIRST));
-    let meta = session.meta();
-    assert!(meta.owner_credential);
-    assert_eq!(meta.hibernated_ms, 0);
-    assert!(!written(&hub, &session.id).contains(FIRST), "the credential was written down");
-    hub.shutdown_all().await;
-
-    let restarted = hub_for("claude", &["python3", FAKE]);
-    let loaded = restarted.make_session(meta);
-    if crate::kept_credential::read(&loaded.id).is_none() {
-        eprintln!("no user keyring in this sandbox: nothing was kept across the restart");
-        restarted.shutdown_all().await;
-        return;
-    }
-    assert_eq!(*loaded.credential.lock().unwrap(), Some(credential(FIRST)));
-    restarted.child_for(&loaded).await.unwrap();
-    assert_eq!(
-        launched(&loaded).get(CLAUDE_OAUTH).map(String::as_str),
-        Some(FIRST),
-        "the first start ran signed out"
-    );
-    restarted.kill(&loaded, false).await.unwrap();
-    assert!(crate::kept_credential::read(&loaded.id).is_none());
-    restarted.shutdown_all().await;
-}
-
-/// A chat that says no owner sent it a login takes none from the keyring, even one kept under
-/// its id (a recreated id), and a refreshed one replaces the kept one.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn only_a_chat_sent_a_login_takes_the_kept_one_and_a_refresh_replaces_it() {
-    let hub = hub();
-    let plain = hub
-        .new_session(NewRequest { cwd: Some(std::env::temp_dir()), ..NewRequest::default() })
-        .await
-        .unwrap();
-    if !crate::kept_credential::keep(&plain.id, &credential(FIRST)) {
-        eprintln!("no user keyring in this sandbox");
-        hub.shutdown_all().await;
-        return;
-    }
-    let meta = plain.meta();
-    assert!(!meta.owner_credential);
-    let restarted = hub_for("claude", &["python3", FAKE]);
-    assert!(restarted.make_session(meta).credential.lock().unwrap().is_none());
-    hub.update_credential(&plain.id, credential(SECOND), false).await.unwrap_or_default();
-    assert_eq!(crate::kept_credential::read(&plain.id), Some(credential(SECOND)));
-    crate::kept_credential::forget(&plain.id);
-    hub.shutdown_all().await;
+    assert!(crate::kept_credential::read(&woken.id).is_none(), "woken, it is still kept");
     restarted.shutdown_all().await;
 }
 
@@ -940,7 +836,7 @@ async fn a_withdrawn_credential_is_not_kept_while_the_chat_sleeps() {
         .await
         .unwrap();
     session.meta.lock().unwrap().credential_withdrawn = true;
-    hub.keep_held_credential(&session);
+    hub.keep_hibernated_credential(&session);
     assert!(crate::kept_credential::read(&session.id).is_none());
     let mut meta = session.meta();
     meta.hibernated_ms = 1;

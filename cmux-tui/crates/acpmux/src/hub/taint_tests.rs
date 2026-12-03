@@ -58,7 +58,7 @@ fn only_a_declared_command_counts_not_a_title() {
 #[test]
 fn each_letter_keeps_when_it_was_first_seen() {
     let mut m: SessionMeta = serde_json::from_value(json!({
-        "schema": crate::store::META_SCHEMA, "id": "s1", "name": "s1", "harness": "claude", "cwd": "/tmp",
+        "id": "s1", "name": "s1", "harness": "claude", "cwd": "/tmp",
         "status": "idle", "createdAt": 0, "updatedAt": 0
     }))
     .expect("a minimal meta");

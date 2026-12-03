@@ -23,7 +23,7 @@ struct Target {
     env: BTreeMap<String, String>,
 }
 
-pub(super) fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
+fn live_cli(name: &str, profile: &HarnessProfile) -> Option<Cli> {
     match profile.kind {
         HarnessKind::ClaudeStdio if !profile.argv.is_empty() => Some(Cli::Claude),
         HarnessKind::Acp if crate::config::derive_family(name, profile) == "codex" => {
@@ -280,8 +280,8 @@ impl Hub {
         );
     }
 
-    /// Probes every live-list harness; with `wait` (someone waits) all at once, returning when
-    /// all have answered or timed out; without, through the background CLI gate.
+    /// Probes every live-list harness at once; with `wait`, returns when all
+    /// have answered or timed out. Runs beside the ACP probes.
     pub(super) async fn probe_live_models(
         self: &Arc<Self>,
         wait: bool,
@@ -311,15 +311,16 @@ impl Hub {
                 let hub = self.clone();
                 let cfg = cfg.clone();
                 tokio::spawn(async move {
-                    // Nobody waits on it: one of the daemon's background CLI slots
-                    // (`background_cli`), shared with the ACP probes, the harness check and
-                    // auto-update; its CLI then runs at background priority.
-                    let asker = super::model_probe::asker(wait);
-                    let _slot = crate::background_cli::GATE.slot(asker).await;
+                    // Nobody waits on it: one of the background probe slots (`model_probe.rs`).
+                    let _slot = super::model_probe::background_probe_slot(
+                        &super::model_probe::BACKGROUND_PROBES,
+                        wait,
+                    )
+                    .await;
                     let id = name.clone();
                     // Resolving a profile can consult its credential store. Only do it for a scheduled probe.
                     match tokio::task::spawn_blocking(move || target(&cfg, &id, cli)).await {
-                        Ok(Ok(target)) => hub.probe_live(target, asker).await,
+                        Ok(Ok(target)) => hub.probe_live(target).await,
                         _ => {
                             hub.probe_errors
                                 .lock()
@@ -337,7 +338,7 @@ impl Hub {
         }
     }
 
-    async fn probe_live(self: &Arc<Self>, target: Target, asker: crate::background_cli::Asker) {
+    async fn probe_live(self: &Arc<Self>, target: Target) {
         // MDM's off as the list starts: its one read, taken first (review 120 of #23322).
         let latch = self.off_latch();
         let program = target.argv.first().map(std::path::PathBuf::from);
@@ -364,13 +365,12 @@ impl Hub {
         let listed = match self.probe_bound(&latch, &target.argv) {
             Err(e) => Err(e),
             Ok(mut bound) => {
-                let probe = crate::live_models::probe_as(
+                let probe = crate::live_models::probe(
                     target.cli,
                     &target.argv,
                     &target.env,
                     &cwd,
                     PROBE_TIMEOUT,
-                    asker,
                 );
                 tokio::select! {
                     listed = probe => listed,

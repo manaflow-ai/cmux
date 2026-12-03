@@ -468,15 +468,15 @@ test("a DeepSeek key uses the existing endpoint save with the catalog URL and di
   expect(panel()).toBeNull();
 });
 
-test("Connect enables supported subscriptions and excludes unsupported providers", async () => {
+test("Connect shows disabled subscriptions and excludes unsupported providers", async () => {
   await render(mockModels.empty);
   await click(add());
-  expect(catalog().querySelectorAll('[aria-disabled="true"]')).toHaveLength(0);
-  expect(choice("grok")?.getAttribute("aria-disabled")).toBeNull();
-  expect(choice("copilot")?.getAttribute("aria-disabled")).toBeNull();
+  expect(catalog().querySelectorAll('[aria-disabled="true"]')).toHaveLength(2);
+  expect(choice("grok")?.getAttribute("aria-disabled")).toBe("true");
+  expect(choice("copilot")?.getAttribute("aria-disabled")).toBe("true");
   expect(catalog().textContent).not.toContain("Soon");
   for (const id of ["cursor", "perplexity", "vertex"]) expect(Boolean(choice(id))).toBe(false);
-  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph", "antigravity", "gemini"])
+  for (const id of ["bedrock", "azure", "meta", "xai", "grok", "copilot", "morph"])
     expect(Boolean(choice(id))).toBe(true);
 });
 
@@ -1682,11 +1682,13 @@ test("changing the endpoint URL clears a draft key", async () => {
   expect(action(form, "addEndpoint")!.disabled).toBe(true);
 });
 
-test.each(["grok", "copilot"])("Connect opens %s sign-in dialog", async (provider) => {
-  await render(mockModels.empty);
+test.each(["grok", "copilot"])("Connect declines to start unavailable %s sign-in", async (provider) => {
+  const rendered = await render(mockModels.empty);
   await click(add());
   await click(choice(provider)!);
-  expect(panel()?.dataset.modelsDialog).toBe(provider);
+  expect(panel()).toBeNull();
+  expect(rendered.provider.modelRuns).toEqual([]);
+  expect(rendered.provider.accountRuns).toEqual([]);
 });
 
 test.each(["nvidia", "mistral", "groq"])("a fixed %s endpoint connects with its key alone", async (id) => {
@@ -1985,45 +1987,4 @@ test("older local account links retain their exact Models row", async () => {
   expect(rendered.history.location.search).toContain("focus=models.connection.claude-login");
   expect(row(rendered, "claude-login").getAttribute("tabindex")).toBe("-1");
   expect(rendered.container.querySelector("[data-link-missing]")).toBeNull();
-});
-
-// Leo, 2026-11-30: "it keeps trying to send me to the fucking gemini cli which has long since been deprecated in
-// favour of antigravity" (paraphrased in the PR). Connect with Antigravity on this Mac runs agy's own sign-in.
-test("Antigravity on this Mac signs in with agy, never Gemini CLI or an Accounts reauth", async () => {
-  const rendered = await renderPage({
-    path: "/settings/models?focus=models.add.antigravity",
-    setup: (provider) => {
-      provider.models = structuredClone(mockModels.macOnly);
-      provider.harnesses = {
-        ...provider.harnesses,
-        harnesses: [
-          ...provider.harnesses.harnesses,
-          { id: "antigravity", name: "Antigravity", kind: "acp", source: "path", problem: null, auth: "signedOut" },
-        ],
-      };
-    },
-  });
-  page = rendered;
-  expect(panel()?.textContent).toContain("Antigravity");
-  expect(panel()?.textContent).not.toContain("Gemini CLI");
-  await click(action(panel()!, "localSignIn")!);
-  await settle();
-  expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
-  expect(rendered.provider.accountRuns.filter((run) => run.action === "reauth")).toEqual([]);
-});
-
-test("Cancel and esc close the Antigravity connect", async () => {
-  await render(mockModels.macOnly, "/settings/models?focus=models.add.antigravity");
-  const cancel = [...panel()!.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Cancel"))!;
-  await click(cancel);
-  expect(panel()).toBeNull();
-});
-
-test("Antigravity with no agy on this Mac offers Install and Connect, which installs then signs in", async () => {
-  const rendered = await render(mockModels.macOnly, "/settings/models?focus=models.add.antigravity");
-  const connect = action(panel()!, "localSignIn")!;
-  expect(connect.textContent).toContain("Install and Connect");
-  await click(connect);
-  await settle();
-  expect(rendered.provider.harnessRuns).toEqual([{ action: "signIn", id: "antigravity" }]);
 });

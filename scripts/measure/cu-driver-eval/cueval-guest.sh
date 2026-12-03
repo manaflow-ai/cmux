@@ -84,7 +84,7 @@ note "grant"
 # the fixtures. That includes each nested app's executables: the Computer Use worker runs as
 # Contents/Library/cmux Helper.app/Contents/MacOS/cmux-screen-sharing (#48865), and a grant list that
 # missed it left every trial of a full run refusing with "the accessibility permission is not granted".
-grants=(/bin/bash "$work/python/bin/python$(pin bench_v2 python version | cut -d. -f1-2)")
+grants=(/bin/bash "$work/python/bin/python3.12")
 while IFS= read -r exe; do grants+=("$exe"); done < <({
   find "$app/Contents/MacOS" "$app/Contents/Resources/bin" -maxdepth 1 -type f -perm -u+x
   find "$app/Contents" -mindepth 2 -type f -perm -u+x -path '*.app/Contents/MacOS/*'
@@ -128,7 +128,6 @@ status=$?
 echo "cueval exited $status after $(( $(date +%s) - started )) s"
 cp "$work/out/results.jsonl" "$work/out/calls.jsonl" "$out/cueval/" 2>/dev/null
 touch "$out/cueval/results.jsonl" "$out/cueval/calls.jsonl"
-cp "$work/out/prewarm.json" "$out/cueval/" 2>/dev/null  # the apps launched once before the first trial
 echo "$(wc -l <"$out/cueval/results.jsonl" | tr -d ' ') results"
 finish
 exit $status

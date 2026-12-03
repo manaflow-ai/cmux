@@ -109,17 +109,6 @@ import bench_background  # noqa: E402  background daemon CPU per round (a reader
 from state_wait import wait_stable, wait_until  # noqa: E402
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def load_stress():
     """perf-stress-session.py as a module: the STRESS builder and the shared window placement."""
     import importlib.util
@@ -846,7 +835,7 @@ def profile(name, label):
     deadline = time.monotonic() + 10
     attached = False
     while not attached and time.monotonic() < deadline and sampler.poll() is None:
-        ready, _, _ = (_readable([sampler.stdout], max(0.0, deadline - time.monotonic())), [], [])
+        ready, _, _ = select.select([sampler.stdout], [], [], max(0.0, deadline - time.monotonic()))
         line = sampler.stdout.readline() if ready else ""
         attached = line.startswith("Sampling process")
     if not attached:

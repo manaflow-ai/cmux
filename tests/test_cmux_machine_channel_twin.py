@@ -161,88 +161,39 @@ class Wait(unittest.TestCase):
         self.assertLessEqual(len(calls), 7)
 
 
-class OneLook(unittest.TestCase):
-    """TWIN_NO_WAITER: the plan's `wait --wait 0` is one look, never a sleep."""
-
-    def test_a_running_build_is_one_look_and_nothing(self):
-        slept = []
-        api = Fake(jobs={7: [job(X86, "in_progress", None)]}, artifacts={7: []})
-        self.assertIsNone(twin.wait(api, 7, [X86], PREFIX, 0, sleep=slept.append, now=lambda: 0.0))
-        self.assertEqual(slept, [])
-        self.assertEqual(sum("/artifacts" in c for c in api.calls), 1)
-
-    def test_a_done_build_is_taken_at_once(self):
-        api = Fake(artifacts={7: [f"{PREFIX}cmux-tui-{X86}"]})
-        self.assertEqual(twin.wait(api, 7, [X86], PREFIX, 0, sleep=lambda s: self.fail("slept"), now=lambda: 0.0), 7)
-
-
-class NewestSameKey(unittest.TestCase):
-    # tip first: t3 t2 t1 a p (a is the build's commit)
-    LINE = ["t3", "t2", "t1", "a", "p"]
-
-    def head(self, keys, sha="a", tip="t3"):
-        line = self.LINE[self.LINE.index(tip):]
-        return twin.newest_same_key(sha, tip, keys.get, lambda rev: line[line.index(rev) + 1:])
-
-    def test_points_the_newest_twin(self):
-        self.assertEqual(self.head({"t3": "k", "t2": "k", "t1": "k", "a": "k", "p": "j"}), "t3")
-
-    def test_stops_at_the_first_commit_that_moved_an_input(self):
-        self.assertEqual(self.head({"t3": "k", "t2": "m", "t1": "k", "a": "k", "p": "j"}), "t1")
-        self.assertEqual(self.head({"t3": "k", "t2": "k", "t1": "m", "a": "k"}), "a")
-
-    def test_the_tip_itself(self):
-        self.assertEqual(self.head({"a": "k"}, tip="a"), "a")
-
-    def test_a_commit_off_the_line_points_itself(self):
-        self.assertEqual(self.head({"t3": "k", "x": "k"}, sha="x"), "x")
-
-    def test_an_unreadable_key_points_itself(self):
-        self.assertEqual(self.head({"t3": "", "t2": "", "t1": "", "a": ""}), "a")
-
-
 class Workflow(unittest.TestCase):
-    def test_a_twin_holds_no_runner_waiting(self):
+    def test_the_twin_is_wired_to_the_waiters_and_the_points(self):
         text = (ROOT / ".github/workflows/cmux-machine-channel.yml").read_text()
         jobs = yaml.safe_load(text)["jobs"]
-        out = jobs["plan"]["outputs"]
-        for k in ("twin_run", "twin_x86_64_from", "twin_linux_from"):
-            self.assertIn(k, out)
+        self.assertIn("twin_run", jobs["plan"]["outputs"])
         self.assertIn("cmux_machine_channel_twin.py find", text)
-        self.assertIn('cmux_machine_channel_twin.py wait "$twin_run" "${targets[@]}" --wait 0', text)
-        # No job waits for another run's build (TWIN_NO_WAITER): every step that calls `wait` is the plan's.
-        for name, j in jobs.items():
-            if name != "plan":
-                self.assertNotIn("cmux_machine_channel_twin.py wait", str(j.get("steps", "")), name)
-        for out_key, point in (("twin_x86_64_from", "point-x86_64"), ("twin_linux_from", "point-linux")):
+        for waiter, point in (("twin-x86_64", "point-x86_64"), ("twin-linux", "point-linux")):
+            w = jobs[waiter]
+            self.assertIn("needs.plan.outputs.twin_run != ''", w["if"])
+            self.assertIn("needs.plan.outputs.twin_run", w["concurrency"]["group"])
+            self.assertFalse(w["concurrency"]["cancel-in-progress"])
+            self.assertEqual(w["permissions"], {"contents": "read", "actions": "read"})
             p = jobs[point]
-            self.assertFalse([n for n in p["needs"] if n.startswith("twin")])
-            self.assertIn(f"needs.plan.outputs.{out_key} != ''", p["if"])
+            self.assertIn(waiter, p["needs"])
+            self.assertIn(f"needs.{waiter}.outputs.from_run != ''", p["if"])
             dl = [s for s in p["steps"] if "download-artifact" in str(s.get("uses", ""))]
-            self.assertTrue(dl and all(f"needs.plan.outputs.{out_key}" in str(s["with"]["run-id"]) for s in dl))
-            step = [s for s in p["steps"] if s.get("id") == "point"]
-            self.assertEqual(len(step), 1)
-            run = step[0]["run"]
-            # The ancestor points the newest twin, and every point script reads that commit as GITHUB_SHA.
-            self.assertIn('cmux_machine_channel_twin.py head "$GITHUB_SHA" --tip FETCH_HEAD', run)
-            self.assertIn("--no-recurse-submodules", run)
-            self.assertLess(run.index('export GITHUB_SHA="$commit"'), run.index("cmux-machine-linux-bytes.sh early"))
-            self.assertIn('--format=%ct "$GITHUB_SHA"', run)
-        self.assertEqual(jobs["point-linux"]["outputs"]["commit"], "${{ steps.point.outputs.commit }}")
-        roll = jobs["request-image-roll"]["steps"][-1]
-        self.assertEqual(roll["env"]["COMMIT"], "${{ needs.point-linux.outputs.commit || github.sha }}")
-        self.assertIn('-f commit="$COMMIT"', roll["run"])
+            self.assertTrue(dl and all(f"needs.{waiter}.outputs.from_run" in str(s["with"]["run-id"]) for s in dl))
+        self.assertIn("--target aarch64-unknown-linux-musl", str(jobs["twin-linux"]["steps"]))
+        self.assertNotIn("aarch64", str(jobs["twin-x86_64"]["steps"]))
         self.assertIn("needs.plan.outputs.twin_run != ''", jobs["machine-channel-journey-baseline"]["if"])
 
-    def test_point_x86_64_needs_its_own_build_not_a_waiter(self):
+    def test_point_x86_64_starts_at_this_runs_upload(self):
         jobs = yaml.safe_load((ROOT / ".github/workflows/cmux-machine-channel.yml").read_text())["jobs"]
-        p = jobs["point-x86_64"]
-        # NO_SELF_WAITER: no runner polls for this run's own upload through the build.
-        self.assertNotIn("self-x86_64", jobs)
-        self.assertIn("build-x86_64", p["needs"])
-        self.assertIn("needs.build-x86_64.result == 'success'", p["if"])
+        w, p = jobs["self-x86_64"], jobs["point-x86_64"]
+        self.assertIn("needs.plan.outputs.build == 'true'", w["if"])
+        self.assertIn("wait \"$GITHUB_RUN_ID\"", str(w["steps"]))
+        self.assertNotIn("aarch64", str(w["steps"]))
+        # The build job's delta pack and save after the upload are off the point's path.
+        self.assertNotIn("build-x86_64", p["needs"])
+        self.assertIn("self-x86_64", p["needs"])
+        self.assertIn("needs.self-x86_64.outputs.from_run != ''", p["if"])
         dl = [s for s in p["steps"] if "download-artifact" in str(s.get("uses", ""))]
-        self.assertTrue(dl and all(str(s["with"]["run-id"]).endswith("|| github.run_id }}") for s in dl))
+        self.assertTrue(dl and all("needs.self-x86_64.outputs.from_run" in str(s["with"]["run-id"]) for s in dl))
 
 
 if __name__ == "__main__":

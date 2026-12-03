@@ -193,7 +193,7 @@ impl Hub {
         items: &[&Item],
     ) {
         let Some(sender) = self.session_get(from) else { return };
-        if sender.read_meta(|m| m.status) == SessionStatus::Closed {
+        if sender.meta().status == SessionStatus::Closed {
             return;
         }
         let late = if grace == 0 {
@@ -229,13 +229,11 @@ impl Hub {
                 from: CLIENT.to_owned(),
                 from_session: None,
                 asker: None,
-                sender: sender_identity.clone().into(),
+                sender: sender_identity.clone(),
                 class,
                 report: false,
                 waited: false,
                 gather: false,
-                supersede: None,
-                watch_due: false,
                 at: now_ms(),
                 within: None,
                 text: text.clone(),
@@ -267,7 +265,7 @@ impl Hub {
             if self.shutting_down() {
                 break;
             }
-            if session.read_meta(|m| m.status) == SessionStatus::Closed {
+            if session.meta().status == SessionStatus::Closed {
                 continue;
             }
             self.inbox_review(&session);
@@ -304,6 +302,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "inbox_deadline_tests.rs"]
 mod tests;

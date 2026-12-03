@@ -88,7 +88,7 @@ await requireBrowserLane("see-through-blur.test.ts", async () => {
     `import { attachSeeThroughBlur } from ${JSON.stringify(path.join(source, "ui/glass/seeThroughBlur.ts"))};
      Object.assign(window, { attachSeeThroughBlur });`,
   );
-  const built = await Bun.build({ entrypoints: [entry], format: "iife", target: "browser" });
+  const built = await Bun.build({ entrypoints: [entry], target: "browser" });
   if (!built.success) throw new Error(built.logs.join("\n"));
   const script = await built.outputs[0]!.text();
   fs.rmSync(path.dirname(entry), { recursive: true, force: true });

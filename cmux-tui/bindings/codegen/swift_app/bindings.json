@@ -15,8 +15,7 @@
     "ConversationPart": "ConversationPart",
     "ConversationReactionKind": "ConversationReactionKind",
     "NameSource": "WorkspaceNameSource",
-    "SplitDirection": "SplitDirection",
-    "ViewAttachmentOutcome": "LeaseOutcome"
+    "SplitDirection": "SplitDirection"
   },
   "families": {
     "Agents": {
@@ -193,24 +192,6 @@
             }
           },
           "response": "hand-written"
-        },
-        "record-notification-delivery": {
-          "name": "RecordNotificationDeliveryRequest",
-          "doc": [
-            "`record-notification-delivery {notification, desktop, reason?}`: what the app did with a notice's banner",
-            "(`shown` or `suppressed`, and why), which `list-notifications` returns as the row's `delivery`."
-          ],
-          "order": [
-            "notification",
-            "desktop",
-            "reason"
-          ],
-          "fields": {
-            "notification": {
-              "type": "NotificationID"
-            }
-          },
-          "response": "JSONValue"
         }
       },
       "objects": {
@@ -2171,7 +2152,7 @@
       }
     },
     "Tabs": {
-      "$comment": "Hand-written still, with the emitter feature each needs: create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
+      "$comment": "Hand-written still, with the emitter feature each needs: set-terminal-keep, set-terminal-tail-pin, terminal-last-command and terminal-resume-command (a request that takes exactly one of several targets: a one-of target enum with a custom encode), create-terminal {detached} (constant fields), new-frontend-browser-tab (a bound TabPlace wire type and the owner and transaction fields), terminal-resources (a request-level custom init that filters its arguments, and a private(set) field), SetFrontendBrowserTabProfileRequest (a deliberate second type for update-frontend-browser-tab, beside the generated UpdateFrontendBrowserTabRequest).",
       "requests": {
         "close-surface": {
           "name": "CloseTabRequest",
@@ -2438,137 +2419,6 @@
             }
           },
           "response": "hand-written"
-        },
-        "set-terminal-keep": {
-          "name": "SetTerminalKeepRequest",
-          "doc": [
-            "Marks one hosted terminal kept (`keep: true`) or reapable",
-            "(`terminal-reap-v1`). A kept terminal outlives its last tab; an unkept",
-            "one ends after the daemon's reap grace period (default 30 s) with no tab.",
-            "Name it by `surface` (a PTY tab showing it) or `terminal_id` (host id or",
-            "public `term_` id), exactly one."
-          ],
-          "order": [
-            "target",
-            "keep"
-          ],
-          "one_of": {
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "SetTerminalKeepResult"
-        },
-        "set-terminal-tail-pin": {
-          "name": "SetTerminalTailPinRequest",
-          "doc": [
-            "Pins (`pinned: true`) or unpins one hosted terminal's last output line under its workspace in",
-            "the sidebar (`terminal-tail-pin-v1`, Show Last Line in Sidebar). Name it by `surface` (a PTY",
-            "tab showing it) or `terminal` (its public `term_` id), exactly one; a pinned terminal with no",
-            "tab left still unpins by its id."
-          ],
-          "order": [
-            "target",
-            "pinned"
-          ],
-          "one_of": {
-            "cases": {
-              "surface": {},
-              "terminal": {
-                "type": "ResourceID"
-              }
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "SetTerminalTailPinResult"
-        },
-        "terminal-last-command": {
-          "name": "TerminalLastCommandRequest",
-          "doc": [
-            "Reads the newest command the shell of one live terminal finished",
-            "(`terminal-last-command`, `terminal-last-command-v1`), for Run Last",
-            "Command Again. Name the terminal by `surface` (a PTY tab showing it) or",
-            "`terminal_id` (host id or public `term_` id)."
-          ],
-          "order": [
-            "target"
-          ],
-          "one_of": {
-            "same_as": "set-terminal-keep",
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            },
-            "doc": [
-              "The terminal, by PTY surface or terminal id."
-            ]
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "TerminalLastCommandResult"
-        },
-        "terminal-resume-command": {
-          "name": "TerminalResumeCommandRequest",
-          "doc": [
-            "Reads, sets or clears the resume command of one hosted terminal",
-            "(`terminal-resume-command`, `resume-command`): the line a person chose",
-            "for it, typed on the new prompt without a newline when the daemon",
-            "respawns the terminal. Name the terminal by `surface` (a PTY tab showing",
-            "it) or `terminal_id` (host id or public `term_` id)."
-          ],
-          "order": [
-            "target",
-            "command"
-          ],
-          "one_of": {
-            "same_as": "set-terminal-keep",
-            "cases": {
-              "surface": {},
-              "terminal_id": {
-                "case": "terminal",
-                "type": "TerminalID"
-              }
-            },
-            "doc": [
-              "The terminal, by PTY surface or terminal id."
-            ]
-          },
-          "fields": {
-            "command": {
-              "name": "change",
-              "update": true,
-              "doc": [
-                "What the request does to the stored command: `.unchanged` (absent) only reads it,",
-                "`.set` stores the line (the daemon trims it and refuses an empty or multi-line one),",
-                "`.clear` (null) removes it."
-              ]
-            }
-          },
-          "initializer": {
-            "labels": {
-              "target": "_"
-            }
-          },
-          "response": "TerminalResumeCommandResult"
         }
       },
       "enums": {
@@ -2802,7 +2652,7 @@
       }
     },
     "TerminalIO": {
-      "$comment": "Hand-written still: the clipboard subscribe and reply; set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
+      "$comment": "Hand-written still: the clipboard subscribe and reply, release-attached-view-size, set-size-counts, detach-attached-view, resize-attached-view and snapshot (the schema adds a capability the app lacks); set-size-policy (nested Policy); send (two Swift types share it, and SendInputRequest's public Data field needs public import Foundation); attach-surface (its init does work).",
       "enums": {},
       "requests": {
         "send-key": {
@@ -3037,100 +2887,6 @@
             },
             "fallback_key": {
               "type": "DaemonKeyInput"
-            }
-          },
-          "response": "EmptyResponse"
-        },
-        "release-attached-view-size": {
-          "name": "ReleaseAttachedViewSizeRequest",
-          "allow_unadvertised_capability": "view-attachment-lease-v1",
-          "order": [
-            "surface",
-            "lease"
-          ],
-          "omit": [
-            "view"
-          ],
-          "response": "generate"
-        },
-        "set-size-counts": {
-          "name": "SetSizeCountsRequest",
-          "allow_unadvertised_capability": "shared-sizing-v1",
-          "doc": [
-            "Sets (`false`) or clears (`nil`) the counts-toward-size override of the caller's leased view",
-            "(`shared-sizing-v1`); the lease, stream and viewport stay."
-          ],
-          "order": [
-            "surface",
-            "lease",
-            "counts"
-          ],
-          "omit": [
-            "client",
-            "view",
-            "participant"
-          ],
-          "response": "generate"
-        },
-        "detach-attached-view": {
-          "name": "DetachAttachedViewRequest",
-          "allow_unadvertised_capability": "view-attachment-detach-v1",
-          "order": [
-            "surface",
-            "lease"
-          ],
-          "omit": [
-            "view"
-          ],
-          "response": "generate"
-        },
-        "resize-attached-view": {
-          "name": "ResizeAttachedViewRequest",
-          "allow_unadvertised_capability": "view-attachment-lease-v1",
-          "order": [
-            "surface",
-            "lease",
-            "cols",
-            "rows"
-          ],
-          "omit": [
-            "view",
-            "identity"
-          ],
-          "fields": {
-            "surface": {
-              "type": "SurfaceID"
-            },
-            "cols": {
-              "type": "Int"
-            },
-            "rows": {
-              "type": "Int"
-            }
-          },
-          "response": "hand-written"
-        },
-        "snapshot-request": {
-          "name": "SnapshotRequestRequest",
-          "allow_unadvertised_capability": "terminal-snapshot-v1",
-          "doc": [
-            "One READY + history on the caller's snapshot attach of `surface`",
-            "(`terminal-snapshot-v1`). Fire-and-forget from the view."
-          ],
-          "order": [
-            "surface",
-            "reason"
-          ],
-          "omit": [
-            "have",
-            "request_id"
-          ],
-          "fields": {
-            "surface": {
-              "type": "SurfaceID"
-            },
-            "reason": {
-              "type": "SnapshotRequestReason"
             }
           },
           "response": "EmptyResponse"
@@ -3573,111 +3329,6 @@
     },
     "CloudConversations": {
       "requests": {
-        "cloud-conversation-history": {
-          "name": "CloudConversationHistoryRequest",
-          "doc": [
-            "`cloud-conversation-history`: up to `limit` (1...200) messages before `beforeSeq`, ascending."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "order": [
-            "conversation",
-            "before_seq",
-            "limit"
-          ],
-          "fields": {
-            "limit": {
-              "type": "Int",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 200,
-                "constant": "maxLimit"
-              }
-            }
-          },
-          "response": "CloudConversationHistory"
-        },
-        "cloud-conversation-live": {
-          "name": "CloudConversationLiveRequest",
-          "doc": [
-            "`cloud-conversation-live {conversation}` (`cloud-chief-live-v1`): asks a",
-            "subscribed Cloud conversation's owner for its `run.live` snapshot; the",
-            "answer comes later as a `cloud-conversation-live` event."
-          ],
-          "response": "EmptyResponse"
-        },
-        "cloud-conversation-run": {
-          "name": "CloudConversationRunRequest",
-          "doc": [
-            "`cloud-conversation-run {conversation, agent, run}` (`cloud-conversation-runs-v1`): a Cloud Chief's run."
-          ],
-          "order": [
-            "conversation",
-            "agent",
-            "run",
-            "after_seq"
-          ],
-          "response": "ConversationRunRows"
-        },
-        "cloud-conversation-snapshot": {
-          "name": "CloudConversationSnapshotRequest",
-          "doc": [
-            "`cloud-conversation-snapshot`: the head and the newest `tail` (1...50) messages."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "order": [
-            "conversation",
-            "tail"
-          ],
-          "fields": {
-            "tail": {
-              "type": "Int",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 50,
-                "constant": "maxTail"
-              }
-            }
-          },
-          "response": "CloudConversationSnapshot"
-        },
-        "cloud-conversation-subscribe": {
-          "name": "CloudConversationSubscribeRequest",
-          "doc": [
-            "`cloud-conversation-subscribe`: at most 64 per daemon (`too_many_subscriptions`)."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "response": "CloudSubscription"
-        },
-        "cloud-conversation-thread": {
-          "name": "CloudConversationThreadRequest",
-          "doc": [
-            "`cloud-conversation-thread`: ConversationDO's `conversation.thread` read",
-            "through the proxy (cx-59n8.6), up to `limit` (1...200) replies after `afterSeq`."
-          ],
-          "order": [
-            "conversation",
-            "root",
-            "after_seq",
-            "limit"
-          ],
-          "fields": {
-            "after_seq": {
-              "optional": false,
-              "encode": "always"
-            },
-            "limit": {
-              "type": "Int",
-              "optional": false,
-              "encode": "always",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 200,
-                "constant": "maxLimit"
-              }
-            }
-          },
-          "response": "ConversationThread"
-        },
         "cloud-conversation-typing": {
           "name": "CloudConversationTypingRequest",
           "response": "EmptyResponse",
@@ -3691,54 +3342,6 @@
             "ephemeral typing frame on the conversation's shared socket; nothing is stored. A conversation",
             "no client subscribes is refused `not_subscribed`."
           ]
-        },
-        "cloud-conversation-unsubscribe": {
-          "name": "CloudConversationUnsubscribeRequest",
-          "doc": [
-            "`cloud-conversation-unsubscribe`."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "response": "EmptyResponse"
-        },
-        "cloud-inbox-list": {
-          "name": "CloudInboxListRequest",
-          "doc": [
-            "`cloud-inbox-list`: one page of the account inbox (UserDO `inbox.list`), `limit` entries from",
-            "`cursor` (the `nextCursor` of the page before; nil: the first page)."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "order": [
-            "limit",
-            "include_archived",
-            "cursor"
-          ],
-          "fields": {
-            "limit": {
-              "type": "Int",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 200,
-                "constant": "maxLimit"
-              }
-            }
-          },
-          "response": "CloudInboxList"
-        },
-        "cloud-inbox-subscribe": {
-          "name": "CloudInboxSubscribeRequest",
-          "doc": [
-            "`cloud-inbox-subscribe`: the daemon's shared inbox socket for this connection."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "response": "CloudSubscription"
-        },
-        "cloud-inbox-unsubscribe": {
-          "name": "CloudInboxUnsubscribeRequest",
-          "doc": [
-            "`cloud-inbox-unsubscribe`."
-          ],
-          "allow_unadvertised_capability": "cloud-conversations-v1",
-          "response": "EmptyResponse"
         },
         "cloud-selfhost-info": {
           "name": "CloudSelfHostInfoRequest",
@@ -3795,27 +3398,6 @@
           },
           "response": "ConversationCreated"
         },
-        "conversation-history": {
-          "name": "ConversationHistoryRequest",
-          "doc": [
-            "`conversation-history`: up to `limit` (1...500) messages before `beforeSeq`, ascending."
-          ],
-          "order": [
-            "conversation",
-            "before_seq",
-            "limit"
-          ],
-          "fields": {
-            "limit": {
-              "type": "Int",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 500
-              }
-            }
-          },
-          "response": "ConversationHistory"
-        },
         "conversation-link-resolve": {
           "name": "ConversationLinkResolveRequest",
           "doc": [
@@ -3840,21 +3422,6 @@
           ],
           "response": "ChiefLiveFrame"
         },
-        "conversation-run": {
-          "name": "ConversationRunRequest",
-          "doc": [
-            "`conversation-run {conversation, run}` (`conversation-runs-v1`): every step of a local run."
-          ],
-          "order": [
-            "conversation",
-            "run",
-            "after_rev"
-          ],
-          "omit": [
-            "limit"
-          ],
-          "response": "ConversationRunRows"
-        },
         "conversation-search": {
           "name": "ConversationSearchRequest",
           "doc": [
@@ -3871,26 +3438,6 @@
               "type": "Int"
             }
           }
-        },
-        "conversation-snapshot": {
-          "name": "ConversationSnapshotRequest",
-          "doc": [
-            "`conversation-snapshot`: the head and the newest `tail` messages (1...500)."
-          ],
-          "order": [
-            "conversation",
-            "tail"
-          ],
-          "fields": {
-            "tail": {
-              "type": "Int",
-              "clamp": {
-                "minimum": 1,
-                "maximum": 500
-              }
-            }
-          },
-          "response": "ConversationSnapshot"
         },
         "conversation-thread": {
           "name": "ConversationThreadRequest",

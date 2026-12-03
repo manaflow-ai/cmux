@@ -4,15 +4,7 @@
 // only once the chat has a frame, and polls for the newest one only while a turn runs and the
 // window is on screen. Pure CSS and pointer events.
 // Leo, 2026-11-24: "we can also drag and shrink and expand and hide the preview window".
-import {
-  useCallback,
-  useEffect,
-  useReducer,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  memo,
-} from "react";
+import { useCallback, useEffect, useReducer, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { useT } from "../i18n";
 import {
   dockReducer,
@@ -30,7 +22,7 @@ import "./liveFrames.css";
 export type LatestFrame = (sinceSeq: number) => Promise<{ frame?: TurnFrame; seq: number }>;
 const POLL_MS = 1500;
 
-function FramesDockView({
+export function FramesDock({
   pane,
   latest,
   working,
@@ -210,7 +202,3 @@ function FramesDockView({
     </div>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const FramesDock = memo(FramesDockView);

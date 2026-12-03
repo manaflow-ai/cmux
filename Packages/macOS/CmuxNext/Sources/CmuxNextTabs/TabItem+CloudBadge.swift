@@ -1,16 +1,16 @@
 public import CmuxNextIcons
 
-/// A Cloud tab (chat or terminal) marks where it runs with a small cloud in the trailing badge slot (Austin 2026-11-22,
-/// cmux#51000: "we can show the cloud icon in the tab tho for sure (this is something we need to show)"), never the leased
+/// A Cloud chat's tab marks where it runs with a small cloud in the trailing badge slot (Austin 2026-11-22, cmux#51000:
+/// "we can show the cloud icon in the tab tho for sure (this is something we need to show)"), never the leased
 /// machine's name, which says nothing to the person ("lease-lease…", #45952), and never a glyph in or beside the
 /// leading slot, which is for state only (Leo 2026-11-22, #50106). The badge's text still names it to VoiceOver
 /// ("on Cloud"), and its color stays the machine's pick (`machineName`).
 extension TabItem {
     /// Badges the tab with the machine it runs on: `badge`, colored by `name`, or the cloud for a
-    /// `cloud` tab (a chat or terminal on a Cloud machine). A nil `badge` (this Mac) draws none.
-    public mutating func setMachineBadge(_ badge: String?, name: String?, cloud: Bool) {
+    /// `cloudChat` (a chat on a Cloud machine). A nil `badge` (this Mac) draws none.
+    public mutating func setMachineBadge(_ badge: String?, name: String?, cloudChat: Bool) {
         (machineBadge, machineName, machineBadgeIcon) = (badge, name, nil)
-        guard cloud, badge != nil else { return }
+        guard cloudChat, badge != nil else { return }
         setCloudChatBadge(name: name)
     }
 
@@ -21,11 +21,10 @@ extension TabItem {
         (machineBadge, machineName, machineBadgeIcon) = (Strings.cloudMachineBadge, name, .cloud)
     }
 
-    /// Badges a tab that shows a Cloud machine from this Mac (its desktop) with the cloud, as a Cloud chat's
-    /// tab, unless it already names a machine (https://github.com/manaflow-ai/cmux/issues/66910: the word
-    /// "Cloud" read as a stray label). The text still names it to VoiceOver.
+    /// Badges a tab that shows a Cloud machine from this Mac (its desktop) with the word "Cloud", unless it
+    /// already names a machine.
     public mutating func setCloudBadgeIfUnbadged() {
         guard machineBadge?.isEmpty ?? true else { return }
-        (machineBadge, machineBadgeIcon) = (Strings.cloudMachineBadge, .cloud)
+        (machineBadge, machineBadgeIcon) = (Strings.cloudMachineBadge, nil)
     }
 }

@@ -39,11 +39,6 @@ tree scripts/ci/macos-stubs
 # tree, never reuse one built with the old profile (cmux#42622 had to touch
 # cargo-groups.sh to move the key; handbook reuse-key-leaves-out-an-input).
 blob .github/workflows/cmux-tui-build-package.yml
-# The root .cargo/config.toml carries target rustflags every cmux-tui build reads
-# (the Apple targets' compact unwind, cmux#65040: -7.5 MB of bin/cmux). A
-# flag-only change must build a new tree: 2ac7cc56 kept its parent's key, so
-# the NIGHTLY kept the old binary until the next Rust change moved it.
-blob .cargo/config.toml
 # What each cmux-tui-artifacts.yml build call builds (lto, target_set,
 # artifact_prefix, the Windows legs) is read from this file, not written in
 # that workflow, which is not an input: a publishing-only edit there must not
@@ -65,10 +60,8 @@ tree workers/cmux-vm/cli
 # 2026-10-08). scripts/ci/check_cmux_tui_tree_inputs.py fails when a crate
 # embeds a file this list does not cover and prints the line to add. A blob a
 # revision lacks is left out of its key.
-blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
 blob Packages/macOS/CmuxNext/Sources/CmuxNextBrowserImport/Resources/browser-sources.json
 tree Packages/macOS/CmuxNext/Sources/CmuxNextSettingsWindow/Localizable.xcstrings.d
-blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h
 blob Packages/macOS/CmuxNext/Tests/CmuxNextSidebarTests/Fixtures/sidebar-layout-cases.json
 blob Resources/cmux-cli-path/fish/vendor_conf.d/cmux-cli-path.fish
 blob Resources/cmux-cli-path/zsh/.zshenv
@@ -240,5 +233,3 @@ blob docs/mdm/com.manaflow.cmux.intune.plist
 blob docs/mdm/com.manaflow.cmux.json
 blob docs/mdm/com.manaflow.cmux.plist
 blob docs/mdm/managed-preferences.md
-# cmux-rd-core's screen_kit FFI test reads the CmuxScreenKit C header (#57716).
-blob Packages/Shared/CmuxScreenKit/Sources/CCmuxScreenKit/include/cmux_screen_kit.h

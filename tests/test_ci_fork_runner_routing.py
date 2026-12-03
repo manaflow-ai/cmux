@@ -106,13 +106,8 @@ UNGATED_BLACKSMITH_ALLOWED = {
         "(stricter than the owner check); the seed job reading it has the same gate"
     ),
     ("cmux-next-fast-tier-seed.yml",
-     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},'): (
+     '{"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]'): (
         "the second seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
-        "the seed job reading it has the same gate"
-    ),
-    ("cmux-next-fast-tier-seed.yml",
-     '{"pool": "blacksmith-root3", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]'): (
-        "the third seed root's pool row in the same `due` job (github.repository == 'manaflow-ai/cmux'); "
         "the seed job reading it has the same gate"
     ),
 }
@@ -197,9 +192,6 @@ TRUSTED_RUNNER_EXPRESSION = (
 # leaves the trusted selector after it unchanged, so it can only ever add that one literal label.
 PR_CONTROL_FIRST_OPERAND = "vars.CI_PR_CONTROL_SKIP_FLEET != '1' && 'cmux-gcp-pr-control-jit-x64' || "
 REPAIR_FIRST_OPERAND = "vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || "
-# The required merge gates (backend-migrations.yml) lead with the reserved gate label the same way, in front of the
-# frozen Blacksmith literal: CI_GATE_SKIP_FLEET=1 leaves exactly that literal.
-GATE_FIRST_OPERAND = "vars.CI_GATE_SKIP_FLEET != '1' && 'cmux-gcp-gate-jit-x64' || "
 # The selector frozen to the label it resolved to (scripts/ci/one_linux_label.py freeze_line, 2026-11-24: CI_TRUSTED_RUNNER
 # held blacksmith-4vcpu-ubuntu-2404 and both skip switches '1'): one listed ephemeral label as a literal, which no
 # variable can move.
@@ -207,9 +199,7 @@ TRUSTED_RUNNER_FROZEN = tuple(
     f"${{{{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || '{label}' }}}}" for label in TRUSTED_RUNNER_LABELS)
 TRUSTED_RUNNER_EXPRESSIONS = (TRUSTED_RUNNER_EXPRESSION, *TRUSTED_RUNNER_FROZEN, *(
     TRUSTED_RUNNER_EXPRESSION.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + operand, 1)
-    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)), *(
-    frozen.replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + GATE_FIRST_OPERAND, 1)
-    for frozen in TRUSTED_RUNNER_FROZEN))
+    for operand in (PR_CONTROL_FIRST_OPERAND, REPAIR_FIRST_OPERAND)))
 TRUSTED_RUNNER_LINE = re.compile(
     r"^\s*runs-on:\s*(?:" + "|".join(map(re.escape, TRUSTED_RUNNER_EXPRESSIONS)) + r")\s*(?:#.*)?$")
 # The one named exception: language-boundaries.yml keeps the selector that still admits ubuntu-24.04, because its
@@ -1860,18 +1850,6 @@ class ForkRunnerRoutingTests(unittest.TestCase):
         fixture = {**jobs, "publish-release-notes": listed}
         self.assertEqual(unclassified_release_jobs(fixture), set())
         self.assertEqual(stale_release_classifications(fixture), set())
-
-    def test_the_gate_label_passes_only_as_the_switched_operand_ahead_of_the_frozen_literal(self) -> None:
-        gate = TRUSTED_RUNNER_FROZEN[1].replace("'ubuntu-24.04' || ", "'ubuntu-24.04' || " + GATE_FIRST_OPERAND, 1)
-        self.assertTrue(trusted_runner_line("backend-migrations.yml", f"    runs-on: {gate}"))
-        for variant in (
-            gate.replace("cmux-gcp-gate-jit-x64", "cmux-linux"),
-            gate.replace("'cmux-gcp-gate-jit-x64'", "vars.GATE_RUNNER"),
-            gate.replace("CI_GATE_SKIP_FLEET", "CI_PR_CONTROL_SKIP_FLEET"),
-            gate.replace("'blacksmith-4vcpu-ubuntu-2404'", "'ubuntu-24.04'"),
-        ):
-            with self.subTest(runs_on=variant):
-                self.assertFalse(trusted_runner_line("backend-migrations.yml", f"    runs-on: {variant}"))
 
     def test_trusted_runner_selector_admits_only_ephemeral_labels(self) -> None:
         self.assertEqual(outsider_runner_errors("x.yml", f"jobs:\n  a:\n    runs-on: {TRUSTED_RUNNER_EXPRESSION}\n"), [])

@@ -244,28 +244,12 @@ impl Client {
         // hello typed, and one from before the check ignores the keys.
         crate::abi_hello::stamp(&mut meta);
         hello.set("_meta", json!({"acpmux": meta}));
-        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`),
-        // and past the client bound the call ends with that error (`client_deadline.rs`): one that
-        // accepts and never answers held 515 `ls` clients on cmux16.
-        let bound = crate::client_deadline::bound();
-        let init = match tokio::time::timeout(
-            bound,
-            crate::slow_notice::noted(
-                "the connection's hello",
-                self.request(method::INITIALIZE, hello),
-            ),
+        // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`).
+        let init = crate::slow_notice::noted(
+            "the connection's hello",
+            self.request(method::INITIALIZE, hello),
         )
-        .await
-        {
-            Ok(init) => init?,
-            Err(_) => {
-                return Err(crate::client_deadline::not_answering(
-                    &format!("the hello at {}", self.socket.display()),
-                    bound,
-                    crate::client_deadline::holder_pid(),
-                ));
-            }
-        };
+        .await?;
         if let Some(session) = init.pointer("/_meta/acpmux/callerSessionId").and_then(Value::as_str)
         {
             let _ = self.proven_caller_session.set(session.to_owned());
@@ -512,24 +496,7 @@ impl Client {
         if self.out.send(Message::request(id, m, params).to_line()).await.is_err() {
             return Err(self.closed(&context));
         }
-        // A one-shot read (`acpmux ls`) bounds each reply (`client_deadline.rs`).
-        let reply = match crate::client_deadline::armed() {
-            Some(crate::client_deadline::Kind::Read) => {
-                let bound = crate::client_deadline::bound();
-                match tokio::time::timeout(bound, rx).await {
-                    Ok(reply) => reply,
-                    Err(_) => {
-                        return Err(crate::client_deadline::not_answering(
-                            m,
-                            bound,
-                            crate::client_deadline::holder_pid(),
-                        ));
-                    }
-                }
-            }
-            _ => rx.await,
-        };
-        match reply {
+        match rx.await {
             Ok(Ok(v)) => Ok(v),
             Ok(Err(e)) => Err(DaemonError(e).into()),
             Err(_) => Err(self.closed(&format!("waiting for the reply to {m}"))),
@@ -777,14 +744,14 @@ fn admission_waiting_text(params: Option<&Value>) -> Option<String> {
     Some(format!("acpmux: {warning}"))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "client_closed_tests.rs"]
 mod closed_tests;
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "client_cancel_tests.rs"]
 mod cancel_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "client_lineage_tests.rs"]
 mod lineage_tests;

@@ -152,6 +152,6 @@ pub fn warning(reply: &Value) -> Option<String> {
     ))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "send_fanout_tests.rs"]
 mod tests;

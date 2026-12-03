@@ -144,6 +144,6 @@ fn string_bytes(s: &str) -> u64 {
     s.len() as u64 + 2 + escapes * 5
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "queue_admission_tests.rs"]
 mod tests;

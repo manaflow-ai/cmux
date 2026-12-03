@@ -1,4 +1,3 @@
-import CmuxNextCompat
 public import Foundation
 import os
 
@@ -206,8 +205,6 @@ public actor AgentSessionAttachClient {
         var children = false
         /// `agent-session-fork-v1`.
         var fork = false
-        /// `agent-session-fork-live-v1`.
-        var forkLive = false
         /// `agent-session-side-v1`.
         var side = false
         /// `agent-session-presence-v1`.
@@ -249,9 +246,8 @@ public actor AgentSessionAttachClient {
     /// `surface`: the tab's surface id in the daemon's store.
     /// `reconnect`: asked when a connection fails (``Reconnect``); nil, never tried again.
     /// `requestTimeout`: how long a call may go with no byte moving on its connection (``TransportProgress``),
-    /// not how long it may take: a prompt with a large image keeps going while it uploads. Default 30 s so
-    /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
-    public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
+    /// not how long it may take: a prompt with a large image keeps going while it uploads.
+    public init(surface: UInt64, requestTimeout: Duration = .seconds(10), mode: Mode = .attach,
                 reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
         self.surface = surface
         self.personName = personName
@@ -397,34 +393,28 @@ public actor AgentSessionAttachClient {
     /// daemon refuses a prewarm without a folder, so none is sent to it.
     public static let prewarmChatFolderCapability = "agent-session-prewarm-chat-folder-v1"
 
-    /// ``prewarm(cwd:harness:ownerLink:model:permissionMode:startMode:credentials:launchEndpoint:claudeAuth:)`` with the start's Claude auth
-    /// choice, which the machine's acpmux keys the warmed agent by: every Claude Cloud start names one, so a prewarm without it warmed
-    /// an agent that start never took. An older daemon would warm the plain agent instead, so none is sent to it.
-    public static let prewarmClaudeAuthCapability = "agent-session-prewarm-claude-auth-v1"
-
-    /// Warms the agent a coming ``start(...)`` will run on the owner's own Cloud VM, keyed by the same ``startParams`` (a different start runs cold).
-    /// Saved API keys and Claude tokens prewarm only with a connection binding for withdrawal; never sent to a teammate's machine.
+    /// Warms the agent a coming ``start(cwd:harness:homeConfirmed:personKey:ownerLink:model:permissionMode:startMode:credentials:)``
+    /// of this tab will run, on the owner's own Cloud VM. The hint uses the start's launch inputs (``startParams``), so
+    /// the machine's acpmux keys the warmed agent as that start's `session/new`. A start with different inputs starts cold.
+    /// Binds nothing and answers whether acpmux took the hint.
+    /// Saved API keys and Claude setup tokens go only to the bound start so withdrawal can reach them.
+    /// Only over the owner answer of the link (``ownedConnection(_:check:)``), as the start: never to a teammate's machine.
     public func prewarm(cwd: String?, harness: String?, ownerLink: @escaping OwnerLink, model: String? = nil, permissionMode: String? = nil,
-                        startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil,
-                        credentialConnection: String? = nil, claudeAuth: ClaudeAuth? = nil) async throws -> Bool {
-        let needsBinding = Self.needsKeyWithdrawal(launchEndpoint, credentials) || credentials?["ANTHROPIC_AUTH_TOKEN"] != nil || credentials?["CLAUDE_CODE_OAUTH_TOKEN"] != nil
-        guard mode == .attach, launchEndpoint == nil, !needsBinding || credentialConnection?.contains(":") == true else { return false }
+                        startMode: String? = nil, credentials: [String: String]? = nil, launchEndpoint: LaunchEndpoint? = nil) async throws -> Bool {
+        guard mode == .attach, !Self.needsKeyWithdrawal(launchEndpoint, credentials),
+              credentials?["ANTHROPIC_AUTH_TOKEN"] == nil, credentials?["CLAUDE_CODE_OAUTH_TOKEN"] == nil else { return false }
         let (transport, served, callerOwnsVM) = try await ownedConnection(ownerLink) { served in
             guard served.start, model == nil || served.model else {
                 throw AgentSessionAttachError(code: Self.startUnsupported, message: "the daemon does not serve this start")
             }
         }
-        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials,
-              !needsBinding || (served.boundCredentials && served.credentialReattach),
-              claudeAuth == nil || (credentials == nil && served.vmKind) else { return false }
-        let connection = credentialConnection.map { served.boundCredentials ? $0 : String($0.prefix(while: { $0 != ":" })) }
+        guard callerOwnsVM, !Self.needsSubscriptionCapability(credentials) || served.subscriptionCredentials else { return false }
         let params = Self.startParams(cwd: cwd, harness: harness, homeConfirmed: false, personKey: nil,
                                       servesKeyedReason: served.keyedReason, callerOwnsVM: callerOwnsVM, servesVMKind: served.vmKind,
                                       model: model, servesModel: served.model, servesPermissionMode: served.permissionMode, permissionMode: permissionMode,
                                       startMode: startMode, servesStartMode: served.startMode,
                                       servesCredentials: served.credentials, credentials: credentials, servesBoundCredentials: served.boundCredentials,
-                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint,
-                                      credentialConnection: served.credentialReattach ? connection : nil, claudeAuth: claudeAuth)
+                                      servesEndpointCredentials: served.endpointCredentials, launchEndpoint: launchEndpoint)
         let data = try await call("agent-session-prewarm", params, timeout: requestTimeout, on: transport)
         return ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["accepted"] as? Bool == true
     }
@@ -755,21 +745,20 @@ public actor AgentSessionAttachClient {
     }
 
     /// `agent-session-fork` (`agent-session-fork-v1`): fork this attached chat through its
-    /// latest completed turn, or as it is now with `throughSeq` nil (`agent-session-fork-live-v1`,
-    /// its running turn going on). The daemon pins the source session from the attachment and the
+    /// latest completed turn. The daemon pins the source session from the attachment and the
     /// acpmux fork copies its transcript without changing the parent.
-    public func fork(throughSeq: Int?, name: String? = nil) async throws -> (session: String, data: Data) {
+    public func fork(throughSeq: Int, name: String? = nil) async throws -> (session: String, data: Data) {
         guard mode == .attach else {
             throw AgentSessionAttachError(code: Self.forkUnsupported, message: "a read-only agent session cannot fork a chat")
         }
-        if let throughSeq, throughSeq <= 0 {
+        guard throughSeq > 0 else {
             throw AgentSessionAttachError(code: "agent_session.refused", message: "throughSeq must be positive")
         }
         _ = try await liveTransport()
-        guard served.fork, throughSeq != nil || served.forkLive else {
+        guard served.fork else {
             throw AgentSessionAttachError(code: Self.forkUnsupported, message: "the daemon does not serve agent session fork")
         }
-        var params: [String: any Sendable] = throughSeq.map { ["through_seq": $0] } ?? ["live": true]
+        var params: [String: any Sendable] = ["through_seq": throughSeq]
         if let name, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { params["name"] = name }
         let data = try await call("agent-session-fork", params)
         guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
@@ -777,19 +766,6 @@ public actor AgentSessionAttachClient {
             throw AgentSessionAttachError(code: "agent_session.refused", message: "agent-session-fork answered no session")
         }
         return (session, data)
-    }
-
-    /// Whether the daemon forks this attached chat through a turn on its machine
-    /// (`agent-session-fork-v1`); an observation never does.
-    public func servesFork() async -> Bool {
-        guard mode == .attach else { return false }
-        return (try? await liveConnection())?.1.fork ?? false
-    }
-
-    /// Whether the daemon also forks this attached chat as it is now (`agent-session-fork-live-v1`).
-    public func servesLiveFork() async -> Bool {
-        guard mode == .attach else { return false }
-        return (try? await liveConnection())?.1.forkLive ?? false
     }
 
     /// Whether the daemon opens a side chat of this attached chat on its machine
@@ -976,12 +952,8 @@ public actor AgentSessionAttachClient {
     }
 
     public static func isClaudeSignedIn(endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
-        await isAgentSignedIn("claude", endpoint: endpoint, ownerLink: ownerLink)
-    }
-
-    public static func isAgentSignedIn(_ agent: String, endpoint: @escaping EndpointProvider, ownerLink: @escaping OwnerLink) async -> Bool {
         let client = AgentSessionAttachClient(surface: 0, endpoint: endpoint)
-        let data = try? await client.settingsClaudeLogin("status", ["agent": agent], ownerLink: ownerLink)
+        let data = try? await client.settingsClaudeLogin("status", ["agent": "claude"], ownerLink: ownerLink)
         await client.close()
         guard let data, let reply = try? JSONDecoder().decode(JSONValue.self, from: data) else { return false }
         return reply["signedIn"]?.boolValue == true
@@ -1215,7 +1187,6 @@ public actor AgentSessionAttachClient {
                             trustVMKind: identity.supports(DaemonCapability.agentSessionTrustVMKind.rawValue),
                             children: identity.supports(DaemonCapability.agentSessionChildren.rawValue),
                             fork: identity.supports(DaemonCapability.agentSessionFork.rawValue),
-                            forkLive: identity.supports(DaemonCapability.agentSessionForkLive.rawValue),
                             side: identity.supports(DaemonCapability.agentSessionSide.rawValue),
                             presence: identity.supports(DaemonCapability.agentSessionPresence.rawValue),
                             attention: identity.supports(DaemonCapability.agentSessionAttention.rawValue),
@@ -1296,23 +1267,10 @@ public struct AgentSessionAttachError: Error, Sendable, Equatable {
 }
 
 /// The current push handler, read on the transport's reader thread.
-///
-/// The closure lives inside a non-generic struct rather than directly as the lock's generic `Value`
-/// so `withLock` never performs an `inout` reabstraction writeback that wraps the stored closure in
-/// two more thunks on every read (#40144).
-final class HandlerBox: Sendable {
-    private struct State {
-        var handler: AgentSessionAttachClient.EventHandler?
-    }
-
-    private let lock = Mutex(State())
-    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0.handler } }
-    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0.handler = handler } }
+private final class HandlerBox: Sendable {
+    private let lock = OSAllocatedUnfairLock<AgentSessionAttachClient.EventHandler?>(initialState: nil)
+    var current: AgentSessionAttachClient.EventHandler? { lock.withLock { $0 } }
+    func set(_ handler: AgentSessionAttachClient.EventHandler?) { lock.withLock { $0 = handler } }
     /// The handler, which is cleared: one caller tells it the attachment ended.
-    func take() -> AgentSessionAttachClient.EventHandler? {
-        lock.withLock { state in
-            defer { state.handler = nil }
-            return state.handler
-        }
-    }
+    func take() -> AgentSessionAttachClient.EventHandler? { lock.withLock { current in defer { current = nil }; return current } }
 }

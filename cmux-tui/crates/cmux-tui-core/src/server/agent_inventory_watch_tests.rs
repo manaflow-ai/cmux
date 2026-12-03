@@ -106,7 +106,7 @@ fn cmux_next_inventory_native_watch_disallows_websocket_and_remote_carriers() {
         (ClientTransport::WebSocket, "agent_inventory.not_trusted"),
         (ClientTransport::Remote, "remote_denied"),
     ] {
-        let client = mux.control_clients().register(transport, writer.clone());
+        let client = mux.control_clients.register(transport, writer.clone());
         assert!(handle_connection_frame(
             &mux,
             client,
@@ -241,7 +241,7 @@ fn cmux_next_inventory_native_watch_replacement_cleanup_preserves_a_new_socket_l
     let mux = old.mux("inventory-watch-replacement-race");
     let (entered, changed) = std::sync::mpsc::channel();
     let (release, resume) = std::sync::mpsc::channel();
-    mux.control_clients().agent_sessions.set_inventory_socket_test_hook(Box::new(move || {
+    mux.control_clients.agent_sessions.set_inventory_socket_test_hook(Box::new(move || {
         entered.send(()).unwrap();
         resume.recv_timeout(WAIT).expect("replacement barrier was not released");
     }));

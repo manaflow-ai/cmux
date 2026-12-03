@@ -90,22 +90,6 @@ pub(crate) fn recorded(local: &Path, remote: &str) -> Option<Recorded> {
     records_at(local, remote).ok()?.next()
 }
 
-/// Every projection recorded on this Mac (none when it has no records).
-pub(crate) fn all_records() -> Vec<Recorded> {
-    let Ok(entries) = records_dir().and_then(|dir| Ok(std::fs::read_dir(dir)?)) else {
-        return Vec::new();
-    };
-    entries
-        .filter_map(|entry| {
-            let path = entry.ok()?.path();
-            if path.extension()? != "json" {
-                return None;
-            }
-            serde_json::from_slice(&std::fs::read(path).ok()?).ok()
-        })
-        .collect()
-}
-
 fn records_at(local: &Path, remote: &str) -> anyhow::Result<impl Iterator<Item = Recorded>> {
     let local = std::fs::canonicalize(local)?;
     let remote = remote.trim_end_matches('/').to_owned();
@@ -978,7 +962,7 @@ fn apply(
     })();
     if let Err(error) = outcome {
         if let Err(left) = transaction.roll_back() {
-            let _ = staging.keep();
+            staging.keep();
             bail!(
                 "{error:#}; these could not be put back and are in {}: {}",
                 staging.0.display(),

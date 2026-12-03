@@ -13,8 +13,8 @@ use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
 use crate::event::{
-    scan_host_reply, sys::unix::parse::advance, Event, HostReply, InternalEvent, KeyCode, KeyEvent,
-    KeyModifiers,
+    scan_host_reply, sys::unix::parse::advance, Event, HostReply, InternalEvent, KeyCode,
+    KeyEvent, KeyModifiers,
 };
 
 /// How long held Alt+] digits wait for the next byte. A host writes its

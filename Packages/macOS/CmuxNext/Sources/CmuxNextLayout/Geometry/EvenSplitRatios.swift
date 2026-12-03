@@ -70,8 +70,7 @@ public nonisolated enum EvenSplitRatios {
     /// is left equally (water filling). The minimums must fit in `total`.
     static func evenShares(of total: CGFloat, minimums: [CGFloat]) -> [CGFloat] {
         var held = Array(repeating: false, count: minimums.count)
-        // Each pass holds one more share at least, or answers: `count + 1` passes always answer.
-        for _ in 0...minimums.count {
+        while true {
             let free = minimums.indices.filter { !held[$0] }
             guard !free.isEmpty else { return minimums }
             let share = (total - minimums.indices.filter { held[$0] }.reduce(0) { $0 + minimums[$1] }) / CGFloat(free.count)
@@ -79,7 +78,6 @@ public nonisolated enum EvenSplitRatios {
             if raised.isEmpty { return minimums.indices.map { held[$0] ? minimums[$0] : share } }
             for index in raised { held[index] = true }
         }
-        return minimums
     }
 
     /// The cells of the same-axis chain under `node`, leading first: its leaves and perpendicular subtrees.

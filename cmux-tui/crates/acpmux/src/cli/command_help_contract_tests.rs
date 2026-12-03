@@ -342,7 +342,6 @@ fn move_sessions_takes_the_same_flags_as_session_move() {
         take_back: false,
         from_snapshot: false,
         as_harness: None,
-        send_env: vec![],
     };
     for verb in [&["move-sessions"][..], &["session", "move"][..]] {
         for machine in ["--machine", "--host"] {
@@ -606,18 +605,11 @@ fn machine_is_canonical_and_old_spellings_parse_the_same() {
                 argv.push("--build");
             }
             match Cli::try_parse_from(&argv).map(|cli| cli.command) {
-                Ok(Some(Command::Host(PeerCmd::Place { build, skip }))) => {
-                    assert_eq!(build, want_build, "{argv:?}");
-                    assert!(skip.is_empty(), "{argv:?}");
+                Ok(Some(Command::Host(PeerCmd::Place { build }))) => {
+                    assert_eq!(build, want_build, "{argv:?}")
                 }
                 _ => panic!("{argv:?} is not machine pick"),
             }
-        }
-        // `--skip` leaves machines out of the pick, as an automatic `new` does after a refusal.
-        let argv = ["acpmux", word, "pick", "--skip", "a", "--skip", "b"];
-        match Cli::try_parse_from(argv).map(|cli| cli.command) {
-            Ok(Some(Command::Host(PeerCmd::Place { skip, .. }))) => assert_eq!(skip, ["a", "b"]),
-            _ => panic!("{argv:?} is not machine pick"),
         }
         let argv = ["acpmux", word, "status"];
         assert!(

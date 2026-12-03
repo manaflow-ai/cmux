@@ -12,7 +12,7 @@
 // as the one row did, and nothing moves when a cut appears. A cut whose part would group its calls
 // otherwise on its own (toolGroups reads earlier calls: a message file a later send reads) is not
 // made.
-import { isEditCard, type AcpmuxActivity, type AcpmuxRow } from "../model";
+import type { AcpmuxActivity, AcpmuxRow } from "../model";
 import { RUN_PART } from "./runPartId";
 import { visibleToolItems } from "./mcpPresentation";
 import { runStretches, toolGroups, type ToolGroup } from "./toolGroups";
@@ -48,10 +48,6 @@ export function runParts(row: AcpmuxRow): AcpmuxRow[] {
   // A running turn's run under the `open` arm (liveTurnWork, turns.ts codexRuns) folds nothing until
   // it ends, so it is cut too: there each group is a stretch of its own.
   if (row.kind !== "activity" || !row.items?.length) return [row];
-  // An edited-files card draws its whole row as one card (model.ts isEditCard). Cut, the part that
-  // holds the edits stays the card and a part with calls alone draws as a run line ("Ran 8
-  // commands") beside a closed "Worked for", outside the fold its calls belong to.
-  if (isEditCard(row)) return [row];
   // Fewer items than a full part's stretches can hold no more stretches than that.
   if (row.items.length <= RUN_PART_STRETCHES) return [row];
   const kept = partsOf.get(row);

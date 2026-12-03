@@ -14,7 +14,7 @@ import Testing
     /// the tests of the on-demand chunks).
     private func session(_ daemon: FakeTerminalDaemon, _ channels: ChannelLog, prefetch: Duration? = nil) -> DaemonTerminalSession {
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             let channel = try await link.openChannel(service: "daemon", args: [:])
             channels.append(channel)
             return DaemonClient(channel: channel)
@@ -323,7 +323,7 @@ import Testing
         daemon.historyRows = 100_000
         daemon.afterAttach = nil
         let gate = ReplayGate()
-        let session = DaemonTerminalSession.patient(surface: 7) {
+        let session = DaemonTerminalSession(surface: 7) {
             DaemonClient(channel: ReplayGateChannel(daemon: daemon, gate: gate))
         }
         session.historyPrefetchDelay = nil
@@ -368,7 +368,7 @@ import Testing
             writes.append(data)
             return daemon.respond(service, data)
         }
-        let session = DaemonTerminalSession.patient(surface: 7, terminalID: "term_a") {
+        let session = DaemonTerminalSession(surface: 7, terminalID: "term_a") {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.historyPrefetchDelay = nil
@@ -497,7 +497,7 @@ import Testing
     }
 
     @Test func theDefaultSessionPrefetches() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw CancellationError() }
+        let session = DaemonTerminalSession(surface: 7) { throw CancellationError() }
         #expect(session.historyPrefetchDelay == DaemonTerminalSession.defaultHistoryPrefetchDelay)
         #expect(DaemonTerminalSession.prefetchHistoryRows >= 5 * DaemonTerminalSession.historyChunkRows)
     }

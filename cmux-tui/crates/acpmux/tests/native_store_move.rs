@@ -381,26 +381,3 @@ fn a_subagent_transcript_that_cannot_land_is_named_unacked() {
     assert_eq!(unacked.len(), 1, "{unacked:?}");
     assert!(unacked[0].starts_with("claude-subagent/"), "{unacked:?}");
 }
-
-/// A working Claude chat brings its subagent transcripts: a guarded move takes all of them. On
-/// 2026-11-30 every drain move of such a chat was refused ("26 agent store files")
-/// while the cap was 8.
-#[test]
-fn guarded_move_takes_a_claude_chat_with_many_subagents() {
-    let sid = "6b8a3c0e-1f2d-4c5b-9a7e-0d1c2b3a4f50";
-    let bundle = tempfile::tempdir().unwrap();
-    let native = bundle.path().join("native");
-    put(&native.join(format!("claude-project/.claude/projects/-src/{sid}.jsonl")), "{}\n");
-    for n in 0..25 {
-        put(
-            &native.join(format!(
-                "claude-subagent/.claude/projects/-src/{sid}/subagents/agent-a{n}.jsonl"
-            )),
-            "{}\n",
-        );
-    }
-    let there = meta("claude", "claude", sid, "/home/cmux/work/src");
-    let plan = native::guarded_plan(bundle.path(), &there).unwrap();
-    assert_eq!(plan.len(), 26);
-    assert!(plan.iter().all(|(_, to)| to.starts_with(".claude/projects/-home-cmux-work-src")));
-}

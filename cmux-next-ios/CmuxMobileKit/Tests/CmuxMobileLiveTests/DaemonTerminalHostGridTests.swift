@@ -12,7 +12,7 @@ import Testing
 /// stops capping the PTY at the phone's viewport.
 @MainActor @Suite struct DaemonTerminalHostGridTests {
     @Test func theMacsColumnsAreKnownBeforeTheBytesDrawnForThem() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         #expect(session.remoteColumns == nil)
         var seen: [(event: TerminalSessionEvent, columns: Int?)] = []
         session.start { seen.append(($0, session.remoteColumns)) }
@@ -32,7 +32,7 @@ import Testing
     /// Review finding 8: a change of the Mac's columns reaches the screen as
     /// its own event, in order with the bytes, even with no output after it.
     @Test func aColumnsChangeIsAnEventInOrderWithTheBytes() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         var seen: [TerminalSessionEvent] = []
         session.start { seen.append($0) }
         session.handle(FakeTerminalDaemon.line(["event": "vt-state", "surface": 7, "cols": 120, "rows": 40,
@@ -54,7 +54,7 @@ import Testing
     /// Review finding 7: the letterbox note follows the size state, not the
     /// next layout or output.
     @Test func theGridOwnerIsAnEventWhenTheSizeStateChanges() {
-        let session = DaemonTerminalSession.patient(surface: 7) { throw LinkError(code: "unused", message: "") }
+        let session = DaemonTerminalSession(surface: 7) { throw LinkError(code: "unused", message: "") }
         var seen: [TerminalSessionEvent] = []
         session.start { seen.append($0) }
         func state(_ generation: Int, owner: String) -> Data {
@@ -78,7 +78,7 @@ import Testing
     /// the columns and the phone the rows; the phone owning one dimension made
     /// the note say "another device" instead of naming the Mac.
     @Test func aGridThePhoneSharesNamesTheOtherOwner() {
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone", "device_id": "me"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone", "device_id": "me"]) {
             throw LinkError(code: "unused", message: "")
         }
         var seen: [TerminalSessionEvent] = []
@@ -114,7 +114,7 @@ import Testing
     @Test func thePhoneSaysItRendersTheMacsGrid() async throws {
         let daemon = FakeTerminalDaemon()
         let link = MockMacLink { service, line in daemon.respond(service, line) }
-        let session = DaemonTerminalSession.patient(surface: 7, clientInfo: ["device_kind": "iphone"]) {
+        let session = DaemonTerminalSession(surface: 7, clientInfo: ["device_kind": "iphone"]) {
             DaemonClient(channel: try await link.openChannel(service: "daemon", args: [:]))
         }
         session.start { _ in }

@@ -7,11 +7,6 @@
     owned_spm_scratch.py drop-bundles BUILD
     owned_spm_scratch.py seeded [ROOT KEY]
     owned_spm_scratch.py seed-kept ROOT PREFIX
-    owned_spm_scratch.py seed-build ROOT
-
-`seed-build ROOT` (cmux-next-fast-tier-seed.yml on an owned Mac) holds the seed root ROOT for the seed job and
-mirrors the checkout ($GITHUB_WORKSPACE) into it, as `lease` does for the fast tier; it prints `root=ROOT`, or
-`root=` (empty) when this mini cannot take it now (not provisioned, held by a fast-tier job, or no room).
 
 With CMUX_FAST_TIER_OWNED_SEED=1 (cmux-next.yml's fast tier, unless vars.CI_FAST_TIER_OWNED_SEED is "0"),
 `lease` first holds the mini's seed root (seed_lease): the workspace path the R2 base seed is built at,
@@ -107,7 +102,6 @@ import hashlib
 import itertools
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import signal
@@ -440,19 +434,10 @@ def no_link_at(entry: Path) -> None:
         entry.unlink()
 
 
-def owned_runner(runner: str) -> bool:
-    """A runner on an owned Mac: a standing glaeda runner, or the fleet scheduler's per-job runner
-    (<node>-cv2-<stamp>-<hex>, hq mini-ops/sched-mac-asker.py), which runs a trusted job in a reused
-    workspace (JOBS/ws-<k>) so a kept build matches its path. Before, only glaeda counted, and a scheduler job
-    built CmuxNext from nothing: the tip Swift suite ran 95 minutes on one and hit its 135-minute timeout on
-    another (runs 46228845392, 46233165323, 2026-11-29); 25-40 minutes on a glaeda runner."""
-    return "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None
-
-
 def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = None,
          verdict: dict[str, object] | None = None) -> list[str]:
     """VERDICT, when given, gets the warm-start state, reason and kept bytes."""
-    if not owned_runner(runner) or not store.is_dir():
+    if "-glaeda" not in runner or not store.is_dir():
         return []
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -520,11 +505,8 @@ def source_files(workspace: Path) -> list[str]:
                              "--exclude-standard"], capture_output=True, timeout=120, check=True).stdout
     names = dict.fromkeys(os.fsdecode(name) for name in listed.split(b"\0") if name)
     git = workspace / ".git"
-    # .git's directories too: after pack-refs `.git/refs/heads` and `.git/refs/tags` hold no file, and a
-    # .git with no refs/ directory is "not a git repository" (the daemon tests' build-web-bundles.sh
-    # `git clean` exited 128 in the root; cmux runs 46314723042, 46331158978, hosted#1705).
     for base, dirs, files in os.walk(git):
-        for name in dirs + files:
+        for name in files:
             names[os.path.relpath(os.path.join(base, name), workspace)] = None
     return list(names)
 
@@ -618,7 +600,6 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
     is never built (the next lease mirrors again)."""
     copied = removed = kept = 0
     wanted: set[str] = set()
-    gitlinks: set[str] = set()
     with contextlib.suppress(FileNotFoundError):
         if not stat.S_ISDIR(source.lstat().st_mode):
             source.unlink()  # a link or a file where the root's source belongs is never followed
@@ -631,15 +612,8 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             info = origin.lstat()
         except FileNotFoundError:
             continue  # listed but deleted (a .git file that moved under the walk, a removed tracked file)
-        if stat.S_ISDIR(info.st_mode):
-            # A directory: one of .git's (refs/heads may be empty, and git needs it), or a submodule
-            # gitlink: the job checks out no submodule, but its empty directory stays, as in the checkout. Without it `git status` in the root reads ` D ghostty-next` and
-            # pin-cmux-tui.sh refuse_dirty_source fails the daemon tests' same-tree fetch.
-            real_directory(source, name, made, listings)
-            gitlinks.add(name)
-            continue
         if not (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode)):
-            continue
+            continue  # a submodule gitlink: the job checks out no submodule
         wanted.add(name)
         # Before reading or writing TARGET: every directory above it in SOURCE is a real one.
         real_directory(source, os.path.dirname(name), made, listings)
@@ -664,7 +638,7 @@ def mirror(workspace: Path, source: Path) -> dict[str, int]:
             shutil.rmtree(target)
         copy_into(origin, target, stat.S_IMODE(info.st_mode))
         copied += 1
-    parents = {str(Path(name).parent) for name in wanted} | gitlinks
+    parents = {str(Path(name).parent) for name in wanted}
     parents |= {str(parent) for name in parents for parent in Path(name).parents}
     # A directory the walk cannot read would keep its stale files: raise, and the job falls back.
     for base, dirs, files in os.walk(source, topdown=True, onerror=raise_error):
@@ -717,7 +691,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
     one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
-    if not owned_runner(runner) or not store.is_dir():
+    if "-glaeda" not in runner or not store.is_dir():
         return None
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -835,13 +809,6 @@ SEED_WORKSPACE = Path("/Users/runner/_work/cmux/cmux")
 # this path too (its blacksmith-root2 pool). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0" turns it off.
 SECOND_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-2/cmux")
 SECOND_SEED_SETTING = "CMUX_FAST_TIER_SECOND_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
-# The third seed root, tried only while other fast-tier jobs hold the first two. A mini takes it only where
-# provisioning marked /Users/runner/_work/cmux-3 (SEED_MARKER; hq build-fleet/mini-fleet.json seedRoots), so the
-# light minis keep two. ultra2 refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
-# here is held" while 20 of its 30 job cores sat idle (ci-dash jobs.csv). Leo, 2026-11-29: "they need to be able
-# to take a lot more jobs than they do". Its seed: blacksmith-root3. vars.CI_FAST_TIER_THIRD_SEED_ROOT "0" turns it off.
-THIRD_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-3/cmux")
-THIRD_SEED_SETTING = "CMUX_FAST_TIER_THIRD_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
 SEED_LOCK = ".cmux-seed-root.lock"
 # Provisioning writes this in the seed root's parent. The nightly-next builder's runner works in
 # /Users/runner/_work/cmux/cmux too, so the directory alone does not make the path ours.
@@ -1003,7 +970,7 @@ def seed_lease(workspace: Path, seed_workspace: Path, runner: str,
     /Users/runner/_work/cmux and marks it with SEED_MARKER), another job holding it, or no room above
     glaeda's floor (seed_fits) even after make_seed_room dropped the idle SwiftPM scratch it may.
     The packages' .build stay real directories there: the job restores the seed into them."""
-    if not owned_runner(runner) or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
+    if "-glaeda" not in runner or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
         return None
     parent = seed_workspace.parent
     if (not parent.is_dir() or parent.is_symlink() or not os.access(parent, os.W_OK)
@@ -1057,26 +1024,7 @@ def seed_roots(environ: Mapping[str, str] = os.environ) -> list[tuple[Path, obje
     roots: list[tuple[Path, object]] = [(SEED_WORKSPACE, seed_fits)]
     if environ.get(SECOND_SEED_SETTING) != "0":
         roots.append((SECOND_SEED_WORKSPACE, second_seed_fits))
-    if environ.get(THIRD_SEED_SETTING) != "0":
-        roots.append((THIRD_SEED_WORKSPACE, second_seed_fits))  # a kept build beside the others, as the second's
     return roots
-
-
-def seed_build(workspace: Path, seed_workspace: Path, environ: Mapping[str, str] = os.environ,
-               store: Path = DEFAULT_STORE) -> Path | None:
-    """The fast-tier seed job on an owned Mac: hold SEED_WORKSPACE, one of seed_roots(), and mirror WORKSPACE into
-    it (seed_lease, with that root's room check), so the seed is built at the path a fast tier restores it at.
-    #68244 moved the seed jobs off Blacksmith, whose checkout sat beside the seed roots; a mini's does not
-    (/Users/cmux/actions-runner-*/_work), and the seed job's own mirror refused every pool (2026-11-30)."""
-    fits = dict((str(root), check) for root, check in seed_roots(environ)).get(str(seed_workspace))
-    if fits is None:
-        return None
-    try:
-        return seed_lease(workspace, seed_workspace, environ.get("RUNNER_NAME", ""), fits=fits, store=store)
-    except (OSError, subprocess.SubprocessError) as error:
-        release_holders()
-        print(f"owned SwiftPM scratch: no seed root at {seed_workspace} ({error})")
-        return None
 
 
 def write_seeded(environ: Mapping[str, str] = os.environ) -> Path | None:
@@ -1206,14 +1154,6 @@ def main(argv: list[str]) -> int:
         write_output("key", key)
         write_warm_start("warm", kept_bytes, "kept seed")
         print(f"owned SwiftPM scratch: starts warm (kept seed {key}, {kept_bytes / 1024**3:.1f} GiB kept); no restore")
-        return 0
-    if len(argv) == 3 and argv[1] == "seed-build":
-        root = seed_build(Path(os.environ.get("GITHUB_WORKSPACE") or os.getcwd()).resolve(), Path(argv[2]))
-        write_output("root", "" if root is None else str(root))
-        if root is None:
-            print(f"owned SwiftPM scratch: {argv[2]} is unprovisioned, held or has no room on this runner; no seed here")
-        else:
-            print(f"owned SwiftPM scratch: seeding in the seed root {root}")
         return 0
     if len(argv) == 3 and argv[1] == "drop-bundles":
         dropped = drop_resource_bundles(Path(argv[2]))

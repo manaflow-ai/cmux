@@ -286,55 +286,26 @@ def row_opener(ctx: Ctx) -> dict:
 
 
 def row_composer(ctx: Ctx) -> dict:
-    """Composer slash commands (#43032), `@` mentions (#49239) and context chips (#51056, drawn since #57313): a
-    `cmux.composer.command/1` command is in `apps.composer.list` (the `/` menu's source), a `cmux.composer.mention/1`
-    item answers `apps.composer.mentions`, a `cmux.composer.chip/1` chip is in the list's `chips`, and with the Mac
-    app the chip's label is drawn in an open agent chat's composer (same-window capture, `composer_chip_drawn`)."""
+    """Composer slash commands (#43032) and `@` mentions (#49239): a `cmux.composer.command/1` command is in `apps.composer.list` (the
+    `/` menu's source) and a `cmux.composer.mention/1` item answers `apps.composer.mentions`."""
     name = f"rows{ctx.token[-6:]}"
-    chip_label = f"CHIP{ctx.token[-6:]}"
     install = install_customize(ctx, {"name": "Rows composer", "description": "A slash command and a mention.",
         "implements": {
             "cmux.composer.command/1": {"options": {"commands": [
                 {"name": name, "description": "Rows probe", "insert": f"{ctx.token} slash"}]}},
             "cmux.composer.mention/1": {"options": {"prefix": "rowsprobe", "items": [
-                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}},
-            "cmux.composer.chip/1": {"options": {"chips": [
-                {"id": "rows-chip", "label": chip_label, "insert": f"{ctx.token} chip"}]}}}}, {})
+                {"id": "R-1", "label": f"R-1 {ctx.token}", "insert": "R-1"}]}}}}, {})
     listed = wait_for(lambda: (r := store_op(ctx, "apps.composer.list")) and
                       any(c.get("name") == name for c in (r.get("data") or {}).get("commands") or []) and r, wait=15) \
         or store_op(ctx, "apps.composer.list")
     mentions = store_op(ctx, "apps.composer.mentions", {"query": "r-1", "prefix": "rowsprobe"})
     commands = [c for c in (listed.get("data") or {}).get("commands") or [] if c.get("app") == CUSTOMIZE_APP]
     found = [m for m in (mentions.get("data") or {}).get("mentions") or [] if m.get("app") == CUSTOMIZE_APP]
-    chips = [c for c in (listed.get("data") or {}).get("chips") or [] if c.get("app") == CUSTOMIZE_APP]
-    out = {"checks": {"installed": install["installed"],
-                      "slash_command_listed": any(c.get("name") == name for c in commands),
-                      "mention_answered": any(m.get("id") == "R-1" for m in found),
-                      "chip_listed": any(c.get("id") == "rows-chip" and c.get("label") == chip_label for c in chips)},
-           "install": install, "commands": commands, "mentions": found, "chips": chips,
-           "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
-    if not ctx.control:
-        # A headless daemon draws no composer: CLI mode checks the listing only, as ext_new skips its save shot.
-        out["skipped_checks"] = {"chip_drawn": "needs the Mac app: a headless daemon draws no composer"}
-        return out
-    drawing = out["drawing"] = composer_chip_drawn(ctx, chip_label)
-    if drawing.get("skipped"):
-        # Not captured on this Mac (unattended, no screen-capture alert bypass): unproven, never passed or failed.
-        out.update(unproven=True, skipped_checks={"chip_drawn": drawing["skipped"]})
-    else:
-        out["checks"]["chip_drawn"] = drawing.get("drawn") is True
-    return out
-
-
-def composer_chip_drawn(ctx: Ctx, label: str) -> dict:
-    """Opens an agent chat in the NIGHTLY copy (the chat-widget fixture's scripted ACP agent, so no model or key)
-    and reads the chip's label off a same-window capture of its composer."""
-    fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
-    chat = fixture._start_transcript(ctx)
-    if not chat.get("workspace"):
-        return {"drawn": False, "error": "no agent chat opened", "chat": chat}
-    capture = capture_marker(ctx, "composer-chip", label)
-    return {"drawn": capture.get("drawn"), "skipped": capture.get("skipped"), "chat": chat, "capture": capture}
+    return {"checks": {"installed": install["installed"],
+                       "slash_command_listed": any(c.get("name") == name for c in commands),
+                       "mention_answered": any(m.get("id") == "R-1" for m in found)},
+            "install": install, "commands": commands, "mentions": found,
+            "composer_list_ok": listed.get("ok"), "mentions_ok": mentions.get("ok")}
 
 
 def row_chat_widget_routes(ctx: Ctx) -> dict:
@@ -365,12 +336,9 @@ def row_chat_widget(ctx: Ctx) -> dict:
     routing = row_chat_widget_routes(ctx)
     fixture = load("ext_rows_chat_widget", ROOT / "scripts/measure/ext-rows-chat-widget.py")
     drawing = fixture.row_chat_widget_drawn(ctx, sys.modules[__name__])
-    # The drawing is unproven (not missing) only when its fixture says so: a gesture it cannot make unattended.
-    unproven = drawing.get("unproven")
     return {"checks": {**{f"route_{key}": value for key, value in routing["checks"].items()},
-                       **drawing["checks"], **({} if unproven else {"drawing_checks_present": bool(drawing["checks"])})},
-            "routing": routing, "drawing": drawing,
-            **({"unproven": unproven, "skipped_checks": drawing.get("skipped_checks") or {}} if unproven else {})}
+                       **drawing["checks"], "drawing_checks_present": bool(drawing["checks"])},
+            "routing": routing, "drawing": drawing}
 
 
 row_chat_widget.needs_app = True
@@ -628,7 +596,7 @@ def side_relaunch(ctx: Ctx, between=None) -> dict:
         if not survivors:
             break
     done = between() if between else None
-    launch = subprocess.run([str(SIDE), "launch", name, "--", "--skip-onboarding"], capture_output=True, text=True, env=env, timeout=180)
+    launch = subprocess.run([str(SIDE), "launch", name], capture_output=True, text=True, env=env, timeout=180)
     ctx.control, ctx.daemon = attach_copy(ctx.app, ctx.cli, ctx.pid_file, ctx.control)
     after = daemon_pids(ctx.daemon) if ctx.daemon else []
     return {"stop": stops[-1]["exit"], "stops": stops, "daemon_before": before, "daemon_after": after,
@@ -1342,28 +1310,6 @@ def row_community(ctx: Ctx) -> dict:
             "add": added, "apps_list_query": cli_query}
 
 
-def row_updates(ctx: Ctx) -> dict:
-    """Extension updates (#44897, #59780, the background check): `apps.updates.list {check: true}` runs the
-    update check the daemon runs every 6 h with `updates.checkExtensions` on (each installed git app's
-    repository, for a newer commit) and answers it, `checked_at` set and no check errors; the list it answers
-    is the one `cmux apps update APP` installs from. The copy has no git app installed (an install is the
-    person's consent card), so the check fetches nothing and the list holds no offer, and a plain list (no
-    check) answers `checked_at: null`. The offer itself is the daemon test
-    `an_update_check_offers_the_newest_tag_and_asks_again_only_for_new_scopes`."""
-    plain = store_op(ctx, "apps.updates.list")
-    checked = store_op(ctx, "apps.updates.list", {"check": True})
-    data = checked.get("data") or {}
-    plain_data = plain.get("data") or {}
-    refused = store_op(ctx, "apps.update", {"app": CUSTOMIZE_APP, "idempotency_key": f"{ctx.token}-u"})
-    return {"checks": {"plain_list_answers": plain.get("ok") is True and plain_data.get("checked_at") is None
-                       and plain_data.get("updates") == [],
-                       "check_ran": checked.get("ok") is True and isinstance(data.get("checked_at"), int),
-                       "no_check_errors": data.get("errors") == [],
-                       "no_offer_without_install": data.get("updates") == [],
-                       "update_needs_the_person": refused.get("ok") is not True},
-            "plain": plain, "checked": checked, "update": refused}
-
-
 def row_share(ctx: Ctx) -> dict:
     """Sharing with a teammate (#42068, #52747): in a clone of a public extension repository, `cmux ext share
     --json` prints the pinned link (`https://github.com/OWNER/REPO/tree/COMMIT`) and the `cmux ext add` line;
@@ -1403,16 +1349,12 @@ def row_layout_swap(ctx: Ctx) -> dict:
     `cmux.sidebar/1` installs, the window draws it in place of the stock workspace list (`apps.views` holds a
     cmux.sidebar/1 view with its words, or its render export logged), a saved manifest redraws it with no
     relaunch, and with the sample gone no extension sidebar is left (the native list is the fallback). Fails
-    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`). The window draws an
-    extension list only for the app `sidebar.workspaceListApp` names (#43027, as row_sidebar_list sets it), so
-    the row names the sample there and clears it at the end; with no setting every 11-28 NIGHTLY read-back
-    (4216d281, abeec0d3, 76a640f3, fcc9fda4, a687e1d5) mounted no cmux.sidebar/1 view at all."""
+    while the NIGHTLY has no `cmux.sidebar/1` (the install answers `interface.unknown`)."""
     def sample(word: str, sidebar: bool = True) -> dict:
         implements = {"implements": {"cmux.sidebar/1": {"export": "renderSidebar", "title": "Rows sidebar",
                                                          "symbol": "sidebar.left"}}} if sidebar else {}
         return install_customize(ctx, {"name": "Rows sidebar", "description": "A whole-sidebar swap.",
-                                       "runtime": {"main": "main.js"}, **implements,
-                                       **({"activation": ["onInterface:cmux.sidebar/1"]} if sidebar else {})},
+                                       "runtime": {"main": "main.js"}, **implements},
                                  {"main.js": ("function renderSidebar() {\n"
                                               f"  console.log({json.dumps(word)} + ' rendered')\n"
                                               f"  return VStack([Text({json.dumps(word)})])\n}}\n"
@@ -1425,22 +1367,17 @@ def row_layout_swap(ctx: Ctx) -> dict:
 
     first_word, second_word = f"{ctx.token} sidebar", f"{ctx.token} resaved"
     first = sample(first_word)
-    setting = ctx.ext(["settings", "set", "sidebar.workspaceListApp", CUSTOMIZE_APP], timeout=30)
-    try:
-        first_drawn = drawn(first_word)
-        second = sample(second_word)
-        second_drawn = drawn(second_word)
-        gone = sample(f"{ctx.token} gone", sidebar=False)
-        left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
-    finally:
-        cleared = ctx.ext(["settings", "set", "sidebar.workspaceListApp", ""], timeout=30)
+    first_drawn = drawn(first_word)
+    second = sample(second_word)
+    second_drawn = drawn(second_word)
+    gone = sample(f"{ctx.token} gone", sidebar=False)
+    left = wait_for(lambda: not views(ctx, "cmux.sidebar/1"), wait=10)
     return {"checks": {"installed": first["installed"] and second["installed"],
-                       "setting_set": setting.get("exit") == 0 and cleared.get("exit") == 0,
                        "sidebar_drawn": bool(first_drawn["views"] or first_drawn["log_lines"]),
                        "save_redraws": bool(second_drawn["views"] or second_drawn["log_lines"]),
                        "stock_sidebar_back": gone["installed"] and bool(left)},
             "install": [first, second, gone], "drawn": [first_drawn, second_drawn],
-            "settings_set": setting, "settings_cleared": cleared, "views": views(ctx)}
+            "views": views(ctx)}
 
 
 row_layout_swap.needs_app = True
@@ -1459,17 +1396,6 @@ def npm_version(package: str) -> dict:
         return {"version": None, "error": f"HTTP {error.code}"}
     except (OSError, ValueError) as error:
         return {"version": None, "error": f"{type(error).__name__}: {error}"}
-
-
-def npm_checks(npm: dict, package: dict) -> tuple[dict, dict]:
-    """typed_sdk's npm check and, when it cannot run, the row's unproven note. Not on npm at all (HTTP 404)
-    waits on publishing the SDK, an outward step no unattended run takes, so it reads unproven. Published at
-    another version, or an unreadable registry, still fails."""
-    if npm.get("error") == "HTTP 404":
-        return {}, {"unproven": f"{SDK_PACKAGE} is not on npm (HTTP 404): publishing it is the person's step",
-                    "skipped_checks": {"on_npm_at_shipped_version": "not published to npm yet"}}
-    return {"on_npm_at_shipped_version": bool(npm.get("version"))
-            and npm.get("version") == package.get("version")}, {}
 
 
 def typecheck(folder: Path) -> dict:
@@ -1493,8 +1419,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     writes `src/main.ts` on `cmux-extension-sdk` with the SDK this NIGHTLY ships in `./sdk`; the folder
     typechecks against it and a wrong type is refused (`tsc --noEmit`); an edit to the TypeScript source is
     rebuilt and drawn by `ext shot --json` with no install (hot reload from the user's own build); and the
-    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). Until the SDK is
-    published (an outward step, the matrix's open proof) the npm check is skipped and the row reads unproven."""
+    package is on npm at the shipped version (`npm view cmux-extension-sdk version`). The npm check fails
+    until the SDK is published (an outward step, the matrix's open proof)."""
     # bun (the rebuild on `ext shot`) and bunx/npx (tsc) where a fleet Mac installs them (rows after this one keep the PATH).
     extra = [str(Path.home() / ".bun/bin"), "/opt/homebrew/bin", "/usr/local/bin"]
     os.environ["PATH"] = os.pathsep.join([d for d in extra if Path(d).is_dir()] + [os.environ.get("PATH", "")])
@@ -1510,9 +1436,7 @@ def row_typed_sdk(ctx: Ctx) -> dict:
         (folder / "src/main.ts").write_text(source + probe)
     broken = typecheck(folder) if source else {"exit": None, "output": "no scaffold"}
     word = f"{ctx.token} typed"
-    # A drawn text: the scaffold's first task title ("All done" draws only once every task is done; the
-    # scaffold starts at 1 of 3, so editing it changed nothing on screen).
-    edited = source.replace('"Review pull requests"', json.dumps(word), 1)
+    edited = source.replace('"All done"', json.dumps(word))
     if source:
         (folder / "src/main.ts").write_text(edited)
     shot = ctx.ext(["ext", "shot", str(folder), "--json", "--out", str(ctx.work / "typed-sdk.png")])
@@ -1521,7 +1445,6 @@ def row_typed_sdk(ctx: Ctx) -> dict:
     scene = scene_of(shot)
     built = read("dist/main.js")
     npm = npm_version(SDK_PACKAGE)
-    npm_check, npm_unproven = npm_checks(npm, package)
     return {"checks": {"scaffolded": made.get("exit") == 0 and bool(source),
                        "imports_sdk": f'from "{SDK_PACKAGE}"' in source,
                        "sdk_ships_in_folder": package.get("name") == SDK_PACKAGE and bool(package.get("version"))
@@ -1532,8 +1455,8 @@ def row_typed_sdk(ctx: Ctx) -> dict:
                        # With no Mac app nothing is drawn: the edit must load, the drawn check is left out.
                        **({"edit_drawn": loaded and word in json.dumps(scene)} if ctx.control
                           else {"edit_loaded": loaded}),
-                       **npm_check},
-            **npm_unproven,
+                       "on_npm_at_shipped_version": bool(npm.get("version"))
+                       and npm.get("version") == package.get("version")},
             "new": {k: made.get(k) for k in ("exit", "json", "stderr")}, "sdk_version": package.get("version"),
             "tsconfig_paths": paths, "typecheck": clean, "typecheck_wrong_type": broken,
             "bun": shutil.which("bun"), "npm": npm,
@@ -1653,25 +1576,14 @@ def row_servers(ctx: Ctx) -> dict:
     not_served = "server_unavailable" in unavailable["stderr"] or "server_unapproved" in unavailable["stderr"]
     checks = {"installed": install["installed"],
               "unavailable_without_server": unavailable["exit"] not in (0, None) and not_served,
+              "no_credential_refused": "apps.server_credential" in refused["none"]["said"],
+              "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"],
               "cli_cannot_approve": refused_with(cli_approve, "apps.gesture_required", "origin")}
-    skipped: dict = {}
-    if approved_at_install:
-        checks |= {"no_credential_refused": "apps.server_credential" in refused["none"]["said"],
-                   "made_up_credential_refused": "apps.server_credential" in refused["made_up"]["said"]}
-    else:
-        # Without server:execute (granted only by the person's install card) the gate refuses every server
-        # before its credential is read (cmux-tui-core apps/servers.rs, `apps.server_unapproved`): that refusal
-        # is proven here; the credential refusals are unreachable, so unproven, never failed or passed.
-        checks["unapproved_server_refused"] = all(
-            "refused: apps.server_unapproved" in r["said"] and r["exit"] not in (0, None) for r in refused.values())
-        skipped = {k: "needs server:execute, granted only by the person's install card"
-                   for k in ("no_credential_refused", "made_up_credential_refused")}
     if servers is not None:  # the daemon lists external servers for Settings > Extensions (cmux#63365)
         checks["listed_in_settings"] = bool(entry) and entry.get("kind") == "external"
     result = {"install": install, "approved_at_install": approved_at_install, "settings_entry": entry,
               "settings_lists_servers": servers is not None, "unavailable": unavailable, "refused": refused,
-              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"},
-              **({"skipped_checks": skipped} if skipped else {})}
+              "cli_approve": cli_approve, "user_approve": {k: v for k, v in asked_user.items() if k != "data"}}
     if not credential:
         result["unproven"] = ("served leg needs the person's approval: server:execute granted "
                               f"({approved_at_install}) and a credential approved in the cmux app (origin user, "
@@ -1714,7 +1626,6 @@ ROWS = {
     "toolbar": (row_toolbar, "#47325"),
     "overlay": (row_overlay, "#43014"),
     "community": (row_community, "#44898 #45142 #52659"),
-    "updates": (row_updates, "#44897 lane/ext-update-offer"),
     "share": (row_share, "#42068 #52747"),
     "layout_swap": (row_layout_swap, "#43027"),
     "typed_sdk": (row_typed_sdk, "#42797 #52685"),

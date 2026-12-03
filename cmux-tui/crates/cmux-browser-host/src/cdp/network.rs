@@ -88,33 +88,11 @@ fn record_challenge(tab: &mut TabState, request_id: &str, params: &Value) {
             .find(|(id, _)| id == request_id)
             .map(|(_, url)| url.clone())
     });
-    // CDP also allows the event before the request's `requestWillBeSent`:
-    // that challenge waits for the request's URL.
-    let Some(url) = url else {
-        if tab.pending_challenges.len() >= MAX_AUTH_CHALLENGES {
-            tab.pending_challenges.pop_front();
-        }
-        tab.pending_challenges.push_back((request_id.to_owned(), realm(challenge)));
-        return;
-    };
-    push_challenge(tab, url, realm(challenge));
-}
-
-fn push_challenge(tab: &mut TabState, url: String, realm: String) {
+    let Some(url) = url else { return };
     if tab.auth_challenges.len() >= MAX_AUTH_CHALLENGES {
         tab.auth_challenges.pop_front();
     }
-    tab.auth_challenges.push_back((url, realm));
-}
-
-/// A challenge that came before its request's `requestWillBeSent`, now that
-/// the request's URL is known.
-fn resolve_pending_challenge(tab: &mut TabState, request_id: &str, url: &str) {
-    if let Some(at) = tab.pending_challenges.iter().position(|(id, _)| id == request_id)
-        && let Some((_, realm)) = tab.pending_challenges.remove(at)
-    {
-        push_challenge(tab, url.to_owned(), realm);
-    }
+    tab.auth_challenges.push_back((url, realm(challenge)));
 }
 
 /// The driver event for a `Network.*` CDP event of a tab, if any.
@@ -143,7 +121,6 @@ pub fn event(
                 method: request["method"].as_str().unwrap_or("GET").to_owned(),
                 resource_type: params["type"].as_str().unwrap_or("Other").to_ascii_lowercase(),
             };
-            resolve_pending_challenge(tab, &request_id, &open.url);
             let mut payload = payload(&request_id, &open);
             payload.insert("headers".into(), request.get("headers").cloned().unwrap_or(json!({})));
             if tab.requests.len() >= MAX_OPEN_REQUESTS

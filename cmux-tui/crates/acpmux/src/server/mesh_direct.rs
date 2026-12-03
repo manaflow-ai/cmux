@@ -288,9 +288,6 @@ pub(crate) type FarStub =
 #[cfg(test)]
 type Stubs = Vec<(std::sync::Weak<Hub>, (String, String), FarStub)>;
 
-// test-hook-allow: armed per hub, each entry a Weak<Hub> of one test's own hub, and only that hub's dials take it
-// test-hook-allow: keyed by the hub each test builds (a Weak<Hub> per entry), and a dead hub's
-// entry is dropped: no test can replace or clear another hub's stub
 #[cfg(test)]
 static STUBS: std::sync::Mutex<Stubs> = std::sync::Mutex::new(Vec::new());
 
@@ -311,6 +308,6 @@ fn stubbed(hub: &Hub) -> Option<((String, String), FarStub)> {
         .map(|(_, machine, far)| (machine.clone(), far.clone()))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_direct_tests.rs"]
 mod tests;

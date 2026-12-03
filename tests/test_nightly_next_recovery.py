@@ -303,12 +303,10 @@ class WorkflowTests(unittest.TestCase):
         # The Sparkle and notary secrets come from release-next on nightly-next.
         self.assertEqual(workflow_jobs.resolve(jobs["recover-nightly-next-notarization"]).environment,
                          {"name": "${{ needs.decide.outputs.environment }}"})
-        # The finder only reads the routing App key for its owned pick (ci-routing-agent), no release secret; the
-        # token spread (#64981) also hands it the cmux-bot App and the quota pool's read tokens.
+        # The finder only reads the routing App key for its owned pick (ci-routing-agent), no release secret.
         self.assertEqual(workflow_jobs.resolve(jobs["find-nightly-next-recovery"]).environment,
                          {"name": "ci-routing-agent", "deployment": False})
-        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY", "CMUX_BOT_APP_KEY"})
-        # #69078 reverted #64981's quota-pool read tokens here: the routing App, then cmux-bot.
+        self.assertEqual(workflow_jobs.secret_names(jobs["find-nightly-next-recovery"]), {"GLAEDA_ROUTE_APP_KEY"})
         recover_text = json.dumps(jobs["recover-nightly-next-notarization"])
         self.assertNotIn("CF_R2_", recover_text)
         self.assertFalse(workflow_jobs.reads_secret(jobs["recover-nightly-next-notarization"],

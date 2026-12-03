@@ -43,16 +43,6 @@ pub(crate) struct LoadPlan {
 }
 
 impl Hub {
-    /// [`Self::catch_up`] for a log load, whose strict scans read the log next: its read back
-    /// makes copies they take (`Store::scan_back_checked`), so a load reads the segment being
-    /// written once, not once for the read back and again for each strict scan.
-    pub(super) fn catch_up_for_load(&self, session: &Session) {
-        #[cfg(test)]
-        catch_up_note(&NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
-        let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, true);
-    }
-
     /// The logs of the chats whose agent host still runs, before adoption reattaches them.
     pub fn load_live_logs(self: &Arc<Self>) {
         let started = std::time::Instant::now();
@@ -270,7 +260,7 @@ impl Hub {
             // crash-allow: debug-build test seam; the test asks for this panic, like a corrupt log
             panic!("ACPMUX_TEST_PANIC_IN_LOAD_LOGS");
         }
-        self.catch_up_for_load(session);
+        self.catch_up(session);
         if !session.caught_up.load(Ordering::SeqCst) {
             // What an earlier run kept on disk did not read (`take_back_kept`): nothing recovers
             // or rebuilds its queue without it (review of #37284 at 23e76b07, F2). The log stays
@@ -319,7 +309,7 @@ impl Hub {
         if let (Some(ownership_epoch), Some(transfer_authority), Some(queue)) =
             (epoch, authority, quiet)
             && read_to > 0
-            && !session.read_meta(|m| m.subagent_retry_open)
+            && !session.meta().subagent_retry_open
             && point.as_ref().is_none_or(|p| p.seq < read_to)
             && self.settled_seq(session) == read_to
             && !Self::keeps_unstored(session)
@@ -421,13 +411,9 @@ impl Hub {
         // it is a watched chat's, the other app's). Read for a hosted chat too: a restore point
         // is saved only where no turn is open.
         let closed = session.status() == SessionStatus::Closed;
-        // A closed chat's is read too, only to know it ended with none: its restore point then
-        // lets the next start skip its log, and a chat reopened later has no turn behind the point.
-        let open = self.open_turn(session, after);
+        let open = if closed { None } else { self.open_turn(session, after) };
         let continued = match &open {
-            Some(Some(turn))
-                if !closed && !hosted && session.read_meta(|m| m.watching.clone()).is_none() =>
-            {
+            Some(Some(turn)) if !hosted && session.meta().watching.is_none() => {
                 self.settle_open_turn(session, turn.clone(), from_copy.is_some())
             }
             _ => None,
@@ -464,7 +450,7 @@ impl Hub {
         if tokio::runtime::Handle::try_current().is_ok() {
             self.start_watch(session);
         }
-        let open_quiet = matches!(open, Some(None));
+        let open_quiet = !closed && matches!(open, Some(None));
         (from_copy.is_none() && written && open_quiet).then_some(carry).flatten()
     }
 

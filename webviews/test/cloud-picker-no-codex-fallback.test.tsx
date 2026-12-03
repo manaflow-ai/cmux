@@ -186,6 +186,8 @@ const click = async (target: HTMLElement) => {
   await settle();
 };
 
+/// A click elsewhere on the page (the Session Info Outputs, the prompt) closes the menu, as the person
+
 const tabs = () => [...cols()!.querySelectorAll<HTMLElement>('.acpmux-cols-rail [role="tab"]')];
 const rows = () => [...cols()!.querySelectorAll<HTMLElement>('.acpmux-cols-row[role="option"]')];
 const connectRow = () => cols()!.querySelector<HTMLElement>(".acpmux-cols-unlock");
@@ -213,7 +215,7 @@ async function sendPick(harness: string) {
 }
 
 for (const page of ["claude", "codex"])
-  test(`no provider set up for Cloud (a ${page} page): each family shows its Connect row, and a model under it is no pick`, async () => {
+  test(`no provider set up for Cloud (a ${page} page): each family shows its Connect row, and no pick falls back to Codex`, async () => {
     calls.length = 0;
     served = readiness({ claude: false, codex: false });
     await render(await newTab(true, page));
@@ -227,11 +229,9 @@ for (const page of ["claude", "codex"])
       const connect = connectRow();
       expect(connect?.textContent).toContain(`Connect ${name}`);
       expect(connect?.textContent).toContain("Not connected");
-      // A model under it is not a pick: clicking one changes nothing the chip or the send names. Not the
-      // running model's row, whose click is a no-op anyway.
-      const model = rows().find((row) => row.getAttribute("aria-selected") !== "true");
-      expect(model, `a model row under ${name}`).toBeDefined();
-      await click(model!);
+      // A model under it is not a pick: clicking one changes nothing the chip or the send names.
+      const model = rows()[0];
+      if (model) await click(model);
       expect(chipFace()).toBe(before);
       // The Connect row asks for that family's own setup, never another's.
       await click(connectRow()!);
@@ -239,17 +239,14 @@ for (const page of ["claude", "codex"])
     }
     const { cloudAgentPick } = await import("../src/agent-session/acpmux/cloudAgentPick");
     expect(cloudAgentPick()).toBeUndefined();
-    // The send starts the agent the page shows. On the Claude page this is the no-fallback guard: Claude
-    // stays Claude, never Codex in its place.
+    // The send starts the agent the page shows: Claude stays Claude, never Codex in its place.
     expect((await sendPick(page)).harness).toBe(page);
     if (page === "claude") expect(chipFace()).not.toContain("GPT");
     // This Mac starts nothing for a chat the Cloud machine runs.
     expect(calls.filter((call) => call.method.startsWith("chat."))).toEqual([]);
   });
 
-// The send itself is the host's (CloudSetup.swift refuses it as cloud_setup_required): here the pick the send
-// names, then what the pane draws for that refusal.
-test("with Claude not set up, the send names Claude, and its refusal draws Connect Claude to use Cloud with the message kept, never Codex", async () => {
+test("a send with Claude not set up shows Connect Claude to use Cloud with the message kept, and starts no Codex chat", async () => {
   calls.length = 0;
   served = readiness({ claude: false, codex: false });
   await render(await newTab(true, "claude"));
@@ -277,6 +274,7 @@ test("with Claude not set up, the send names Claude, and its refusal draws Conne
   expect(html).toContain(">hi<");
   expect(html).not.toContain("Codex");
   expect(html).not.toContain(translate("cloudSetup.familyTitle", { name: "Codex" }));
+  expect(calls.filter((call) => call.method.startsWith("chat."))).toEqual([]);
 });
 
 for (const [model, name] of [
@@ -293,8 +291,10 @@ for (const [model, name] of [
     const row = rows().find((candidate) => nameOf(candidate) === name);
     expect(row, `the ${name} row`).toBeDefined();
     await click(row!);
-    // A few renders for the pick to reach the chip; a chip that never names it fails the assertion below.
-    for (let turn = 0; turn < 20 && !chipFace().includes(name); turn += 1) await settle();
+    await until(
+      () => chipFace().includes(name),
+      () => settle(),
+    );
     // The chip names the picked model under its own provider, never Codex or a bare harness name.
     expect(chipFace()).toContain(`Claude ${name}`);
     expect(chipFace()).not.toContain("GPT");

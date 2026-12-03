@@ -449,14 +449,6 @@ impl Mux {
             }
             ResourceOperation::TabCreateTerminal => {
                 let slots = self.effect_slots(&path)?;
-                // `after` (tab-create-terminal-after-v1) names a tab of the pane
-                // the tab lands in, as for a browser; a workspace-wide create has
-                // no strip to place it in.
-                anyhow::ensure!(
-                    slots.pane.is_some()
-                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
-                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
-                );
                 match slots.pane {
                     Some(pane) => self.effect_add_terminal_tab(
                         intent,
@@ -466,7 +458,7 @@ impl Mux {
                         optional_owned_string(fields, "name")?,
                         effect_cell_size(fields)?,
                         None,
-                        self.terminal_spot_after(fields, pane)?,
+                        tab_strip::tab_place::Spot::of(fields),
                     ),
                     None if slots.workspace.is_some() => self.effect_create_terminal_in_workspace(
                         intent,
@@ -498,14 +490,6 @@ impl Mux {
             ResourceOperation::TabCreateBrowser => {
                 let slots = self.effect_slots(&path)?;
                 let size = effect_browser_cell_size(self, fields)?;
-                // `after` names a tab of the pane the tab lands in; a pane-less
-                // request has its pane filled before here, so this refuses only a
-                // workspace-wide create, which has no strip to place it in.
-                anyhow::ensure!(
-                    slots.pane.is_some()
-                        || !fields.contains_key(browser_tab_create::PUBLIC_AFTER_FIELD),
-                    "bad request: after names a tab of the pane the tab lands in, and this create has no pane"
-                );
                 let identity = self.effect_browser_reservation(intent)?;
                 let surface = match slots.pane {
                     Some(pane) => self.new_browser_tab_for_effect(fields, pane, size, identity)?,

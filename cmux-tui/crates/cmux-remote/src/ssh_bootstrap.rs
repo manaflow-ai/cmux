@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, OnceLock, Weak};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use cmux_remote_protocol::{ProtocolRange, REMOTE_PROTOCOL_VERSION};
+use cmux_remote_protocol::REMOTE_PROTOCOL_VERSION;
 use flate2::Compression;
 use flate2::read::GzEncoder;
 use serde::{Deserialize, Serialize};
@@ -146,10 +146,6 @@ pub struct RemoteProbe {
     #[serde(default)]
     pub build_identity: Option<String>,
     pub remote_protocol: u8,
-    /// The oldest CMXR version the remote decodes. Absent in builds before the probe named a
-    /// floor: those decode exactly `remote_protocol`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub remote_protocol_min: Option<u8>,
     pub os: String,
     pub arch: String,
     /// Absent in builds before `remote-probe` advertised capabilities.
@@ -641,10 +637,7 @@ impl SshBootstrapper {
         if probe.app != "cmux-tui" {
             return Err(Incompatibility::WrongApp { app: probe.app.clone() });
         }
-        // Graceful skew: a remote of another protocol version still links when each side
-        // decodes the other's frames, so a reader for N+1 can ship before anything writes it.
-        let remote = ProtocolRange::of_peer(probe.remote_protocol, probe.remote_protocol_min);
-        if !ProtocolRange::ours().frames_interoperate(remote) {
+        if probe.remote_protocol != REMOTE_PROTOCOL_VERSION {
             return Err(Incompatibility::RemoteProtocol {
                 remote: probe.remote_protocol,
                 local: REMOTE_PROTOCOL_VERSION,

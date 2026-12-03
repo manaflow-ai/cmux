@@ -31,7 +31,7 @@ class TeamHosts(unittest.TestCase):
             "cmux-tui/crates/y/src/ip.rs": 'let a = "100.89.225.106"; let b = "x.tail137216.ts.net";\n',
             "cmux-tui/crates/y/tests/z.rs": 'let a = "100.89.225.106";\n',
             "cmux-tui/crates/y/src/z_tests.rs": 'let a = "cmux-lawrences-mac-mini";\n',
-            "Native/OptChat/x/README.md": "the team account gateway at cmux-lawrences-mac-mini\n",
+            "Native/OptChat/x/README.md": "the team subrouter at cmux-lawrences-mac-mini\n",
             "Native/OptChat/x/measure/m.py": 'URL = "http://100.89.225.106:31415"\n',
             "other/src/a.rs": 'const U: &str = "cmux-lawrences-mac-mini";\n',
         })

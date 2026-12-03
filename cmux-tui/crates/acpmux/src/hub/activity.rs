@@ -142,16 +142,6 @@ impl TurnActivity {
             .map(|(id, c)| (id.clone(), c.clone()))
     }
 
-    /// [`TurnActivity::wchan`] as the row `turn.wchan` and the death record show.
-    pub(super) fn wchan_row(&self) -> Option<crate::protocol::session::Wchan> {
-        self.wchan().map(|(id, c)| crate::protocol::session::Wchan {
-            tool_call_id: id,
-            title: c.title,
-            started_at: c.started_at,
-            bound_ms: c.bound_ms,
-        })
-    }
-
     /// Since when a call in flight has been past the bound it declared, plus [`PAST_BOUND_GRACE_MS`],
     /// by `now`: the earliest such time at or before `now`; None while every call is within it.
     /// The harness should have ended such a call, so the turn waits on nothing that will answer.
@@ -226,6 +216,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "activity_tests.rs"]
 mod tests;

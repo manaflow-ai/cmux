@@ -5,9 +5,6 @@
 
 use crate::cli::command::{Cli, Command, aliases, flatten};
 use crate::cli::errors;
-#[cfg(test)]
-use crate::cli::one_shot::ONE_SHOT_WORKERS;
-use crate::cli::one_shot::{one_shot_kind, workers_for};
 use crate::cli::run::run_client;
 use crate::daemon::{DaemonOptions, connect};
 use anyhow::Result;
@@ -99,13 +96,6 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
         crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
         return crate::bg_run::main();
     }
-    // Every background task of this build, on one thread (`bg_supervisor.rs`): no CLI.
-    #[cfg(unix)]
-    if args.first().is_some_and(|a| a == crate::bg_supervisor::SUPERVISE_ARG) {
-        crate::oom_rank::raise_agent();
-        crate::qos::enter(crate::qos::Role::BackgroundTaskRunner);
-        return crate::bg_supervisor::main(&args);
-    }
     // A listener keeper across a service-manager restart (`daemon/listener_keeper.rs`).
     #[cfg(unix)]
     if args.first().is_some_and(|a| a == crate::daemon::listener_keeper::HOLD_ARG) {
@@ -115,10 +105,10 @@ pub fn main(args: Vec<OsString>, invocation: Invocation) -> Result<()> {
     if args.first().is_some_and(|a| a == crate::god_fixture::SEED_CHAT_ARG) {
         return crate::god_fixture::seed_chat_main(args.get(1..).unwrap_or_default());
     }
-    // A shared MCP server's relay for a harness, or the pool alone for a bench (`mcp_pool.rs`).
+    // A shared MCP server's relay for a harness (`mcp_pool.rs`): no runtime, stdout is MCP's.
     #[cfg(unix)]
-    if let Some(run) = crate::mcp_pool::subcommand(&args) {
-        return run;
+    if args.first().is_some_and(|a| a == crate::mcp_pool::SHIM_ARG) {
+        return crate::mcp_pool::shim_main(args.get(1..).unwrap_or_default());
     }
     // Claude Code's PreToolUse hook for background shells (`bg_hook.rs`).
     if args.first().is_some_and(|a| a == crate::bg_hook::HOOK_ARG) {
@@ -253,9 +243,8 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
         crate::daemon_priority::raise();
         builder.on_thread_start(crate::daemon_priority::thread_start);
         // Only a worker parks: a stall capture tells the workers from the blocking pool's threads,
-        // which carry the same name, and a park is the stall watch's beat (`daemon/runtime_stall.rs`).
-        builder.on_thread_park(crate::daemon::runtime_stall::parked);
-        builder.on_thread_unpark(crate::daemon::runtime_stall::unparked);
+        // which carry the same name (`daemon/runtime_stall.rs`).
+        builder.on_thread_park(crate::daemon::runtime_stall::mark_worker);
     }
     if let Some(workers) = workers {
         builder.worker_threads(workers);
@@ -263,33 +252,40 @@ fn runtime_with(daemon: bool, workers: Option<usize>) -> std::io::Result<tokio::
     builder.enable_all().build()
 }
 
+/// Worker threads of a one-shot client call (`one_shot`): the call's future runs on the
+/// main thread (`block_on`), and the client's reader task needs one worker. Still a multi-thread
+/// runtime, so `block_in_place` works.
+const ONE_SHOT_WORKERS: usize = 1;
+
+/// Whether `command` is a one-shot call to the daemon: one connect, one hello, a few requests,
+/// then exit. Each tokio worker is a thread the kernel must schedule twice more, once to park and
+/// once to exit (exit_group waits for every thread), and on a loaded host each waits behind the
+/// busy ones: a worker per core cost `acpmux ls` most of its 812 ms p99 at 10 busy loops per core
+/// (cmux#51033's duress bench), while the call itself needs one.
+fn one_shot(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::Ls(_)
+            | Command::Send { .. }
+            | Command::Register { .. }
+            | Command::Status { .. }
+            | Command::Info { .. }
+            | Command::Last { .. }
+            | Command::Pending
+    )
+}
+
+/// The worker count a parsed command runs with: the word rule (`runtime_workers`) first, then one
+/// worker for a one-shot call, else None (tokio's default, one per core).
+fn workers_for(word_rule: Option<usize>, command: Option<&Command>) -> Option<usize> {
+    word_rule.or_else(|| command.filter(|c| one_shot(c)).map(|_| ONE_SHOT_WORKERS))
+}
+
 /// A command line read before any runtime exists: `--version`, `--help` and a refused command
 /// end here with no thread started, and the runtime is sized for the command it will run.
 struct Parsed {
     cli: Cli,
     json_out: bool,
-}
-
-/// The group words a session list is typed under (`sessions ls`): none of them has an `ls`.
-pub(super) const LIST_GROUPS: &[&str] = &["session", "sessions", "s", "agent", "agents"];
-
-/// `GROUP ls|list …` (a [`LIST_GROUPS`] word) is `ls …`, and a bare `sessions` is `ls`; true when
-/// rewritten. Only the group word goes, so the filters and flags after it stay `ls`'s.
-pub(super) fn list_group_is_ls(argv: &mut Vec<OsString>, at: usize) -> bool {
-    let word = |i: usize| argv.get(i).and_then(|a| a.to_str());
-    let Some(group) = word(at).filter(|w| LIST_GROUPS.contains(w)) else { return false };
-    let next = word(at + 1);
-    if matches!(next, Some("ls" | "list")) {
-        argv.remove(at);
-        return true;
-    }
-    if group == "sessions" && (next.is_none() || next.is_some_and(|w| w.starts_with('-'))) {
-        if let Some(slot) = argv.get_mut(at) {
-            *slot = "ls".into();
-            return true;
-        }
-    }
-    false
 }
 
 fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
@@ -317,9 +313,6 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         *word = "session".into();
         argv.insert(at + 1, "stop".into());
     }
-    // `acpmux sessions ls`, `session list`, `agent ls`, `agents ls` list sessions (`ls`), as
-    // `cmux agent ls` and `cmux chats ls` do (ask-cbd4994acf); `agent ls` ran `ls agent`.
-    list_group_is_ls(&mut argv, at);
     let run_alias = argv.get(at).map(|a| a == "run" || a == "exec").unwrap_or(false);
     let exec_alias = argv.get(at).map(|a| a == "exec").unwrap_or(false);
     // `events`, `log`, `logs`: a guess at `session tail`, run and named so the next call uses it.
@@ -347,8 +340,6 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
         // A flag another command takes says which, and what this one does instead; a root word
         // a command group takes names that command; under --json any other is the envelope.
         Err(e) => {
-            // A cmux word (`acpmux identify`, `acpmux pane current …`) is that cmux command.
-            crate::cli::cmux_forward::forward_cmux_word(&e, &argv, at, name);
             // Only help and errors need front-door spellings. Normal calls use the
             // unchanged engine grammar, including its canonical variant names.
             grammar = build_grammar(name == "cmux agent");
@@ -410,17 +401,10 @@ fn parse(args: Vec<OsString>, invocation: Invocation) -> Parsed {
 async fn async_main(parsed: Parsed) -> Result<()> {
     let Parsed { cli, json_out } = parsed;
     let command = cli.command;
-    // A one-shot call never waits unbounded on a daemon that does not answer (`client_deadline.rs`).
-    if let Some(kind) = command.as_ref().and_then(one_shot_kind) {
-        crate::client_deadline::arm(kind);
-    }
     match command {
         Some(Command::Gh { args }) => crate::cli::gh_shim::run(args).await,
         Some(Command::PrWait(args)) => crate::cli::pr_wait::run(args, json_out).await,
         Some(Command::GhRead(args)) => crate::cli::gh_read::run(args, json_out).await,
-        Some(Command::GhWrite(args)) => crate::cli::gh_write::run(args, json_out).await,
-        Some(Command::GhContent(args)) => crate::cli::gh_content::run(args),
-        Some(Command::GhMerged(args)) => crate::cli::gh_merged::run(args).await,
         Some(Command::Ci(ci)) => crate::cli::ci_wait::run(ci, json_out).await,
         Some(Command::RunAsk { file }) => crate::run_ask::run_cli(file).await,
         // Before anything that reads or writes the home: this runs as root.
@@ -833,35 +817,6 @@ async fn async_main(parsed: Parsed) -> Result<()> {
                 errors::exit_with(&anyhow::Error::new(app), cli.json)
             }
         }
-        Some(Command::MachineLogout { provider }) => {
-            let agents = match crate::cli::machine_logout::agents(provider.as_deref()) {
-                Ok(agents) => agents,
-                Err(message) => {
-                    let app = errors::AppError::new(errors::Code::Usage, "usage.invalid", message)
-                        .with_exit(2);
-                    errors::exit_with(&anyhow::Error::new(app), cli.json)
-                }
-            };
-            let report = crate::cli::machine_logout::report(&agents).await;
-            if cli.json {
-                println!("{report}");
-            } else {
-                for line in crate::cli::machine_logout::lines(&report) {
-                    println!("{line}");
-                }
-            }
-            if report["ok"] == true {
-                Ok(())
-            } else {
-                let app = errors::AppError::new(
-                    errors::Code::Runtime,
-                    "machine_logout_not_ok",
-                    "a provider login is still on this machine",
-                )
-                .with_exit(1);
-                errors::exit_with(&anyhow::Error::new(app), cli.json)
-            }
-        }
         Some(Command::Capabilities) => {
             use std::io::Write;
             let _ = std::io::stdout().write_all(crate::capabilities::render(cli.json).as_bytes());
@@ -907,6 +862,168 @@ where
     logs.with(crate::perf_trace::from_env()).init();
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
-#[path = "entry_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn the_agent_router_recognizes_every_engine_command_and_alias() {
+        // Build the full grammar on the CLI stack. Run the router on the normal test thread.
+        let words = std::thread::Builder::new()
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(|| {
+                Cli::command()
+                    .get_subcommands()
+                    .flat_map(|cmd| {
+                        std::iter::once(cmd.get_name())
+                            .chain(cmd.get_all_aliases())
+                            .map(str::to_owned)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+        for word in &words {
+            assert!(is_command(word), "{word}");
+        }
+        for &alias in aliases::GROUPS.iter().flat_map(|group| group.iter()) {
+            assert!(words.iter().any(|word| word == alias), "unregistered alias {alias}");
+        }
+        for word in ["stop", "--skill", "--guide"] {
+            assert!(is_command(word), "{word}");
+        }
+        for word in ["", "unknown-command", "open-terminal-as-chat"] {
+            assert!(!is_command(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn an_agent_s_guess_at_a_session_s_events_runs_session_tail() {
+        use clap::Parser as _;
+        // The words an agent tried for interim-coord's events (Leo's screenshot, 2026-11-21):
+        // `events NAME --tail 25` and `log NAME`, both "unrecognized subcommand" before.
+        let parse = |args: &[&str]| {
+            let argv: Vec<OsString> =
+                std::iter::once("acpmux").chain(args.iter().copied()).map(Into::into).collect();
+            std::thread::Builder::new()
+                .stack_size(WORKER_STACK_BYTES)
+                .spawn(move || {
+                    let cli = Cli::try_parse_from(argv).unwrap_or_else(|e| panic!("{e}"));
+                    match cli.command.map(flatten) {
+                        Some(Command::Tail { session, last, follow, .. }) => {
+                            (session, last, follow)
+                        }
+                        _ => panic!("not tail"),
+                    }
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        };
+        assert_eq!(
+            parse(&["events", "interim-coord", "--tail", "25"]),
+            ("interim-coord".into(), 25, false)
+        );
+        assert_eq!(parse(&["log", "coord"]), ("coord".into(), 50, false));
+        assert_eq!(parse(&["logs", "coord", "-n", "5", "-f"]), ("coord".into(), 5, true));
+        assert_eq!(parse(&["session", "tail", "coord", "--tail", "7"]), ("coord".into(), 7, false));
+        for word in ["events", "log", "logs"] {
+            assert!(is_command(word), "{word}");
+        }
+    }
+
+    #[test]
+    fn a_stdio_mcp_server_runs_on_a_small_runtime() {
+        for name in [
+            "acpmux-mcp",
+            "subsession-mcp",
+            "forum-mcp",
+            "offer-mcp",
+            "secret-mcp",
+            "computer-use-mcp",
+            "repo-mcp",
+            "hosted-mcp",
+            "github-mcp",
+        ] {
+            assert_eq!(runtime_workers(&os(&[name])), Some(MCP_WORKERS), "{name}");
+            assert_eq!(runtime_workers(&os(&["--json", name])), Some(MCP_WORKERS), "{name}");
+        }
+        let bridge = os(&["bridge", "mcp", "--as", "codex-desktop"]);
+        assert_eq!(runtime_workers(&bridge), Some(MCP_WORKERS));
+        // acpmux's own servers in one process per chat: one worker.
+        assert_eq!(runtime_workers(&os(&["tools-mcp"])), Some(TOOLS_MCP_WORKERS));
+        assert_eq!(runtime(&os(&["tools-mcp"])).unwrap().metrics().num_workers(), 1);
+    }
+
+    #[test]
+    fn every_other_command_keeps_the_default_runtime() {
+        for args in [
+            &["ls"][..],
+            &["daemon", "run"],
+            &["send", "forum-mcp"],
+            &[],
+            &["--json"],
+            &["bridge", "inbox"],
+        ] {
+            assert_eq!(runtime_workers(&os(args)), None, "{args:?}");
+        }
+    }
+
+    /// The worker count each command line runs with, read as `main` reads it: the word rule, then
+    /// the parsed command (on the CLI's stack, as the grammar needs).
+    fn workers_of(args: &[&str]) -> Option<usize> {
+        let args = os(args);
+        std::thread::Builder::new()
+            .stack_size(WORKER_STACK_BYTES)
+            .spawn(move || {
+                use clap::Parser as _;
+                let mut argv = vec![OsString::from("acpmux")];
+                argv.extend(args.iter().cloned());
+                let cli = Cli::try_parse_from(argv).unwrap();
+                workers_for(runtime_workers(&args), cli.command.map(flatten).as_ref())
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_one_shot_call_runs_on_one_worker_not_one_per_core() {
+        for args in [
+            &["ls"][..],
+            &["--json", "ls"],
+            &["send", "--no-wait", "worker", "hello"],
+            &["send", "worker", "hello"],
+            &["register", "duress-reg-1"],
+            &["status"],
+            &["info", "worker"],
+            &["last", "worker"],
+            &["pending"],
+        ] {
+            assert_eq!(workers_of(args), Some(ONE_SHOT_WORKERS), "{args:?}");
+        }
+        assert_eq!(runtime_with(false, Some(ONE_SHOT_WORKERS)).unwrap().metrics().num_workers(), 1);
+        // The daemon, the terminal UI and every other command keep tokio's default.
+        for args in [&["daemon", "run"][..], &[], &["--json"], &["attach", "worker"]] {
+            assert_eq!(workers_of(args), None, "{args:?}");
+        }
+        // The word rule still wins: a stdio MCP server keeps its two.
+        assert_eq!(workers_of(&["forum-mcp"]), Some(MCP_WORKERS));
+    }
+
+    #[test]
+    fn the_small_runtime_has_its_workers_and_not_one_per_core() {
+        let small = runtime(&os(&["forum-mcp"])).unwrap();
+        assert_eq!(small.metrics().num_workers(), MCP_WORKERS);
+        // Every other command keeps tokio's default: one worker per core.
+        let default = runtime(&os(&["ls"])).unwrap();
+        if std::thread::available_parallelism().unwrap().get() > MCP_WORKERS {
+            assert!(default.metrics().num_workers() > MCP_WORKERS);
+        }
+    }
+}

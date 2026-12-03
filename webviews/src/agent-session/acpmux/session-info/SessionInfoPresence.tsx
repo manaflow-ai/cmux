@@ -61,21 +61,21 @@ import { useStableCallback } from "./useStableCallback";
 
 /// How long after an output click a narrowing counts as that diff's split.
 const SPLIT_SETTLE_MS = 2000;
-/// Shell's pin on the transcript column while Session Info pushes (sessionInfo.css).
+/// The shell's pin on the transcript's column while Session Info pushes (sessionInfo.css).
 const SESSION_INFO_COLUMN = "--acpmux-session-info-column";
-/// How far the column moves left while pushing (sessionInfo.css --acpmux-session-info-shift).
+/// How far the column moves left while it pushes (sessionInfo.css --acpmux-session-info-shift).
 const SESSION_INFO_ROOM = "--acpmux-session-info-room";
-/// The animated column shift (sessionInfo.css, a registered custom property).
+/// The animated column shift itself (sessionInfo.css, a registered custom property).
 const SHIFT = "--acpmux-session-info-shift";
-/// Whether the chat column is sliding (its shift transition runs on the shell's main).
+/// Whether the chat's column is sliding now (its shift's transition runs on the shell's main).
 const columnSliding = (shell: HTMLElement) => {
   const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
-  // Reading animations flushes styles first, so a slide set a moment ago is seen.
+  // Reading the animations brings the page's styles up to date first, so a slide set a moment ago runs.
   if (!main || typeof main.getAnimations !== "function") return false;
   return main.getAnimations().some((animation) => (animation as CSSTransition).transitionProperty === SHIFT);
 };
 
-/// AppKit's top in page CSS pixels, below the same header or shared tab row as the web panel.
+/// AppKit's top is in page CSS pixels, below the same header or shared tab row as the web panel.
 function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number): number {
   const shellTop = Math.max(0, shell?.getBoundingClientRect().top ?? 0);
   if (tabRowHeight > 0) return shellTop + tabRowHeight;
@@ -83,11 +83,14 @@ function nativeTop(shell: HTMLElement | null | undefined, tabRowHeight: number):
   return shellTop + (Number.isFinite(header) ? header : 28);
 }
 
-/// Composer stack height (`.acpmux-dock` in `shell`) while `on`: from its highest child's top to the
-/// shell's foot. A new chat's dock is `display: contents` (bottomStack.css), so only children have boxes.
-/// One ResizeObserver on dock and children (a MutationObserver re-observes), disconnected when `on` goes
-/// false or the shell changes. Changes draw in the same frame (flushSync, like VirtualTranscript);
-/// a scheduled render drew the old foot over the grown stack.
+/// The composer's stack height (`.acpmux-dock` in `shell`) while `on`: from the top of its highest
+/// child to the shell's foot. A new chat's dock is `display: contents` (bottomStack.css), so its own
+/// box is empty and only its children have one. One ResizeObserver on the dock and its children (a
+/// MutationObserver re-observes when its children change), both disconnected when `on` goes false or
+/// the shell changes.
+/// A change the observers see is drawn in the frame the stack changed (flushSync, as VirtualTranscript
+/// follows the same stack): a scheduled render drew the panel's old foot over the grown stack for a
+/// frame or more (the running tray coming in under an expanded Session Info).
 function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): number {
   const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
@@ -130,9 +133,11 @@ function useDockHeight(shell: HTMLElement | null | undefined, on: boolean): numb
 }
 
 const UNMEASURED: PaneRoom = { width: 0, side: 0, height: 0 };
-/// The chat's room, followed as the pane resizes and the side panel changes (`beside`); width 0 until
-/// measured. A resize draws in the frame with the new width (observer runs after layout, before paint;
-/// `flushSync`): plain state drew later, the panel floating over the narrowed transcript ("WHY DOES IT FLICKER").
+/// The chat's room, followed as the pane resizes and as the side panel opens, closes or resizes
+/// (`beside` changes with it); width 0 before it is measured. A resize draws in the frame that has
+/// the new width: the observer runs after that frame's layout and before its paint, and `flushSync`
+/// renders the panel's place there (state set plainly drew a frame or more later, the panel floating
+/// over the narrowed transcript before the chat jumped aside: "WHY DOES IT FLICKER").
 function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, beside: unknown): PaneRoom {
   const [room, setRoom] = useState<PaneRoom>(UNMEASURED);
   useLayoutEffect(() => {
@@ -154,9 +159,10 @@ function usePaneRoom(shell: HTMLElement | null | undefined, live: boolean, besid
   return room;
 }
 
-/// Session Info while drawn: presence, width, folds, float or push, and its lists. A separate component,
-/// so enter/exit phases, drag steps and folds draw only the panel, not the chat pane calling
-/// useSessionInfo (one open drew that pane five times in a frame).
+/// Session Info while it is drawn: its presence, its width and folds, whether it floats or pushes,
+/// and what it lists. Its own component, so its enter and exit phases, a drag step and a fold draw the panel
+/// alone, not the chat pane that calls useSessionInfo (one Session Info open drew that pane five
+/// times in a frame).
 export const SessionInfoPresence = memo(function SessionInfoPresence({
   chat,
   shown,
@@ -206,33 +212,33 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onShowTurn,
   scope,
 }: {
-  /// Chat whose width and folds it draws (sessionInfoState.ts `useSessionInfoState`).
+  /// The chat whose width and folds it draws (sessionInfoState.ts `useSessionInfoState`).
   chat: string | undefined;
   shown: boolean;
-  /// Chat snapshot, rows as sections read them (`lists.rows`): same object while nothing else changed
-  /// (useSessionInfo `panelSnapshot`).
+  /// The chat's snapshot, its rows as the sections read them (`lists.rows`): the same object while
+  /// nothing else in it changed (useSessionInfo `panelSnapshot`).
   snapshot: AcpmuxSnapshot;
   /// What it lists of the rows (useSessionInfoLists).
   lists: SessionInfoLists;
-  /// The chat's pull requests as the App read them (header state), already followed by the hook.
+  /// What the App read of the chat's pull requests (header state), which the hook already follows.
   pullRequest: HeaderPullRequest | undefined;
   machineName?: string;
   repository?: string;
   cloudRepositoryAvailable?: boolean;
   shell?: HTMLElement | null;
   grants?: readonly AccessGrant[];
-  /// Side panel beside the chat; opening or closing re-measures the chat's room.
+  /// The side panel beside the chat, as it opens or closes: the chat's room is measured again.
   beside?: unknown;
-  /// A handoff review's form shows: measure whether the panel lies over the chat against it.
+  /// A handoff review's form shows: whether the panel lies over the chat is measured against it.
   wide?: boolean;
   /// When an output's diff was last opened (Date.now()).
   openedOutputAt: { readonly current: number };
   /// The person opened it in this pane (useSessionInfo), not only a saved open state.
   asked?: boolean;
-  /// That diff's split left no room for the chat beside Session Info: it steps aside.
+  /// That diff's split left no room for the chat beside Session Info: Session Info steps aside.
   onSuppress: () => void;
-  /// A row opened something (folder, Changes, output): hide until it is gone (stepAside.ts);
-  /// `onStepBack` restores at once (host refused the open).
+  /// A row opened something (the folder, Changes, an output): Session Info hides until it is gone
+  /// (stepAside.ts); `onStepBack` brings it back at once (the host refused the open).
   onStepAside: () => void;
   onStepBack: () => void;
   registry?: ProcessRegistry;
@@ -259,11 +265,11 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onRemoveFolder?: (path: string) => Promise<unknown> | unknown;
   onOpenUrl?: (url: string) => void;
   onOpenImage?: (src: string, alt: string, path?: string) => void;
-  /// Pasted image bytes by id, for its Sources row (direct.ts `promptImage`).
+  /// A pasted image's bytes by its id, for its Sources row (direct.ts `promptImage`).
   readPromptImage?: (id: string) => Promise<string | undefined>;
   onOpenFolder?: (path: string) => void;
-  /// Reads the chat folder's git changes for Environment's Changes row (changeCounts.ts);
-  /// `onOpenChanges` opens its diff beside the chat.
+  /// Reads the chat folder's git changes for Environment's Changes row (changeCounts.ts), with
+  /// `onOpenChanges` opening the chat folder's diff beside the chat.
   readChanges?: ReadChanges;
   onOpenChanges?: () => void;
   onSaveEnvironment?: () => Promise<unknown>;
@@ -274,8 +280,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   onCompact?: () => void;
   onViewPrompt?: () => void;
   onOpenChat?: (sessionId: string) => void;
-  /// Asks acpmux for every listed chat's usage (`_acpmux/sessions` `usage: true`) once per panel show;
-  /// otherwise Usage shows the last read or nothing.
+  /// Asks acpmux for every listed chat's usage now (`_acpmux/sessions` `usage: true`), once each
+  /// time the panel shows: what Usage lists is otherwise the last read's, or none at all.
   onShowUsage?: () => void;
   onRender?: () => void;
   onOpenDocument?: (artifact: Artifact) => void;
@@ -288,55 +294,64 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   useCountedRender("session-info:presence");
   const { width, sections } = useSessionInfoState(chat);
   const display = useChatDisplay();
-  // Inline (Settings placement `inline`): a band atop the transcript in the chat's flow, drawn by the page
-  // even where the App draws the native panel (which then closes).
+  // Inline (Settings placement `inline`): a band atop the transcript, in the chat's own flow, which the
+  // page draws itself even where the App draws the side panel natively (its native panel then closes).
   const inline = inlines(display.sessionInfo);
   const native = useNativeSessionInfoHost() && !inline;
   const t = useT();
   const [gallery, setGallery] = useState(false);
   const sizing = useChatSizing();
-  // A display-owned or zoomed column is a new object every call: kept while its numbers match, so the
-  // placement effect (column pin, CHAT_LAYOUT_EVENT) runs only on real changes, not per streamed token.
+  // A column the display owns (its own width) or a zoomed page's is a new object on every call: kept
+  // while its numbers are the same, so the placement effect below (the shell's column pin and its
+  // CHAT_LAYOUT_EVENT) runs only when the column changes, never once per streamed token.
   const column = useSameValue(chatColumnOf(display, sizing.scale));
-  // Slides in from the pane's right edge and out (ui/presence.ts), keeping sections while leaving.
+  // It slides in from the pane's right edge and back out (ui/presence.ts), keeping its sections
+  // while it leaves.
   const presence = usePresence(shown && !native, "right");
-  // The computer use card beside the chat narrows its column (the placement effect's pin follows).
+  // The computer use card beside the chat narrows its column (the placement effect's pin follows it).
   const preview = useComputerUsePreview() !== null;
-  // Leaving: the column slides back as the panel slides out (sessionInfo.css).
+  // Leaving: the column slides back while the panel slides out (sessionInfo.css).
   const leaving = !native && !!presence.leaving;
   const drawn = native ? shown : presence.present;
-  // The chat's room: the pane less the side panel (a document); the floating panel keeps clear of that edge.
+  // The chat's room: the pane less the side panel beside it (a document), whose edge the floating
+  // panel keeps clear of, so it never lies over the document.
   const { width: paneWidth, side, height: paneHeight } = usePaneRoom(shell, drawn, beside);
-  // How far chat content reaches past the expected column (chatContentOverflow), read while floating: a
-  // panel that would cover any of it pushes the chat left (Leo, 2026-11-01: "why does the session info not push the layout left ever anymore"). Kept while pushed; reset to 0 on each open.
+  // How far the chat's content reaches past the column the model expects (chatContentOverflow),
+  // read while the panel floats: a panel that would lie over any of it pushes the chat left (Leo,
+  // 2026-11-01: "why does the session info not push the layout left ever anymore"). It keeps its
+  // reading while pushed, and starts again at 0 each time the panel opens.
   const [overflow, setOverflow] = useState(0);
-  // Three places by pane width: gutter, push into chat, over chat. Inline has one, atop the transcript,
-  // at any width.
+  // Its three places by the pane's width: in the gutter, pushing into the chat, over the chat. Inline
+  // has one place, atop the transcript, whatever the pane's width: it never pushes, floats or covers.
   const stage = inline
     ? "inline"
     : sessionInfoStage(display.sessionInfo, { width: paneWidth, height: paneHeight }, width, column, wide, overflow);
-  // Inline band goes in the chat's stage under its header (sessionInfo.css orders it).
+  // Where the inline band goes: the chat's stage, under its header (sessionInfo.css orders it there).
   const inlineHost = useInlineHost(shell, drawn && inline);
   const push = stage === "push";
   const overChat = stage === "overlay";
-  // Pushing: width narrowed to keep a readable chat, and the room taken from the chat's right end,
-  // by default only what the gutter lacks (pushedRoom).
+  // Pushing, its width (narrowed to keep a readable chat) and the room it takes from the chat's right
+  // end: by default only what the gutter lacks, so the chat narrows gradually (pushedRoom).
   const panelWidth = push ? pushedWidth(paneWidth, width) : width;
   const room = push ? pushedRoom(paneWidth, panelWidth, column, overflow, pushes(display.sessionInfo)) : 0;
-  // How far the panel reaches into the chat's right edge, for Find's bar (sessionInfoClear). The web panel
-  // floats over the full width (column moves instead); the native panel takes room from the chat.
+  // How far the panel reaches into the chat's right edge: Find's bar keeps clear of it (sessionInfoClear).
+  // The web panel floats over the chat's whole width (its column moves left instead), so the chat's
+  // right edge is the pane's; the App's native panel still takes its room from the chat.
   const chatRoom = native ? room : 0;
-  // Inline sits above the transcript, never beside Find's bar.
+  // Inline, it is above the transcript, never beside Find's bar.
   const clear = inline ? 0 : sessionInfoClear(panelWidth, chatRoom);
   const cramped = !inline && findBarCramped(paneWidth - chatRoom, clear);
-  // Over the chat, a short pane (POPOVER_BELOW_HEIGHT) or narrow one (useSessionInfo `narrow`) makes it a
-  // popover hidden by outside clicks.
+  // In a short pane, over the chat it is a popover that a click elsewhere hides (POPOVER_BELOW_HEIGHT);
+  // in a narrow one too (useSessionInfo `narrow`).
   const popover = sessionInfoPopover(paneHeight, overChat) || (overChat && !sessionInfoFits(paneWidth));
-  // Open only from a saved state (new chat, relaunch), it waits where it would be a popover: steps aside
-  // until the toggle, a running line's count or the palette opens it (cmuxterm-hq#6137: a 370px pane opened
-  // with the panel over its Retry). Narrow panes are held in useSessionInfo, whose observer may run later,
-  // so only a short pane's popover, and only on first draw: one showing as the window shrinks stays
-  // (a resize never closes it; Leo, 2026-11-10).
+  // Open only from a saved state (a new chat, a relaunch), it waits for the person where it would be a
+  // popover: it steps aside until the toggle, a running line's count or the palette opens it
+  // (cmuxterm-hq#6137: a new chat in a 370px pane opened with the panel over its Retry). A narrow pane
+  // holds it in useSessionInfo before it draws.
+  // Only a short pane's popover: a narrow pane's is held or kept by useSessionInfo, whose observer can
+  // run after this one (a panel showing as the pane narrows must stay, as a popover).
+  // Only as it first draws: one already showing as the window gets shorter stays, as a popover (a
+  // resize never closes it; Leo, 2026-11-10).
   const drawnRoomy = useRef(false);
   useLayoutEffect(() => {
     if (!drawn) {
@@ -359,18 +374,19 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     doc.addEventListener("pointerdown", away, true);
     return () => doc.removeEventListener("pointerdown", away, true);
   }, [native, drawn, popover, shell, onSuppress]);
-  // Over the chat in a taller pane, the card stops above the composer stack, followed while over the chat
-  // (one ResizeObserver on the dock, disconnected otherwise). Its foot animates to it (sessionInfo.css).
+  // Over the chat in a taller pane, the card stops above the composer's stack: its height, followed
+  // while it lies over the chat (one ResizeObserver on the dock, disconnected when it no longer does,
+  // turns popover, or the panel goes). The card's foot animates to it (sessionInfo.css).
   const stopsAboveComposer = overChat && !popover;
   const dockHeight = useDockHeight(shell, drawn && stopsAboveComposer);
   const tabRowHeight = useTabRow().height;
   const sessionInfoTop = sessionInfoTopOffset(tabRowHeight);
-  // The column slides only as the panel enters or leaves (sessionInfo.css data-session-info-sliding);
-  // resizes or width-driven stage changes move it at once, in the new-size frame
-  // (agent-pane-running-layout.test.ts).
+  // The column slides only as the panel comes in or leaves (sessionInfo.css data-session-info-sliding);
+  // a resize, or a stage that changes with the pane's width, moves it at once, in the frame the pane
+  // has its new size, as the rest of the chat moves (agent-pane-running-layout.test.ts).
   const wasDrawn = useRef(false);
-  // Placement marker: a pushed column narrows the transcript, not the header (sessionInfo.css).
-  // Floating moves nothing.
+  // The placement marker: a pushed column narrows the transcript and not the header
+  // (sessionInfo.css). Floating moves nothing.
   useLayoutEffect(() => {
     if (!shell) return;
     if (!drawn) {
@@ -385,15 +401,16 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       return;
     }
     shell.dataset.sessionInfoChatPlacement = push ? "push" : inline ? "inline" : "overlay";
-    // Pushing, the transcript column keeps its whole-pane width every slide frame and only moves left
-    // (pushKeepsColumn, sessionInfo.css). Beside the computer use card (App.tsx data-cu-preview), the column
-    // keeps the card's reserve at its end, so opening rewraps no line.
+    // Pushing, the transcript's column keeps the width it has in the whole pane on every frame of the
+    // slide, and only moves left (pushKeepsColumn, sessionInfo.css).
+    // Beside the computer use card (App.tsx data-cu-preview on the chat), the column the chat has
+    // closed keeps the card's reserve at its end: pinned at that width, opening rewraps no line.
     const reserve = shell.querySelector(":scope > .acpmux-main[data-cu-preview]") ? COMPUTER_USE_PREVIEW_RESERVE : 0;
     if (push && paneWidth > 0)
       shell.style.setProperty(SESSION_INFO_COLUMN, `${transcriptColumn(paneWidth, column, reserve).width}px`);
     else shell.style.removeProperty(SESSION_INFO_COLUMN);
-    // Column's leftward move (sessionInfo.css --acpmux-session-info-shift): the room, 0 as the panel leaves.
-    // The native panel's room is a flex item.
+    // How far the column moves left (sessionInfo.css --acpmux-session-info-shift): the room, back to 0
+    // as the panel leaves, so the column slides back with it. The native panel's room is a flex item.
     const shift = push && !native && !leaving ? room : 0;
     const opening = !wasDrawn.current;
     wasDrawn.current = true;
@@ -404,12 +421,12 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     shell.style.setProperty(SESSION_INFO_ROOM, `${shift}px`);
     shell.toggleAttribute("data-session-info-leaving", leaving);
     shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
-    // Push narrows the transcript, not the header: native tabs reserve the pane's trailing tools. Reuse
-    // the measured room (excluding an artifact beside the chat).
+    // Push always narrows the transcript, not the header: native tabs reserve the tools at the
+    // pane's trailing edge. Reuse the measured room (excluding an artifact beside the chat).
     if (paneWidth > 0) shell.style.setProperty("--acpmux-header-room", `${paneWidth}px`);
   }, [shell, drawn, push, paneWidth, column, native, leaving, room, preview, inline]);
-  // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar).
-  // Separate effect, so a width drag moves only the bar, with no chat layout event per frame.
+  // Find in Chat's bar keeps left of the panel (sessionInfoClear, conversation.css .acpmux-find__bar). Its
+  // own effect, so a width drag only moves the bar and fires no chat layout event per frame.
   useLayoutEffect(() => {
     if (!shell || !drawn) return;
     shell.style.setProperty(SESSION_INFO_CLEAR, `${clear}px`);
@@ -417,20 +434,20 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       shell.style.removeProperty(SESSION_INFO_CLEAR);
     };
   }, [shell, drawn, clear]);
-  // Where Find's bar is cramped beside the panel (findBarCramped), the panel steps aside when Find opens,
-  // and Find steps aside when the toggle opens the panel over an open bar. Panel stays aside after Find
-  // closes until its toggle.
+  // Where the chat has no room for Find's bar beside the panel (findBarCramped), the panel steps aside
+  // when Find opens, and Find steps aside when the toggle opens the panel over an open bar: the bar is
+  // never under it. The panel stays aside after Find closes, until its toggle opens it.
   useEffect(() => {
     if (!shell || !drawn || !cramped) return;
     const away = () => onSuppress();
-    // Cramped with both showing (toggle over the bar, or window narrowed): the bar steps aside, never the
-    // panel, since a resize never closes it (Leo, 2026-11-10).
+    // Cramped with both showing (the toggle opened it over the bar, or the window got narrower): the
+    // bar steps aside, never the panel, since a resize never closes it (Leo, 2026-11-10).
     if (shell.querySelector(".acpmux-find__bar"))
       shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(FIND_HIDE_EVENT));
     shell.addEventListener(FIND_OPEN_EVENT, away);
     return () => shell.removeEventListener(FIND_OPEN_EVENT, away);
   }, [shell, drawn, cramped, onSuppress]);
-  // Slide end: the column's own transition, else the panel's (a slide that moved nothing).
+  // The slide's end: the column's own transition, else the panel's (a slide that moved nothing).
   useEffect(() => {
     const main = shell?.querySelector<HTMLElement>(":scope > .acpmux-main");
     if (!shell || !main) return;
@@ -458,8 +475,9 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       shell.dispatchEvent(new (shell.ownerDocument.defaultView?.Event ?? Event)(CHAT_LAYOUT_EVENT));
     };
   }, [shell]);
-  // A card under the panel (computer use live preview) reads its place from the shell. The web panel
-  // floats at the pane's right; the native room is in the chat's row. Inline has no card under it.
+  // A card under the panel (the computer use live preview) reads where it goes from the shell.
+  // The web panel floats at the pane's right, pushing or not; the native one's room is in the chat's row.
+  // Inline, it is above the transcript and no card goes under it.
   useUnderSessionInfo(
     shell,
     drawn && !inline,
@@ -468,8 +486,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     sessionInfoTop,
     push && native ? room : undefined,
   );
-  // What sections list of the rows (useSessionInfoLists, read at pane render); a subagent's panel reads
-  // only its own rows.
+  // What the sections list of the rows (useSessionInfoLists, read as the pane renders): a subagent's
+  // panel reads its own rows only.
   const {
     summary,
     made,
@@ -485,8 +503,9 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     rows: sectionRows,
     rowCount,
   } = lists;
-  // Measured before paint, so a panel that would cover the chat never draws a frame over it. Re-run as
-  // pane, panel or rows change while floating or pushing by less than its full room.
+  // Measured before paint, so a panel that would cover the chat never draws a frame over it. Again
+  // as the pane, the panel or the rows change while it floats or pushes by less than its full room
+  // (the chat's width is the pane less that room).
   const reading = drawn && (stage === "float" || (push && room < panelWidth + FLOAT_MARGIN));
   useLayoutEffect(() => {
     if (!drawn) {
@@ -494,12 +513,13 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       return;
     }
     if (!shell || !reading || wide) return;
-    // The chat's drawn width, not the target: mid-slide the chat is still wider.
+    // The chat's drawn width, not the room's target: while the push slides in, the chat is still wider.
     const main = shell.querySelector<HTMLElement>(":scope > .acpmux-main");
     const drawnChat = main?.getBoundingClientRect().width ?? 0;
-    // The web panel's chat keeps the pane width and its column slides (sessionInfo.css): measure where the
-    // column is now, not at the slide's end, else rows at their old place read as overflow, asking for more
-    // room until push gave way to covering the chat.
+    // The web panel's chat keeps the pane's width and its column slides (sessionInfo.css): measured
+    // where the column is drawn now, not where the slide ends. Against the slide's end, the rows still
+    // at their old place read as overflow, which asked for more room, until the push gave way to lying
+    // over the chat.
     const shiftNow = main
       ? Number.parseFloat(
           main.ownerDocument.defaultView?.getComputedStyle(main).getPropertyValue("--acpmux-session-info-shift") ?? "",
@@ -511,11 +531,11 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       column,
       push ? paneWidth : undefined,
     );
-    // Only a larger reading sets it: an unchanged one still draws the panel once (React runs the component
-    // before bailing out), per streamed row while pushing.
+    // Only a larger reading sets it: an unchanged one would still draw the panel once (React runs the
+    // component before it bails out), once per streamed row while it pushes.
     if (next > overflow) setOverflow((current) => (next > current ? next : current));
   }, [shell, drawn, reading, wide, paneWidth, room, side, width, column, rowCount, push, overflow, native]);
-  // After `summary`: read before its declaration, it threw every render (temporal dead zone).
+  // After `summary`: read before its declaration, it threw on every render (a temporal dead zone).
   const usage = compactingUsage(summary?.usage, summary?.usageStats, summary?.contextBreakdown);
   const views = subagents?.views;
   const asks = subagents?.asks;
@@ -528,20 +548,24 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const waiting = useSameValue(
     useMemo(() => (drawn && asks ? waitingSubagents(asks, views) : new Set<string>()), [drawn, asks, views]),
   );
-  // Rest of what sections take from snapshot and App, kept stable. Only what sections draw of other
-  // chats, not the list: it is new on any chat's change, redrawing every section (even mid-scroll). Usage's
-  // rows (usageEntries.ts) keep identity until drawn content changes.
+  // The rest of what the sections take from the snapshot and the App, kept the same way.
+  // What the sections draw of the other chats acpmux lists, not the list itself: the list is new each
+  // time any chat anywhere changes (its status, its indicator, its time), which drew every section
+  // again, while a scroll ran too, though they show none of it. Usage's rows (usageEntries.ts) keep their
+  // identity until what they draw changes.
   const everyChat = drawn && !scope ? snapshot.sessions : undefined;
   const usageSessions = useSameValue(useMemo(() => usageEntries(everyChat), [everyChat]));
   const peerKinds = useSameValue(snapshot.peerKinds);
-  // Where the chat runs beyond its summary (route, listed peer), for Environment's machine row.
+  // Where the chat runs beyond its summary (its route and listed peer), for Environment's machine row.
   const place = useSameValue(chatPlace(snapshot));
   const startedList = useSameValue(scope ? undefined : sessions?.list);
   const workflowList = useSameValue(scope ? undefined : workflows?.list);
   // What waits on the agent's side (agentSide.ts): the chat's, never a subagent scope's.
   const agentSide = scope ? undefined : agentSideRowsOf(t, snapshot.surge, snapshot.queue);
-  // A subagent, started chat or workflow agent opens in its own pane beside the chat: Session Info steps
-  // aside as for folder and Changes, back when it closes (Lucas, 2026-11-06: "clicking on a subagent will close the session info summary menu, like how it does for files and changes"). One shown in place moves the panel to its scope, bringing it back.
+  // A subagent, a started chat or a workflow's agent opens beside the chat (its own pane): Session Info
+  // steps aside for it as for the folder and Changes, and is back once that pane closes (Lucas,
+  // 2026-11-06: "clicking on a subagent will close the session info summary menu, like how it does for
+  // files and changes"). One shown here in place moves the panel to its scope, which brings it back.
   const openSubagentOwn = useStableCallback(subagents?.onOpen);
   const openSessionOwn = useStableCallback(sessions?.onOpen);
   const openWorkflowAgentOwn = useStableCallback(workflows?.onOpenAgent);
@@ -585,14 +609,15 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const prUrls = useStableUrls(changes);
   const { statuses: cached } = useChangesStatuses(prUrls, drawn, drawn && sections.changes);
   const statuses = useMemo(() => withHeader(cached, headerStatus(pullRequest)), [cached, pullRequest]);
-  // An output's diff opens beside the chat. With Settings Push always, if the split leaves too little
-  // room beside Session Info, it steps aside until the toggle. By default it stays, pushing or, under
-  // 648px, over the chat above the composer.
+  // An output's diff opens beside the chat. With Settings Push always, when that split leaves too
+  // little room for a readable chat beside Session Info, it steps aside until the toggle opens it
+  // again. By default it stays, pushing or, under 648px, over the chat above the composer.
   const roomy = !pushes(display.sessionInfo) || sessionInfoFits(paneWidth);
   const roomyRef = useRef(roomy);
-  // Environment's project opens in Files as a tab right of the chat (App.tsx `onOpenFolder`), Changes
-  // opens the folder's diff there, Outputs files open in cmux's file pages: Session Info steps aside, back
-  // when closed (stepAside.ts; Leo, 2026-10-27: "why am i sent to a whole new thing instead of a tab opening on the right?").
+  // Environment's project opens in Files as a tab right of the chat (App.tsx `onOpenFolder`), its
+  // Changes the folder's diff there, and an Outputs file in cmux's file pages: Session Info steps aside
+  // so what the row opened is what shows, and comes back once it is closed (stepAside.ts; Leo,
+  // 2026-10-27: "why am i sent to a whole new thing instead of a tab opening on the right?").
   const openFolder = useMemo(
     () =>
       onOpenFolder &&
@@ -614,7 +639,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   const openOutputPath = useCallback(
     (path: string) => {
       onStepAside();
-      // A refused open (no gesture, denied path, missing file) shows nothing; the panel returns.
+      // A refused open (no gesture, a denied path, a missing file) shows nothing: the panel is back.
       void openOutputFile(path).then((opened) => {
         if (!opened) onStepBack();
       });
@@ -626,7 +651,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
     roomyRef.current = roomy;
     if (was && !roomy && Date.now() - openedOutputAt.current < SPLIT_SETTLE_MS) onSuppress();
   }, [roomy, openedOutputAt, onSuppress]);
-  // AppKit sits above the page; page popovers temporarily take the pane and restore it on close.
+  // AppKit is above the page. Existing page popovers temporarily take the pane and restore it on close.
   if (native)
     return (
       <>
@@ -723,7 +748,8 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       </>
     );
   if (!drawn) return null;
-  // Inline, the band draws in the chat's stage under the header (useInlineHost); with no stage (New Tab, replay) it draws nothing.
+  // Inline, the band draws in the chat's stage under the header (useInlineHost), not beside the chat;
+  // until that stage is there (a New Tab, a replay), it draws nothing.
   if (inline && !inlineHost) return null;
   const panel = (
     <MemoSessionInfoPanel
@@ -731,9 +757,10 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
       width={panelWidth}
       placement={inline ? "inline" : push ? "push" : "overlay"}
       overlap={0}
-      // Floating or pushing, it starts under the chat header (styles.css --acpmux-header-height; in the pane's tab row, that row's height) so the header's tools stay reachable.
+      // Floating or pushing, it starts under the chat header (styles.css --acpmux-header-height; in the
+      // pane's tab row, the row's height), so the header's tools, its own toggle among them, stay in reach.
       under={sessionInfoTop}
-      // Floating or pushing, it stays left of a side panel beside the chat.
+      // Floating or pushing, it stays left of a side panel beside the chat (its width).
       side={side}
       foot={stopsAboveComposer ? dockHeight : undefined}
       onDismiss={popover ? onSuppress : undefined}
@@ -772,7 +799,7 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
         onStopWorkflow={onStopWorkflow}
         onOpenWorkflowAgent={onOpenWorkflowAgent}
         onOpenSession={onOpenSession}
-        // Usage lists every chat acpmux lists; a subagent's panel has none.
+        // Usage lists every chat acpmux lists; a subagent's own panel has no Usage.
         usageSessions={usageSessions}
         onOpenChat={onOpenChat}
         onShowUsage={scope ? undefined : onShowUsage}
@@ -808,7 +835,9 @@ export const SessionInfoPresence = memo(function SessionInfoPresence({
   return inline && inlineHost ? createPortal(panel, inlineHost) : panel;
 });
 
-/// The chat's stage (App.tsx `.acpmux-stage`) where the inline band draws, while `on`. Re-found when the stage is redrawn (replay or New Tab giving way to the chat); watches only the shell's and chat's own children, never the transcript subtree.
+/// The chat's stage (App.tsx `.acpmux-stage`: the header over the transcript), where the inline band
+/// draws, while `on`: found again when the stage is drawn anew (a replay or a New Tab gives way to the
+/// chat), watching only the shell's and the chat's own children, never the transcript's subtree.
 const STAGE = ":scope > .acpmux-main > .acpmux-stage";
 function useInlineHost(shell: HTMLElement | null | undefined, on: boolean): HTMLElement | null {
   const [host, setHost] = useState<HTMLElement | null>(null);

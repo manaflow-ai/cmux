@@ -130,6 +130,6 @@ pub fn write_marker(home: &Path, report: &Report) -> std::io::Result<()> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "place_pin_tests.rs"]
 mod tests;

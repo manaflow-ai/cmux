@@ -105,15 +105,6 @@ import Testing
         #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "auto")
         settings.ultra = .always
         #expect(defaults.string(forKey: CmuxMobilePreferences.Key.ultra) == "always")
-
-        // Tailnet: off by default, stored as the strings the Rust core reads (`off`, `direct-only`, `on`).
-        #expect(settings.tailnetCarrier == .off)
-        #expect(CmuxMobilePreferences.Key.tailnetCarrier == "cmuxMobile.settings.tailnetCarrier")
-        settings.tailnetCarrier = .directOnly
-        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.tailnetCarrier) == "direct-only")
-        #expect(SettingsStore(defaults: defaults).tailnetCarrier == .directOnly)
-        settings.tailnetCarrier = .on
-        #expect(defaults.string(forKey: CmuxMobilePreferences.Key.tailnetCarrier) == "on")
     }
 
     @Test func theEarlierUltraOnCellularSwitchReadsAsAlways() throws {

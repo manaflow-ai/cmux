@@ -131,8 +131,7 @@ impl Mux {
         &self,
         event: crate::FrontendJournalEvent,
     ) -> anyhow::Result<()> {
-        let principal_id =
-            crate::client_public_id::public_client_id(&self.session_public_id, 0)?.to_string();
+        let principal_id = crate::server::public_client_id(&self.session_public_id, 0)?.to_string();
         self.journal_frontend_event(principal_id, event)
     }
 

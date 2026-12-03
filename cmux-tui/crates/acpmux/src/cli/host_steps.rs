@@ -106,6 +106,6 @@ impl Report {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_steps_tests.rs"]
 mod tests;

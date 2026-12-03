@@ -127,10 +127,6 @@ test("a fling up the chat writes the rail's list offset at most twice, then plac
       ),
     );
     await railFrame();
-    // The rail places its list in the next frame's callback, never in the commit (#54847): run that frame.
-    await act(async () => {
-      await new Promise((resolve) => dom.window.requestAnimationFrame(() => resolve(null)));
-    });
     const scroller = document.querySelector<HTMLElement>(".acpmux-scroll")!;
     const list = () => document.querySelector<HTMLElement>(".acpmux-minimap__list")!;
     const bottom = scroller.scrollTop;

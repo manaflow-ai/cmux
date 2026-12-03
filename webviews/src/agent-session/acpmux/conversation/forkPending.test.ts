@@ -200,11 +200,10 @@ test("a failed fork says so in a toast, not a transcript row", async () => {
 
 // A model switch in a started chat (Leo 2026-11-11: "if i switch to a different model in a chat, it
 // should just be able to seamlesly within the same pane do stuff and stop asking so much
-// bullshit"): the client forks the whole chat onto the picked harness and model, shows the pending
-// line while acpmux starts the target harness, and opens the fork in this pane; a refusal or Cancel
-// rejects, so the composer keeps the message.
-test("forkTo forks the chat live onto the picked harness and model, shows pending, and opens it here", async () => {
-  const { client, shown, answers, sent } = await forkingClient();
+// bullshit"): the client forks the whole chat onto the picked harness and model, and opens the fork
+// in this pane; a refusal rejects, so the composer keeps the message.
+test("forkTo forks the chat live onto the picked harness and model and opens it here", async () => {
+  const { client, answers, sent } = await forkingClient();
   const opened: string[] = [];
   (client as unknown as { select(id: string): Promise<string> }).select = async (id) => {
     opened.push(id);
@@ -214,82 +213,17 @@ test("forkTo forks the chat live onto the picked harness and model, shows pendin
   try {
     const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
     await Promise.resolve();
-    expect(shown.forkPending?.since).toBeNumber();
     expect(sent[0]).toEqual({
       method: "acp.session.fork",
-      params: { sessionId: "chat-1", live: true, harness: "codex", model: "gpt-6", cancelToken: expect.any(String) },
+      params: { sessionId: "chat-1", live: true, harness: "codex", model: "gpt-6" },
     });
     answers[0]!.resolve({ sessionId: "fork-1" });
     expect(await forked).toBe("fork-1");
-    expect(shown.forkPending).toBeUndefined();
     expect(opened).toEqual(["fork-1"]);
-
     const refused = client.forkTo({ harness: "claude" });
     await Promise.resolve();
-    expect(shown.forkPending?.since).toBeNumber();
     answers[1]!.reject(new Error("no ACP harness runs claude here"));
     await expect(refused).rejects.toThrow("no ACP harness runs claude here");
-    expect(shown.forkPending).toBeUndefined();
-  } finally {
-    client.close();
-  }
-});
-
-test("Cancel on a pending model-switch fork rejects and takes the fork back", async () => {
-  const { client, shown, answers, sent } = await forkingClient();
-  try {
-    const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
-    await Promise.resolve();
-    expect(shown.forkPending?.since).toBeNumber();
-    const token = sent[0]!.params.cancelToken;
-    expect(token).toBeString();
-    client.cancelFork();
-    expect(shown.forkPending).toBeUndefined();
-    const stop = sent.filter((call) => call.method === "_acpmux/kill");
-    expect(stop.map((call) => call.params)).toEqual([{ sessionId: "chat-1", cancelFork: true, cancelToken: token }]);
-    answers[0]!.resolve({ sessionId: "fork-1" });
-    await expect(forked).rejects.toThrow("fork cancelled");
-    const kill = sent.filter((call) => call.method === "_acpmux/kill").at(-1);
-    expect(kill?.params).toEqual({ sessionId: "fork-1", purge: true, cancelFork: true });
-  } finally {
-    client.close();
-  }
-});
-
-test("forkTo hands the fork's history tail to this page before selecting it", async () => {
-  const { client, answers } = await forkingClient();
-  const { keptTail } = await import("../tailCache");
-  const internals = client as unknown as {
-    events: { seq: number; at: number; dir: string; kind: string; msg: Record<string, unknown> }[];
-    historyExhausted: boolean;
-    attachedGeneration: number;
-    selectionGeneration: number;
-    selectedSessionId?: string;
-    select(id: string): Promise<string>;
-  };
-  internals.events = [
-    { seq: 1, at: 1000, dir: "in", kind: "user_message", msg: { text: "hello" } },
-    { seq: 2, at: 1001, dir: "mux", kind: "turn_result", msg: { status: "completed" } },
-  ];
-  internals.historyExhausted = true;
-  internals.attachedGeneration = internals.selectionGeneration;
-  let tailAtSelect: ReturnType<typeof keptTail>;
-  internals.select = async (id) => {
-    tailAtSelect = keptTail(id);
-    internals.selectedSessionId = id;
-    return id;
-  };
-  try {
-    const forked = client.forkTo({ harness: "codex", model: "gpt-6" });
-    await Promise.resolve();
-    answers[0]!.resolve({
-      sessionId: "fork-tail-1",
-      _meta: { acpmux: { forkSeq: 2, lastSeq: 3, createdAt: 2000, harness: "codex", model: "gpt-6" } },
-    });
-    expect(await forked).toBe("fork-tail-1");
-    expect(tailAtSelect?.events.map((e) => e.seq)).toEqual([1, 2]);
-    expect(tailAtSelect?.forkedThrough).toBe(2);
-    expect(tailAtSelect?.summary?.harness).toBe("codex");
   } finally {
     client.close();
   }

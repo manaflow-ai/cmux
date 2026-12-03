@@ -7,8 +7,6 @@ import {
   CLOUD_START_STALL_MS,
   CLOUD_START_STEPS,
   cloudStartWayOn,
-  SURFACE_NEXT,
-  SURFACE_WHAT,
   type CloudFolderTooBig,
   type CloudStartAsk as Ask,
   type CloudStartProgress,
@@ -30,16 +28,16 @@ import type { CloudPlanTeam, CloudPlanTeamRefusal } from "./cloudPlanTeams";
 import {
   CLOUD_PLAN_IDS,
   CLOUD_PLANS,
-  cloudPlanMachineWords,
   sizeFits,
   type CloudPlanId,
   type CloudPlanView,
   type CloudSizeLocked,
+  cloudPlanMachineWords,
 } from "./cloudPlans";
 import { useCloudPlanSubscribe, type CloudPlanSubscribeStore } from "./cloudPlanSubscribe";
 import { useGitHubPicker, type GitHubPickerStore, gitHubPickerStore, githubFullName } from "./githubRepos";
 import "./cloudStart.css";
-import { type ChecklistStep, type QuietStage, quietStage, startupChecklist, stageClock } from "./cloudStartViewModel";
+import { type ChecklistStep, startupChecklist, type QuietStage, quietStage, stageClock } from "./cloudStartViewModel";
 import { CLOUD_SIGN_IN_ANSWERS } from "./cloudSignIn";
 import { WithFacts } from "./chips/FactsHoverCard";
 
@@ -582,7 +580,6 @@ function WayOnActions({
   start: CloudStartProgress;
   handlers: {
     retry?: () => void;
-    reload?: () => void;
     "pick-folder"?: () => void;
     "no-folder"?: () => void;
     "new-cloud-chat"?: () => void;
@@ -602,9 +599,6 @@ function WayOnActions({
       case "retry":
         // retry-prompt-ok: the start prompt goes again and starts a billed Cloud machine.
         return t("retry.action");
-      case "reload":
-        // The Cloud chat opened but never drew here: the tab attaches it again; no second start.
-        return t("retry.action");
       case "pick-folder":
         return t("cloudStart.pickFolder");
       case "no-folder":
@@ -623,7 +617,7 @@ function WayOnActions({
         <button
           key={id}
           type="button"
-          className={`acpmux-cloud-ask__button${id === "retry" || id === "reload" ? " acpmux-cloud-start__retry" : ""}`}
+          className={`acpmux-cloud-ask__button${id === "retry" ? " acpmux-cloud-start__retry" : ""}`}
           data-action={id}
           {...(index === 0 ? { "data-role": "default" } : {})}
           onClick={() => run()}
@@ -711,8 +705,7 @@ export function CloudStartView({
   // it, to name the step it stopped at.
   const autoOpen = (failed && !POLICY_REFUSALS.has(start.code ?? "")) || stalled;
   const [expanded, setExpanded] = useState(autoOpen);
-  const signInRequired =
-    failed && (start.code === "not_signed_in" || start.surface?.next === "cloudSignIn") && onSignIn;
+  const signInRequired = failed && start.code === "not_signed_in" && onSignIn;
   const [signingIn, setSigningIn] = useState(false);
   const signInTitleId = useId();
   const now = usePageNow(!start.initialized && start.state !== "failed");
@@ -1032,17 +1025,7 @@ export function CloudStartView({
       {planTeamRefusal}
       {failed && !planTeamRefusal && (
         <div className="acpmux-cloud-start__failure" role="alert">
-          {start.surface && (
-            <strong className="acpmux-cloud-start__failure-what" data-what={start.surface.what}>
-              {t(SURFACE_WHAT[start.surface.what])}
-            </strong>
-          )}
           <output className="acpmux-cloud-start__status">{start.message ?? t("sandbox.failed")}</output>
-          {start.surface && (
-            <p className="acpmux-cloud-start__failure-next" data-next={start.surface.next}>
-              {t(SURFACE_NEXT[start.surface.next])}
-            </p>
-          )}
           {signInRequired && (
             <button
               type="button"
@@ -1102,7 +1085,6 @@ export function CloudStartView({
           runHereLabel={planLabels.runHere}
           handlers={{
             ...(onRetry ? { retry: onRetry } : {}),
-            reload: () => window.location.reload(),
             ...(onPickFolder ? { "pick-folder": onPickFolder } : {}),
             ...(onStartWithoutFolder ? { "no-folder": onStartWithoutFolder } : {}),
             ...(onOpenNewCloudChat ? { "new-cloud-chat": onOpenNewCloudChat } : {}),

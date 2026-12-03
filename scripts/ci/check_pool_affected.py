@@ -10,9 +10,7 @@ argument, a pipe, a git read, makes the command whole-tree, so it always runs).
 Reads run-checks-concurrently.sh's stdin (`[name]` lines, commands, comments) and writes it back with each
 unreached command prefixed `@skip `. Every command runs (nothing is prefixed) when no base is given or readable,
 when the change touches the selection itself (SELECTION_INPUTS) or more than guard_step_inputs.MAX_CHANGED paths.
-A push to the base runs every command, so a command skipped here still has a verdict on the base; a base tier run
-diffs from the newest earlier tip whose checks job passed (cmux_next_base_tier.py previous --green), so a command
-it skips passed on the same inputs there.
+A push to the base runs every command, so a command skipped here still has a verdict on the base.
 
     check_pool_affected.py --base REV [--head REV] < pool lines > marked lines
     check_pool_affected.py --whole < pool lines         # the whole-tree commands, one per line (WHOLE_BASELINE)

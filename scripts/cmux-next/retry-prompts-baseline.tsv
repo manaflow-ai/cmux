@@ -79,7 +79,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextMobileHost/IPhoneHostStrings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextNotifications/ToastActions.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextRemoteLocalhost/Strings.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/AddDeviceStrings.swift	3
-Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsentStrings.swift	4
+Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddDevice/JoinConsent.swift	4
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddMachine/AddMachineStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/AddServer/AddServerStrings.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextServer/PairInvite/PairInviteStrings.swift	1

@@ -163,7 +163,7 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
   );
   // workedLine.experiment.ts: a line that says what the turn did and how it came out.
   const outcome = workedOutcomeLabel(t, row, experimentArm(workedLine));
-  if (outcome) return outcome;
+  if (outcome !== undefined) return outcome;
   let label: ReactNode;
   if (row.previous !== undefined || row.durationMs === undefined) label = workedLabel(t, row);
   else {
@@ -172,9 +172,6 @@ function WorkedLabel({ row }: { row: AcpmuxRow }) {
     const after = (work || counts ? "" : workedCallsText(t, row)) + workedMessagesText(t, row);
     label = <TimedLabel text={(time) => t(key, { time }) + after} time={row.durationMs} />;
   }
-  // No time, no call count, nothing named (history paged in mid-turn): never an empty line over a
-  // bare chevron (asks c-f3b471c5d1, c-3868c53401).
-  if (label === "" && !work && !counts) label = t("turn.workedUntimed");
   if (counts && row.previous === undefined)
     return (
       <>
@@ -210,23 +207,9 @@ export function WorkedFor({
   controls?: string;
   onToggle: () => void;
 }) {
-  // A failed turn with nothing to fold keeps its time's line, "Failed after 6s", as words alone: no
-  // chevron, no toggle, so it never opens to nothing (turns.ts, c-763204aef8).
-  if (row.foldEmpty)
-    return (
-      <div className="cv-worked has-divider" data-alone={row.workedAlone ? "" : undefined} data-empty="">
-        <span className="cv-worked__label">
-          <WorkedLabel row={row} />
-        </span>
-      </div>
-    );
   return (
-    // The themed button (ui/Button.tsx ghost), not a bare one: the theme's hover and press fill,
-    // radius, border and shadow draw it, as every other control (Leo, 2026-11-29: "well like it just
-    // needs to be the themed interactable thing"). conversation.css keeps the line's type and height.
     <Button
-      variant="ghost"
-      size="sm"
+      bare
       type="button"
       className="cv-worked has-divider is-toggle"
       data-alone={row.workedAlone ? "" : undefined}
@@ -471,6 +454,7 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
     fork,
     forkSeq,
     forkAny,
+    tryAnotherApproach,
     retry,
     retryFailed,
     canSendPromptAgain,
@@ -687,6 +671,9 @@ export function TurnFooter({ row }: { row: AcpmuxRow }) {
               ) : (
                 <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
               ))}
+            {tryAnotherApproach && seq !== undefined && seq === forkSeq && (
+              <TryAnotherApproachButton onTry={() => tryAnotherApproach(seq)} />
+            )}
             {!messages && <PinButton rowId={row.id} />}
             {!messages && timeline.toggle}
             {!messages && text && <ReadAloudButton id={row.id} text={text} />}
@@ -975,5 +962,40 @@ function TurnFailure({
         </Button>
       )}
     </div>
+  );
+}
+
+/// Cloud's Try another approach, labelled. A machine snapshot takes a while, so the button says it
+/// is working; a refused click or a Cloud error says the fork failed (the Fork button's copy) and a
+/// second click tries again.
+function TryAnotherApproachButton({ onTry }: { onTry(): Promise<unknown> }) {
+  const t = useT();
+  const [state, setState] = useState<"idle" | "pending" | "failed">("idle");
+  const label =
+    state === "pending"
+      ? `${t("turn.tryAnotherApproach")}…`
+      : state === "failed"
+        ? t("notice.forkFailed")
+        : t("turn.tryAnotherApproach");
+  return (
+    <Button
+      bare
+      type="button"
+      className="cv-iconbtn cv-iconbtn--compact cv-turn-try-another"
+      aria-label={label}
+      aria-busy={state === "pending"}
+      data-try-state={state}
+      disabled={state === "pending"}
+      onClick={() => {
+        setState("pending");
+        onTry().then(
+          () => setState("idle"),
+          () => setState("failed"),
+        );
+      }}
+    >
+      {state === "failed" && <AlertCircle size={ROW_ICON} />}
+      {label}
+    </Button>
   );
 }

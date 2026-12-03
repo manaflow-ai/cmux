@@ -108,15 +108,9 @@ SWIFT_TEST = (
     # The sidebar layout reducer's cargo test and the pinned CCmuxAppFFI check: the workspace
     # manifest, lockfile, toolchain and cargo config, besides the crates SWIFT_JOB_INPUTS names.
     "cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock", "cmux-tui/rust-toolchain.toml", "cmux-tui/.cargo",
-    # The layout reducer step sources it for its warm target dir on a self-hosted Mac outside pull requests.
-    "scripts/ci/fleet-rust-cache.sh",
     # Read by the bundle-server-helper and signing script tests.
     "cmux-tui/crates/cmux-server-core/tests/fixtures/app-service-agent.plist", "cmux-helper.entitlements",
     "scripts/sign-cmux-bundle-helpers.sh",
-    # The reducer's cargo test sources the memory cap, which runs the other two.
-    "scripts/ci/cargo-mem-env.sh", "scripts/ci/cargo-mem-jobs.sh", "scripts/ci/cargo-giant-lock.sh",
-    # Select Xcode sets the job's deadline (#68281) that the main-thread-heavy suites stop before.
-    "scripts/ci/job_deadline.sh",
 ) + route.SWIFT_JOB_INPUTS + route.BUNDLE_INPUTS
 # generated-files-linux.sh: the generated-files steps' bodies, moved out of the workflow. toolchain-r2.sh
 # restores the bun and node both jobs build the web bundles with.
@@ -374,10 +368,7 @@ def routed_inputs(root: str, rev: str, spec: Job) -> dict[str, str]:
     input globs less its ignores, read at `rev`), plus `spec.inputs` ('-' when absent)."""
     import ci_steps
     try:
-        listed = git(root, "ls-tree", "--name-only", f"{rev}", f"ci/{ci_steps.ENTRIES}/")
-        entries = {Path(f).stem: git(root, "show", f"{rev}:{f}") for f in listed.split() if f.endswith(".toml")}
-        table = ci_steps.parse(ci_steps.merge_entries(
-            ci_steps.tomllib.loads(git(root, "show", f"{rev}:ci/steps.toml")), entries))
+        table = ci_steps.parse(ci_steps.tomllib.loads(git(root, "show", f"{rev}:ci/steps.toml")))
     except (subprocess.CalledProcessError, ValueError) as error:
         raise Unresolved(error.stderr.strip() or f"no ci/steps.toml at {rev}") from error
     step = table.steps.get(spec.routed)

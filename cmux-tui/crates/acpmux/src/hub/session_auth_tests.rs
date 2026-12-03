@@ -1,12 +1,11 @@
 use super::*;
 
 #[tokio::test]
-async fn antigravity_chat_accepts_its_own_login_and_invalidates_old_failure() {
+async fn antigravity_chat_accepts_its_gemini_login_and_invalidates_old_failure() {
     let home = tempfile::tempdir().unwrap();
-    let agy_store = home.path().join(".gemini");
     let cfg: Config = serde_json::from_value(json!({
         "harnesses": {"antigravity": {"argv": ["agy", "acp"],
-            "env": {"GEMINI_HOME": agy_store}}},
+            "env": {"GEMINI_CLI_HOME": home.path()}}},
         "store": {"mode": "memory"}
     }))
     .unwrap();
@@ -22,12 +21,11 @@ async fn antigravity_chat_accepts_its_own_login_and_invalidates_old_failure() {
     .unwrap();
     hub.install_stored_session(meta, false, false, true);
     let session = hub.resolve("agy-login").unwrap();
-    // #69330: Antigravity signs in as itself, to its own store (`GEMINI_HOME`), not as Gemini.
-    let (profile, route) = hub.login_profile(&session, "antigravity").await.unwrap();
-    assert_eq!(account_home("antigravity", &profile.env), Some(agy_store.clone()));
-    assert!(hub.login_profile(&session, "gemini").await.is_err());
+    let (profile, route) = hub.login_profile(&session, "gemini").await.unwrap();
+    let store = home.path().join(".gemini");
+    assert_eq!(account_home("gemini", &profile.env), Some(store.clone()));
     assert!(hub.login_profile(&session, "codex").await.is_err());
-    hub.login_changed("antigravity", &agy_store, route.as_deref()).await.unwrap();
+    hub.login_changed("gemini", &store, route.as_deref()).await.unwrap();
     assert!(session.meta().auth_change.is_some());
     assert_eq!(session_evidence(&session.meta()).unwrap().state, State::Unknown);
 }
@@ -281,20 +279,14 @@ fn a_target_keeps_the_home_its_profile_pins() {
 /// error; a family or global one that does not serve it is none.
 #[test]
 fn a_route_is_taken_as_a_spawn_takes_it() {
-    // A Claude-only route of the user's own (the built-in `cmux` route this used went with
-    // cmux#57348).
-    let routes = tempfile::tempdir().unwrap();
-    let dir = Some(routes.path());
-    let file = json!({"kind": "direct-api-key", "families": ["claude"], "secret": "keychain:work"});
-    routes::add(dir, "relay", &serde_json::from_value(file).unwrap(), false).unwrap();
     let chosen = |id: &str, scope: &'static str| Some((id.to_owned(), scope));
-    assert!(spawn_route_for(dir, chosen("gone", "family"), "claude").is_err());
-    assert!(spawn_route_for(dir, chosen("relay", "chat"), "codex").is_err());
-    assert!(spawn_route_for(dir, chosen("relay", "profile"), "codex").is_err());
-    assert!(matches!(spawn_route_for(dir, chosen("relay", "global"), "codex"), Ok(None)));
-    let served = spawn_route_for(dir, chosen("relay", "global"), "claude").unwrap();
-    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("relay".into(), "global")));
-    assert!(matches!(spawn_route_for(dir, None, "claude"), Ok(None)));
+    assert!(spawn_route_for(None, chosen("gone", "family"), "claude").is_err());
+    assert!(spawn_route_for(None, chosen("cmux", "chat"), "codex").is_err());
+    assert!(spawn_route_for(None, chosen("cmux", "profile"), "codex").is_err());
+    assert!(matches!(spawn_route_for(None, chosen("cmux", "global"), "codex"), Ok(None)));
+    let served = spawn_route_for(None, chosen("cmux", "global"), "claude").unwrap();
+    assert_eq!(served.map(|(r, scope)| (r.id, scope)), Some(("cmux".into(), "global")));
+    assert!(matches!(spawn_route_for(None, None, "claude"), Ok(None)));
 }
 
 #[test]

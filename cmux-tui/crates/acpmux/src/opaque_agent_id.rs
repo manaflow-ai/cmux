@@ -84,6 +84,6 @@ impl Key {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "opaque_agent_id_tests.rs"]
 mod tests;

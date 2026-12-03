@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Adopting a host after a restart reads its chat's log (`open_work`, `last_host_seq`, the
 //! remote env check, the process table). Those reads parse only the records they fold: a long
 //! log is mostly closed turns' agent output (big-red, 2026-10-27: 84 hosted chats, 30 GB of
@@ -560,7 +559,6 @@ async fn a_deferred_withdrawal_never_moves_either_adoption_cursor() {
 }
 
 /// Bytes this thread has read (Linux `rchar`): other tests' reads are not counted.
-#[cfg(target_os = "linux")]
 fn read_bytes() -> u64 {
     std::fs::read_to_string("/proc/thread-self/io")
         .ok()
@@ -572,7 +570,6 @@ fn read_bytes() -> u64 {
 
 /// The reads one adoption of host "inc" makes of `session`'s log (`hosts.rs` `adopt_held`), and
 /// what they recovered.
-#[cfg(target_os = "linux")]
 fn adopt_reads(hub: &Arc<Hub>, session: &Arc<Session>) -> String {
     let env = hub.remote_host_env_current(session, "inc");
     let after = hub.last_host_seq(session, "inc");
@@ -584,7 +581,6 @@ fn adopt_reads(hub: &Arc<Hub>, session: &Arc<Session>) -> String {
 
 /// The bytes a second adoption of the same host reads, after the host ran three more turns past
 /// the first one, from a log of `turns` closed turns before it; and the log's size.
-#[cfg(target_os = "linux")]
 async fn second_adoption_reads(turns: u64) -> (u64, u64) {
     let log = hosted_log_of(turns, UPDATES);
     let (hub, root) = hub_with(1, &log).await;
@@ -885,8 +881,8 @@ async fn a_new_hosts_adoption_resumed_from_the_unstarted_folds_matches_a_whole_r
 }
 
 /// A checkpoint saved with no host running (a daemon's load of the log) is resumed by the
-/// adoption of a host whose start the log holds after it (or nowhere), as a fold of the whole log
-/// reads it, and never by a host that started at or before it.
+/// adoption of a host whose start the log holds after it, as a fold of the whole log reads it,
+/// and never by a host that started at or before it.
 #[tokio::test]
 async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
     let incarnations = ["inc", "old", "gone", "next"];
@@ -910,10 +906,6 @@ async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
                 continue;
             };
             let point: checkpoint::Checkpoint = serde_json::from_slice(&bytes).unwrap();
-            // Its unstarted folds are its folds, written once.
-            let raw: Value = serde_json::from_slice(&bytes).unwrap();
-            assert!(raw.get("unstarted").is_none_or(Value::is_null), "log {n} split {split}");
-            assert_eq!(raw["unstartedSame"], true, "log {n} split {split}");
             for record in &log.records[split..] {
                 hub.store.append("chat0", record).unwrap();
             }
@@ -921,16 +913,13 @@ async fn a_checkpoint_saved_with_no_host_serves_the_hosts_started_after_it() {
             for (incarnation, whole) in incarnations.iter().zip(&whole) {
                 hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
                 let inputs = hub.fold_inputs(&session);
-                // Its folds are every host's that had not started by it (#58064): a host whose
-                // start the log holds after it, or none at all, resumes from it; one that started
-                // at or before it never does.
-                let started_through = log.records.iter().any(|r| {
+                let started_after = log.records.iter().any(|r| {
                     r.kind == "host_started"
-                        && r.seq <= point.seq
+                        && r.seq > point.seq
                         && r.msg["incarnation"].as_str() == Some(incarnation)
                 });
                 let used = hub.adoption_checkpoint(&session, incarnation, &inputs).is_some();
-                assert_eq!(used, !started_through, "log {n} split {split} {incarnation}");
+                assert_eq!(used, started_after, "log {n} split {split} {incarnation}");
                 resumed += usize::from(used);
                 let state = adoption_state(&hub, &session, incarnation);
                 assert_eq!(&state, whole, "log {n} split {split} {incarnation}");
@@ -1121,109 +1110,6 @@ async fn the_parsed_host_seq_read_from_the_end_is_the_fold_from_the_start() {
                 forward(&log.records, incarnation),
                 "plan {plan:?}, incarnation {incarnation}"
             );
-        }
-        hub.shutdown_all().await;
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
-
-/// A turn-end save resumes the chat's last checkpoint and reads only the records since: what
-/// decides whether it gives freed pages back (`save_checkpoint_now`), not the log's length. A
-/// trim after each minute's save of a long chat walked every arena as the chat's sends ran: a
-/// 100M chat's send p95 read 1.38x the 1M chat's. Leo, 2026-11-19: "we need to be able to have
-/// infinite chats, infinitely long chats, that sort of thing on, you know, current day hardware".
-#[tokio::test]
-async fn a_resumed_checkpoint_save_reads_only_the_records_since() {
-    let mut log = hosted_log_of(6, 2);
-    let last_start = log.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
-    log.records.truncate(last_start);
-    let split = log.records.iter().rposition(|r| r.kind == "turn_result").unwrap();
-    let split = log.records[..split].iter().rposition(|r| r.kind == "turn_result").unwrap() + 1;
-    let head = Log { records: log.records[..split].to_vec(), host_seq: 0 };
-    let (hub, root) = hub_with(1, &head).await;
-    let session = hub.resolve("chat0").unwrap();
-    hub.catch_up(&session);
-    let settled = hub.settled_seq(&session);
-    let (point, read) = hub.fold_checkpoint_reading(&session, "inc", settled);
-    assert!(read >= split as u64, "the first save reads the whole log: {read}");
-    let _ = hub.save_adoption_checkpoint(&session, point.expect("a checkpoint"));
-    for record in &log.records[split..] {
-        hub.store.append("chat0", record).unwrap();
-    }
-    session.seq.store(log.records.len() as u64, Ordering::SeqCst);
-    hub.catch_up(&session);
-    let settled = hub.settled_seq(&session);
-    let (point, read) = hub.fold_checkpoint_reading(&session, "inc", settled);
-    assert!(point.is_some());
-    assert_eq!(read, (log.records.len() - split) as u64, "a resumed save reads what followed");
-    hub.shutdown_all().await;
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-/// A chat's first checkpoint with no host running (`checkpoint_after_load`) folds the closed
-/// segments from their kind copies (`Store::scan_adoption_heads`), not every line: each host's
-/// adoption resumed from it recovers what a fold of the whole log does, and the checkpoint names
-/// its line, so the next fold seeks past it (`scan_heads_from`). Read whole, a 1 GB god chat's
-/// first start read 1.08 GB more in the background, and each later start a whole segment again
-/// (`stress::god_chat`, nightly 46249700897).
-#[tokio::test]
-async fn a_first_unstarted_checkpoint_from_the_copies_matches_a_whole_read() {
-    let incarnations = ["inc", "old", "gone", "next"];
-    let mut open = hosted_log_of(40, 2);
-    // A Claude subagent the log spawned and moved to the background in a closed turn.
-    let mut claude = hosted_log_of(40, 2);
-    let last_start = claude.records.iter().rposition(|r| r.kind == "turn_started").unwrap();
-    claude.records.truncate(last_start);
-    claude.turn(500, 1);
-    claude.update(
-        json!({"sessionUpdate": "subagent_spawned", "subagentSessionId": "kid", "name": "k"}),
-    );
-    claude.update(json!({"sessionUpdate": "subagent_progress", "subagentSessionId": "kid", "background": true}));
-    claude.end_turn(500);
-    for turn in 600..640 {
-        claude.turn(turn, 2);
-        claude.end_turn(turn);
-    }
-    open.push("mux", "stopped", json!({}), false);
-    for (n, log) in [open, claude].iter().enumerate() {
-        let root =
-            std::env::temp_dir().join(format!("acpmux-adopt-copies-{}", uuid::Uuid::now_v7()));
-        let mut cfg = Config::default();
-        cfg.store.mode = StoreMode::Local;
-        cfg.store.segment_bytes = 64 * 1024;
-        let store = crate::store::open(&cfg.store, &root).unwrap();
-        store.save(&serde_json::from_value(json!({
-            "schema": crate::store::META_SCHEMA, "id": "chat0", "name": "chat0", "harness": "claude",
-            "cwd": "/tmp", "status": "idle", "createdAt": 1, "updatedAt": 2,
-        })).unwrap()).unwrap();
-        for record in &log.records {
-            store.append("chat0", record).unwrap();
-        }
-        store.close_log("chat0");
-        drop(store);
-        let hub = Hub::new(cfg.clone(), crate::store::open(&cfg.store, &root).unwrap());
-        let session = hub.resolve("chat0").unwrap();
-        session.seq.store(log.records.last().map_or(0, |record| record.seq), Ordering::SeqCst);
-        let events = hub.store.session_dir("chat0").unwrap().join("events");
-        let segments = std::fs::read_dir(&events).unwrap().count();
-        assert!(segments > 2, "log {n}: {segments} segments, the fold reads no copy");
-        hub.catch_up(&session);
-        let whole: Vec<String> =
-            incarnations.iter().map(|i| adoption_state(&hub, &session, i)).collect();
-        let settled = hub.settled_seq(&session);
-        let point = hub.fold_unstarted(&session, settled).expect("a checkpoint");
-        assert!(point.next.is_some(), "log {n}: the checkpoint names no line to resume past");
-        hub.save_adoption_checkpoint(&session, point);
-        let bytes = hub.store.adoption_checkpoint("chat0").expect("saved");
-        let file = hub.store.session_dir("chat0").unwrap().join("adoption-checkpoint.json");
-        for (incarnation, whole) in incarnations.iter().zip(&whole) {
-            let _ = std::fs::remove_file(&file);
-            hub.store.save_adoption_checkpoint("chat0", bytes.clone()).unwrap();
-            let inputs = hub.fold_inputs(&session);
-            let used = hub.adoption_checkpoint(&session, incarnation, &inputs).is_some();
-            assert!(used || *incarnation != "next", "log {n}: the next host did not resume");
-            let state = adoption_state(&hub, &session, incarnation);
-            assert_eq!(&state, whole, "log {n} {incarnation}");
         }
         hub.shutdown_all().await;
         let _ = std::fs::remove_dir_all(&root);

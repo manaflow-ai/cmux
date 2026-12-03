@@ -21,9 +21,9 @@ mod fold;
 mod page;
 mod serve;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod bench;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 pub use fold::{Patch, Row, RowHead, RowKind, RowTable};

@@ -188,7 +188,7 @@ final class OnboardingService {
     private func leaveTopPageForSignIn() { if let window = services.windows.active, let page = window.shownTopPage, window.leaveTopPage() { pageLeftForSignIn = pageLeftForSignIn ?? page } }
 
     /// Home's Set Up cmux card (``FirstRunSetup``): what a first run offers, in place of the first-run windows.
-    private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none, cardHeld: { [weak self] in self?.chief.holdsWelcome == true })
+    private(set) lazy var setup = FirstRunSetup(skipsOnboarding: services.environment.launchSteps == .none)
 
     /// Meet Chief (``ChiefOnboarding``): a fresh install's first look at Chief, in its chat (no window: no `--onboarding` needed).
     private(set) lazy var chief = ChiefOnboarding(defaults: .standard, settings: HomeChiefOnboardingSettings { [weak services] in services?.settings },
@@ -198,7 +198,7 @@ final class OnboardingService {
     func firstRunRoute(isFirstRun: Bool) -> FirstRunSetup.Route? {
         guard services.environment.launchSteps == .firstRun else { return nil }
         let route = setup.route(isFirstRun: isFirstRun, replacedKeys: [CLIInstallHandlers.offeredAtLaunchKey], screenReader: NSWorkspace.shared.isVoiceOverEnabled)
-        if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; self.services.daemon.logger.notice("first run: isFirstRun=\(isFirstRun, privacy: .public) route=\(String(describing: route), privacy: .public) meetChief=\(self.chief.shows, privacy: .public)"); return route // why a launch drew no card (goal next-first-run-setup, walk 46246494182)
+        if route == .startCard { DebugTimings.markLaunch("first_run.setup_card_shown") }; return route
     }
     /// After it (``AppEnvironment/launchSteps``): for `.windows` the first-run windows, then this Mac's first launch is finished.
     func showFirstRunSteps(_ route: FirstRunSetup.Route?, isFirstRun: Bool) async {

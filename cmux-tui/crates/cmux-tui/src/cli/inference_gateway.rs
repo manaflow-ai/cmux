@@ -293,8 +293,6 @@ pub(super) fn parse(
         .or_else(|| env("CMUX_CLOUD_API_URL"))
         .ok_or("--api (or CMUX_CLOUD_API_URL) names the cmux API")?;
     let api = secure_origin(&api)?;
-    // The person named this API (--api or CMUX_CLOUD_API_URL); a redirect off it is still checked.
-    cmux_egress::allow_named(&api);
     if enable_once.is_some() && !personal {
         return Err("--enable-once turns your own gateway on; it goes with --personal".into());
     }
@@ -339,8 +337,6 @@ pub(super) fn parse(
                     return Err("--upstream must be https, or plain http to this computer or a private network".into());
                 }
             }
-            // The person named this upstream (--upstream); a redirect off it is still checked.
-            cmux_egress::allow_named(url.as_str());
             Upstream::Proxy { base: base.trim_end_matches('/').to_owned(), key_file }
         }
         (Some(auth), None) => {
@@ -631,17 +627,13 @@ async fn stopping(stop: &mut watch::Receiver<bool>) {
     }
 }
 
-/// The client every upstream (provider) call goes out on.
-fn upstream_client() -> reqwest::Result<reqwest::Client> {
-    cmux_egress::client_builder("cmux_tui::cli::inference_gateway")
+async fn serve(options: Options, mut stop: watch::Receiver<bool>) -> i32 {
+    let http = match cmux_egress::client_builder("cmux_tui::cli::inference_gateway")
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(15))
         .user_agent(concat!("cmux-inference-gateway/", env!("CARGO_PKG_VERSION")))
         .build()
-}
-
-async fn serve(options: Options, mut stop: watch::Receiver<bool>) -> i32 {
-    let http = match upstream_client() {
+    {
         Ok(http) => http,
         Err(error) => {
             log(&format!("cannot make an HTTP client: {error}"));
@@ -1143,47 +1135,11 @@ async fn admitted(
 
 /// Seconds, uniform in 1..=`max`: full jitter, so the calls a busy gateway turned away do not all come back at once.
 fn jitter_s(max: u64) -> u64 {
-    1 + random_u64() % max.max(1)
-}
-
-fn random_u64() -> u64 {
     use std::hash::{BuildHasher as _, Hasher as _};
     // RandomState is seeded at random per instance: enough for a jitter, with no new dependency.
     let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
     hasher.write_u128(SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos());
-    hasher.finish()
-}
-
-/// How many times one call is sent again after the provider answered it 529 (overloaded), before any of that
-/// answer reaches the machine. Passed through, two 529s go to the agent's own backoff, which can wait minutes before
-/// sending again (one first reply took 274 s where the send took 12.5 s). A second try a second or two later is what
-/// the provider asks for; minutes are not.
-const UPSTREAM_RETRIES: u32 = 3;
-/// The wait before each such retry: uniform in this range (ms), so calls the provider shed do not return at once.
-const UPSTREAM_RETRY_WAIT_MS: std::ops::RangeInclusive<u64> = 500..=2500;
-/// No retry starts past this much of the call's own time: past it the 529 goes to the machine, whose agent waits it out.
-// timeout: a cap on starting more retries, not on the call; past it the 529 goes to the machine, whose agent waits it out.
-const UPSTREAM_RETRY_BUDGET: Duration = Duration::from_secs(10);
-
-/// The wait before sending a call again whose provider answered `status`, after `retries` retries and `elapsed`
-/// of the call; `None` passes the answer through. Only an overloaded answer (529) is sent again: it carries no
-/// turn yet, and the same request is what the provider asks for. Every other status is the machine's to read.
-fn upstream_retry_wait(status: u16, retries: u32, elapsed: Duration) -> Option<Duration> {
-    if status != 529 || retries >= UPSTREAM_RETRIES {
-        return None;
-    }
-    let (lo, hi) = (*UPSTREAM_RETRY_WAIT_MS.start(), *UPSTREAM_RETRY_WAIT_MS.end());
-    let wait = Duration::from_millis(lo + random_u64() % (hi - lo + 1));
-    (elapsed + wait <= UPSTREAM_RETRY_BUDGET).then_some(wait)
-}
-
-/// The Retry-After an overloaded (529) answer passes to the machine: at most the gateway's own busy bound, so a
-/// provider asking for minutes does not park the turn for minutes; the agent's own backoff still applies.
-fn answer_retry_after(status: u16, value: &str) -> String {
-    match value.trim().parse::<u64>() {
-        Ok(s) if status == 529 && s > BUSY_RETRY_AFTER_MAX_S => BUSY_RETRY_AFTER_MAX_S.to_string(),
-        _ => value.to_owned(),
-    }
+    1 + hasher.finish() % max.max(1)
 }
 
 /// A busy gateway's answer, as frames: a 529 head with Retry-After, the Anthropic-shaped `overloaded_error`
@@ -1236,39 +1192,16 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
         .map(|(_, v)| printable(v))
         .unwrap_or_else(|| "-".into());
     let path = log_path(&call.path);
-    let mut retries = 0;
-    let response = loop {
-        let tried = Instant::now();
-        let response = match upstream.call(&call).await {
-            Ok(response) => response,
-            Err((code, message)) => {
-                log(&format!(
-                    "{machine} {} {path} -> {code} ({} ms)",
-                    printable(&call.method),
-                    started.elapsed().as_millis()
-                ));
-                return send(tx, &error_frame(id, code, &message)).await;
-            }
-        };
-        let status = response.status().as_u16();
-        let Some(wait) = upstream_retry_wait(status, retries, started.elapsed()) else {
-            break response;
-        };
-        retries += 1;
-        // The call line's `-> STATUS (TOTAL ms` shape; the provider's own Retry-After, so the log shows what it asked for.
-        let asked = response
-            .headers()
-            .get("retry-after")
-            .and_then(|v| v.to_str().ok())
-            .map_or_else(|| "none".to_owned(), printable);
-        drop(response);
-        log(&format!(
-            "{machine} {} {path} -> {status} ({} ms, retry-after {asked}, sending again in {} ms, retry {retries} of {UPSTREAM_RETRIES}, at {taken_at})",
-            printable(&call.method),
-            tried.elapsed().as_millis(),
-            wait.as_millis(),
-        ));
-        tokio::time::sleep(wait).await;
+    let response = match upstream.call(&call).await {
+        Ok(response) => response,
+        Err((code, message)) => {
+            log(&format!(
+                "{machine} {} {path} -> {code} ({} ms)",
+                printable(&call.method),
+                started.elapsed().as_millis()
+            ));
+            return send(tx, &error_frame(id, code, &message)).await;
+        }
     };
     // The provider's head: a pool that holds its head until the first content (sr2) makes this the time to first token.
     let head_ms = started.elapsed().as_millis();
@@ -1277,9 +1210,7 @@ async fn answer(upstream: &Provider, id: &str, call: Pending, tx: &mpsc::Sender<
     let mut headers = serde_json::Map::new();
     for name in ANSWER_HEADERS {
         if let Some(v) = response.headers().get(*name).and_then(|v| v.to_str().ok()) {
-            let v =
-                if *name == "retry-after" { answer_retry_after(status, v) } else { v.to_owned() };
-            headers.insert((*name).to_owned(), Value::String(v));
+            headers.insert((*name).to_owned(), Value::String(v.to_owned()));
         }
     }
     send(tx, &json!({"v": 1, "t": "head", "id": id, "status": status, "headers": headers})).await;

@@ -33,24 +33,24 @@ pub(super) fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": WAIT,
-            "description": "Wait until other sessions (any here or on a peer, not only yours) end their turn or need an answer; returns each one's state and last reply. Returns on the first unless all; a call blocks at most 50 s, so call again while timedOut. Use it after send instead of polling.",
+            "description": "Wait until other sessions (any on this machine or a peer, not only ones you started) end their turn or need an answer, and return each one's state and last reply. Returns on the first unless all is true; a call blocks at most 50 s, so call again while timedOut. Use it after send instead of polling.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_SESSIONS, "description": "Names, ids or host/name (as ls lists them)."},
-                    "all": {"type": "boolean", "description": "Wait for every one, not the first."},
-                    "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Give up after this long (default and most: 50)."}
+                    "sessions": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": MAX_SESSIONS, "description": "The sessions: names, ids or host/name (as ls lists them)."},
+                    "all": {"type": "boolean", "description": "Wait for every one, not just the first (default false)."},
+                    "timeoutSeconds": {"type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECS, "description": "Give up after this many seconds (default and most: 50)."}
                 },
                 "required": ["sessions"]
             }
         }),
         json!({
             "name": CANCEL,
-            "description": "Stop another session's running turn, as its Stop button does: its queued messages stay queued and it can be messaged at once. For a session you did not start (stop_session stops your own sub-sessions); never your own chat.",
+            "description": "Stop another session's running turn, as its Stop button does: its queued messages stay queued, and it can be messaged again at once. Use it for a session you did not start (stop_session stops your own sub-sessions); never your own chat.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": {"type": "string", "description": "Its name, id or host/name (as ls lists them)."}
+                    "name": {"type": "string", "description": "The session: its name, id or host/name (as ls lists them)."}
                 },
                 "required": ["name"]
             }

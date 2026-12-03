@@ -71,9 +71,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private let tuiHeaderRule = CALayer()
     /// Rows `tuiHeader` shows now (0: hidden).
     private(set) var tuiHeaderRows = 0
-    /// Points under the header rows it also covers: a body row cut by its edge.
-    private(set) var tuiHeaderCover: CGFloat = 0
-    private let tuiHeaderCoverLayer = CALayer()
     /// Clips the area's height (`tuiHost`): rows the surface shifts above it
     /// (the cursor row kept on screen while a taller grid is fed behind the
     /// held still) never show in the sub-row band over row 1. As wide as
@@ -109,12 +106,21 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var composerHost: UIHostingController<TerminalComposer>!
     /// The Jump to bottom row, the stack's top row (CMUX-10).
     private var jumpRowHost: UIHostingController<TerminalJumpToBottomRow>!
+    /// The top strip: the last line sent, a tap back to it (`TerminalLastSentStrip`).
+    private var lastSentHost: UIHostingController<TerminalLastSentStrip>!
+    private var lastSentTop: NSLayoutConstraint!
+    /// The last line sent from this page and where it went (`TerminalLastSent`).
+    private var lastSent: TerminalLastSent?
+    /// The landed row's brief mark after a strip tap.
+    private let lastSentFlash = UIView()
     /// Until then a tap on the shell neither focuses nor opens: the tap that
-    /// just hit Jump to bottom hid it, and a second tap where it was is not a
-    /// tap into the terminal or the composer (Leo, 2026-11-23: "having that
-    /// click not also register as me somehow tapping into that chat box of the
-    /// terminal").
+    /// just hit Jump to bottom or the top strip hid it, and a second tap where
+    /// it was is not a tap into the terminal or the composer (Leo, 2026-11-23:
+    /// "having that click not also register as me somehow tapping into that
+    /// chat box of the terminal").
     private var shellTapQuietUntil: CFTimeInterval = 0
+    /// The strip's own glide runs: the strip stays hidden until it lands.
+    private var jumpingToLastSent = false
     static let shellTapQuiet: CFTimeInterval = 0.6
     var tuiHeight: NSLayoutConstraint!
     /// The terminal's background from the area's last row down to the
@@ -183,7 +189,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     var tuiPanStartX: CGFloat = 0
     /// Until when output still pans to the cursor's column: input pans before
     /// its echo arrives, so the echo (a typed character, Enter's new line, a
-    /// paste) pans again when it is drawn (a mirror wider than the page).
+    /// paste) pans again when it is drawn (Wide, task: pan follows typing).
     private var followColumnUntil: CFTimeInterval = 0
     /// How long after input its echo still pans to the cursor.
     static let followColumnWindow: CFTimeInterval = 1.0
@@ -229,6 +235,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var tapStoppedScroll = false
     /// A vertical drag in a full-screen app scrolls the app (T-SCROLL-12).
     let tuiScroll = TerminalTUIScrollController()
+    /// Leo, 2026-11-23: a full-screen app's row jumps while the finger scrolls it.
+    let tuiSmoother = TerminalTUISmoother()
     /// A plain scroll over the app's history the phone keeps (Leo, 2026-11-24).
     let tuiReader = TerminalTUIReader()
     /// The alternate screen at the Mac's grid, zoomed and panned (`TerminalViewController+Zoom`).
@@ -294,7 +302,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// Jump to bottom's animated scroll, while it runs (CMUX-10).
     private var glide: BottomGlide?
     /// What the dock shows (key row, composer) and the soft keyboard's state.
-    private var dock = TerminalDockVisibility()
+    private var dock = TerminalDockVisibility(tuck: ComposerTuck.current)
+    /// Rows at the document's end that only repeat the harness's status (its input box, footer,
+    /// spinner), tucked under the composer while it is in use (`ComposerTuck`): the page's
+    /// bottom edge moves down by them, so no row of the conversation moves.
+    private(set) var tuckedRows = 0
+    /// The harness's status rows at the document's end, tucked or not (the numbers' base).
+    private(set) var harnessChromeRows = 0
+    #if DEBUG
+    /// `-cmux-mobile-tuck-probe`: a UI test reads the tuck here (`TerminalComposerTuckUITests`).
+    private let tuckProbe = UIView(frame: CGRect(x: 0, y: 0, width: 1, height: 1))
+    #endif
     /// The old grid's rows, kept on the composer until the Mac's replay at
     /// the page's new rows is in (`TerminalTUIGridHold`). The soft keyboard
     /// never changes the rows (`TerminalGridSizing`); a chrome change does.
@@ -443,7 +461,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     private var lastGapOffsetY: CGFloat?
     private var resizeSettle = TerminalResizeSettle()
     private var settleTask: Task<Void, Never>?
-    /// Hide Toolbar: the key row's height is 0.
+    /// The key row is folded (keyboard down, or Hide Toolbar): its height is 0.
     private var keyRowCollapsed: NSLayoutConstraint!
     /// The composer is closed or hidden: its height is 0.
     private var composerCollapsed: NSLayoutConstraint!
@@ -498,6 +516,9 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let base = theme.backgroundColor
         view.backgroundColor = base
         overrideUserInterfaceStyle = theme.interfaceStyle
+        composerHost?.overrideUserInterfaceStyle = theme.interfaceStyle
+        jumpRowHost?.overrideUserInterfaceStyle = theme.interfaceStyle
+        lastSentHost?.overrideUserInterfaceStyle = theme.interfaceStyle
         bottomBacking.backgroundColor = base
         tuiBelowCover.backgroundColor = base
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
@@ -613,7 +634,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         tuiHeader.layer.contentsGravity = .resize
         tuiHeader.layer.masksToBounds = true
         tuiHeaderRule.backgroundColor = UIColor.separator.cgColor
-        tuiHeader.layer.addSublayer(tuiHeaderCoverLayer)
         tuiHeader.layer.addSublayer(tuiHeaderRule)
         view.insertSubview(tuiHeader, aboveSubview: tuiClip)
         hostGridNote.font = UIFont.preferredFont(forTextStyle: .caption2)
@@ -631,6 +651,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         hostGridNote.isAccessibilityElement = true
         hostGridNote.accessibilityTraits = .staticText
         hostGridNote.accessibilityIdentifier = "terminal.hostGridNote"
+        #if DEBUG
+        if CommandLine.arguments.contains("-cmux-mobile-tuck-probe") {
+            tuckProbe.isAccessibilityElement = true
+            tuckProbe.accessibilityIdentifier = "terminal.tuckProbe"
+            tuckProbe.accessibilityLabel = "tuck"
+            tuckProbe.accessibilityValue = "inUse=false"
+            view.addSubview(tuckProbe)
+        }
+        #endif
         hostGridNote.layer.cornerCurve = .continuous
         // Over the primary screen's rows and the TUI; the dock (added below) covers it.
         view.addSubview(hostGridNote)
@@ -638,6 +667,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let keyBar = UIHostingController(rootView: TerminalKeyBar(model: model))
         let composer = UIHostingController(rootView: TerminalComposer(model: model))
         let jumpRow = UIHostingController(rootView: TerminalJumpToBottomRow(model: model))
+        installLastSentStrip()
         keyBar.safeAreaRegions = []
         composer.safeAreaRegions = []
         jumpRow.safeAreaRegions = []
@@ -645,12 +675,17 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // composer (in light mode inside a workspace they drew light glass
         // over the black grid).
         keyBar.overrideUserInterfaceStyle = .dark
-        composer.overrideUserInterfaceStyle = .dark
-        jumpRow.overrideUserInterfaceStyle = .dark
+        // The composer fills with the terminal theme's background (Leo,
+        // 2026-11-22: "dont draw unnecessary attention by making it light"),
+        // so its text and hairline take the theme's look, light or dark.
+        composer.overrideUserInterfaceStyle = terminalInterfaceStyle
+        // The pills take the theme too (`TerminalPillLook`): their glass and
+        // hairline follow its light or dark look.
+        jumpRow.overrideUserInterfaceStyle = terminalInterfaceStyle
         composer.sizingOptions = [.intrinsicContentSize]
         jumpRow.sizingOptions = [.intrinsicContentSize]
         bottomStack.addSubview(keyBarClip)
-        for host in [keyBar as UIViewController, composer, jumpRow] {
+        for host in [keyBar as UIViewController, composer] {
             host.view.backgroundColor = .clear
             host.view.translatesAutoresizingMaskIntoConstraints = false
             addChild(host)
@@ -661,6 +696,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         composerHost = composer
         jumpRowHost = jumpRow
         bottomStack.jumpRow = jumpRow.view
+        // The 8 pt between the key row and the composer focuses the composer,
+        // so a finger landing short of the field never reaches a key or the
+        // terminal (Leo, 2026-11-25: "When I tap the composer at certain points
+        // it treats it as if I also simultaneously tapped one of the combo buttons").
+        bottomStack.keyRow = keyBarClip
+        bottomStack.composer = composer.view
+        bottomStack.onGapTap = { [weak self] in self?.model.focusComposer() }
         // Not clipped: the keys' glass lifts past the row on touch. Hide
         // Toolbar folds the row by hiding it, and unfolding fades it in
         // (`dockChanged`), so it never draws over the composer while it grows.
@@ -670,14 +712,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         NavigationPopExclusion.shared.exclude(keyBarClip)
         keyBarClip.translatesAutoresizingMaskIntoConstraints = false
         bottomStack.translatesAutoresizingMaskIntoConstraints = false
-        // The terminal background under the whole bottom chrome, from the
-        // composer card's top to the page's bottom: rows scrolled under it are
-        // not legible between and below the toolbar pills or at the
-        // composer's corners (R1-2). Above the card the soft edge fades.
+        // Keep the theme backing behind the rows, so the composer's native
+        // glass refracts live scrollback instead of sampling a flat fill.
+        // The soft scroll edge and regular glass provide chrome contrast;
+        // full-screen apps retain their separate tuiClip/tuiBelowCover.
         bottomBacking.backgroundColor = terminalBackground
         bottomBacking.isUserInteractionEnabled = false
         bottomBacking.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(bottomBacking)
+        view.insertSubview(bottomBacking, belowSubview: scrollView)
         let base = terminalBackground
         bottomFade.gradient.colors = [base.withAlphaComponent(0).cgColor, base.cgColor]
         bottomFade.isUserInteractionEnabled = false
@@ -685,6 +727,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         bottomFade.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(bottomFade)
         view.addSubview(bottomStack)
+        // Jump to bottom floats over the page's last rows, just above the
+        // stack, and takes no space (Leo, 2026-11-23: "bring it back down to
+        // where it was"). Its host is its tap target's size.
+        jumpRow.view.backgroundColor = .clear
+        jumpRow.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(jumpRow)
+        view.addSubview(jumpRow.view)
+        jumpRow.didMove(toParent: self)
+        NavigationPopExclusion.shared.exclude(jumpRow.view)
         // The bottom soft edge follows the composer like a system toolbar.
         let edge = UIScrollEdgeElementContainerInteraction()
         edge.scrollView = scrollView
@@ -808,12 +859,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             stackRestingLimit,
             // Rest on the chrome's line when nothing pins the stack higher.
             prioritized(bottomStack.bottomAnchor.constraint(equalTo: view.bottomAnchor), .defaultLow),
-            jumpRow.view.topAnchor.constraint(equalTo: bottomStack.topAnchor),
-            jumpRow.view.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
-            jumpRow.view.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
-            // Empty, the row has no intrinsic height; this keeps it at 0 pt.
-            prioritized(jumpRow.view.heightAnchor.constraint(equalToConstant: 0), .fittingSizeLevel),
-            keyBarClip.topAnchor.constraint(equalTo: jumpRow.view.bottomAnchor),
+            jumpRow.view.bottomAnchor.constraint(equalTo: bottomStack.topAnchor),
+            jumpRow.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            jumpRow.view.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
+            keyBarClip.topAnchor.constraint(equalTo: bottomStack.topAnchor),
             keyBarClip.leadingAnchor.constraint(equalTo: bottomStack.leadingAnchor),
             keyBarClip.trailingAnchor.constraint(equalTo: bottomStack.trailingAnchor),
             prioritized(keyBarClip.heightAnchor.constraint(equalToConstant: TerminalDockMetrics.keyRowHeight), .defaultHigh),
@@ -898,8 +947,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // 2026-11-14: "all I did was navigate away and then it showed
             // this, but I didn't type anything"). A scroll's wheel reports, a
             // tap's click report, a key release and Ghostty's replies to
-            // terminal queries go only while attached and never make the
-            // "Keys typed while your Mac was unreachable" notice.
+            // terminal queries go only while attached and are never held for a reattach.
             if surface.isEncodingUserInput {
                 model.session.send(data)
                 // The launch marks' key: one the session took (not refused, not held for a
@@ -1001,7 +1049,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     @objc private func returnProbeTick(_ link: CADisplayLink) {
         guard let probe = returnProbe else { return link.invalidate() }
-        let phoneWidth = model.isTUI || (appliedHostColumns ?? hostLayout.phoneColumns) == hostLayout.phoneColumns
+        let phoneWidth = model.isTUI || (appliedHostColumns ?? hostLayout.ownColumns) == hostLayout.ownColumns
         let right = phoneWidth && freezeView == nil && !replayGate.isReplaying && output.isEmpty && !feedInFlight
         let elapsed = link.timestamp - probe.start
         guard right || elapsed > 5 else { return }
@@ -1179,6 +1227,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         super.viewIsAppearing(animated)
         registerEdgeEffectScrollView()
         #if DEBUG
+        ComposerProof.start(self, screen: "terminal")
         frameLog.start()
         TerminalScrollBench.install(self)
         #endif
@@ -1202,6 +1251,8 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// for the document and insets as they are now. Called after layout and
     /// after each processed output batch, so at most once per display frame.
     private func applyScroll(fromOutput: Bool = false) {
+        // Output and placement move the sent row on or off screen.
+        defer { updateLastSentStrip() }
         // A deceleration stopped by a touch that never became a drag ends no
         // gesture: settle it here.
         if scroll.isInteracting, !scrollView.isTracking, !scrollView.isDragging, !scrollView.isDecelerating,
@@ -1296,13 +1347,38 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         guard chrome == .embedded, insets != embeddedInsets else { return }
         embeddedInsets = insets
         tuiTop.constant = insets.top
-        // Solid under the status bar, then an 18 pt fade that ends at the top
-        // inset; at rest, solid down to the first whole row (`TerminalStatusScrim`).
-        updateStatusScrim()
+        applyStatusScrim()
         // The composer rests 8 pt above the toolbar capsule, like a tab
         // accessory; the 8 pt below the (hidden) key bar are inside the stack.
         stackRestingLimit.constant = -(insets.bottom - 8)
         view.setNeedsLayout()
+    }
+
+    /// Embedded: where the page's chrome ends this frame (`TerminalTabPage.chromeTop`). A
+    /// collapsed top bar's is above `embeddedInsets.top`; the grid stays at the inset (its
+    /// rows never change with the bar) and the scrim shrinks to this, so the band the bar
+    /// gave back shows the rows under it, not a solid strip under the pill.
+    private var embeddedChromeTop: CGFloat?
+
+    /// The chrome's line moved (the top bar collapsed or expanded).
+    func needsChromeTop(_ top: CGFloat) -> Bool {
+        chrome == .embedded && embeddedChromeTop != top
+    }
+
+    func setChromeTop(_ top: CGFloat) {
+        guard chrome == .embedded else { return }
+        embeddedChromeTop = top
+        applyStatusScrim()
+        view.setNeedsLayout()
+    }
+
+    /// Solid under the chrome, then an 18 pt fade that ends at its line: row 0
+    /// at rest is at full brightness, and only rows scrolled up under the
+    /// chrome fade (R1-5).
+    private func applyStatusScrim() {
+        let top = min(embeddedChromeTop ?? embeddedInsets.top, embeddedInsets.top)
+        statusScrimHeight?.constant = top
+        if top > 18 { statusScrim.gradient.locations = [0, NSNumber(value: Double((top - 18) / top)), 1] }
     }
 
     /// Top of the content area (under the navigation bar or the status bar).
@@ -1373,7 +1449,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let held = tuiGridHold.heldRows
         let shown = appliedHostRows ?? model.session.remoteRows
         let pending = resizeSettle.pending?.rows == tuiRows || (claimedTUIRows == tuiRows && shown != tuiRows)
-        tuiGridHold.replayed(rows: shown, page: tuiRows, claimPending: model.isTUI && pending)
+        tuiGridHold.replayed(rows: shown, page: tuiRows, claimPending: model.isTUI && !model.session.preservesHostGrid && pending)
         if tuiGridHold.heldRows == nil {
             tuiGridHoldExpiry?.cancel()
             tuiGridHoldExpiry = nil
@@ -1469,6 +1545,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     }
 
     private func sendResize(_ size: TerminalResizeSettle.Size, why: String) {
+        if model.session.preservesHostGrid {
+            // Remember the viewport without expecting a Mac resize or its replay.
+            // An equal grid is still the Mac's, including after rotation.
+            model.session.resize(columns: size.columns, rows: size.rows)
+            return
+        }
         #if DEBUG
         // Counted so a typing test can show a keystroke sends the Mac no resize (ComposerTypingLagUITests).
         InputLatencyTrace.shared?.sample("terminal_resize_sent", ms: 0)
@@ -1528,33 +1610,28 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         applyScroll()
     }
 
-    /// The Jump to bottom row's SwiftUI height changed: the stack and the
-    /// page's insets follow in this pass, like the composer card's.
+    /// The Jump to bottom pill's SwiftUI size changed: its floating host
+    /// follows in this pass. The page's insets do not: it takes no space.
     func jumpRowHeightChanged(_ height: CGFloat) {
         guard let host = jumpRowHost else { return }
         host.view.invalidateIntrinsicContentSize()
         host.view.setNeedsLayout()
-        view.setNeedsLayout()
         view.layoutIfNeeded()
-        updateBottomBacking()
-        applyScroll()
     }
 
-    /// The Jump to bottom button's tap target moved, in the row's own
-    /// coordinates (`.null` while hidden). Touches in the row outside it go
-    /// to the terminal (`TerminalBottomStack`).
-    func jumpTargetChanged(_ frame: CGRect) {
-        bottomStack.jumpTarget = frame
-    }
-
-    private var jumpRowHeight: CGFloat { jumpRowHost?.view.bounds.height ?? 0 }
-
-    /// The solid background under the stack shows while any row of it does:
-    /// the key row, the composer, or the Jump to bottom pill (with Hide
-    /// Toolbar on, the pill alone; without it the scrolled rows drew under the
-    /// pill's glass, CMUX-10 review).
+    /// The solid background under the stack shows while a row of it does:
+    /// the key row or the composer. Jump to bottom draws its own opaque fill
+    /// and adds none (Leo, 2026-11-23: "dont add blur there").
     private func updateBottomBacking() {
-        bottomBacking.isHidden = !dock.showsKeyRow && !dock.showsComposer && jumpRowHeight == 0
+        bottomBacking.isHidden = !dock.showsKeyRow && !dock.showsComposer
+    }
+
+    /// Where the rows end: the stack's top, less the attachment strip's reach
+    /// above the field's own height. The strip draws over the rows behind it;
+    /// adding or removing attachments moves no row (Leo, 2026-11-23: "no
+    /// shift, nothing.").
+    private var contentBottomEdge: CGFloat {
+        bottomStack.frame.minY + (dock.showsComposer ? model.composerField.stripOverlap : 0)
     }
 
     private var composerGrowth: CGFloat {
@@ -1673,6 +1750,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         frameLog.stop()
         #endif
         panFrames.finish()
+        tuiSmoother.reset()
         stopBlankWatch()
         stopFollowFallback()
         if chrome == .embedded, let image = snapshot() { model.snapshot = image }
@@ -1680,12 +1758,77 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
 
     /// The terminal or the composer gained or lost focus.
     func inputFocusChanged() {
-        // The key row shows with or without focus (classic); nothing to fold.
+        // The key row follows the soft keyboard (`keyRowFollowsKeyboard`), and tucks while the
+        // composer is in use (`ComposerTuck`): measured now, applied by the keyboard's own
+        // animation when it comes with one.
+        let inUse = model.composerFocused || (!model.composerText.isEmpty && !model.surfaceFocused)
+        guard inUse != dock.composerInUse else { return }
+        let showedKeyRow = dock.showsKeyRow
+        dock.composerInUse = inUse
+        outputSinceProbe = true
+        updateDocument()
+        measureTuck()
+        if dock.showsKeyRow != showedKeyRow { dockChanged(fadesInKeyRow: false) }
+        view.setNeedsLayout()
+    }
+
+    /// The harness rows to tuck at the document's end (`harness_tuck`, in Rust), and whether
+    /// the harness asks a question: read only while the composer is in use, from the Mac's
+    /// screen rows.
+    private func measureTuck() {
+        var rows = 0
+        var prompt = false
+        if dock.composerInUse, !model.isTUI, !documentPinsHostGrid, let document,
+           tuckHarness(program: model.programName) != nil {
+            let screenTop = max(0, scrollbar.total - (feedHostRows ?? surface.grid.rows))
+            let reader = rowReader
+            let texts = (screenTop..<max(screenTop, scrollbar.total)).map { reader.text(TerminalAbsoluteRow($0)) ?? "" }
+            let tuck = harnessTuck(program: model.programName, rows: texts)
+            prompt = tuck.prompt
+            if let from = tuck.tuckFrom {
+                // At least one row of the document stays above the composer.
+                rows = max(0, min(document.endRow - (screenTop + Int(from)), document.rowCount - 1))
+            }
+        }
+        let showedKeyRow = dock.showsKeyRow
+        dock.harnessPrompt = prompt
+        harnessChromeRows = rows
+        if !dock.tucksHarnessRows { rows = 0 }
+        if dock.showsKeyRow != showedKeyRow { dockChanged(fadesInKeyRow: true) }
+        updateTuckProbe()
+        guard rows != tuckedRows else { return }
+        tuckedRows = rows
+        view.setNeedsLayout()
+    }
+
+    /// DEBUG: the tuck and the rows the conversation gets between the toolbar and the composer.
+    private func updateTuckProbe() {
+        #if DEBUG
+        guard tuckProbe.superview != nil, cell.height > 0 else { return }
+        // The composer's top, not the tucked rows' bottom edge under it.
+        let composerInset = scrollView.contentInset.bottom + CGFloat(tuckedRows) * cell.height
+        let page = scrollView.bounds.height - scrollView.contentInset.top - composerInset
+        let pageRows = Int(floor(page / cell.height + 0.01))
+        let shown = pageRows - (harnessChromeRows - tuckedRows)
+        tuckProbe.accessibilityValue = "inUse=\(dock.composerInUse) prompt=\(dock.harnessPrompt) keys=\(dock.showsKeyRow) chrome=\(harnessChromeRows) tucked=\(tuckedRows) conversation=\(shown)"
+        #endif
+    }
+
+    /// The key row rides the soft keyboard (`TerminalDockVisibility.showsKeyRow`):
+    /// when a keyboard notification changed whether it shows, its slot opens
+    /// or closes with the keyboard's movement, with no extra fade.
+    private func keyRowFollowsKeyboard(showedKeyRow: Bool) {
+        guard dock.showsKeyRow != showedKeyRow else { return }
+        dockChanged(fadesInKeyRow: false)
     }
 
     /// The model's composer or Hide Toolbar state changed: fold or unfold the
     /// key row and the composer, reflowed over 0.25 s (classic's dock).
     func dockChanged() {
+        dockChanged(fadesInKeyRow: true)
+    }
+
+    private func dockChanged(fadesInKeyRow: Bool) {
         dock.chromeHidden = model.chromeHidden
         dock.composerPresented = model.composerPresented
         guard keyRowCollapsed != nil else { return }
@@ -1696,7 +1839,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let revealsKeyRow = keyBarClip.isHidden && dock.showsKeyRow
         keyBarClip.isHidden = !dock.showsKeyRow
         // Unfolding: the row fades in once its slot is open, never over the composer.
-        if revealsKeyRow { keyBarClip.alpha = 0 }
+        if revealsKeyRow, fadesInKeyRow { keyBarClip.alpha = 0 }
         composerHost.view.isHidden = !dock.showsComposer
         updateBottomBacking()
         view.setNeedsLayout()
@@ -1758,6 +1901,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 CATransaction.setCompletionBlock { [weak self] in self?.trace("commit") }
             }
             #endif
+            // The page as last seen, fed first (the output queue is ordered): the surface is
+            // live before the attach, scrolls and takes keys (they wait for it). The Mac's
+            // replay, a full reset first, replaces it.
+            if let seed = model.takeSeed(columns: surface.grid.columns) { surface.feed(seed) }
             #if DEBUG
             // Offline duress (cmux-next-ios/design/duress-sim.md): its history goes in before the
             // session's own output, so what the session draws stays at the bottom.
@@ -1768,6 +1915,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             if model.demoFinalColumns != nil { startSettleProbe() }
             #endif
         }
+    }
+
+    /// The page's saved copy came after its first layout (``TerminalModel/takesLateSeed``): fed
+    /// now, so the surface shows it live (scrolls, takes keys) instead of a cover. The Mac's
+    /// replay, a full reset first, replaces it on attach.
+    func seedIfStillBlank() {
+        guard started, surface.surface != nil, model.takesLateSeed, let seed = model.takeSeed() else { return }
+        surface.feed(seed)
     }
 
     #if DEBUG
@@ -1844,6 +1999,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let full = surface.screenText() { parts.append("screenText.lines=\(full.split(separator: "\n", omittingEmptySubsequences: false).count)") }
         return parts.joined(separator: " | ")
     }
+
+    /// The bench's content position (points): where the rows were drawn this frame, the page's
+    /// scroll offset on the primary screen, the full-screen app's presented rows on the alternate one.
+    var debugContentY: CGFloat { model.isTUI ? tuiSmoother.contentY : -scrollView.contentOffset.y }
+    /// The bench's row height (points).
+    var debugRowHeight: CGFloat { cell.height }
 
     /// DEBUG diagnostics for the demo timeline.
     var debugState: String {
@@ -2178,7 +2339,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
                 replayHold.gridTaken()
                 appliedHostColumns = columns
                 appliedHostRows = rows
-                if !model.isTUI, columns != hostLayout.phoneColumns {
+                if !model.isTUI, columns != hostLayout.ownColumns {
                     model.wideGridsShown += 1
                     sizingLog.notice("wide grid on the primary screen: \(columns, privacy: .public) columns (phone \(self.hostLayout.phoneColumns, privacy: .public))")
                 }
@@ -2340,6 +2501,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         copyMode.shiftRows(by: -rows)
         selection.shiftRows(by: -rows)
         finder.shiftRows(by: -rows)
+        lastSent?.shiftRows(by: -rows)
         copyModeRows = nil
     }
 
@@ -2773,7 +2935,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             }
             if model.isTUI { finder.rowsReplaced() }
         case .bell:
-            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            CmuxMobileTheme.standard.haptics.impact(.light, intensity: 1)
         }
     }
 
@@ -2829,7 +2991,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // and a still of the whole page cost 10-15 ms on the frame the
         // keyboard stopped (the held replay's reset, step f97802b9).
         let areaStill = model.isTUI && !pageWide && !output.leavesAlternateScreen
-        let source: UIView = areaStill ? tuiHost : view
         // The grid's host, whose height is the grid's (not the clip's, which
         // animates with the keyboard: a still of it mid-animation is drawn at
         // the clip's end size, its grid a few points off the moving composer),
@@ -2837,12 +2998,12 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let wide = CGRect(x: -Self.sidePadding, y: 0, width: tuiHost.bounds.width + 2 * Self.sidePadding, height: tuiHost.bounds.height)
         guard let snapshot = measured("hold-frame-snapshot", {
             areaStill ? tuiHost.resizableSnapshotView(from: wide, afterScreenUpdates: false, withCapInsets: .zero)
-                : view.snapshotView(afterScreenUpdates: false)
+                : snapshotTerminalPage()
         }) else { return }
         snapshot.isUserInteractionEnabled = false
-        if source === view {
+        if !areaStill {
             snapshot.frame = view.bounds
-            view.insertSubview(snapshot, belowSubview: bottomBacking)
+            view.insertSubview(snapshot, belowSubview: bottomFade)
         } else {
             // In the grid's own host, where it was taken, top-pinned with it:
             // the host stands at the toolbar's edge while the composer moves.
@@ -2947,6 +3108,20 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         holdAwaitsReset = false
     }
 
+    /// Hold only the presented terminal content. A full view snapshot also
+    /// contains the old composer and key row, which would show through the
+    /// live glass after the keyboard moves it. Use the visible host rather
+    /// than model.isTUI: an alternate-screen exit can still be showing TUI.
+    private func snapshotTerminalPage() -> UIView? {
+        let source: UIView = tuiClip.isHidden ? scrollView : tuiClip
+        guard let still = source.snapshotView(afterScreenUpdates: false) else { return nil }
+        let page = UIView(frame: view.bounds)
+        page.backgroundColor = terminalBackground
+        still.frame = source.convert(source.bounds, to: view)
+        page.addSubview(still)
+        return page
+    }
+
     /// The app left (false) or is coming back to (true) the foreground.
     ///
     /// Leo, 2026-11-12: "when i load in it show me uncompact then squish". The
@@ -2958,7 +3133,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     func appActiveChanged(_ active: Bool) {
         guard active else {
             backgroundStill = view.window != nil && !hostLayout.differsFromPhone
-                ? view.snapshotView(afterScreenUpdates: false) : nil
+                ? snapshotTerminalPage() : nil
             return
         }
         // Back in the foreground: UIKit posted no hide for a keyboard that
@@ -2970,7 +3145,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         sizingLog.notice("foreground: the Mac's grid is not the phone's; the page from before holds until the reclaim's replay")
         still.frame = view.bounds
         still.isUserInteractionEnabled = false
-        view.insertSubview(still, belowSubview: bottomBacking)
+        view.insertSubview(still, belowSubview: bottomFade)
         freezeView = still
         freezeBatches = 0
         placedSinceHold = false
@@ -3050,13 +3225,14 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // down). Showing or closing the keyboard insets the grid instead of
         // resizing the Mac's PTY (`TerminalGridSizing`).
         let newTUIRows = TerminalGridSizing(cellHeight: cellHeight).rows(restingStackTop: restingStackTop, chromeTop: chromeTop)
-        // The phone claims its own grid; only the rendering follows the Mac's.
-        let columns = layout.phoneColumns
+        // The phone claims its own grid (the page's width, or Wide's); only
+        // the rendering follows the Mac's.
+        let columns = layout.ownColumns
         // Only a rows-only change (a chrome change: Hide Toolbar, a tab's
         // insets; never the soft keyboard) is held: a new width (a rotation)
         // shows the page's grid, letterboxed or shifted to the cursor as it
         // is, until the Mac redraws.
-        if newTUIRows != tuiRows, model.isTUI, tuiRows > 0, columns == gridColumns {
+        if newTUIRows != tuiRows, model.isTUI, !model.session.preservesHostGrid, tuiRows > 0, columns == gridColumns {
             tuiGridHold.rowsChanged(from: tuiRows, to: newTUIRows, shownRows: appliedHostRows ?? model.session.remoteRows)
             armGridHoldExpiry()
         }
@@ -3073,12 +3249,15 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // Insets: content starts under the toolbar and ends above the composer.
         let top = chromeTop
         // The last row rests 8 pt above the composer card (SPEC M3).
-        var bottom = TerminalDocumentLayout.bottomInset(pageHeight: bounds.height, composerTop: bottomStack.frame.minY)
+        var bottom = TerminalDocumentLayout.bottomInset(pageHeight: bounds.height, composerTop: contentBottomEdge)
         // A grid shorter than the page pins to the top: its last row rests
         // above the letterbox, not on the composer.
         let pins = pinsHostGrid
         if pins, let pinned = hostLayout.pinnedBottomInset(pageHeight: bounds.height, top: top) {
             bottom = max(bottom, pinned)
+        } else {
+            // The harness's status rows go under the composer while it is in use (`ComposerTuck`).
+            bottom -= CGFloat(tuckedRows) * cell.height
         }
         if pins != documentPinsHostGrid {
             // The pin came or went (the Mac's rows, the keyboard): measure the document again now.
@@ -3087,11 +3266,13 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             updateDocument()
         }
         let insets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+        defer { updateTuckProbe() }
         if scrollView.contentInset != insets {
             let previousOffset = scrollView.contentOffset.y
             scrollView.contentInset = insets
-            defer { updateStatusScrim() }
-            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: bottom, right: 0)
+            // The indicator ends at the composer, tucked rows or not.
+            let indicatorBottom = pins ? bottom : bottom + CGFloat(tuckedRows) * cell.height
+            scrollView.verticalScrollIndicatorInsets = UIEdgeInsets(top: top, left: 0, bottom: indicatorBottom, right: 0)
             if following || dragPinsToComposer, !model.isTUI {
                 // Rides the keyboard: the offset changes inside the keyboard's
                 // animation; the surface covers both ends of it.
@@ -3141,20 +3322,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if let document { setContentHeight(document.contentHeight(cellHeight: cell.height)) }
         // Ghostty rewraps at the new columns: the next update measures the rows again.
         outputSinceProbe = true
-    }
-
-    /// The embedded status scrim's reach and fade for the page's offset now.
-    private func updateStatusScrim() {
-        guard chrome == .embedded, statusScrim.superview != nil, let heightConstraint = statusScrimHeight else { return }
-        let top = embeddedInsets.top
-        let shape = TerminalStatusScrim.shape(
-            topInset: top, contentYAtInset: scrollView.contentOffset.y + top, rowHeight: cell.height,
-            resting: !model.isTUI && scrollView.contentOffset.y >= maxOffsetY - 0.5)
-        let locations = shape.locations.map { NSNumber(value: $0) }
-        guard heightConstraint.constant != shape.height || statusScrim.gradient.locations != locations else { return }
-        heightConstraint.constant = shape.height
-        statusScrim.gradient.locations = locations
-        if groundInstalled { scrimGround.setFade(alphas: [1, 1, 0], locations: locations) }
     }
 
     private var maxOffsetY: CGFloat {
@@ -3236,6 +3403,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let next = endHold.hold(measured, totalRows: scrollbar.total, cursorRow: cursor, screenTopRow: screenTop)
         guard next != document else {
             positionHostGridNote()
+            if dock.composerInUse { measureTuck() }
             return
         }
         let shift = CGFloat(next.originRow - originRow) * cell.height
@@ -3251,6 +3419,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             tuiSelection.redraw()
             finder.redraw()
         }
+        if dock.composerInUse { measureTuck() }
         // The scroll model places the rows: the bottom when following, the
         // anchored rows when reading, nothing while a finger owns the page.
         applyScroll(fromOutput: true)
@@ -3383,6 +3552,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if model.isTUI, freezeView != nil, heldFrameMayGo() { unfreeze() }
         // The pinned header shows the frame just presented, in this transaction.
         if tuiHeaderRows > 0 { applyTUIHeader() }
+        if model.isTUI { tuiSmoother.presented() }
         guard !model.isTUI, cell.height > 0 else { return }
         let scale = view.window?.screen.scale ?? surface.renderScale
         let rowPixels = Int((cell.height * scale).rounded())
@@ -3693,6 +3863,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             tuiReader.close()
             tuiSelection.clear()
             tuiScroll.stopMomentum()
+            tuiSmoother.reset()
             endGridHold(layout: false)
             apply(replayHold.cancel(), pageWide: true)
             scrollView.isScrollEnabled = true
@@ -3768,7 +3939,6 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             return
         }
         updateViewport(visibleMinY: scrollView.contentOffset.y)
-        updateStatusScrim()
         if !settingOffset { scroll.scrolled(offsetY: scrollView.contentOffset.y, bottomOffsetY: maxOffsetY) }
         if cell.height > 0 {
             // A rotation's re-wrap keeps the lines being read (the projection).
@@ -3839,6 +4009,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // away from the prompt (verify/jump-button.md).
         setScrollButton(visible: scrollButtonVisibility.update(
             offsetY: scrollView.contentOffset.y, minOffsetY: -scrollView.contentInset.top, maxOffsetY: maxOffsetY))
+        updateLastSentStrip()
     }
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
@@ -3969,7 +4140,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         let visible = requested && !following && glide == nil
         guard model.isScrolledUp != visible else { return }
         model.isScrolledUp = visible
-        // The stack's top row shows Jump to bottom (`TerminalJumpToBottomRow`).
+        // Jump to bottom floats above the stack (`TerminalJumpToBottomRow`).
         // A hide is laid out now, in this transaction, so the frame that
         // shows the moved rows never still draws the row (round 11 N4: 4 of
         // 250 jumps drew it on the first moved frame; SwiftUI's own pass
@@ -4124,13 +4295,161 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         terminalTapped()
     }
 
-    /// Jump to bottom was tapped: the shell takes no tap for a moment.
+    /// A tap on the shell's rows: a web link opens where it can be reached (a public page on
+    /// this iPhone, a dev server on the Mac); anywhere else the terminal takes the keyboard.
+    /// The top strip, over the rows just under the status bar (or the
+    /// navigation bar), centered and as wide as its capsule: the rest of the
+    /// top edge stays the page's, and the status bar keeps its own tap.
+    private func installLastSentStrip() {
+        let host = UIHostingController(rootView: TerminalLastSentStrip(model: model))
+        host.safeAreaRegions = []
+        host.sizingOptions = [.intrinsicContentSize]
+        host.overrideUserInterfaceStyle = terminalInterfaceStyle
+        host.view.backgroundColor = .clear
+        host.view.translatesAutoresizingMaskIntoConstraints = false
+        addChild(host)
+        view.addSubview(host.view)
+        host.didMove(toParent: self)
+        // Above the status scrim (zPosition 1), below the dock's sheets.
+        host.view.layer.zPosition = 2
+        NavigationPopExclusion.shared.exclude(host.view)
+        lastSentTop = host.view.topAnchor.constraint(equalTo: view.topAnchor)
+        NSLayoutConstraint.activate([
+            lastSentTop,
+            host.view.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+            host.view.widthAnchor.constraint(lessThanOrEqualTo: view.widthAnchor),
+        ])
+        lastSentHost = host
+        lastSentFlash.isUserInteractionEnabled = false
+        lastSentFlash.backgroundColor = UIColor.systemYellow.withAlphaComponent(0.28)
+        lastSentFlash.layer.cornerRadius = 3
+        lastSentFlash.alpha = 0
+        lastSentFlash.isAccessibilityElement = true
+        lastSentFlash.accessibilityLabel = String(localized: "Last sent")
+        lastSentFlash.accessibilityIdentifier = "terminal.lastSentHighlight"
+        scrollView.addSubview(lastSentFlash)
+    }
+
+    /// A line went from the composer or voice: the top strip can bring it
+    /// back. The cursor's row now is where the program echoes it.
+    func noteSent(_ text: String) {
+        let cursor = surface.cursorViewportRow.map {
+            viewportTracker.cursorRow(viewportRow: $0, reportedOffset: scrollbar.offset, totalRows: scrollbar.total,
+                                      gridRows: surface.grid.rows)
+        }
+        guard let sent = TerminalLastSent(text: text, row: cursor) else { return }
+        lastSent = sent
+        updateLastSentStrip()
+    }
+
+    /// The rows on screen between the top chrome and the dock.
+    private var rowsBetweenChrome: Range<Int>? {
+        guard let document, cell.height > 0 else { return nil }
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let bottom = scrollView.contentOffset.y + scrollView.bounds.height - scrollView.adjustedContentInset.bottom
+        let first = document.row(atContentY: top + cell.height / 2, cellHeight: cell.height)
+        let last = document.row(atContentY: max(top, bottom - cell.height / 2), cellHeight: cell.height)
+        return first..<max(first, last + 1)
+    }
+
+    /// Shows the strip while the sent row is off screen; places it under the top chrome.
+    private func updateLastSentStrip() {
+        guard let host = lastSentHost else { return }
+        if lastSentTop.constant != chromeTop { lastSentTop.constant = chromeTop }
+        var text: String?
+        if let lastSent, let visible = rowsBetweenChrome, !jumpingToLastSent,
+           TerminalLastSent.stripShows(row: lastSent.row, visibleRows: visible, isTUI: model.isTUI) {
+            text = lastSent.preview
+        }
+        guard model.lastSentStripText != text else { return }
+        model.lastSentStripText = text
+        if text == nil {
+            UIView.performWithoutAnimation {
+                host.view.invalidateIntrinsicContentSize()
+                host.view.setNeedsLayout()
+            }
+        }
+    }
+
+    /// The top strip's tap: the sent row found again by its text (else its
+    /// row), placed one row under the top chrome over a short glide, then
+    /// marked for a moment.
+    /// Jump to bottom or the top strip was tapped: the shell takes no tap for a moment.
     func quietShellTaps() {
         shellTapQuietUntil = CACurrentMediaTime() + Self.shellTapQuiet
     }
 
-    /// A tap on the shell's rows: a web link opens where it can be reached (a public page on
-    /// this iPhone, a dev server on the Mac); anywhere else the terminal takes the keyboard.
+    func jumpToLastSent() {
+        quietShellTaps()
+        guard var sent = lastSent, !model.isTUI, let document, cell.height > 0 else { return }
+        let screen = surface.screenRows()
+        let row = screen.flatMap { sent.locate(in: $0.rows) } ?? sent.row.flatMap { document.originRow..<document.endRow ~= $0 ? $0 : nil }
+        guard let row else { return }
+        sent.found(at: row)
+        lastSent = sent
+        model.session.noteInteraction()
+        dropPendingRestore()
+        fling?.stop()
+        fling = nil
+        stopGlide()
+        settingOffset = true
+        scrollView.haltScrollMomentum()
+        settingOffset = false
+        let top = max(document.originRow, row - 1)
+        let topY = document.contentY(ofRow: top, cellHeight: cell.height) - scrollView.adjustedContentInset.top
+        jumpingToLastSent = true
+        let land: () -> Void = { [weak self] in
+            guard let self else { return }
+            self.jumpingToLastSent = false
+            guard let document = self.document else { return }
+            if topY >= self.maxOffsetY - 0.5 {
+                self.scroll.jumpToBottom()
+            } else {
+                self.scroll.reveal(row: top, delta: topY - document.contentY(ofRow: top, cellHeight: self.cell.height))
+            }
+            self.placesFromReport = false
+            self.applyScroll()
+            self.updateLastSentStrip()
+            self.flashRow(row)
+        }
+        model.lastSentStripText = nil
+        let target = min(max(topY, -scrollView.adjustedContentInset.top), maxOffsetY)
+        guard !UIAccessibility.isReduceMotionEnabled, abs(target - scrollView.contentOffset.y) > cell.height else { return land() }
+        scroll.began()
+        let viewport = max(scrollView.bounds.height, 1)
+        let animator = BottomGlide(
+            scrollView: scrollView,
+            bottom: { target },
+            maxDistance: viewport * BottomGlide.maxViewports,
+            covered: { [weak self] y in self?.targetCovered(y) ?? true },
+            prepare: { [weak self] y in self?.updateViewport(visibleMinY: y) })
+        animator.onEnd = { [weak self] in
+            guard let self, glide === animator else { return }
+            glide = nil
+            land()
+        }
+        // A drag or Jump to bottom that stops this glide gives the strip back.
+        animator.onCancel = { [weak self] in self?.jumpingToLastSent = false }
+        glide = animator
+        animator.start()
+        #if DEBUG
+        sizingLog.notice("scroll: jump to last sent row \(row, privacy: .public), glide from \(Int(self.scrollView.contentOffset.y), privacy: .public) to \(Int(target), privacy: .public)")
+        #endif
+    }
+
+    /// The landed row lights up and fades (about a second).
+    private func flashRow(_ row: Int) {
+        guard let document, cell.height > 0 else { return }
+        lastSentFlash.layer.removeAllAnimations()
+        lastSentFlash.frame = CGRect(x: 2, y: document.contentY(ofRow: row, cellHeight: cell.height) - 1,
+                                     width: max(0, scrollView.bounds.width - 4), height: cell.height + 2)
+        scrollView.bringSubviewToFront(lastSentFlash)
+        lastSentFlash.alpha = 1
+        UIView.animate(withDuration: 0.9, delay: 0.5, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.lastSentFlash.alpha = 0
+        }
+    }
+
     @objc private func shellTapped(_ tap: UITapGestureRecognizer) {
         if !tapStoppedScroll, selection.selection == nil, tuiSelection.selection == nil, !model.isTUI,
            let url = shellLink(at: tap.location(in: scrollView)) {
@@ -4538,7 +4857,7 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             // The reader scrolls itself while it is open; a zoomed grid pans under one finger.
             return model.isTUI && surface.superview === tuiHost && !tuiReader.isOpen && !tuiZoomActive
         }
-        // Settings → Terminal → Plain Scroll in Full-Screen Apps (off by default: line-by-line wheel scroll).
+        // Settings → Terminal → Plain Scroll in Full-Screen Apps (on by default; off keeps line-by-line wheel scroll).
         tuiScroll.readerOpens = { [weak self] in
             CmuxMobilePreferences.terminalPlainScroll() && self?.openTUIReader() == true
         }
@@ -4561,11 +4880,22 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
             guard let self, cell.height > 0 else { return dy }
             let rows = Double(dy / cell.height)
             let forward = model.session.panHeldRows(rows)
+            // Painted here: the smoother glides these rows as it does the app's.
+            if forward != rows { tuiSmoother.wheelSent() }
             return forward == rows ? dy : CGFloat(forward) * cell.height
         }
-        #if DEBUG
-        tuiScroll.wheelSent = { [weak self] in self?.rttLog.wheelSent() }
-        #endif
+        tuiScroll.wheelSent = { [weak self] in
+            guard let self else { return }
+            tuiSmoother.wheelSent()
+            #if DEBUG
+            rttLog.wheelSent()
+            #endif
+        }
+        tuiSmoother.geometry = { [weak self] in
+            guard let self, model.isTUI, surface.superview === tuiHost, cell.height > 0 else { return nil }
+            let scale = view.window?.screen.scale ?? surface.renderScale
+            return (surface, cell.height, scale, max(tuiRows, feedHostRows ?? 0))
+        }
         tuiScroll.install(in: tuiClip, surface: surface, tap: tuiTap)
     }
 
@@ -4713,8 +5043,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         // In this app's points (an iPhone app on an iPad gets the iPad's keyboard in iPad points).
         let frame = keyboardDock.keyboardFrame(notified: notified, showing: true)
         let screen = view.window?.screen.bounds ?? UIScreen.main.bounds
+        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillShow(visibleHeight: max(0, screen.intersection(frame).height))
         setKeyBar(visible: dock.softKeyboard == .shown, note: note)
+        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
 
@@ -4724,8 +5056,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
         if CommandLine.arguments.contains("-CmuxMobileTermLog") { NSLog("mobileterm kbd willHide t=%.3f first=%d", CACurrentMediaTime(), surface.isFirstResponder ? 1 : 0) }
         startKeyboardProbe(showing: false)
         #endif
+        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillHide()
         setKeyBar(visible: false, note: note)
+        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         measured("keyboard-will") { keyboardWillMove(note) }
     }
 
@@ -4760,8 +5094,10 @@ final class TerminalViewController: UIViewController, UIScrollViewDelegate {
     /// hide): the dock's guide is already back at rest; the key row's
     /// keyboard glyph, a TUI's rows and the saved frame follow as after a hide.
     private func keyboardDropped() {
+        let showedKeyRow = dock.showsKeyRow
         dock.keyboardWillHide()
         dock.keyboardDidHide()
+        keyRowFollowsKeyboard(showedKeyRow: showedKeyRow)
         if model.keyboardVisible { model.keyboardVisible = false }
         // As keyboardDidHide: output held while the keyboard moved goes out.
         keyboardStopped()
@@ -4956,18 +5292,50 @@ final class DisplayLinkProxy: NSObject {
 /// weird dead zones in the jump to bottom in terminal... dont add blur
 /// there"). Before, those touches hit the row's host or the stack and did
 /// nothing: about 200 pt of a 402 pt iPhone's width, 56 pt tall. Nothing is
-/// drawn there for this (no blur, no new backing).
+/// drawn there for this (no blur, no new backing). Since the pill floats in
+/// a host the size of its target, above the stack (#52323), no row spans
+/// the width; this stays a guard should a row of the stack return.
 final class TerminalBottomStack: UIView {
     /// The Jump to bottom row's host view.
     weak var jumpRow: UIView?
     /// The button's tap target in `jumpRow`'s coordinates; `.null` while hidden.
     var jumpTarget: CGRect = .null
 
+    /// The key row's clip view and the composer's host view: the band
+    /// between them (`TerminalDockMetrics.keyRowGap`) is the composer's.
+    weak var keyRow: UIView?
+    weak var composer: UIView?
+    /// A tap in that band: focus the composer.
+    var onGapTap: (() -> Void)?
+
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         guard let hit = super.hitTest(point, with: event) else { return nil }
+        if hit === self, let gap = composerGap, gap.contains(point) { return self }
         guard let row = jumpRow, hit === self || hit === row || hit.isDescendant(of: row) else { return hit }
         let inRow = convert(point, to: row)
         return Self.passesThrough(inRow, rowBounds: row.bounds, target: jumpTarget) ? nil : hit
+    }
+
+    /// The band between a shown key row and a shown composer, full width, in
+    /// the stack's coordinates; nil when either is hidden or they touch.
+    var composerGap: CGRect? {
+        guard let keyRow, let composer, !keyRow.isHidden, keyRow.alpha > 0.01, !composer.isHidden else { return nil }
+        return Self.gap(below: keyRow.frame, above: composer.frame, width: bounds.width)
+    }
+
+    nonisolated static func gap(below keyRow: CGRect, above composer: CGRect, width: CGFloat) -> CGRect? {
+        let top = keyRow.maxY, bottom = composer.minY
+        guard bottom > top else { return nil }
+        return CGRect(x: 0, y: top, width: width, height: bottom - top)
+    }
+
+    override func touchesEnded(_ touches: Set<UITouch>, with event: UIEvent?) {
+        if let touch = touches.first, touch.view === self, let gap = composerGap,
+           gap.insetBy(dx: 0, dy: -2).contains(touch.location(in: self)) {
+            onGapTap?()
+            return
+        }
+        super.touchesEnded(touches, with: event)
     }
 
     /// A point in the row (row coordinates) outside the button's target is
@@ -5015,8 +5383,39 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         return TerminalHostGridLayout(viewportWidth: view.bounds.width - 2 * Self.sidePadding, cell: cell,
                                       scale: view.window?.screen.scale ?? surface.renderScale, hostColumns: remoteColumns,
                                       hostRows: remoteColumns == nil ? nil : appliedHostRows ?? model.session.remoteRows,
-                                      visibleRows: tuiGridHold.rows(page: tuiRows))
+                                      visibleRows: tuiGridHold.rows(page: tuiRows),
+                                      wideColumns: model.wideOutput ? TerminalHostGridLayout.defaultWideColumns : nil)
     }
+
+    /// Wide turned on or off (`TerminalModel.setWide`): the page claims the
+    /// new grid (`layoutTerminal`, settled like any resize), the mirror takes
+    /// its width now and the page pans sideways while it is wider. Off, the
+    /// page goes back to its leading edge.
+    func wideChanged() {
+        let layout = hostLayout
+        sizingLog.notice("wide \(self.model.wideOutput ? "on" : "off", privacy: .public): \(layout.ownColumns, privacy: .public) columns (page \(layout.phoneColumns, privacy: .public))")
+        if !model.wideOutput {
+            tuiPanX = 0
+            scrollView.contentOffset.x = 0
+        }
+        view.setNeedsLayout()
+        view.layoutIfNeeded()
+        applyTUIPlacement()
+    }
+
+    #if DEBUG
+    /// The sideways state for the `wide` demo (TerminalWideOutputUITests):
+    /// the mirror's columns, the phone's, the pan, the furthest it pans and
+    /// the last column on screen. `key=N` words.
+    var wideProbe: String {
+        let layout = hostLayout
+        let x = model.isTUI ? tuiPanX : scrollView.contentOffset.x
+        let last = cell.width > 0 ? Int(floor((x + layout.viewportWidth) / cell.width)) : 0
+        let first = cell.width > 0 ? Int(floor(x / cell.width)) : 0
+        let cursor = cell.width > 0 ? surface.visibleCursorCell.map { Int(floor(($0.minX - surface.gridPadding.x) / cell.width)) } : nil
+        return "cols=\(surface.grid.columns) phone=\(layout.phoneColumns) panX=\(Int(x)) maxPanX=\(Int(layout.maxPanX)) firstCol=\(first) lastCol=\(last) cursorCol=\(cursor ?? -1) tui=\(model.isTUI)"
+    }
+    #endif
 
     /// The page's scrollable width: the mirror plus its side padding.
     var contentWidth: CGFloat {
@@ -5130,7 +5529,6 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
                 tuiClip.bounds.origin.y = -placement.lift
             }
             tuiHeaderRows = placement.headerRows
-            tuiHeaderCover = placement.headerCover
             applyTUIHeader()
         }
         positionHostGridNote()
@@ -5149,20 +5547,13 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         guard rows > 0, !tuiClip.isHidden, cell.height > 0, surface.superview === tuiHost,
               let frameLayer = surface.layer.sublayers?.first, let contents = frameLayer.contents,
               frameLayer.bounds.width > 0, frameLayer.bounds.height > 0 else {
-            if !tuiHeader.isHidden {
-                tuiHeader.isHidden = true
-                // The corner chip sits under a shown header: it moves back up.
-                positionHostGridNote()
-            }
+            if !tuiHeader.isHidden { tuiHeader.isHidden = true }
             if !headerGround.isHidden { headerGround.isHidden = true }
             tuiHeader.layer.contents = nil
             return
         }
         let width = max(0, tuiClip.frame.width - 2 * Self.sidePadding)
-        // The header's rows, then the visible part of a body row its edge cuts,
-        // painted over in the terminal's background (`tuiHeaderCover`).
-        let rowsHeight = CGFloat(rows) * cell.height
-        let height = rowsHeight + min(tuiHeaderCover, cell.height)
+        let height = CGFloat(rows) * cell.height
         let frame = CGRect(x: tuiClip.frame.minX + Self.sidePadding, y: tuiClip.frame.minY, width: width, height: height)
         // The host's first rows, where they would sit unclipped: host point
         // (x, y) is surface point (x, y) - surface.frame.origin, then the
@@ -5183,21 +5574,14 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         tuiHeader.layer.contents = contents
         tuiHeader.layer.contentsRect = unit
         let hairline = 1 / (view.window?.screen.scale ?? surface.renderScale)
-        tuiHeaderCoverLayer.frame = CGRect(x: 0, y: rowsHeight, width: width, height: height - rowsHeight)
-        tuiHeaderCoverLayer.backgroundColor = surface.backgroundColor?.cgColor
-        tuiHeaderCoverLayer.isHidden = height <= rowsHeight
         tuiHeaderRule.frame = CGRect(x: 0, y: height - hairline, width: width, height: hairline)
         CATransaction.commit()
-        if tuiHeader.isHidden {
-            tuiHeader.isHidden = false
-            // First shown on a present after the placement ran: the corner
-            // chip moves under it now, not on the next scroll frame.
-            positionHostGridNote()
-        }
+        if tuiHeader.isHidden { tuiHeader.isHidden = false }
     }
 
     /// The Mac's grid is the phone's own, as sent or still on its way.
     var hostGridIsPhonesOwn: Bool {
+        guard !model.session.preservesHostGrid else { return false }
         guard let columns = appliedHostColumns ?? model.session.remoteColumns, let rows = feedHostRows else { return true }
         let grid = TerminalResizeSettle.Size(columns: columns, rows: rows)
         // The grid before the last send is the phone's only while no other
@@ -5268,13 +5652,7 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         case .none:
             break
         case .corner(let size):
-            // Under the pinned header (the top exception), not over it: a Mac
-            // grid taller than the phone pins its first rows at the area's top
-            // (#53958), and the chip drawn at that top covered the header's own
-            // rows, the clash Leo saw (2026-11-29: "there's an extra row above
-            // and the thing clashes").
-            let header = model.isTUI && !tuiHeader.isHidden ? tuiHeader.frame.height : 0
-            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + header + 4, width: size.width, height: size.height)
+            frame = CGRect(x: view.bounds.width - Self.sidePadding - size.width, y: areaTop + 4, width: size.width, height: size.height)
         case .letterbox(let gridHeight, let offset):
             let gridBottom: CGFloat?
             if model.isTUI {
@@ -5320,22 +5698,24 @@ extension TerminalViewController: @MainActor UIGestureRecognizerDelegate {
         }
     }
 
-    /// The touch is on or just around Jump to bottom's tap target while it
-    /// shows: a near miss is not a tap into the terminal or the composer.
-    /// The target, not its row: beside it the row is the terminal's (#52472).
-    private func nearJumpToBottom(_ touch: UITouch) -> Bool {
-        guard let row = jumpRowHost?.view, !row.isHidden, !bottomStack.jumpTarget.isNull else { return false }
+    /// The touch is on or just around Jump to bottom or the top strip while
+    /// they show: a near miss is not a tap into the terminal or the composer.
+    private func nearShellButton(_ touch: UITouch) -> Bool {
         let margin = TerminalJumpToBottomRow.nearMissMargin
-        let frame = row.convert(bottomStack.jumpTarget, to: view).insetBy(dx: -margin, dy: -margin)
-        return frame.contains(touch.location(in: view))
+        for host in [jumpRowHost?.view, lastSentHost?.view] {
+            guard let host, host.bounds.height > 0, !host.isHidden else { continue }
+            let frame = host.convert(host.bounds, to: view).insetBy(dx: -margin, dy: -margin)
+            if frame.contains(touch.location(in: view)) { return true }
+        }
+        return false
     }
 
     /// A tap on the shell notes whether it landed on a moving scroll (that tap only stops it).
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
         if gestureRecognizer === shellTap {
-            // Just after a Jump to bottom tap, or near the pill while it
-            // shows: not a tap into the terminal (no focus, no keyboard).
-            if CACurrentMediaTime() < shellTapQuietUntil || nearJumpToBottom(touch) { return false }
+            // Just after a Jump to bottom or top strip tap, or near the pill
+            // while it shows: not a tap into the terminal (no focus, no keyboard).
+            if CACurrentMediaTime() < shellTapQuietUntil || nearShellButton(touch) { return false }
             tapStoppedScroll = fling != nil || glide != nil || scrollView.isDecelerating
         }
         return true
@@ -5386,6 +5766,8 @@ final class BottomGlide {
     private var waited = 0
     private var link: CADisplayLink?
     var onEnd: (() -> Void)?
+    /// Called by `cancel` (the top strip's glide gives its strip back).
+    var onCancel: (() -> Void)?
 
     init(scrollView: UIScrollView, bottom: @escaping () -> CGFloat, maxDistance: CGFloat,
          covered: @escaping (CGFloat) -> Bool, prepare: @escaping (CGFloat) -> Void) {
@@ -5421,11 +5803,15 @@ final class BottomGlide {
         link?.invalidate()
         link = nil
         onEnd = nil
+        let cancelled = onCancel
+        onCancel = nil
+        cancelled?()
     }
 
     private func finish() {
         link?.invalidate()
         link = nil
+        onCancel = nil
         let end = onEnd
         onEnd = nil
         end?()
@@ -5520,4 +5906,22 @@ final class FlingAnimator {
         if abs(velocity) < 8 { stop() }
     }
 }
+
+#if DEBUG
+/// `-cmux-mobile-composer-proof`: the composer's cap and the strip's zero shift
+/// (`ComposerProof`, ComposerHeightCapUITests).
+extension TerminalViewController: ComposerProofHost {
+    var proofView: UIView { view }
+    var proofCardFrame: CGRect { composerHost.view.convert(composerHost.view.bounds, to: nil) }
+    var proofContentY: CGFloat? { scrollView.convert(CGPoint.zero, to: nil).y }
+    func proofSetText(_ text: String) { model.composerText = text }
+    func proofSetAttachments(_ count: Int) {
+        model.attachments = (0..<count).map { ComposerAttachment(kind: .file, name: "proof-\($0).log", byteCount: 4_096) }
+    }
+    func proofSetKeyboard(_ up: Bool) {
+        if up { model.focusComposer() } else { view.endEditing(true) }
+    }
+    var proofField: ComposerReturnTextView? { model.composerField.view }
+}
+#endif
 #endif

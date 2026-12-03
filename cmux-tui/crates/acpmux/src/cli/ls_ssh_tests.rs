@@ -10,7 +10,6 @@ fn only_down_ssh_peers_are_read() {
         {"name": "joined", "url": "ssh://10.0.0.8", "state": "offline", "via": "hub"},
         {"name": "e", "url": "ws://e:1", "state": "offline"},
         {"name": "f", "url": "ssh://-oProxyCommand=x", "state": "offline"},
-        {"name": "g", "url": "ssh://g", "state": "idle"},
     ]);
     assert_eq!(
         down_ssh_peers(peers.as_array().unwrap()),
@@ -89,15 +88,4 @@ fn a_far_row_is_named_on_its_host_and_replaces_the_stale_ones() {
     let ids: Vec<&str> = rows.iter().filter_map(|r| r["sessionId"].as_str()).collect();
     assert_eq!(ids, ["here", "o", "s1"]);
     assert!(parse(b"nope").is_err());
-}
-
-#[test]
-fn a_list_of_idle_saved_peers_logs_in_to_none() {
-    // A Mac with ~130 saved ssh peers, every link closed idle (`peer_demand.rs`): before, each
-    // `acpmux ls` started one ssh login per peer; listing never dials.
-    let peers: Vec<Value> = (0..130)
-        .map(|i| json!({"name": format!("m{i}"), "url": format!("ssh://m{i}"), "state": "idle"}))
-        .chain([json!({"name": "down", "url": "ssh://down", "state": "reconnecting"})])
-        .collect();
-    assert_eq!(destinations(&peers).len(), 1);
 }

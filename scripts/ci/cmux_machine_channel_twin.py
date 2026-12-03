@@ -13,23 +13,16 @@ built nothing and is passed over.
 --wait seconds; nothing when the run's build for a target ended without one (the push is then carried by
 the next point, which is forward-only: the same inputs would have failed this push's own build too).
 
-NO_SELF_WAITER: point-x86_64 waits for its own run's build job, not a `wait` on its own run. That waiter
-(POINT_AT_UPLOAD) held a runner through the build to skip the build job's 266-356 s delta save: 1,718
-runner-min over 206 runs 01-07Z on 2026-11-29 for 32 points.
+POINT_AT_UPLOAD: a push that builds runs `wait` on its own run too (`self-x86_64`), so point-x86_64 starts when
+the binary is uploaded instead of when the build job ends: the workspace delta pack and save after the upload
+took 266-356 s on 4 builds 09:00-10:18Z on 2026-11-28 (jobs 140947298764, 140939170962, 140932761510,
+140929057634), and the channel's next point waited for them.
 
 Every `find` lookup that fails prints nothing, and the push builds as before.
 
-TWIN_NO_WAITER: a twin push holds no runner while its ancestor builds. Its plan takes one `wait --wait 0` look per
-point (x86_64; x86_64 and aarch64): an ancestor build that is done is taken at once, as before; one still running
-is left to the ancestor, whose point jobs name `head SHA --tip REF`: the newest commit at the branch tip's first
-parents whose run of equal v2 tree keys reaches back to SHA. The twin is on the branch before its own run starts,
-so a point that comes after the twin's look always sees it; a look after that point finds the build done.
-The two waiter jobs (twin-x86_64, twin-linux) each held a cmux-linux runner, polling once a minute, for the rest of
-the ancestor's build (x86_64 then aarch64, 15-40 min) on every twin push.
-
 WAIT_THROUGH_REFUSALS: a `wait` read that fails (a 403 for the cmux-bot App's spent hourly quota, a 5xx, a
 timeout) is one miss, and the wait polls again until its --wait budget, which outlasts the quota's hourly reset.
-It used to end the wait at once with nothing, so the point job skipped: run 46156562765's own-run waiter read
+It used to end the wait at once with nothing, so the point job skipped: run 46156562765's self-x86_64 read
 "API rate limit exceeded for installation" at 14:49:15Z on 2026-11-28, 6 s into a build that then uploaded,
 and its point never ran. No run pointed the channel from 13:11:58Z (d0e92049e) while merges landed every
 minute or so.
@@ -100,26 +93,6 @@ def same_key_ancestors(sha: str, key: Callable[[str], str], parents: Callable[[s
             break
         found.append(rev)
     return found
-
-
-def newest_same_key(sha: str, tip: str, key: Callable[[str], str],
-                    parents: Callable[[str], list[str]] = first_parents) -> str:
-    """The newest commit on TIP's first-parent line whose run of equal tree keys reaches back to SHA; SHA itself
-    when SHA is not on that line (within MAX_DEPTH), its key is unreadable, or the commit after it moved an input."""
-    line = [tip] + parents(tip)
-    if sha not in line:
-        log(f"{sha[:12]} is not within {MAX_DEPTH} first parents of {tip[:12]}: point it")
-        return sha
-    i = line.index(sha)
-    mine = key(sha)
-    if not mine:
-        return sha
-    j = i
-    while j > 0 and key(line[j - 1]) == mine:
-        j -= 1
-    if j < i:
-        log(f"{line[j][:12]} has {sha[:12]}'s tree key, {i - j} commit(s) newer: point it")
-    return line[j]
 
 
 def find(api: Api, sha: str, key: Callable[[str], str], parents: Callable[[str], list[str]] = first_parents
@@ -207,32 +180,6 @@ def _wait_once(api: Api, run_id: int, targets: list[str], prefix: str, want: set
     return False, None
 
 
-def _key() -> Callable[[str], str]:
-    tk = _load("cmux_tui_tree_key", "cmux_tui_tree_key.py")
-
-    def key(rev: str) -> str:
-        try:
-            return tk.tree_key(rev, "v2")
-        except Exception:  # an unreadable revision ends the walk
-            return ""
-
-    return key
-
-
-def head(sha: str, tip: str) -> str:
-    """`head`: the commit a point names (TWIN_NO_WAITER); SHA on any failure. Needs no token."""
-    try:
-        out = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--verify", f"{tip}^{{commit}}"],
-                             check=False, capture_output=True, text=True, timeout=60)
-        if out.returncode != 0:
-            log(f"no {tip}: point {sha[:12]}")
-            return sha
-        return newest_same_key(sha, out.stdout.strip(), _key())
-    except Exception as exc:
-        log(f"head lookup failed: {exc}")
-        return sha
-
-
 def main(argv: list[str]) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -243,13 +190,6 @@ def main(argv: list[str]) -> int:
     w.add_argument("--target", action="append", required=True)
     w.add_argument("--wait", type=float, default=1500)
     w.add_argument("--prefix", default="")
-    h = sub.add_parser("head")
-    h.add_argument("sha")
-    h.add_argument("--tip", default="FETCH_HEAD")
-    if argv[:1] == ["head"]:
-        args = h.parse_args(argv[1:])
-        print(head(args.sha, args.tip))
-        return 0
     for p in (f, w):
         p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "manaflow-ai/cmux"))
     args = ap.parse_args(argv)
@@ -260,7 +200,15 @@ def main(argv: list[str]) -> int:
     api = _load("pr_head", "cmux_machine_channel_pr_head.py").github_api(args.repo, token)
     try:
         if args.cmd == "find":
-            run = find(api, args.sha, _key())
+            tk = _load("cmux_tui_tree_key", "cmux_tui_tree_key.py")
+
+            def key(rev: str) -> str:
+                try:
+                    return tk.tree_key(rev, "v2")
+                except Exception:  # an unreadable revision ends the walk
+                    return ""
+
+            run = find(api, args.sha, key)
         else:
             prefix = args.prefix or json.loads(
                 (ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json").read_text()

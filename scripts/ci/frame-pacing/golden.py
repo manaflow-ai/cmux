@@ -121,9 +121,8 @@ def wait_for(check, seconds: float, interval: float = 0.1):
         time.sleep(interval)
 
 
-def wait_settled(read, seconds: float, interval: float = 0.1, reads: int = 3, seen: list | None = None) -> bool:
-    """True once `read()` gave the same value `reads` times in a row within `seconds`.
-    `seen`, if given, ends holding the last two values read (what still changed, on a timeout)."""
+def wait_settled(read, seconds: float, interval: float = 0.1, reads: int = 3) -> bool:
+    """True once `read()` gave the same value `reads` times in a row within `seconds`."""
     deadline = time.monotonic() + seconds
     last, same = object(), 0
     while True:
@@ -131,8 +130,6 @@ def wait_settled(read, seconds: float, interval: float = 0.1, reads: int = 3, se
             value = read()
             same = same + 1 if value == last else 1
             last = value
-            if seen is not None:
-                seen[:] = (seen + [value])[-2:]
         except Exception:  # noqa: BLE001 - not readable yet
             same = 0
         if same >= reads:
@@ -140,41 +137,6 @@ def wait_settled(read, seconds: float, interval: float = 0.1, reads: int = 3, se
         if time.monotonic() >= deadline:
             return False
         time.sleep(interval)
-
-
-def changed_paths(before, after, limit: int = 8) -> list[str]:
-    """The JSON paths (`a.b[2].c`) whose values differ between two reads, the first `limit`."""
-    def parse(value):
-        try:
-            return json.loads(value) if isinstance(value, str) else value
-        except ValueError:
-            return value
-    found: list[str] = []
-    def walk(a, b, path: str) -> None:
-        if len(found) >= limit or a == b:
-            return
-        if isinstance(a, dict) and isinstance(b, dict):
-            for key in sorted(set(a) | set(b)):
-                walk(a.get(key), b.get(key), f"{path}.{key}" if path else str(key))
-        elif isinstance(a, list) and isinstance(b, list) and len(a) == len(b):
-            for index, (x, y) in enumerate(zip(a, b)):
-                walk(x, y, f"{path}[{index}]")
-        else:
-            found.append(path or "(the whole read)")
-    walk(parse(before), parse(after), "")
-    return found
-
-
-PUBLISH_STAMPS = frozenset({"generation", "published_uptime_ns"})
-
-
-def without_stamps(value):
-    """`value` with the publish stamps removed at every depth: they change on each publish, not with the layout."""
-    if isinstance(value, dict):
-        return {k: without_stamps(v) for k, v in value.items() if k not in PUBLISH_STAMPS}
-    if isinstance(value, list):
-        return [without_stamps(v) for v in value]
-    return value
 
 
 # ---------------------------------------------------------------- drive
@@ -203,21 +165,15 @@ class Driver:
         return value
 
     def layout(self) -> str:
-        """The topology and the layout counters: both stop changing once the window's layout settled.
-        `snapshot.get`'s publish stamps (`generation`, `published_uptime_ns`) tick on every publish, even
-        at rest, so they are dropped: kept, no read ever matched the last and every settle timed out."""
-        return json.dumps([without_stamps(rpc(self.path, "snapshot.get", {}, 20)),
-                           rpc(self.path, "debug.layout_counters", {}, 20)],
+        """The topology and the layout counters: both stop changing once the window's layout settled."""
+        return json.dumps([rpc(self.path, "snapshot.get", {}, 20), rpc(self.path, "debug.layout_counters", {}, 20)],
                           sort_keys=True, default=str)
 
     def settle(self, what: str, read=None, seconds: float = 10.0) -> bool:
         """Until `read()` (default `layout()`) reads the same three times in a row; past `seconds` logs it."""
-        seen: list = []
-        settled = wait_settled(read or self.layout, seconds, seen=seen)
+        settled = wait_settled(read or self.layout, seconds)
         if not settled:
-            moving = changed_paths(*seen) if len(seen) == 2 else []
-            self.log.append(f"waited {seconds:g} s: {what} never settled"
-                            + (f"; still changing: {', '.join(moving)}" if moving else ""))
+            self.log.append(f"waited {seconds:g} s: {what} never settled")
         return settled
 
     def tab_count(self) -> int:

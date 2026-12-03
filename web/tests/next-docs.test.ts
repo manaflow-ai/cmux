@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { nextDocHref, nextDocPage, nextDocPages, nextDocPublicPath, repoSourceHref } from "../data/next-docs/pages";
 import { buildLlmsText, resolveAgentPageVariant } from "../app/lib/agent-page-paths";
 import { buildLocalGuide, buildNextDocsFullText } from "../app/lib/next-docs-text";
-import { NEXT_START_MARKDOWN_PATH, NEXT_START_MARKDOWN_URL, nextGuideMarkdownUrl, nextStartMarkdown } from "../data/next-docs/markdown";
+import { NEXT_START_MARKDOWN_PATH, NEXT_START_MARKDOWN_URL, nextStartMarkdown } from "../data/next-docs/markdown";
 import { sitemapEntries } from "../app/sitemap";
 import {
   buildCliReference,
@@ -123,7 +123,7 @@ describe("cmux-next docs", () => {
       generated.split("\n## ").find((part) => part.startsWith(heading))?.match(/```text\n([^\n]+)\n```/)?.[1];
     const body = nextDocPage("start")!.body;
     const blocks = body.flatMap((block) => ("code" in block && block.lang === "text" ? [block.code] : []));
-    const url = NEXT_START_MARKDOWN_URL;
+    const url = `https://cmux.com${nextDocPublicPath("start")}.md`;
     expect(blocks).toHaveLength(3);
     // The pasted line names the repo copy, which serves today; the nightly docs zone is built from main and has no
     // cmux-next pages, so cmux.com/docs/nightly/next/start.md answered 404 to every agent the old line sent there.
@@ -135,11 +135,6 @@ describe("cmux-next docs", () => {
     const llms = buildLlmsText("https://cmux.com");
     expect(llms.indexOf(url)).toBeGreaterThan(-1);
     expect(llms.indexOf(url)).toBeLessThan(llms.indexOf("## What cmux is"));
-    // llms.txt sent agents to cmux.com/docs/nightly/next/start.md, which 404s (the same zone as above), until 11-30.
-    expect(llms).not.toContain("/docs/nightly/next");
-    for (const page of nextDocPages) expect(llms).toContain(`/feat-cmux-next/docs/cmux-next/guide/${page.slug}.md`);
-    // An outside agent on Linux needs no Mac and no clone.
-    expect(JSON.stringify(body)).toContain("https://cmux.com/tui/install.sh");
   });
 
   test("the Start and Cloud pages keep every onboarding level on one journey", () => {
@@ -223,16 +218,14 @@ describe("cmux-next docs", () => {
 
   // The pages were in neither the sitemap nor llms.txt, so search and answer engines
   // never found them.
-  test("the sitemap lists every page at its nightly URL, llms.txt at the repository copy that serves", () => {
+  test("the sitemap and llms.txt list every page at its nightly URL", () => {
     const urls = sitemapEntries().map((entry) => entry.url);
     const llms = buildLlmsText("https://cmux.com");
     for (const page of nextDocPages) {
       const path = nextDocPublicPath(page.slug);
       expect(urls).toContain(`https://cmux.com${path}`);
       expect(urls).not.toContain(`https://cmux.com/ja${path}`);
-      // cmux.com/docs/nightly/next/*.md answers 404 (the nightly zone is built from main); agents get the repo copy.
-      expect(llms).toContain(nextGuideMarkdownUrl(page.slug));
-      expect(llms).not.toContain(`https://cmux.com${path}.md`);
+      expect(llms).toContain(`https://cmux.com${path}.md`);
     }
     expect(nextDocPublicPath("getting-started")).toBe("/docs/nightly/next");
     expect(nextDocPublicPath("own-keys")).toBe("/docs/nightly/next/own-keys");

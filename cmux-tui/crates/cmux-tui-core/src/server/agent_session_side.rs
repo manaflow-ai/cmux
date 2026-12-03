@@ -23,7 +23,7 @@ pub(super) struct Params {
 }
 
 /// The `acp.session.fork` boundary of `session`: `live` or a positive `through_seq`, never both.
-pub(super) fn boundary(session: &str, live: bool, through_seq: Option<u64>) -> Option<Value> {
+fn boundary(session: &str, live: bool, through_seq: Option<u64>) -> Option<Value> {
     match (live, through_seq) {
         (true, None) => Some(json!({"sessionId": session, "live": true})),
         (false, Some(seq)) if seq > 0 => Some(json!({"sessionId": session, "throughSeq": seq})),
@@ -71,7 +71,7 @@ pub(super) fn call(attachment: &Attachment, params: Params) -> Result<Value, Ref
     // Remembered before the tag: a side chat is the owner's alone, so no teammate, team member
     // or link guest attaches to it and the team list leaves it out (agent_session_side_known.rs).
     if let Some(mux) = attachment.mux.upgrade() {
-        mux.control_clients().agent_sessions.sides.remember(&side);
+        mux.control_clients.agent_sessions.sides.remember(&side);
     }
     let take_back = || {
         let purge = json!({"sessionId": side, "purge": true, "cancelFork": true});

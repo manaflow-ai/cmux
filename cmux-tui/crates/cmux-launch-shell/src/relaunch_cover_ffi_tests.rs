@@ -25,7 +25,6 @@ fn write_take_reveal_round_trip_over_the_c_abi() {
     let screen = Rect { x: 0.0, y: 0.0, width: 1000.0, height: 800.0 };
     let manifest = CoverManifest {
         version: MANIFEST_VERSION,
-        readable_by: None,
         cause: CoverCause::KeepSessionsQuit,
         written_at_ms: 1_000,
         build: "b".into(),

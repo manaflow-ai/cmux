@@ -106,16 +106,10 @@ tmux-*.log
 # The settings Swift: the SettingsSchemaPlugin build-tool plugin writes it into its work directory from
 # schemas/settings (gen-settings-sources.py --swift-out, RFD 0048); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextSettings/Schema/*.generated.swift
-# The backdrop art enum and records: the BackdropArtEntriesPlugin build-tool plugin writes them into its work
-# directory from art/manifest.json (generate_backdrop_art.py --entries-out); a copy here would compile twice.
-/Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt.swift
+# The backdrop art records: the BackdropArtEntriesPlugin build-tool plugin writes them into its work directory
+# from art/manifest.json (generate_backdrop_art.py --entries-out); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextDesign/BackdropArt+Entries.swift
 /Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/**/*.generated.swift
-# The CmuxNextWindowRules FFI wire types: WindowRulesWireTypesPlugin writes them into its work directory from
-# cmux-tui/crates/cmux-window-rules (cmux-tui/bindings/codegen/swift_ffi/generate.py); a copy here would compile twice.
-/Packages/macOS/CmuxNext/Sources/CmuxNextWindowRules/*.generated.swift
-# CmuxNextSidebar's, from cmux-tui/crates/cmux-layout-reducer (swift_ffi/sidebar.json), the same way.
-/Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/*.generated.swift
 # The Swift design scale: the DesignScalePlugin build-tool plugin writes it into its work directory from
 # schemas/design-scale (gen-design-scale-swift.py --swift-out); a copy here would compile twice.
 /Packages/macOS/CmuxNext/Sources/CmuxNextDesignTokens/DesignScale.generated.swift
@@ -177,9 +171,5 @@ Packages/macOS/CmuxNext/usage-warning-gallery.tar
 # cmux_customize::schema (build.rs); `cmux customize schema --typescript` prints the same text.
 /cmux-tui/crates/cmux-extension-sdk/typescript/src/generated/
 
-/Packages/Shared/CmuxDeviceHub/Sources/CmuxDeviceHub/DeviceGlyphKind.swift
-/Packages/macOS/CmuxNext/Sources/CmuxNextDevices/DeviceGlyphKind.swift
 # Written at test time by TwoToneTests (cmux-config two_tone::fixture); never committed.
 /schemas/settings/two-tone-fixture.json
-# The CI reachability map: build output of scripts/ci/reach_map.py build.
-/ci/reach-map.json

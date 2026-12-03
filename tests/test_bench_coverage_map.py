@@ -47,13 +47,8 @@ REQUIRED_RISKY = (
 
 # A bench suite, not a helper: `…Bench`, `…BenchTests`, `…Benchmark`, `…BenchmarkTests`, `…BenchParse`,
 # `…Bench…UITests`, `…PerformanceTests`. `BenchError`, `BenchHost` and `WorkspaceBenchmarkDaemon` are not.
-SUITE_NAME = re.compile(r"^\w+Bench(?:mark)?(?:Tests|UITests|Parse)?$|^\w+Bench\w+UITests$|^\w+Perf(?:ormance)?Tests$")
+SUITE_NAME = re.compile(r"^\w+Bench(?:mark)?(?:Tests|UITests|Parse)?$|^\w+Bench\w+UITests$|^\w+PerformanceTests$")
 SWIFT_ROOTS = ("Packages", "cmux-next-ios")
-# A suite that prints a measurement for CI is a bench whatever its name (`SidebarBridgeBytesPerRowTests` prints
-# `SIDEBAR-BRIDGE-BYTES`, `SidebarLagTests` `SIDEBAR-LAG-BUDGET`): a string literal opening with an upper-case,
-# dash-joined tag whose last word names a measure. `KEYS-IN-ORDER` or `USAGE-WARNING-PNG` measure nothing.
-MARKER = r'"[A-Z][A-Z0-9]*(-[A-Z0-9]+)*-(BENCH|BUDGET|BYTES|LAG|COST|SCALE|LATENCY|FPS)[ :\\"]'
-SUITE_DECL = re.compile(r"\b(?:struct|class|enum|actor) +([A-Z][A-Za-z0-9_]*Tests)\b")
 
 
 def sections(text: str) -> dict[str, str]:
@@ -88,8 +83,8 @@ def tracked(*specs: str) -> list[str]:
 
 
 def swift_suites() -> dict[str, str]:
-    """Bench suite types declared under a `…Tests` folder: by name, or in a file that prints a measurement marker."""
-    out = subprocess.run(["git", "grep", "-o", "-E", r"(struct|class|enum|actor) +[A-Za-z0-9_]*(Bench|PerformanceTests|PerfTests)[A-Za-z0-9_]*",
+    """Bench suite types declared under a `…Tests` folder (git grep: one pass, no file reads in Python)."""
+    out = subprocess.run(["git", "grep", "-o", "-E", r"(struct|class|enum|actor) +[A-Za-z0-9_]*(Bench|PerformanceTests)[A-Za-z0-9_]*",
                           "--", *(f"{root}/*Tests/*.swift" for root in SWIFT_ROOTS)],
                          cwd=ROOT, capture_output=True, text=True)
     if out.returncode not in (0, 1):
@@ -99,13 +94,6 @@ def swift_suites() -> dict[str, str]:
         rel, _, decl = line.partition(":")
         name = decl.split()[-1]
         if SUITE_NAME.match(name) and any(folder.endswith("Tests") for folder in rel.split("/")[:-1]):
-            found.setdefault(name, rel)
-    marked = subprocess.run(["git", "grep", "-l", "-E", MARKER, "--", *(f"{root}/*Tests/*.swift" for root in SWIFT_ROOTS)],
-                            cwd=ROOT, capture_output=True, text=True)
-    if marked.returncode not in (0, 1):
-        raise RuntimeError(marked.stderr)
-    for rel in sorted(marked.stdout.splitlines()):
-        for name in SUITE_DECL.findall((ROOT / rel).read_text(encoding="utf-8")):
             found.setdefault(name, rel)
     return found
 

@@ -510,7 +510,7 @@ impl Hub {
         }
         let session = match shown {
             Some(s) => {
-                if s.read_meta(|m| m.name.clone()) != name {
+                if s.meta().name != name {
                     self.rename_as(&s, name.clone(), super::task_names::Naming::Address).await?;
                 }
                 s
@@ -534,14 +534,14 @@ impl Hub {
                     })?
             }
         };
-        if session.read_meta(|m| m.name.clone()) != name {
+        if session.meta().name != name {
             return Err(RpcError::invalid_params(format!(
                 "session name {name:?} was taken meanwhile: pick another"
             ))
             .with_data(json!({"reason": "register.name_taken"})));
         }
         // A session acpmux runs itself is reached over ACP: the name is all it needs.
-        let watched = session.read_meta(|m| m.watching.clone()).is_some();
+        let watched = session.meta().watching.is_some();
         let mut token_kept = false;
         if watched {
             let mut tags = tags;
@@ -628,14 +628,14 @@ impl Hub {
         if recorded_live {
             return Err(unproven(format!(
                 "chat {:?} is registered to process {}, which still runs",
-                s.read_meta(|m| m.name.clone()),
+                s.meta().name,
                 kept.as_ref().map_or(0, |k| k.pid)
             )));
         }
         if launched_for != Some(agent_session_id) {
             return Err(unproven(format!(
                 "chat {:?} is registered to another process; only a session started with `--resume {agent_session_id}` takes it over",
-                s.read_meta(|m| m.name.clone())
+                s.meta().name
             )));
         }
         Ok(())
@@ -904,10 +904,10 @@ fn not_found() -> RpcError {
     .with_data(json!({"reason": "register.no_session"}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "register_name_tests.rs"]
 mod name_tests;
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "register_tests.rs"]
 mod tests;

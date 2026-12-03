@@ -21,7 +21,7 @@
 /* Open and its chevron are one split control, drawn as plain controls on the card's glass: no frame of their own. */
 .cv-link-preview__split{display:inline-flex;flex:none;align-items:stretch;height:20px}
 .cv-link-preview__split .cv-link-preview__open{height:auto;border-top-right-radius:0;border-bottom-right-radius:0;color:var(--agent-text)}
-.cv-link-preview__split .acpmux-open-in.is-chevron{height:auto;padding:0 var(--ds-space-fixed-1);border-left:var(--cmux-hairline) solid var(--agent-border);border-top-left-radius:0;border-bottom-left-radius:0}
+.cv-link-preview__split .acpmux-open-in.is-chevron{height:auto;padding:0 4px;border-left:var(--cmux-hairline) solid var(--agent-border);border-top-left-radius:0;border-bottom-left-radius:0}
 .cv-link-preview__target{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--agent-muted);font-size:var(--text-detail);line-height:var(--text-detail--line-height);letter-spacing:var(--text-detail--letter-spacing)}
 /* Every link's hover card is the shared liquid glass (.ui-glass) with the tooltip's shadow. */
 .cv-link-preview.ui-card{border:var(--cmux-hairline) solid transparent;--glass-elevation:var(--tooltip-shadow,var(--elevation-2))}
@@ -120,8 +120,8 @@ button.acpmux-pr-card__branches[data-copied] .acpmux-pr-card__branchCopy{color:v
 .acpmux-pr-card__changes{display:grid;gap:var(--ds-space-1);min-width:0}
 .acpmux-pr-card__counts{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--ds-space-1) calc(var(--ds-space-1) + var(--grid-half-step));color:var(--agent-muted);font-variant-numeric:tabular-nums}
 .acpmux-pr-card__lines{display:inline-flex;align-items:baseline;gap:var(--ds-space-1);color:inherit;font-weight:600}
-.acpmux-pr-card__kindBar{display:flex;gap:var(--grid-half-step);block-size:3px;overflow:hidden;border-radius:var(--ds-radius-full, 999px)}
-.acpmux-pr-card__barPart{min-width:3px;border-radius:var(--ds-radius-full, 999px);background:var(--kind)}
+.acpmux-pr-card__kindBar{display:flex;gap:var(--grid-half-step);block-size:3px;overflow:hidden;border-radius:999px}
+.acpmux-pr-card__barPart{min-width:3px;border-radius:999px;background:var(--kind)}
 .acpmux-pr-card__bar,.acpmux-pr-card__breakdown{--kind:var(--agent-muted)}
 [data-kind=code]{--kind:var(--agent-link)}
 [data-kind=tests]{--kind:var(--agent-ansi-6,var(--agent-status-success))}

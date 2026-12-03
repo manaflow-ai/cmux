@@ -983,7 +983,7 @@ fn undone(
     error: anyhow::Error,
 ) -> anyhow::Result<Pulled> {
     if let Err(left) = transaction.roll_back() {
-        let _ = staging.keep();
+        staging.keep();
         return Err(error.context(format!(
             "cmux could not put back {}; what it moved aside is in {}",
             left.join(", "),

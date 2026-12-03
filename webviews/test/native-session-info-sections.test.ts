@@ -221,9 +221,7 @@ test("Context keeps measured colored segments, expandable lists and Compact", as
     actions,
     t,
   )!;
-  // The head shows the title alone; the bar sits under the open section's "N% used" line (#53132).
-  expect(section.segments).toBeUndefined();
-  expect(section.rows[0]!.segments).toEqual([
+  expect(section.segments).toEqual([
     { share: 0.3, color: "context0" },
     { share: 0.1, color: "buffer" },
   ]);
@@ -406,7 +404,7 @@ test("Changes uses the state color for every pull-request glyph", () => {
   );
 });
 
-test("Sources resolves file paths and renders refused opens", () => {
+test("Sources preserves scoped paths and renders refused opens", () => {
   const section = sourcesSection(
     {
       sources: [
@@ -425,7 +423,5 @@ test("Sources resolves file paths and renders refused opens", () => {
   )!;
   expect(section.rows[0]).toMatchObject({ tone: "failed", subtitle: "Could not open" });
   expect(section.rows[0]!.action).toBeUndefined();
-  // A file outside the chat's folder opens too: the App decides how (sourcesSectionModel.ts
-  // `openSourceFile`: `file.open`, else the path chip's `link.openPath`; cmux#66270).
-  expect(section.rows[1]).toMatchObject({ help: "/secret", action: "sources.openFile:/secret" });
+  expect(section.rows[1]!.action).toBeUndefined();
 });

@@ -5,11 +5,6 @@ use serde_json::{Value, json};
 
 use super::reader::{default_of, invalid, range_of, value_at};
 
-/// R87: the keys nightly-next builds wrote before the dock rename, read when the dock key is absent
-/// (the Swift `ColumnLayoutSettings.legacyDockEdgePath` / `legacyDockModePath` before this op owned them).
-const LEGACY_DOCK_EDGE_PATH: &[&str] = &["layout", "stickyColumnEdge"];
-const LEGACY_DOCK_MODE_PATH: &[&str] = &["layout", "stickyColumnMode"];
-
 struct Ctx<'a> {
     root: &'a Value,
     diags: Vec<Value>,
@@ -92,13 +87,13 @@ pub(super) fn column_layout(root: &Value) -> (Value, Vec<Value>) {
             (cx.choice(&["layout", "newColumnWidth"], "layout.newColumnWidth", &modes), Value::Null)
         }
     };
-    let edge_path = cx.pick(&["layout", "dockColumnEdge"], LEGACY_DOCK_EDGE_PATH);
+    let edge_path = cx.pick(&["layout", "dockColumnEdge"], &["layout", "stickyColumnEdge"]);
     let edge = cx.choice(
         edge_path,
         "layout.dockColumnEdge",
         &["nearest", "left", "right", "top", "bottom"],
     );
-    let mode_path = cx.pick(&["layout", "dockColumnMode"], LEGACY_DOCK_MODE_PATH);
+    let mode_path = cx.pick(&["layout", "dockColumnMode"], &["layout", "stickyColumnMode"]);
     // "floating" is the UI name of `overlay`; both are accepted.
     let dock_mode = if value_at(root, mode_path).and_then(Value::as_str) == Some("floating") {
         json!("overlay")

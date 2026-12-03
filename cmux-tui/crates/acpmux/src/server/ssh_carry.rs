@@ -432,6 +432,6 @@ fn not_connected(stderr: &str) -> bool {
     NEVER.iter().any(|m| stderr.contains(m))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "ssh_carry_tests.rs"]
 mod tests;

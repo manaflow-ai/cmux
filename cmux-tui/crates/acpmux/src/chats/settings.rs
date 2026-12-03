@@ -256,6 +256,6 @@ pub fn probe(path: &Path) -> Vec<RootSpec> {
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "settings_tests.rs"]
 mod tests;

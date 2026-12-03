@@ -196,7 +196,7 @@ fn remote_launch_shape_refused() -> RpcError {
     .with_data(json!({"reason": "remote.executable_refused"}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 mod remote_refusal_tests {
     /// Door A timing run: the VM refused a remote Claude start with the asking-mode text while
     /// the reason was its program. A program refusal names the program in its own words.
@@ -402,7 +402,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         title_failures: 0,
         title_thin: false,
         start_pool: None,
-        start_pool_why: None,
         last_prompt: None,
         preview: None,
         event_count: 0,
@@ -436,7 +435,6 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
         placed_by: None,
         agent_behind_seq: None,
         hibernated_ms: 0,
-        idle_gaps_ms: Vec::new(),
         close: None,
         idle_launch: None,
         start_level: None,
@@ -492,7 +490,7 @@ pub(super) fn draft_meta(d: Draft<'_>) -> SessionMeta {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
     use crate::config::HarnessKind;

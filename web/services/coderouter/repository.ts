@@ -1474,7 +1474,7 @@ async function findSessionAccountStatement(
  * unbound request. One statement performs read, pick, and write:
  * FOR UPDATE SKIP LOCKED makes concurrent claims take different accounts
  * instead of all reading the same snapshot and herding onto one account
- * (the TypeScript port of model pool gateway PR #228's placement spread). Ordering
+ * (the TypeScript port of subrouter PR #228's placement spread). Ordering
  * prefers the fewest recently-active bound sessions, then least-recently-used.
  */
 export async function claimAccountForPlacement(
@@ -1644,7 +1644,7 @@ export type SessionAccountSelectorDependencies = {
  * A bound session keeps riding its account while that account is usable, so
  * the provider's prompt cache stays warm. A session moves only when its
  * account is broken, cooling down, removed, or already attempted this request
- * (the move-worthiness gate from model pool gateway PR #228, reduced to the binary
+ * (the move-worthiness gate from subrouter PR #228, reduced to the binary
  * usability signal this schema has). Placement of a new or moving session
  * spreads across the least-loaded usable accounts.
  */

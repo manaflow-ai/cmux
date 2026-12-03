@@ -1,7 +1,7 @@
 // A Cloud chat's new preview ports, kept per pane view (goal memory-per-chat, paneView.ts): in a
 // shared pane document each chat has its own context, known ports and cards, so one chat's app never
 // shows in another's. The null view is the page itself, which is every page today.
-import { useCallback, useSyncExternalStore } from "react";
+import { useSyncExternalStore } from "react";
 import { usePaneView } from "./paneViewStore";
 
 export type CloudPreviewPort = { port: number; process?: string };
@@ -232,10 +232,8 @@ export function subscribeCloudPreviewPorts(listener: () => void, view: string | 
 /// React: the calling component's view's new ports.
 export function useCloudPreviewPorts(): readonly CloudPreviewPort[] {
   const view = usePaneView();
-  // A stable subscribe: a new one each render made React resubscribe on every streamed commit.
-  const subscribe = useCallback((listener: () => void) => subscribeCloudPreviewPorts(listener, view), [view]);
   return useSyncExternalStore(
-    subscribe,
+    (listener) => subscribeCloudPreviewPorts(listener, view),
     () => cloudPreviewPorts(view),
     () => cloudPreviewPorts(view),
   );

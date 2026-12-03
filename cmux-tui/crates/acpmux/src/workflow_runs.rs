@@ -397,5 +397,5 @@ fn write(path: &Path, record: &RunRecord) -> Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;

@@ -533,6 +533,37 @@
       }
     },
     {
+      "id": "antigravity",
+      "name": "Antigravity",
+      "owner": "Google",
+      "kind": "mark",
+      "color": {
+        "tone": [
+          "#FFFFFF",
+          "#000000"
+        ]
+      },
+      "source": {
+        "url": "https://antigravity.google/favicon.svg",
+        "file": "antigravity.google favicon.svg, the mark's outline path. The official fill is blurred multi-color blobs (SVG filters), which the shared renderers do not draw, so the brand style paints it in one tone.",
+        "license": "Trademark of Google; site artwork."
+      },
+      "import": {
+        "fetch": {
+          "url": "https://antigravity.google/favicon.svg"
+        },
+        "paths": [
+          {
+            "from": [
+              0
+            ]
+          }
+        ],
+        "viewBox": "13.9 15.1 83.6 83.6",
+        "precision": 2
+      }
+    },
+    {
       "id": "factory",
       "name": "Factory",
       "owner": "Factory",
@@ -1372,7 +1403,7 @@
     },
     {
       "id": "gemini",
-      "name": "Antigravity",
+      "name": "Gemini CLI",
       "brand": "gemini",
       "aliases": [
         "gemini-cli"
@@ -1421,7 +1452,7 @@
     {
       "id": "antigravity",
       "name": "Antigravity",
-      "brand": "gemini",
+      "brand": "antigravity",
       "aliases": [
         "agy"
       ]
@@ -1646,7 +1677,7 @@
       "xai",
       "grok"
     ],
-    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "gemini"], ["agy", "gemini"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
+    ["github-copilot-cli", "copilot"], ["Muse Code", "meta"], ["acp:muse", "meta"], ["grok-build", "grok"], ["factory-droid", "factory"], ["qwen-code", "qwen"], ["antigravity-acp", "antigravity"], ["amp-acp", "amp"], ["codebuddy-code", "codebuddy"], [
       "prime-agent",
       "prime"
     ], ["vercel-ai-gateway", "vercel"],

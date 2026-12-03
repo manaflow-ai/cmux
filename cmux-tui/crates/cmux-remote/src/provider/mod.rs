@@ -15,7 +15,6 @@ mod machine_pipe;
 pub mod overlay;
 mod proxied;
 mod relay;
-#[cfg(unix)]
 pub(crate) mod socks;
 mod ssh;
 mod stream;
@@ -36,13 +35,11 @@ use crate::crypto::AuthKind;
 use crate::link::{FrameLink, LinkError};
 use crate::observability::TransportSnapshot;
 
-#[cfg(unix)]
-pub use dial::SocksDialer;
 #[cfg(feature = "wireguard-transport")]
 pub use dial::WireGuardDialer;
 pub use dial::{
     DialedIo, DialedStream, Dialer, HubClientToken, OsTcpDialer, PER_ADDRESS_CONNECT_TIMEOUT,
-    TailnetDialer, resolve_dial_target,
+    SocksDialer, TailnetDialer, resolve_dial_target,
 };
 #[cfg(feature = "iroh-transport")]
 pub use iroh::{
@@ -140,20 +137,6 @@ pub struct ConnectRequest {
     /// Provider-specific, non-secret routing hints. Authentication material
     /// belongs to the Noise handshake, never this map.
     pub routing: BTreeMap<String, String>,
-}
-
-#[cfg(test)]
-impl ConnectRequest {
-    /// A single-lane request to `endpoint` with no routing hints, for tests: a field
-    /// added here then breaks no test literal in another file.
-    pub(crate) fn for_test(endpoint: Url) -> Self {
-        Self {
-            endpoint,
-            session: SessionId::ZERO,
-            lane_policy: LanePolicy::Single,
-            routing: BTreeMap::new(),
-        }
-    }
 }
 
 impl fmt::Debug for ConnectRequest {

@@ -56,8 +56,6 @@ on:
       - "cmux-tui/crates/acpmux-client/**"
       - "cmux-tui/crates/acpmux-list-types/**"
       - "cmux-tui/crates/cmux-app-ffi/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/crates/cmux-action-catalog/**"
       - "cmux-tui/crates/cmux-agent-pane-policy/**"
       - "cmux-tui/crates/cmux-background-ready/**"
@@ -71,7 +69,6 @@ on:
       - "cmux-tui/crates/cmux-cloud-start-core/**"
       - "cmux-tui/crates/cmux-tab-discard/**"
       - "cmux-tui/crates/cmux-browser-rules/**"
-      - "cmux-tui/crates/cmux-app-closed-tabs/**"
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
       - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
@@ -111,8 +108,6 @@ on:
       - "cmux-tui/crates/cmux-rd-ffi/**"
       - "cmux-tui/crates/cmux-sdk-ffi/**"
       - "cmux-tui/crates/cmux-sign-clone-sweep/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
       - "cmux-tui/crates/cmux-remote-browser/**"
       - "cmux-tui/crates/cmux-tasks-core/**"
@@ -125,8 +120,6 @@ on:
       - "cmux-tui/crates/cmux-phone-core/**"
       - "cmux-tui/crates/cmux-share-approval/**"
       - "cmux-tui/crates/cmux-vnc/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       # Reached through cmux-tui workspace dependencies (`name.workspace = true`), as check-app-ffi-pin.sh derives.
       - "cmux-tui/crates/cmux-app-host/**"
       - "cmux-tui/crates/cmux-egress/**"
@@ -193,8 +186,8 @@ on:
 permissions: {}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The build's runner, as cmux-next.yml's macos-placement places a feat-cmux-next
@@ -245,36 +238,7 @@ jobs:
       # The attempt that placed: a re-run of the build alone keeps attempt 1's outputs, read then.
       placed_attempt: ${{ steps.place.outcome == 'success' && format('{0}', github.run_attempt) || '' }}
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          sparse: |
-            scripts/ci
-            .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -289,8 +253,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-organization-self-hosted-runners: read
 
@@ -336,32 +300,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
 
@@ -381,28 +320,15 @@ jobs:
 
       - name: Test the reducer
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test -p cmux-layout-reducer --locked
+        run: cargo test -p cmux-layout-reducer --locked
 
       - name: Test the remote desktop FFI
         working-directory: cmux-tui/crates/cmux-rd-ffi
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked
+        run: cargo test --locked
 
       - name: Test the palette ranker
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test -p cmux-palette-ranker --locked
-      - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: cargo test -p cmux-palette-ranker --locked
 
   build:
     name: build xcframework
@@ -497,8 +423,8 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git fetch --no-recurse-submodules --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
-          git fetch --no-recurse-submodules --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
+          git fetch --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
           changed=false
           differs() { # $1 = label, $2 = base commit or empty
             if [[ -z "$2" ]] || ! git cat-file -e "$2^{commit}" 2>/dev/null; then
@@ -611,7 +537,7 @@ jobs:
         with:
           name: CCmuxAppFFI.xcframework
           # A universal run's artifact is what a stable release downloads; it publishes no release to keep it.
-          retention-days: 3  # retention-class: report
+          retention-days: ${{ inputs.universal && 30 || 7 }}
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
 
@@ -642,37 +568,7 @@ jobs:
       actions: write
       contents: read
     steps:
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          sparse: |
-            scripts/ci/app_ffi_rescue.py
-            scripts/ci/deadline_http.py
-            .gitmodules
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           persist-credentials: false
           # app_ffi_rescue.py imports deadline_http.py from its own folder.
@@ -799,15 +695,14 @@ jobs:
           report="$RUNNER_TEMP/macos-cross-parity.txt"
           mac="$RUNNER_TEMP/macos-cross/mac/CCmuxAppFFI.xcframework/$FFI_SLICE"
           ./scripts/ci/macos-cross.sh parity-ffi "$RUNNER_TEMP/macos-cross/mac/libcmux_app_ffi-prelinked.a" > "$report" 2>&1 || status=1
-          # Every header the Mac build packs (its own list: a copy here drifted).
-          while IFS= read -r h; do
-            h="${h#"$GITHUB_WORKSPACE/"}"
+          # The headers the app imports come straight from the crates.
+          for h in cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h:CCmuxRdFFI cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h:CCmuxLayoutReducerFFI cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h:CCmuxPaletteRankerFFI; do
             if cmp -s "${h%%:*}" "$mac/Headers/${h##*:}/$(basename "${h%%:*}")"; then
               echo "PASS header ${h##*:}/$(basename "${h%%:*}")" >> "$report"
             else
               echo "FAIL header ${h##*:}/$(basename "${h%%:*}") differs from the crate" >> "$report"; status=1
             fi
-          done < <(./scripts/cmux-next/build-app-ffi.sh --list-headers)
+          done
           cat "$report"
           {
             echo "### macOS cross-compile shadow (app FFI): ${GITHUB_SHA}"
@@ -823,7 +718,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: macos-cross-parity-app-ffi
-          retention-days: 3  # retention-class: report
+          retention-days: 3
           path: ${{ runner.temp }}/macos-cross/reports/
           if-no-files-found: warn
 
@@ -991,7 +886,7 @@ jobs:
           found=""
           for attempt in 1 2 3 4 5 6; do
             rm -f "$check/CCmuxAppFFI.xcframework.zip"
-            if curl -fsSL --retry 5 --retry-all-errors --connect-timeout 20 -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
+            if curl -fsSL -o "$check/CCmuxAppFFI.xcframework.zip" "$url" 2>"$check/read.err"; then
               found=1
               break
             fi
@@ -1044,24 +939,6 @@ jobs:
       # Workflows too: the force push moves app-ffi-repin from an older base to
       # the tip, and when that range changes workflow files GitHub refuses a
       # contents-only token ("`workflows` scope may be required", 2026-10-10).
-      - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
-        id: mirror-action
-        continue-on-error: true
-        timeout-minutes: 1
-        shell: bash
-        env:
-          SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
       - name: Mint the release App token
         id: app-token
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
@@ -1142,39 +1019,13 @@ jobs:
             rm -rf "$GITHUB_WORKSPACE/.git"
           fi
 
-      - name: Check out the workspace (host git mirror)
-        id: mirror-1
-        if: steps.mirror-action.outputs.ready == 'true'
-        continue-on-error: true
-        timeout-minutes: 3
-        uses: ./.github/actions/mirror-checkout
-        with:
-          ref: refs/heads/feat-cmux-next
-          token: ${{ steps.app-token.outputs.token }}
-          persist-credentials: true
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        if: steps.mirror-1.outputs.served != 'true'
         with:
           ref: refs/heads/feat-cmux-next
           token: ${{ steps.app-token.outputs.token }}
           persist-credentials: true
           fetch-depth: 0
           filter: tree:0
-      # The host-mirror checkout stores no push credential (its token only reads refs), so the re-pin's
-      # `git push origin $tip:refs/heads/$staging` failed with "could not read Username": app FFI release runs
-      # 46369644546 and 46372392472 (2026-11-30, after #67350 moved this job onto the mirror) re-pinned nothing
-      # and the app FFI pin fell 286 min behind (bound 120). Persist the release App token the way
-      # actions/checkout's persist-credentials does.
-      - name: Give the mirror checkout the release App's push credential
-        if: steps.mirror-1.outputs.served == 'true'
-        shell: bash
-        env:
-          PUSH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: |
-          [[ -n "$PUSH_TOKEN" ]] || { echo "::warning::no release App token: the re-pin's push has no credential"; exit 0; }
-          echo "::add-mask::$(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
-          git config --local "http.https://github.com/.extraheader" \
-            "AUTHORIZATION: basic $(printf 'x-access-token:%s' "$PUSH_TOKEN" | base64 | tr -d '\n')"
 
       # Latest wins: the re-pin pins the newest release published from a
       # feat-cmux-next commit newer than the current pin, whichever run
@@ -1224,10 +1075,3 @@ jobs:
         # 14:17Z) and no re-pin ran. A fixed 9 min backoff then spent all five tries inside one spent hour (run
         # 46086089622, 2026-11-28 00:25Z; the pin sat 131 min behind), so the script waits for the reset instead.
         run: bash scripts/cmux-next/dispatch-app-ffi-repin.sh
-      - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
-        if: always() && steps.mirror-action.outputs.ready == 'true'
-        shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi

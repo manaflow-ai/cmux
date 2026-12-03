@@ -35,7 +35,7 @@ impl Connection {
             QueuedSink { outbound: outbound.clone(), control: None },
             render.clone(),
         );
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         let connection = Self { client, writer, outbound };
         if !capabilities.is_empty() {
             let info = connection.ask(

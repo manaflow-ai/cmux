@@ -38,10 +38,6 @@ concurrency:
   group: ios-sim-linux-build-${{ inputs.ref || github.ref }}
   cancel-in-progress: true
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   build-fleet:
     name: Build the iPhone app and UI tests for the simulator
@@ -89,7 +85,7 @@ jobs:
           name: ios-sim-build
           path: ${{ env.OUT }}/ios-sim-build.tar.gz
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 7
           compression-level: 0
       - name: Upload ios-sim-xctest-platform
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -97,7 +93,7 @@ jobs:
           name: ios-sim-xctest-platform
           path: ${{ env.OUT }}/ios-sim-xctest-platform.tar.gz
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 7
           compression-level: 0
       # Both tarballs in one artifact, the form the fleet scheduler's simsdk step takes
       # (CMUX_IOS_PRODUCTS=<run id>/ios-sim-products; scripts/ci/ios-sim-linux-test.sh).
@@ -109,7 +105,7 @@ jobs:
             ${{ env.OUT }}/ios-sim-build.tar.gz
             ${{ env.OUT }}/ios-sim-xctest-platform.tar.gz
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 7
           compression-level: 0
       # The bare CmuxMobileApp.app, for `agent-sim install`.
       - name: Upload ios-sim-app
@@ -118,7 +114,7 @@ jobs:
           name: ios-sim-app
           path: ${{ env.OUT }}/ios-sim-app.zip
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 7
           compression-level: 0
 
   # The goldens are filed by content hash (cmux-shotdiff key, family ios-screen-parity in .github/golden-inputs.json:
@@ -166,7 +162,6 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           echo "CMUX_SHOTDIFF=$PWD/target/release/cmux-shotdiff" >> "$GITHUB_ENV"
       - name: Look up the key
@@ -206,7 +201,7 @@ jobs:
           name: ios-sim-mac-shots
           path: ${{ env.OUT }}
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 14
 
   # Golden screenshots for the screen-parity check (cmux-next-ios/verify/screen-parity): the fixture screens on an
   # iPhone 17 Pro fleet simulator, taken by the fleet's own shots step (it builds the app at the same commit), and
@@ -263,7 +258,7 @@ jobs:
           name: ios-sim-mac-shots
           path: ${{ env.OUT }}
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 14
 
   # A Mac render of a key not yet filed goes into the goldens cache, so the next run of the same inputs skips the Mac.
   # Writing needs next-cache-writer, whose deployment branches are feat-cmux-next only: a lane's render is used
@@ -300,7 +295,6 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           timeout 900 cargo build --locked --release -p cmux-shotdiff --bin cmux-shotdiff
           echo "CMUX_SHOTDIFF=$PWD/target/release/cmux-shotdiff" >> "$GITHUB_ENV"
       - name: Bless and save

@@ -1,7 +1,8 @@
-// Page-side state owner for Cloud. The machine list is a mirror written only by the owner
-// (`cmux.cloud.machine.list` once, then `cmux.cloud.machine.watch` events; no polling) plus one
-// ordered log of pending intents (OWNERSHIP-PRINCIPLES "Clients are projections"). Money,
-// destructive and view-changing ops are native actions (ops.ts NATIVE_ACTIONS).
+// The Cloud page's state owner on the page side. The machine list is a mirror written only by the
+// owner (`cmux.cloud.machine.list` pages once, then `cmux.cloud.machine.watch` events; no polling,
+// no timers) plus one ordered log of pending intents (OWNERSHIP-PRINCIPLES "Clients are
+// projections"). Money, destructive and view-changing ops go to the host as native actions (ops.ts
+// NATIVE_ACTIONS). React reads it through `useSyncExternalStore`; tests drive it directly.
 import { isPageError, type PageClient, pageError } from "../shared/pageClient";
 import { subscribePageStreams } from "../shared/pageStreams";
 import { userMessage } from "../shared/userMessage";
@@ -16,7 +17,6 @@ import { archives, capOffer, noticeKey, readDismissed, writeDismissed, type CapO
 import {
   applyEvent,
   defaultMemory,
-  keptMachines,
   memoryChoices,
   normalizeMachine,
   settled,
@@ -25,6 +25,7 @@ import {
   type MachineLayout,
   type MachineRow,
   type PendingIntent,
+  keptMachines,
 } from "./model";
 import {
   ACTION_RUN,
@@ -49,63 +50,63 @@ import {
   type PlanRefusal,
   type RetentionOverrides,
   type SnapshotListResult,
-  type CloudUsage,
   type CloudSurge,
+  type CloudUsage,
 } from "./ops";
 
 export type Connection = "connecting" | "connected" | "disconnected" | "failed";
 
-/** First and longest wait before re-reading the page after a failed read. */
+/** The first and the longest wait before the store reads the page again after a failed read. */
 export const CLOUD_RESTART_MIN_MS = 1_000;
 export const CLOUD_RESTART_MAX_MS = 10_000;
 
-/** The machine watch and first list, as `readList` read them. */
+/** The machine watch and the first list, as `readList` read them. */
 interface ListRead {
   unwatch: () => void;
-  /** Listed machines plus events that arrived meanwhile; later events go live. */
+  /** The listed machines with the events that came meanwhile; later events go live. */
   take: () => { machines: CloudMachine[]; revision: number; surge?: CloudSurge };
 }
 
 export interface CreateDraft {
-  /** One key per sheet: a retry reuses it, so the owner creates once. */
+  /** One key per sheet: a retry after a failure sends the same key, so the owner creates once. */
   key: string;
   name: string;
-  /** One of the plan's `memory_options_mb`; sent as `size.memory_mb`. */
+  /** One of the plan's allowed `memory_options_mb`; the create sends it as `size.memory_mb`. */
   memoryMb?: number;
   /** Create from this snapshot (`from_snapshot`) instead of the base image. */
   from_snapshot?: string;
   /** The team's snapshots (`cloud.snapshot.list {}`). */
   snapshots?: CloudSnapshot[];
   /**
-   * Snapshot list failed: the sheet re-reads it on its own (CreateSheet.tsx, useAutoRetry), keeping
-   * the draft, and says so beside Source only once it lasts. Base image stays choosable. Stays set
-   * until a read answers.
+   * The snapshot list failed: the sheet reads it again on its own (CreateSheet.tsx, useAutoRetry) on
+   * the same draft (name, size, source and key kept), and says so beside Source only once that lasts.
+   * Base image stays choosable meanwhile. Stays set until a read answers, across the re-reads.
    */
   snapshotsFailed?: boolean;
   submitting: boolean;
   error?: string;
-  /** The server code of `error`, if any; known codes get the page's own sentence. */
+  /** The server code of `error`, when it had one: the page shows its own sentence for known codes. */
   errorCode?: string;
-  /** Backend refused the create for the plan (contract 1.5): a sentence and "See plans". */
+  /** The backend refused the create for the plan (contract 1.5): a sentence and "See plans". */
   refusal?: PlanRefusal;
-  /** Backend cannot create machines yet (no machine image configured). */
+  /** The backend cannot create machines yet (no machine image configured): its own sentence. */
   blocked?: "no_snapshot_configured";
   /** Opened from a storefront tier: the new machine opens in a workspace once it runs. */
   openWhenRunning?: boolean;
   /**
-   * Create refused at a machines cap: the machine the sheet offers to free first ("Delete NAME and
-   * create", "Archive and delete NAME, then create"), or "Pause NAME and create" at the
-   * running-machines limit with none idle.
+   * The create was refused at a machines cap: the machine the sheet offers to free first ("Delete
+   * NAME and create", or "Archive and delete NAME, then create"), or at the running-machines limit
+   * with none of the person's machines idle ("Pause NAME and create").
    */
   offer?: CapOffer;
   /** The offered machine is being archived: the create runs once the mirror shows it gone. */
   waitingFor?: string;
 }
 
-/** Cloud settings' cleanup row: a save in flight, or why the last was refused. */
+/** Cloud settings' cleanup row: a save in flight, or why the last one was refused. */
 export interface RetentionEdit {
   saving: boolean;
-  /** Team numbers are a team admin's (`auth.forbidden`). */
+  /** The team's numbers are a team admin's (`auth.forbidden`). */
   forbidden?: boolean;
   error?: string;
 }
@@ -113,12 +114,13 @@ export interface RetentionEdit {
 export interface CloudState {
   connection: Connection;
   /**
-   * The page lost its link or its first read failed; the store re-reads on its own
-   * (`readAgainLater`). Set until a read succeeds, so the page shows one quiet stretch.
+   * The page lost its link or its first read failed, and the store reads it again on its own
+   * (`readAgainLater`); set from that failure until a read succeeds, so the page keeps one quiet
+   * stretch across the attempts instead of flashing between them.
    */
   recovering?: true;
   auth?: AuthStatus;
-  /** What Sign In signs in to ("Signs in to cmux.com"), from the account stream while signed out. */
+  /** What Sign In signs in to ("Signs in to cmux.com"), from the app's account stream while signed out. */
   signInBackend?: string;
   loading: boolean;
   machines: CloudMachine[];
@@ -128,57 +130,57 @@ export interface CloudState {
   teams: CloudTeam[];
   plan?: CloudPlan;
   /**
-   * Last plan read failed (not "not served"): the storefront re-reads on its own and, once that
-   * lasts, says so (Storefront.tsx, useAutoRetry).
+   * The last plan read failed (not "not served"): the storefront reads it again on its own and,
+   * once that lasts, says it is still trying (Storefront.tsx, useAutoRetry).
    */
   planFailed?: boolean;
   /** `cloud.migration.status` (contract 4). */
   migration?: MigrationStatus;
-  /** Latest payment failed (`cmux.cloud.billing.status`): the plan shows a notice. */
+  /** The account's latest payment failed (`cmux.cloud.billing.status`): the plan shows a notice. */
   paymentPastDue?: boolean;
-  /** This month's usage and price (`cloud.usage.current`); absent until read or not served. */
+  /** This month's usage and its price (`cloud.usage.current`); absent until read or when not served. */
   usage?: CloudUsage;
-  /** Last usage read failed (not "not served"): the panel offers Retry. */
+  /** The last usage read failed (not "not served"): the panel says so and offers Retry. */
   usageFailed?: boolean;
-  /** Checkout said payments are not open yet (`cloud.billing.off`): no Add payment method button. */
+  /** The checkout answered that payments are not open yet (`cloud.billing.off`): no Add payment method button. */
   paymentOff?: boolean;
   /** "Later" hid the classic migration banner for this account (kept in this browser, account.ts). */
   migrationDismissed: boolean;
-  /** Plan refusal of a change outside the create sheet (start, resize, snapshot). */
+  /** A plan refusal of a change outside the create sheet (start, resize, snapshot). */
   refusal?: PlanRefusal;
-  /** Restore the backend cannot serve yet (no machine image configured). */
+  /** A restore the backend cannot serve yet (no machine image configured): its own sentence. */
   blocked?: "no_snapshot_configured";
   selection?: string;
   detail?: MachineDetail;
-  /** Storefront (`#/get`): what a cloud machine gives, plan sizes and Get. */
+  /** The storefront (`#/get`): what a cloud machine gives, the plan's sizes and Get. */
   view: CloudView;
-  /** Machine created from the storefront: connected once the mirror shows it running. */
+  /** A machine created from the storefront: the page connects it once the mirror shows it running. */
   openWhenRunning?: string;
   create?: CreateDraft;
   error?: string;
-  /** The server code of `error`, if any; known codes get the page's own sentence. */
+  /** The server code of `error`, when it had one: the page shows its own sentence for known codes. */
   errorCode?: string;
   layout: MachineLayout;
-  /** Ops and native actions the owner answered as not served: "Not available yet". */
+  /** Ops (and native actions) the owner answered as not served yet: the page shows "Not available yet". */
   unavailable: string[];
   /** This session's file transfers, running and ended (`cloud.file.transfer.changed`). */
   transfers: FileTransfer[];
-  /** Team archive snapshots (`archive_of`), newest first: restorable machines the platform deleted. */
+  /** The team's archive snapshots (`archive_of`), newest first: restorable machines the platform deleted. */
   archives: CloudSnapshot[];
-  /** Latest surge from the last list read (surge card); absent when none. */
+  /** The latest surge as the last list read it (the surge card); absent when none. */
   surge?: CloudSurge;
   /** Retention notices dismissed in this browser (`machine:notice.at`); each shows once. */
   dismissed: ReadonlySet<string>;
   /** The cleanup settings' last save. */
   retention?: RetentionEdit;
-  /** Spend limit's last save (pool.ts; host confirms). */
+  /** The spend limit's last save (pool.ts; the host confirms it). */
   spendLimit?: RetentionEdit;
 }
 
-/** `machines` is the list; `get` is the storefront. */
+/** `machines` lists the team's machines; `get` is the storefront. */
 export type CloudView = "machines" | "get";
 
-/** View from the URL fragment: `#/get` is the storefront, anything else the list. */
+/** The view from the page's URL fragment: `#/get` is the storefront, anything else the list. */
 export function parseView(hash: string): CloudView {
   return hash.replace(/^#\/?/, "").split("?", 1)[0] === "get" ? "get" : "machines";
 }
@@ -186,15 +188,15 @@ export function parseView(hash: string): CloudView {
 export interface CloudStoreOptions {
   newKey?: () => string;
   /**
-   * Where the last machine list is kept (machineCache.ts), so a opening page draws it in its first
-   * frame. Absent (tests, gallery): nothing kept.
+   * Where the last machine list is kept (machineCache.ts): the page passes its own storage, so a
+   * page that opens draws that list in its first frame. Absent (tests, the gallery): nothing is kept.
    */
   cache?: CacheStorage;
   layout?: MachineLayout;
   view?: CloudView;
 }
 
-/** Host's answer to a native machine action: the op's fields, or a declined sheet. */
+/** The host's answer to a native machine action: the op's answer fields, or a declined sheet. */
 type MachineActionResult = ActionRunResult & Partial<MachineResult> & { made_room?: { machine?: CloudMachine } };
 
 export class CloudStore {
@@ -202,44 +204,44 @@ export class CloudStore {
   private readonly listeners = new Set<() => void>();
   private started = false;
   private unwatch?: () => void;
-  /** Account stream (`cmux.cloud.auth.watch`): lives from start to stop. */
+  /** The account stream (`cmux.cloud.auth.watch`): lives from start to stop, across sessions. */
   private unwatchAuth?: () => void;
-  /** Host `cmux.page.connection` stream: first listener to last. */
+  /** The host's `cmux.page.connection` stream: lives from the first listener to the last. */
   private unwatchLink?: () => void;
-  /** Bumped when the last listener leaves; a link subscribe answering after that closes itself. */
+  /** Bumped when the last listener leaves: a link subscribe that answers after that closes itself. */
   private linkLifetime = 0;
-  /** Bumped by stop; an auth stream subscribing after it is closed at once. */
+  /** Bumped by stop: an auth stream that subscribes after it is closed at once. */
   private lifetime = 0;
-  /** Lifetime whose account subscribe is in flight, if any. */
+  /** The lifetime whose account subscribe is in flight, if any. */
   private watchingAuth?: number;
   /** The account stream's last event. */
   private lastAccount?: AccountEvent;
   /**
-   * Bumped by stop, sign-out, team switch and re-read. Async loads capture it and drop their result
-   * (closing their watch) if it changed, so an old account or team never writes state.
+   * Bumped by stop, sign-out, team switch and a re-read. Every async load captures it and drops its
+   * result (and closes its watch) when it changed, so an old account or team never writes state.
    */
   private session = 0;
-  /** Bumped by sign-in, sign-out, team switch (not re-read): answers from another account are dropped. */
+  /** Bumped by sign-in, sign-out and team switch (not by a re-read): an answer from another account is dropped. */
   private accountEpoch = 0;
-  /** Next `start` after a failed page read (`readAgainLater`); cleared by stop. */
+  /** The next `start` after a failed page read (`readAgainLater`); cleared by stop. */
   private restart: ReturnType<typeof setTimeout> | undefined;
-  /** Consecutive failed page reads; the wait doubles. */
+  /** Failed page reads in a row: the wait before the next one doubles. */
   private restartAttempts = 0;
-  /** Inside `stop`: the session it ends is not a failure to re-read. */
+  /** Inside `stop`: the session it ends is not a failure to read again. */
   private halting = false;
   /**
-   * Cached list's account while shown and unanswered by the owner; the first auth read or account
-   * event naming another drops it.
+   * The cached list's account, while the page shows that list and the owner has not answered yet:
+   * the first auth read (and the account stream's first event) drop it when they name another.
    */
   private seeded?: { team: string | null; user?: string | null };
-  /** Kept list's user, until the account stream's first event is checked against it. */
+  /** The kept list's user, until the account stream's first event is checked against it. */
   private cachedUser?: string | null;
   /**
-   * User the kept list belongs to: the cache's, then each account event's. Unlike `lastAccount` it
-   * survives a stop (reconnect).
+   * The user the kept list belongs to: the kept list's own, then each account event's. Unlike
+   * `lastAccount` it outlives a stop (a reconnect), so a list kept after one still names its user.
    */
   private keptUser?: string | null;
-  /** Machines on screen are the owner's answer, not the first-frame cache. */
+  /** The machines on screen are the owner's answer, not the kept list of the first frame. */
   private ownerListed = false;
   readonly detail: DetailReader;
   readonly files: FilesReader;
@@ -266,7 +268,7 @@ export class CloudStore {
       archives: [],
       dismissed: readDismissed(),
     };
-    // Show the last list in the first frame; the owner's answer replaces it in place.
+    // The last list this page showed, in its first frame: the owner's answer replaces it in place.
     const cached = client ? readCachedMachines(options.cache) : undefined;
     if (cached) {
       this.seeded = { team: cached.team, user: cached.user };
@@ -329,13 +331,14 @@ export class CloudStore {
     };
   };
 
-  /** Reads auth; if signed in, watches and lists machines. Idempotent. */
+  /** Reads auth; when signed in, watches and lists machines. Idempotent. */
   async start(): Promise<void> {
     if (!this.client || this.started) return;
     this.started = true;
     const session = ++this.session;
-    // Account was just signed in (kept list or reconnect): watch and list go out with the account
-    // read, one round trip sooner. A not-signed-in answer drops them.
+    // The account was signed in a moment ago (a kept list, or a page that reconnects): the watch and
+    // the list go out with the account read instead of after it, so the owner's list is on screen one
+    // round trip sooner. An answer that is not signed in drops them.
     const early = this.seeded || this.state.auth?.signedIn ? this.readList(session) : undefined;
     early?.catch(() => undefined);
     let auth: AuthStatus;
@@ -347,21 +350,22 @@ export class CloudStore {
       this.started = false;
       const failed = failure(error);
       const connection = connectionFailure(error);
-      // Account unreadable: an unconfirmed kept list leaves (a merely down link keeps it; auth is
-      // re-read when the link returns).
+      // The account could not be read at all: a kept list it never confirmed leaves the screen (a link
+      // that is only down keeps it; the account is read again when the link is back).
       if (connection === "failed" && this.seeded) this.dropSeeded();
-      // Re-read on its own (`set` arms `readAgainLater`) whether the link or the owner failed: auth is a
-      // read, asking again changes nothing.
+      // Read again on its own (`set` arms `readAgainLater`), whether the link refused it or the
+      // owner answered with an error: auth is a read, asking again changes nothing.
       this.set({ ...failed, loading: false, connection });
       return;
     }
     if (session !== this.session) return this.dropEarly(early);
-    // Link answers: follow the app's account (each start after a stop subscribes again).
+    // The link answers: follow the app's account from here on (each start after a stop subscribes again).
     void this.watchAuth();
-    // Back after `readAgainLater`: the old error goes and the page loads as on a first start. Backoff
-    // resets only once the whole page read (auth and, if signed in, the list) succeeds.
+    // Back after `readAgainLater`: the failed read's error goes, and the page loads as on a first
+    // start (as a first start does). The backoff resets only once the whole page
+    // read (auth and, signed in, the machine list) succeeds.
     const recovered = this.restartAttempts > 0;
-    // A kept list of another account/team (or signed out elsewhere) goes before anything shows it.
+    // A kept list of another account or team (or a sign-out elsewhere) goes before anything shows it.
     if (this.seeded && (!auth.signedIn || (auth.team ?? null) !== this.seeded.team)) this.dropSeeded();
     this.seeded = undefined;
     this.set({
@@ -377,7 +381,7 @@ export class CloudStore {
     if (session === this.session && this.state.connection === "connected") this.recovered();
   }
 
-  /** Closes the watch of an early read `start` began that the account answer did not use. */
+  /** Closes the watch of a read `start` began early that the account's answer did not use. */
   private dropEarly(early: Promise<ListRead | undefined> | undefined): void {
     void early?.then(
       (read) => {
@@ -421,9 +425,9 @@ export class CloudStore {
       this.restart = undefined;
       const { connection } = this.state;
       if (this.listeners.size === 0) return;
-      // Back another way meanwhile (an event proved the link, a sign-in read it all).
+      // Back by another way meanwhile (an event proved the link, a sign-in read it all).
       if (connection !== "disconnected" && connection !== "failed") return this.recovered();
-      // Fresh session, keeping what the page shows and the backoff.
+      // A fresh session, keeping what the page shows and the backoff.
       const attempts = this.restartAttempts;
       this.stop();
       this.restartAttempts = attempts;
@@ -431,7 +435,7 @@ export class CloudStore {
     }, delay);
   }
 
-  /** Page read succeeded: re-reads end and the next failure waits 1 s again. */
+  /** The page read succeeded: the stretch of re-reads ends and the next failure waits 1 s again. */
   private recovered(): void {
     this.restartAttempts = 0;
     clearTimeout(this.restart);
@@ -517,7 +521,7 @@ export class CloudStore {
       this.set({ error: undefined, refusal: undefined, blocked: undefined });
   }
 
-  /** Page shown again (app active, tab back): re-read billing. */
+  /** The page is shown again (the app became active, the tab came back): read the billing state again. */
   refreshBilling(): Promise<void> {
     return Promise.all([this.account.readBilling(this.session), this.account.readUsage(this.session)]).then(() => {});
   }
@@ -527,7 +531,7 @@ export class CloudStore {
     return this.account.readUsage(this.session);
   }
 
-  /** Host confirms, then opens the checkout in the browser. */
+  /** "Add payment method": the host confirms, then opens the checkout in the browser. */
   addPaymentMethod(): Promise<void> {
     return this.account.checkout();
   }
@@ -537,7 +541,7 @@ export class CloudStore {
     return this.account.manageBilling();
   }
 
-  /** Re-reads the plan after a failure (storefront asks on its own, useAutoRetry). */
+  /** Reads the plan again after a failed read (the storefront asks on its own, useAutoRetry). */
   retryPlan(): Promise<void> {
     return this.account.readPlan(this.session);
   }
@@ -548,7 +552,10 @@ export class CloudStore {
 
   // Create sheet.
 
-  /** Opens the create sheet, on `memoryMb` if the plan allows. From a storefront tier (`openWhenRunning`) the machine opens in a workspace once running. */
+  /**
+   * Opens the create sheet, on `memoryMb` when the plan allows it. From a storefront tier
+   * (`openWhenRunning`), the created machine opens in a workspace once it runs.
+   */
   openCreate(memoryMb?: number, openWhenRunning = false): void {
     if (!this.canChange() || this.state.create) return;
     const key = this.key();
@@ -567,8 +574,8 @@ export class CloudStore {
   }
 
   /**
-   * Re-reads the snapshot list after a failure, keeping the draft. The failure stays until a read
-   * answers, so the quiet stretch spans the re-reads.
+   * Reads the snapshot list again after it failed (the sheet asks on its own), keeping the draft. The
+   * failure stays on the draft until a read answers, so the sheet's quiet stretch spans the re-reads.
    */
   retrySnapshots(): void {
     const draft = this.state.create;
@@ -577,8 +584,8 @@ export class CloudStore {
   }
 
   /**
-   * `cloud.snapshot.list {}` for draft `key`. The answer lands only on that draft (closed, newer or
-   * other-account sheets drop it); failure stays as `snapshotsFailed`.
+   * `cloud.snapshot.list {}` for the draft `key`. The answer lands only on that draft (a closed or
+   * newer sheet, or another account's, drops it); a failure stays on it as `snapshotsFailed`.
    */
   private loadSnapshots(key: string): void {
     const onDraft = (patch: Partial<CreateDraft>) => {
@@ -587,7 +594,7 @@ export class CloudStore {
     };
     void this.client!.call<SnapshotListResult>(CloudOps.snapshotList, {}).then(
       ({ snapshots }) => onDraft({ snapshots, snapshotsFailed: undefined }),
-      // An owner without a snapshot list has none to offer: Base image only, no failure.
+      // An owner that serves no snapshot list has none to offer: Base image only, no failure.
       (error) => onDraft(isUnsupported(error) ? { snapshots: [] } : { snapshotsFailed: true }),
     );
   }
@@ -612,12 +619,12 @@ export class CloudStore {
   }
 
   /**
-   * `cloud.machine.create {name?, size, from_snapshot?}` as a native action (money op, D-MONEY).
-   * Size is the sheet's memory; with none (no plan) nothing is sent.
+   * `cloud.machine.create {name?, size, from_snapshot?}` as a native action (a money op, D-MONEY). The
+   * size is the memory the sheet shows; without one (no plan) there is nothing to send.
    */
   async submitCreate(): Promise<void> {
     const draft = this.state.create;
-    // Waiting on the make-room archive (Return in a field too): createIfRoom submits once it is gone.
+    // Waiting on the make-room archive (Return in a field included): createIfRoom submits once it is gone.
     if (!draft || draft.submitting || draft.waitingFor || !draft.memoryMb || !this.canChange()) return;
     this.set({
       create: {
@@ -650,8 +657,8 @@ export class CloudStore {
         if (this.state.create?.key === draft.key) this.set({ create: { ...draft, submitting: false } });
         return;
       }
-      // Recorded even after a session restart: intent and sheet must not stay pending. A cleared log
-      // (sign-out, team switch) makes these no-ops.
+      // Recorded even after a session restart (stop, a re-read): the intent and the sheet must not
+      // stay pending. A cleared log (sign-out, team switch) makes these no-ops.
       this.updateIntent(draft.key, {
         result_id: result?.machine?.id,
         replied: true,
@@ -659,7 +666,7 @@ export class CloudStore {
       });
       if (this.state.create?.key === draft.key) this.set({ create: undefined });
       if (session === this.session) this.madeRoom(result?.made_room?.machine);
-      // Kept across a re-read while the sheet was open; dropped if the account or team changed.
+      // Kept across a re-read while the sheet was open; dropped when the account or team changed since.
       if (
         draft.openWhenRunning &&
         result?.machine?.id &&
@@ -684,8 +691,8 @@ export class CloudStore {
           : { error: message(error), errorCode: codeOf(error) };
       if (this.state.create?.key === draft.key)
         this.set({
-          // A refusal is the key's answer and the server replays it, so the create after making room needs
-          // a new key.
+          // A refusal is the key's answer: the server replays it for the same key, so the create
+          // after making room (by the offer, or by hand on the page behind the sheet) needs a new one.
           create: {
             ...draft,
             submitting: false,
@@ -700,9 +707,10 @@ export class CloudStore {
   }
 
   /**
-   * Cap offer: free the offered machine, then create. A delete creates once the host answers. An
-   * archive and delete keeps the machine until its archive is ready, so the create waits for its
-   * `removed` watch event (no timer); the sheet says so.
+   * The sheet's cap offer: free the offered machine, then create. A delete (a disposable or already
+   * archived machine) creates as soon as the host answers it. An archive and delete keeps the
+   * machine until its archive is ready, so the create waits for the machine's `removed` event on
+   * the watch stream (no timer); the sheet says so meanwhile.
    */
   async makeRoom(): Promise<void> {
     const draft = this.state.create;
@@ -731,8 +739,8 @@ export class CloudStore {
     };
     try {
       const args = { machine: offer.machine, idempotency_key: key };
-      // A pause is a plain op; delete/archive are confirmed natively. The platform frees the slot on
-      // the pause, so the create follows its answer.
+      // A pause is a plain op (nothing is lost); a delete or an archive is confirmed natively. The
+      // platform frees the slot when it takes the pause, so the create follows its answer.
       const result =
         offer.kind === "pause"
           ? await this.client!.call<MachineActionResult>(action, args)
@@ -744,10 +752,11 @@ export class CloudStore {
       this.replied(key, result);
     } catch (error) {
       this.dropIntent(key);
-      // A gone machine, or one a pause finds stopped, holds no slot: go on to the create.
+      // A machine that is gone, or one a pause finds already stopped, holds no slot: go on to the create.
       const freed = isGone(error) || (offer.kind === "pause" && codeOf(error) === CloudErrors.notRunning);
       if (!freed && offer.kind === "pause") {
-        // A failed pause took nothing: the limit notice and offer stay, and the sheet says why.
+        // A pause that failed took nothing: the limit notice and the offer stay for another try, and
+        // the sheet says why.
         if (connectionFailure(error) === "disconnected") this.set(failure(error));
         return back({
           refusal: draft.refusal,
@@ -761,8 +770,8 @@ export class CloudStore {
       }
     }
     if (offer.kind === "archive" && this.state.machines.some((machine) => machine.id === offer.machine)) {
-      // Cancel stays open during the archive: closing drops the waiting create; the archive and delete
-      // continues anyway.
+      // Cancel stays open while the archive runs: closing the sheet drops the waiting create, and
+      // the archive and delete goes on by itself.
       back({ offer: undefined, waitingFor: offer.machine });
       return;
     }
@@ -770,7 +779,7 @@ export class CloudStore {
     await this.submitCreate();
   }
 
-  /** The freed machine is gone from the mirror: the create runs now. */
+  /** The machine a waiting create freed is gone from the mirror: the create runs now. */
   private createIfRoom(): void {
     const draft = this.state.create;
     if (!draft?.waitingFor || this.state.machines.some((machine) => machine.id === draft.waitingFor)) return;
@@ -782,20 +791,20 @@ export class CloudStore {
 
   // Automatic cleanup (retention.ts).
 
-  /** Keep pins a machine against automatic deletion; `false` lets its plan's cleanup apply. */
+  /** Keep pins a machine so nothing deletes it automatically; `false` lets its plan's cleanup apply. */
   async keep(machine: string, keep: boolean): Promise<void> {
     await this.machineIntent("keep", machine, CloudOps.machineKeep, { keep }, { keep });
   }
 
   /**
-   * Archive and delete (destructive native action): the platform archives the paused machine's disk
-   * as a restorable snapshot, then deletes it. The archive list re-reads once it is gone.
+   * Archive and delete (a destructive native action): the platform archives the paused machine's disk
+   * as a restorable snapshot, then deletes the machine. The archive list reads again once it is gone.
    */
   async archiveDelete(machine: string): Promise<void> {
     await this.machineIntent("archive", machine, CloudOps.machineArchiveDelete, {}, {}, true);
   }
 
-  /** Hides a machine's notice for good in this browser (a newer notice shows again). */
+  /** Hides a machine's notice for good in this browser (a new notice for it shows again). */
   dismissNotice(machine: string, at: number): void {
     const dismissed = new Set(this.state.dismissed);
     dismissed.add(noticeKey(machine, at));
@@ -803,31 +812,31 @@ export class CloudStore {
     this.set({ dismissed });
   }
 
-  /** Restores an archive as a new machine named as the original (money op, native). */
+  /** Restores an archive as a new machine, named as the machine it was (a money op, native). */
   restoreArchive(snapshot: CloudSnapshot): Promise<void> {
     return this.restoreSnapshot(snapshot, snapshot.archive_of?.name ?? undefined);
   }
 
-  /** The caller's email heads-up before one of their machines is deleted. */
+  /** The caller's own email heads-up before one of their machines is deleted. */
   setEmailHeadsUp(on: boolean): Promise<void> {
     return this.setRetention({ email_heads_up: on });
   }
 
-  /** Team cleanup numbers (team admin); `null` returns to the plan's. */
+  /** The team's cleanup numbers (a team admin); `null` goes back to the plan's. */
   setTeamRetention(settings: RetentionOverrides | null): Promise<void> {
     return this.setRetention({ settings });
   }
 
   /**
-   * Monthly spend limit past the pool (RFD 0081, pool.ts): a money change, so a native action the
-   * host confirms, then the plan re-reads. Team admin only; others are told so.
+   * The monthly spend limit past the pool (RFD 0081, pool.ts): a money change, so the host confirms it as a native
+   * action and the page reads the plan again. A team admin's; anyone else is told so.
    */
   async setSpendLimit(usd: number): Promise<void> {
     if (!this.canChange() || this.state.spendLimit?.saving) return;
     const session = this.session;
     this.set({ spendLimit: { saving: true } });
     try {
-      // `cloud.plan.spend_limit.set {spend_limit_usd}` answers `{pool}`; the plan is re-read for the rest.
+      // `cloud.plan.spend_limit.set {spend_limit_usd}` answers `{pool}`; the plan is read again for the rest of it.
       const result = await this.client!.call<ActionRunResult | null>(ACTION_RUN, {
         action: SPEND_LIMIT_SET,
         args: { spend_limit_usd: usd },
@@ -879,7 +888,7 @@ export class CloudStore {
     }
   }
 
-  /** `cloud.snapshot.list {}`: the team's archives; a failure or older owner shows none. */
+  /** `cloud.snapshot.list {}`: the team's archives. A failure or an older owner shows none. */
   private async readArchives(session: number): Promise<void> {
     if (!this.client) return;
     try {
@@ -906,7 +915,7 @@ export class CloudStore {
     await this.machineIntent("rename", machine, CloudOps.machineRename, { name: trimmed }, { name: trimmed });
   }
 
-  /** Resizes memory to a plan-allowed size: a money op, so native. */
+  /** Resizes memory to one of the plan's allowed sizes: a money op, so a native action. */
   async resize(machine: string, memoryMb: number): Promise<void> {
     await this.machineIntent(
       "resize",
@@ -929,12 +938,12 @@ export class CloudStore {
     );
   }
 
-  /** Installs the cmux-next daemon into a classic machine (contract 4.4), after confirmation. */
+  /** Installs the cmux-next daemon into a classic machine (contract 4.4), after a confirmation. */
   async upgrade(machine: string): Promise<void> {
     await this.machineIntent("upgrade", machine, CloudOps.machineUpgrade, {}, {}, true);
   }
 
-  /** New machine from a snapshot (`snapshot.restore`, a money op); pending create until its echo. */
+  /** A new machine from a snapshot (`snapshot.restore`, a money op); a pending create until its echo. */
   async restoreSnapshot(snapshot: CloudSnapshot, as?: string): Promise<void> {
     if (!this.canChange()) return;
     const key = this.key();
@@ -981,7 +990,7 @@ export class CloudStore {
     }
   }
 
-  /** Opens the machine in the sidebar and a terminal via the host's connect action. */
+  /** Opens the machine in the sidebar and a terminal through the host's connect action. */
   async connect(machine: string): Promise<void> {
     await this.native(CloudOps.machineConnect, { machine });
   }
@@ -993,13 +1002,14 @@ export class CloudStore {
   // Internals.
 
   /**
-   * Follows the app's account: sign-in anywhere (also a page opened signed out or before launch
-   * restore) shows the machines; sign-out elsewhere clears them. Events only mean "read auth again" (`accountChanged`).
+   * Follows the app's account: a page opened while signed out (or before the session was restored
+   * at launch) shows the machines once the account signs in anywhere in the app, and a sign-out
+   * elsewhere clears them. Each event only says "read auth again" (`accountChanged`).
    */
   private async watchAuth(): Promise<void> {
     const lifetime = this.lifetime;
     if (!this.client || this.unwatchAuth || this.watchingAuth === lifetime) return;
-    // A subscribe from an earlier lifetime still in flight closes itself when it answers.
+    // A subscribe of an earlier lifetime that is still in flight closes itself when it answers.
     this.watchingAuth = lifetime;
     try {
       const unwatch = await this.client.subscribe<AccountEvent>(CloudOps.authWatch, (event) => {
@@ -1008,7 +1018,7 @@ export class CloudStore {
         this.lastAccount = event;
         const signInBackend = event?.signInBackend ?? undefined;
         if (signInBackend !== this.state.signInBackend) this.set({ signInBackend });
-        // A different signed-in user may have the same auth status, so it reloads.
+        // Another signed-in account (a user switch): its auth status may read the same, so it reloads.
         // The first event is checked against the kept list's user, so another user's list never stays.
         const before =
           previous ?? (this.cachedUser !== undefined ? { signedIn: true, user: this.cachedUser } : undefined);
@@ -1017,7 +1027,8 @@ export class CloudStore {
         const user = event?.signedIn ? (event.user ?? null) : undefined;
         if (user !== this.keptUser) {
           this.keptUser = user;
-          // A list kept before the stream named its user is kept again with it; a switch reloads instead.
+          // The owner's list kept before the stream named its user is kept again with it; a switch
+          // reloads and keeps the new user's list instead.
           if (!switched && this.ownerListed) this.keepList();
         }
         void this.accountChanged(switched);
@@ -1032,10 +1043,11 @@ export class CloudStore {
   }
 
   /**
-   * Reads auth again after an account event. No change if the page already shows that account
-   * (own Sign In, own team switch, the stream's first event) unless `switched`; otherwise the old
-   * state goes and the new account loads. A failed read restarts like a failed first read
-   * (`readAgainLater`), so the event is never lost.
+   * Reads auth again after an account event. Nothing changes when the page already shows that
+   * account (its own Sign In, a team switch it ran, the stream's first event) unless `switched`
+   * (another signed-in user); otherwise the old account's state goes and the new one loads, as
+   * after the page's own sign-in or sign-out. A read that fails restarts the page the way a
+   * failed first read does (back on its own once the link is, `readAgainLater`), so the event is never lost.
    */
   private async accountChanged(switched = false): Promise<void> {
     // Before the first auth read answered, that read is newer than the event.
@@ -1046,7 +1058,7 @@ export class CloudStore {
       auth = await this.client.call<AuthStatus>(CloudOps.authStatus, {});
     } catch (error) {
       if (session !== this.session) return;
-      // Drop the old account's machines and start again like a first read.
+      // The old account's machines must not stay: drop them, and start again like a first read.
       this.restartSession();
       void this.detail.load(undefined);
       this.started = false;
@@ -1076,7 +1088,7 @@ export class CloudStore {
     this.session += 1;
     this.unwatch?.();
     this.unwatch = undefined;
-    // Without the event stream a running row would never end, so the session's transfers go too.
+    // Without the event stream a running row would never end: the session's transfers go with it.
     this.transfers.stop();
     if (this.state.transfers.length) this.set({ transfers: [] });
   }
@@ -1084,14 +1096,14 @@ export class CloudStore {
   private restartSession(): number {
     this.accountEpoch += 1;
     this.endSession();
-    // Another account or team starts with a fresh backoff.
+    // Another account or team starts with its own backoff, not the old one's spent count.
     this.restartAttempts = 0;
     return this.session;
   }
 
   /**
-   * Watches, then lists every page once. `take` merges events that arrived during the list (by
-   * revision) and sends later ones live; undefined when the session ended first.
+   * Watches, then lists every page once. The answer's `take` merges the events that came during the
+   * list (by revision) and sends later ones live; undefined when the session ended first.
    */
   private async readList(session: number): Promise<ListRead | undefined> {
     const client = this.client!;
@@ -1112,7 +1124,7 @@ export class CloudStore {
       watch = unwatch;
       let page = await client.call<MachineListResult>(CloudOps.machineList, {});
       let listed = page.machines.map(normalizeMachine);
-      // A full first-to-last listing also lets the owner drop machines it did not see.
+      // A listing from the first page to the last also lets the owner drop machines it did not see.
       while (page.next_cursor && session === this.session) {
         page = await client.call<MachineListResult>(CloudOps.machineList, { cursor: page.next_cursor });
         listed = [...listed, ...page.machines.map(normalizeMachine)];
@@ -1130,16 +1142,17 @@ export class CloudStore {
           revision = event.revision;
         }
         buffer = null;
-        // A relist returns every machine as a new object: keep unchanged ones so only changed machines
-        // redraw. Events don't need this (applyEvent keeps the others).
+        // A relist (Retry, a recovery) brings every machine as a new object: keep each unchanged one,
+        // so only the machines that changed draw again. Events need none of this (applyEvent keeps
+        // the others).
         machines = keptMachines(this.state.machines, machines);
         return { machines, revision, surge };
       };
       return { unwatch, take };
     } catch (error) {
       buffer = null;
-      // A failed list leaves no watch behind: a re-read or Retry subscribes again, and an early read
-      // dropped by a signed-out answer leaves nothing open.
+      // A list that failed leaves no watch behind: a quiet re-read or Retry subscribes again, and an
+      // early read a signed-out answer drops has nothing left open.
       if (watch) {
         if (this.unwatch === watch) this.unwatch = undefined;
         watch();
@@ -1174,33 +1187,33 @@ export class CloudStore {
     const patch: Partial<CloudState> = this.state.connection === "disconnected" ? { connection: "connected" } : {};
     if (patch.connection) {
       if (this.started) this.restartAttempts = 0;
-      // The drop's own words go too, so a restored link never leaves "not connected" on screen.
+      // The drop's own words go with it: a link that is back never leaves "not connected" on screen.
       const code = this.state.errorCode;
       if (code && connectionFailure(pageError(code, "")) === "disconnected")
         Object.assign(patch, { error: undefined, errorCode: undefined });
     }
-    // Events of one projection change share a revision, so only an older one is stale; one at the
-    // mirror's own revision is re-applied, describing the same state.
+    // Events of one projection change share its revision, so only an older revision is stale.
+    // An event of the mirror's own revision is applied again; it describes the same state.
     if (event.revision < this.state.revision) {
       if (patch.connection) this.set(patch);
       return;
     }
     const target = event.type === "removed" ? event.id : event.machine.id;
-    // An answer without a revision (a delete): the owner's next event for that machine is its echo.
-    // Answers with a revision settle in setMirror.
+    // An answer without a revision (a delete): the owner's next event for that machine is its echo,
+    // whatever value the owner chose. Answers with a revision settle in setMirror.
     const pending = this.state.pending.filter(
       (intent) => !(intent.replied && intent.revision === undefined && intent.machine === target),
     );
     if (pending.length !== this.state.pending.length) this.state = { ...this.state, pending };
-    // A machine removed with an archive (auto cleanup, or archive and delete): the archive lists now.
+    // A machine that went with an archive (automatic cleanup, or archive and delete): its archive lists now.
     const archived =
       event.type === "removed" &&
       this.state.machines.some((machine) => machine.id === event.id && !!machine.delete_reason);
-    // The spending cap marks machines (pending pause, pause) only through these events
-    // (cmux-platform SpendCap.ts): changed marks re-read the plan so the team's banner follows.
+    // The team's spending cap marks its machines (a pending pause, a pause) through these events alone
+    // (cmux-platform SpendCap.ts): a mark that changed reads the plan again, so the team's banner follows.
     const capChanged = event.type === "upsert" && capMarksChanged(this.state.machines, event.machine);
-    // The first event of a burst draws at once; later ones in its frame only update the mirror, and
-    // the frame draws and keeps the list once (`eventFrame`).
+    // The first event of a burst draws at once; the rest of its frame only update the mirror, and the
+    // frame draws and keeps the list once for all of them (`eventFrame`).
     const later = this.eventFrame !== undefined;
     this.setMirror(applyEvent(this.state.machines, event), event.revision, patch, later);
     if (!later) this.eventFrame = nextFrameOrSoon(() => this.flushEventFrame());
@@ -1208,7 +1221,7 @@ export class CloudStore {
     if (capChanged) void this.readPlanForCap();
   }
 
-  /** One plan read at a time for cap marks: a pause marks every running machine (N events). */
+  /** One plan read at a time for the cap's marks: a pause marks every running machine at once (N events). */
   private capPlanRead: Promise<void> | undefined;
   private capPlanDirty = false;
   private async readPlanForCap(): Promise<void> {
@@ -1224,20 +1237,23 @@ export class CloudStore {
     } while (this.capPlanDirty);
   }
 
-  /** The owner answered an intent; its result revision settles it once the mirror reaches it. */
+  /**
+   * The owner answered an intent. Its result revision settles it once the mirror reaches it (now,
+   * when the watch event came first).
+   */
   private replied(key: string, result: unknown): void {
     this.updateIntent(key, { replied: true, revision: revisionOf(result) });
   }
 
   /**
-   * The machine the platform paused so a create fits the running-machines limit, per the create's
-   * answer. Its row shows paused; the owner's event says the same.
+   * The machine the platform paused so a create fits the running-machines limit, as the create
+   * answered it. Its row shows paused with the answer; the owner's event for it says the same.
    */
   private madeRoom(paused: CloudMachine | undefined): void {
     if (!paused?.id) return;
     const known = this.state.machines.find((machine) => machine.id === paused.id);
-    // An event already past the answer wins: a newer record, or removal (an answer never re-adds
-    // a machine the mirror lacks).
+    // An event that already passed the answer wins: a newer record, or the machine's removal (a
+    // machine the mirror does not hold is never added back by an answer).
     if (!known || Number(known.revision) > Number(paused.revision)) return;
     this.setMirror(
       applyEvent(this.state.machines, {
@@ -1250,12 +1266,14 @@ export class CloudStore {
   }
 
   /**
-   * A burst of watch events (a spending-cap pause marks every running machine; a pool scale-up
-   * starts many) updates the mirror per event but draws and writes the kept list once a frame, not
-   * N renders and N storage writes (bench/cloud-event-burst.bench.ts). Set while that frame is pending.
+   * A burst of watch events (a spending-cap pause marks every running machine at once, one event each;
+   * a pool scale-up starts many) updates the mirror at each event but draws the page and writes the
+   * kept list once a frame, not once an event: before, N events were N renders and N writes of the
+   * whole list to storage (bench/cloud-event-burst.bench.ts). Set while the frame after a burst's
+   * first event is to come.
    */
   private eventFrame: (() => void) | undefined;
-  /** What the frame still owes: a draw and a kept-list write. */
+  /** What the frame still owes: the listeners (a draw) and the kept list (a write). */
   private owedDraw = false;
   private owedKeep = false;
 
@@ -1300,7 +1318,7 @@ export class CloudStore {
     }
   }
 
-  /** Keeps the owner's list for the next open's first frame (machineCache.ts). */
+  /** Keeps the list the owner just gave for the next open's first frame (machineCache.ts). */
   private keepList(): void {
     this.ownerListed = true;
     const { auth, connection, machines, revision } = this.state;
@@ -1313,7 +1331,7 @@ export class CloudStore {
     });
   }
 
-  /** The kept list belongs to another account or team: drop it from page and storage. */
+  /** The kept list belongs to another account or team: it leaves the page and the storage. */
   private dropSeeded(): void {
     this.seeded = undefined;
     this.cachedUser = undefined;
@@ -1323,9 +1341,9 @@ export class CloudStore {
   }
 
   /**
-   * A machine Get created opens in a workspace (host connect action) once the mirror shows it
-   * running; failing or deleting drops the wish. A machine not yet in the mirror keeps it (its
-   * first event may follow the reply).
+   * A machine Get created opens in a workspace (the host's connect action) the first time the mirror
+   * shows it running; a machine that fails or is being deleted drops the wish without connecting.
+   * A machine the mirror does not show yet keeps the wish (its first event may follow the reply).
    */
   private openIfRunning(): void {
     const id = this.state.openWhenRunning;
@@ -1340,8 +1358,8 @@ export class CloudStore {
   }
 
   /**
-   * Sends one machine intent, directly or (`native`) as a host action after confirmation.
-   * Returns the owner's result, or undefined after a reject or declined sheet.
+   * Sends one machine intent, directly or (`native`) as a host action after its confirmation.
+   * Answers the owner's result, or undefined after a reject or a declined sheet.
    */
   private async machineIntent(
     kind: IntentKind,
@@ -1375,8 +1393,8 @@ export class CloudStore {
   }
 
   /**
-   * A native machine action: the host's answer with the op's fields at top level. A confirmed op
-   * (`CONFIRMED_ACTIONS`) nests them under `value` (PageProviders `runConfirmed`).
+   * A native machine action: the host's answer with the op's own fields at the top. A confirmed op
+   * (`CONFIRMED_ACTIONS`) answers them under `value` (PageProviders `runConfirmed`).
    */
   private async runNative(action: string, args: Record<string, unknown>): Promise<MachineActionResult | null> {
     return confirmedValue(
@@ -1400,8 +1418,8 @@ export class CloudStore {
   }
 
   /**
-   * A reject: a plan refusal shows its sentence and "See plans"; an op the owner doesn't serve yet
-   * shows "Not available yet"; else the error banner.
+   * A reject: a plan refusal shows its sentence and "See plans"; an op the owner does not serve yet
+   * shows "Not available yet"; anything else shows the error banner.
    */
   private fail(op: string, error: unknown): void {
     if (this.refused(error)) return;
@@ -1451,12 +1469,12 @@ export class CloudStore {
     return this.options.newKey?.() ?? crypto.randomUUID();
   }
 
-  /** `later`: listeners hear at the event frame (`eventFrame`), not now. */
+  /** `later`: the listeners hear of it at the event frame (`eventFrame`), not now. */
   private set(patch: Partial<CloudState>, later = false): void {
     const wasDown = this.state.connection === "disconnected";
     this.state = { ...this.state, ...patch };
-    // Any change into a lost link or failed page read is re-read on its own (`readAgainLater`);
-    // one timer at a time, none after `stop`.
+    // Any change into a lost link or a failed page read, from whichever read saw it, is read again
+    // on its own (`readAgainLater`); one timer at a time, and none while `stop` ends the session.
     const { connection } = this.state;
     if (
       (connection === "disconnected" || connection === "failed") &&
@@ -1468,8 +1486,8 @@ export class CloudStore {
       if (!this.state.recovering) this.state = { ...this.state, recovering: true };
       this.readAgainLater();
     }
-    // A live page whose link dropped re-reads everything on its own, keeping what it shows (a failed
-    // first read has its own `startLater`).
+    // A live page whose link dropped under a read or an action reads everything again on its own,
+    // keeping what it shows (a first read that failed has its own `startLater`).
     if (!wasDown && this.state.connection === "disconnected" && this.started) this.reconnectLater();
     if (later) {
       this.owedDraw = true;
@@ -1480,9 +1498,10 @@ export class CloudStore {
   }
 
   /**
-   * Follows the host's `cmux.page.connection`: when the link is up again, a disconnected page
-   * re-reads at once rather than at its next backoff step (up to CLOUD_RESTART_MAX_MS). A host
-   * without the stream (older, the mock) leaves the backoff alone.
+   * Follows the host's word on the owner link (`cmux.page.connection`): the moment it says the link
+   * is up again, a page that is still disconnected reads again at once instead of at its next backoff
+   * step (up to CLOUD_RESTART_MAX_MS later). A host without the stream (an older one, the mock) leaves
+   * the backoff alone.
    */
   private async followLink(): Promise<void> {
     if (!this.client) return;
@@ -1500,7 +1519,7 @@ export class CloudStore {
     }
   }
 
-  /** Link is back: a disconnected page re-reads now, as Retry does, clearing nothing. */
+  /** The link is back: a disconnected page reads again now, as Retry does, with nothing cleared from the screen. */
   private relinkNow(): void {
     if (this.listeners.size === 0 || this.state.connection !== "disconnected") return;
     clearTimeout(this.restart);
@@ -1510,9 +1529,9 @@ export class CloudStore {
   }
 
   /**
-   * The link dropped while live: after `startLater`'s backoff (1 s doubling to 10 s) the page
-   * restarts as Retry does, clearing nothing. Any machine event meanwhile proves the link is back
-   * and ends the wait (`onEvent`).
+   * The link dropped while the page was live: after the same backoff as `startLater` (1 s doubling to
+   * 10 s), the page starts again as Retry does, with no Retry and nothing cleared from the screen. Any
+   * machine event meanwhile proves the link is back and ends the wait (`onEvent`).
    */
   private reconnectLater(): void {
     if (this.restart) return;
@@ -1555,7 +1574,7 @@ function signedOutState(): Partial<CloudState> {
   };
 }
 
-/** The host's answer to a native action; a confirmed op's fields sit under `value`. */
+/** The host's answer to a native action: a confirmed op's own answer sits under `value`. */
 type NativeAnswer = MachineActionResult & { value?: unknown };
 
 /** `{confirmed: true, value}` as the op's own fields beside `confirmed`; any other answer as it is. */
@@ -1565,17 +1584,19 @@ export function confirmedValue(answer: NativeAnswer | null): MachineActionResult
   return { ...rest, ...(value as Partial<MachineResult>) };
 }
 
+/** The projection `revision` of a mutation result, when the owner sent one. */
 function revisionOf(result: unknown): number | undefined {
   const revision = (result as { revision?: unknown } | null)?.revision;
   return typeof revision === "number" ? revision : undefined;
 }
 
-/** No machine image yet (`cloud.no_snapshot_configured`): create and restore cannot run. */
+/** The backend has no machine image yet (`cloud.no_snapshot_configured`): create and restore cannot run. */
 function noImage(error: unknown): boolean {
   return isPageError(error) && error.code === CloudErrors.noSnapshotConfigured;
 }
 
-/** The plain sentence of a failure; the backend text stays in the error (`errorText`). */
+/** The plain sentence of a failure; the backend's own text stays in the error (`errorText` puts a
+ * known code's page sentence first). */
 const message = (error: unknown): string => userMessage(error);
 
 function codeOf(error: unknown): string | undefined {
@@ -1583,8 +1604,8 @@ function codeOf(error: unknown): string | undefined {
 }
 
 /**
- * A transport failure means the owner is unreachable: show disconnected. One alert at a time,
- * so an error banner replaces the no-image banner.
+ * A transport failure means the owner is unreachable: the page shows disconnected. The page shows one
+ * alert at a time, so an error banner replaces the no-image banner.
  */
 export function failure(error: unknown, withMessage = true): Partial<CloudState> {
   if (connectionFailure(error) === "disconnected") {
@@ -1608,8 +1629,8 @@ function capMarksChanged(machines: readonly CloudMachine[], next: CloudMachine):
 }
 
 /**
- * Runs `run` once, at the next animation frame or after 50 ms, whichever is first: a hidden page
- * gets no frames (WebKit) yet its events must settle. Returns its cancel.
+ * Runs `run` once, at the next animation frame or after 50 ms, whichever comes first: a hidden page
+ * gets no frames (WebKit pauses them), and its events still settle. Returns its cancel.
  */
 function nextFrameOrSoon(run: () => void): () => void {
   let done = false;

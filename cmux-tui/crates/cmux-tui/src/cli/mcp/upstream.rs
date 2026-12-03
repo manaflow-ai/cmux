@@ -279,8 +279,6 @@ impl Conn {
             // desktop link` wrote, merged by Codex into this server) never reaches a folded
             // server: the acpmux server would list no tools inside a chat.
             .env_remove(acpmux::desktop_link::GUEST_ENV)
-            // The gateway's mark is for the server it started, not a server behind it.
-            .env_remove(acpmux::mcp_gateway::NO_CLIENT_NOTICES_ENV)
             .envs(launch.env.iter().map(|(k, v)| (k, v)))
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

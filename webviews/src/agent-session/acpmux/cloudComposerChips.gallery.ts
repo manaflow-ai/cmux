@@ -10,7 +10,6 @@
 // chip, when the composer shows any of them.
 import { agentPaneEntry, type AgentPaneVariant } from "../../gallery/format";
 import { noChat } from "../../gallery/fixtures/acpmux";
-import { claudeModels, codexModels } from "./mockFixture";
 import type { Play, PlayContext } from "../../gallery/play";
 import { COMPOSER_EDITOR, MODEL_PICKER } from "./composerSelectors";
 
@@ -360,17 +359,7 @@ const modelHoldsStill: Play = async (ctx) => {
   if (problems.length) throw new Error(problems.join("; "));
 };
 
-/// The harnesses as the daemon answers `_acpmux/harnesses`, with the `start` level it always names
-/// (acpmux start_defaults.rs: the saved pick, else the catalog's default). The mock's default list
-/// names none, so This Mac's chip read the model alone ("Opus 5.5") while Cloud's names its level
-/// ("Opus 5.5 Medium", cmux#63742): a width change that is the fixture's, not the app's.
-const startingHarnesses = [
-  { id: "claude", name: "Claude Code", models: claudeModels, start: { effort: "medium", effortSource: "catalog" } },
-  { id: "codex", name: "Codex", models: codexModels, start: { effort: "high", effortSource: "catalog" } },
-];
-
 const holdsStill = (width: number): AgentPaneVariant => ({
-  mockHarnesses: startingHarnesses,
   ...variant(
     `The model chip holds still at ${width} px: This Mac, Cloud, a Mode pick and This Mac again move it by no pixel (cmux#53226).`,
     STATES["personal-default"].team,

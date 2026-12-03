@@ -13,14 +13,8 @@
 //! circuits this carrier holds, both lanes each. An idle held circuit costs one keepalive PING
 //! every [`super::Timings::keepalive`] on each lane. A machine is named by its hub `daemonId` (its
 //! node key) or by its host name, as `acpmux status` lists it (`build-box`): a name is looked up in
-//! the hub's address book once it is read ([`resolve_held`]), and again until it resolves, so a drop-in can name the machines
+//! the hub's address book once it is read ([`resolve_held`]), so a drop-in can name the machines
 //! without reading their keys, and a machine whose key changes is still held after a restart.
-//!
-//! `*` ([`HOLD_ALL`]) holds every machine the hub's address book lists, and each one it lists
-//! later (RFD 0060, goal weft-first-byte: one persistent multiplexed stream per VM, a command is
-//! a channel on it): a carrier on the weft probe's host or a controller opens its circuits before
-//! any command, at most [`HOLD_ALL_OPENING`] at a time so a start does not ask the hub for a
-//! hundred circuits at once.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -43,16 +37,6 @@ pub fn held_machines(value: Option<&str>) -> Vec<String> {
     machines
 }
 
-/// The [`HOLD_CIRCUITS_ENV`] entry that holds every machine the address book lists.
-pub const HOLD_ALL: &str = "*";
-
-/// How many held circuits a `*` carrier opens at once.
-pub const HOLD_ALL_OPENING: usize = 8;
-
-/// How often a `*` carrier looks at the address book for machines it does not hold yet, besides
-/// each change the hub reads.
-const HOLD_ALL_RESCAN: Duration = Duration::from_secs(60);
-
 /// How long a carrier waits for the hub's first address-book read before it resolves the
 /// machine names [`HOLD_CIRCUITS_ENV`] lists (the read comes within seconds of a start).
 pub const HOLD_BOOK_WAIT: Duration = Duration::from_secs(60);
@@ -74,12 +58,6 @@ pub fn resolve_held(entries: &[String], book: &[(String, String)]) -> (Vec<Strin
         }
     };
     for entry in entries {
-        if entry == HOLD_ALL {
-            for (key, _) in book {
-                add(key);
-            }
-            continue;
-        }
         if is_daemon_id(entry) {
             add(entry);
             continue;
@@ -96,24 +74,6 @@ pub fn resolve_held(entries: &[String], book: &[(String, String)]) -> (Vec<Strin
         }
     }
     (keys, unlisted)
-}
-
-/// How soon a carrier reads the address book again while a held name is unresolved.
-pub const HOLD_NAME_RETRY: Duration = Duration::from_secs(15);
-
-/// How often a carrier reads the address book again once every held name resolved, so a
-/// machine whose key changed (a re-image) is held under its new key.
-pub const HOLD_NAME_RECHECK: Duration = Duration::from_secs(300);
-
-/// The keys `names` resolve to in `book` that `held` does not have yet, and the names `book`
-/// does not list ([`resolve_held`]).
-pub fn next_held(
-    names: &[String],
-    book: &[(String, String)],
-    held: &[String],
-) -> (Vec<String>, Vec<String>) {
-    let (keys, unlisted) = resolve_held(names, book);
-    (keys.into_iter().filter(|k| !held.contains(k)).collect(), unlisted)
 }
 
 impl HubCarrier {
@@ -182,10 +142,6 @@ impl HubCarrier {
     /// are held at once; host names once `hub`'s address book is read ([`resolve_held`]).
     pub fn hold_configured(self: &Arc<Self>, hub: &Arc<crate::hub::Hub>) {
         let entries = held_machines(std::env::var(HOLD_CIRCUITS_ENV).ok().as_deref());
-        if entries.iter().any(|entry| entry == HOLD_ALL) {
-            self.hold_every_listed(hub);
-            return;
-        }
         let (keys, names): (Vec<String>, Vec<String>) =
             entries.into_iter().partition(|entry| is_daemon_id(entry));
         self.hold_machines(keys);
@@ -195,116 +151,40 @@ impl HubCarrier {
         let carrier = Arc::downgrade(self);
         let hub = Arc::downgrade(hub);
         mux::spawn_reopening(async move {
-            // Read the book again until every name resolves, then every [`HOLD_NAME_RECHECK`]:
-            // one read at start left a whole daemon's life unheld when the hub's first read
-            // came late or a machine was not listed yet.
-            let mut held: Vec<String> = Vec::new();
-            let mut said: Option<(bool, Vec<String>)> = None;
-            loop {
-                let book = match hub.upgrade() {
-                    Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
-                    None => return,
-                };
-                let Some(carrier) = carrier.upgrade() else { return };
-                let read = book.is_some();
-                let (fresh, unlisted) = match book {
-                    None => (Vec::new(), names.clone()),
-                    Some(book) => next_held(&names, &book, &held),
-                };
-                let done = read && unlisted.is_empty();
-                // Say each change once, not every retry.
-                let state = (read, unlisted.clone());
-                if said.as_ref() != Some(&state) {
-                    if !state.0 {
-                        tracing::warn!(
-                            ?names,
-                            "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held yet (reading again)"
-                        );
-                    } else if !unlisted.is_empty() {
-                        tracing::warn!(
-                            ?unlisted,
-                            "hub carrier: the address book lists no machine by these held names yet (reading again)"
-                        );
-                    }
-                    said = Some(state);
-                }
-                if !fresh.is_empty() {
-                    tracing::info!(
-                        ?names,
-                        held = fresh.len(),
-                        "hub carrier: holding circuits by name"
-                    );
-                    held.extend(fresh.iter().cloned());
-                    carrier.hold_machines(fresh);
-                }
-                drop(carrier);
-                tokio::time::sleep(if done { HOLD_NAME_RECHECK } else { HOLD_NAME_RETRY }).await;
+            let Some(book) = (match hub.upgrade() {
+                Some(hub) => hub.mesh_book_machines_once_read(HOLD_BOOK_WAIT).await,
+                None => return,
+            }) else {
+                tracing::warn!(
+                    ?names,
+                    "hub carrier: the address book was not read in {HOLD_BOOK_WAIT:?}; these held machines are not held"
+                );
+                return;
+            };
+            let (keys, unlisted) = resolve_held(&names, &book);
+            if !unlisted.is_empty() {
+                tracing::warn!(
+                    ?unlisted,
+                    "hub carrier: the address book lists no machine by these held names"
+                );
             }
-        });
-    }
-
-    /// Hold every machine `hub`'s address book lists, and each one it lists later, until the
-    /// carrier is gone ([`HOLD_ALL`]). Opens wait on one shared bound of [`HOLD_ALL_OPENING`].
-    fn hold_every_listed(self: &Arc<Self>, hub: &Arc<crate::hub::Hub>) {
-        let carrier = Arc::downgrade(self);
-        let hub = Arc::downgrade(hub);
-        let opening = Arc::new(tokio::sync::Semaphore::new(HOLD_ALL_OPENING));
-        mux::spawn_reopening(async move {
-            let mut held: std::collections::BTreeSet<String> = Default::default();
-            loop {
-                let book = match hub.upgrade() {
-                    Some(hub) => hub.mesh_book_machines_once_read(HOLD_ALL_RESCAN).await,
-                    None => return,
-                };
-                let Some(carrier) = carrier.upgrade() else { return };
-                let fresh: Vec<String> = book
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|(key, _)| key)
-                    .filter(|key| !held.contains(key))
-                    .collect();
-                if !fresh.is_empty() {
-                    tracing::info!(
-                        new = fresh.len(),
-                        held = held.len() + fresh.len(),
-                        "hub carrier: holding circuits to every listed machine"
-                    );
-                    held.extend(fresh.iter().cloned());
-                    carrier.hold_machines_bounded(fresh, Some(opening.clone()));
-                }
-                drop(carrier);
-                tokio::time::sleep(HOLD_ALL_RESCAN).await;
-            }
+            let Some(carrier) = carrier.upgrade() else { return };
+            tracing::info!(?names, held = keys.len(), "hub carrier: holding circuits by name");
+            carrier.hold_machines(keys);
         });
     }
 
     /// [`Self::hold_configured`] for `machines`.
     pub fn hold_machines(self: &Arc<Self>, machines: Vec<String>) {
-        self.hold_machines_bounded(machines, None);
-    }
-
-    /// [`Self::hold_machines`], each open (and each retry's) taking a permit of `opening` first.
-    fn hold_machines_bounded(
-        self: &Arc<Self>,
-        machines: Vec<String>,
-        opening: Option<Arc<tokio::sync::Semaphore>>,
-    ) {
         for daemon in machines {
             for lane in [CircuitLane::Cheap, CircuitLane::Bulk] {
                 let carrier = Arc::downgrade(self);
                 let daemon = daemon.clone();
-                let opening = opening.clone();
                 mux::spawn_reopening(async move {
                     let mut wait = Duration::ZERO;
                     loop {
-                        let permit = match &opening {
-                            Some(opening) => opening.clone().acquire_owned().await.ok(),
-                            None => None,
-                        };
                         let Some(carrier) = carrier.upgrade() else { return };
-                        let held = carrier.hold_circuit(&daemon, lane).await;
-                        drop(permit);
-                        match held {
+                        match carrier.hold_circuit(&daemon, lane).await {
                             Ok(_) => return,
                             Err(e) => {
                                 wait = (wait * 2)
@@ -322,35 +202,5 @@ impl HubCarrier {
                 });
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::next_held;
-
-    /// A held name the address book does not list yet is read again until it resolves, and a key
-    /// already held is not held twice; a machine re-keyed later is held under its new key.
-    #[test]
-    fn hub_carrier_held_names_resolve_on_a_later_read() {
-        let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
-        let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
-        let key_b2 = "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=".to_owned();
-        let names: Vec<String> = vec!["cp-1".into(), "cp-2".into()];
-        let mut held: Vec<String> = Vec::new();
-        // First read: only cp-1 is listed.
-        let (fresh, unlisted) = next_held(&names, &[(key_a.clone(), "cp-1".into())], &held);
-        assert_eq!((fresh.clone(), unlisted), (vec![key_a.clone()], vec!["cp-2".to_owned()]));
-        held.extend(fresh);
-        // Later read: cp-2 appears; cp-1 is not held again.
-        let book = vec![(key_a.clone(), "cp-1".into()), (key_b.clone(), "cp-2".into())];
-        let (fresh, unlisted) = next_held(&names, &book, &held);
-        assert_eq!((fresh.clone(), unlisted), (vec![key_b.clone()], Vec::<String>::new()));
-        held.extend(fresh);
-        // Steady state: nothing new.
-        assert_eq!(next_held(&names, &book, &held), (Vec::new(), Vec::new()));
-        // cp-2 re-imaged under a new key.
-        let book = vec![(key_a, "cp-1".into()), (key_b2.clone(), "cp-2".into())];
-        assert_eq!(next_held(&names, &book, &held), (vec![key_b2], Vec::new()));
     }
 }

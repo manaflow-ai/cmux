@@ -52,8 +52,7 @@ Swift). Switch: vars.CI_UI_PROOF=0 posts success everywhere (counted by `report`
     ui_proof_verdict.py record --out DIR --pr N --repo R --head SHA [--suite S] [--post]
                                                   the proof record of a hot-verify look's DIR
     ui_proof_verdict.py report [--days 7]         env REPO GH_TOKEN: merged PRs, how each passed this gate, and
-                                                  every bypass with its reason (the weekly count), and the
-                                                  push-to-proof time of each proved head per look suite
+                                                  every bypass with its reason (the weekly count)
 
 Stdlib only.
 """
@@ -75,7 +74,6 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
-from bisect import bisect_left
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -104,20 +102,14 @@ NOT_VISUAL = ("*/Tests/*", "*Tests.swift", "*/test/*", "*/tests/*", "*/__tests__
 # all, an unread one, or one that dropped a UI import (its base text is checked too) stays visual.
 NON_UI_IMPORTS = frozenset({"Foundation", "Combine", "os", "OSLog", "Darwin", "Dispatch", "Observation", "CryptoKit",
                             "Security", "Network", "XCTest", "Testing", "PackageDescription", "Synchronization",
-                            "System", "UniformTypeIdentifiers", "SwiftData", "RegexBuilder", "Accelerate",
-                            "CoreFoundation", "IOKit", "Compression", "SystemConfiguration", "Glibc", "MetricKit",
-                            "Atomics", "Crypto", "ObjectiveC", "MachO", "XPC", "FoundationNetworking"})
-# An access level counts too: `public import AppKit` beside `import Foundation` read as Foundation alone.
-SWIFT_IMPORT = re.compile(r"^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*(?:(?:public|package|internal|fileprivate|private)[ \t]+)?"
-                          r"import[ \t]+(?:\w+[ \t]+)?(?P<mod>[A-Za-z_]\w*)", re.M)
+                            "System", "UniformTypeIdentifiers", "SwiftData", "RegexBuilder", "Accelerate"})
+SWIFT_IMPORT = re.compile(r"^[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(?P<mod>[A-Za-z_]\w*)",
+                          re.M)
 NEW_UI_EXT = (".tsx", ".css", ".swift")
 SWIFT_VIEW = re.compile(r":\s*(?:some\s+)?(?:View|NSView|NSViewController|NSWindowController|NSPanel)\b|"
                         r"\bvar body:\s*some View\b")
-# A markdown list marker or bold/italic wrap around the label ("**Visual:** none", "- *Visual: none*") is the same
-# declaration: cmux#68796's "**Visual:** none (...)" read as undeclared and stopped its land twice (2026-11-30).
-_MD = r"^\s*(?:[-*+]\s+)?[*_]{0,2}"
-DECLARED_NONE = re.compile(_MD + r"Visual:[*_]{0,2}\s*none(?![A-Za-z0-9])[*_]{0,2}[\s:(—-]*(?P<why>.*)$", re.M | re.I)
-DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z0-9])", re.M | re.I)
+DECLARED_NONE = re.compile(r"^\s*Visual:\s*none\b[\s:(—-]*(?P<why>.*)$", re.M | re.I)
+DECLARED_COMPLETE = re.compile(r"^\s*Visible-UI:\s*complete\b", re.M | re.I)
 # Leo, 2026-11-28 (ask c-601949839a): don't wait for screenshots when a fix logically does what you expect, and
 # don't hold a fix as "UI". A PR titled as a fix that adds no new view lands without a look; a failed look still fails.
 # An area before the fix counts too ("Update cards: fix ...", "Gallery health fix: ..."): cmux#60966 and #65178 are
@@ -125,8 +117,7 @@ DECLARED_COMPLETE = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*complete(?![A-Za-z
 FIX_TITLE = re.compile(r"^\s*(?:fix|hotfix|bugfix)(?:\([^)]*\))?!?:|^\s*fix(?:es|ed)?\b"
                        r"|^[^:\n]{1,60}:\s*(?:fix|hotfix|bugfix)(?:es|ed)?\b|^[^:\n]{1,60}\b(?:fix|hotfix|bugfix):", re.I)
 FIX_NO_LOOK = "Fix to an existing surface, no new UI: lands without a look (Leo 2026-11-28)"
-DECLARED_NOT_NEW = re.compile(_MD + r"Visible-UI:[*_]{0,2}\s*none(?![A-Za-z0-9])", re.M | re.I)
-LOOK_CMD = "cmux-ci hot-verify {pr} --look --record"  # works from any host; exit 3 = a look is already queued
+DECLARED_NOT_NEW = re.compile(r"^\s*Visible-UI:\s*none\b", re.M | re.I)
 PREVIEW = "preview: cmux app try {pr} | cmux customize use pr:{pr} | try-pr.sh {pr}"
 # A look that could not run is a failure with its reason, never a pending that waits for ever.
 LOOK_FAILED = "UI look could not run"
@@ -141,7 +132,7 @@ STALE_HOURS = 6
 # "Visual change, no look" from 16:01Z on 2026-11-28 though FIX_NO_LOOK (18:26Z) passes it, and the sweep would only
 # have turned it a look failure at 6 h. The sweep reruns such a gate once (rerun_gate_rest's AFTER skips a gate job
 # that completed after RULES_AT), REJUDGE_MAX per pass, newest-updated PRs first.
-RULES_AT = "2026-12-01T03:00:00Z"  # our modules count only for what in them can draw (SwiftModules)
+RULES_AT = "2026-11-28T23:00:00Z"  # area-prefixed fix titles (FIX_TITLE)
 REJUDGE_MAX = 25
 
 
@@ -160,423 +151,26 @@ def kind(path: str) -> str:
     return ""
 
 
-def swift_draws(texts, path: str = "", modules: "SwiftModules | None" = None) -> bool:
+def swift_draws(texts) -> bool:
     """Whether Swift TEXTS (a file's head and base text) can change pixels: no import, or any import outside
-    NON_UI_IMPORTS. With MODULES (this tree's SwiftPM targets), a file that imports one of our own modules draws only
-    when SwiftModules.file_draws says so: it imports a framework that draws, or names something in our modules (its
-    own included) that can draw. Without MODULES, or for a file outside every target, any such import draws."""
-    own = modules.module_of(path) if modules is not None and path else None
+    NON_UI_IMPORTS."""
     for text in texts:
         mods = {m.group("mod") for m in SWIFT_IMPORT.finditer(re.sub(r"/\*.*?\*/", "", text, flags=re.S))}
-        if mods and mods <= NON_UI_IMPORTS:
-            continue
-        if not mods or own is None or modules.file_draws(text, own):
+        if not mods or not mods <= NON_UI_IMPORTS:
             return True
     return False
 
 
-# Our own Swift modules: a module counts as drawing only if it can draw. Leo, 2026-11-30, on cmux#70551 (SwiftUI views
-# refreshing less often, no pixel changed) being held for a look: "if it didnt need it why did it have a look at ui
-# check???". Its DeviceHub.swift imports only CmuxNextWakeups and os, its RetryWake.swift CmuxNextCompat, Darwin,
-# Dispatch and Foundation; any import of a Cmux module counted as drawing. Which of our modules can draw is read from
-# the tree, never listed by hand: every Package.swift's targets give each module's sources, and a module's file can
-# draw when it imports a framework outside NON_UI_IMPORTS (SwiftUI, AppKit, UIKit, QuartzCore, Metal, WebKit, ...), an
-# unreadable module (a binary or C target, an FFI header, a third-party package), or names something declared in a
-# file of one of our modules that can draw, transitively (its own module's files too). A module at the bottom of the
-# graph (Compat, Wakeups) mixes both kinds: Wakeups' FrameScheduler imports AppKit and its Backoff does not, so a
-# module-wide answer (a target draws if it or a dependency imports AppKit) would make every module above them draw,
-# DeviceHub and RetryWake included. The names are the types and top-level functions and values a file declares (and,
-# for a file extending a type from elsewhere, its member names); a file that uses one names it (or names a type whose
-# member it calls), so a reference to a drawing declaration is a token of its name in the file's code (comments
-# dropped). Name clashes only add drawing. A file whose own imports are all NON_UI_IMPORTS keeps the rule above (not
-# visual). A file outside every SwiftPM target (the Xcode app's App/) is judged by its imports alone. Not read: code a
-# build-tool plugin generates from data files; those data files are visual paths themselves.
-# A top-level declaration (unindented): its kind and name; an extension's name is the type it extends.
-_SWIFT_TOP = re.compile(r"^(?:@\w+(?:\([^)\n]*\))?[ \t]+|@\w+(?:\([^)\n]*\))?\n)*(?:(?:public|package|internal|fileprivate|"
-                        r"private|open|nonisolated|final|indirect|dynamic|lazy)[ \t]+)*(?P<kind>class|struct|enum|actor|"
-                        r"protocol|typealias|extension|func|let|var|macro)[ \t]+`?(?P<name>[A-Za-z_]\w*)", re.M)
-# A member one indentation level in: a top-level extension's own functions and properties, not their locals.
-_SWIFT_MEMBER = re.compile(r"^(?: {4}|\t)(?:@\w+(?:\([^)\n]*\))?[ \t]+)*(?:(?:public|package|internal|fileprivate|private|"
-                           r"open|nonisolated|final|static|class|override|mutating|dynamic|lazy|convenience|required|"
-                           r"@objc)[ \t]+)*(?:func|var|let)[ \t]+`?([A-Za-z_]\w*)", re.M)
-_SWIFT_IDENT = re.compile(r"[A-Za-z_]\w*")
-_SWIFT_DOT = re.compile(r"\.[ \t]*([A-Za-z_]\w*)")
-
-
-def names_hit(names, refs: set[str]) -> bool:
-    """Whether REFS (swift_refs) names any of NAMES: a name, or a (type, member) pair whose type and `.member` both
-    appear (foreign_members)."""
-    if not names.isdisjoint(refs):
-        return True
-    return any(type(n) is tuple and n[0] in refs and n[1] in refs for n in names)
-
-
-def swift_refs(code: str) -> set[str]:
-    """The names CODE uses: every identifier, and `.name` for each member it reaches through a dot."""
-    return set(_SWIFT_IDENT.findall(code)) | {"." + n for n in _SWIFT_DOT.findall(code)}
-
-
-def foreign_members(code: str, own: set[str]) -> set[tuple[str, str]]:
-    """(type, `.member`) for each member CODE's top-level extensions of types not declared in its module (OWN) add:
-    `extension Bundle { func warmIcons() }` gives (Bundle, .warmIcons). A caller reaches it as `Bundle.main.warmIcons()`,
-    never naming the file's own types; a bare member name alone (`.item`, `.count`) is too common to count, so the
-    caller must name the type too."""
-    out = set()
-    for m in _SWIFT_TOP.finditer(code):
-        if m.group("kind") != "extension" or m.group("name") in own:
-            continue
-        start = code.find("{", m.end())
-        if start < 0:
-            continue
-        depth, i = 1, start + 1
-        while i < len(code) and depth:
-            depth += {"{": 1, "}": -1}.get(code[i], 0)
-            i += 1
-        out |= {(m.group("name"), "." + x.group(1)) for x in _SWIFT_MEMBER.finditer(code[start + 1:i])}
-    return out
-_SWIFT_EXPORTED = re.compile(r"^[ \t]*@_exported[ \t]+(?:\w+[ \t]+)*import[ \t]+(?:\w+[ \t]+)?(?P<mod>[A-Za-z_]\w*)\b",
-                             re.M)
-# C modules: a module map's `module NAME { header "H" }`, and build-app-ffi.sh's "HEADER.h:MODULE" pairs (the modules
-# CCmuxAppFFI's xcframework carries; their headers are in the tree). A C module can draw when a header it reads
-# includes a framework outside NON_UI_IMPORTS (`#import <QuartzCore/QuartzCore.h>`); a C library header (<stdint.h>)
-# cannot.
-_MODULEMAP = re.compile(r"(?P<fw>\bframework\s+)?\bmodule\s+(?P<name>[A-Za-z_]\w*)[^{]*\{(?P<body>[^}]*)\}", re.S)
-_MODULEMAP_HEADER = re.compile(r"\b(?:umbrella\s+)?header\s+\"([^\"]+)\"")
-_FFI_HEADER = re.compile(r"\"\$crates/([^\":]+\.h):([A-Za-z_]\w*)\"")
-APP_FFI_SCRIPT = "scripts/cmux-next/build-app-ffi.sh"
-_C_INCLUDE = re.compile(r"^[ \t]*#[ \t]*(?:include|import)[ \t]*(?:<(?P<sys>[^>]+)>|\"(?P<local>[^\"]+)\")", re.M)
-_PKG_TARGET = re.compile(r"\.(target|executableTarget|testTarget|binaryTarget|systemLibrary|macro)\(")
-_PKG_NAME = re.compile(r"\bname:\s*\"([^\"]+)\"")
-_PKG_PATH = re.compile(r"\bpath:\s*\"([^\"]+)\"")
-
-
-_CODE: dict[str, str] = {}  # a file's text -> swift_code(text), for a process that judges many heads (a replay)
-
-
-def swift_code(text: str) -> str:
-    """TEXT without its comments (string literals kept: a name inside one only adds drawing)."""
-    out, i, n = [], 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == "/" and text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif c == "/" and text.startswith("/*", i):
-            depth, i = 1, i + 2
-            while i < n and depth:
-                if text.startswith("/*", i):
-                    depth, i = depth + 1, i + 2
-                elif text.startswith("*/", i):
-                    depth, i = depth - 1, i + 2
-                else:
-                    i += 1
-            out.append(" ")
-        elif c == '"':
-            close = '"""' if text.startswith('"""', i) else '"'
-            j = i + len(close)
-            while j < n and not text.startswith(close, j):
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i:j + len(close)])
-            i = j + len(close)
-        else:
-            out.append(c)
-            i += 1
-    return "".join(out)
-
-
-def _balanced(text: str, start: int) -> str:
-    """TEXT from START (just past an opening paren) to its closing paren, strings skipped."""
-    depth, i = 1, start
-    while i < len(text) and depth:
-        c = text[i]
-        if c == '"':
-            i = text.find('"', i + 1)
-            if i < 0:
-                break
-        elif c == "(":
-            depth += 1
-        elif c == ")":
-            depth -= 1
-        i += 1
-    return text[start:i - 1]
-
-
-def package_targets(manifest: str, pkg_dir: str) -> list[tuple[str, str, str]]:
-    """(kind, module, sources folder) of each target a Package.swift declares; PKG_DIR is its folder ('' at the root)."""
-    code = swift_code(manifest)
-    out = []
-    for m in _PKG_TARGET.finditer(code):
-        body = _balanced(code, m.end())
-        name = _PKG_NAME.search(body)
-        if not name:
-            continue
-        path = _PKG_PATH.search(body)
-        rel = path.group(1) if path else ("Tests/" if m.group(1) == "testTarget" else "Sources/") + name.group(1)
-        folder = os.path.normpath(os.path.join(pkg_dir, rel)).replace(os.sep, "/")
-        out.append((m.group(1), name.group(1), folder.rstrip("/") + "/"))
-    return out
-
-
-class SwiftModules:
-    """This tree's SwiftPM modules and what in them can draw. PATHS: every path in the tree; READ(path): its text, or
-    OSError; PREFETCH(paths), when given, is told a module's files before they are read. Modules are read on demand: a
-    check reads the modules the file imports, and theirs, transitively."""
-
-    def __init__(self, paths, read, prefetch=None):
-        self.read, self.prefetch = read, prefetch
-        self.paths = sorted(paths)
-        self.folders: dict[str, list[str]] = {}  # module -> its sources folders (a name in two packages: both)
-        self.opaque: set[str] = set()  # binary or system-library targets
-        self.headers: dict[str, list[str]] = {}  # C module -> its headers (paths in the tree)
-        known = set(self.paths)
-        for p in self.paths:
-            if p.endswith(".modulemap") or p == APP_FFI_SCRIPT:
-                try:
-                    text = read(p)
-                except OSError:
-                    continue
-                base = os.path.dirname(p)
-                if p == APP_FFI_SCRIPT:
-                    pairs = [("cmux-tui/crates/" + m.group(1), m.group(2)) for m in _FFI_HEADER.finditer(text)]
-                else:
-                    pairs = []
-                    for m in _MODULEMAP.finditer(swift_code(text)):
-                        hs = _MODULEMAP_HEADER.findall(m.group("body"))
-                        if m.group("fw") or not hs:
-                            continue  # a framework or umbrella-folder module: unread, so drawing
-                        pairs += [(os.path.normpath(os.path.join(base, h)).replace(os.sep, "/"), m.group("name"))
-                                  for h in hs]
-                for h, mod in pairs:
-                    self.headers.setdefault(mod, []).append(h if h in known else "")
-        for p in self.paths:
-            if p == "Package.swift" or p.endswith("/Package.swift"):
-                try:
-                    manifest = read(p)
-                except OSError:
-                    continue
-                for k, mod, folder in package_targets(manifest, os.path.dirname(p)):
-                    if k in ("binaryTarget", "systemLibrary"):
-                        self.opaque.add(mod)
-                    else:
-                        self.folders.setdefault(mod, []).append(folder)
-        self._names: dict[str, frozenset | None] = {}
-        self._exported: dict[str, set[str]] = {}
-        self._c: dict[str, bool] = {}
-
-    def module_of(self, path: str) -> str | None:
-        best = None
-        for mod, folders in self.folders.items():
-            for f in folders:
-                if path.startswith(f) and (best is None or len(f) > len(best[1])):
-                    best = (mod, f)
-        return best[0] if best else None
-
-    def _files(self, mod: str) -> list[str]:
-        out = []
-        for f in self.folders.get(mod, []):
-            lo = bisect_left(self.paths, f)
-            while lo < len(self.paths) and self.paths[lo].startswith(f):
-                if self.paths[lo].endswith(".swift"):
-                    out.append(self.paths[lo])
-                lo += 1
-        return out
-
-    def _imports(self, code: str) -> set[str]:
-        mods = {m.group("mod") for m in SWIFT_IMPORT.finditer(code)}
-        todo = [m for m in mods if m in self.folders]
-        while todo:  # an @_exported import comes with the module that exports it
-            for e in self._exported_by(todo.pop()):
-                if e not in mods:
-                    mods.add(e)
-                    todo.append(e)
-        return mods
-
-    def _exported_by(self, mod: str) -> set[str]:
-        if mod not in self._exported:
-            self.draw_names(mod)
-        return self._exported.get(mod, set())
-
-    def _import_draws(self, mod: str, own: str, refs: set[str]) -> bool:
-        if mod in NON_UI_IMPORTS or mod == own:
-            return False
-        if mod in self.headers:
-            return self.c_draws(mod)
-        if mod not in self.folders:
-            return True  # a framework that draws, or a module nothing here can read
-        names = self.draw_names(mod)
-        return names is None or names_hit(names, refs)
-
-    def draw_names(self, mod: str) -> frozenset | None:
-        """The names declared in MOD's files that can draw; None when MOD has no readable Swift (a C target)."""
-        if mod in self._names:
-            return self._names[mod]
-        self._names[mod] = None  # a cycle (SwiftPM has none) reads as unreadable, so drawing
-        files = []
-        exported: set[str] = set()
-        paths = self._files(mod)
-        if self.prefetch is not None:
-            self.prefetch(paths)
-        for p in paths:
-            try:
-                text = self.read(p)
-            except OSError:
-                return None
-            code = _CODE.get(text)
-            if code is None:
-                code = _CODE[text] = swift_code(text)
-            exported |= {m.group("mod") for m in _SWIFT_EXPORTED.finditer(code)}
-            files.append(code)
-        self._exported[mod] = exported
-        if not files:
-            return None
-        tops = [[(m.group("kind"), m.group("name")) for m in _SWIFT_TOP.finditer(code)] for code in files]
-        own = {name for t in tops for k, name in t if k != "extension"}
-        parsed = []
-        for code, t in zip(files, tops):
-            # An extension of a type from elsewhere (Bundle, NSWindow, another module's) adds members, not the type:
-            # a caller names the member (`Bundle.main.warmIcons()`), so the file's member names count instead.
-            decls = {name for k, name in t if k != "extension" or name in own}
-            decls |= foreign_members(code, own)
-            parsed.append((decls, swift_refs(code), {m.group("mod") for m in SWIFT_IMPORT.finditer(code)}))
-        draws = [any(self._import_draws(i, mod, refs) for i in imports) for _, refs, imports in parsed]
-        names = set().union(*(d for (d, _, _), x in zip(parsed, draws) if x))
-        grew = True
-        while grew:
-            grew = False
-            for k, (decls, refs, _) in enumerate(parsed):
-                if not draws[k] and names_hit(names, refs):
-                    draws[k], grew = True, True
-                    names |= decls
-        self._names[mod] = frozenset(names)
-        return self._names[mod]
-
-    def c_draws(self, mod: str) -> bool:
-        """Whether C module MOD's headers include anything that can draw (an unread header can)."""
-        if mod not in self._c:
-            self._c[mod] = True
-            todo, seen = list(self.headers.get(mod, [])), set()
-            if self.prefetch is not None:
-                self.prefetch(todo)
-            draws = not todo
-            while todo and not draws:
-                h = todo.pop()
-                if not h:
-                    draws = True
-                    break
-                if h in seen:
-                    continue
-                seen.add(h)
-                try:
-                    text = self.read(h)
-                except OSError:
-                    draws = True
-                    break
-                for m in _C_INCLUDE.finditer(text):
-                    if m.group("sys"):
-                        # <Framework/Header.h> names a framework; <stdint.h>, <sys/types.h>, <mach/...> are C libraries.
-                        fw = m.group("sys").split("/", 1)
-                        if len(fw) == 2 and fw[0][:1].isupper() and fw[0] not in NON_UI_IMPORTS:
-                            draws = True
-                    else:
-                        todo.append(os.path.normpath(os.path.join(os.path.dirname(h), m.group("local")))
-                                    .replace(os.sep, "/"))
-            self._c[mod] = draws
-        return self._c[mod]
-
-    def file_draws(self, text: str, own: str) -> bool:
-        """Whether a file of module OWN with TEXT can draw."""
-        code = swift_code(text)
-        refs = swift_refs(code)
-        direct = {m.group("mod") for m in SWIFT_IMPORT.finditer(code)}
-        # A framework that draws answers before any module of ours is read.
-        if any(i not in NON_UI_IMPORTS and i != own and i not in self.folders and i not in self.headers for i in direct):
-            return True
-        if any(self._import_draws(i, own, refs) for i in self._imports(code)):
-            return True
-        names = self.draw_names(own)
-        return names is None or names_hit(names, refs)
-
-
-class GitTree:
-    """A revision's paths and texts through one `git cat-file --batch`; a partial clone's missing blobs are fetched
-    in one request first (one fetch per blob would take minutes)."""
-
-    def __init__(self, rev: str = "HEAD", timeout: float = 120):
-        self.rev, self.deadline = rev, time.monotonic() + timeout
-        out = subprocess.run(["git", "ls-tree", "-r", "-z", "--full-tree", rev], check=True, capture_output=True,
-                             timeout=timeout).stdout.decode("utf-8", "replace")
-        self.blobs = {}
-        for entry in out.split("\0"):
-            if "\t" in entry:
-                meta, path = entry.split("\t", 1)
-                parts = meta.split()
-                if len(parts) == 3 and parts[1] == "blob":
-                    self.blobs[path] = parts[2]
-        self.paths = list(self.blobs)
-        self._proc = None
-        self._fetched: set[str] = set()
-
-    def prefetch(self, paths) -> None:
-        oids = sorted({self.blobs[p] for p in paths if p in self.blobs} - self._fetched)
-        self._fetched.update(oids)
-        if not oids:
-            return
-        env = dict(os.environ, GIT_NO_LAZY_FETCH="1")
-        try:
-            check = subprocess.run(["git", "cat-file", "--batch-check"], input="\n".join(oids) + "\n", env=env,
-                                   capture_output=True, text=True, timeout=self._left()).stdout
-            missing = [line.split()[0] for line in check.splitlines() if line.endswith(" missing")]
-            if missing:
-                subprocess.run(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "origin", "--no-tags",
-                                "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin"],
-                               input="\n".join(missing) + "\n", capture_output=True, text=True, timeout=self._left())
-        except (OSError, subprocess.SubprocessError):
-            pass
-
-    def _left(self) -> float:
-        left = self.deadline - time.monotonic()
-        if left <= 0:
-            raise OSError("module graph read past its bound")
-        return left
-
-    def read(self, path: str) -> str:
-        oid = self.blobs.get(path)
-        if oid is None:
-            raise OSError(path)
-        self._left()
-        if self._proc is None:
-            self._proc = subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
-        self._proc.stdin.write(oid.encode() + b"\n")
-        self._proc.stdin.flush()
-        header = self._proc.stdout.readline().split()
-        if len(header) != 3:
-            raise OSError(path)
-        data = self._proc.stdout.read(int(header[2]) + 1)[:-1]
-        return data.decode("utf-8", "replace")
-
-
-def tree_modules(rev: str = "HEAD") -> SwiftModules | None:
-    """REV's SwiftModules (its Package.swift files fetched at once, then each module's files when it is read); None
-    when the tree is unread (then every Cmux import counts as drawing, as before)."""
-    try:
-        tree = GitTree(rev)
-        tree.prefetch(p for p in tree.paths if p == "Package.swift" or p.endswith(("/Package.swift", ".modulemap"))
-                      or p == APP_FFI_SCRIPT)
-        return SwiftModules(tree.paths, tree.read, tree.prefetch)
-    except (OSError, subprocess.SubprocessError):
-        return None
-
-
-def affects(paths, read=None, modules: SwiftModules | None = None) -> str:
+def affects(paths, read=None) -> str:
     """'' when PATHS change nothing a user sees; 'web' when only webviews; 'app' when any Swift that can draw, resource
     or asset. READ(path) gives a Swift file's texts (head and base, whichever exist) or raises OSError (unread = draws);
-    without READ every Swift file under a visual root counts. MODULES: the tree's SwiftModules (swift_draws)."""
+    without READ every Swift file under a visual root counts."""
     kinds = set()
     for p in paths:
         k = kind(p)
         if k == "app" and read is not None and p.endswith(".swift"):
             try:
-                if not swift_draws(read(p), p, modules):
+                if not swift_draws(read(p)):
                     continue
             except OSError:
                 pass
@@ -631,7 +225,7 @@ def verdict(need: str, body: str, records: dict[str, dict | None], added_ui: lis
         return "success", FIX_NO_LOOK
     if not diffed:
         what = "no screens diffed against NIGHTLY" if passing else "no look at this head"
-        return "pending", f"Visual change, {what}: {LOOK_CMD.format(pr=pr)}; {preview}"[:140]
+        return "pending", f"Visual change, {what}: hot-verify.py look --pr {pr} --record; {preview}"[:140]
     best = max(diffed, key=lambda r: len(r.get("captures") or []))
     if added_ui and not DECLARED_NOT_NEW.search(body or ""):
         if not DECLARED_COMPLETE.search(body or ""):
@@ -902,7 +496,7 @@ def show_both(path: str) -> list[str]:
 def look_failed(reason: str, pr: str | int = "N", again: bool = False) -> tuple[str, str]:
     """The (state, description) of a look that could not run: failure, with its reason and the next step."""
     why = " ".join((reason or "no reason given").split())
-    then = "one more look is queued" if again else LOOK_CMD.format(pr=pr)
+    then = "one more look is queued" if again else f"hot-verify.py look --pr {pr} --record"
     return "failure", f"{LOOK_FAILED}: {why}; {then}"[:140]
 
 
@@ -1132,20 +726,10 @@ def sweep(repo: str, tokens: list[str], hours: float, now: dt.datetime | None = 
 # at HEAD when (1) every first-parent step from HEAD back to R is a merge commit (a push of the PR's own is not), and
 # (2) every file the PR changes at HEAD (the merge commit's diff against the base tip) has the same blob at R and at
 # HEAD. Then HEAD is the base tip outside the PR's files and R's text inside them: what the look saw, on a newer base.
-# (2') a file whose blob moved still counts when the PR's own patch to it is unchanged: the base merge rewrote lines
-# the PR does not touch (cmux#65423, 2026-11-29: looked at 76b57638, the train merged #65784's ComputerIcon edit into
-# ComposerContext.tsx, a file the PR also edits, and the head 95a67abc waited for a new Mac look with its own diff
-# byte-identical). Own patch: the PR's diff against its base, read as the compare of R against the first merged base
-# commit (three dots: from R's fork point) and of HEAD against the last merged one; equal per file once hunk headers
-# (line numbers alone) are dropped, as git patch-id does. A conflict resolution inside the PR's own hunks changes the
-# patch and carries nothing. Both compares are PR-sized: the base side is the merge-base, never the base's history.
 # Reads are the small Git-data and directory listings (a compare of a base merge 246 commits back is over 2 MB).
 # Anything unread or past the caps carries nothing: the head waits for its own look, as before. land-judge's iOS
 # carry (leo-workspace tools/land_judge/engine.py ios_proven_carry) holds the same two conditions for a SHIP.
-# One small Git-data read per merge, and the two compares read only the first and last merged base, so the walk costs
-# nothing per merge beyond its own read. 6 was too few (cmux#39685, 2026-11-29: looked at e6768a42, then 7 base merges
-# in 11 h, "not within 6 first-parent merges", and the head waited in the look queue again).
-CARRY_MAX_MERGES = 40
+CARRY_MAX_MERGES = 6
 CARRY_MAX_DIRS = 25
 CARRIED = "carried from {sha} (base merges only)"
 _RECORD_SHA = re.compile(r"<!--\s*" + re.escape(proof_record.KIND) + r"\s+\S+\s+([0-9a-f]{40})\s*-->")
@@ -1176,7 +760,7 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
     call = call or api
     if not (older and head and files):
         return "unread: an older head, the head and the PR's files are all needed"
-    at, merges, bases = head, 0, []
+    at, merges = head, 0
     while at != older:
         parents = [p.get("sha") for p in (call(f"repos/{repo}/git/commits/{at}", token) or {}).get("parents") or []]
         if len(parents) != 2:
@@ -1184,40 +768,14 @@ def base_merge_carry(repo: str, older: str, head: str, files: list[str], token: 
         merges += 1
         if merges > CARRY_MAX_MERGES:
             return f"{older[:12]} is not within {CARRY_MAX_MERGES} first-parent merges of {head[:12]}"
-        bases.append(parents[1])
         at = parents[0]
     if len({f.rpartition("/")[0] for f in files}) > CARRY_MAX_DIRS:
         return f"the PR's files span more than {CARRY_MAX_DIRS} directories"
     then, now = _blobs(repo, older, files, token, call), _blobs(repo, head, files, token, call)
     moved = [f for f in files if then.get(f) != now.get(f)]
     if moved:
-        changed = own_patch_changed(repo, older, bases[-1], head, bases[0], moved, token, call)
-        if changed:
-            return f"the PR's own changes differ from {older[:12]}: {', '.join(changed[:3])}"
+        return f"the PR's own files differ from {older[:12]}: {', '.join(moved[:3])}"
     return ""
-
-
-_HUNK = re.compile(r"^@@ .*$", re.M)
-
-
-def _own_patches(repo: str, base: str, ref: str, token: str, call) -> dict[str, str | None]:
-    """path -> the PR's own patch to it at REF (compare BASE...REF: from their merge-base), None when GitHub sent
-    no patch text (binary, or past its size cap)."""
-    out = call(f"repos/{repo}/compare/{base}...{ref}", token) or {}
-    return {f.get("filename"): (None if f.get("patch") is None else _HUNK.sub("@@", f["patch"]))
-            for f in out.get("files") or []}
-
-
-def own_patch_changed(repo: str, older: str, older_base: str, head: str, head_base: str, files: list[str],
-                      token: str, call) -> list[str]:
-    """FILES whose own patch at HEAD (against HEAD_BASE) is not the one at OLDER (against OLDER_BASE's merge-base
-    with OLDER); unread or patchless counts as changed."""
-    try:
-        then = _own_patches(repo, older_base, older, token, call)
-        now = _own_patches(repo, head_base, head, token, call)
-    except Exception:  # noqa: BLE001 - unread carries nothing
-        return list(files)
-    return [f for f in files if then.get(f) is None or then.get(f) != now.get(f)]
 
 
 def carried_records(repo: str, sha: str, comments: list[dict], suites, bots: list[str], can_write, files,
@@ -1243,16 +801,11 @@ def carried_records(repo: str, sha: str, comments: list[dict], suites, bots: lis
     return "", {}
 
 
-def _modules_for(files: list[str]) -> SwiftModules | None:
-    """The head's SwiftModules when a changed Swift file under a visual root would need them; else None."""
-    return tree_modules("HEAD") if any(kind(p) == "app" and p.endswith(".swift") for p in files) else None
-
-
 def gate_now(repo: str, pr: str, sha: str, token: str, bots: list[str]) -> tuple[str, str]:
     if os.environ.get("CI_UI_PROOF", "").strip() == "0":
         return verdict("", "", {}, [], pr, off=True)
     files = changed_files()
-    need = "app" if files is None else affects(files, read=show_both, modules=_modules_for(files))
+    need = "app" if files is None else affects(files, read=show_both)
     if not need:
         return verdict(need, "", {}, [], pr)
     pull = api(f"repos/{repo}/pulls/{pr}", token) or {}
@@ -1338,51 +891,11 @@ def classify_merge(status: dict | None, merged_by_override: bool = False) -> tup
     return "proved", desc
 
 
-def push_to_proof(comments: list[dict], sha: str) -> list[dict]:
-    """The proof records at SHA among a PR's COMMENTS: {suite, s} with s = push to the record on the PR (seconds).
-    The record's own push_to_proof_s stops at the look's end; the gate reads the comment, so a record posted late
-    (11-29 10-12Z: 12 ios-flows records waited up to 157 min to post) counts its wait too."""
-    out = []
-    for c in comments:
-        body = c.get("body") or ""
-        m = proof_record.MARKER.search(body)
-        if not m or m.group("sha") != sha:
-            continue
-        rec = proof_record.parse(body) or {}
-        timing = rec.get("timing") or {}
-        took = timing.get("push_to_proof_s")
-        try:
-            pushed = dt.datetime.fromisoformat(timing["pushed_at"].replace("Z", "+00:00"))
-            posted = dt.datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
-            took = max(took or 0, (posted - pushed).total_seconds())
-        except (KeyError, TypeError, ValueError, AttributeError):
-            pass
-        if took is not None:
-            out.append({"suite": rec.get("suite") or m.group("suite"), "s": round(float(took), 1)})
-    return out
-
-
-def time_summary(rows: list[dict], target_s: float = 300) -> dict:
-    """Per suite (and "all"): n, p50 and p90 minutes, and how many came within TARGET_S (the 5-minute goal)."""
-    by: dict[str, list[float]] = {}
-    for r in rows:
-        by.setdefault(r["suite"], []).append(r["s"])
-        by.setdefault("all", []).append(r["s"])
-    out = {}
-    for suite, v in sorted(by.items()):
-        v = sorted(v)
-        out[suite] = {"n": len(v), "p50_min": round(v[len(v) // 2] / 60, 1),
-                      "p90_min": round(v[min(len(v) - 1, int(len(v) * 0.9))] / 60, 1),
-                      "within_5_min": sum(x <= target_s for x in v)}
-    return out
-
-
 def report(repo: str, token: str, days: int, base: str = "feat-cmux-next") -> dict:
     since = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%d")
     q = urllib.parse.quote(f"repo:{repo} is:pr is:merged base:{base} merged:>={since}")
     counts: dict[str, int] = {}
     bypasses = []
-    times: list[dict] = []
     for page in range(1, 11):
         got = api(f"search/issues?q={q}&per_page=100&page={page}", token).get("items", [])
         for item in got:
@@ -1392,16 +905,11 @@ def report(repo: str, token: str, days: int, base: str = "feat-cmux-next") -> di
             mine = next((s for s in statuses if s.get("context") == STATUS_CONTEXT), None)
             how, why = classify_merge(mine)
             counts[how] = counts.get(how, 0) + 1
-            if how == "proved":
-                try:
-                    times += push_to_proof(proof_record.pr_comments(repo, item["number"], token), sha)
-                except Exception as e:  # noqa: BLE001 - an unread PR leaves the count, not the time
-                    print(f"#{item['number']}: proof records unread ({type(e).__name__})", file=sys.stderr)
             if how in ("bypass", "declared", "off"):
                 bypasses.append({"pr": item["number"], "how": how, "why": why, "title": item["title"][:80]})
         if len(got) < 100:
             break
-    return {"since": since, "counts": counts, "bypasses": bypasses, "push_to_proof": time_summary(times)}
+    return {"since": since, "counts": counts, "bypasses": bypasses}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1500,14 +1008,8 @@ def main(argv: list[str] | None = None) -> int:
         (out / "proof-record.md").write_text(text)
         print(text)
         if args.post:
-            posted = proof_record.gh_run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
-                                          str(out / "proof-record.md")])
-            if posted.returncode:
-                # The record is kept, never dropped: it is in OUT, and the printed command posts it.
-                print(f"ui proof: the record was not posted ({posted.returncode}): {posted.stderr.strip()[-400:]}\n"
-                      f"post it with: gh pr comment {args.pr} --repo {args.repo} --body-file {out / 'proof-record.md'}",
-                      file=sys.stderr)
-                return 5
+            subprocess.run(["gh", "pr", "comment", str(args.pr), "--repo", args.repo, "--body-file",
+                            str(out / "proof-record.md")], check=True)
             print(rerun_gate(args.repo, args.head), file=sys.stderr)
         return 0 if record["verdict"] == "pass" else 1
     if args.cmd == "post-record":
@@ -1539,9 +1041,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"cmux/ui-proof since {got['since']}: " + ", ".join(f"{k} {v}" for k, v in sorted(got["counts"].items())))
             for b in got["bypasses"]:
                 print(f"  #{b['pr']} {b['how']}: {b['why']}  ({b['title']})")
-            for suite, t in got["push_to_proof"].items():
-                print(f"  push to proof {suite}: n {t['n']}, p50 {t['p50_min']} min, p90 {t['p90_min']} min, "
-                      f"{t['within_5_min']} within 5 min")
         return 0
     return 2
 

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A bare name on this machine's socket, through the real dispatcher (`hub/key_route.rs`): a name
 //! a session here and a peer's session share is refused, never given to the one here.
 

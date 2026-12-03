@@ -54,10 +54,6 @@ build_floor_gib="${CMUX_TUI_TEST_TARGET_BUILD_FLOOR_GIB:-25}"
 hard_floor_gib="${CMUX_TUI_TEST_TARGET_HARD_FLOOR_GIB:-12}"
 export CI_CACHE_R2_PUBLIC_URL="${CI_CACHE_R2_PUBLIC_URL:-https://ci-cache-next.cmux.com}"
 say() { echo "cmux-tui test target: $*"; }
-# realpath -m is GNU-only: macOS's realpath takes only -q, so a Mac fleet step died at its first path flag
-# (2026-11-30, step 5ca89cc230ba3684342d935c: "realpath: illegal option -- m"). Python's realpath resolves a
-# path that need not exist, as -m does, on both.
-realpath_m() { python3 -I -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"; }
 
 # Only in GitHub Actions on this repository: a laptop or a lane keeps its own target.
 if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != manaflow-ai/cmux ]]; then
@@ -65,7 +61,7 @@ if [[ "${GITHUB_ACTIONS:-}" != true || "${GITHUB_REPOSITORY:-}" != manaflow-ai/c
   exit 0
 fi
 # A runner that moves cargo's target elsewhere keeps its own (a fleet runner's shared target): never replace it.
-if [[ -n "${CARGO_TARGET_DIR:-}" && "$(realpath_m "$CARGO_TARGET_DIR")" != "$target" ]]; then
+if [[ -n "${CARGO_TARGET_DIR:-}" && "$(realpath -m "$CARGO_TARGET_DIR")" != "$target" ]]; then
   say "CARGO_TARGET_DIR is $CARGO_TARGET_DIR, not cmux-tui/target; nothing to $command"
   exit 0
 fi

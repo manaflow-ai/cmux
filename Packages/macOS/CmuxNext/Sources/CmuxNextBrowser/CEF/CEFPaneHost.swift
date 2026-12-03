@@ -40,9 +40,6 @@ final class CEFPaneHost {
     /// The placeholder's page is frozen as soon as its browser exists (the spare window, `CEFSpareWindow`):
     /// it is never shown, so Chromium never learns it is hidden and would run its frames and timers.
     var freezesPlaceholder = false
-    /// How long a page that took the placeholder's browser (`adoptPlaceholder`) waits for its first navigation to
-    /// commit before it loads once more (CMUX-1004).
-    var adoptedCommitBudget: Duration = .milliseconds(1500)
     /// The placeholder's browser is made with no URL (no navigation, so no history entry) and the first
     /// page that joins this window takes it as its own browser (`adoptPlaceholder`), with no `tab_add`:
     /// the cmux pages' spare window (`CEFRuntime.pageSpareWindow`).

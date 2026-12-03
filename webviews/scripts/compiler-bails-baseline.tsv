@@ -1,7 +1,8 @@
 # Functions the React Compiler skips, per file, from before the rule (scripts/check-compiler-bails.mjs). Only moves down.
 src/agent-session/acpmux/AddAccountDialog.tsx	1
 src/agent-session/acpmux/App.tsx	1
-src/agent-session/acpmux/backgroundTasks/BackgroundTasksPanel.tsx	2
+src/agent-session/acpmux/backgroundTasks/BackgroundTaskCard.tsx	1
+src/agent-session/acpmux/backgroundTasks/BackgroundTasksPanel.tsx	1
 src/agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx	1
 src/agent-session/acpmux/changes/ChangedFilesTree.tsx	1
 src/agent-session/acpmux/changes/GitActions.tsx	1

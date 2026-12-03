@@ -16,8 +16,7 @@ hand-posted <pr>/<name>.mp4 is used only when no tour clip exists.
 Each clip gets a 1.5 s title card ("#N title") and is scaled to publish.py's
 video profile, then all of them are joined into DIR/reel.mp4. DIR/reel.json and
 a self-contained DIR/index.html list every pull request in the build, with its
-clip or "no clip". The reel holds at most MAX_REEL_CLIPS clips so the publish gate
-can read it in time; the page marks the rest "not in the reel" and links each. `--dry-run` prints the plan and writes only reel.json.
+clip or "no clip". `--dry-run` prints the plan and writes only reel.json.
 
 Notes must verify against the content-signing key (a local --notes file needs
 FILE.sig unless --allow-unsigned), and a truncated listing stops the build
@@ -38,7 +37,6 @@ import argparse
 import html
 import importlib.util
 import json
-import os
 from pathlib import Path
 import re
 import shutil
@@ -57,12 +55,6 @@ NOTES_BASE = f"{NOTES_HOST}nightly-next/notes"
 CONTENT_PUBLIC_KEY = "AnrDI4vqN4lFGX2IpzeWPZsa/Hk7yQMkVIKppFwAst4="
 CARD_SECONDS = 1.5
 CLIP_SECONDS = 60
-# The publish gate reads reel.mp4 at a frame a second within its fixed OCR limit
-# (scripts/ci/pr_media_privacy.py ocr_file), sized for about 13 clips of 60 s. A build of
-# 68 clips ran past it and the gate held the reel as unreadable (run 46309573249), so the
-# reel stops at this many clips; the rest stay listed on the page with their own link.
-MAX_REEL_CLIPS = 12
-OVER_CAP = f"not in the reel: it shows the first {MAX_REEL_CLIPS} clips"
 TITLE_MAX = 60
 # path_map.py's TOUR_ORDER: the first tour a pull request has is its clip.
 TOUR_ORDER = ("new-tab", "agent-pane", "chief-settings", "glass", "core")
@@ -352,24 +344,15 @@ def build_reel(entries: list[dict[str, Any]], out: Path, repo: str) -> bool:
     segments = []
     with tempfile.TemporaryDirectory() as scratch:
         work = Path(scratch)
-        kept = 0
         for entry in entries:
             if entry["clip"] == NO_CLIP:
-                continue
-            if kept >= MAX_REEL_CLIPS:
-                entry["omitted"] = OVER_CAP
                 continue
             try:
                 clip = make_segment(entry["pr"], local_clip(entry["pr"], entry["clip"], work, repo), work)
                 segments += [make_card(entry["pr"], entry["title"], work), clip]
-                kept += 1
             except (OSError, ValueError, RuntimeError) as error:
                 print(f"warning: #{entry['pr']}: {error}", file=sys.stderr)
                 entry["error"] = str(error)[:300]
-        omitted = sum(1 for entry in entries if entry.get("omitted"))
-        if omitted:
-            print(f"reel: {omitted} more clips are not in the reel (cap {MAX_REEL_CLIPS}); "
-                  "the page links each one", file=sys.stderr)
         if not segments:
             return False
         concat(segments, out / "reel.mp4", work)
@@ -390,45 +373,6 @@ def entries_for(prs: list[dict[str, Any]], clips: dict[int, dict[str, Any]]) -> 
     return entries
 
 
-# Fields of an entry that carry text from a pull request or a clip; the pr number and clip URL are ours.
-SCREENED = ("title", "author", "note", "error")
-WITHHELD = "(withheld: shows a {labels})"
-
-
-def screen_entries(entries: list[dict[str, Any]], env=None) -> list[int]:
-    """Withhold, in place, every entry text that the pr-media privacy gate would refuse.
-
-    The reel lists every title in the build, so one title naming a fleet host or a
-    personal machine or account would refuse the page, the report and the reel
-    together (nightly run 46309573249, 2026-11-29). The gate's own detector and
-    terms (pr_media_privacy.findings, load_private_terms) read each field first,
-    and a flagged field becomes WITHHELD with its categories, never the text it
-    matched. The gate still checks all three files before upload. Returns the pull
-    request numbers with a withheld field.
-    """
-    privacy = pr_media.privacy_module()
-    terms, _source = privacy.load_private_terms(os.environ if env is None else env)
-    patterns = [*privacy.GENERIC_PATTERNS, *privacy.term_patterns(terms)]
-    flagged = []
-    for entry in entries:
-        for field in SCREENED:
-            text = entry.get(field)
-            if not isinstance(text, str) or not text:
-                continue
-            kinds = sorted({hit["kind"] for hit in privacy.findings(text.splitlines() or [text], patterns)})
-            if kinds:
-                entry[field] = WITHHELD.format(labels=privacy.kind_labels(kinds))
-                if entry["pr"] not in flagged:
-                    flagged.append(entry["pr"])
-    return flagged
-
-
-def report_withheld(flagged: list[int], when: str) -> None:
-    if flagged:
-        print(f"note: withheld text that shows a private name {when}: "
-              + ", ".join(f"#{pr}" for pr in flagged), file=sys.stderr)
-
-
 def render_html(build: str, repo: str, entries: list[dict[str, Any]], reel: bool) -> str:
     """A self-contained page: the reel, then every pull request with its clip or "no clip"."""
     e = html.escape
@@ -444,15 +388,10 @@ def render_html(build: str, repo: str, entries: list[dict[str, Any]], reel: bool
             cell = e(clip)
         if entry.get("error"):
             cell += f" (failed: {e(entry['error'][:120])})"
-        if entry.get("omitted"):
-            cell += f" ({e(entry['omitted'])})"
         rows.append(f'<tr><td><a href="{e(link, quote=True)}">#{entry["pr"]}</a></td>'
                     f'<td>{e(entry["title"])}</td><td>{e(entry["author"])}</td><td>{cell}</td></tr>')
     video = ('<video src="reel.mp4" controls playsinline width="1280"></video>' if reel
              else "<p>No clips for this build.</p>")
-    omitted = sum(1 for entry in entries if entry.get("omitted"))
-    if reel and omitted:
-        video += f"\n<p>{omitted} more clips are not in the reel; each is linked below.</p>"
     return f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>cmux NEXT {e(build)}</title>
@@ -518,16 +457,12 @@ def main(argv: list[str] | None = None) -> int:
     else:
         clips, truncated = discover(args, prs)
     entries = entries_for(prs, clips)
-    # Before the log, the title cards and the page: none of them may show a private name.
-    report_withheld(screen_entries(entries), "in the notes")
 
     print(f"build {args.build}: {len(entries)} pull requests, {sum(e['clip'] != NO_CLIP for e in entries)} with clips")
     for entry in entries:
         note = f" ({entry['note']})" if entry.get("note") else ""
         print(f"  #{entry['pr']} {entry['title'][:70]}: {entry['clip']}{note}")
     reel = False if args.dry_run else build_reel(entries, args.out, args.repo)
-    # A clip's error can quote a path or URL; screened again before reel.json and the page.
-    report_withheld(screen_entries(entries), "in clip errors")
     write_json(args.out, args, source, entries, truncated, reel)
     if not args.dry_run:
         (args.out / "index.html").write_text(render_html(args.build, args.repo, entries, reel), encoding="utf-8")

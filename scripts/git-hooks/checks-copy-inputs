@@ -7,8 +7,6 @@
 # post-merge refuses a checkout where any source differs from the trusted branch. A checker that loads a file from
 # beside itself adds that file here, and nowhere else.
 scripts/cmux-next/
-# check-state-roots.sh's Classic ids rows, one file per path (RFD 0212), beside the frozen classic-ids-baseline.tsv.
-scripts/cmux-next/classic-ids-baseline.d/ -> classic-ids-baseline.d
 # check-package-dependency-lists.py imports the Swift source masker.
 scripts/swift_source_mask.py
 # check-single-host-fallbacks.py reads runs-on through the shared workflow resolver.

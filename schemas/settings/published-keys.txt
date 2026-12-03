@@ -33,11 +33,8 @@ agentPane.display.inspector.placement
 agentPane.display.layout.composer
 agentPane.display.layout.header
 agentPane.display.layout.messages
-agentPane.display.liveLineTokens
 agentPane.display.minimap
 agentPane.display.modelChipIcon
-agentPane.display.modelMenu.accountRow
-agentPane.display.modelMenu.searchField
 agentPane.display.modelPickerOrder
 agentPane.display.modelPickerStyle
 agentPane.display.ownHarnessUpdatesOnly
@@ -74,7 +71,6 @@ agentPane.display.thinking.jumpButton
 agentPane.display.thinking.shimmer
 agentPane.display.thinking.shimmerBand
 agentPane.display.thinking.shimmerPeriod
-agentPane.display.thinking.shimmerSteps
 agentPane.display.transcriptLook
 agentPane.display.transcriptTokens
 agentPane.display.transcriptView
@@ -304,7 +300,6 @@ appearance.statusIndicator.animation
 appearance.statusIndicator.color
 appearance.statusIndicator.honorStatusStyle
 appearance.statusIndicator.iconSet
-appearance.statusIndicator.pulse
 appearance.statusIndicator.showAgentWorkingOnTabs
 appearance.statusIndicator.showPageLoading
 appearance.statusIndicator.size
@@ -549,20 +544,17 @@ experiments.composerV2
 experiments.eventsAsToolCalls
 experiments.expandedEditsEstimate
 experiments.feed
-experiments.findGlass
 experiments.foldSummaryCounts
 experiments.forum
 experiments.forumCallCard
 experiments.glassToolbarGroups
 experiments.hoverLook
 experiments.introWalk
-experiments.lookDescriptions
 experiments.menuRowStates
 experiments.menuStyleV2
 experiments.palettePreview
 experiments.paletteV2
 experiments.quietConnect
-experiments.quietToasts
 experiments.seeThroughDock
 experiments.setupShelf
 experiments.startedTaskTitleChip
@@ -766,9 +758,6 @@ sessions.allowFullAccess
 sessions.keepAwake
 sessions.keepAwakeForCommands
 sessions.keepAwakeWhenLocked
-sessions.lockdown
-sessions.lockdownHarnesses
-sessions.lockdownModels
 sessions.promptSuggestions
 sessions.resumeAgents
 shortcuts.showModifierHoldHints
@@ -1021,7 +1010,6 @@ ui.reducedBackgrounds
 updates.automatic
 updates.channel
 updates.checkAutomatically
-updates.checkExtensions
 updates.checkIntervalSeconds
 updates.daemon
 updates.downloadAutomatically

@@ -16,7 +16,7 @@ import Testing
     @Test func theNoticeIsCriticalAndNoTrimRunsWithoutAHiddenPage() async {
         #expect(CEFHiddenPageTrim.level == "critical")
         var sent = 0
-        let trim = CEFHiddenPageTrim(hostPressure: { .normal }, hiddenPages: { [] }) { _ in
+        let trim = CEFHiddenPageTrim(hiddenPages: { [] }) { _ in
             sent += 1
             return true
         }

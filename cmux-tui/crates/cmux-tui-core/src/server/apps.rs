@@ -27,11 +27,6 @@ use serde_json::{Value, json};
 use super::{MessageWriter, Response, send_response};
 use crate::mux::Mux;
 
-// A sibling file (server/extension_updates.rs), declared here to keep server.rs under its size cap.
-#[cfg(unix)]
-#[path = "extension_updates.rs"]
-mod extension_updates;
-
 #[derive(Deserialize)]
 struct GrantParam {
     scope: String,
@@ -198,7 +193,7 @@ enum Command {
     #[serde(rename = "apps-team-event")]
     TeamEvent { event: String, data: Value },
     /// The Cloud machines the app shows: the daemon holds each one's state socket and answers
-    /// with `apps-cloud-machine` events (`machine_state_push.rs`). Replaces this
+    /// with `apps-cloud-machine` events (`server/machine_state_push.rs`). Replaces this
     /// connection's list; an empty one closes its sockets. Verified app only.
     #[serde(rename = "apps-machine-state-watch")]
     MachineStateWatch {
@@ -299,12 +294,9 @@ fn reply(
 /// waiting for the first `apps-*` command. Never on the startup path.
 pub fn start_apps_when_ready(mux: &Arc<Mux>) {
     if crate::apps::advertised().is_some() {
-        // Off by default (`updates.checkExtensions`); the thread reads it.
-        #[cfg(unix)]
-        extension_updates::start(mux);
         let mux = mux.clone();
         let _ = spawn_off_startup(move || {
-            mux.apps.get_or_init(&mux);
+            mux.control_clients.apps.get_or_init(&mux);
         });
     }
 }
@@ -371,16 +363,16 @@ fn cancel_request(mux: &Arc<Mux>, client: u64, value: Value, writer: &MessageWri
             );
         }
     };
-    if !mux.control_clients().is_unix(client) {
+    if !mux.control_clients.is_unix(client) {
         return reply(
             writer,
             request.id,
             Err(crate::apps::ApiError::new("apps.local", "apps commands need a local connection")),
         );
     }
-    mux.apps.cancel_request(client, &request.target);
+    mux.control_clients.apps.cancel_request(client, &request.target);
     // The same frame ends a running script cell (server/scripts.rs).
-    mux.scripts.cancel_request(client, &request.target);
+    mux.control_clients.scripts.cancel_request(client, &request.target);
     reply(writer, request.id, Ok(json!({})))
 }
 
@@ -452,7 +444,7 @@ pub(super) fn try_handle(
             ));
         }
     };
-    if !mux.control_clients().is_unix(client) {
+    if !mux.control_clients.is_unix(client) {
         return Some(reply(
             writer,
             request.id,
@@ -570,7 +562,7 @@ pub(super) fn try_handle(
             Err(crate::apps::ApiError::new("apps.unavailable", "this daemon has no app host")),
         ));
     }
-    let supervisor = mux.apps.get_or_init(mux);
+    let supervisor = mux.control_clients.apps.get_or_init(mux);
     let sink_writer = writer.clone();
     supervisor.register_client(
         client,
@@ -614,18 +606,18 @@ pub(super) fn try_handle(
         Command::TeamEvent { event, data } => supervisor.team_event(&event, &data),
         #[cfg(unix)]
         Command::MachineStateWatch { machines, platform, team } => {
-            let sink: crate::machine_state_push::Sink = {
+            let sink: super::machine_state_push::Sink = {
                 let writer = writer.clone();
                 Arc::new(move |event: &Value| writer.send_control(event).is_ok())
             };
-            let host = Arc::new(crate::machine_state_push::MuxHost(Arc::downgrade(mux)));
+            let host = Arc::new(super::machine_state_push::MuxHost(Arc::downgrade(mux)));
             mux.cloud_services()
                 .machine_state
                 .watch(
                     client,
                     sink,
                     host,
-                    crate::machine_state_push::Watch { machines, platform, team },
+                    super::machine_state_push::Watch { machines, platform, team },
                 )
                 .map(|()| json!({ "ok": true }))
                 .map_err(|why| crate::apps::ApiError::new("validation.invalid", why))

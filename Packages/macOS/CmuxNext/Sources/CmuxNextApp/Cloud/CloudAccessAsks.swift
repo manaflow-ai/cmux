@@ -105,15 +105,15 @@ final class CloudAccessAsks {
         }
         triages += 1
         let triage = triages
-        // A few machines at a time, so one slow or unreachable machine (each call: up to 120 s) holds back only its own cards.
-        let rounds = await mainActorFanOut(Dictionary(grouping: chats, by: \.machineID).sorted(by: { $0.key < $1.key }), limit: 4) { [self] machineID, machineChats -> (Set<String>, [String: [CloudAccessAsk]]) in
-            var next: [String: [CloudAccessAsk]] = [:], liveTabs: Set<String> = []
-            guard let machine = services.machines.session(machineID), let socket = await machine.daemon.connection?.endpoint?.socketPath else { return (liveTabs, next) }
+        var next: [String: [CloudAccessAsk]] = [:]
+        var liveTabs: Set<String> = []
+        for (machineID, machineChats) in Dictionary(grouping: chats, by: \.machineID).sorted(by: { $0.key < $1.key }) {
+            guard let machine = services.machines.session(machineID), let socket = await machine.daemon.connection?.endpoint?.socketPath else { continue }
             let sessions = Array(Set(machineChats.map(\.session))).sorted()
             for chat in machineChats { if let tab = chat.tab ?? chat.moved.flatMap({ Self.tab(of: $0, on: machine, services: services) }) { liveTabs.insert(tab) } }
             if let wait = backoff[machineID], ContinuousClock.now < wait.until {
                 for (tab, list) in asks where list.contains(where: { $0.machineID == machineID }) { next[tab] = list }
-                return (liveTabs, next)
+                continue
             }
             if lastSync[machineID].map({ $0.duration(to: .now) >= setup.accessSync }) ?? true {
                 lastSync[machineID] = .now
@@ -133,7 +133,7 @@ final class CloudAccessAsks {
                     : min((backoff[machineID]?.delay ?? setup.accessPoll) * 2, Self.longestBackoff)
                 backoff[machineID] = (ContinuousClock.now + delay, delay)
                 for (tab, list) in asks where list.contains(where: { $0.machineID == machineID }) { next[tab] = list }
-                return (liveTabs, next)
+                continue
             }
             backoff[machineID] = nil
             if answer.failures > 0 { services.cloud.logger.error("cloud access triage: \(answer.failures) requests failed") }
@@ -144,10 +144,7 @@ final class CloudAccessAsks {
                 next[tab, default: []].append(CloudAccessAsk(asked: asked, host: chat.host, session: chat.session, machineID: machineID,
                                                              machineName: machine.machine.title, socket: socket, remoteRoot: root))
             }
-            return (liveTabs, next)
         }
-        var next = rounds.reduce(into: [String: [CloudAccessAsk]]()) { $0.merge($1.1) { $0 + $1 } }
-        let liveTabs = rounds.reduce(into: Set<String>()) { $0.formUnion($1.0) }
         // Checked after every await: a triage that began before an answer ended may list it still;
         // one that began after shows it again.
         next = next.mapValues { list in list.filter { !answering.contains($0.requestID) && answered[$0.requestID].map { triage > $0 } ?? true } }
@@ -160,7 +157,10 @@ final class CloudAccessAsks {
         return setup.accessPoll
     }
 
-    private func stop() -> Duration? { loop = nil; return nil }
+    private func stop() -> Duration? {
+        loop = nil
+        return nil
+    }
 
     private func sync(_ cli: CloudAccessCLI, socket: String, machine: String, session: String, services: AppServices) async {
         do {

@@ -40,9 +40,8 @@ public nonisolated struct CloudLegacyMachineUpdate {
     /// would: one exec starts the run, then up to ``waits`` wait on it. A wait that did not answer
     /// (the provider's timeout, a dropped request) is followed by the next; with none left, or a
     /// start that did not answer, the answer is `machine_update_unresolved`, so the policy asks
-    /// again and the machine then reports its build. Rust plans each exec and reads each answer
-    /// (cmux-cloud-start-core `moves::machine_update::{begin, advance}`, op `cloud_move_legacy_run`);
-    /// this only runs the execs.
+    /// again and the machine then reports its build.
+    ///
     ///
     /// `expected`: the 40-hex commit `link machine update --if-older` judged older (the automatic
     /// update). The guest script checks it under the machine's upgrade lock and the in-place
@@ -52,38 +51,93 @@ public nonisolated struct CloudLegacyMachineUpdate {
     /// `machine_update_busy`, the policy asks again and `--if-older` reads the new build.
     public static func run(pin: Pin, script: String, expected: String? = nil, nonce: String = newNonce(), directory: String = directory,
                     waitSeconds: Int = waitSeconds, waits: Int = waits, exec: Exec) async -> CloudMoveCLI.Answer {
-        let plan = Plan(pin: pin, script: script, nonce: nonce, directory: directory, waitSeconds: waitSeconds, waits: waits, expected: expected)
-        var step = CloudMoveCore().call("legacy_run", RunRequest(plan: plan), as: Step.self)
-        while let next = step {
-            guard let command = next.command, let timeoutMs = next.timeoutMs, let state = next.state else {
-                return next.answer ?? unresolved("the app FFI did not answer")
-            }
-            let ran = try? await exec(command, timeoutMs)
-            step = CloudMoveCore().call("legacy_run", RunRequest(state: state, ran: ran), as: Step.self)
+        // A start that did not answer, or that the provider ended (exit 124), may have started the
+        // run: the waits read what it left. Only a start that ended on its own and said otherwise
+        // started nothing, so one wait is enough to read the run that never began.
+        let started = try? await exec(startCommand(pin: pin, script: script, nonce: nonce, directory: directory, expected: expected), 60_000)
+        if let started, started.lastLine == "NOROOT" { return answer(started, pin: pin) }
+        let refused = started.map { $0.lastLine != "started" && $0.exitCode != 124 } ?? false
+        let wait = waitCommand(nonce: nonce, directory: directory, seconds: waitSeconds)
+        for _ in 0..<(refused ? 1 : waits) {
+            guard let ran = try? await exec(wait, (waitSeconds + 20) * 1000) else { continue }
+            let reply = answer(ran, pin: pin)
+            if reply.errorCode != "machine_update_unresolved" { return reply }
         }
-        return unresolved("the app FFI did not answer")
+        if refused, let started { return CloudMoveCLI.Answer(ok: false, errorCode: "machine_update_failed", error: started.failureDetail) }
+        return unresolved("the machine's update did not end within \(waits * waitSeconds / 60) minutes")
     }
 
     /// The start exec: the run's files go to a fresh directory (runs older than a week go), and the
     /// guest script starts as root in a transient systemd unit (without systemd, under `setsid` in
-    /// its own session), detached from the exec. Says `started`, or `NOROOT` from an account that
+    /// its own session), detached from the exec. `unit` (the unit's name) or `pid` (the setsid
+    /// run's) tells the waits what to wait on. Says `started`, or `NOROOT` from an account that
     /// cannot become root (nothing changed). `expected` (a 40-hex commit; anything else is left
     /// out) goes to `<run-dir>/expect-build`, which the guest script checks under its lock.
     public static func startCommand(pin: Pin, script: String, nonce: String, directory: String = directory,
                              expected: String? = nil) -> String {
-        commands(pin: pin, script: script, nonce: nonce, directory: directory, expected: expected)?.start ?? ""
+        let args = "\(pin.sha256) \(pin.commit) \"$r\""
+        // It reaches a shell: only a 40-hex commit.
+        let expected = expected?.lowercased()
+        let expectBuild = expected.flatMap { CloudLegacyPin.isHex($0, count: 40) ? [writeFile($0 + "\n", to: "$r/expect-build")] : nil } ?? []
+        let lines: [String] = [
+            "set -eu",
+            rootHelper,
+            "root true 2>/dev/null || { echo NOROOT; exit 0; }",
+            "d=\(directory); r=\"$d/app-\(nonce)\"",
+            #"root mkdir -p "$r""#,
+            #"root find "$d" -maxdepth 1 -name 'app-*' -mtime +7 -exec rm -rf {} + 2>/dev/null || true"#,
+            writeFile(installCommand(pin), to: "$r/install.cmd"),
+            writeFile(script, to: "$r/upgrade.sh"),
+        ] + expectBuild + [
+            "if command -v systemd-run >/dev/null 2>&1 && root systemd-run --quiet --collect --unit=\(unit(nonce)) /bin/sh \"$r/upgrade.sh\" \(args) >/dev/null 2>&1; then",
+            #"  echo \#(unit(nonce)) | root tee "$r/unit" >/dev/null"#,
+            "else",
+            // sudo's command is the shell, which ends at once: the run is its child's, not sudo's.
+            // In a shell with no job control the background job leads no group, so setsid and
+            // nohup exec in place and `$!` is the run's own pid.
+            "  pid=$(root sh -c 'setsid nohup /bin/sh \"$1\" \"$2\" \"$3\" \"$4\" </dev/null >/dev/null 2>&1 & echo $!' sh \"$r/upgrade.sh\" \(args))",
+            #"  printf '%s\n' "$pid" | root tee "$r/pid" >/dev/null"#,
+            "fi",
+            "echo started",
+        ]
+        return lines.joined(separator: "\n")
     }
 
     /// A wait exec: until the run's process ends, at most `seconds`, then its result line on stdout
-    /// and the log's tail on stderr.
+    /// and the log's tail on stderr. The unit's main pid is read here, at each wait: `systemd-run`
+    /// returned once the unit's process was forked, and a unit that ended (and was collected) has
+    /// none, so its result is read at once. A run that ended takes its files and, unless its
+    /// rollback failed, the backup of the old binary with it.
     public static func waitCommand(nonce: String, directory: String = directory, seconds: Int = waitSeconds) -> String {
-        commands(pin: Pin(commit: "", sha256: ""), nonce: nonce, directory: directory, waitSeconds: seconds)?.wait ?? ""
+        [
+            "set -eu",
+            rootHelper,
+            "r=\(directory)/app-\(nonce)",
+            #"if [ -s "$r/unit" ]; then pid=$(root systemctl show -p MainPID --value "$(root cat "$r/unit")" 2>/dev/null || echo 0); else pid=$(root cat "$r/pid" 2>/dev/null || echo 0); fi"#,
+            "if [ \"${pid:-0}\" -gt 0 ] 2>/dev/null && root kill -0 \"$pid\" 2>/dev/null; then root timeout \(seconds) tail --pid=\"$pid\" -f /dev/null >/dev/null 2>&1 || true; fi",
+            #"line=$(root cat "$r/result" 2>/dev/null || true); root tail -n 15 "$r/log" >&2 2>/dev/null || true"#,
+            #"case "$line" in ""|running|PENDING*) ;; "FAIL rollback"*) root rm -f "$r/install.cmd" "$r/upgrade.sh" ;; *) root rm -f "$r/install.cmd" "$r/upgrade.sh" "$r/cmux-tui.prev" ;; esac"#,
+            #"printf '%s\n' "$line""#,
+        ].joined(separator: "\n")
     }
 
-    /// The pinned install the guest script runs as root (`install.cmd`): the daemon's own layout, the
-    /// pinned binary downloaded and checked beside it, then renamed over it. A binary that already matches the pin stays.
+    /// The pinned install the guest script runs as root (`install.cmd`): the daemon's own layout
+    /// (`cmuxTuiLayoutSelector` in web/services/vms/drivers/cmuxTuiDaemon.ts), the pinned binary
+    /// downloaded and checked beside it, then renamed over it, owned by the daemon's user so its
+    /// later in-place updates can replace it. A binary that already matches the pin stays.
     public static func installCommand(_ pin: Pin) -> String {
-        commands(pin: pin, nonce: "")?.install ?? ""
+        let check = { (file: String) in "printf '%s  %s\\n' \(pin.sha256) \"\(file)\" | sha256sum -c >/dev/null 2>&1" }
+        return [
+            "set -eu",
+            layout,
+            #"bin="$h/.cmux/bin/cmux-tui"; tmp="$bin.app-update""#,
+            "if [ -x \"$bin\" ] && \(check("$bin")); then :; else",
+            "  curl -fsSL --retry 3 -o \"$tmp\" '\(pin.url)' && \(check("$tmp")) || { rm -f \"$tmp\"; echo 'the pinned build did not download or match its pin' >&2; exit 1; }",
+            #"  chmod 755 "$tmp"; [ "$u" = root ] || chown "$u:$u" "$tmp"; mv -f "$tmp" "$bin""#,
+            "fi",
+            #"ln -sfn "$bin" /usr/local/bin/cmux-tui"#,
+            #""$bin" --version"#,
+        ].joined(separator: "\n") + "\n"
     }
 
     /// The guest script's result line (the last line of a wait's stdout) as a `link machine
@@ -99,29 +153,20 @@ public nonisolated struct CloudLegacyMachineUpdate {
         String(UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased().prefix(16))
     }
 
+    /// The daemon's user `u` and home `h` (`cmuxTuiLayoutSelector` in
+    /// web/services/vms/drivers/cmuxTuiDaemon.ts).
+    private static let layout = "if id -u cmux >/dev/null 2>&1 && command -v setpriv >/dev/null 2>&1 && setpriv --reuid=cmux --regid=cmux --init-groups test -w /home/cmux 2>/dev/null && setpriv --reuid=cmux --regid=cmux --init-groups sudo -n true >/dev/null 2>&1; then u=cmux; h=/home/cmux; else u=root; h=/root; fi"
+
+    /// `root CMD`: CMD as root, from the machine's user (passwordless sudo) or root.
+    private static let rootHelper = #"root() { if [ "$(id -u)" = 0 ]; then "$@"; else sudo -n "$@"; fi; }"#
+
     private static func unresolved(_ why: String) -> CloudMoveCLI.Answer {
         CloudMoveCLI.Answer(ok: false, errorCode: "machine_update_unresolved", error: why)
     }
 
-    // MARK: Rust's plan (`moves::machine_update`)
-
-    private struct Plan: Encodable { var pin: Pin, script: String, nonce: String, directory: String, waitSeconds: Int, waits: Int, expected: String? }
-    private struct RunRequest: Encodable {
-        var plan: Plan?, state: State?, ran: CloudExecResult?
-        init(plan: Plan) { (self.plan, state, ran) = (plan, nil, nil) }
-        init(state: State, ran: CloudExecResult?) { (plan, self.state, self.ran) = (nil, state, ran) }
-    }
-    /// The run's state between execs, handed back to Rust as it gave it.
-    private struct State: Codable { var commit, nonce, directory: String, waitSeconds, waits: Int, started: Bool, left: Int, refused: String? }
-    /// `exec` (`command`, `timeoutMs`, `state`) or `done` (`answer`).
-    private struct Step: Decodable { var command: String?, timeoutMs: Int?, state: State?, answer: CloudMoveCLI.Answer? }
-    private struct Commands: Decodable { var start: String, wait: String, install: String }
-
-    private static func commands(pin: Pin, script: String = "", nonce: String, directory: String = directory,
-                                 waitSeconds: Int = waitSeconds, expected: String? = nil) -> Commands? {
-        struct Request: Encodable { var pin: Pin, script: String, nonce: String, directory: String, waitSeconds: Int, expected: String? }
-        let request = Request(pin: pin, script: script, nonce: nonce, directory: directory, waitSeconds: waitSeconds, expected: expected)
-        return CloudMoveCore().call("legacy_commands", request, as: Commands.self)
+    /// `echo BASE64 | base64 -d | root tee FILE`: the exec body carries no quoting of its own.
+    private static func writeFile(_ contents: String, to file: String) -> String {
+        "echo \(Data(contents.utf8).base64EncodedString()) | base64 -d | root tee \"\(file)\" >/dev/null"
     }
 }
 

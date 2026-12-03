@@ -295,7 +295,7 @@ where
 {
     let mut kept_after_owner = false;
     // Whether the last wait was a relaunch's: its stop says the relaunch did not come.
-    let mut waited_relaunch: Option<String>;
+    let mut waited_relaunch: Option<String> = None;
     loop {
         let gone = *owner_gone.borrow_and_update();
         // The guard `wait_for` returns is a lock: read from it and drop it before any await.
@@ -391,6 +391,6 @@ where
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "unused_exit_tests.rs"]
 mod tests;

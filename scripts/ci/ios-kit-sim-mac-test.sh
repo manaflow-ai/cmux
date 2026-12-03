@@ -2,9 +2,20 @@
 # The CmuxMobileKit iOS simulator tests on this Mac (cmux-next-ios-kit.yml's simulator step and its Mac fallback after
 # a fleet pool run with no verdict). Run from cmux-next-ios/CmuxMobileKit; writes udid= to $GITHUB_OUTPUT.
 set -euo pipefail
-udid="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
+udid="$(xcrun simctl list devices available -j | python3 -c '
+import json, sys
+devices = json.load(sys.stdin)["devices"]
+found = sorted(
+    (runtime, device["udid"])
+    for runtime, items in devices.items()
+    if ".SimRuntime.iOS-26" in runtime
+    for device in items
+    if device["name"].startswith("iPhone")
+)
+print(found[-1][1] if found else "")
+')"
 if [[ -z "$udid" ]]; then
-  echo "::error::no available iPhone simulator on this runner" >&2
+  echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
   exit 1
 fi
 echo "simulator $udid"
@@ -47,10 +58,6 @@ if [[ "${KIT_SIM_PREBUILT:-}" == success ]] && compgen -G "$derived/Build/Produc
 fi
 echo "simulator tests: xcodebuild $action (KIT_SIM_PREBUILT=${KIT_SIM_PREBUILT:-unset})"
 started=$SECONDS
-# Swift Testing starts every test at once in one runner; on a shared Mac the wall-clock tests (time limits,
-# deadlines) then starve and fail a different set each run. The width is the cores, as package-test-lane.sh caps it;
-# TEST_RUNNER_ carries it to the simulator's test process. Guard: tests/test_ci_kit_test_width.py.
-TEST_RUNNER_SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH="${SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH:-$(sysctl -n hw.physicalcpu 2>/dev/null || echo 4)}" \
 xcodebuild "$action" -scheme CmuxMobileKit-Package -destination "id=$udid,arch=arm64" \
   -enableCodeCoverage NO -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -quiet \
   -test-timeouts-enabled YES -default-test-execution-time-allowance 120 -maximum-test-execution-time-allowance 300 \

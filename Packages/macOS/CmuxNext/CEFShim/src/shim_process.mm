@@ -326,7 +326,6 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(profile_passkeys_list, "cmux_profile_passkeys_list");
   CMUX_BIND(profile_passkey_delete, "cmux_profile_passkey_delete");
   CMUX_BIND(tab_set_webauthn_mode, "cmux_tab_set_webauthn_mode");
-  CMUX_BIND(tab_set_history_actor, "cmux_tab_set_history_actor");
   CMUX_BIND(password_list, "cmux_password_list");
   CMUX_BIND(password_remove, "cmux_password_remove");
   CMUX_BIND(password_exception_remove, "cmux_password_exception_remove");

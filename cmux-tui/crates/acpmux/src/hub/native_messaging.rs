@@ -180,6 +180,6 @@ pub(super) fn held_messages(session: &Session) -> Value {
     )
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "native_messaging_tests.rs"]
 mod tests;

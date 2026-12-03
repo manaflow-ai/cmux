@@ -73,6 +73,6 @@ fn facts_of<'a>(
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "usage_share_tests.rs"]
 mod tests;

@@ -40,7 +40,7 @@
   --cmux-scroller-fade-out: var(--agent-motion-move);
   /* Its lane is always reserved (scrollers.ts), so it comes out of the right padding: the
      draft keeps the same width, and never rewraps, whether or not it overflows. */
-  padding-right: max(0px, calc(var(--ds-space-fixed-4) * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)));
+  padding-right: max(0px, calc(16px * var(--cmux-interface-scale, 1) - var(--cmux-scroller-size, 8px)));
 }
 .acpmux-md-field[data-fade-top] {
   --acpmux-md-fade-top: var(--acpmux-md-fade-band);
@@ -129,12 +129,6 @@
   display: flex;
   align-items: center;
 }
-/* The chat snapshot's prompt field (chatSnapshot/skeleton.ts) holds text and waits over the live prompt
-   for its editor: the live placeholder under it hides, or the two drew over each other while typing
-   (https://github.com/manaflow-ai/cmux/issues/66496). */
-:root[data-cmux-snapshot-typed] .acpmux-composer-prompt .acpmux-md-placeholder {
-  visibility: hidden;
-}
 .acpmux-md-placeholder-text {
   min-width: 0;
   overflow: hidden;
@@ -142,7 +136,7 @@
 }
 .acpmux-md-placeholder .ui-key-hint {
   flex: none;
-  margin-left: var(--ds-space-fixed-2);
+  margin-left: 8px;
 }
 .acpmux-md {
   min-height: var(--text-content--line-height);
@@ -453,7 +447,7 @@
   position: absolute;
   inset: 0 var(--acpmux-inline-room-after) 0 var(--acpmux-inline-room-before);
   border-radius: inherit;
-  background: color-mix( /* chat-surface-allow: the host text selection colour, a role */
+  background: color-mix(
     in srgb,
     var(--cmux-text-selection, color-mix(in srgb, var(--cmux-accent, CanvasText) 28%, transparent)) 55%,
     transparent
@@ -484,10 +478,10 @@
 }
 /* A file placed in the text: its name on the chip, as the strip's link chip has it. */
 .acpmux-md-inline-chip[data-kind="file"] {
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   max-width: 180px;
   height: 28px;
-  padding: 0 var(--ds-space-fixed-5) 0 var(--ds-space-fixed-2);
+  padding: 0 24px 0 8px;
   color: var(--agent-text);
   font-size: inherit;
 }
@@ -515,7 +509,7 @@
   --acpmux-attach-height: calc(var(--cmux-control-height, 24px) * 2);
 }
 .acpmux-md-inline-chip[data-chip="strip"] .acpmux-text-card .acpmux-attachment-pasted-open {
-  padding-top: var(--ds-space-fixed-1);
+  padding-top: 4px;
 }
 .acpmux-md-inline-chip[data-chip="strip"] {
   min-width: 0;
@@ -527,7 +521,7 @@
 }
 /* A huge paste's name: a click puts its text back in the prompt. */
 .acpmux-md-inline-retry:not(.acpmux-attachment-retry) {
-  padding: 0 var(--ds-space-fixed-2);
+  padding: 0 8px;
   border: 0;
   background: none;
   color: var(--agent-text);
@@ -578,8 +572,8 @@
 }
 /* A failed tile in the text: its kind's glyph and the strip's small retry button side by side. */
 .acpmux-md-inline-chip[data-state="failed"] {
-  gap: var(--ds-space-fixed-1);
-  padding-right: var(--ds-space-fixed-4);
+  gap: 4px;
+  padding-right: 16px;
 }
 .acpmux-md-inline-remove {
   position: absolute;
@@ -605,7 +599,7 @@
   opacity: 1;
 }
 .acpmux-md-inline-remove:hover {
-  background: color-mix(in srgb, var(--agent-text) 82%, var(--acpmux-base, Canvas)); /* chat-surface-allow: an inverted ink badge, a mark not a level */
+  background: color-mix(in srgb, var(--agent-text) 82%, var(--acpmux-base, Canvas));
 }
 .acpmux-md-inline-remove:focus-visible {
   outline: 1.5px solid var(--agent-text);

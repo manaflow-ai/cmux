@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! `_acpmux/person_prove` at any point of a challenged connection's life, pending until a key it
 //! answers is enrolled (`hub/person.rs`): after an update the app's pane may connect to the
 //! restarted daemon before the app's `_acpmux/person_enroll` reaches it, and it must become the

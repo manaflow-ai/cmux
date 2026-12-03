@@ -152,46 +152,8 @@ fn run_reply(value: &Value) -> Option<Value> {
         .flatten()
 }
 
-/// The refusals a step is sent again for: the backend may not have run it (an owner it could not reach), or may have
-/// (an indeterminate mutation), and every step is safe to resend: the reads change nothing, and the one call and
-/// `feed.answer` carry the request's own idempotency key, so a resent answer replays the first one.
-const RETRYABLE: [&str; 2] = ["owner.unreachable", "mutation.indeterminate"];
-/// How many retryable refusals one answer resends, in all. With the longest path (the one call, approval.get, two
-/// feed.list, feed.answer) that is seven calls, inside the app's eight steps (`CloudApprovalAnswer.checkedApprove`).
-pub const STEP_RETRIES: usize = 2;
-
-fn retryable(reply: &Value) -> bool {
-    refusal(reply).is_some_and(|code| RETRYABLE.contains(&code.as_str()))
-}
-
-/// `r` with its resent steps' refusals left out, so each step reads at its place; a last retryable refusal is left
-/// out too (the step is sent again) while the answer has resent fewer than [`STEP_RETRIES`]. A person's approval
-/// answered "Approve this machine in your cmux feed, then try again. (owner.unreachable)" on one transient throw
-/// in cmux-api (2026-11-29), and a billed create the person had just approved failed.
-fn without_resent(r: &Request) -> std::borrow::Cow<'_, Request> {
-    let refused = r.steps.iter().filter(|s| retryable(s)).count();
-    if refused == 0 {
-        return std::borrow::Cow::Borrowed(r);
-    }
-    let resend_last = r.steps.last().is_some_and(retryable) && refused <= STEP_RETRIES;
-    let last = r.steps.len().saturating_sub(1);
-    let steps = r
-        .steps
-        .iter()
-        .enumerate()
-        .filter(|(i, s)| !(retryable(s) && (*i < last || resend_last)))
-        .map(|(_, s)| s.clone())
-        .collect();
-    std::borrow::Cow::Owned(Request { steps, ..r.clone() })
-}
-
-/// The next call, or the outcome, after the replies in `r.steps`; a retryable refusal sends its step again
-/// ([`STEP_RETRIES`]).
+/// The next call, or the outcome, after the replies in `r.steps`.
 pub fn next(r: &Request) -> Next {
-    decide(&without_resent(r))
-}
-
-fn decide(r: &Request) -> Next {
     let steps = &r.steps;
     let Some(first) = steps.first() else {
         return call(
@@ -241,7 +203,6 @@ pub struct Memo {
 impl Memo {
     /// [`next`], skipping the one call for a team whose backend refused it within [`ONE_CALL_OFF_MS`] of `now_ms`.
     pub fn next(&mut self, r: &Request, now_ms: u64) -> Next {
-        let r = &*without_resent(r);
         if r.steps.is_empty() {
             // A new answer of this request decides its path again.
             self.three_calls.retain(|q| q != &r.request);
@@ -253,7 +214,7 @@ impl Memo {
                 self.three_calls.push_back(r.request.clone());
                 return legacy(r, &[]);
             }
-            return decide(r);
+            return next(r);
         }
         if self.three_calls.contains(&r.request) {
             return legacy(r, &r.steps);
@@ -265,7 +226,7 @@ impl Memo {
             self.off.retain(|(team, _)| team != &r.team);
             self.off.push((r.team.clone(), now_ms.saturating_add(ONE_CALL_OFF_MS)));
         }
-        decide(r)
+        next(r)
     }
 }
 

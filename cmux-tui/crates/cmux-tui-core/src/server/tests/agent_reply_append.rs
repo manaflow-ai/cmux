@@ -36,7 +36,7 @@ fn stop_hook_append(terminal: &TerminalPublicId, reply: &str, session: &str, key
 fn w5q_a_replayed_or_failed_hook_append_keeps_the_newer_reply() {
     let mux = test_mux();
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let create = resource_request(

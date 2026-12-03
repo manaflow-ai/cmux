@@ -14,7 +14,7 @@ struct WebSwapReloadCoverTests {
         var reloads = 0
         var runsReload = true
         var coversNextReload = true
-        func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void) {
+        func reloadUnderCover(_ reload: @escaping @MainActor () -> Void) {
             reloads += 1
             if runsReload { reload() }
         }

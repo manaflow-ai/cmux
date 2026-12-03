@@ -10,9 +10,7 @@
 # scripts/cmux-next/acpmux-overhead-bench.py: each harness raw and through acpmux, against a
 # local stand-in model that answers at once (no credential, no network model), so a
 # difference is acpmux's own cost. Each run is a new chat's first turn, a second prompt and a
-# third that makes tool_calls= (default 5) shell calls in a row (tool_rt: their median, each
-# call sent to its output back at the model; tool_nice/tool_pri: the priority the calls ran at,
-# which must match the harness run directly: the never-again guard for cmux#55856).
+# third that makes one shell call (tool_rt: the call sent to its output back at the model).
 # Exit 1 when acpmux at this ref adds more than its budget to the p50 of any metric for any
 # harness: guard_ms= (default 5) plus twice the standard error of the raw median (cold starts
 # vary by far more than 5 ms), plus the harness's and metric's allowance in
@@ -81,7 +79,6 @@ gemini_version="0.71.1"
 pi_version="1.7.0"
 pi_acp_version="0.0.35"
 guard_ms=5
-tool_calls=5
 bench=harness
 crate=cmux-history
 for arg in "$@"; do
@@ -96,7 +93,6 @@ for arg in "$@"; do
     gemini=*) gemini_version="${arg#gemini=}" ;;
     pi=*) pi_version="${arg#pi=}" ;;
     guard_ms=*) guard_ms="${arg#guard_ms=}" ;;
-    tool_calls=*) tool_calls="${arg#tool_calls=}" ;;
     crate=*) crate="${arg#crate=}" ;;
     *) echo "acpmux-overhead.sh: unknown argument $arg" >&2; exit 2 ;;
   esac
@@ -108,14 +104,12 @@ done
 for v in "$claude_version" "$codex_version" "$opencode_version" "$gemini_version" "$pi_version"; do
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "acpmux-overhead.sh: versions are X.Y.Z" >&2; exit 2; }
 done
-[[ "$tool_calls" =~ ^[1-9][0-9]?$ ]] || { echo "acpmux-overhead.sh: tool_calls is 1-99" >&2; exit 2; }
 [[ "$guard_ms" =~ ^[0-9]{1,4}$ ]] || { echo "acpmux-overhead.sh: guard_ms is a number" >&2; exit 2; }
 [[ "$bench" =~ ^(harness|daemon|prewarm|hibernate|build-turn|procs)$ ]] || { echo "acpmux-overhead.sh: bench=harness, daemon, prewarm, hibernate, build-turn or procs" >&2; exit 2; }
 [[ "$crate" =~ ^[a-z0-9_-]{1,64}$ ]] || { echo "acpmux-overhead.sh: crate= is a cmux-tui package name" >&2; exit 2; }
 [[ "$bench" != build-turn || "$harness" == claude ]] || { echo "acpmux-overhead.sh: bench=build-turn runs harness=claude only" >&2; exit 2; }
 # Every tool this bench always calls, checked before anything runs, so a worker without one says
-# which at once instead of failing after a build. npm is not one: a worker without it (cmux20-bench, ultra2) gets
-# a pinned Node from measure_ensure_npm (scripts/measure/pinned-node.sh), which needs curl, shasum and tar. Build tools are checked
+# which at once instead of failing after a build (cmux20-bench had no npm). Build tools are checked
 # where a build happens: cargo for the cmux fallback below, cargo and rustup in build-acpmux.sh when
 # no acpmux is cached, so a worker with cached builds is never refused for lacking them.
 need_tools() {  # need_tools WHAT TOOL...: exit 2 naming every TOOL not on PATH.
@@ -130,22 +124,20 @@ if [[ "$bench" == daemon ]]; then
   need_tools "bench=daemon" git sysctl sw_vers cargo
 elif [[ "$bench" == build-turn ]]; then
   # The turn's build runs cargo and perl (its clock); ps reads its shell's priority.
-  need_tools "bench=build-turn" git sysctl sw_vers curl shasum tar awk python3 ps cargo perl
+  need_tools "bench=build-turn" git sysctl sw_vers curl shasum awk python3 npm ps cargo perl
 elif [[ "$bench" == hibernate || "$bench" == procs ]]; then
   # Hibernation counts the agent's processes with ps (acpmux-overhead-bench.py).
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3 ps
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm ps
 else
-  need_tools "bench=$bench" git sysctl sw_vers curl shasum tar awk python3
+  need_tools "bench=$bench" git sysctl sw_vers curl shasum awk python3 npm
 fi
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
-# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
-. scripts/measure/remove-scratch.sh
 # Where before= is fetched from: a cmux-ci step tree has no `origin` remote, so origin's URL when
 # there is one, else the repository's own URL.
 fetch_url="${ACPMUX_OVERHEAD_FETCH_URL:-$(git remote get-url origin 2>/dev/null || echo https://github.com/manaflow-ai/cmux.git)}"
 work="$root/.build/acpmux-overhead"
-measure_remove_scratch "$work"
+rm -rf "$work"
 mkdir -p "$work/bin" "$work/tools"
 if [[ "$bench" == daemon ]]; then
   echo "ACPMUX-PERF-MACHINE host=$(scutil --get ComputerName 2>/dev/null || hostname) cpu=\"$(sysctl -n machdep.cpu.brand_string)\" cores=$(sysctl -n hw.ncpu) macos=$(sw_vers -productVersion) rev=$(git rev-parse HEAD) load=\"$(sysctl -n vm.loadavg)\""
@@ -178,7 +170,7 @@ if [[ "$bench" == daemon ]]; then
   if [[ -n "$before" ]]; then
     depth=()
     [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-    git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+    git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
     git worktree add -q --detach "$work/before-src" "$before"
     trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
     perf before "$work/before-src" || before_rc=$?
@@ -219,15 +211,13 @@ if [[ -n "$before" ]]; then
   # --depth only in an already-shallow checkout; it would make a full clone shallow.
   depth=()
   [[ "$(git rev-parse --is-shallow-repository)" == true ]] && depth=(--depth 1)
-  git fetch --no-recurse-submodules -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
+  git fetch -q ${depth[@]+"${depth[@]}"} "$fetch_url" "$before"
   git worktree add -q --detach "$work/before-src" "$before"
   trap 'git -C "$root" worktree remove --force "$work/before-src" 2>/dev/null || true' EXIT
   (cd "$work/before-src" && git submodule update --init --depth 1 ghostty-next && scripts/cmux-next/build-acpmux.sh --output "$work/before/acpmux")
 fi
 
-# The harnesses at pinned versions, under the step only; a worker without npm gets a pinned Node first.
-. "$root/scripts/measure/pinned-node.sh"
-measure_ensure_npm "$work/node" ACPMUX-OVERHEAD
+# The harnesses at pinned versions, under the step only.
 npm install --prefix "$work/tools" --no-fund --no-audit \
   "@anthropic-ai/claude-code@$claude_version" "@openai/codex@$codex_version" "opencode-ai@$opencode_version" \
   "@google/gemini-cli@$gemini_version" "@earendil-works/pi-coding-agent@$pi_version" "pi-acp@$pi_acp_version" >/dev/null
@@ -302,7 +292,7 @@ fi
 [[ "$bench" == procs ]] && mode=procs
 run() {
   local label="$1" bin="$2"
-  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" --tool-calls "$tool_calls" \
+  python3 -I scripts/cmux-next/acpmux-overhead-bench.py --acpmux "$bin" --harness "$harness" -n "$n" --mode "$mode" \
     --label "$label" --json "$work/$label.json" --md "$work/table.md" 2> "$work/$label.log" | sed "s/^/ACPMUX-OVERHEAD /"
 }
 if [[ "$bench" == hibernate ]]; then
@@ -357,9 +347,7 @@ for h, s in d.items():
         continue
     if s["errors"]:
         bad.append(f"{h}: {len(s['errors'])} failed runs, first: {s['errors'][0]}")
-    # request_kb_each, not request_kb: the run's total scales with its request count (tool_calls),
-    # so the gate reads what acpmux adds to each model request (cmux#65869).
-    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb_each"):
+    for m in ("ready", "first", "end", "warm_first", "warm_end", "tool_rt", "tool_end", "requests", "request_kb"):
         delta = s["delta_p50"][m]
         raw = sorted(r[m] for r in s["runs"]["raw"] if r.get(m) is not None)
         # Noise: the standard error of the raw median (1.25 IQR / sqrt n), so a cold start
@@ -370,26 +358,6 @@ for h, s in d.items():
         print(f"ACPMUX-OVERHEAD-DELTA {h} {m} {delta} ms (limit {limit:.1f} ms)")
         if guard and (delta is None or delta > limit):
             bad.append(f"{h} {m}: acpmux adds {delta} ms at p50 (limit {limit:.1f} ms)")
-    # Priority (cmux#55856, Lawrence 2026-11-26: "remember the nice issue or process priority in
-    # acpmux? how to make sure it never happens again?"): every tool call an agent makes through
-    # acpmux runs at the priority it gets run directly, at any guard. The highest nice and the
-    # lowest scheduler priority any acpmux call ran at, against the same of the raw runs; macOS's
-    # background class shows as pri 4 against 31, a renice as nice above 0. And every run made all
-    # of its tool turn's calls.
-    def worst(side, m, f):
-        xs = [r[m] for r in s["runs"][side] if r.get(m) is not None]
-        return f(xs) if xs else None
-    rn, an = worst("raw", "tool_nice", max), worst("acpmux", "tool_nice", max)
-    rp, ap = worst("raw", "tool_pri", min), worst("acpmux", "tool_pri", min)
-    print(f"ACPMUX-OVERHEAD-PRIO {h} nice raw {rn} acpmux {an}; pri raw {rp} acpmux {ap}")
-    if an is None or (rn is not None and an > rn) or (rn is None and an > 0):
-        bad.append(f"{h}: an acpmux tool call ran at nice {an} (raw {rn})")
-    if ap is not None and rp is not None and ap < rp - 5:
-        bad.append(f"{h}: an acpmux tool call ran at scheduler priority {ap} (raw {rp}): a background class")
-    short = [r.get("tool_calls") for r in s["runs"]["acpmux"] if r.get("tool_calls") != max(
-        [x.get("tool_calls") or 0 for x in s["runs"]["raw"]] or [0])]
-    if short:
-        bad.append(f"{h}: {len(short)} acpmux runs made fewer tool calls than raw ({short[:3]})")
 for b in bad:
     print("ACPMUX-OVERHEAD-FAIL " + b)
 sys.exit(1 if bad else 0)

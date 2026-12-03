@@ -30,40 +30,18 @@ permissions: {}
 # landed, and every pull request's fast tier built CmuxNext cold (20 to 28 minutes).
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # 240, was 30: the seed warms Blacksmith, which the fast tier reaches only as overflow (the owned minis keep
   # their own builds), and its 856 Blacksmith macOS minutes a day (2026-11-23..24) bought a cache nothing read.
-  # A push that changes a package input still seeds at once (the due check's inputs field), or within the coalesce
-  # job's 30-minute window (on by default; vars.NEXT_FAST_TIER_SEED_COALESCE '0' turns it off).
+  # A push that changes a package input still seeds at once (the due check's inputs field).
   SEED_INTERVAL_MINUTES: "240"
   CI_CACHE_R2_BUCKET: cmux-ci-cache-next
   CI_CACHE_R2_PUBLIC_URL: https://ci-cache-next.cmux.com
 
 jobs:
-  # One run per 30-minute window on the feat-cmux-next tip (base-coalesce.yml), RFD 0200 tier 3, behind
-  # a switch checked in here, on by default like every other base-coalesce caller: only
-  # vars.NEXT_FAST_TIER_SEED_COALESCE == '0' runs every push again (coordinators set no repo variables, forum
-  # hosted#1471, so the default lives in this file). On every
-  # push the due check and the three content-keyed seeds below each took a Linux runner to find their key already
-  # held: about 1,470 runner-minutes a day (336 due checks, 280 ghostty, 273 toolchain and 266 apt jobs in
-  # 2026-11-28 22Z..11-29 04Z, cmuxterm-hq build-fleet/data/ci_per_pr.py). Every key here is content-addressed (the
-  # due check's package-inputs field, the ghostty pin, the toolchain pins, the apt list), so the next window's run
-  # seeds whatever changed: a package-input change seeds within 30 minutes plus the gap to the next push, not at once.
-  coalesce:
-    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
-    # actions: read: base-coalesce lists this workflow's runs to re-run a window whose run failed.
-    permissions:
-      actions: read
-    uses: ./.github/workflows/base-coalesce.yml
-    with:
-      key: cmux-next-fast-tier-seed
-      hold_minutes: 30
-      no_coalesce: ${{ format('{0}', vars.NEXT_FAST_TIER_SEED_COALESCE) == '0' }}
-
   due:
-    needs: coalesce
-    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Is a fast-tier seed due
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
@@ -87,11 +65,9 @@ jobs:
       # ("Mirror the checkout to the pool's workspace"). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0"
       # drops it, as it drops the root on the minis.
       SEED_POOLS: >-
-        [{"pool": "blacksmith", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
-        {"pool": "blacksmith-root2", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30},
-        {"pool": "blacksmith-root3", "runner": "cmux-mac", "workspace": "/Users/runner/_work/cmux-3/cmux", "timeout": 30}]
+        [{"pool": "blacksmith", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux/cmux", "timeout": 30},
+        {"pool": "blacksmith-root2", "runner": "blacksmith-6vcpu-macos-26", "workspace": "/Users/runner/_work/cmux-2/cmux", "timeout": 30}]
       SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}
-      THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}
       RETRY_MINUTES: ${{ vars.NEXT_FAST_TIER_SEED_RETRY_MINUTES }}
     outputs:
       pools: ${{ steps.tried.outputs.cache-hit != 'true' && steps.due.outputs.pools || '[]' }}
@@ -121,11 +97,7 @@ jobs:
           inputs="$(CMUX_FAST_CACHE_XCODE_VERSION=none scripts/cmux-next/fast-tier-cache-key.sh 2>/dev/null | sed -n 's/^inputs=\([0-9a-f]\{16\}\)$/\1/p')" || inputs=""
           pools="$SEED_POOLS"
           if [[ "$SECOND_SEED_ROOT" == 0 ]]; then
-            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root2"]))' "$pools")"
-          fi
-          # blacksmith-root3 seeds the third seed root (owned_spm_scratch.THIRD_SEED_WORKSPACE); "0" drops it.
-          if [[ "$THIRD_SEED_ROOT" == 0 ]]; then
-            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root3"]))' "$pools")"
+            pools="$(python3 -I -c 'import json, sys; print(json.dumps([p for p in json.loads(sys.argv[1]) if p["pool"] != "blacksmith-root2"]))' "$SEED_POOLS")"
           fi
           python3 -I scripts/cmux-next/fast-tier-seed-due.py --minutes "$SEED_INTERVAL_MINUTES" \
             --endpoint-url "$CI_CACHE_R2_ENDPOINT" --bucket "$CI_CACHE_R2_BUCKET" \
@@ -171,8 +143,7 @@ jobs:
   # fast tier jobs on 2026-11-23 (job 137511000146); with the pin cached they fetch
   # nothing. A pin the bucket holds exits after one HEAD request.
   ghostty-next-gitdir:
-    needs: coalesce
-    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the ghostty-next submodule cache
     concurrency:
       group: cmux-next-ghostty-next-gitdir-${{ github.ref }}
@@ -247,8 +218,7 @@ jobs:
   # (697 / 580 / 1,357 s at p90) on 2026-11-23. scripts/ci/toolchain-r2.sh restore reads these copies; a key
   # the bucket holds exits after one HEAD request, and a failed seed is only a miss for the readers.
   toolchains:
-    needs: coalesce
-    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed the pinned Node, Bun and Rust copies
     concurrency:
       group: cmux-next-toolchains-${{ github.ref }}
@@ -287,8 +257,7 @@ jobs:
   # GitHub copy grew by carrying each week's leftovers into the next. A week's key R2 already has costs one
   # HEAD request per push.
   playwright-apt:
-    needs: coalesce
-    if: ${{ !cancelled() && needs.coalesce.outputs.run != 'false' && github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
+    if: ${{ github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' }}
     name: Seed Playwright's apt packages
     concurrency:
       group: cmux-next-playwright-apt-${{ github.ref }}
@@ -351,10 +320,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Record the job's deadline
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; the prune stops before it.
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + ${{ matrix.timeout }} * 60 ))" >> "$GITHUB_ENV"'
-
       # This job's tests can start acpmux daemons: they get a home of the job's
       # own, never the runner's ~/.acpmux, the mini's own daemon
       # (tests/test_ci_acpmux_job_home.py).
@@ -376,34 +341,24 @@ jobs:
         run: ./scripts/select-ci-xcode.sh
 
       # The due job judged this pool by its workspace path's seeds, so the build runs
-      # at that path: the checkout itself, an APFS clone of it beside it, or, on an
-      # owned Mac (whose checkout is under its runner's own _work, not beside the
-      # seed roots), the mini's provisioned seed root, held for this job as the fast
-      # tier holds it (owned_spm_scratch.py seed-build). A mini that cannot take the
-      # root now seeds nothing and stays green: the pool stays due for the next window.
-      # Every step below runs there and only when it has a root.
+      # at that path: the checkout itself, or (blacksmith-root2) an APFS clone of it
+      # beside it, at the second seed root's path. Every step below runs there.
       - name: Mirror the checkout to the pool's workspace
-        id: root
         env:
           POOL_WORKSPACE: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_WORKSPACE" == "$POOL_WORKSPACE" ]]; then echo "root=$POOL_WORKSPACE" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if [[ "$(dirname "$(dirname "$POOL_WORKSPACE")")" == "$(dirname "$(dirname "$GITHUB_WORKSPACE")")" ]]; then
-            rm -rf "$POOL_WORKSPACE"
-            mkdir -p "$(dirname "$POOL_WORKSPACE")"
-            cp -c -pR "$GITHUB_WORKSPACE" "$POOL_WORKSPACE"
-            echo "root=$POOL_WORKSPACE" >> "$GITHUB_OUTPUT"
-            exit 0
+          if [[ "$GITHUB_WORKSPACE" == "$POOL_WORKSPACE" ]]; then exit 0; fi
+          if [[ "$(dirname "$(dirname "$POOL_WORKSPACE")")" != "$(dirname "$(dirname "$GITHUB_WORKSPACE")")" ]]; then
+            echo "::error title=fast-tier seed::workspace $POOL_WORKSPACE is not beside $GITHUB_WORKSPACE (SEED_POOLS)"
+            exit 1
           fi
-          python3 -I scripts/ci/owned_spm_scratch.py seed-build "$POOL_WORKSPACE"
-          if ! grep -qx "root=$POOL_WORKSPACE" "$GITHUB_OUTPUT"; then
-            echo "::warning title=fast-tier seed::no seed root $POOL_WORKSPACE on $RUNNER_NAME now; this pool seeds in a later window"
-          fi
+          rm -rf "$POOL_WORKSPACE"
+          mkdir -p "$(dirname "$POOL_WORKSPACE")"
+          cp -c -pR "$GITHUB_WORKSPACE" "$POOL_WORKSPACE"
 
       - name: Compute fast-tier cache keys
         id: fast-cache-key
-        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         env:
           CMUX_FAST_CACHE_WORKSPACE: ${{ matrix.workspace }}
@@ -412,7 +367,6 @@ jobs:
       # Before the build: the times the products are built from. The fast tier
       # replays them onto every file whose content is unchanged.
       - name: Record the build's input times
-        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
@@ -424,7 +378,6 @@ jobs:
       # only the builds decide whether it saves.
       - name: Run the fast tier
         id: tier
-        if: ${{ steps.root.outputs.root != '' }}
         continue-on-error: true
         working-directory: ${{ matrix.workspace }}
         run: python3 -I scripts/cmux-next/fast-tier.py --kind swift --receipt "$RUNNER_TEMP/cmux-next-fast-tier.json"
@@ -444,7 +397,6 @@ jobs:
 
       - name: Check that every build passed
         id: built
-        if: ${{ steps.root.outputs.root != '' }}
         working-directory: ${{ matrix.workspace }}
         run: |
           set -euo pipefail
@@ -484,7 +436,7 @@ jobs:
           key: ${{ steps.fast-cache-key.outputs.swift-key }}
 
       - name: Prune seeds older than a day
-        if: ${{ success() && steps.root.outputs.root != '' }}
+        if: ${{ success() }}
         continue-on-error: true
         # Bounded: the prune is best effort (storage-maintenance.yml prunes the bucket daily too), and unbounded it
         # ran 7.5 min without a line until the job's 30 min limit cancelled seed run 46139555693 after its saves.
@@ -493,35 +445,13 @@ jobs:
           AWS_ACCESS_KEY_ID: ${{ secrets.CI_CACHE_R2_ACCESS_KEY_ID }}
           AWS_SECRET_ACCESS_KEY: ${{ secrets.CI_CACHE_R2_SECRET_ACCESS_KEY }}
           CI_CACHE_R2_ENDPOINT: ${{ format('https://{0}.r2.cloudflarestorage.com', secrets.CI_CACHE_R2_ACCOUNT_ID) }}
-          # It also stops PRUNE_LEAVE_S before the job's deadline (JOB_END_EPOCH): with 4 min it still ran past the 30
-          # min limit after a 23 min fast tier, so seed run 46315225357 saved both seeds and was still cancelled. A
-          # prune cut short or skipped is a notice and the job ends green; the next seed or the daily prune finishes it.
-          PRUNE_LEAVE_S: "180"
-        run: |
-          left=230
-          if [ -n "${JOB_END_EPOCH:-}" ]; then
-            to_end=$(( JOB_END_EPOCH - $(date +%s) - PRUNE_LEAVE_S ))
-            [ "$to_end" -ge "$left" ] || left="$to_end"
-          fi
-          if [ "$left" -lt 30 ]; then
-            echo "::notice::Prune skipped: ${left}s left before this job's deadline; the daily prune covers it"
-            exit 0
-          fi
-          # macOS has no timeout(1): python bounds the prune and kills it at the time left.
-          python3 -I - "$left" python3 -I scripts/ci/r2_cache_prune.py --endpoint-url "$CI_CACHE_R2_ENDPOINT" \
-            --bucket "$CI_CACHE_R2_BUCKET" --delete <<'PY'
-          import subprocess, sys
-          try:
-              sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)
-          except subprocess.TimeoutExpired:
-              print(f"::notice::Prune cut at {sys.argv[1]}s, before this job's deadline; the daily prune covers the rest")
-          PY
+        run: python3 -I scripts/ci/r2_cache_prune.py --endpoint-url "$CI_CACHE_R2_ENDPOINT" --bucket "$CI_CACHE_R2_BUCKET" --delete
 
       - name: Upload the seed's timing receipt
         if: always()
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-next-fast-tier-seed-receipt-${{ matrix.pool }}-${{ github.run_id }}-attempt-${{ github.run_attempt }}
-          retention-days: 3  # retention-class: report
+          retention-days: 3
           path: ${{ runner.temp }}/cmux-next-fast-tier.json
           if-no-files-found: ignore

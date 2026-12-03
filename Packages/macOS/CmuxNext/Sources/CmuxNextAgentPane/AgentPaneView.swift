@@ -264,11 +264,7 @@ public final class AgentPaneView: NSView {
             // A chat's drawn copy is kept only outside incognito (``AgentPaneChatSnapshots``).
             let keepsSnapshots = { @MainActor [weak model] in model?.sendIsIncognito.map { !$0() } ?? false }
             provider.keepsChatSnapshots = keepsSnapshots
-            // A page that opens on a subagent draws none of its chat's copy or kept tail: those are the
-            // chat's view (its hat, its rail, its rows at another width). The loading state covers the
-            // pane until the page draws the subagent.
-            let servesChatCopy = { @MainActor [weak model] in model.map { !$0.opensOnSubagent } == true && keepsSnapshots() }
-            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: servesChatCopy)
+            let resources = AgentPageResources(session: { [weak model] in model?.sessionId }, allowed: keepsSnapshots)
             pageResources = resources
             guard let page = AgentPanePageHost.makePage(root: index.deletingLastPathComponent(), testRoot: testRoot, provider: provider, renderRate: renderRate,
                                                                  chromium: chromium, panelProvider: panelProvider, resources: resources, chatModel: model)
@@ -415,7 +411,6 @@ public final class AgentPaneView: NSView {
             webView.navigationDelegate = navigation
             webView.uiDelegate = fileChooser
             addSubview(webView)
-            model.pageStamps.mark("webview_load")
             source.load(into: webView)
         }
         beginLoadingState()
@@ -685,7 +680,7 @@ public final class AgentPaneView: NSView {
 
     public override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
-        themeFollower.rebind(); redraw.paneWired(self); loadingView.sightMayHaveChanged() // parked or back in a pane
+        themeFollower.rebind(); redraw.paneWired(self)
         // Left the drawn keep by any path (a pane took it back, the closed-tab retirer moved it): no longer away.
         if page?.isDrawnAway == true, AgentPageDrawnParking.holding(self) == nil { cameBackDrawn() }
         // Parked off screen or back in a pane, in the same window (no window move tells the probe): the socket

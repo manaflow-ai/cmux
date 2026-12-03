@@ -1046,6 +1046,6 @@ fn key_runs_nothing(key: &str, value: &str) -> bool {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "shell_readonly_tests.rs"]
 mod tests;

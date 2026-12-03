@@ -354,18 +354,6 @@ class WorkflowTest(unittest.TestCase):
         self.assertIn("GLAEDA_ROUTE_APP_KEY", json.dumps(jobs["land"]))
         self.assertIn("feat-cmux-next", jobs["land"]["if"])
 
-    def test_cargo_option(self) -> None:
-        # Leo, 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
-        wf = self.load(fh.WORKFLOW)
-        dispatch = (wf.get("on") or wf.get(True))["workflow_dispatch"]["inputs"]["check"]
-        self.assertEqual(sorted(dispatch["options"]), sorted(fh.CHECKS))
-        find_steps = json.dumps(wf["jobs"]["find"]["steps"])
-        self.assertIn("setup-cmux-tui-rust", find_steps)
-        self.assertIn("install-zig-ci.sh", find_steps)
-        self.assertIn("fixit-handoff-patch", find_steps)
-        self.assertIn("needs.find.outputs.patched == 'true'", wf["jobs"]["land"]["if"])
-        self.assertIn("--patch", json.dumps(wf["jobs"]["land"]["steps"]))
-
     def test_callers_dispatch_from_a_job_of_their_own(self) -> None:
         for name, check_jobs in (("nightly.yml", ("check-nightly-webviews", "nightly-next-one")),):
             jobs = self.load(name)["jobs"]

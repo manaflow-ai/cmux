@@ -7,34 +7,30 @@
 //   droplat make OUT.mov SECONDS WIDTH HEIGHT        a screen-recording-like H.264 movie (moving UI, text, a cursor)
 //   droplat drop OUT_JSON SHOTS_DIR CMUX_PID FILE LABEL [SETTLE_S]
 //
-// drop: every read of another app and every input goes through the host's CuaDriver daemon (`cua-driver call`; it holds
-// Accessibility and Screen Recording on the GUI capture minis, a fleet step's own process neither). It finds FILE's
-// item in a Finder window in CuaDriver's accessibility tree (the driver reveals it with `open -R`), moves that Finder
-// window over the top of the cmux window (set_window_frame, clear of the composer), polls CuaDriver stills of the cmux
-// window alone (get_window_state; the display's still cut to the window where that gives no file) as fast as it
-// answers, two calls at once (a sample's time is its call's middle; the interval and call length are in the result,
-// CuaDriver gives no 60 Hz stream), and drags the item in one `drag` call: down on the item, 14 steps over 700 ms,
-// up over the composer. t0 is when that call returns (the release was posted by then). Each frame is reduced to
-// one hash per 8 px tile. With B0 the frame before the drag, B1 the last frame before t0 (it may wear a drop
+// drop: finds FILE's item in a Finder window through the accessibility tree (the driver reveals it with `open -R`),
+// moves that Finder window over the top of the cmux window (clear of the composer), streams the cmux window alone
+// (ScreenCaptureKit, desktop-independent window filter, so neither the Finder window nor the drag image is in the
+// frames), and drags the item with real HID mouse events: down on the item, 14 dragged steps, a 300 ms hover over the
+// composer, up. t0 is mach_absolute_time just before the mouse-up is posted. Each frame is reduced to one hash per
+// 8 px tile. With B0 the frame before the mouse-down, B1 the frame before the mouse-up (it may wear a drop
 // highlight) and F the frame SETTLE_S (default 10) after the drop, C is the tiles where F differs from B0 (minus
 // tiles that changed by themselves during a quiet window before the drag):
 //   chip_ms    the first frame after t0 where 25% of C differs from both B0 and B1 (something new is drawn where the
 //              attachment ends up: the chip, in whatever look it first takes)
 //   settle_ms  the first frame after t0 from which 95% of C equals F for good (the attachment's final look: its
 //              poster, its length badge)
-//   chip_from_release_ms  the first frame after the drag's release (its press plus duration) where 25% of C differs
-//              from B0: drop-to-chip as a person sees it, as chip_ms misses a chip drawn before the drag call returns
-// TARGET (after SETTLE_S): "chief" or "agent", the composer the drop lands on; the window middle otherwise.
-// Prints DROPLAT <label> target <t> chip_from_release_ms <ms> chip_ms <ms> settle_ms <ms> tiles <|C|> frames <n> hz <samples a second>, or DROPLAT <label>
+// Prints DROPLAT <label> chip_ms <ms> settle_ms <ms> tiles <|C|> frames <n> hz <refresh>, or DROPLAT <label>
 // blocked: <why>. Screenshots (PNG) of B0, B1, the chip frame, the settle frame and F go to SHOTS_DIR.
 
 import AppKit
+import ApplicationServices
 import AVFoundation
 import CoreGraphics
 import CoreMedia
 import CoreVideo
 import Foundation
 import ImageIO
+import ScreenCaptureKit
 
 setvbuf(stdout, nil, _IOLBF, 0)
 func say(_ s: String) { print("DROPLAT-LOG \(s)") }
@@ -125,14 +121,11 @@ if args.count >= 2, args[1] == "make" {
 }
 
 guard args.count >= 7, args[1] == "drop", let cmuxPid = pid_t(args[4]) else {
-    FileHandle.standardError.write(Data("usage: droplat make OUT SECONDS W H | droplat drop OUT_JSON SHOTS CMUX_PID FILE LABEL [SETTLE_S [TARGET]]\n".utf8))
+    FileHandle.standardError.write(Data("usage: droplat make OUT SECONDS W H | droplat drop OUT_JSON SHOTS CMUX_PID FILE LABEL [SETTLE_S]\n".utf8))
     exit(2)
 }
 let outFile = args[2], shotsDir = args[3], filePath = args[5], label = args[6]
 let settle = args.count > 7 ? Double(args[7]) ?? 10 : 10
-// TARGET: which composer the drop lands on. NIGHTLY shows two: the Chief page's (the middle column) and the agent
-// chat's (the right pane, where palette.newAgentChat opens one). "chief" or "agent"; the old window middle otherwise.
-let dropTarget = args.count > 8 ? args[8] : "middle"
 var result: [String: Any] = ["label": label, "file": (filePath as NSString).lastPathComponent]
 func finish(_ status: String) -> Never {
     result["status"] = status
@@ -143,80 +136,36 @@ func finish(_ status: String) -> Never {
     exit(status == "ok" ? 0 : 1)
 }
 
-// MARK: CuaDriver
+// MARK: accessibility
 
-// Every read of another app and every input goes through the host's CuaDriver daemon (`cua-driver call`): it holds
-// Accessibility and Screen Recording on the GUI capture minis, and a fleet step's own process holds neither (step
-// 5707769a on 2026-11-29: "no accessibility permission (Finder's item cannot be found)" for every drop).
-let realHome: String = { if let pw = getpwuid(getuid()) { return String(cString: pw.pointee.pw_dir) }; return NSHomeDirectory() }()
-let cuaPath: String = {
-    let env = ProcessInfo.processInfo.environment["DROPLAT_CUA"] ?? ""
-    for path in [env, "/Applications/CuaDriver.app/Contents/MacOS/cua-driver", "\(realHome)/.local/bin/cua-driver"]
-    where !path.isEmpty && FileManager.default.isExecutableFile(atPath: path) { return path }
-    return ""
-}()
-
-/// One CuaDriver tool call: its JSON answer (structuredContent's keys lifted to the top), or ["error": why].
-func cua(_ tool: String, _ arguments: [String: Any], timeout: Double = 60) -> [String: Any] {
-    guard !cuaPath.isEmpty else { return ["error": "no cua-driver"] }
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: cuaPath)
-    let json = (try? JSONSerialization.data(withJSONObject: arguments)).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-    process.arguments = ["call", tool, json]
-    // The daemon's socket is under the login's own home; a fleet step runs with a HOME of its own.
-    var env = ProcessInfo.processInfo.environment
-    env["HOME"] = realHome
-    env.removeValue(forKey: "CFFIXED_USER_HOME")
-    process.environment = env
-    let out = Pipe(), err = FileHandle(forWritingAtPath: "/dev/null")
-    process.standardOutput = out
-    process.standardError = err
-    do { try process.run() } catch { return ["error": "cua-driver \(tool): \(error)"] }
-    let deadline = DispatchWorkItem { if process.isRunning { process.terminate() } }
-    DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: deadline)
-    let data = out.fileHandleForReading.readDataToEndOfFile()
-    process.waitUntilExit()
-    deadline.cancel()
-    guard var answer = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-        return ["error": "cua-driver \(tool): exit \(process.terminationStatus): \(String(decoding: data.suffix(300), as: UTF8.self))"]
-    }
-    if let structured = answer["structuredContent"] as? [String: Any] { for (k, v) in structured where answer[k] == nil { answer[k] = v } }
-    if process.terminationStatus != 0 || (answer["isError"] as? Bool) == true, answer["error"] == nil {
-        answer["error"] = "cua-driver \(tool): exit \(process.terminationStatus): \(String(decoding: data.prefix(300), as: UTF8.self))"
-    }
-    return answer
+func attr<T>(_ element: AXUIElement, _ name: String) -> T? {
+    var value: CFTypeRef?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value as? T
 }
-/// The first value under KEY anywhere in a reply.
-func dig(_ object: Any?, _ key: String) -> Any? {
-    if let d = object as? [String: Any] {
-        if let v = d[key] { return v }
-        for v in d.values { if let hit = dig(v, key) { return hit } }
-    } else if let a = object as? [Any] {
-        for v in a { if let hit = dig(v, key) { return hit } }
+func frame(_ element: AXUIElement) -> CGRect? {
+    var pos = CGPoint.zero, size = CGSize.zero
+    guard let p: AXValue = attr(element, kAXPositionAttribute), let s: AXValue = attr(element, kAXSizeAttribute),
+          AXValueGetValue(p, .cgPoint, &pos), AXValueGetValue(s, .cgSize, &size) else { return nil }
+    return CGRect(origin: pos, size: size)
+}
+func setFrame(_ element: AXUIElement, _ rect: CGRect) {
+    var pos = rect.origin, size = rect.size
+    if let v = AXValueCreate(.cgPoint, &pos) { AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, v) }
+    if let v = AXValueCreate(.cgSize, &size) { AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, v) }
+}
+/// The deepest-first element under `root` naming `names` (a Finder icon's or row's title, value or description).
+func findNamed(_ root: AXUIElement, _ names: Set<String>, depth: Int = 0) -> AXUIElement? {
+    guard depth < 14 else { return nil }
+    for key in [kAXTitleAttribute, kAXValueAttribute, kAXDescriptionAttribute, "AXFilename"] {
+        if let text: String = attr(root, key), names.contains(text), let f = frame(root), f.width > 4, f.height > 4 { return root }
     }
+    let children: [AXUIElement] = attr(root, kAXChildrenAttribute) ?? []
+    for child in children { if let hit = findNamed(child, names, depth: depth + 1) { return hit } }
     return nil
 }
-func num(_ v: Any?) -> Double? { (v as? NSNumber)?.doubleValue ?? (v as? String).flatMap { Double($0) } }
-func rect(_ v: Any?) -> CGRect? {
-    guard let d = v as? [String: Any], let x = num(d["x"]), let y = num(d["y"]),
-          let w = num(d["w"] ?? d["width"]), let h = num(d["h"] ?? d["height"]) else { return nil }
-    return CGRect(x: x, y: y, width: w, height: h)
-}
-/// Every element object (a frame and a role or label) in a get_window_state reply.
-func elements(_ object: Any?, _ out: inout [[String: Any]]) {
-    if let d = object as? [String: Any] {
-        if d["frame"] != nil, d["role"] != nil || d["label"] != nil { out.append(d) }
-        for v in d.values { elements(v, &out) }
-    } else if let a = object as? [Any] {
-        for v in a { elements(v, &out) }
-    }
-}
-func short(_ object: Any) -> String {
-    let data = (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data()
-    return String(decoding: data.prefix(300), as: UTF8.self)
-}
 
-// MARK: windows and frames
+// MARK: windows and capture
 
 func cmuxWindow(_ pid: pid_t) -> (CGWindowID, CGRect)? {
     guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
@@ -230,71 +179,54 @@ func cmuxWindow(_ pid: pid_t) -> (CGWindowID, CGRect)? {
     return best
 }
 
-/// Screenshots through CuaDriver as fast as it answers: two callers at once, each taking the next file. A sample's
-/// time is the middle of its call (the image was taken somewhere inside it); the calls' length is in the result.
-final class Poller: @unchecked Sendable {
-    let lock = NSLock()
-    let dir: String, tool: String, base: [String: Any]
-    var samples: [(t: UInt64, call: UInt64, path: String)] = []
-    var errors: [String] = []
-    var running = true, count = 0, live = 0
-    init(dir: String, tool: String, base: [String: Any]) { self.dir = dir; self.tool = tool; self.base = base }
-    func shot() -> Bool {
-        lock.lock(); count += 1; let path = "\(dir)/f\(String(format: "%05d", count)).png"; lock.unlock()
-        var args = base
-        args["screenshot_out_file"] = path
-        let a = mach_absolute_time()
-        let reply = cua(tool, args, timeout: 30)
-        let b = mach_absolute_time()
-        lock.lock(); defer { lock.unlock() }
-        guard reply["error"] == nil, FileManager.default.fileExists(atPath: path) else {
-            if errors.count < 5 { errors.append((reply["error"] as? String) ?? "no file from \(tool)") }
-            try? FileManager.default.removeItem(atPath: path)
-            return false
-        }
-        samples.append((a + (b - a) / 2, b - a, path))
-        return true
-    }
-    func start(_ callers: Int) {
-        for _ in 0..<callers {
-            lock.lock(); live += 1; lock.unlock()
-            Thread.detachNewThread { [self] in
-                while lock.withLock({ running }) { _ = shot() }
-                lock.withLock { live -= 1 }
+final class Capture: NSObject, SCStreamOutput, @unchecked Sendable {
+    let queue = DispatchQueue(label: "droplat.frames", qos: .userInteractive)
+    let tile = 8
+    var width = 0, height = 0
+    var frames: [(t: UInt64, tiles: [UInt64])] = []
+    var kept: [Int: CGImage] = [:]   // frame index -> image, for frames that changed (capped)
+    var lastTiles: [UInt64] = []
+    var recording = true
+    var keep = false             // images are kept from just before the drag on (a full window image is tens of MB)
+    var lastImage: CGImage?
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard recording, type == .screen, sample.isValid,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
+              let info = attachments.first, let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
+              let buffer = sample.imageBuffer else { return }
+        let shown = (info[.displayTime] as? UInt64) ?? mach_absolute_time()
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        let w = CVPixelBufferGetWidth(buffer), h = CVPixelBufferGetHeight(buffer), rb = CVPixelBufferGetBytesPerRow(buffer)
+        guard let base = CVPixelBufferGetBaseAddress(buffer) else { return }
+        if w != width || h != height { width = w; height = h; frames.removeAll(); kept.removeAll() }
+        let tx = (w + tile - 1) / tile, ty = (h + tile - 1) / tile
+        var tiles = [UInt64](repeating: 1469598103934665603, count: tx * ty)
+        for y in 0..<h {
+            let row = base.advanced(by: y * rb).assumingMemoryBound(to: UInt32.self), trow = (y / tile) * tx
+            for x in 0..<w {
+                let i = trow + x / tile
+                tiles[i] = (tiles[i] ^ UInt64(row[x])) &* 1099511628211
             }
         }
-    }
-    func stop() -> [(t: UInt64, call: UInt64, path: String)] {
-        lock.withLock { running = false }
-        while lock.withLock({ live }) > 0 { usleep(10_000) }
-        return lock.withLock { samples.sorted { $0.t < $1.t } }
-    }
-}
-
-func load(_ path: String, crop: CGRect?) -> CGImage? {
-    guard let source = CGImageSourceCreateWithURL(URL(fileURLWithPath: path) as CFURL, nil),
-          let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-    guard let crop else { return image }
-    let cut = crop.integral.intersection(CGRect(x: 0, y: 0, width: image.width, height: image.height))
-    return cut.isEmpty ? nil : image.cropping(to: cut)
-}
-/// One hash per 8 px tile of IMAGE.
-func tiles(_ image: CGImage) -> [UInt64]? {
-    let w = image.width, h = image.height, tile = 8
-    guard let context = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
-                                  bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
-          let base = context.data else { return nil }
-    context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
-    let tx = (w + tile - 1) / tile, ty = (h + tile - 1) / tile
-    var out = [UInt64](repeating: 1469598103934665603, count: tx * ty)
-    for y in 0..<h {
-        let row = base.advanced(by: y * w * 4).assumingMemoryBound(to: UInt32.self), trow = (y / tile) * tx
-        for x in 0..<w {
-            let i = trow + x / tile
-            out[i] = (out[i] ^ UInt64(row[x])) &* 1099511628211
+        if tiles != lastTiles || lastImage == nil, keep || lastImage == nil, let image = image(base, w, h, rb) {
+            lastImage = image
+            if keep, kept.count < 60 { kept[frames.count] = image }
         }
+        lastTiles = tiles
+        frames.append((shown, tiles))
     }
-    return out
+
+    func image(_ base: UnsafeMutableRawPointer, _ w: Int, _ h: Int, _ rb: Int) -> CGImage? {
+        guard let copy = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+                                   bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue),
+              let dst = copy.data else { return nil }
+        let drb = copy.bytesPerRow
+        for y in 0..<h { memcpy(dst + y * drb, base + y * rb, w * 4) }
+        return copy.makeImage()
+    }
+
 }
 
 func save(_ image: CGImage?, _ name: String) {
@@ -305,239 +237,89 @@ func save(_ image: CGImage?, _ name: String) {
 
 // MARK: drop
 
-guard !cuaPath.isEmpty else { finish("host preflight: CuaDriver is missing (no /Applications/CuaDriver.app)") }
-let granted = cua("check_permissions", [:])
-let axGrant = dig(granted, "accessibility") as? Bool, srGrant = dig(granted, "screen_recording") as? Bool
-result["permissions"] = ["cuadriver": cuaPath, "accessibility": axGrant.map { $0 as Any } ?? NSNull(),
-                         "screen_recording": srGrant.map { $0 as Any } ?? NSNull()] as [String: Any]
-say("permissions (CuaDriver) accessibility \(String(describing: axGrant)) screen_recording \(String(describing: srGrant))")
-guard axGrant == true, srGrant == true else {
-    finish("host preflight: CuaDriver has no Accessibility or Screen Recording grant (\(short(granted)))")
-}
+let permissions: [String: Bool] = ["screen_capture": CGPreflightScreenCaptureAccess(), "post_event": CGPreflightPostEventAccess(),
+                                   "accessibility": AXIsProcessTrusted()]
+say("permissions \(permissions)")
+result["permissions"] = permissions
 guard FileManager.default.fileExists(atPath: filePath) else { finish("no file at \(filePath)") }
-guard let cmuxFound = cmuxWindow(cmuxPid) else { finish("no cmux window for pid \(cmuxPid)") }
-let (cmuxID, cmuxRect) = cmuxFound
+guard let cmuxRect = cmuxWindow(cmuxPid)?.1 else { finish("no cmux window for pid \(cmuxPid)") }
 result["cmux_window"] = ["x": cmuxRect.minX, "y": cmuxRect.minY, "w": cmuxRect.width, "h": cmuxRect.height]
-let scale = num(dig(cua("get_screen_size", [:]), "scale_factor")) ?? 2
-func px(_ p: CGPoint) -> [String: Int] { ["x": Int((p.x * scale).rounded()), "y": Int((p.y * scale).rounded())] }
 
 let name = (filePath as NSString).lastPathComponent
-let stem = (name as NSString).deletingPathExtension
-let folderName = ((filePath as NSString).deletingLastPathComponent as NSString).lastPathComponent
-let stemHead = String(stem.prefix(12)), stemTail = String(stem.suffix(6))
-/// What each Finder lookup saw, for the report when the item is not found.
-var lookupTrail: [[String: Any]] = []
+let names: Set<String> = [name, (name as NSString).deletingPathExtension]
 guard let finderApp = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first else { finish("Finder not running") }
-let finderPid = finderApp.processIdentifier
-
-/// FILE's item in a Finder window (the window named for its folder first): the window and the item's frame in
-/// screen points, top-left origin, from CuaDriver's accessibility tree.
-func findItem() -> (window: [String: Any], frame: CGRect)? {
-    let listed = (dig(cua("list_windows", ["pid": finderPid]), "windows") as? [[String: Any]]) ?? []
-    let windows = listed.filter { (rect($0["bounds"])?.width ?? 0) > 100 }
-        .sorted { (($0["title"] as? String) == folderName ? 0 : 1) < (($1["title"] as? String) == folderName ? 0 : 1) }
-    for window in windows {
-        guard let id = window["window_id"] else { continue }
-        // Finder's icons sit deep in its tree (scroll area, collection, cell, image): past the default depth. The
-        // query projection can miss them, so the whole tree is walked once when it finds nothing.
-        for query in [stem, nil] as [String?] {
-            var args: [String: Any] = ["pid": finderPid, "window_id": id, "include_screenshot": false, "max_depth": 80, "max_elements": 8000]
-            if let query { args["query"] = query }
-            let state = cua("get_window_state", args, timeout: 90)
-            var found: [[String: Any]] = []
-            elements(state, &found)
-            var best: (rank: Int, frame: CGRect)?
-            for e in found {
-                let text = ["label", "value", "title", "description", "identifier"].compactMap { e[$0] as? String }.joined(separator: "|")
-                // Finder cuts a long name in its middle ("Screen Recording 2026-…AM.mov"): its two ends name it too.
-                let named = text.contains(stem) || (text.contains(stemHead) && text.contains(stemTail))
-                guard named, let f = rect(e["frame"]), f.width > 4, f.height > 4 else { continue }
-                let rank = ((e["role"] as? String) ?? "").lowercased().contains("image") ? 0 : 1
-                if best == nil || rank < best!.rank { best = (rank, f) }
-            }
-            if let best { return (window, best.frame) }
-            lookupTrail.append(["window": window["title"] ?? NSNull(), "query": query ?? NSNull(), "elements": found.count,
-                                "counts": ["element_count", "returned_element_count", "total_element_count", "elements_complete"]
-                                    .reduce(into: [String: Any]()) { $0[$1] = dig(state, $1) ?? NSNull() },
-                                "sample": found.prefix(40).map { e in ["role", "label", "value", "title"].compactMap { e[$0] as? String }.joined(separator: "|") },
-                                "markdown_head": (dig(state, "tree_markdown") as? String).map { String($0.prefix(1500)) } ?? NSNull(),
-                                "error": state["error"] ?? NSNull()])
-        }
-    }
-    if windows.isEmpty { lookupTrail.append(["list_windows": short(listed)]) }
-    return nil
+let finder = AXUIElementCreateApplication(finderApp.processIdentifier)
+var foundItem: AXUIElement?, foundWindow: AXUIElement?
+for _ in 0..<30 {
+    let windows: [AXUIElement] = attr(finder, kAXWindowsAttribute) ?? []
+    for window in windows { if let hit = findNamed(window, names) { foundItem = hit; foundWindow = window; break } }
+    if foundItem != nil { break }
+    pump(0.3)
 }
+guard let item = foundItem, let finderWindow = foundWindow else { finish(permissions["accessibility"]! ? "no Finder item named \(name)" : "no accessibility permission (Finder's item cannot be found)") }
 // The Finder window over the top of the cmux window, clear of the composer at its bottom.
 let finderTarget = CGRect(x: cmuxRect.minX + 40, y: cmuxRect.minY + 60, width: min(560, cmuxRect.width - 80), height: min(320, cmuxRect.height * 0.4))
-
-/// The folder's Finder window (by title; `open -R` opened it), from CuaDriver's window list.
-func finderWindow() -> [String: Any]? {
-    let listed = (dig(cua("list_windows", ["pid": finderPid]), "windows") as? [[String: Any]]) ?? []
-    let wide = listed.filter { (rect($0["bounds"])?.width ?? 0) > 100 }
-    if wide.isEmpty { lookupTrail.append(["list_windows": short(listed)]) }
-    return wide.first { ($0["title"] as? String) == folderName } ?? wide.first
-}
-/// One still of WINDOW through CuaDriver (no accessibility tree), into the shots folder.
-func finderShot(_ id: Any, _ tag: String) -> CGImage? {
-    let path = "\(shotsDir)/\(label)-finder-\(tag).png"
-    try? FileManager.default.removeItem(atPath: path)
-    let reply = cua("get_window_state", ["pid": finderPid, "window_id": id, "include_accessibility_tree": false, "screenshot_out_file": path], timeout: 30)
-    if let error = reply["error"] { lookupTrail.append(["shot": tag, "error": error]) }
-    return load(path, crop: nil)
-}
-/// The biggest cluster of 8 px tiles that differ between A and B (gaps of up to two tiles joined), in image px.
-/// The item's icon and name are the biggest change when it comes into the folder; the status bar's count is small.
-func changedCluster(_ a: CGImage, _ b: CGImage) -> CGRect? {
-    guard a.width == b.width, a.height == b.height, let ta = tiles(a), let tb = tiles(b) else { return nil }
-    let tx = (a.width + 7) / 8, ty = (a.height + 7) / 8
-    var on = Set((0..<ta.count).filter { ta[$0] != tb[$0] }), best: [Int] = []
-    while let seed = on.first {
-        on.remove(seed)
-        var group = [seed], queue = [seed]
-        while let i = queue.popLast() {
-            let x = i % tx, y = i / tx
-            for dy in -3...3 { for dx in -3...3 {
-                let nx = x + dx, ny = y + dy
-                guard nx >= 0, ny >= 0, nx < tx, ny < ty, on.remove(ny * tx + nx) != nil else { continue }
-                group.append(ny * tx + nx); queue.append(ny * tx + nx)
-            } }
-        }
-        if group.count > best.count { best = group }
-    }
-    guard best.count >= 4 else { return nil }
-    let xs = best.map { $0 % tx }, ys = best.map { $0 / tx }
-    return CGRect(x: xs.min()! * 8, y: ys.min()! * 8, width: (xs.max()! - xs.min()! + 1) * 8, height: (ys.max()! - ys.min()! + 1) * 8)
-}
-/// The item's frame in screen points: CuaDriver answers Finder's accessibility tree as markdown with no frames
-/// (step afea601d, 2026-11-29: 409 elements, none with a frame), so the item is found by sight. The
-/// file is hidden (a dot name in its folder), the window pictured, the file shown again and pictured again: the
-/// pixels that changed are its icon and name.
-func findItemBySight(_ window: [String: Any]) -> CGRect? {
-    guard let id = window["window_id"], let bounds = rect(window["bounds"]) else { return nil }
-    let hidden = ((filePath as NSString).deletingLastPathComponent as NSString).appendingPathComponent(".droplat-\(name)")
-    do { try FileManager.default.moveItem(atPath: filePath, toPath: hidden) } catch {
-        lookupTrail.append(["hide": "\(error)"]); return nil
-    }
-    pump(2.0) // Finder hears of the change through FSEvents, about a second
-    let without = finderShot(id, "without")
-    do { try FileManager.default.moveItem(atPath: hidden, toPath: filePath) } catch {
-        lookupTrail.append(["show": "\(error)"]); finish("could not put \(name) back: \(error)")
-    }
-    // Finder draws the item within a few seconds; the first still that differs, then one more to let it settle.
-    var with: CGImage?, cluster: CGRect?
-    let until = Date().addingTimeInterval(8)
-    while Date() < until {
-        pump(0.5)
-        guard let without, let shot = finderShot(id, "with") else { continue }
-        if let c = changedCluster(without, shot) { pump(0.7); with = finderShot(id, "with") ?? shot; cluster = with.flatMap { changedCluster(without, $0) } ?? c; break }
-    }
-    guard let without, let with, let cluster else {
-        lookupTrail.append(["sight": without == nil ? "no still without the item" : "no change once the item came back"]); return nil
-    }
-    let k = Double(without.width) / bounds.width
-    let frame = CGRect(x: bounds.minX + cluster.minX / k, y: bounds.minY + cluster.minY / k, width: cluster.width / k, height: cluster.height / k)
-    lookupTrail.append(["sight": ["px": [cluster.minX, cluster.minY, cluster.width, cluster.height], "image": [with.width, with.height],
-                                  "bounds": [bounds.minX, bounds.minY, bounds.width, bounds.height], "points": [frame.minX, frame.minY, frame.width, frame.height]]])
-    return frame
-}
-
-var finderWin: [String: Any]?
-let windowUntil = Date().addingTimeInterval(30)
-while finderWin == nil, Date() < windowUntil { finderWin = finderWindow(); if finderWin == nil { pump(0.5) } }
-guard let firstWin = finderWin, let finderID = firstWin["window_id"] else {
-    result["finder_lookup"] = Array(lookupTrail.suffix(6)); finish("no Finder window for \(folderName)")
-}
-let moved = cua("set_window_frame", ["pid": finderPid, "window_id": finderID, "x": finderTarget.minX, "y": finderTarget.minY,
-                                     "width": finderTarget.width, "height": finderTarget.height])
-if let error = moved["error"] { say("set_window_frame: \(error)") }
-_ = cua("bring_to_front", ["pid": finderPid, "window_id": finderID])
-pump(1.0)
-let movedWin = (dig(cua("list_windows", ["pid": finderPid]), "windows") as? [[String: Any]])?
-    .first { "\($0["window_id"] ?? "")" == "\(finderID)" } ?? firstWin
-// The accessibility tree first (where it carries frames), then by sight.
-var itemRect: CGRect? = findItem()?.frame
-result["finder_locate"] = itemRect == nil ? "sight" : "accessibility"
-if itemRect == nil { itemRect = findItemBySight(movedWin) }
-result["finder_lookup"] = Array(lookupTrail.suffix(6))
-guard let itemRect else { finish("no Finder item named \(name) (finder_lookup has what the tree and the stills saw)") }
-// The icon's middle: the cluster is the icon over its name (an accessibility frame is the icon alone).
-let start = CGPoint(x: itemRect.midX, y: result["finder_locate"] as? String == "sight" ? itemRect.minY + itemRect.height * 0.35 : itemRect.midY)
-// Fractions of the window read off NIGHTLY 1.0.0-nightly.4624602551001 at 1100x720: sidebar to 0.21, Chief to 0.60,
-// the agent pane after; both composers sit about 80 pt above the bottom. The chip/settle shots show where it went.
-let targetX: CGFloat = dropTarget == "chief" ? 0.405 : dropTarget == "agent" ? 0.80 : 0.5
-let target = CGPoint(x: cmuxRect.minX + cmuxRect.width * targetX, y: cmuxRect.maxY - (dropTarget == "middle" ? 70 : 84))
-result["target"] = dropTarget
-result["drag"] = ["from": [start.x, start.y], "to": [target.x, target.y], "scale": scale,
-                  "finder": [finderTarget.minX, finderTarget.minY, finderTarget.width, finderTarget.height]] as [String: Any]
+setFrame(finderWindow, finderTarget)
+AXUIElementPerformAction(finderWindow, kAXRaiseAction as CFString)
+pump(0.8)
+guard let itemRect = frame(item) else { finish("Finder item has no frame") }
+let start = CGPoint(x: itemRect.midX, y: itemRect.midY)
+let target = CGPoint(x: cmuxRect.midX, y: cmuxRect.maxY - 70)
+result["drag"] = ["from": [start.x, start.y], "to": [target.x, target.y], "finder": [finderTarget.minX, finderTarget.minY, finderTarget.width, finderTarget.height]]
 if finderTarget.contains(target) { finish("the Finder window would cover the composer (cmux window too short: \(cmuxRect))") }
 
-// Frames: CuaDriver's still of the cmux window alone (as the ScreenCaptureKit window filter was: neither the
-// Finder window nor the drag image is in it), or, where that answers no file, the display's still cut to the window.
-var frameDirBuf = [CChar](repeating: 0, count: Int(PATH_MAX))
-let frameDir = (realpath(shotsDir, &frameDirBuf) != nil ? String(cString: frameDirBuf) : shotsDir) + "/frames-\(label)"
-try? FileManager.default.createDirectory(atPath: frameDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o777])
-var poller = Poller(dir: frameDir, tool: "get_window_state",
-                    base: ["pid": cmuxPid, "window_id": Int(cmuxID), "include_accessibility_tree": false])
-var crop: CGRect? = nil
-if !poller.shot() {
-    say("window still failed (\(poller.errors.first ?? "?")); display stills cut to the window")
-    poller = Poller(dir: frameDir, tool: "get_desktop_state", base: [:])
-    guard poller.shot(), let first = poller.samples.first, let image = load(first.path, crop: nil) else {
-        finish("CuaDriver gave no screenshot: \(poller.errors.first ?? "?")")
-    }
-    let k = Double(image.width) / (num(dig(cua("get_screen_size", [:]), "width")) ?? Double(image.width) / scale)
-    crop = CGRect(x: cmuxRect.minX * k, y: cmuxRect.minY * k, width: cmuxRect.width * k, height: cmuxRect.height * k)
+guard let content: SCShareableContent = {
+    let s = DispatchSemaphore(value: 0); var c: SCShareableContent?
+    SCShareableContent.getExcludingDesktopWindows(false, onScreenWindowsOnly: true) { got, error in
+        if let error { say("SCShareableContent: \(error)") }; c = got; s.signal() }
+    _ = s.wait(timeout: .now() + 10); return c
+}(), let scWindow = content.windows.first(where: { $0.owningApplication?.processID == cmuxPid && $0.frame.width * $0.frame.height >= cmuxRect.width * cmuxRect.height * 0.9 })
+else { finish("ScreenCaptureKit lists no cmux window (Screen Recording permission?)") }
+let config = SCStreamConfiguration()
+config.width = Int(scWindow.frame.width); config.height = Int(scWindow.frame.height)
+config.minimumFrameInterval = CMTime(value: 1, timescale: 240)
+config.queueDepth = 6
+config.pixelFormat = kCVPixelFormatType_32BGRA
+config.showsCursor = false
+let capture = Capture()
+let stream = SCStream(filter: SCContentFilter(desktopIndependentWindow: scWindow), configuration: config, delegate: nil)
+do { try stream.addStreamOutput(capture, type: .screen, sampleHandlerQueue: capture.queue) } catch { finish("addStreamOutput: \(error)") }
+do {
+    let s = DispatchSemaphore(value: 0); var failed: Error?
+    stream.startCapture { error in failed = error; s.signal() }
+    _ = s.wait(timeout: .now() + 10)
+    if let failed { finish("startCapture: \(failed)") }
 }
-result["capture"] = ["tool": poller.tool, "crop": crop.map { [$0.minX, $0.minY, $0.width, $0.height] as Any } ?? NSNull()] as [String: Any]
 
-_ = cua("move_cursor", ["scope": "desktop", "delivery_mode": "foreground", "x": px(start)["x"]!, "y": px(start)["y"]!])
-poller.start(2)
+func mouse(_ type: CGEventType, _ p: CGPoint) {
+    CGEvent(mouseEventSource: CGEventSource(stateID: .hidSystemState), mouseType: type, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+}
+mouse(.mouseMoved, start)
 pump(1.2) // quiet window: tiles that change by themselves (a caret, a spinner) are noise
-let tQuiet = mach_absolute_time()
-pump(2.4)  // over two caret blinks: a blinking caret is noise, not the chip
+let quietFrom = capture.queue.sync { capture.frames.count }
+pump(0.6)
+capture.queue.sync { capture.keep = true; if let image = capture.lastImage { capture.kept[max(0, capture.frames.count - 1)] = image } }
+pump(0.2)
 let tDown = mach_absolute_time()
-let wallDown = Date().timeIntervalSince1970
-// One call presses on the item, drags in 14 steps over 700 ms and releases over the composer.
-let dragDuration = 700
-// A desktop drag from Finder (a background app to CuaDriver) is refused as background_unavailable unless it may
-// move the pointer: the step owns the console session, so foreground delivery is what a person dragging does.
-var dragArgs: [String: Any] = ["scope": "desktop", "delivery_mode": "foreground", "steps": 14, "duration_ms": dragDuration]
-dragArgs["from_x"] = px(start)["x"]; dragArgs["from_y"] = px(start)["y"]
-dragArgs["to_x"] = px(target)["x"]; dragArgs["to_y"] = px(target)["y"]
-let dragged = cua("drag", dragArgs, timeout: 30)
-// t0: the drag call returned, so the release was posted (no later than this; the call's length is in the result).
+mouse(.leftMouseDown, start)
+pump(0.15)
+for step in 1...14 {
+    let f = Double(step) / 14
+    mouse(.leftMouseDragged, CGPoint(x: start.x + (target.x - start.x) * f, y: start.y + (target.y - start.y) * f))
+    pump(0.03)
+}
+for wiggle in 0..<6 { mouse(.leftMouseDragged, CGPoint(x: target.x + Double(wiggle % 2), y: target.y)); pump(0.05) }
 let t0 = mach_absolute_time()
 let wallUp = Date().timeIntervalSince1970
-result["mouse_up_unix"] = wallUp
-result["drag_call_ms"] = ticksToMs(Int64(t0) - Int64(tDown))
-result["drag_reply"] = short(dragged)
-if let error = dragged["error"] { _ = poller.stop(); finish("drag: \(error)") }
+mouse(.leftMouseUp, target)
 pump(settle)
-let samples = poller.stop()
-let paths = samples.map(\.path)
+capture.queue.sync { capture.recording = false }
+_ = { let s = DispatchSemaphore(value: 0); stream.stopCapture { _ in s.signal() }; _ = s.wait(timeout: .now() + 5) }()
+result["mouse_up_unix"] = wallUp
 
-var frames: [(t: UInt64, tiles: [UInt64], path: String)] = []
-var size: (Int, Int)?
-for s in samples {
-    guard let image = load(s.path, crop: crop) else { continue }
-    if size == nil { size = (image.width, image.height) }
-    guard size! == (image.width, image.height), let hashed = tiles(image) else { continue }
-    frames.append((s.t, hashed, s.path))
-}
-func removeFrames() {
-    for path in paths { try? FileManager.default.removeItem(atPath: path) }
-    try? FileManager.default.removeItem(atPath: frameDir)  // empty now: only this run's stills were in it
-}
-let calls = samples.map { ticksToMs(Int64($0.call)) }.sorted()
-let gaps = zip(frames.dropFirst(), frames).map { ticksToMs(Int64($0.t) - Int64($1.t)) }.sorted()
-let median = { (v: [Double]) -> Double in v.isEmpty ? 0 : v[v.count / 2] }
-result["sample_interval_ms"] = ["median": median(gaps), "max": gaps.last ?? 0, "min": gaps.first ?? 0]
-result["sample_call_ms"] = ["median": median(calls), "max": calls.last ?? 0]
-result["poll_errors"] = poller.errors
-say("\(label) frames by \(poller.tool): \(frames.count), interval median \(String(format: "%.0f", median(gaps))) ms max \(String(format: "%.0f", gaps.last ?? 0)) ms, call median \(String(format: "%.0f", median(calls))) ms")
-guard frames.count > 10, let fin = frames.last?.tiles else { removeFrames(); finish("too few frames (\(frames.count)): \(poller.errors.first ?? "")") }
+let frames = capture.queue.sync { capture.frames }
+guard frames.count > 10, let fin = frames.last?.tiles else { finish("too few frames (\(frames.count))") }
 let i0 = max(0, (frames.lastIndex { $0.t < tDown } ?? 0)), i1 = max(0, (frames.lastIndex { $0.t < t0 } ?? 0))
-let quietFrom = frames.firstIndex { $0.t >= tQuiet } ?? 0
 let b0 = frames[i0].tiles, b1 = frames[i1].tiles
 var noise = Set<Int>()
 for i in stride(from: max(1, quietFrom), to: i0, by: 1) { for (k, v) in frames[i].tiles.enumerated() where v != frames[i - 1].tiles[k] { noise.insert(k) } }
@@ -545,11 +327,7 @@ let changed = (0..<fin.count).filter { fin[$0] != b0[$0] && !noise.contains($0) 
 result["tiles_changed"] = changed.count
 result["noise_tiles"] = noise.count
 result["frames"] = frames.count
-func image(_ i: Int?) -> CGImage? { i.flatMap { load(frames[$0].path, crop: crop) } }
-if changed.isEmpty {
-    save(image(i0), "\(label)-b0"); save(image(frames.count - 1), "\(label)-final"); removeFrames()
-    finish("nothing changed in the cmux window: the drop did not take")
-}
+if changed.isEmpty { save(capture.kept[i0], "\(label)-b0"); save(capture.lastImage, "\(label)-final"); finish("nothing changed in the cmux window: the drop did not take") }
 var chip: Int?, settled: Int?
 for i in (i1 + 1)..<frames.count {
     let tiles = frames[i].tiles
@@ -560,15 +338,6 @@ for i in (i1 + 1)..<frames.count {
 }
 let ms = { (i: Int?) -> Double? in i.map { ticksToMs(Int64(frames[$0].t) - Int64(t0)) } }
 let chipMs = ms(chip), settleMs = ms(settled)
-// The release comes inside the drag call (the call returns some 300 ms after it), so the chip can be drawn before t0
-// and so sit in B1. chip_from_release_ms: the first frame after tDown + the drag's duration where 25% of C differs
-// from B0 (an upper bound on drop-to-chip; negative if the chip shows during the drag's last steps).
-let tRelease = tDown + UInt64(Double(dragDuration) * 1_000_000 * Double(timebase.denom) / Double(timebase.numer))
-let chipFromRelease: Double? = ((i0 + 1)..<frames.count).first { i in
-    changed.reduce(0) { $0 + (frames[i].tiles[$1] != b0[$1] ? 1 : 0) } * 4 >= changed.count
-}.map { ticksToMs(Int64(frames[$0].t) - Int64(tRelease)) }
-result["chip_from_release_ms"] = chipFromRelease.map { $0 as Any } ?? NSNull()
-result["drag_duration_ms"] = dragDuration
 var hz = 0.0
 if frames.count > 2 { hz = Double(frames.count - 1) / (ticksToMs(Int64(frames.last!.t) - Int64(frames.first!.t)) / 1000) }
 result["chip_ms"] = chipMs.map { $0 as Any } ?? NSNull()
@@ -582,9 +351,10 @@ result["timeline"] = ((i1)..<frames.count).compactMap { i -> [String: Any]? in
             "fresh": changed.reduce(0) { $0 + ((tiles[$1] != b0[$1] && tiles[$1] != b1[$1]) ? 1 : 0) },
             "final": changed.reduce(0) { $0 + (tiles[$1] == fin[$1] ? 1 : 0) }]
 }
-save(image(i0), "\(label)-b0"); save(image(i1), "\(label)-b1"); save(image(chip), "\(label)-chip")
-save(image(settled), "\(label)-settle"); save(image(frames.count - 1), "\(label)-final")
-removeFrames()
+func nearestKept(_ i: Int?) -> CGImage? { guard let i else { return nil }; return capture.kept.filter { $0.key <= i }.max { $0.key < $1.key }?.value }
+func finalImage() -> CGImage? { capture.lastImage }
+save(nearestKept(i0), "\(label)-b0"); save(nearestKept(i1), "\(label)-b1"); save(nearestKept(chip), "\(label)-chip")
+save(nearestKept(settled), "\(label)-settle"); save(finalImage(), "\(label)-final")
 let fmt = { (v: Double?) in v.map { String(format: "%.1f", $0) } ?? "none" }
-print("DROPLAT \(label) target \(dropTarget) chip_from_release_ms \(fmt(chipFromRelease)) chip_ms \(fmt(chipMs)) settle_ms \(fmt(settleMs)) tiles \(changed.count) frames \(frames.count) hz \(String(format: "%.0f", hz))")
+print("DROPLAT \(label) chip_ms \(fmt(chipMs)) settle_ms \(fmt(settleMs)) tiles \(changed.count) frames \(frames.count) hz \(String(format: "%.0f", hz))")
 finish("ok")

@@ -152,7 +152,7 @@ fn an_invite_to_a_chat_with_no_room_for_a_share_makes_none() {
 fn bridged(label: &str, room: &FakeRoom) -> (FakeAcpmux, Arc<Mux>, u64, Client) {
     let fake = FakeAcpmux::start(label);
     let mux = mux_with(&fake, label);
-    let shares = &mux.control_clients().agent_sessions.link_shares;
+    let shares = &mux.control_clients.agent_sessions.link_shares;
     assert!(shares.bridge.configure(Some(&room.url), Timing::default()));
     let surface = agent_tab(&mux, Some(SESSION));
     let owner = Client::connect(&mux, label);

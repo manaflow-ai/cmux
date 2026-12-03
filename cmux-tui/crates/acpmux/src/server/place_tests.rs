@@ -208,49 +208,6 @@ fn a_machine_that_refused_this_start_is_out_for_the_rest_of_it() {
     assert!(none.is_empty());
 }
 
-/// A lane is never placed on a machine where its harness cannot sign in: the roomiest peer,
-/// whose Codex refresh token was refused, is out of a Codex lane's pick with why, and the lane
-/// goes to the next; a Claude lane, whose sign-in there is fine, still goes to it. Evidence the
-/// peer's reading carried ages with the reading.
-#[test]
-fn placement_skips_a_machine_whose_sign_in_for_the_harness_is_broken() {
-    let now = 10_000_000_000;
-    let mut roomy = health(60, 0);
-    roomy["signIn"] = json!({"codex": {"state": "expired", "ageMs": 60_000,
-        "detail": "401 refresh_token_invalidated"}});
-    let mut roomy = named("roomy", false, roomy);
-    roomy.health_at = Some(now - 60_000);
-    let peers = || vec![roomy.clone(), named("lean", false, health(20, 0))];
-    let names = |c: &[Candidate]| c.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
-
-    let mut down = Vec::new();
-    let kept = signed_out(peers(), Some("codex"), now, &mut down);
-    assert_eq!(names(&kept), ["lean"]);
-    assert_eq!(
-        down,
-        [(
-            "roomy".to_owned(),
-            "codex has an expired sign-in here (seen 2 min ago: 401 refresh_token_invalidated)"
-                .to_owned()
-        )]
-    );
-    let v = crate::placement::with_down(crate::placement::place(&kept, None, Work::Agent), &down);
-    assert_eq!(v["pick"], "lean");
-    let row = v["hosts"].as_array().unwrap().iter().find(|h| h["name"] == "roomy").unwrap();
-    assert!(row["refused"].as_str().unwrap().contains("refresh_token_invalidated"));
-
-    let mut down = Vec::new();
-    let kept = signed_out(peers(), Some("claude"), now, &mut down);
-    assert_eq!(names(&kept), ["roomy", "lean"]);
-    assert!(down.is_empty());
-    assert_eq!(crate::placement::place(&kept, None, Work::Agent)["pick"], "roomy");
-
-    // A reading old enough that its evidence is past `FRESH_MS` keeps the machine in.
-    let mut down = Vec::new();
-    let later = now + crate::placement::sign_in::FRESH_MS;
-    assert_eq!(names(&signed_out(peers(), Some("codex"), later, &mut down)), ["roomy", "lean"]);
-}
-
 /// A command-line `new` on a machine a person works at weighs only the others: this one and
 /// every interactive peer drop out, the fleet hosts stay.
 #[test]
@@ -377,57 +334,4 @@ fn a_named_last_resort_host_takes_only_captures_and_builds() {
     assert_eq!(last_resort_refusal(Some(&reg), "spare", Work::Build), None);
     assert_eq!(last_resort_refusal(Some(&reg), "lane", Work::Agent), None);
     assert_eq!(last_resort_refusal(None, "spare", Work::Agent), None);
-}
-
-fn leo_mac() -> Value {
-    json!({"machines": {"mac": {"interactive": true}, "box": {"lanes": {"max_lanes": 6}}}})
-}
-
-/// An agent's helper with no host leaves a machine a person works at; anything that binds it
-/// here (a host, a checkout, a fork or named parent, the person starting it, the off switch),
-/// or a machine no registry marks interactive, keeps today's start here.
-#[test]
-fn an_agents_helper_leaves_a_persons_machine_unless_bound_here() {
-    let reg = leo_mac();
-    let agent = SubsessionAsk { agent: true, ..Default::default() };
-    assert!(subsession_off_here(Some(&reg), "mac", agent, false));
-    for kept in [
-        SubsessionAsk { host: true, ..agent },
-        SubsessionAsk { here_files: true, ..agent },
-        SubsessionAsk { fork: true, ..agent },
-        SubsessionAsk { agent: false, ..agent },
-    ] {
-        assert!(!subsession_off_here(Some(&reg), "mac", kept, false), "{kept:?}");
-    }
-    assert!(!subsession_off_here(Some(&reg), "mac", agent, true), "off switch");
-    assert!(!subsession_off_here(Some(&reg), "box", agent, false), "a fleet host");
-    assert!(!subsession_off_here(None, "mac", agent, false), "no registry: no change");
-}
-
-/// The fleet host is `pick`'s peer; a pick of this machine, or none, keeps the start here.
-#[test]
-fn the_fleet_host_is_picks_peer_only() {
-    assert_eq!(fleet_pick(&json!({"pick": "box", "local": false})), Some("box".into()));
-    assert_eq!(fleet_pick(&json!({"pick": "mac", "local": true})), None);
-    assert_eq!(fleet_pick(&json!({"pick": null, "why": "no host"})), None);
-}
-
-/// The lane's number: of a coordinator's typical helper starts on an interactive machine, how
-/// many stay on it. Before this change every one did (`subsession_host` placed all here).
-#[test]
-fn helper_starts_on_an_interactive_machine_before_and_after() {
-    let reg = leo_mac();
-    let starts = [
-        SubsessionAsk { agent: true, ..Default::default() },
-        SubsessionAsk { agent: true, ..Default::default() },
-        SubsessionAsk { agent: true, ..Default::default() },
-        SubsessionAsk { agent: true, ..Default::default() },
-    ];
-    let stays =
-        starts.iter().filter(|a| !subsession_off_here(Some(&reg), "mac", **a, false)).count();
-    eprintln!(
-        "helper starts left on the interactive machine: before {n}/{n}, after {stays}/{n}",
-        n = starts.len()
-    );
-    assert_eq!(stays, 0);
 }

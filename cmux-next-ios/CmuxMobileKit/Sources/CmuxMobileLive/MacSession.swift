@@ -36,16 +36,6 @@ final class MacSession {
 
     /// The last tree this Mac sent.
     var tree: DaemonTree?
-    /// The acpmux sessions' open asks go to the workspace rows at the next display frame
-    /// (`LiveCoordinator.wire`): one mapping per frame, not per watch event.
-    var pendingSyncScheduled = false
-    /// The chats the next pending sync maps: only the ones a watch event changed, or every chat
-    /// (nil) once a whole list arrived.
-    private var pendingSyncIDs: Set<String>? = []
-    /// Runs the pending sync at the next display frame (tests run it by hand).
-    var nextFrame: @MainActor (@escaping @MainActor () -> Void) -> Void = NextDisplayFrame.schedule
-    /// Pending syncs run (tests: one a frame, however many watch events the frame brought).
-    private(set) var pendingSyncs = 0
     /// The link to this Mac (identity: a newer link replaces it).
     var currentLink: (any MacLink)?
     /// `currentLink` once its `auth` channel opened (at once without pairing keys): what
@@ -74,6 +64,8 @@ final class MacSession {
     /// (nil: connected or idle).
     var linkDownSince: ContinuousClock.Instant? { outage.since }
     var offlineTask: Task<Void, Never>?
+    /// Shows the header's "Offline" once the link has been down for the quiet bound.
+    var quietStatusTask: Task<Void, Never>?
     /// Looks again when a redial reaches ``LiveCoordinator/macStallAfter`` (cmux#52200).
     var stallTask: Task<Void, Never>?
     /// Why the chat (acpmux) channel failed on the current link, shown in the status line.
@@ -83,29 +75,6 @@ final class MacSession {
     var chatsRebind: Task<Void, Never>?
     var daemonError: String?
     var workspacesTimeout: Task<Void, Never>?
-    /// The workspaces bound again by themselves after their channel was lost on `link`, a link that
-    /// stays up (bounded, `RetryBounds.workspacesRebindDelay`). One per session, and only for its
-    /// own link: a bind that holds, a bind of the coordinator's own (a link served, Retry), a newer
-    /// link (`linkChanged`, also a link that closed) or the Mac's removal ends it.
-    struct WorkspacesRebind {
-        let id: UUID
-        let link: any MacLink
-        let task: Task<Void, Never>
-        /// The try under way: the list's deadline ends one that did not bring it in time.
-        var attempt: Task<Void, Never>?
-    }
-    var workspacesRebind: WorkspacesRebind?
-    /// The list's channel was lost on the served link and nothing has bound it since. Set by the loss;
-    /// cleared by a bind (a try's, Retry's, a new link's) and by the rebind's last try saying so.
-    /// While it is set and no rebind runs (the link went down under the rebind), the link coming back
-    /// connected binds the list again (`workspacesLinkBack`).
-    var workspacesLost = false
-    /// The rebind tries this link used (`RetryBounds.workspacesRebindDelay`), and when the list last
-    /// came back from one (stamped in the step that marks it live, `onTree`): a loss within
-    /// `RetryBounds.workspacesRebindHeld` of that keeps counting.
-    /// A new link and a bind of the coordinator's own (a link served, Retry) start them over.
-    var workspacesRebindTries = 0
-    var workspacesRebindHeldSince: ContinuousClock.Instant?
     /// The link fed this Mac's data and connection state (cleared when it closes).
     var fedData = false
     /// The Mac's host predates the `version` service (link protocol 1).
@@ -129,42 +98,6 @@ final class MacSession {
         acpmux.linkProgress = progress
         feed.terminal = terminalFeed
         creation.attach(acpmux: acpmux)
-        workspaces.onLineGoing = { [weak self] in self?.runPendingSync() }
-    }
-
-    /// Maps the sessions' asks and titles into the workspace rows at the next display frame,
-    /// once however many watch events the frame brought (each one mapped them, on the main
-    /// thread, while a busy Mac's agents streamed). `chats`: the chats the event changed (one
-    /// chat's event updates that chat's entries); nil: every chat (a whole list arrived).
-    func schedulePendingSync(chats ids: Set<String>? = nil) {
-        if let ids {
-            pendingSyncIDs?.formUnion(ids)
-        } else {
-            pendingSyncIDs = nil
-        }
-        guard !pendingSyncScheduled else { return }
-        pendingSyncScheduled = true
-        nextFrame { [weak self] in self?.runPendingSync() }
-    }
-
-    /// The pending sync now: at its frame, or as the daemon line goes (`WorkspaceSync.onLineGoing`),
-    /// so the asks a watch event brought in the last frame reach the rows on that line.
-    func runPendingSync() {
-        guard pendingSyncScheduled else { return }
-        pendingSyncScheduled = false
-        pendingSyncs += 1
-        let ids = pendingSyncIDs
-        pendingSyncIDs = []
-        guard let ids else {
-            workspaces.setPending(acpmux.sessions.mapValues { $0.pendingPermissions > 0 },
-                                  waitingFor: feed.waitingFor,
-                                  chatTitles: acpmux.sessions.compactMapValues(\.title))
-            return
-        }
-        // Each chat as it is now (nil: it went); every other chat's entry stands.
-        var rows: [String: AcpmuxSession?] = [:]
-        for id in ids { rows[id] = .some(acpmux.sessions[id]) }
-        workspaces.setPending(rows: rows, waitingFor: feed.waitingFor)
     }
 
     /// Where an acpmux session of this Mac lives (workspace and tab).

@@ -33,7 +33,7 @@ to ready (+ key to echo for the terminal): the app's own spans, not the test run
 - Cold (`LaunchTTIColdUITests`): one launch per fresh simulator boot, 10 boots per flow.
 
 ```bash
-scripts/ci/ios-sim-run --ref SHA \
+cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
   --arg test --arg ui=LaunchTTIUITests,LaunchTTIColdUITests --artifact artifacts/ios-sim/evidence.zip
 ```
 
@@ -51,7 +51,7 @@ replay with that `cmux-fault` link profile, while a named duress preset keeps it
 overrides its link profile.
 
 ```bash
-scripts/ci/ios-sim-run --ref SHA \
+cmux-ci run --class simulator --script scripts/ci/cmux-next-ios-sim.sh --ref SHA \
   --arg test --arg ui=LaunchColdLiveUITests --arg net=lte --arg net=lossy-3 \
   --arg duress=off --arg duress=duress --artifact artifacts/ios-sim/evidence.zip
 ```

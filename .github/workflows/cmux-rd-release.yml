@@ -42,8 +42,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The VM image's glibc is the floor; zig links against this version.
   GLIBC_FLOOR: "2.31"
   TARGET: x86_64-unknown-linux-gnu
@@ -53,11 +53,8 @@ jobs:
   tag:
     name: release tag
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # The tag step bounds its own waits by TAG_DEADLINE_MIN (below) and fails
-    # with a named error past it; this is that plus slack for the first steps.
-    # Run 46227490170 slept 2989s, then 2688s, for REST resets and was cut at
-    # 90 min with nothing said.
-    timeout-minutes: 35
+    # A dry REST hour can take up to an hour to refill (see the tag step).
+    timeout-minutes: 75
     permissions:
       contents: write
     outputs:
@@ -68,37 +65,14 @@ jobs:
         with:
           persist-credentials: false
           ref: ${{ github.sha }}
-      # github.token may not make a ref on a commit that changes a workflow file
-      # (nightly-tag-permission-probe.yml shows the denial). On this repo the REST
-      # create answers it with HTTP 502/504, not 403: v0.2.10's runs 46195973109
-      # and 46203921940 got only 5xx at the create (five, 22:55Z to 00:03Z). This App
-      # token has workflows: write, the one that probe verifies for such a tag.
-      - name: Mint the tag App token
-        id: tag-token
-        if: github.ref_type == 'branch' && github.event_name == 'push'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-          permission-workflows: write
       - name: Tag the crate version when it has none
         id: tag
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          APP_TOKEN: ${{ steps.tag-token.outputs.token }}
           INPUT_TAG: ${{ inputs.tag }}
-          TAG_DEADLINE_MIN: "25"
         run: |
           set -euo pipefail
-          # Every wait below ends before this; past it the step fails fast and names
-          # when the REST budget refills, so a re-run of the failed job after that makes it.
-          deadline=$(( $(date +%s) + TAG_DEADLINE_MIN * 60 ))
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             echo "tag=$INPUT_TAG" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -116,90 +90,46 @@ jobs:
           # inside 7 minutes of one dry hour), so the create waits for the
           # budget's reset (GET /rate_limit costs no budget) and retries. A
           # server error (5xx) retries too: its fourth run waited out the dry
-          # hour, then got one HTTP 502 and failed. Its fifth got only 5xx
-          # (502/504) from POST git/refs over 8 minutes, so each failed REST
-          # create also tries GraphQL createRef: another endpoint with its own
-          # budget. Any other error fails the job.
+          # hour, then got one HTTP 502 and failed. Any other error fails the job.
           remote="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           found="$(git ls-remote --tags "$remote" "refs/tags/$tag")"
           if [[ -n "$found" ]]; then
             echo "$tag exists; nothing to release"
             echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          # Waits for the core REST budget's reset when it is nearly dry and the reset
-          # comes before the deadline. A later reset is not waited for: the create
-          # loop still tries REST, then GraphQL createRef (its own budget).
-          rest_reset=0
+          # Seconds until the core REST budget refills when it is nearly dry, else 0.
           wait_for_budget() {
             local left reset now
             left="$(gh api rate_limit --jq .resources.core.remaining 2>/dev/null || echo 0)"
             reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
             now="$(date +%s)"
             if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
-              rest_reset="$reset"
-              if (( reset + 5 > deadline )); then
-                echo "REST budget at $left; its reset at $(date -u -d "@$reset" +%H:%MZ) is past this step's ${TAG_DEADLINE_MIN} min, so not waiting"
-                return 0
-              fi
               echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
               sleep "$((reset - now + 5))"
             fi
           }
-          out_of_time() {
-            local why="out of time (${TAG_DEADLINE_MIN} min) creating $tag"
-            if (( rest_reset > 0 )); then
-              why="$why; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"
-            fi
-            echo "::error::$why"; exit 1
-          }
-          # github.token is refused a ref on a commit that changes a workflow file
-          # (the 5xx above); the App token (workflows: write) makes every create
-          # and budget read below. Without it, github.token tries as before.
-          if [[ -n "$APP_TOKEN" ]]; then export GH_TOKEN="$APP_TOKEN"; fi
           wait_for_budget
-          # Creates the tag over GraphQL (createRef); prints its output.
-          create_over_graphql() {
-            local repo_id
-            repo_id="$(gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){id}}' \
-                -f o="${GITHUB_REPOSITORY%%/*}" -f n="${GITHUB_REPOSITORY#*/}" --jq .data.repository.id 2>&1)" || { echo "$repo_id"; return 1; }
-            gh api graphql -f query='mutation($r:ID!,$n:String!,$s:GitObjectID!){createRef(input:{repositoryId:$r,name:$n,oid:$s}){ref{name}}}' \
-                -f r="$repo_id" -f n="refs/tags/$tag" -f s="$GITHUB_SHA" 2>&1
-          }
           made=
-          for wait in 60 120 240 480 0; do
+          for wait in 60 120 240 0; do
             if out="$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
                 -f ref="refs/tags/$tag" -f sha="$GITHUB_SHA" 2>&1)"; then
               made=1; break
             fi
             echo "$out"
-            if gout="$(create_over_graphql)"; then
-              echo "made over GraphQL: $gout"; made=1; break
-            fi
-            echo "GraphQL createRef: $gout"
             if [[ -n "$(git ls-remote --tags "$remote" "refs/tags/$tag")" ]]; then
               made=1; break
             fi
             if ! grep -qiE 'rate limit|HTTP 429|secondary|HTTP 5[0-9][0-9]|Server Error' <<<"$out" || [[ "$wait" == 0 ]]; then
               break
             fi
-            if (( $(date +%s) + wait > deadline )); then out_of_time; fi
             echo "rate limited or server error; retrying in at least ${wait}s"
             sleep "$wait"
             wait_for_budget
           done
           if [[ -z "$made" ]]; then
-            if (( rest_reset > 0 )); then
-              echo "::error::could not create $tag; the REST budget refills at $(date -u -d "@$rest_reset" +%H:%MZ), re-run this job after that"; exit 1
-            fi
             echo "::error::could not create $tag"; exit 1
           fi
           echo "made $tag at $GITHUB_SHA"
-          if [[ -n "$APP_TOKEN" ]]; then
-            # An App token's tag push starts this workflow on the tag; that run builds
-            # and publishes it, so this one does not build it a second time.
-            echo "the tag push run builds $tag"
-            echo "tag=" >> "$GITHUB_OUTPUT"; exit 0
-          fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
   build:
@@ -264,14 +194,11 @@ jobs:
         shell: bash
         run: |
           rustup target add "$TARGET"
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked cargo-zigbuild@0.20.0
 
       - name: Tests
         shell: bash
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
+        run: cargo test --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml --no-default-features --features "$FEATURES"
 
       - name: Build
         id: build
@@ -280,7 +207,6 @@ jobs:
           CMUX_BUILD_SHA: ${{ steps.version.outputs.sha }}
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo zigbuild --release --locked --manifest-path cmux-tui/crates/cmux-rd-host/Cargo.toml \
             --no-default-features --features "$FEATURES" --bin cmux-rd --target "${TARGET}.${GLIBC_FLOOR}"
           # The target directory as cargo resolves it (a runner may set CARGO_TARGET_DIR).
@@ -329,7 +255,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cmux-rd-release-files
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           path: dist/
           if-no-files-found: error
 
@@ -338,15 +264,13 @@ jobs:
     needs: [tag, build]
     env:
       RELEASE_TAG: ${{ needs.tag.outputs.tag }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: holds signing material
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'blacksmith-4vcpu-ubuntu-2404' }} # frozen-label: holds signing material
     timeout-minutes: 90
     permissions:
       contents: write
       id-token: write
       attestations: write
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 90 * 60 ))" >> "$GITHUB_ENV"'
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: cmux-rd-release-files
@@ -370,12 +294,6 @@ jobs:
           reset="$(gh api rate_limit --jq .resources.core.reset 2>/dev/null || echo 0)"
           now="$(date +%s)"
           if [[ "$left" -lt 20 && "$reset" -gt "$now" ]]; then
-            # JOB_END_EPOCH: a reset the job cannot outlast fails now, naming it, not mid-sleep.
-            if [ -n "${JOB_END_EPOCH:-}" ] && [ "$((reset + 5))" -gt "$((JOB_END_EPOCH - 90))" ]; then
-              until_z="$(date -u -d "@$reset" +%H:%MZ 2>/dev/null || echo "$reset")"
-              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting $((reset - now + 5))s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-              exit 1
-            fi
             echo "REST budget at $left; waiting $((reset - now + 5))s for its reset"
             sleep "$((reset - now + 5))"
           fi

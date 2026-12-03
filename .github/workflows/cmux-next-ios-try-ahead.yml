@@ -43,10 +43,6 @@ concurrency:
   group: cmux-next-ios-try-ahead-${{ github.event.pull_request.number }}
   cancel-in-progress: true
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
   build-ahead:
     name: cmux Dev try build (fleet)
@@ -67,16 +63,6 @@ jobs:
       # client (sha256-checked against its manifest), as nightly-pr-build.yml does.
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
     steps:
-      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
-      # and a loud error naming why a fetch failed instead of a silent fallback.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            /.gitmodules
-            scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
       - name: Ask the fleet for this head's cmux Dev device app
         id: fleet
         env:
@@ -98,7 +84,20 @@ jobs:
           if [[ "${DETACH:-1}" != 0 && "$usage" != *--detach* && -n "${CONTROLLER:-}" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
+            if curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json" &&
+              python3 -I - "$fresh" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
+            then
               printf '#!/bin/sh\nexec python3 -I %q "$@"\n' "$fresh/ci-client.py" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"
               fresh_usage="$("$fresh/cmux-ci" run --help 2>/dev/null || true)"
@@ -139,13 +138,13 @@ jobs:
           {
             echo "### cmux Dev for PR #$PR at ${HEAD_SHA:0:12}"
             echo
-            if [[ "$state" == "done" ]]; then
+            if [[ "$state" == done ]]; then
               echo "Built ahead (fleet step \`${step:-?}\`). On a Mac with the phone attached: \`cmux-next-ios/scripts/try.sh $PR\`, or Settings > Developer > Try a pull request in cmux Dev."
             else
               echo "No build ahead (step state ${state:-unread}, client exit $status, step \`${step:-none}\`); try.sh builds it on request."
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          if [[ "$state" == "done" ]]; then echo "outcome=built" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [[ "$state" == done ]]; then echo "outcome=built" >> "$GITHUB_OUTPUT"; exit 0; fi
           if grep -q 'is not the reviewed version' "$log"; then
             echo "::warning title=cmux Dev ahead::this head changes scripts/ci/cmux-next-ios-sim.sh, which the fleet runs only once reviewed on feat-cmux-next; not built ahead"
             exit 0

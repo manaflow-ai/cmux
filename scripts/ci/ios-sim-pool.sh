@@ -15,11 +15,6 @@
 #
 # $DIR is CMUX_IOS_SIM_POOL_DIR (default $RUNNER_TEMP/sim-pool). Run from the repository root.
 #
-# Off the tailnet (a Blacksmith Mac, a GCP pool runner) the controller does not answer; upload and submit then go to
-# its public route by the job's GitHub OIDC token (scripts/ci/ios_sim_public.py; the job needs id-token: write), and
-# $DIR/route says which route this job took (tailnet|public). SIM_PUBLIC (an ios_sim_public.py) is for tests.
-# Leo, 2026-11-28: "aren't they on yet? They need to be on, and they need to be serving all of these things."
-#
 # Leo, 2026-11-24: "we also absolutely need to get the ios simulators up and running on our linux ci asap and get
 # that shit in tip top shape ... then we can run ios sims on gcp and dramatically unblock aziz."
 set -uo pipefail
@@ -28,27 +23,25 @@ dir="${CMUX_IOS_SIM_POOL_DIR:-${RUNNER_TEMP:?}/sim-pool}"
 mkdir -p "$dir"
 # The ios-kit step's own simulator skips (ci/steps.toml), so the pool runs what the Mac would.
 skips=(CmuxMobileInstantPerfTests)
-public="${SIM_PUBLIC:-$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/ios_sim_public.py}"
-
-# pick_route: tailnet when the controller answers, else public when its public route does; fails when neither.
-pick_route() {
-  if [[ -f "$dir/route" ]]; then return 0; fi
-  if [[ -n "${CONTROLLER:-}" ]] && fetch_client 2>"$dir/route.log"; then echo tailnet > "$dir/route"; return 0; fi
-  if python3 -I "$public" probe >>"$dir/route.log" 2>&1; then
-    echo "fleet pool: no route to the controller from ${RUNNER_NAME:-this runner}; its public route by OIDC"
-    echo public > "$dir/route"; return 0
-  fi
-  cat "$dir/route.log" >&2
-  echo "fleet pool: neither the controller nor its public route answered from ${RUNNER_NAME:-this runner}" >&2
-  return 1
-}
 
 # fetch_client: the fleet client, from the controller, each file checked against the manifest's sha256.
 fetch_client() {
   client="$dir/fleet-client"
   [[ -f "$client/ci-client.py" ]] && return 0
   mkdir -p "$client"
-  python3 -I "$(dirname "${BASH_SOURCE[0]}")/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+  curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$client/manifest.json"
+  python3 -I - "$client" "$CONTROLLER" <<'PY'
+import hashlib, json, sys, urllib.request
+from pathlib import Path
+root, controller = Path(sys.argv[1]), sys.argv[2]
+for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+    if "/" in name or name.startswith("."):
+        raise SystemExit(f"bad client file name {name!r}")
+    data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise SystemExit(f"{name}: sha256 mismatch")
+    (root / name).write_bytes(data)
+PY
 }
 
 case "${1:-}" in
@@ -72,11 +65,9 @@ pack)
   ;;
 upload)
   set -e
-  : "${GITHUB_RUN_ID:?}"
+  : "${CONTROLLER:?no CMUX_FLEET_CONTROLLER variable}" "${GITHUB_RUN_ID:?}"
   start=$(date +%s)
-  rm -f "$dir/route"
-  pick_route
-  route="$(cat "$dir/route")"
+  fetch_client
   # One plain tar of the products' tarballs, cut into parts the store takes (at most 512 MiB each, 4 parts).
   parts="$dir/products-parts"
   rm -rf "$parts" "$dir/products.parts"
@@ -123,12 +114,8 @@ PY
   lane="https://github.com/manaflow-ai/cmux/actions/runs/$GITHUB_RUN_ID"
   pids=()
   while read -r part digest; do
-    if [[ "$route" == public ]]; then
-      python3 -I "$public" put "$parts/$part" "$digest" > "$parts/$part.json" 2> "$parts/$part.log" &
-    else
-      CMUX_CI_CONTROLLER="$CONTROLLER" python3 "$dir/fleet-client/ci-client.py" artifact-put "$parts/$part" \
-        --sha256 "$digest" --lane "$lane" > "$parts/$part.json" 2> "$parts/$part.log" &
-    fi
+    CMUX_CI_CONTROLLER="$CONTROLLER" python3 "$dir/fleet-client/ci-client.py" artifact-put "$parts/$part" \
+      --sha256 "$digest" --lane "$lane" > "$parts/$part.json" 2> "$parts/$part.log" &
     pids+=($!)
   done < "$parts/index"
   failed=0
@@ -139,34 +126,21 @@ PY
     exit 1
   fi
   sed 's/^[^ ]* /sha256:/' "$parts/index" | paste -s -d , - > "$dir/products.parts"
-  echo "fleet pool: $(wc -l < "$parts/index") part(s) uploaded ($route) in $(( $(date +%s) - start ))s"
+  echo "fleet pool: $(wc -l < "$parts/index") part(s) uploaded in $(( $(date +%s) - start ))s"
   rm -f "$parts"/part[0-9]
   ;;
 submit)
-  : "${HEAD_SHA:?}"
+  : "${CONTROLLER:?no CMUX_FLEET_CONTROLLER variable}" "${HEAD_SHA:?}"
   if [[ -z "${PRODUCTS:-}" ]]; then
     PRODUCTS="$(cat "$dir/products.parts" 2>/dev/null || true)"
     [[ -n "$PRODUCTS" ]] || { echo "no products: set PRODUCTS or run upload first" >&2; exit 1; }
   fi
   export PRODUCTS
-  pick_route || exit 1
-  date +%s > "$dir/started"
-  rm -f "$dir/exit" "$dir/finished" "$dir/result.tgz"
-  if [[ "$(cat "$dir/route")" == public ]]; then
-    # The route fixes the repository, the commit (the token's), the script, the artifact and timeout=1800.
-    args=()
-    for s in "${skips[@]}"; do args+=(--skip "$s"); done
-    nohup bash -c '
-      public="$1" dir="$2"; shift 2
-      python3 -I "$public" run --products "$PRODUCTS" "$@" --out "$dir/result.tgz" --timeout 2400 --queue-timeout 900
-      echo $? > "$dir/exit"; date +%s > "$dir/finished"
-    ' _ "$public" "$dir" "${args[@]}" > "$dir/step.log" 2>&1 < /dev/null &
-    echo "submitted by OIDC to the controller's public route in the background (pid $!)"
-    touch "$dir/submitted"
-    exit 0
-  fi
+  fetch_client || exit 1
   args=()
   for s in "${skips[@]}"; do args+=(--arg "skip=$s"); done
+  date +%s > "$dir/started"
+  rm -f "$dir/exit" "$dir/finished"
   CMUX_CI_CONTROLLER="$CONTROLLER" nohup bash -c '
     client="$1" dir="$2"; shift 2
     python3 "$client/ci-client.py" run --class simulator --os linux --script scripts/ci/ios-sim-linux-test.sh \
@@ -188,7 +162,7 @@ collect)
     while [[ ! -f "$dir/exit" && $(date +%s) -lt $end ]]; do sleep 2; done
     status="$(cat "$dir/exit" 2>/dev/null || echo unfinished)"
     step="$(grep -o -E 'step [0-9a-f]{24}' "$dir/step.log" 2>/dev/null | head -1 | cut -d' ' -f2)"
-    if [[ -n "$step" && "$(cat "$dir/route" 2>/dev/null)" != public ]]; then
+    if [[ -n "$step" ]]; then
       python3 "$dir/fleet-client/ci-client.py" artifact "$step" "$dir/result.tgz" >&2 \
         || python3 "$dir/fleet-client/ci-client.py" artifact --failed "$step" "$dir/result.tgz" >&2 || true
     fi
@@ -210,7 +184,6 @@ collect)
     else
       reason="step ${step:-none} gave no verdict (exit $status, $cases test cases)"
     fi
-    [[ "$(cat "$dir/route" 2>/dev/null)" == public ]] && reason="$reason (submitted by OIDC)"
     if [[ -f "$dir/finished" ]]; then
       seconds=$(( $(cat "$dir/finished") - $(cat "$dir/started") ))
     fi

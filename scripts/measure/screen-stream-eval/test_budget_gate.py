@@ -17,7 +17,7 @@ SPEC.loader.exec_module(gate)
 VS_PATH = HERE.parents[2] / "cmux-tui/crates/cmux-rd-host/scripts/screen-share-vs.py"
 
 
-def results(render=9.0, sck=3.0, pickup=0.5, gate_ms=0.3, encode=5.0, transport=6.0, decode=2.0, total=40.0):
+def results(render=9.0, sck=3.0, pickup=1.0, gate_ms=1.0, encode=5.0, transport=6.0, decode=2.0, total=40.0):
     def part(p50):
         return None if p50 is None else {"n": 50, "p50": p50, "p95": p50 * 2}
     return {"schema": gate.RESULTS_SCHEMA, "run": {"link": "lan", "rev": "0123456789abcdef"}, "targets": {
@@ -50,47 +50,11 @@ class GateTests(unittest.TestCase):
         self.assertNotIn("::error", printed)
 
     def test_stage_over_budget_fails_and_is_named(self):
-        code, record, printed, summary = self.run_gate(results(render=23.5))
+        code, record, printed, summary = self.run_gate(results(render=20.7))
         self.assertEqual(code, 1)
         self.assertEqual(record["over"], ["Screen"])
-        self.assertIn("::error title=screen share budget: Screen::Screen p50 23.5 ms is over its 22 ms budget", printed)
+        self.assertIn("::error title=screen share budget: Screen::Screen p50 20.7 ms is over its 12 ms budget", printed)
         self.assertIn("**Over budget: Screen**", summary)
-
-    def test_screen_row_names_the_display_rate(self):
-        # Screen waits for a vsync, so its floor is the Hz: the row says which rate it was measured at.
-        source = results(render=28.2)
-        parts = source["targets"]["rd"]["split"]["key"]["input_to_capture_parts"]
-        parts.update({"refresh_hz": 120, "mode_hz": 60})
-        code, record, printed, _ = self.run_gate(source)
-        self.assertEqual(code, 0)
-        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
-        self.assertTrue(screen["source"].startswith("render @ 60 Hz"))
-        self.assertIn("render @ 60 Hz", printed)
-        parts.pop("mode_hz")
-        _, record, _, _ = self.run_gate(source)
-        self.assertTrue(next(r for r in record["rows"] if r["stage"] == "Screen")["source"].startswith("render @ 120 Hz"))
-        parts.pop("refresh_hz")
-        _, record, _, _ = self.run_gate(source)
-        self.assertEqual(next(r for r in record["rows"] if r["stage"] == "Screen")["source"], "render")
-
-    def test_screen_is_judged_at_its_vsync_floor(self):
-        # Screen is the shared app and WindowServer: an AppKit commit lands a vsync late, so 2 frames at the measured
-        # rate is its floor. 28.2 ms at 60 Hz (the nightly bench's reading) sits under 33.3 and passes; 40 ms is a
-        # regression past the floor and fails; at 120 Hz the floor (16.7) is under the 22 ms budget, so 28.2 fails there.
-        source = results(render=28.2)
-        parts = source["targets"]["rd"]["split"]["key"]["input_to_capture_parts"]
-        parts["mode_hz"] = 60
-        code, record, _, _ = self.run_gate(source)
-        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
-        self.assertEqual((code, screen["budget_ms"], screen["verdict"]), (0, 33.3, "ok"))
-        self.assertIn("budget 22 ms is under the 33.3 ms floor", screen["source"])
-        parts["render_ms"] = {"n": 30, "p50": 40.0, "p95": 45.0}
-        code, record, _, _ = self.run_gate(source)
-        self.assertEqual((code, record["over"]), (1, ["Screen"]))
-        parts.update({"render_ms": {"n": 30, "p50": 28.2, "p95": 30.0}, "mode_hz": 120})
-        code, record, _, _ = self.run_gate(source)
-        screen = next(r for r in record["rows"] if r["stage"] == "Screen")
-        self.assertEqual((code, screen["budget_ms"], record["over"]), (1, 22, ["Screen"]))
 
     def test_every_stage_over_is_named(self):
         code, record, printed, _ = self.run_gate(results(encode=9.5, decode=6.0, total=80.0))
@@ -98,15 +62,15 @@ class GateTests(unittest.TestCase):
         self.assertEqual(record["over"], ["Encode", "Decode", "Total"])
 
     def test_capture_sums_its_parts(self):
-        code, record, _, _ = self.run_gate(results(sck=4.0, pickup=0.7, gate_ms=0.8))
+        code, record, _, _ = self.run_gate(results(sck=4.0, pickup=2.0, gate_ms=2.5))
         self.assertEqual(code, 1)
         capture = next(r for r in record["rows"] if r["stage"] == "Capture")
-        self.assertEqual((capture["p50"], capture["verdict"]), (1.5, "over"))
+        self.assertEqual((capture["p50"], capture["verdict"]), (8.5, "over"))
 
     def test_transport_judged_against_the_three_budgets(self):
-        code, record, _, _ = self.run_gate(results(transport=7.9))
+        code, record, _, _ = self.run_gate(results(transport=10.9))
         row = next(r for r in record["rows"] if r["stage"] == "Send + Network + Reassembly")
-        self.assertEqual((code, row["budget_ms"], row["verdict"]), (0, 8, "ok"))
+        self.assertEqual((code, row["budget_ms"], row["verdict"]), (0, 11, "ok"))
         code, record, _, _ = self.run_gate(results(transport=240.0))
         self.assertEqual((code, record["over"]), (1, ["Send + Network + Reassembly"]))
 
@@ -119,7 +83,7 @@ class GateTests(unittest.TestCase):
         self.assertEqual(present["verdict"], "not measured")
 
     def test_nothing_measured_never_passes(self):
-        code, _, printed, _ = self.run_gate(results(render=None, pickup=None, encode=None, transport=None,
+        code, _, printed, _ = self.run_gate(results(render=None, sck=None, encode=None, transport=None,
                                                     decode=None, total=None))
         self.assertEqual(code, 2)
         self.assertIn("no stage was measured", printed)

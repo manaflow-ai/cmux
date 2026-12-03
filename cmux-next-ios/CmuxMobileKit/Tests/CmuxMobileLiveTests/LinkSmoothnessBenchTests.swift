@@ -142,15 +142,11 @@ import Testing
     }
 
     /// The read is asked while the link comes back (every foreground after the app was in the
-    /// background redials): the channel is bound 300 ms later. The grace here is the app's (10 s),
-    /// not a tenth: at 1 s a busy simulator runner woke the 300 ms bind past the grace (run
-    /// 46258658587: 3 of 5 answered, 2 "offline"), which measured the runner, not the hub. What is
-    /// asserted is unchanged: every read answers once the channel is back.
+    /// background redials): the channel is bound 300 ms later.
     func duringReconnect(steady: Bool) async -> Outcome {
         var outcome = Outcome()
         for _ in 0..<Self.trials {
             let hub = hub(steady: steady)
-            hub.readyGrace = .seconds(10)
             let comesBack = Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(300))
                 await hub.bind(BenchMac(.healthy))

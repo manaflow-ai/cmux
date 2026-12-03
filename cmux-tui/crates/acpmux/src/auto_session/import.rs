@@ -23,10 +23,10 @@
 mod bundle;
 mod copy;
 mod folder;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod folder_tests;
 mod mirror;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod mirror_tests;
 mod reconcile;
 
@@ -112,7 +112,7 @@ impl<C: AutoCloud + 'static> Importer<C> {
             let copy = copy::read(self.cloud.as_ref(), &view.id).await?;
             match &copy.snapshot {
                 Some(snapshot) => {
-                    let cwd = local.as_ref().map(|session| session.read_meta(|m| m.cwd.clone()));
+                    let cwd = local.as_ref().map(|session| session.meta().cwd);
                     self.arrive(view, reason, &copy, snapshot, cwd).await?
                 }
                 None if copy.events.is_empty() => self.start_from_repo(view).await?,

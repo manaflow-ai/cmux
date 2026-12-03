@@ -14418,127 +14418,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chat is the main pane."
+            "value": "The agent chat is the main pane, as messages."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الدردشة هي اللوحة الرئيسية."
+            "value": "محادثة الوكيل هي اللوحة الرئيسية، كرسائل."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chat je glavni panel."
+            "value": "Chat s agentom je glavno okno, kao poruke."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chatten er hovedruden."
+            "value": "Agentchatten er hovedruden, som beskeder."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Der Chat ist der Hauptbereich."
+            "value": "Der Agent-Chat ist der Hauptbereich, als Nachrichten."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "El chat es el panel principal."
+            "value": "El chat del agente es el panel principal, como mensajes."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Le chat est le volet principal."
+            "value": "Le chat de l'agent est le panneau principal, en messages."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "La chat è il riquadro principale."
+            "value": "La chat dell'agente è il riquadro principale, come messaggi."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "チャットがメインペイン。"
+            "value": "エージェントのチャットをメッセージ形式でメインペインに。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ការជជែកជាផ្ទាំងមេ។"
+            "value": "ការជជែកជាមួយភ្នាក់ងារជាផ្ទាំងមេ ជាសារ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "채팅이 메인 패널."
+            "value": "에이전트 채팅이 메시지 형태로 메인 패널이 됩니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chatten er hovedruten."
+            "value": "Agentchatten er hovedruten, som meldinger."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Czat to główny panel."
+            "value": "Czat z agentem jest głównym panelem, jako wiadomości."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "O chat é o painel principal."
+            "value": "O chat do agente é o painel principal, como mensagens."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Чат — главная панель."
+            "value": "Чат с агентом — главная панель, в виде сообщений."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "แชทเป็นแผงหลัก"
+            "value": "แชตกับเอเจนต์เป็นแผงหลัก แบบข้อความ"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sohbet ana bölmedir."
+            "value": "Ajan sohbeti, mesajlar olarak ana bölmedir."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Чат — головна панель."
+            "value": "Чат з агентом — головна панель, у вигляді повідомлень."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Trò chuyện là khung chính."
+            "value": "Trò chuyện với tác tử là khung chính, dạng tin nhắn."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "聊天是主窗格。"
+            "value": "代理聊天以消息形式作为主窗格。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "聊天是主窗格。"
+            "value": "代理聊天以訊息形式作為主窗格。"
           }
         }
       }
@@ -14682,127 +14682,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal first, panes split."
+            "value": "No chat main pane; new panes split."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الطرفية أولًا، واللوحات تنقسم."
+            "value": "لا لوحة محادثة رئيسية؛ الألواح الجديدة تنقسم."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prvo terminal, paneli se dijele."
+            "value": "Bez glavnog chat okna; nova okna se dijele."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal først, ruder deles."
+            "value": "Ingen chat-hovedrude; nye ruder deler sig."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal zuerst, Bereiche teilen sich."
+            "value": "Kein Chat-Hauptbereich; neue Bereiche teilen."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal primero, los paneles se dividen."
+            "value": "Sin panel principal de chat; los paneles nuevos dividen."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal d’abord, les volets se divisent."
+            "value": "Pas de chat principal ; les nouveaux panneaux se divisent."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prima il terminale, i riquadri si dividono."
+            "value": "Nessuna chat principale; i nuovi riquadri dividono."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ターミナル優先、ペインは分割。"
+            "value": "チャットのメインペインなし。新しいペインは分割。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ស្ថានីយមុន ផ្ទាំងបំបែក។"
+            "value": "គ្មានផ្ទាំងជជែកមេ; ផ្ទាំងថ្មីបំបែក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "터미널 우선, 패널 분할."
+            "value": "채팅 메인 패널 없이, 새 패널은 분할로."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal først, ruter deles."
+            "value": "Ingen chat-hovedrute; nye ruter deler seg."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Najpierw terminal, panele się dzielą."
+            "value": "Bez głównego czatu; nowe panele dzielą."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal primeiro, painéis divididos."
+            "value": "Sem painel principal de chat; novos painéis dividem."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сначала терминал, панели делятся."
+            "value": "Без главного чата; новые панели делят окно."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เทอร์มินัลก่อน แบ่งแผง"
+            "value": "ไม่มีแผงแชตหลัก แผงใหม่จะแบ่ง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önce terminal, bölmeler bölünür."
+            "value": "Ana sohbet bölmesi yok; yeni bölmeler bölünür."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Спершу термінал, панелі діляться."
+            "value": "Без головного чату; нові панелі ділять вікно."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ưu tiên terminal, chia khung."
+            "value": "Không có khung trò chuyện chính; khung mới tách đôi."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "终端优先，窗格分屏。"
+            "value": "没有聊天主窗格；新窗格分屏。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "終端優先，窗格分割。"
+            "value": "沒有聊天主窗格；新窗格分割。"
           }
         }
       }
@@ -19687,264 +19687,393 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Clear glass over your desktop."
+            "value": "Clear glass, so your desktop shows through."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "زجاج شفاف فوق سطح المكتب."
+            "value": "زجاج شفاف يظهر سطح المكتب من خلاله."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prozirno staklo preko radne površine."
+            "value": "Prozirno staklo kroz koje se vidi radna površina."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klart glas over dit skrivebord."
+            "value": "Klart glas, så skrivebordet skinner igennem."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klares Glas über deinem Schreibtisch."
+            "value": "Klarglas, durch das dein Schreibtisch scheint."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cristal transparente sobre tu escritorio."
+            "value": "Vidrio transparente: se ve tu escritorio a través."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Du verre clair sur votre bureau."
+            "value": "Du verre clair, qui laisse voir votre bureau."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vetro trasparente sulla tua scrivania."
+            "value": "Vetro trasparente: si vede la scrivania attraverso."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "デスクトップが透けるガラス。"
+            "value": "透明なガラス越しにデスクトップが見えます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "កញ្ចក់ថ្លាលើផ្ទៃតុរបស់អ្នក។"
+            "value": "កញ្ចក់ថ្លា ដូច្នេះផ្ទៃតុរបស់អ្នកមើលឃើញពីក្រោយ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "데스크톱이 비치는 투명 유리."
+            "value": "투명한 유리 너머로 데스크톱이 보입니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Klart glass over skrivebordet ditt."
+            "value": "Klart glass, så skrivebordet synes gjennom."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Przezroczyste szkło nad pulpitem."
+            "value": "Przezroczyste szkło, przez które widać biurko."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Vidro transparente sobre sua mesa."
+            "value": "Vidro transparente que deixa a mesa aparecer."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Прозрачное стекло поверх рабочего стола."
+            "value": "Прозрачное стекло, сквозь которое виден рабочий стол."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "กระจกใสเหนือเดสก์ท็อปของคุณ"
+            "value": "กระจกใส มองเห็นเดสก์ท็อปทะลุผ่าน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Masaüstünün üzerinde şeffaf cam."
+            "value": "Masaüstünüzün görüneceği şeffaf cam."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Прозоре скло над робочим столом."
+            "value": "Прозоре скло, крізь яке видно робочий стіл."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Kính trong suốt trên màn hình nền."
+            "value": "Kính trong, nhìn xuyên thấy màn hình nền."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "透出桌面的透明玻璃。"
+            "value": "透明玻璃，透出你的桌面。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "透出桌面的透明玻璃。"
+            "value": "透明玻璃，透出你的桌面。"
           }
         }
       }
     },
-    "onboarding.makeItYours.bundle.studio": {
-      "comment": "Make cmux Yours: look tile name, the Studio look (a black sidebar of threads by project, one round composer).",
+    "onboarding.makeItYours.bundle.twoTone": {
+      "comment": "Make cmux Yours: look tile name, sidebar and tab bar in a second color.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "ستوديو"}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "da": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "it": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "スタジオ"}},
-        "km": {"stringUnit": {"state": "translated", "value": "ស្ទូឌីយោ"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "스튜디오"}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Студия"}},
-        "th": {"stringUnit": {"state": "translated", "value": "สตูดิโอ"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Stüdyo"}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Студія"}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Studio"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "工作室"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "工作室"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Two-Tone Studio"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "استوديو بلونين"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Dvobojni studio"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tofarvet studie"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Zweiton-Studio"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estudio bicolor"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio bicolore"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio bicolore"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ツートーン"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ស្ទូឌីយោពីរពណ៌"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "투톤 스튜디오"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tofarget studio"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio dwukolorowe"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estúdio bicolor"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Двухцветная студия"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "สตูดิโอสองโทน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "İki Tonlu Stüdyo"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Двоколірна студія"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Studio hai tông"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "双色工作室"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "雙色工作室"
+          }
+        }
       }
     },
-    "onboarding.makeItYours.bundle.studio.line": {
-      "comment": "Make cmux Yours: the Studio look tile's one line.",
+    "onboarding.makeItYours.bundle.twoTone.line": {
+      "comment": "Make cmux Yours: the Two-Tone Studio look tile's one line.",
       "extractionState": "manual",
       "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Dark sidebar, one round composer."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "شريط جانبي داكن ومربع كتابة دائري."}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Tamna bočna traka, okruglo polje."}},
-        "da": {"stringUnit": {"state": "translated", "value": "Mørk sidebjælke, ét rundt skrivefelt."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Dunkle Seitenleiste, rundes Eingabefeld."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Barra lateral oscura, cuadro redondo."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Barre latérale sombre, saisie arrondie."}},
-        "it": {"stringUnit": {"state": "translated", "value": "Barra laterale scura, campo rotondo."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "暗いサイドバーと丸い入力欄。"}},
-        "km": {"stringUnit": {"state": "translated", "value": "របារចំហៀងងងឹត និងប្រអប់សរសេរមូល។"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "어두운 사이드바와 둥근 입력창."}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Mørk sidelinje, ett rundt skrivefelt."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Ciemny pasek boczny, okrągłe pole."}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Barra lateral escura, caixa redonda."}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Тёмная боковая панель, круглое поле."}},
-        "th": {"stringUnit": {"state": "translated", "value": "แถบข้างสีเข้ม ช่องพิมพ์ทรงกลม"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Koyu kenar çubuğu, yuvarlak yazı kutusu."}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Темна бічна панель, кругле поле."}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Thanh bên tối, ô soạn tròn."}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "深色侧边栏，圆形输入框。"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "深色側邊欄，圓形輸入框。"}}
-      }
-    },
-    "onboarding.makeItYours.bundle.codex": {
-      "comment": "Make cmux Yours: look tile name, the desktop coding agent look (chats as messages, one line per chat in the sidebar, a round composer).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Desktop Agent"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "وكيل سطح المكتب"}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Desktop agent"}},
-        "da": {"stringUnit": {"state": "translated", "value": "Desktop-agent"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Desktop-Agent"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Agente de escritorio"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Agent de bureau"}},
-        "it": {"stringUnit": {"state": "translated", "value": "Agente desktop"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "デスクトップエージェント"}},
-        "km": {"stringUnit": {"state": "translated", "value": "ភ្នាក់ងារកុំព្យូទ័រ"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "데스크톱 에이전트"}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Skrivebordsagent"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Agent desktopowy"}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Agente de desktop"}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Настольный агент"}},
-        "th": {"stringUnit": {"state": "translated", "value": "เอเจนต์เดสก์ท็อป"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Masaüstü Ajanı"}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Настільний агент"}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Tác tử máy tính"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "桌面智能体"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "桌面代理"}}
-      }
-    },
-    "onboarding.makeItYours.bundle.codex.line": {
-      "comment": "Make cmux Yours: the desktop coding agent look tile's one line.",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "One line per chat, round composer."}},
-        "ar": {"stringUnit": {"state": "translated", "value": "سطر لكل محادثة ومربع كتابة دائري."}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Jedan red po chatu, okruglo polje."}},
-        "da": {"stringUnit": {"state": "translated", "value": "Én linje pr. chat, rundt skrivefelt."}},
-        "de": {"stringUnit": {"state": "translated", "value": "Eine Zeile pro Chat, rundes Eingabefeld."}},
-        "es": {"stringUnit": {"state": "translated", "value": "Una línea por chat, cuadro redondo."}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Une ligne par chat, saisie arrondie."}},
-        "it": {"stringUnit": {"state": "translated", "value": "Una riga per chat, campo rotondo."}},
-        "ja": {"stringUnit": {"state": "translated", "value": "チャットごとに1行、丸い入力欄。"}},
-        "km": {"stringUnit": {"state": "translated", "value": "មួយបន្ទាត់ក្នុងមួយជជែក ប្រអប់សរសេរមូល។"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "채팅당 한 줄, 둥근 입력창."}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Én linje per chat, rundt skrivefelt."}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Jedna linia na czat, okrągłe pole."}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Uma linha por chat, caixa redonda."}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Одна строка на чат, круглое поле."}},
-        "th": {"stringUnit": {"state": "translated", "value": "หนึ่งบรรทัดต่อแชต ช่องพิมพ์ทรงกลม"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Sohbet başına bir satır, yuvarlak kutu."}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Один рядок на чат, кругле поле."}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Mỗi chat một dòng, ô soạn tròn."}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "每个对话一行，圆形输入框。"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "每個對話一行，圓形輸入框。"}}
-      }
-    },
-    "onboarding.makeItYours.bundle.pick": {
-      "comment": "Make cmux Yours: a small badge on the one look tile we recommend (it is not preselected).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {"stringUnit": {"state": "translated", "value": "Our pick"}},
-        "ar": {"stringUnit": {"state": "translated", "value": "اختيارنا"}},
-        "bs": {"stringUnit": {"state": "translated", "value": "Naš izbor"}},
-        "da": {"stringUnit": {"state": "translated", "value": "Vores valg"}},
-        "de": {"stringUnit": {"state": "translated", "value": "Unser Tipp"}},
-        "es": {"stringUnit": {"state": "translated", "value": "Nuestra elección"}},
-        "fr": {"stringUnit": {"state": "translated", "value": "Notre choix"}},
-        "it": {"stringUnit": {"state": "translated", "value": "La nostra scelta"}},
-        "ja": {"stringUnit": {"state": "translated", "value": "イチオシ"}},
-        "km": {"stringUnit": {"state": "translated", "value": "ជម្រើសរបស់យើង"}},
-        "ko": {"stringUnit": {"state": "translated", "value": "추천 픽"}},
-        "nb": {"stringUnit": {"state": "translated", "value": "Vårt valg"}},
-        "pl": {"stringUnit": {"state": "translated", "value": "Nasz wybór"}},
-        "pt-BR": {"stringUnit": {"state": "translated", "value": "Nossa escolha"}},
-        "ru": {"stringUnit": {"state": "translated", "value": "Наш выбор"}},
-        "th": {"stringUnit": {"state": "translated", "value": "ตัวเลือกของเรา"}},
-        "tr": {"stringUnit": {"state": "translated", "value": "Bizim seçimimiz"}},
-        "uk": {"stringUnit": {"state": "translated", "value": "Наш вибір"}},
-        "vi": {"stringUnit": {"state": "translated", "value": "Lựa chọn của chúng tôi"}},
-        "zh-Hans": {"stringUnit": {"state": "translated", "value": "我们的首选"}},
-        "zh-Hant": {"stringUnit": {"state": "translated", "value": "我們的首選"}}
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidebar and tab bar in a second color from your theme."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "الشريط الجانبي وشريط علامات التبويب بلون ثانٍ من سمتك."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bočna traka i traka kartica u drugoj boji iz vaše teme."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidebjælke og fanelinje i en anden farve fra dit tema."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Seitenleiste und Tableiste in einer zweiten Farbe deines Themes."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barra lateral y de pestañas en un segundo color de tu tema."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barre latérale et barre d'onglets dans une seconde couleur de votre thème."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barra laterale e delle schede in un secondo colore del tuo tema."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サイドバーとタブバーをテーマの2色目で。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "របារចំហៀង និងរបារផ្ទាំងក្នុងពណ៌ទីពីរពីស្បែករបស់អ្នក។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "사이드바와 탭 막대를 테마의 두 번째 색으로."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sidefelt og fanelinje i en annen farge fra temaet ditt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pasek boczny i pasek kart w drugim kolorze motywu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Barra lateral e de abas numa segunda cor do seu tema."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Боковая панель и панель вкладок во втором цвете темы."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "แถบด้านข้างและแถบแท็บเป็นสีที่สองจากธีมของคุณ"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kenar çubuğu ve sekme çubuğu temanızın ikinci renginde."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Бічна панель і панель вкладок у другому кольорі теми."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Thanh bên và thanh tab mang màu thứ hai từ chủ đề."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "侧边栏和标签栏使用主题的第二种颜色。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "側邊欄和標籤列使用主題的第二種顏色。"
+          }
+        }
       }
     },
     "onboarding.makeItYours.bundle.quietSolid": {
@@ -20086,127 +20215,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opaque, calm, agents ask first."
+            "value": "Opaque and calm. Banners only in the background; agents ask first."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "معتم وهادئ، والوكلاء يسألون أولًا."
+            "value": "معتم وهادئ. اللافتات في الخلفية فقط؛ والوكلاء يسألون أولًا."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Neprozirno, mirno, agenti prvo pitaju."
+            "value": "Neprozirno i mirno. Baneri samo u pozadini; agenti prvo pitaju."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Uigennemsigtig, rolig, agenter spørger først."
+            "value": "Uigennemsigtig og rolig. Bannere kun i baggrunden; agenter spørger først."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Deckend, ruhig, Agenten fragen zuerst."
+            "value": "Deckend und ruhig. Banner nur im Hintergrund; Agenten fragen zuerst."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opaco, tranquilo, los agentes preguntan antes."
+            "value": "Opaco y tranquilo. Banners solo en segundo plano; los agentes preguntan primero."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opaque, calme, les agents demandent d’abord."
+            "value": "Opaque et calme. Bannières seulement en arrière-plan ; les agents demandent d’abord."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opaco, calmo, gli agenti chiedono prima."
+            "value": "Opaco e calmo. Banner solo in background; gli agenti chiedono prima."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "不透明で静か、エージェントは先に確認。"
+            "value": "不透明で落ち着いた見た目。通知は背面のときだけ、エージェントはまず確認します。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "មិនថ្លា ស្ងប់ ភ្នាក់ងារសួរមុន។"
+            "value": "ស្រអាប់ និងស្ងប់។ បដាតែនៅផ្ទៃខាងក្រោយ; ភ្នាក់ងារសួរជាមុន។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "불투명하고 차분하게, 에이전트는 먼저 묻기."
+            "value": "불투명하고 차분하게. 배너는 백그라운드에서만, 에이전트는 먼저 묻습니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ugjennomsiktig, rolig, agenter spør først."
+            "value": "Ugjennomsiktig og rolig. Bannere bare i bakgrunnen; agenter spør først."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Nieprzezroczysto, spokojnie, agenci najpierw pytają."
+            "value": "Nieprzezroczysty i spokojny. Banery tylko w tle; agenci pytają najpierw."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opaco, calmo, agentes perguntam antes."
+            "value": "Opaco e calmo. Banners só em segundo plano; agentes perguntam antes."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Непрозрачно, спокойно, агенты сначала спрашивают."
+            "value": "Непрозрачно и спокойно. Баннеры только в фоне; агенты сначала спрашивают."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "ทึบ สงบ เอเจนต์ถามก่อน"
+            "value": "ทึบและสงบ แบนเนอร์เฉพาะตอนอยู่เบื้องหลัง เอเจนต์ถามก่อน"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Opak, sakin, ajanlar önce sorar."
+            "value": "Opak ve sakin. Afişler yalnızca arka planda; ajanlar önce sorar."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Непрозоро, спокійно, агенти спершу питають."
+            "value": "Непрозоро й спокійно. Банери лише у фоні; агенти спершу питають."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Đục, yên tĩnh, tác tử hỏi trước."
+            "value": "Đục và yên tĩnh. Biểu ngữ chỉ khi ở nền; tác tử hỏi trước."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "不透明、安静，代理先询问。"
+            "value": "不透明且安静。仅在后台时显示横幅；智能体先询问。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "不透明、安靜，代理先詢問。"
+            "value": "不透明且安靜。僅在背景時顯示橫幅；代理先詢問。"
           }
         }
       }
@@ -20350,127 +20479,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal first, compact, no motion."
+            "value": "Terminal first, the most compact rows, no animations or sounds."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "الطرفية أولًا، مضغوط، بلا حركة."
+            "value": "الطرفية أولًا، أكثر الصفوف إحكامًا، بلا حركات أو أصوات."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prvo terminal, zbijeno, bez animacija."
+            "value": "Terminal prvo, najzbijeniji redovi, bez animacija i zvukova."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal først, kompakt, ingen animation."
+            "value": "Terminal først, de tætteste rækker, ingen animationer eller lyde."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal zuerst, kompakt, ohne Animation."
+            "value": "Terminal zuerst, die kompaktesten Zeilen, keine Animationen oder Töne."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal primero, compacto, sin animación."
+            "value": "Terminal primero, las filas más compactas, sin animaciones ni sonidos."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal d’abord, compact, sans animation."
+            "value": "Terminal d'abord, les lignes les plus compactes, sans animations ni sons."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Prima il terminale, compatto, senza animazioni."
+            "value": "Prima il terminale, righe compattissime, niente animazioni né suoni."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ターミナル優先、コンパクト、動きなし。"
+            "value": "ターミナル優先、最も詰まった行、アニメーションと音なし。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "ស្ថានីយមុន តូចចង្អៀត គ្មានចលនា។"
+            "value": "ទែមីណាល់មុន ជួរតឹងបំផុត គ្មានចលនា ឬសំឡេង។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "터미널 우선, 촘촘하게, 움직임 없이."
+            "value": "터미널 우선, 가장 촘촘한 행, 애니메이션과 소리 없음."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal først, kompakt, ingen animasjon."
+            "value": "Terminal først, de tetteste radene, ingen animasjoner eller lyder."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Najpierw terminal, zwarto, bez animacji."
+            "value": "Najpierw terminal, najciaśniejsze wiersze, bez animacji i dźwięków."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Terminal primeiro, compacto, sem animação."
+            "value": "Terminal primeiro, as linhas mais compactas, sem animações nem sons."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Сначала терминал, компактно, без анимации."
+            "value": "Сначала терминал, самые плотные строки, без анимаций и звуков."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "เทอร์มินัลก่อน กะทัดรัด ไม่มีการเคลื่อนไหว"
+            "value": "เทอร์มินัลก่อน แถวกระชับที่สุด ไม่มีแอนิเมชันหรือเสียง"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Önce terminal, sıkı, hareketsiz."
+            "value": "Önce terminal, en sıkı satırlar, animasyon ve ses yok."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Спершу термінал, компактно, без анімації."
+            "value": "Спершу термінал, найщільніші рядки, без анімацій і звуків."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Ưu tiên terminal, gọn, không chuyển động."
+            "value": "Terminal trước, hàng gọn nhất, không hoạt ảnh hay âm thanh."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "终端优先，紧凑，无动画。"
+            "value": "终端优先，最紧凑的行，无动画和声音。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "終端優先，緊湊，無動畫。"
+            "value": "終端機優先，最緊湊的列，無動畫和聲音。"
           }
         }
       }

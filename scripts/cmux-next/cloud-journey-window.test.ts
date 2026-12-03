@@ -106,27 +106,6 @@ describe("probe.json says whether the row was a spare hit", () => {
     expect(probe.create_server_ms).toEqual(split);
   });
 
-  test("the create's wait splits around the server's entry and answer (rfd0135)", () => {
-    const answer = { machine: { id: "vm_x" }, timings: { path: "spare", total_ms: 1632, steps: { scaler: 1632 }, entered_at: 1_000_034_000, answered_at: 1_000_035_632 } };
-    const split = createServerMs(answer, 1_000_000_000, 1_000_035_812);
-    expect(split).toEqual({ path: "spare", total_ms: 1632, steps: { scaler: 1632 }, before_entry_ms: 34000, after_answer_ms: 180 });
-    expect(createServerLine(split)).toBe("server spare 1632 ms: scaler 1632; before entry 34000 ms, after answer 180 ms");
-    // An older server answers no epochs: both read null, the line says so, the split itself still reads.
-    const old = createServerMs({ machine: {}, timings: { path: "spare", total_ms: 10, steps: { scaler: 10 } } }, 1, 2);
-    expect(old).toEqual({ path: "spare", total_ms: 10, steps: { scaler: 10 }, before_entry_ms: null, after_answer_ms: null });
-    expect(createServerLine(old)).toBe("server spare 10 ms: scaler 10");
-  });
-
-  test("the before-entry wait splits into route, worker, call and cold start (cmux-platform#2700)", () => {
-    const answer = { machine: {}, timings: { path: "spare", total_ms: 185, steps: { scaler: 185 }, received_at: 1_000_000_300, sent_at: 1_000_000_900, object_started_at: 1_000_020_000, entered_at: 1_000_022_608, answered_at: 1_000_022_793 } };
-    const split = createServerMs(answer, 1_000_000_000, 1_000_023_012);
-    expect(split?.before_entry_ms).toBe(22608);
-    expect(split?.pre_entry).toEqual({ route_ms: 300, worker_ms: 600, call_ms: 21708, cold_start_ms: 19100 });
-    expect(createServerLine(split)).toBe("server spare 185 ms: scaler 185; before entry 22608 ms, after answer 219 ms (route 300, worker 600, call 21708, cold start 19100 ms)");
-    // A warm object constructed long before the call reads cold start 0.
-    expect(createServerMs({ ...answer, timings: { ...answer.timings, object_started_at: 1 } }, 1_000_000_000, 1_000_023_012)?.pre_entry?.cold_start_ms).toBe(0);
-  });
-
   test("only counts and reason tokens get through", () => {
     expect(publicError('exec: HTTP 503 "vm_unavailable" on vm_01JABCDEF9 at https://x.invalid/v1 from 10.1.2.3')).toBe('exec: HTTP 503 "vm_unavailable" on <id> at <url> from <addr>');
     // A guest's stderr names hosts with no scheme; daemon versions (1.0.0+abc) are not hosts.

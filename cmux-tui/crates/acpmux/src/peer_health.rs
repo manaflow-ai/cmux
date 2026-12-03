@@ -96,9 +96,6 @@ pub(crate) fn trim(v: Value) -> Value {
         "network",
         // AutoCloud enrollment: the placer's enrolled tier (`autocloud_enroll.rs`).
         "autoCloud",
-        // Broken harness sign-ins (`placement::sign_in`) and a missing Claude sign-in for a start
-        // from another machine (`placement::claude_signin_refusal`): placement skips the host.
-        "signIn",
     ] {
         if let Some(x) = v.get(key).filter(|x| !x.is_null()) {
             out.insert(key.to_owned(), x.clone());
@@ -175,35 +172,16 @@ pub(crate) fn wire(v: &Value) -> Value {
     if !pressure.is_empty() {
         out.insert("pressure".into(), Value::Object(pressure));
     }
-    // The build id is "<short sha> <date>" (`build_info::build`), and the hub's `MeshHostHealth.build`
-    // takes no space, so the space travels as `+`. Until 2026-11-30 the space failed the check
-    // below and no heartbeat carried a build: fleet_uname (goal fleet-core-skew) fell back to census
-    // rows 40-70 min old and to the builds old sessions started on, and read a median of 53 commits
-    // behind while every lane host ran the channel's build within a minute of it moving.
-    if let Some(build) = v.get("build").and_then(Value::as_str).map(wire_build).filter(|b| {
+    if let Some(build) = v.get("build").and_then(Value::as_str).filter(|b| {
         (1..=64).contains(&b.len())
             && b.bytes().all(|c| c.is_ascii_alphanumeric() || b"._+-".contains(&c))
     }) {
         out.insert("build".into(), json!(build));
     }
-    // A Claude start from another machine cannot sign in here (`peer_status.rs`). Every lane
-    // host reaches a placer through the hub's book, which held only the fields above, so the
-    // pick's skip (`placement::claude_signin_refusal`) never saw it and sent fleet-arm helpers
-    // to hosts whose every turn failed `joined.remote_origin_no_sign_in` (2026-11-29 13:15Z,
-    // two lane hosts). Only the one fixed shape, said only when so.
-    if v.pointer("/signIn/claude/remote") == Some(&Value::Bool(false)) {
-        out.insert("signIn".into(), json!({"claude": {"remote": false}}));
-    }
     let out = Value::Object(out);
     if out.to_string().len() > WIRE_BYTES { Value::Object(Default::default()) } else { out }
 }
 
-/// A build id as the hub's `MeshHostHealth.build` takes it: each run of whitespace becomes one `+`
-/// ("60580c43d 2026-11-30" -> "60580c43d+2026-11-30").
-pub(crate) fn wire_build(build: &str) -> String {
-    build.split_whitespace().collect::<Vec<_>>().join("+")
-}
-
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_health_tests.rs"]
 mod tests;

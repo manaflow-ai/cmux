@@ -3425,40 +3425,6 @@
           },
           "description": "Client ids that acknowledged this notification through notification.ack. Sorted, unique. Per-client read state; the shared unread marker is unaffected."
         },
-        "delivery": {
-          "required": false,
-          "type": {
-            "kind": "object",
-            "fields": {
-              "desktop": {
-                "required": true,
-                "type": {
-                  "kind": "enum",
-                  "values": ["shown", "suppressed"]
-                }
-              },
-              "reason": {
-                "required": true,
-                "type": {
-                  "kind": "nullable",
-                  "value": {
-                    "kind": "primitive",
-                    "name": "string"
-                  }
-                }
-              },
-              "at_ms": {
-                "required": true,
-                "type": {
-                  "kind": "primitive",
-                  "name": "decimal"
-                }
-              }
-            },
-            "extra": false
-          },
-          "description": "The app's desktop banner receipt, when available from notification.list in the current daemon run. at_ms is Unix epoch milliseconds."
-        },
         "extra": {
           "required": false,
           "type": {
@@ -9611,14 +9577,6 @@
           },
           "description": "Untracked files left out to keep the read bounded."
         },
-        "untracked_uncounted": {
-          "required": false,
-          "type": {
-            "kind": "primitive",
-            "name": "uint32"
-          },
-          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
-        },
         "patch_page": {
           "required": false,
           "type": {
@@ -10902,14 +10860,6 @@
             "name": "uint32"
           },
           "description": "Untracked files left out to keep the read bounded."
-        },
-        "untracked_uncounted": {
-          "required": false,
-          "type": {
-            "kind": "primitive",
-            "name": "uint32"
-          },
-          "description": "Untracked text files whose lines additions leaves out: past the read's line-count budget (16 MiB of untracked text, in path order)."
         },
         "patch_page": {
           "required": false,
@@ -12987,22 +12937,6 @@
           },
           "description": "Pinned and custom sections keep a closed workspace (drawn dimmed) and an empty group."
         },
-         "host_group": {
-           "required": false,
-           "type": {
-             "kind": "primitive",
-             "name": "boolean"
-           },
-           "description": "A machine section made a remote group: it draws its header (the host's name and status) even when the sidebar is one list. Absent means false."
-         },
-         "host_group_opt_out": {
-           "required": false,
-           "type": {
-             "kind": "primitive",
-             "name": "boolean"
-           },
-           "description": "A person explicitly removed this machine's remote-group header; never set together with host_group. Absent means false."
-         },
         "extra": {
           "required": false,
           "type": {
@@ -13163,7 +13097,7 @@
               "name": "SidebarSectionSnapshot"
             }
           },
-          "description": "Sections in display order: {id, kind, title?, shows_title, region, look, arrangement, align, gap?, columns?, max_rows?, scroll, room?, order, keeps_closed, host_group?, host_group_opt_out?}; unknown keys are kept."
+          "description": "Sections in display order: {id, kind, title?, shows_title, region, look, arrangement, align, gap?, columns?, max_rows?, scroll, room?, order, keeps_closed}; unknown keys are kept."
         },
         "items": {
           "required": true,
@@ -41522,14 +41456,6 @@
             },
             "description": "The engine the app renders the tab with when the tab becomes an app-rendered (frontend) tab. Absent is the person's browser.defaultEngine setting: webkit for webkit, else cef (Chromium, the setting's default). A cmux-browser provider renders its own tabs and ignores it."
           },
-          "after": {
-            "required": false,
-            "type": {
-              "kind": "selector",
-              "resource": "tab"
-            },
-            "description": "A tab of the target pane the new tab goes right after, instead of the end of the pane's strip (tab-create-browser-after-v1). With no pane selector it names a tab of the pane the tab lands in; a tab of another pane is refused. An agent's cmux browser open with no place names its own latest tab in that pane, else the pane's selected tab."
-          },
           "width_px": {
             "required": false,
             "type": {
@@ -41604,14 +41530,6 @@
           "pane": "optional"
         },
         "fields": {
-          "after": {
-            "required": false,
-            "type": {
-              "kind": "selector",
-              "resource": "tab"
-            },
-            "description": "A tab of the target pane the new terminal goes right after, instead of the end of the pane's strip (tab-create-terminal-after-v1). With no pane selector it names a tab of the pane the tab lands in; a tab of another pane is refused. An agent's cmux tab create terminal or MCP tab_create_terminal with no place names its own latest tab in that pane, else the pane's selected tab."
-          },
           "created_by": {
             "required": false,
             "type": {

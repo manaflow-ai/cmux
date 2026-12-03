@@ -10,18 +10,14 @@
 #   dmg=          the cmux NEXT DMG: nightly (the NIGHTLY feed's newest, default), one https URL, or a local .dmg
 #                 (a branch build, for the after number)
 # The helper (scripts/measure/composer-drop-latency.swift) writes the movie with AVAssetWriter (H.264, 12 Mbit/s,
-# moving windows and text), and for each drop, all through the host's CuaDriver daemon (`cua-driver call`: it holds
-# Accessibility and Screen Recording on the GUI capture minis; the step's own process holds neither): finds the file's
-# item in a Finder window (revealed with `open -R`) in CuaDriver's accessibility tree, drags it in one `drag` call
-# onto the composer of a new agent chat, and polls CuaDriver stills of the cmux window as fast as it answers (the
-# sampling interval is in the result): chip_ms (the first frame where the attachment is drawn) and settle_ms (from
-# which the composer stays as it ends, poster included). `log stream` of the cmux process runs around every drop;
-# DROPLAT-TIMELINE lines give the drop's key log lines in ms from the release.
+# moving windows and text), and for each drop: finds the file's item in a Finder window (revealed with `open -R`) by
+# accessibility, drags it with HID mouse events onto the composer of a new agent chat, and reads the cmux window's
+# ScreenCaptureKit frames: chip_ms (the first frame where the attachment is drawn) and settle_ms (from which the
+# composer stays as it ends, poster included). `log stream` of the cmux process runs around every drop.
 # Prints DROPLAT <label> chip_ms <ms> settle_ms <ms> ...; report.json has every run, its frame timeline and the cmux
 # log lines of the drop's first 10 s; report.tgz adds screenshots (before, chip, settled) and the logs.
 # It removes what it made (the movies and their Desktop folder, the download, the helper); not the account's files.
-# Exit 0: every drop measured; 1: some not; 3: could not run (no GUI session, no CuaDriver or its grants, no download,
-# no helper).
+# Exit 0: every drop measured; 1: some not; 3: could not run (no GUI session, no download, no helper).
 set -uo pipefail
 cd "$(dirname "$0")/../.." || exit 3
 here="$PWD"
@@ -61,37 +57,6 @@ if ! session="$(python3 scripts/cmux-next/bench_launch.py session 2>&1)"; then
   exit 3
 fi
 
-# CuaDriver answers and holds both grants, before the build and the download (an ungranted Mac exits at once).
-cua="/Applications/CuaDriver.app/Contents/MacOS/cua-driver"
-[ -x "$cua" ] || cua="$(command -v cua-driver || true)"
-if [ -z "$cua" ] || [ ! -x "$cua" ]; then
-  facts "DROPLAT blocked: host preflight: CuaDriver is missing (no /Applications/CuaDriver.app, no cua-driver on PATH)"
-  exit 3
-fi
-realhome="$(python3 -I -c 'import os, pwd; print(pwd.getpwuid(os.getuid()).pw_dir)')"
-granted="$(env -u CFFIXED_USER_HOME HOME="$realhome" "$cua" call check_permissions '{}' 2>&1 | head -c 4000)"
-facts "DROPLAT cuadriver $cua $(printf '%s' "$granted" | tr '\n' ' ' | head -c 300)"
-if ! printf '%s' "$granted" | python3 -I -c '
-import json, sys
-def dig(o, k):
-    if isinstance(o, dict):
-        if k in o:
-            return o[k]
-        o = list(o.values())
-    for v in o if isinstance(o, list) else []:
-        hit = dig(v, k)
-        if hit is not None:
-            return hit
-    return None
-try:
-    reply = json.loads(sys.stdin.read())
-except ValueError:
-    sys.exit(1)
-sys.exit(0 if dig(reply, "accessibility") is True and dig(reply, "screen_recording") is True else 1)'; then
-  facts "DROPLAT blocked: host preflight: CuaDriver has no Accessibility or Screen Recording grant ($(printf '%s' "$granted" | tr '\n' ' ' | head -c 300))"
-  exit 3
-fi
-
 swiftc -O -swift-version 5 -o "$work/bin/droplat" scripts/measure/composer-drop-latency.swift 2>&1 | tail -n 30
 [ -x "$work/bin/droplat" ] || { echo "DROPLAT could not build the helper"; exit 3; }
 chmod 0755 "$work/bin" "$work/bin/droplat"
@@ -117,7 +82,7 @@ cmux_signing_runtime_guard || exit 3
 # The driver runs in the console session (the Desktop, Finder and the drag are that user's). The smoke launches cmux
 # from a fresh home and calls journey() once Home has rendered.
 cat >"$work/bin/journey.py" <<'PY'
-import json, os, pwd, re, shutil, socket, subprocess, sys, time
+import json, os, pwd, shutil, socket, subprocess, sys, time
 from pathlib import Path
 here, out, work, droplat, runs, seconds, size, dmg = sys.argv[1:9]
 sys.path.insert(0, os.path.join(here, "scripts", "ci"))
@@ -170,14 +135,8 @@ def log_lines(pid, since_unix, path):
         pass
     return lines
 
-KEY_LOG = re.compile(r"drag|drop|attach|poster|thumbnail|chip|composer|pasteboard|promise|upload|file|asset|video|movie", re.I)
-
-def drop(pid, label, file_path, report, target="middle"):
-    try:
-        subprocess.run(["open", "-R", str(file_path)], timeout=60)
-    except subprocess.TimeoutExpired:
-        # A busy Finder can take long to answer the reveal; the helper looks for the window itself.
-        print(f"DROPLAT-LOG {label}: open -R took over 60 s", flush=True)
+def drop(pid, label, file_path, report):
+    subprocess.run(["open", "-R", str(file_path)], timeout=30)
     time.sleep(2.5)  # harness: Finder opens the window and selects the item
     log_path = Path(out) / "logs" / f"{label}.ndjson"
     with open(log_path, "wb") as handle:
@@ -185,8 +144,8 @@ def drop(pid, label, file_path, report, target="middle"):
                                   stdout=handle, stderr=subprocess.DEVNULL, start_new_session=True)
         time.sleep(1.0)
         result_path = Path(out) / f"{label}.json"
-        done = subprocess.run([droplat, "drop", str(result_path), str(Path(out) / "shots"), str(pid), str(file_path), label, "20", target],
-                              timeout=420)
+        done = subprocess.run([droplat, "drop", str(result_path), str(Path(out) / "shots"), str(pid), str(file_path), label, "10"],
+                              timeout=180)
         stream.terminate()
         try:
             stream.wait(timeout=5)
@@ -199,14 +158,6 @@ def drop(pid, label, file_path, report, target="middle"):
     if result.get("mouse_up_unix"):
         result["log"] = log_lines(pid, result["mouse_up_unix"], log_path)
         result["log_count"] = len(result["log"])
-        # The drop's key log lines (drag, drop, attachment, poster, file reads) in ms from the release.
-        key = [line for line in result["log"] if line["ms"] >= -1000 and KEY_LOG.search(line["message"] + " " + line["category"])]
-        result["log_key"] = key[:200]
-        for line in key[:40]:
-            say(f"DROPLAT-TIMELINE {label} {line['ms']:+.1f}ms {line['subsystem']}/{line['category']}: {line['message'][:200]}")
-        if result["log"]:
-            last = result["log"][-1]
-            say(f"DROPLAT-TIMELINE {label} {len(result['log'])} lines, {len(key)} key, last at {last['ms']:+.1f}ms")
     report.setdefault("runs", []).append(result)
 
 def new_chat(socket_path):
@@ -224,7 +175,7 @@ def journey(process, socket_path, env, app, run_out, smoke_report):
     folder.mkdir(parents=True, exist_ok=False)
     made = []
     try:
-        base = folder / ".base.mov.tmp"  # a dot name: Finder does not show it, so only the movie under test is an item
+        base = folder / "base.mov.tmp"
         subprocess.run([droplat, "make", str(base), seconds, w, h], timeout=900, check=False)
         if not base.exists():
             say("DROPLAT blocked: could not make the movie")
@@ -237,21 +188,14 @@ def journey(process, socket_path, env, app, run_out, smoke_report):
             shutil.copyfile(base, path)
             made.append(path)
             new_chat(socket_path)
-            # NIGHTLY has two composers (the Chief page's and the agent chat's): alternate, so both get numbers.
-            target = ("chief", "agent")[index % 2]
-            if last is not None:
-                # Hide the last pass's movie under a dot name, so Finder shows one recording as on Leo's Desktop.
-                last.rename(folder / f".droplat-{last.name}")
-            drop(process.pid, f"fresh{index + 1}-{target}", path, report, target)
+            drop(process.pid, f"fresh{index + 1}", path, report)
             last = path
-        for again, target in ((1, "chief"), (2, "agent")):
+        for again in (1, 2):
             new_chat(socket_path)
-            drop(process.pid, f"same{again}-{target}", last, report, target)
+            drop(process.pid, f"same{again}", last, report)
     finally:
         (Path(out) / "droplat.json").write_text(json.dumps(report, indent=2, sort_keys=True))
-        # The helper hides a movie under a dot name while it pictures the folder; a stopped helper can leave it so.
-        # Finder writes .DS_Store into the folder it showed (this run made the folder, so its .DS_Store is ours too).
-        for path in made + [folder / f".droplat-{p.name}" for p in made] + [folder / ".base.mov.tmp", folder / ".DS_Store"]:
+        for path in made + [folder / "base.mov.tmp"]:
             try:
                 path.unlink()
             except OSError:

@@ -54,7 +54,7 @@ pub(crate) async fn write(
     anchor: &str,
     now: u64,
 ) -> Result<Option<Leftover>, String> {
-    let cwd = session.read_meta(|m| m.cwd.clone());
+    let cwd = session.meta().cwd;
     let (file, scratch) = file_of(hub, session, now);
     let anchor = anchor.to_owned();
     let cut = tokio::task::spawn_blocking(move || -> anyhow::Result<Option<Leftover>> {
@@ -114,6 +114,6 @@ pub(crate) async fn discard(leftover: &Leftover) {
     let _ = tokio::task::spawn_blocking(move || crate::home_fs::remove_file(path)).await;
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 #[path = "leftover_tests.rs"]
 mod tests;

@@ -241,9 +241,6 @@ SCOPES = (PKG + "/", "cmux-tui/", "webviews/")
 # The paths the trees hold: SCOPES and the Swift outside the macOS package some scanners judge (the visible-only
 # ratchet's Packages/Shared, Packages/iOS and cmux-next-ios; the App Store rules' cmux-next-ios).
 CHANGED_SCOPES = SCOPES + ("Packages/Shared/", "Packages/iOS/", "cmux-next-ios/")
-# Where a RATCHET_BASELINES row may name a file its scanner reads: CHANGED_SCOPES and the state-roots scanner's extra
-# scopes (its SCANNERS entry). ratchet_row_files puts those files in both trees so the row is judged against them.
-RATCHET_ROW_SCOPES = CHANGED_SCOPES + ("Packages/macOS/", SCRIPTS + "/")
 SWIFT_SCOPE = PKG + "/"
 # Files a scanner reads besides the changed ones: present in both trees, so they never differ.
 CONTEXT = (
@@ -256,8 +253,6 @@ CONTEXT = (
     "schemas/motion-scale/motion-scale.json",  # check-motion-tokens.py reads the scale's steps
     "backend/apps/api/wrangler.jsonc",  # check-build-spaces.py reads every Durable Object binding
     "backend/apps/api/src/build-space.ts",  # and its two lists of them
-    PKG + "/app-ffi-pin.json",  # check-app-ffi-manifest.py reads the pin
-    "scripts/ci/app_ffi_pin.py",  # through the one reader the re-pin uses
 )
 # The cloud API Worker's sources: only check-build-spaces.py reads them.
 BUILD_SPACES_SCOPE = "backend/apps/api/"
@@ -347,9 +342,6 @@ SCANNERS = (
     ("No Swift closed history (the daemon owns it, plans/cmux-next/reopen-closed.md 9)",
      ["/bin/bash", "{s}/check-no-swift-closed-history.sh", "{root}"], (PKG + "/",)),
     ("Tests inject their notification center", ["/bin/bash", "{s}/check-test-notification-centers.sh", "{pkg}"], (PKG + "/",)),
-    # Leo 2026-11-29: "this is lint level shit you would've seen block scompiles and thereforeshouldnt merge".
-    ("Test arguments read no main-actor value", ["python3", "-I", "{s}/check-test-arguments-isolation.py", "--root", "{root}"],
-     (PKG + "/", "Packages/Shared/", "scripts/cmux-next/check-test-arguments-isolation.py")),
     ("String tables (21 languages)", ["/bin/bash", "{s}/check-l10n.sh", "{root}"], (PKG + "/",)),
     ("Module resource bundles", ["/bin/bash", "{s}/check-module-resources.sh", "{pkg}"], (PKG + "/",)),
     ("Capability texts never say update the app", ["python3", "-I", "{s}/check-capability-text.py", "--root", "{root}"], ("cmux-tui/",)),
@@ -369,10 +361,6 @@ SCANNERS = (
     # Pure Python, no build: it reads the manifest and the pushed Swift files.
     ("Package dependency lists sorted",
      ["python3", "-I", "{s}/check-package-dependency-lists.py", "{pkg}/Package.swift"], (PKG + "/",)),
-    # 2026-11-29: #43444 ended the targets list `] + [appFFI, .plugin(...)]`, a shape the pin reader refuses; nothing
-    # on its pull request read it, and every FFI re-pin failed for five hours after it (run 46236175223).
-    ("Check the app FFI pin (manifest shape)", ["python3", "-I", "{s}/check-app-ffi-manifest.py", "{root}"],
-     (PKG + "/Package.swift", PKG + "/app-ffi-pin.json", "scripts/ci/app_ffi_pin.py")),
     # Dev builds do not intertwine (AGENTS.md "Dev builds are separate"): every Durable Object binding is classified
     # per build or account-wide, and no entry point or object reaches an object outside its build space.
     ("Build spaces (backend/apps/api/src/build-space.ts)",
@@ -614,44 +602,6 @@ def classic_ids_text(text: str) -> str:
 
 # A ratchet baseline whose key text has more than one written form: file -> {key column: its one form}.
 RATCHET_KEY_FORMS = {"classic-ids-baseline.tsv": {1: classic_ids_text}}
-# A ratchet baseline whose rows also live in an entry directory, one file per path (RFD 0212: two pushes that add rows
-# for different files no longer touch one file). The baseline's rows are its frozen file's plus every entry file's.
-RATCHET_ENTRY_DIRS = {"classic-ids-baseline.tsv": "classic-ids-baseline.d"}
-
-
-def ratchet_entry_texts(repo: Path, rev: str) -> dict[str, str]:
-    """{baseline name: the rows REV's RATCHET_ENTRY_DIRS files hold, joined}: one ls-tree and one batch read."""
-    out: dict[str, str] = {}
-    for name, folder in RATCHET_ENTRY_DIRS.items():
-        paths = [p for p in ls_tree(repo, rev, f"{SCRIPTS}/{folder}/") if p.endswith(".tsv")]
-        if not paths:
-            continue
-        try:
-            blobs = git_batch.cat_file(repo, [f"{rev}:{p}" for p in paths])
-        except git_batch.GitError as error:
-            raise CannotDecide(f"prepush-gate: {error}")
-        out[name] = "".join(_with_newline(blobs[f"{rev}:{p}"].decode(errors="replace"))
-                            for p in sorted(paths) if blobs.get(f"{rev}:{p}") is not None)
-    return out
-
-
-def _with_newline(text: str) -> str:
-    return text if not text or text.endswith("\n") else text + "\n"
-
-
-def fold_ratchet_entries(scripts_dir: Path) -> None:
-    """In SCRIPTS_DIR (a gate tree's own copy of the installed scripts), append each RATCHET_ENTRY_DIRS file's rows to
-    its baseline file and drop the folder, so the lowering and the scanners read one file, as before the split."""
-    for name, folder in RATCHET_ENTRY_DIRS.items():
-        entries = scripts_dir / folder
-        if not entries.is_dir():
-            continue
-        rows = "".join(_with_newline(f.read_text(encoding="utf-8")) for f in sorted(entries.glob("*.tsv")))
-        base = scripts_dir / name
-        if base.is_file() or rows:
-            base.write_text(_with_newline(base.read_text(encoding="utf-8") if base.is_file() else "") + rows,
-                            encoding="utf-8")
-        shutil.rmtree(entries)
 # Shrink-only baselines kept as a list of lines (path and the line's text): a push that fixes a listed site removes
 # its line, and the installed copy over both trees then reads the fix as "fixed, remove from the baseline", a new
 # finding (2026-11-17: the act-as-me consent card moved onto the shared dialog card and could not push). Each tree
@@ -871,17 +821,12 @@ def ratchet_row_files(repo: Path, base: str, head: str) -> list[str]:
         blobs = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in RATCHET_BASELINES for rev in (base, head)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
-    entries = {rev: ratchet_entry_texts(repo, rev) for rev in (base, head)}
     files: set[str] = set()
     for name, (keys, count) in RATCHET_BASELINES.items():
-        rows = [_ratchet_rows(_with_newline(blob.decode(errors="replace") if blob else "") + entries[rev].get(name, ""),
-                              keys, count, name)
-                for rev, blob in ((rev, blobs[f"{rev}:{SCRIPTS}/{name}"]) for rev in (base, head))]
+        rows = [_ratchet_rows(blob.decode(errors="replace"), keys, count, name) if blob else {}
+                for blob in (blobs[f"{rev}:{SCRIPTS}/{name}"] for rev in (base, head))]
         files.update(key[0] for key in rows[0].keys() | rows[1].keys() if rows[0].get(key) != rows[1].get(key))
-    # The scopes a ratchet's scanner reads, not just CHANGED_SCOPES: check-state-roots.sh's Classic ids check also
-    # reads Packages/macOS and scripts/cmux-next, so a row added there for an untouched script read as "no longer
-    # has ...: delete its row" (#62254, fast gates 140720698561: agent-conn-chaos/linux_daemon.py).
-    files = {p for p in files if p.startswith(RATCHET_ROW_SCOPES)}
+    files = {p for p in files if p.startswith(CHANGED_SCOPES)}
     try:
         present = git_batch.cat_file(repo, [f"{rev}:{p}" for p in sorted(files) for rev in (base, head)])
     except git_batch.GitError as error:
@@ -1820,14 +1765,12 @@ def lower_ratchet_baselines(repo: Path, rev: str, scripts_dir: Path, moved: dict
         texts = git_batch.cat_file(repo, [f"{rev}:{SCRIPTS}/{name}" for name in (*RATCHET_BASELINES, *LINE_BASELINES)])
     except git_batch.GitError as error:
         raise CannotDecide(f"prepush-gate: {error}")
-    entries = ratchet_entry_texts(repo, rev)
-    fold_ratchet_entries(scripts_dir)
     for name, (keys, count) in RATCHET_BASELINES.items():
         path = scripts_dir / name
         own = texts.get(f"{rev}:{SCRIPTS}/{name}")
         if not path.is_file() or own is None:
             continue
-        pushed = _ratchet_rows(_with_newline(own.decode(errors="replace")) + entries.get(name, ""), keys, count, name)
+        pushed = _ratchet_rows(own.decode(errors="replace"), keys, count, name)
         installed_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
         carried = carry_renamed_rows(installed_lines, moved or {},
                                      lambda line: _ratchet_rows(line, keys, count, name),

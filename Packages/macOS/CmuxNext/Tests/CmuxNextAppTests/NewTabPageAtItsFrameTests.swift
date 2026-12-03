@@ -1,7 +1,6 @@
 import AppKit
 @testable import CmuxNextAgentPane
 @testable import CmuxNextApp
-import CmuxNextControl
 import CmuxNextDaemon
 import CmuxNextTestSupport
 import Foundation

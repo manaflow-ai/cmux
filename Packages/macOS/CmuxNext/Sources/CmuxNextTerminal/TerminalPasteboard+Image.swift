@@ -1,6 +1,4 @@
 import AppKit
-import CmuxNextCompat
-import ImageIO
 import UniformTypeIdentifiers
 
 /// A clipboard image pasted into a terminal, as in the shipping cmux: when the
@@ -23,21 +21,12 @@ extension TerminalPasteboard {
 
     /// The image as file bytes and an extension: PNG or JPEG as is, any other
     /// image (TIFF from screenshots) converted to PNG.
-    /// Whether `contents` holds an image ``imageData(from:)`` can read, without encoding it.
-    nonisolated static func hasImageData(_ contents: TerminalPasteboardContents) -> Bool {
-        [contents.png, contents.jpeg, contents.tiff].contains { $0?.isEmpty == false }
-    }
-
-    /// The pasted image's bytes: its PNG or JPEG as copied, else its TIFF encoded as a PNG. That encode can wait
-    /// seconds on page-ins for a screenshot-sized TIFF (hang-watch 3cbda935f7), so a main-actor caller runs this
-    /// detached (`TerminalClipboardRequests`).
-    nonisolated static func imageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
+    static func imageData(from contents: TerminalPasteboardContents) -> (data: Data, fileExtension: String)? {
         if let data = contents.png, !data.isEmpty { return (data, "png") }
         if let data = contents.jpeg, !data.isEmpty { return (data, "jpg") }
         guard let tiff = contents.tiff, !tiff.isEmpty,
-              let source = CGImageSourceCreateWithData(tiff as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let data = image.pngData(), !data.isEmpty else { return nil }
+              let rep = NSBitmapImageRep(data: tiff),
+              let data = rep.representation(using: .png, properties: [:]), !data.isEmpty else { return nil }
         return (data, "png")
     }
 

@@ -77,7 +77,7 @@ pub(super) fn read_pins(file: &Path) -> anyhow::Result<BTreeSet<String>> {
 }
 
 /// `path` relative and `/`-separated, with no empty or `.` names; `..` is refused.
-pub(super) fn normalize(path: &str) -> Result<String, i32> {
+fn normalize(path: &str) -> Result<String, i32> {
     let names: Vec<&str> =
         path.split('/').filter(|name| !name.is_empty() && *name != ".").collect();
     if names.contains(&"..") {
@@ -183,11 +183,6 @@ impl Overlay {
                 bytes += size;
             }
         }
-        self.sync
-            .warmed
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend(picked.iter().copied());
         if !self.fetch.cache() {
             // A source on the machine's disk (a git object store) is warm already.
             return PinReport { files: picked.len() as u64, bytes, ..PinReport::default() };
@@ -250,7 +245,7 @@ impl Overlay {
     }
 
     /// The lower files at or under `path` (deleted ones left out), and their bytes.
-    pub(super) fn files_under(&self, path: &str) -> Result<(HashSet<u32>, u64), i32> {
+    fn files_under(&self, path: &str) -> Result<(HashSet<u32>, u64), i32> {
         let top = self.manifest.resolve(path).ok_or(ENOENT)?;
         let inner = self.lock();
         let check = !inner.whiteouts.is_empty();

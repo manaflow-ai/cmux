@@ -15,8 +15,8 @@
 #   host-built libcmux_mobile_ffi.so; no emulator runs here).
 #
 # - release (feat-cmux-next pushes and dispatches of the branch tip only):
-#   calls cmux-mobile-ffi-release.yml (workflow_call) with this run's id,
-#   source sha and checksum; it publishes the apple job's xcframework and bindings as the
+#   dispatches cmux-mobile-ffi-release.yml with this run's id, source sha and
+#   checksum; it publishes the apple job's xcframework and bindings as the
 #   prerelease cmux-mobile-ffi-<source sha> and pins it in
 #   Packages/Shared/CmuxMobileFFI, which ios/CmuxiOS links. The rust job checks
 #   the pin (scripts/cmux-next/check-mobile-ffi-pin.sh) on feat-cmux-next.
@@ -44,7 +44,6 @@ on:
       - "cmux-tui/crates/cmux-terminal-sizing/**"
       - "cmux-tui/crates/cmux-mobile-core/**"
       - "cmux-tui/crates/cmux-feed-push-core/**"
-      - "cmux-tui/crates/cmux-cloud-config/**"
       - "cmux-tui/crates/cmux-mobile-ffi/**"
       - "cmux-tui/crates/cmux-cloud-wire/**"
       # The rest of the published library's inputs (check-mobile-ffi-pin.sh --list-inputs).
@@ -59,12 +58,6 @@ on:
       - "schemas/ownership-mirror/**"
       - "backend/packages/ownership/src/**"
       - "backend/packages/ownership/scripts/export-mirror-vectors.ts"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - "scripts/ci/toolchain-r2.sh"
-      - "scripts/ci/warnings_policy.py"
-      - "scripts/cmux-next/check-mobile-ffi-pin.sh"
-      - "scripts/cmux-next/publish-mobile-ffi-repin.sh"
-      - "scripts/select-ci-xcode.sh"
   workflow_dispatch:
     inputs:
       ref:
@@ -83,8 +76,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   CARGO_TERM_COLOR: always
   # Every job installs the toolchain pinned in cmux-tui/rust-toolchain.toml.
   CMUX_MOBILE_FFI_CRATE: cmux-mobile-ffi
@@ -149,9 +142,7 @@ jobs:
 
       - name: Rust tests (fixtures included)
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
+        run: cargo test --locked -p cmux-terminal-sizing -p cmux-mobile-core -p cmux-mobile-ffi -p cmux-cloud-wire
 
   apple:
     name: apple (xcframework, Swift tests)
@@ -382,23 +373,6 @@ jobs:
         working-directory: cmux-tui/crates/cmux-mobile-ffi/swift
         run: |
           set -euo pipefail
-          # A pool Mac can lack the iOS runtime for the pinned Xcode, or hold it with no iPhone
-          # device (run 46481369884: "no available iPhone simulator"). Install the
-          # platform as ios-e2e.yml does, and create an iPhone on the newest iOS runtime when
-          # none exists, instead of failing the publish chain on the host it landed on.
-          xcrun simctl list runtimes available | grep -Eq '\biOS\b' || xcodebuild -downloadPlatform iOS
-          if ! xcrun simctl list devices available | grep -q 'iPhone'; then
-            read -r runtime devtype < <(xcrun simctl list -j runtimes devicetypes | python3 -c '
-          import json, sys
-          d = json.load(sys.stdin)
-          rts = [r for r in d["runtimes"] if r.get("isAvailable") and r.get("platform", r["name"]).startswith("iOS")]
-          phones = [t for t in d["devicetypes"] if t["name"].startswith("iPhone")]
-          rt = max(rts, key=lambda r: [int(x) for x in r["version"].split(".")])
-          ok = {t["identifier"] for t in rt.get("supportedDeviceTypes", [])} or {t["identifier"] for t in phones}
-          print(rt["identifier"], [t for t in phones if t["identifier"] in ok][-1]["identifier"])')
-            echo "no iPhone device; creating one: $devtype on $runtime"
-            xcrun simctl create "cmux-mobile-ffi-${GITHUB_RUN_ID}" "$devtype" "$runtime" >/dev/null
-          fi
           udid="$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
@@ -421,21 +395,6 @@ jobs:
           print("CmuxMobileFFI-Package" if "CmuxMobileFFI-Package" in schemes else "CmuxMobileFFI")
           ')"
           echo "simulator $udid, scheme $scheme"
-          # Boot the iPhone before xcodebuild does, three tries: CoreSimulator on a busy host can
-          # drop the boot ("Unable to boot the Simulator ... SimLaunchHostService: Connection
-          # invalid", exit 65 in 18 s), and xcodebuild never tries a second time. Between tries
-          # the device is shut down so the next boot starts clean.
-          booted=0
-          for try in 1 2 3; do
-            if xcrun simctl bootstatus "$udid" -b >/dev/null 2>&1; then booted=1; break; fi
-            echo "::warning::simulator $udid did not boot (try $try of 3); shutting it down and trying again"
-            xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
-            sleep $((try * 5))
-          done
-          if [[ "$booted" != 1 ]]; then
-            echo "::error::simulator $udid did not boot in 3 tries; the host's CoreSimulator is unwell" >&2
-            exit 1
-          fi
           xcodebuild test -scheme "$scheme" -destination "id=$udid" \
             -derivedDataPath "${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP}/dd-sim" CODE_SIGNING_ALLOWED=NO
 
@@ -455,7 +414,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: CmuxMobileFFIFFI.xcframework
-          retention-days: 7  # retention-class: publish
+          retention-days: 7
           path: |
             ${{ runner.temp }}/xcframework/CmuxMobileFFIFFI.xcframework.zip
             ${{ runner.temp }}/xcframework/SHA256SUMS
@@ -521,7 +480,6 @@ jobs:
       - name: Install cargo-ndk and Gradle
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install cargo-ndk --version "$CARGO_NDK_VERSION" --locked
           zip="$RUNNER_TEMP/gradle-$GRADLE_VERSION-bin.zip"
           curl --proto '=https' --tlsv1.2 -fsSL -o "$zip" \
@@ -534,7 +492,6 @@ jobs:
         working-directory: cmux-tui
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo build --locked -p "$CMUX_MOBILE_FFI_CRATE" --lib
           out="$RUNNER_TEMP/uniffi-kotlin"
           rm -rf "$out"
@@ -549,7 +506,6 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |
           set -euo pipefail
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo ndk -t arm64-v8a -t x86_64 --platform "$ANDROID_PLATFORM" -o "$RUNNER_TEMP/jniLibs" \
             build --locked --release -p "$CMUX_MOBILE_FFI_CRATE" --lib
           find "$RUNNER_TEMP/jniLibs" -type f -name '*.so' -print
@@ -601,7 +557,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-mobile-ffi-android
-          retention-days: 7  # retention-class: publish
+          retention-days: 7
           path: |
             ${{ runner.temp }}/aar
             ${{ runner.temp }}/jniLibs
@@ -609,35 +565,35 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: release
+    name: dispatch the release
     needs: apple
     # The branch tip only (no `ref` input): the tag names the commit this run is for.
     if: ${{ !cancelled() && needs.apple.result == 'success' && github.ref == 'refs/heads/feat-cmux-next' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && inputs.ref == '' }}
-    # Called in this run, not dispatched: `gh workflow run` spends the
-    # repository's shared Actions installation REST budget, which every base
-    # build found spent (HTTP 403 on all six tries, run 46205839614; a 404
-    # before the file was registered, run 46195253810). A local workflow_call
-    # needs no API call and no registration, and the called publish downloads
-    # this run's artifact without one.
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
+    timeout-minutes: 15
     permissions:
-      contents: read
-      actions: read
-    uses: ./.github/workflows/cmux-mobile-ffi-release.yml
-    with:
-      run_id: ${{ format('{0}', github.run_id) }}
-      source: ${{ needs.apple.outputs.source }}
-      checksum: ${{ needs.apple.outputs.checksum }}
-    # The base pin's push identity (repo-level, not signing material), and the
-    # FFI release App credentials by name only. A called workflow's secrets are
-    # what its caller passes; a passed name that the called job's own
-    # environment also holds takes that environment's value. This job has no
-    # environment and the credentials live only in ffi-release, so here they
-    # are empty: the value exists only inside the called publish and repin jobs,
-    # on feat-cmux-next (the environment's branch policy). Not passed, the
-    # called job's secrets.CMUX_FFI_RELEASE_APP_ID is "" and the publish fails
-    # with no app-id (runs 46247187514, 46298962770).
-    secrets:
-      CMUX_PR_AUTOFIX_APP_ID: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-      CMUX_PR_AUTOFIX_APP_KEY: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
-      CMUX_FFI_RELEASE_APP_ID: ${{ secrets.CMUX_FFI_RELEASE_APP_ID }}
-      CMUX_FFI_RELEASE_APP_KEY: ${{ secrets.CMUX_FFI_RELEASE_APP_KEY }}
+      actions: write
+    steps:
+      - name: Dispatch cmux-mobile-ffi-release.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          SOURCE: ${{ needs.apple.outputs.source }}
+          CHECKSUM: ${{ needs.apple.outputs.checksum }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # A shared-installation rate limit (HTTP 403/429, run 46197324033) is
+          # transient, and a base run cannot be rerun from a lane: retry it.
+          for attempt in 1 2 3 4 5 6; do
+            if out=$(gh workflow run cmux-mobile-ffi-release.yml --ref feat-cmux-next \
+              -f run_id="$GITHUB_RUN_ID" -f source="$SOURCE" -f checksum="$CHECKSUM" 2>&1); then
+              break
+            fi
+            echo "$out" >&2
+            if [ "$attempt" = 6 ] || ! grep -qE 'HTTP (403|429|5[0-9][0-9])|rate limit' <<<"$out"; then
+              exit 1
+            fi
+            sleep $((attempt * 30))
+          done
+          echo "dispatched cmux-mobile-ffi-release.yml for ${SOURCE:0:12} (checksum $CHECKSUM)" | tee -a "$GITHUB_STEP_SUMMARY"

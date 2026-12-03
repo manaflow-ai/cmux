@@ -207,7 +207,7 @@ async fn a_programs_fyi_rides_along_and_never_wakes_the_chat_at_its_deadline() {
     let program = || {
         let mut item = held("p1", "other", PromptClass::Fyi, at);
         item.from_session = None;
-        item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord").into();
+        item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord");
         item
     };
     assert!(program().rides_along());
@@ -215,7 +215,7 @@ async fn a_programs_fyi_rides_along_and_never_wakes_the_chat_at_its_deadline() {
     assert_eq!(program().expiry_due(), at + FYI_DEADLINE_MS, "it expires from the FYI deadline");
 
     let mut agent = held("a1", "other", PromptClass::Fyi, at);
-    agent.sender = relayed_sender("vm-2/lane-7", "vm-2/lane-7").into();
+    agent.sender = relayed_sender("vm-2/lane-7", "vm-2/lane-7");
     assert!(!agent.rides_along(), "an agent's FYI is not a program's");
     assert_eq!(agent.due(), at + FYI_DEADLINE_MS);
     let mut fire = program();
@@ -249,39 +249,6 @@ async fn a_programs_fyi_rides_along_and_never_wakes_the_chat_at_its_deadline() {
     assert!(tried(session), "the agent's overdue FYI was delivered");
 }
 
-/// A tool's info notice sent as an FYI on this machine (`acpmux send --notice --severity info
-/// --class fyi`, `tools/lane`'s co-owner note off a lane VM) rides along as a relayed program's
-/// does: an idle chat takes no turn for it. A warn or fire notice keeps its deadline.
-#[tokio::test]
-async fn a_tools_info_notice_fyi_rides_along_and_never_wakes_the_chat() {
-    use crate::prompt_class::FYI_DEADLINE_MS;
-    let at = now_ms().saturating_sub(FYI_DEADLINE_MS + 60_000);
-    let notice = |severity: &str| {
-        let mut item = held("n1", "lane", PromptClass::Fyi, at);
-        item.from_session = None;
-        item.tool_notice = Some(serde_json::json!({
-            "sender": "lane", "severity": severity, "title": "co-owner started"
-        }));
-        item
-    };
-    assert!(notice("info").rides_along());
-    assert_eq!(notice("info").due(), u64::MAX, "a tool's info FYI wakes no chat");
-    assert_eq!(notice("info").expiry_due(), at + FYI_DEADLINE_MS);
-    assert!(!notice("warn").rides_along(), "a warn notice keeps its deadline");
-    assert!(!notice("fire").rides_along(), "a fire notice keeps its deadline");
-    let mut result = notice("info");
-    result.class = PromptClass::Result;
-    assert!(!result.rides_along(), "only an FYI rides along");
-
-    let (hub, sessions) = hub_with_chats(&["lane-tool-notice"]);
-    let session = &sessions[0];
-    session.inbox().items.push(notice("info"));
-    assert_eq!(hub.inbox_deadline_sweep(), 0, "nothing expired");
-    review_after_restore(session);
-    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-    assert!(!tried(session), "a tool's info FYI woke the idle chat");
-}
-
 /// A program's FYI no notice ever took expires from its FYI deadline, as an agent's does: a chat
 /// that never wakes again keeps no program notices past the grace.
 #[tokio::test]
@@ -292,7 +259,7 @@ async fn a_programs_fyi_no_notice_took_expires_from_the_fyi_deadline() {
     let at = now_ms().saturating_sub(FYI_DEADLINE_MS + EXPIRE_AFTER_MS + 60_000);
     let mut item = held("p-old", "other", PromptClass::Fyi, at);
     item.from_session = None;
-    item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord").into();
+    item.sender = relayed_sender("vm-2/rfd-idle", "coord-host/coord");
     session.inbox().items.push(item);
     assert_eq!(hub.inbox_deadline_sweep(), 1, "the stale program notice expired");
     assert!(session.inbox().items.is_empty());

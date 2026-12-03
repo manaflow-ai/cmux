@@ -96,7 +96,7 @@ fn warm(root: &Path, remote: &str) -> Result<PathBuf, String> {
     home_fs::create_dirs(root).map_err(|e| format!("create {}: {e}", root.display()))?;
     let root = root.canonicalize().map_err(|e| format!("{}: {e}", root.display()))?;
     let key: String =
-        Sha256::digest(remote.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect();
+        Sha256::digest(remote.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect();
     let mirror = root.join(format!("{key}.git"));
     if mirror.join("HEAD").is_file() {
         git(&mirror, &["fetch", "-q", "--no-tags", "--filter=blob:none", "origin"])?;

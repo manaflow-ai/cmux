@@ -50,11 +50,6 @@ pub enum Reach {
     Read,
     /// GitHub answered no such repository for it, or the check failed.
     None,
-    /// GitHub answered 401: the token was revoked, expired, or replaced on the Mac.
-    Rejected,
-    /// GitHub answered 403 with `X-GitHub-SSO: required`: the token is not authorized for the
-    /// repository's organization (SAML single sign-on).
-    Sso,
 }
 
 impl Reach {
@@ -63,26 +58,15 @@ impl Reach {
     pub fn covers(self, op: GitOp) -> bool {
         match op {
             GitOp::Push => self == Self::Write,
-            GitOp::Read | GitOp::Unknown => matches!(self, Self::Write | Self::Read),
+            GitOp::Read | GitOp::Unknown => self != Self::None,
         }
     }
 }
 
-/// The most of a `gh api -i` answer the probe reads (a repository's JSON is a few KB).
-const PROBE_READ: u64 = 256 * 1024;
-
-/// `gh api -i repos/REPO` with the carried token, as a [`Reach`]: GitHub's status line and
-/// headers say why a token fails (revoked, SSO, no such repository), not only that it did.
+/// `gh api repos/REPO --jq .permissions.push` with the carried token, as a [`Reach`].
 pub fn probe(gh: &OsString, token: &str, repo: &str) -> Reach {
-    run_gh_i(gh, token, &format!("repos/{repo}")).map_or(Reach::None, |raw| reach_of_response(&raw))
-}
-
-/// `gh api -i PATH` with the carried token: the raw answer (headers, blank line, body) once gh
-/// finished inside [`PROBE_WAIT`]. gh exits non-zero on a 4xx and still prints it, so the exit
-/// status is not read.
-fn run_gh_i(gh: &OsString, token: &str, path: &str) -> Option<String> {
-    let mut child = cmux_process::Command::new(gh)
-        .args(["api", "-i", path])
+    let Ok(mut child) = cmux_process::Command::new(gh)
+        .args(["api", &format!("repos/{repo}"), "--jq", ".permissions.push"])
         .env("GH_TOKEN", token)
         .env("GH_HOST", HOST)
         .env("GH_PROMPT_DISABLED", "1")
@@ -94,63 +78,19 @@ fn run_gh_i(gh: &OsString, token: &str, path: &str) -> Option<String> {
         .stdout(cmux_process::Stdio::piped())
         .stderr(cmux_process::Stdio::null())
         .spawn()
-        .ok()?;
-    // The Child is owned here: a drop past the wait ends gh with it, and an unfinished gh is
-    // never read (the read would wait for it).
-    if !matches!(child.wait_timeout(PROBE_WAIT), Ok(Some(_))) {
-        return None;
-    }
+    else {
+        return Reach::None;
+    };
+    // The Child is owned here: a drop past the wait ends gh with it.
+    let ok = matches!(child.wait_timeout(PROBE_WAIT), Ok(Some(status)) if status.success());
     let mut out = String::new();
-    child.stdout.take()?.take(PROBE_READ).read_to_string(&mut out).ok()?;
-    Some(out)
+    if let Some(stdout) = child.stdout.take() {
+        let _ = stdout.take(64).read_to_string(&mut out);
+    }
+    reach_of(ok, &out)
 }
 
-/// A `gh api -i` answer split into status, headers and body.
-struct Answer {
-    status: u16,
-    headers: Vec<(String, String)>,
-    body: String,
-}
-
-impl Answer {
-    fn parse(raw: &str) -> Option<Self> {
-        let raw = raw.replace("\r\n", "\n");
-        let (head, body) = raw.split_once("\n\n").unwrap_or((raw.as_str(), ""));
-        let mut lines = head.lines();
-        let status = lines.next()?.split_whitespace().nth(1)?.parse().ok()?;
-        let headers = lines
-            .filter_map(|l| l.split_once(':'))
-            .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
-            .collect();
-        Some(Self { status, headers, body: body.to_owned() })
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
-    }
-
-    fn sso_required(&self) -> bool {
-        self.header("x-github-sso").is_some_and(|v| v.starts_with("required"))
-    }
-}
-
-/// A `gh api -i repos/REPO` answer as a [`Reach`].
-pub fn reach_of_response(raw: &str) -> Reach {
-    let Some(answer) = Answer::parse(raw) else { return Reach::None };
-    match answer.status {
-        200..=299 => {
-            let push = serde_json::from_str::<serde_json::Value>(&answer.body)
-                .ok()
-                .and_then(|v| v.pointer("/permissions/push")?.as_bool());
-            if push == Some(true) { Reach::Write } else { Reach::Read }
-        }
-        401 => Reach::Rejected,
-        403 if answer.sso_required() => Reach::Sso,
-        _ => Reach::None,
-    }
-}
-
-/// The probe's exit and output as a [`Reach`] (the older `--jq .permissions.push` form).
+/// The probe's exit and output as a [`Reach`].
 pub fn reach_of(ok: bool, out: &str) -> Reach {
     match (ok, out.trim()) {
         (true, "true") => Reach::Write,
@@ -159,57 +99,15 @@ pub fn reach_of(ok: bool, out: &str) -> Reach {
     }
 }
 
-/// What the carried login is, on GitHub's side, from `GET /user`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Health {
-    /// GitHub accepts it. `scopes` is a classic token's `X-OAuth-Scopes` (a fine-grained token
-    /// sends none).
-    Active { login: String, scopes: Option<Vec<String>> },
-    /// GitHub answered 401: revoked, expired, or replaced on the Mac.
-    Rejected,
-    /// No usable answer (offline, gh missing, GitHub busy).
-    Unknown,
-}
-
-/// A `gh api -i user` answer as a [`Health`].
-pub fn health_of(raw: &str) -> Health {
-    let Some(answer) = Answer::parse(raw) else { return Health::Unknown };
-    match answer.status {
-        200..=299 => {
-            let login = serde_json::from_str::<serde_json::Value>(&answer.body)
-                .ok()
-                .and_then(|v| v.get("login")?.as_str().map(str::to_owned))
-                .unwrap_or_default();
-            let scopes = answer.header("x-oauth-scopes").map(|v| {
-                v.split(',').map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned).collect()
-            });
-            Health::Active { login, scopes }
-        }
-        401 => Health::Rejected,
-        _ => Health::Unknown,
-    }
-}
-
-/// The next step for a token GitHub rejects, one line (the connect rule: every refusal says
-/// what to do next).
-const REJECTED_NEXT: &str = "sign in to GitHub again on your Mac (`gh auth login`) and start a new chat on this machine, or run `cmux github login forget` here to use the cmux GitHub App";
-
 /// The gh the probe runs: the store's, past the shim, else `gh` on PATH.
 pub fn probe_gh() -> OsString {
     if Path::new(STORE_GH).is_file() { STORE_GH.into() } else { "gh".into() }
 }
 
-/// What the carried login could not do, as the note's first sentence (with its next step when
-/// the state has one the person can take).
-pub fn cannot(reach: Reach, repo: &str) -> String {
+/// What the carried login could not do, as the note's first sentence.
+fn cannot(reach: Reach, repo: &str) -> String {
     match reach {
         Reach::Read => format!("your GitHub login can read {repo} but not push to it."),
-        Reach::Rejected => format!(
-            "GitHub rejected your GitHub login on this machine (revoked, expired or replaced): {REJECTED_NEXT}."
-        ),
-        Reach::Sso => format!(
-            "your GitHub login is not authorized for the single sign-on of the organization that owns {repo}: authorize it there in your GitHub settings (Applications, GitHub CLI), then try again."
-        ),
         Reach::Write | Reach::None => format!("your GitHub login can't reach {repo}."),
     }
 }
@@ -288,57 +186,9 @@ pub fn login_command(args: &[String]) -> u8 {
                 1
             }
         },
-        Some("check") => check(&home),
         Some(other) => {
-            eprintln!("cmux github login: unknown verb {other}; use status, check or forget");
+            eprintln!("cmux github login: unknown verb {other}; use status or forget");
             2
-        }
-    }
-}
-
-/// `cmux github login check`: asks GitHub whether the carried login still works, and says the next
-/// step when it does not (0 works, 3 rejected, 4 no answer, 1 no login or unreadable).
-fn check(home: &Path) -> u8 {
-    let token = match token(home) {
-        Ok(Some(token)) => token,
-        Ok(None) => {
-            println!(
-                "no carried GitHub login on this machine (git and gh use the cmux GitHub App)"
-            );
-            return 1;
-        }
-        Err(note) => {
-            eprintln!("cmux github login: {note}");
-            return 1;
-        }
-    };
-    let health =
-        run_gh_i(&probe_gh(), &token, "user").map_or(Health::Unknown, |raw| health_of(&raw));
-    match health {
-        Health::Active { login, scopes } => {
-            let who = if login.is_empty() {
-                "your GitHub login".to_owned()
-            } else {
-                format!("GitHub login {login}")
-            };
-            println!("{who} works on this machine");
-            if let Some(s) = scopes.filter(|s| !s.iter().any(|s| s == "repo")) {
-                println!(
-                    "its scopes ({}) leave out `repo`: pushes to private repositories use the cmux GitHub App",
-                    s.join(", ")
-                );
-            }
-            0
-        }
-        Health::Rejected => {
-            println!(
-                "GitHub rejected the carried login (revoked, expired or replaced): {REJECTED_NEXT}"
-            );
-            3
-        }
-        Health::Unknown => {
-            println!("could not reach GitHub to check the carried login; try again in a moment");
-            4
         }
     }
 }

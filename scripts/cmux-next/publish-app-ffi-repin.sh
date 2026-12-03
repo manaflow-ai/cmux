@@ -58,9 +58,6 @@ rate_limited() {
   error_lines "$1" | grep -qiE 'rate limit|abuse detection|submitted too quickly' && return 0
   [[ "$status" == 403 && "$(header "$1.headers" x-ratelimit-remaining)" == 0 ]]
 }
-# The job's deadline (JOB_END_EPOCH): no rate-limit wait sleeps into the runner's kill.
-[ -f "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh" ] && . "$(dirname "${BASH_SOURCE[0]}")/../ci/job_deadline.sh"
-type job_deadline_fits >/dev/null 2>&1 || job_deadline_fits() { return 0; }
 # rate_limit_wait HEADERS ATTEMPT: sets wait_s and wait_why for the next ask, or fails when the run's bound is spent
 # or the limit lifts after it.
 rate_limit_wait() {
@@ -90,10 +87,6 @@ rate_limit_wait() {
   fi
   if ((left <= 0 || wait_s > left)); then
     wait_why="$wait_why, past this run's ${rate_limit_max}s rate-limit wait (${waited}s waited)"
-    return 1
-  fi
-  if ! job_deadline_fits "$wait_s" "re-pin GitHub read ($wait_why)" 2>/dev/null; then
-    wait_why="$wait_why, past the job's deadline (JOB_END_EPOCH)"
     return 1
   fi
   echo $((waited + wait_s)) >"$rate_limit_waited"
@@ -189,7 +182,7 @@ same_inputs() { # same_inputs A B: exit 0 when the app FFI inputs of commits A a
 previous="$(remote_head "$branch")"
 # The pin at the re-pin branch's head (fetched, since its signed commit may be newer than this checkout).
 pr_pin="" pr_sum=""
-if [[ -n "$previous" ]] && git fetch --no-recurse-submodules --quiet --no-tags origin "$previous" 2>/dev/null; then
+if [[ -n "$previous" ]] && git fetch --quiet --no-tags origin "$previous" 2>/dev/null; then
   pr_dir="$(mktemp -d)"
   # A head without a canonical pin file (one from before the pin moved to app-ffi-pin.json) pins nothing here.
   if git show "$previous:$manifest" >"$pr_dir/Package.swift" 2>/dev/null &&
@@ -458,6 +451,16 @@ held_pr() {
     echo "#$number's head ${previous:0:12} conflicts with feat-cmux-next: moving it" >&2
     return 1
   fi
+  # A head far behind the tip is rebuilt at the tip on the newest release, not held. 2026-11-28: cmux#65686 sat at
+  # c55f0e5b, 53 commits behind feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the
+  # app FFI pin fell 251 min behind (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds:
+  # moving a head on every base commit is the cancel loop the hold exists to stop. An unreadable count holds.
+  local behind
+  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
+  if [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} )); then
+    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}): moving it" >&2
+    return 1
+  fi
   age="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous" --jq '(now - (.commit.committer.date | fromdateiso8601)) / 60 | floor')" || return 2
   [[ "$age" =~ ^[0-9]+$ ]] || return 2
   if (( age >= hold_min )); then
@@ -525,27 +528,9 @@ held_pr() {
   running="$(jq '[.[] | select(.status != "completed" and .conclusion == null)
     | select(.name | test("\\(advisory\\)$") | not)] | length' <<<"$head_runs")" || return 2
   [[ "$running" =~ ^[0-9]+$ ]] || return 2
-  # A head far behind the tip is rebuilt at the tip on the newest release when the drift broke it: a failed check of
-  # its own while others still run would otherwise keep it. 2026-11-28: cmux#65686 sat at c55f0e5b, 53 commits behind
-  # feat-cmux-next, its fleet compile red on the drift, and the hold kept it while the app FFI pin fell 251 min behind
-  # (goal cloud-merge-to-live-5min, bound 120). A few commits behind still holds: moving a head on every base commit
-  # is the cancel loop the hold exists to stop. An unreadable count holds. The count only moves a head past
-  # REPIN_BEHIND_MIN_AGE (its commit's age): feat-cmux-next took 111 commits from 05:00Z to 05:46Z on 2026-11-29, so
-  # 20 commits came every 8 minutes, and #66334 was moved at 04:11Z, 05:18Z, 05:22Z and 05:38Z ("b3d87ee6 is 33
-  # commits behind", 16 min after its push) before any head finished its app compile. A far-behind head with no
-  # failed check is not moved: it lands as it is. 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a at
-  # 07:55Z for "86 commits behind ... and 67 min old" while 249 of its 250 checks were green and its land was queued
-  # at that head; the land stopped head_moved and the app FFI pin sat 333 min behind (bound 120).
-  local behind
-  behind="$(git rev-list --count "$previous..$tip" 2>/dev/null)" || behind=""
-  if (( failed > 0 )) && [[ "$behind" =~ ^[0-9]+$ ]] && (( behind >= ${REPIN_BEHIND_MAX:-20} && age >= ${REPIN_BEHIND_MIN_AGE:-40} )); then
-    echo "#$number's head ${previous:0:12} is $behind commits behind feat-cmux-next (max ${REPIN_BEHIND_MAX:-20}), $age min old (min ${REPIN_BEHIND_MIN_AGE:-40}) and has $failed failed check(s) of its own: moving it" >&2
-    return 1
-  fi
   if (( failed > 0 && running > 0 )); then
     echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), $failed failed check(s) with $running still running; it moves once they finish or the hold ends"
     ask_compile "$number"
-    pulse_if_cheap_tier "$number"
     return 0
   fi
   if (( failed > 0 )); then
@@ -554,7 +539,6 @@ held_pr() {
   fi
   echo "kept #$number at ${previous:0:12}: pushed $age min ago (hold $hold_min min), no check failed; it lands first and its merge re-pins $TAG (app-ffi-repin.yml)"
   ask_compile "$number"
-  pulse_if_cheap_tier "$number"
 }
 # A kept head lands only after the build fleet's app compile of it (cmux-next/compile, the last required check), and
 # that compile is never asked for again once the head is kept. 2026-11-28: release run 46198581574 kept cmux#65686 at
@@ -574,32 +558,6 @@ stack_blocker_label() {
   gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$1/labels" -f 'labels[]=stack-blocker' -f 'labels[]=ready-to-land' \
     >/dev/null 2>&1 && return 0
   echo "::warning title=Re-pin label::could not add stack-blocker and ready-to-land to #$1; its compile waits as an ordinary PR's"
-}
-# The land tier (scripts/ci/head_tier.py) runs on a `ready-to-land` *labeled* event at the head: a later push to a
-# PR that already carries the label gets the cheap tier, which never runs cmux-next/compile ("No compile passed at
-# this head yet (cheap tier); this check runs when ready-to-land (or full-ci) is added at this head"). label_open_repin
-# adds nothing to a PR that has both labels, so every re-pin head after the first sat on the cheap tier until its
-# hold ended and the next release moved it: cmux#68891 was force-pushed nine times 2026-11-30 01:02Z..13:31Z and
-# never merged, and "Check the app FFI pin" stayed red on feat-cmux-next (hosted#1861, pin 521 min behind, bound 120).
-# Taking the label off and putting it back sends that event at the head. Plain gh, never gh_retry: a failed pulse is
-# a warning, not a stop of the pin (the label stays on either way, so the land's own pulse can still run it).
-pulse_land_label() {
-  gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$1/labels/ready-to-land" >/dev/null 2>&1 || true
-  if gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$1/labels" -f 'labels[]=ready-to-land' >/dev/null 2>&1; then
-    echo "pulsed ready-to-land on #$1 at ${2:0:12}: its land tier (cmux-next/compile) runs at this head"
-  else
-    echo "::warning title=Re-pin label::could not put ready-to-land back on #$1; its head waits on the cheap tier until land pulses it"
-  fi
-}
-# A kept head whose land tier never ran (cmux/land-tier still pending on the cheap tier) is pulsed too: the head the
-# hold keeps must be one that can land. A head whose land tier ran, or an unreadable status, is left as it is.
-pulse_if_cheap_tier() {
-  local desc
-  desc="$(read_api "repos/$GITHUB_REPOSITORY/commits/$previous/status" \
-    --jq '[.statuses[] | select(.context == "cmux/land-tier" and .state == "pending") | .description // ""][0] // ""' \
-    2>/dev/null)" || return 0
-  [[ "$desc" == "Cheap tier"* ]] && pulse_land_label "$1" "$previous"
-  return 0
 }
 label_open_repin() {
   local open_pr
@@ -661,7 +619,7 @@ for file in "$pin_file" "$manifest"; do
   if ! git diff --quiet "$tip" -- "$file"; then put_file "$file"; fi
 done
 [[ "$pin_commit" =~ ^[0-9a-f]{40}$ ]] || { echo "::error::no signed pin commit" >&2; exit 1; }
-git fetch --no-recurse-submodules --no-tags origin "$pin_commit"
+git fetch --no-tags origin "$pin_commit"
 # The re-pin PR is a stack blocker: every PR that needs the new FFI, and every app build, waits on it landing. The
 # `stack-blocker` label puts its Mac jobs on the nightly slot (scripts/ci/side_lane_placement.py STACK_SLOT) and ranks
 # them right after nightly in glaeda's runner hook, which reads labels from the event payload, so the label goes on an
@@ -686,7 +644,6 @@ if [[ -z "${GH_TOKEN:-}" ]]; then
   echo "::warning title=Open the re-pin pull request::the release App has no pull-requests permission; open $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/feat-cmux-next...$branch?expand=1"
   exit 0
 fi
-pulse_pr=""
 pr_number="$(gh_retry gh api "repos/$GITHUB_REPOSITORY/pulls?state=open&base=feat-cmux-next&head=${GITHUB_REPOSITORY%/*}:$branch" --jq '.[0].number // empty')"
 if [[ -n "$pr_number" ]]; then
   # A stale list may name a CLOSED PR; editing its title does not reopen it.
@@ -698,8 +655,6 @@ if [[ -n "$pr_number" ]]; then
   # now answers with "Projects (classic) is being deprecated", so the edit failed after the push (run 44655157417).
   gh_retry gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$pr_number" -f title="cmux-next: pin CCmuxAppFFI to $TAG" \
     -f body="$body" --jq '.number' >/dev/null
-  # This push moved an open PR's head: its labels were on before it, so the new head gets no `labeled` event.
-  pulse_pr="$pr_number"
 else
   url="$(gh_retry gh pr create --base feat-cmux-next --head "$branch" --title "cmux-next: pin CCmuxAppFFI to $TAG" --body "$body")"
   pr_number="${url##*/}"
@@ -718,12 +673,9 @@ for attempt in 1 2 3 4; do
     "$RUNNER_TEMP/repin-pr.json" >/dev/null || { echo "::error::re-pin PR is not open at the published head" >&2; exit 1; }
   if jq -e --arg sha "$pin_commit" '.head.sha == $sha' "$RUNNER_TEMP/repin-pr.json" >/dev/null; then
     echo "verified open re-pin pull request #$pr_number at $pin_commit"
-    # After GitHub reads the new head: a `labeled` event built before the sync would carry the old head's sha.
-    [[ -n "${pulse_pr:-}" ]] && pulse_land_label "$pulse_pr" "$pin_commit"
     exit 0
   fi
   (( attempt < 4 )) && sleep $((attempt * 15))
 done
 [[ "$(remote_head "$branch")" == "$pin_commit" ]] || { echo "::error::re-pin PR is not open at the published head" >&2; exit 1; }
-[[ -n "${pulse_pr:-}" ]] && pulse_land_label "$pulse_pr" "$pin_commit"
 echo "::warning title=Re-pin::#$pr_number is open, and $branch is at ${pin_commit:0:12}, but GitHub still reads the pull request's head as $(jq -r '.head.sha[:12]' "$RUNNER_TEMP/repin-pr.json"); its head sync lags the push"

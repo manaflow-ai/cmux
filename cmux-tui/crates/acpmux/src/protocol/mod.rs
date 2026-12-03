@@ -24,7 +24,7 @@ pub mod range;
 pub mod session;
 pub mod signature;
 pub mod sync;
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 mod tests;
 
 use std::collections::BTreeMap;
@@ -44,7 +44,7 @@ pub const IR_VERSION: &str = "1";
 /// Additive changes are announced by `features` and `capabilities` instead. A peer that sends no
 /// `abi` is read as 0 ([`peer_abi`]): an older build that degrades, never an error.
 /// `protocol::tests::abi_is_the_compat_files_newest_revision` keeps the two equal.
-pub const ABI: u32 = 3;
+pub const ABI: u32 = 2;
 
 /// The ABI a peer's initialize reply or hello names in `_meta.acpmux.abi`; 0 when it names none
 /// (a build from before the field), so callers degrade instead of failing.
@@ -379,7 +379,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_GITHUB_PR_STATE, Request),
         untyped(method::MUX_GITHUB_PR_WAIT, Request),
         untyped(method::MUX_GITHUB_READ, Request),
-        untyped(method::MUX_GITHUB_WRITE, Request),
         untyped(method::MUX_WORKTREE_REPORT, Request),
         untyped(method::MUX_WORKTREE_CLEAN, Request),
         untyped(method::MUX_WORKTREE_RESTORE, Request),
@@ -418,7 +417,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_SCORECARD, Request),
         untyped(method::MUX_SCORECARD_REPLAY, Request),
         untyped(method::MUX_SESSION_FILES, Request),
-        untyped(method::MUX_LAST_REPLIES, Request),
         untyped(method::MUX_PAUSED_FILES, Request),
         request::<events::EventsParams, events::EventsResult>(method::MUX_EVENTS),
         keyed::<params::AttachmentParams>(method::MUX_ATTACHMENT, Request),
@@ -675,6 +673,7 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped("_acpmux/peer_status", Request),
         untyped("_acpmux/host_health", Request),
         untyped("_acpmux/wireguard_admit", Request),
+        untyped("_acpmux/host_overload", Request),
         untyped("_acpmux/vm_host", Request),
         untyped("_acpmux/autocloud_enroll", Request),
         untyped("_acpmux/host_notice", Request),
@@ -712,7 +711,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_CONSENT_SCREEN_AUTO, Request),
         untyped(method::MUX_MACHINE_ROUTES, Request),
         untyped(method::MUX_MACHINE_ROUTE_PROBE, Request),
-        untyped(method::MUX_MACHINE_ECHO, Request),
         untyped(method::MUX_SHARE_HOST_STATUS, Request),
         untyped(method::MUX_MACHINE_ENROLL, Request),
         untyped(method::MUX_MACHINE_JOIN_SSH, Request),
@@ -764,7 +762,6 @@ pub fn registry() -> Vec<MethodDecl> {
         untyped(method::MUX_CANCEL_REFUSED, Notification),
         untyped(method::MUX_UNSENT, Notification),
         untyped("_acpmux/lagged", Notification),
-        untyped(method::MUX_REWOUND, Notification),
         untyped(method::MUX_MACHINE_JOIN_PROGRESS, Notification),
         untyped(method::MUX_ADMISSION_WAITING, Notification),
         untyped(method::MUX_DISCONNECTED, ClientLocal),
@@ -850,9 +847,9 @@ pub(crate) fn merge_mux_meta(v: &mut Value, fields: Value) {
     if !mux.is_object() {
         *mux = json!({});
     }
-    // Moved, not cloned: `fields` is ours, and a clone of each value (a record's subagent events) was
-    // 310 MB of a 1 GB chat's load-time churn (dhat, `annotate_live`), freed at once.
-    if let (Some(dst), Value::Object(src)) = (mux.as_object_mut(), fields) {
-        dst.extend(src);
+    if let (Some(dst), Some(src)) = (mux.as_object_mut(), fields.as_object()) {
+        for (k, v) in src {
+            dst.insert(k.clone(), v.clone());
+        }
     }
 }

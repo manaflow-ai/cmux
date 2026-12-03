@@ -13,7 +13,7 @@ import WebKit
     /// A browser page left by a swipe or a tap keeps its picture on its card. The picture was
     /// taken only when the grid opened on the page itself, so a page left for another tab showed the
     /// blank globe in the grid (an off-screen web view takes no snapshot), or an older visit's page.
-    @Test(.timeLimit(.minutes(4))) func aBrowserLeftForAnotherTabKeepsItsPictureOnItsCard() async throws {
+    @Test func aBrowserLeftForAnotherTabKeepsItsPictureOnItsCard() async throws {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         let source = WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", sessions: AgentSessionDirectory(), clock: GridTestClock())
         source.paneFilter = PaneFilterSetting(defaults: nil)
@@ -28,14 +28,11 @@ import WebKit
         window.isHidden = false
         defer { window.isHidden = true }
         page.webView.loadHTMLString("<!doctype html><title>docs</title><body style='background:#e33'>docs", baseURL: nil)
-        // test: waits for the load itself, not a guess at how long it takes. WebKit starts its
-        // content process cold in a kit run of ~1,600 tests on one simulator; that start took past
-        // 20 s, then past 60 s (cmux#68439's ios fast verdict, run 46319844443: 74 s), and each
-        // clock bound turned a slow host into a red. The suite's time limit bounds a load that
-        // never comes; the time the page took is attached, so slowness is a number, not a red.
-        let loadStarted = ContinuousClock.now
-        while page.title != "docs" { try await Task.sleep(for: .milliseconds(20)) }
-        Attachment.record("WEBKIT_FIRST_LOAD \(ContinuousClock.now - loadStarted)\n", named: "webkit-first-load.txt")
+        // test: WebKit's load has no completion to await here; bounded by the clock, not a count of
+        // sleeps: a loaded simulator host took past 20 s to start WebKit's content process.
+        let loadDeadline = ContinuousClock.now + .seconds(60)
+        while page.title != "docs", ContinuousClock.now < loadDeadline { try await Task.sleep(for: .milliseconds(20)) }
+        try #require(page.title == "docs", "WebKit loaded the page")
         source.activate("t-docs")
         #expect(page.snapshot == nil)
 

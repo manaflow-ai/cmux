@@ -223,10 +223,7 @@ export function keysQuery(store: SettingsStore) {
 
 /** The old CLI login anchors include bare names that the Settings link registry cannot resolve. */
 export function modelConnectionFocus(focus: string | undefined | null): string | null {
-  return focus === "claude-login" ||
-    focus === "codex-login" ||
-    focus === "gemini-login" ||
-    focus === "antigravity-login"
+  return focus === "claude-login" || focus === "codex-login" || focus === "gemini-login"
     ? `models.connection.${focus}`
     : null;
 }

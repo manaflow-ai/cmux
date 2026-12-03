@@ -574,10 +574,6 @@ elif args[0] == "api":
         if state.get("jobs_read") == "fail":
             server_error()
         emit({"total_count": len(state.get("jobs", {}).get(run_id, [])), "jobs": state.get("jobs", {}).get(run_id, [])})
-    elif "DELETE" in args and "/labels/" in endpoint:
-        # The re-pin's ready-to-land pulse (publish-app-ffi-repin.sh pulse_land_label): off, then on again.
-        state.setdefault("unlabelled", []).append(endpoint.split("/labels/")[0].split("/")[-1]); save()
-        emit([])
     elif "POST" in args and endpoint.endswith("/labels"):
         # The re-pin PR's stack-blocker label (publish-app-ffi-repin.sh stack_blocker_label).
         names = [a.split("=", 1)[1] for a in args if a.startswith("labels[]=")]
@@ -603,10 +599,9 @@ elif args[0] == "api":
     elif endpoint.endswith("/status"):
         # A status given as a string is one "ci" context in that state; a list is [context, state] pairs.
         given = state.get("status", "pending")
-        # A pair may carry a third item, its description (cmux/land-tier's "Cheap tier: ...").
-        pairs = [("ci", given, "")] if isinstance(given, str) else [(tuple(p) + ("",))[:3] for p in given]
+        pairs = [("ci", given)] if isinstance(given, str) else [tuple(p) for p in given]
         emit({"state": given if isinstance(given, str) else "error",
-              "statuses": [{"context": c, "state": st, "description": d} for c, st, d in pairs]})
+              "statuses": [{"context": c, "state": st} for c, st in pairs]})
     elif "/commits/" in endpoint:
         import datetime
         at = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=state.get("head_age_min", 600))
@@ -659,8 +654,7 @@ class RePinPublication(unittest.TestCase):
                   jobs_read="ok", base_result="newer", base_enabled="true", pin_age_min=None,
                   unpinned_age_min=None, staged_on=None, base_checks=(), base_checks_read="ok", checks_read="ok",
                   rate_limits=(), wait_bound=None, pr_read="ok", fleet_verdict=None, fast_tier_verdict=None, head_runs=(),
-                  head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None,
-                  pr_labels=()):
+                  head_runs_read="ok", mergeable=None, behind=0, input_walk_hangs=False, env_extra=None, core_limit=None):
         step = pin_step(yaml.safe_load(workflow.read_text())["jobs"]["repin"])
         with tempfile.TemporaryDirectory() as temp:
             work = Path(temp)
@@ -741,7 +735,7 @@ class RePinPublication(unittest.TestCase):
                 "base_checks_read": base_checks_read, "checks_read": checks_read,
                 "rate_limits": [dict(rule) for rule in rate_limits], "pr_read": pr_read,
                 "head_runs": list(head_runs), "head_runs_read": head_runs_read,
-                "input_walk_hangs": input_walk_hangs, "behind": behind, "pr_labels": list(pr_labels)}))
+                "input_walk_hangs": input_walk_hangs, "behind": behind}))
             env = dict(os.environ, PATH=f"{bin_dir}:{os.environ['PATH']}", STATE=str(state_path),
                        GH_TOKEN="pr-token", APP_TOKEN="contents-token", READ_TOKEN="read-token", TAG=TAG, CHECKSUM="f" * 64,
                        BASE_TOKEN="base-token", BASE_PIN_ENABLED=base_enabled,
@@ -750,8 +744,7 @@ class RePinPublication(unittest.TestCase):
                        RUNNER_TEMP=temp, **({} if wait_bound is None else {"REPIN_RATE_LIMIT_WAIT_S": str(wait_bound)}),
                        **(env_extra or {}))
             result = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=work,
-                                    # 10 s timed out twice on a loaded PR-CI runner (8 cargo jobs beside it).
-                                    env=env, capture_output=True, text=True, timeout=60)
+                                    env=env, capture_output=True, text=True, timeout=10)
             state = json.loads(state_path.read_text())
             base_call = Path(temp) / "base-call"
             state["base_call"] = base_call.read_text().split() if base_call.exists() else None
@@ -803,54 +796,14 @@ class RePinPublication(unittest.TestCase):
         # Every PR that needs the new FFI waits on the re-pin landing: its CI ranks as a stack blocker (cmux#60275's
         # compile waited 69 min behind ordinary PR CI). The open PR is labelled before the push, a new one on create,
         # and a PR that has it already is not labelled again.
-        # The moved head's ready-to-land pulse after the push is a label call too (test_a_moved_re_pin_head_...).
         result, state = self.run_repin()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("labelled"), ["1", "1"])
-        self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"], ["ready-to-land"]])
+        self.assertEqual(state.get("labelled"), ["1"])
         result, state = self.run_repin(closed=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(state.get("labelled"), ["1", "2"])
         # ready-to-land with it: the PR-head compile does not start without it (land-judge on cmux#60965).
         self.assertEqual(state.get("label_names"), [["stack-blocker", "ready-to-land"]] * 2)
-
-    # hosted#1861, 2026-11-30: cmux#68891 was force-pushed nine times from 01:02Z to 13:31Z and never merged. Each new
-    # head reached a PR that already had ready-to-land, so it got only a `synchronize`, which head_tier.py gives the
-    # cheap tier until a `ready-to-land` *labeled* event at that head; cmux-next/compile sat "No compile passed at this
-    # head yet (cheap tier)", the hold ran out, the next release moved the head again, and "Check the app FFI pin" stayed
-    # red 521 min (bound 120). Docs: cmuxterm-hq docs/handbook/green-bot-repin-left-unmerged.md.
-    LAND_TIER_CHEAP = ["cmux/land-tier", "pending", "Cheap tier: the full tier runs when ready-to-land or full-ci is added"]
-
-    def test_a_moved_re_pin_head_gets_a_ready_to_land_event_of_its_own(self):
-        result, state = self.run_repin(pr_labels=("stack-blocker", "ready-to-land"))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertNotEqual(state["refs"]["app-ffi-repin"], "c" * 40)
-        self.assertEqual(state.get("unlabelled"), ["1"])
-        self.assertEqual(state.get("label_names", [])[-1], ["ready-to-land"])
-        self.assertIn("pulsed ready-to-land on #1", result.stdout)
-
-    def test_a_new_re_pin_pull_request_is_not_pulsed(self):
-        # Its labels go on right after create: that is the head's labeled event already.
-        result, state = self.run_repin(closed=True)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(state.get("unlabelled"), None)
-
-    def test_a_kept_head_still_on_the_cheap_tier_is_pulsed(self):
-        result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None),
-                                       status=[self.LAND_TIER_CHEAP], pr_labels=("stack-blocker", "ready-to-land"))
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("kept #1 at cccccccccccc", result.stdout)
-        self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-        self.assertEqual(state.get("unlabelled"), ["1"])
-
-    def test_a_kept_head_whose_land_tier_ran_is_not_pulsed(self):
-        for status in ([["cmux/land-tier", "success", "Full tier"]], [["cmux/land-tier", "pending", "Full tier: running"]]):
-            with self.subTest(status=status):
-                result, state = self.run_repin(head_age_min=20, checks=("success", "skipped", None), status=status,
-                                               pr_labels=("stack-blocker", "ready-to-land"))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state.get("unlabelled"), None)
 
     def test_closed_cached_pr_is_replaced_by_an_open_pr(self):
         result, state = self.run_repin(closed=True)
@@ -1108,28 +1061,10 @@ class RePinPublication(unittest.TestCase):
             # plan, a build fleet fetch fault) while its Mac and fleet compiles still ran; every pinned land stopped.
             "a failed check while others still run": {"checks": ("success", "failure", None)},
             "a failed commit status while a check still runs": {"checks": ("success", None), "status": "failure"},
-            # 2026-11-29: feat-cmux-next took 111 commits in 46 min, and #66334's head b3d87ee6 was moved for "33
-            # commits behind" 16 min after its push, its app compile still running: no head finished its CI.
-            "a young head far behind the tip, its checks still running": {"checks": ("success", None), "behind": 33},
         }
         for name, options in cases.items():
             with self.subTest(name):
                 result, state = self.run_repin(head_age_min=20, **options)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertIn("kept #1 at cccccccccccc", result.stdout)
-                self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
-                self.assertEqual(state["writes"], 0)
-
-    def test_an_old_head_far_behind_the_tip_with_no_failed_check_is_kept(self):
-        # 2026-11-29: re-pin run 46239943328 moved #66334 off 12ade50a for "86 commits behind ... and 67 min old"
-        # while 249 of its 250 checks were green and its land was queued at that head: the land stopped head_moved.
-        cases = {
-            "every check green": {"checks": ("success",) * 5},
-            "checks still running, none failed": {"checks": ("success", None)},
-        }
-        for name, options in cases.items():
-            with self.subTest(name):
-                result, state = self.run_repin(head_age_min=67, behind=86, **options)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIn("kept #1 at cccccccccccc", result.stdout)
                 self.assertEqual(state["refs"], {"app-ffi-repin": "c" * 40})
@@ -1167,8 +1102,7 @@ class RePinPublication(unittest.TestCase):
             # it for the 90 min hold while the app FFI pin sat 182 min behind.
             "a head that conflicts with the base": {"head_age_min": 20, "checks": ("success",), "mergeable": False},
             # 2026-11-28: #65686 sat 53 commits behind feat-cmux-next with its fleet compile red on the drift.
-            "a head 53 commits behind the tip": {"head_age_min": 45, "checks": ("success", "failure", None),
-                                                 "behind": 53},
+            "a head 53 commits behind the tip": {"head_age_min": 20, "checks": ("success",), "behind": 53},
         }
         for name, options in cases.items():
             with self.subTest(name):
@@ -1989,10 +1923,8 @@ class PortableUnitTests(unittest.TestCase):
                                                         "run_attempt": attempt}})
             self.assertIn(runner, ("cmux-linux", "cmux-gcp-nightly-x64"))
         self.assertFalse(job.get("continue-on-error", False))
-        # #66625: each suite sources cargo-mem-env.sh first, so the suite is the run's cargo test line.
-        suites = {(step.get("working-directory"), line.strip())
-                  for step in job["steps"] for line in step.get("run", "").splitlines()
-                  if line.strip().startswith("cargo test")}
+        suites = {(step.get("working-directory"), step.get("run"))
+                  for step in job["steps"] if step.get("run", "").startswith("cargo test")}
         self.assertEqual(suites, {
             ("cmux-tui", "cargo test -p cmux-layout-reducer --locked"),
             ("cmux-tui/crates/cmux-rd-ffi", "cargo test --locked"),

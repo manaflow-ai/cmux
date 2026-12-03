@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! Fuzz row g, g1: a prompt that comes while another prompt holds the chat's turn lock and has
 //! not shown its turn yet (`start_turn` runs after awaits) is accepted at once, queued next, not
 //! after that whole turn (`queue.rs` `queue_slot`, `Session::turn_claimed`).

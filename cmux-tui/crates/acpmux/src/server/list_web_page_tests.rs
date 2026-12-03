@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A whole session list goes to every connection in pages of at most [`MOST_LIST_REPLY_BYTES`]
 //! (`list_reply.rs`'s `LIST_PAGE_BYTES`), each with the `nextCursor` of the rest. On 2026-11-06
 //! one Mac (about 500 chats) sent a 24.8 MB `_acpmux/watch` list to a local Web connection

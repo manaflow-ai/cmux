@@ -23,9 +23,6 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
     // concurrency-allow: a short critical section over one optional flag, written once by the lane thread and read
     // once by the main thread, with no I/O under it.
     private let restoresPage = Mutex<Bool?>(nil)
-    /// The gate handed out while the lane had not answered (``initializeGate(_:)``): opened early when the answer is
-    /// a saved page. Main-thread state; the lane reaches it through `MainDelivery`.
-    @MainActor private var pendingGate: FirstFrameGate?
     private let locate: @Sendable () -> CEFRuntimeLayout?
     private let read: @Sendable (CEFRuntimeLayout) -> Void
 
@@ -51,28 +48,16 @@ public nonisolated final class CEFLaunchPrefetch: Sendable {
         work.post(.userVisible, mayBlock: .files) { [self] in
             let likely = likely()
             restoresPage.withLock { $0 = likely }
-            // The engine may already have asked (a loaded Mac's lane ran behind `finishLaunching`): its gate opens now.
-            if likely { MainDelivery().run { [self] in pendingGate?.open(); pendingGate = nil } }
             guard likely, let layout = locate() else { return }
             read(layout)
         }
     }
 
     /// What `CEFEngine.initializeAfter` gets: nil (`CefInitialize` at once) when the last quit left a page on screen,
-    /// since that page is part of the first frame; `firstFrame` when it did not. When the lane has not answered yet, a
-    /// gate that opens with `firstFrame` or as soon as the lane finds a saved page, whichever is first: before, an
-    /// unanswered lane kept the first-frame gate, so on a loaded launch a restored chat's `CefInitialize` and framework
-    /// map waited behind the frame that chat is part of (a NIGHTLY cold chat open painted at 5,087 ms).
+    /// since that page is part of the first frame; `firstFrame` when it did not, or when the lane has not answered yet
+    /// (the base behaviour).
     @MainActor
     public func initializeGate(_ firstFrame: FirstFrameGate) -> FirstFrameGate? {
-        switch restoresPage.withLock({ $0 }) {
-        case true?: return nil
-        case false?: return firstFrame
-        case nil:
-            let either = FirstFrameGate()
-            firstFrame.whenOpen { [weak either] in either?.open() }
-            pendingGate = either
-            return either
-        }
+        restoresPage.withLock { $0 } == true ? nil : firstFrame
     }
 }

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! `usage_warnings`: the rules a session summary's `usageStats` breaks, under the configured
 //! thresholds. The numbers are the 2026-10-30 runaway deputies' (no cap, 290-330k context and
 //! more, 67-90 subagents an hour) against an ordinary capped lane.

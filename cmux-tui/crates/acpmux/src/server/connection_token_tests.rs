@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A connection's token (`_acpmux/connections/credential`, `_acpmux/connections/chatgpt.token`)
 //! is read only on a connection that proved the person, through the actual daemon dispatcher: an
 //! agent's connection with a proven caller session, one whose token proves nothing, and a bare
@@ -146,7 +145,7 @@ async fn a_cloud_key_is_checked_before_the_broker_relies_on_the_guest_to_accept_
 }
 
 #[tokio::test]
-async fn new_keys_wait_for_cloud_opt_in_and_openrouter_delivers_when_opted_in() {
+async fn new_keys_wait_for_cloud_opt_in_and_openrouter_never_delivers() {
     let home = tempfile::tempdir().unwrap();
     let path = home.path().join("model-key");
     let fixture = "fixture-api-key";
@@ -173,29 +172,24 @@ async fn new_keys_wait_for_cloud_opt_in_and_openrouter_delivers_when_opted_in() 
             .iter()
             .find(|row| row["id"] == id)
             .unwrap();
+        assert_eq!(row["serves_cloud"], false);
         let model = if provider == "openrouter" { "openrouter/default" } else { "default" };
         let request = json!({"id": id, "model": model});
-        if provider == "openrouter" {
-            // #69330: an OpenRouter key added with Cloud opted in serves Cloud at once.
-            assert_eq!(row["serves_cloud"], true);
-            let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
-            assert_eq!(credential["result"]["env"], json!({"OPENROUTER_API_KEY": fixture}));
-            continue;
-        }
-        assert_eq!(row["serves_cloud"], false);
         let refused = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request.clone()).await;
         assert_eq!(refused["error"]["data"]["reason"], "connections.not_cloud");
         assert!(!refused.to_string().contains(fixture));
-        let enabled = rpc
-            .call(
-                method::MUX_ACCOUNT_SET,
-                json!({"id": id, "instance": row["credential_instance"], "cloudUse": true,
-                       "keyRevision": row["key_revision"]}),
-            )
-            .await;
-        assert!(enabled.get("error").is_none(), "{enabled}");
-        let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
-        assert_eq!(credential["result"]["env"], json!({"GEMINI_API_KEY": fixture}));
+        if provider == "google" {
+            let enabled = rpc
+                .call(
+                    method::MUX_ACCOUNT_SET,
+                    json!({"id": id, "instance": row["credential_instance"], "cloudUse": true,
+                           "keyRevision": row["key_revision"]}),
+                )
+                .await;
+            assert!(enabled.get("error").is_none(), "{enabled}");
+            let credential = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, request).await;
+            assert_eq!(credential["result"]["env"], json!({"GEMINI_API_KEY": fixture}));
+        }
     }
 }
 
@@ -437,12 +431,6 @@ async fn claude_token_add_registers_a_reference_whose_value_only_the_person_read
     config.path = Some(dir.path().join("config.json"));
     config.profile_sources = crate::config::ProfileSources::none();
     config.profile_sources.cmux_json = Some(dir.path().join("cmux.json"));
-    // Anthropic is not reached (a port nothing listens on), so the fixture token saves, as a
-    // real one does when Anthropic does not answer; a networked host's 401 refused it.
-    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let nowhere = format!("http://{}", closed.local_addr().unwrap());
-    drop(closed);
-    let _anthropic = crate::key_check::test_base::set(&nowhere);
     let hub = hub_with_config(config);
     let mut cli = Rpc::connect(&hub, &Who::Bare).await;
     let rejected =
@@ -520,73 +508,4 @@ async fn subscription_device_methods_require_person_proof() {
         assert_ne!(reply["error"]["data"]["reason"], crate::hub::person::REASON);
         assert!(reply["error"].is_object());
     }
-}
-
-/// A ChatGPT connection that needs signing in again fails every credential read the same way.
-/// Each failure announced the connections, each note made the app's key sync read the credential
-/// again, and the two looped at the round trip (about 540 app requests a minute on Leo's Mac).
-/// Now only the first failure on a state announces it; reads on the same state send nothing.
-#[tokio::test]
-async fn a_credential_read_that_fails_again_on_the_same_state_announces_once() {
-    let home = tempfile::tempdir().unwrap();
-    let mut config = Config::default();
-    config.path = Some(home.path().join("config.json"));
-    config.profile_sources = crate::config::ProfileSources::none();
-    config.profile_sources.cmux_json = Some(home.path().join("cmux.json"));
-    let (routes, _) = crate::routes::places(&config);
-    let dir = routes.as_deref();
-    std::fs::create_dir_all(dir.unwrap()).unwrap();
-    let file = crate::routes::file_from_json(&json!({
-        "kind": "chatgpt-plan", "provider": "openai", "families": ["codex"],
-    }))
-    .unwrap();
-    let id = "chatgpt";
-    crate::routes::add(dir, id, &file, false).unwrap();
-    crate::routes::edit(dir, id, |file| {
-        file.cloud_enabled = Some(true);
-        Ok(())
-    })
-    .unwrap();
-    let hub = hub_with_config(config);
-    let mut changes = hub.subscribe_harness_changes();
-    let mut rpc = Rpc::connect(&hub, &Who::Person).await;
-    // Each read's announcement runs after its answer: wait for it before the next read.
-    let settled = || async {
-        // timeout: test-only bound on the announcement tasks.
-        tokio::time::timeout(Duration::from_secs(10), async {
-            while !super::connections::announce_scope().is_empty() {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("announcements settled");
-    };
-    let notes = |changes: &mut tokio::sync::broadcast::Receiver<Value>| {
-        let mut count = 0;
-        while let Ok(note) = changes.try_recv() {
-            count += usize::from(note.get(super::connections::CONNECTIONS_NOTE).is_some());
-        }
-        count
-    };
-    for read in 0..5 {
-        let reply = rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
-        assert!(
-            reply["error"]["message"].as_str().is_some_and(|e| e.contains("sign in")),
-            "{reply}"
-        );
-        settled().await;
-        assert_eq!(notes(&mut changes), usize::from(read == 0), "read {read}");
-    }
-    // A real change still announces, and a failure after it on its new state announces again.
-    crate::server::connections::announce_later(&hub);
-    settled().await;
-    assert_eq!(notes(&mut changes), 1);
-    crate::routes::edit(dir, id, |file| {
-        file.name = Some("Work ChatGPT".into());
-        Ok(())
-    })
-    .unwrap();
-    rpc.call(method::MUX_CONNECTIONS_CREDENTIAL, json!({"id": id})).await;
-    settled().await;
-    assert_eq!(notes(&mut changes), 1);
 }

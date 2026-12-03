@@ -42,7 +42,7 @@
             "tests/test_cargo_test_verdict.py", ".github/actions/cache-restore/", ".github/actions/cache-save/",
             "scripts/ci/cargo-lib-tests-at-once.sh", "scripts/ci/tests/cargo-lib-tests-at-once.test.sh",
             "scripts/ci/acpmux-tests-pr-deferred.txt",
-            "scripts/ci/cargo_target_strip.py", ".github/actions/mirror-checkout/"
+            "scripts/ci/cargo_target_strip.py"
           ]
         },
         "acpmux-sim": {
@@ -59,23 +59,14 @@
             "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh"
           ]
         },
-        "remote-web-interop": {
-          "name": "cmux remote web against the daemon",
-          "crates": ["cmux-tui/crates/cmux-remote-web", "cmux-tui/crates/cmux-remote"],
-          "inputs": [
-            "ghostty-next", "scripts/install-zig-ci.sh", "scripts/ci/init-submodule.sh", "scripts/ci/apt-ensure.sh",
-            "webviews/package.json", "webviews/bun.lock"
-          ]
-        },
         "acpmux-protocol-ir": {
           "name": "acpmux protocol IR is current",
           "crates": ["cmux-tui/crates/acpmux"],
-          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/", ".github/actions/mirror-checkout/"]
+          "inputs": ["scripts/cmux-next/cargo-locks.py", ".github/actions/cache-restore/"]
         },
         "remote-web-wasm": {
           "name": "cmux remote web wasm",
           "compile_only": true,
-          "binaries_only": true,
           "crates": ["cmux-tui/crates/cmux-remote-web"],
           "inputs": ["scripts/ci/apt-ensure.sh"]
         }
@@ -108,8 +99,7 @@
           "inputs": [
             "cmux-tui/bindings/", "cmux-tui/spec/", "ghostty", "ghostty-next", "scripts/install-zig-ci.sh",
             ".github/actions/ghostty-zig-packages/", ".github/actions/zig-global-cache/",
-            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh",
-            ".github/actions/cargo-build-r2/"
+            "scripts/ghostty-zig-version.sh", "scripts/ci/init-submodule.sh"
           ]
         }
       }
@@ -130,7 +120,6 @@
           ],
           "features": ["tailnet", "hub-carrier"],
           "inputs": [
-            ".github/actions/mirror-checkout/", ".cargo/config.toml",
             "scripts/ci/cmux-next-steps/daemon-test-give-the-generated-files-verdict.sh",
             "scripts/ci/cmux-next-steps/daemon-test-replay-the-seed-s-input-times.sh",
             "scripts/ci/job_input_fingerprint.py",
@@ -189,11 +178,6 @@
       "A pull request skips them unless it carries the full-ci label; the push that lands it runs them, and a red there",
       "names the pull requests in its range. affected_jobs.py check: the job's if: carries PR_SKIP_IF, a push starts its",
       "workflow on every path a pull request does, and nothing that needs it is skipped with it.",
-      "cmux-next-guards.yml pinned-asset-store is not listed (2026-11-30). It was Tier A, but a CEF pin is consumed by the",
-      "nightly the moment it lands, and the push never ran it: #68842 merged cef-158.0.0-cmux.56 with cmux.55's sha256 and",
-      "r2_key (its title said WIP), the job was skipped on the pull request (run 46354008868) and the feat-cmux-next push",
-      "6c64c4df226 has no run of it, so every nightly from 05:54Z built without Chromium and failed Verify third-party",
-      "notices. It changes nothing when no pin changed (one git diff, under a minute), so it runs on every pull request.",
       "cmux-next-guards.yml tooling-tests is not listed (2026-11-23). It was Tier A: 27 runs on 52 merged pull requests, 17",
       "with a red, 0 of them the pull request's own; 300 job-minutes; every red was the base's tests/test_ci_macos_stubs.py",
       "and scripts/measure tests. That no longer held: the job was red on feat-cmux-next from 2026-11-22 11:32Z for over a",
@@ -205,11 +189,12 @@
     ],
     "workflows": {
       ".github/workflows/cmux-next-guards.yml": {
-        "static-checks": "45 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 95 job-minutes; the miss is #65567 (2026-11-29): it moved the ghostty-next pin without its vt-link-graph.json and every nightly-next after it failed; workflow-start-lint now runs that step on a pull request whose diff moves the pin",
+        "static-checks": "45 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 95 job-minutes",
         "rust-notices-tree": "47 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 79 job-minutes",
         "ci-guard-group": "33 runs on 52 merged pull requests, 12 with a red, 1 of them the pull request's own (#46253): Tier B, fixed forward on the push; 814 job-minutes",
         "fast-check-route": "80 runs on 40 merged pull requests (11-25 timing feed), 11 red and 3 cancelled, 0 of them read by a job: it feeds only ci-guard-group and own-change-checks, both skipped on a pull request into feat-cmux-next without full-ci, so it skips with them; 1,115 runs in 5.1 h of 11-25 (timing feed 19:00Z..00:08Z, about 1,974 runner-min), each a runner start that decided nothing a job read",
-        "own-change-checks": "46 runs on 52 merged pull requests, 1 with a red, 1 of them the pull request's own (#46652): Tier B, fixed forward on the push; 253 job-minutes; the miss is #46652: 28 untranslated strings it added"
+        "own-change-checks": "46 runs on 52 merged pull requests, 1 with a red, 1 of them the pull request's own (#46652): Tier B, fixed forward on the push; 253 job-minutes; the miss is #46652: 28 untranslated strings it added",
+        "pinned-asset-store": "45 runs on 52 merged pull requests, 0 with a red, 0 of them the pull request's own; 43 job-minutes"
       },
       ".github/workflows/cmux-tui-spec.yml": {
         "acpmux-tests": "9 runs on 28 merged pull requests (their check runs, 11-15 to 11-23; the router skipped it on 20 more), 0 with a red, 0 of them the pull request's own; the timing feed for 11-13Z on 2026-11-23 has 111 runs on 96 open pull requests, 2,611 job-minutes (1,288 success, 554 failure, 769 cancelled, many at the 40 min cap), and of 14 reds sampled about 3 were the pull request's own (#52025, #52008, #47706): Tier B, fixed forward on the push; the post-merge batch (suite cmux-tui-spec) runs it. Off: repository variable ACPMUX_TESTS_ON_PULL_REQUESTS=on",

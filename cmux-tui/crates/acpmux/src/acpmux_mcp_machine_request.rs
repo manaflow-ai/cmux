@@ -25,12 +25,12 @@ const MAX_REPLY: u64 = 1 << 20;
 pub(super) fn tool() -> Value {
     json!({
         "name": NAME,
-        "description": "Ask for more vCPU or memory for THIS cmux Cloud machine (`cmux machine request`). Answers at once: fits (has it), grow (resizing now, in plan), over_plan (the plan's largest, and what lifts it), fanout (past 32 vCPU / 64 GiB: K machines made now, each id) or unavailable. Cloud machines only.",
+        "description": "Ask for more vCPU or memory for THIS cmux Cloud machine (`cmux machine request`). Answers at once: fits (has it), grow (resizing now, within the plan), over_plan (the plan's largest, and what lifts it), fanout (past 32 vCPU / 64 GiB: K machines made now, a handle with each id), or unavailable. Cloud machines only.",
         "inputSchema": {
             "type": "object",
             "properties": {
                 "vcpu": {"type": "integer", "minimum": 1, "description": "Total vCPUs wanted."},
-                "mem_gib": {"type": "integer", "minimum": 1, "description": "Memory GiB (default 2 per vCPU)."},
+                "mem_gib": {"type": "integer", "minimum": 1, "description": "Total memory GiB (default 2 per vCPU)."},
                 "fanout": {"type": "integer", "minimum": 1, "maximum": 64, "description": "Split over this many machines."},
                 "kind": {"type": "string", "enum": ["linux", "mac", "gpu"]},
                 "for": {"type": "string", "description": "What it is for."},
@@ -79,7 +79,7 @@ pub(super) async fn call(args: &Value) -> Value {
     }
 }
 
-pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result<Value, String> {
+async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result<Value, String> {
     let unreachable = || "this machine's cmux Cloud agent is not reachable".to_owned();
     let exchange = async {
         #[cfg(unix)]
@@ -105,9 +105,9 @@ pub(super) async fn ask_socket(socket: &std::path::Path, line: &Value) -> Result
     };
     tokio::time::timeout(ASK_BOUND, exchange)
         .await
-        .map_err(|_| "no answer from this machine's cmux Cloud agent in 90 s".to_owned())?
+        .map_err(|_| "the machine request had no answer in 90 s".to_owned())?
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "acpmux_mcp_machine_request_tests.rs"]
 mod tests;

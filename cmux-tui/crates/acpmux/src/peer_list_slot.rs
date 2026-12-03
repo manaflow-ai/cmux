@@ -52,6 +52,6 @@ impl Drop for ListSlot {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_list_slot_tests.rs"]
 mod tests;

@@ -96,8 +96,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   plan:
@@ -140,7 +140,7 @@ jobs:
         run: |
           for _ in 1 2; do
             shallow=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && shallow=--unshallow
-            timeout 110 git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
+            timeout 110 git fetch --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
           done
           exit 1
       # Reads on the route App's own budget, not the GITHUB_TOKEN every workflow in the repository shares
@@ -477,18 +477,9 @@ jobs:
         run: |
           for _ in 1 2; do
             shallow=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && shallow=--unshallow
-            timeout 110 git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
+            timeout 110 git fetch --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
           done
           exit 1
-      # The judge reads GitHub for up to an hour and git at the end (stuck_chain_start's first-parent range), so it
-      # runs from a hard-linked copy under runner.temp, which no pool prune empties: judge job 141999376613 (ovh-3-3,
-      # 2026-11-30 16:42Z) found its whole checkout gone 16 min in, under a disk-floor prune, and died with "fatal: not
-      # a git repository"; the next tick then started a full batch again (about 1.3k runner-min).
-      - name: Copy the checkout out of the pool prune's reach
-        timeout-minutes: 2
-        run: |
-          # runner.temp is fresh per job; same filesystem as the workspace, so hard links cost no disk
-          cp -al . "$RUNNER_TEMP/judge-root"
       # Reads on the route App's own budget, not the GITHUB_TOKEN every workflow in the repository shares
       # (cmux-next-quality-report.yml does the same); the script falls back to GITHUB_TOKEN when it is spent.
       - name: Mint the cmux-bot read token
@@ -563,11 +554,8 @@ jobs:
           POST_MERGE_GALLOP: ${{ vars.POST_MERGE_GALLOP }}
           # 0: a culprit's confirm round renders again even when the same round already finished (earlier_confirm_round).
           POST_MERGE_CONFIRM_REUSE: ${{ vars.POST_MERGE_CONFIRM_REUSE }}
-          # 0: a culprit's confirm round starts all its runs at once; else red-1/green-1 first, the rest once they agree.
-          POST_MERGE_CONFIRM_STAGED: ${{ vars.POST_MERGE_CONFIRM_STAGED }}
           # Daily probe cap per suite job (job_probes_per_day): over it a red is named only, no new bisect. 0: no cap.
           POST_MERGE_JOB_PROBES_PER_DAY: ${{ vars.POST_MERGE_JOB_PROBES_PER_DAY }}
-        working-directory: ${{ runner.temp }}/judge-root
         run: |
           python3 scripts/ci/post_merge_batch.py judge --branch "$BRANCH" --mode "$MODE" --sha "$GITHUB_SHA" \
             --run-id "$GITHUB_RUN_ID" --suite "$SUITE" --job "$JOB" --only "$ONLY" --probe-sha "$PROBE_SHA" \
@@ -585,7 +573,6 @@ jobs:
           GH_READ_TOKEN: ${{ (steps.read-token-bot.outputs.token || steps.read-token.outputs.token) }}
           NEXT_POST_MERGE_WINDOW_MINUTES: ${{ vars.NEXT_POST_MERGE_WINDOW_MINUTES }}
           NEXT_POST_MERGE_EVERY_MERGES: ${{ vars.NEXT_POST_MERGE_EVERY_MERGES }}
-        working-directory: ${{ runner.temp }}/judge-root
         run: |
           python3 scripts/ci/post_merge_batch.py tick --branch "$GITHUB_REF_NAME" --self-run-id "$GITHUB_RUN_ID"
 
@@ -625,7 +612,7 @@ jobs:
         run: |
           for _ in 1 2; do
             shallow=""; [ "$(git rev-parse --is-shallow-repository)" = true ] && shallow=--unshallow
-            timeout 110 git fetch --no-recurse-submodules --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
+            timeout 110 git fetch --quiet --no-tags --filter=blob:none $shallow origin "$(git rev-parse HEAD)" && exit 0
           done
           exit 1
       # Reads on the route App's own budget, not the GITHUB_TOKEN every workflow in the repository shares
@@ -669,8 +656,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
@@ -689,8 +676,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
@@ -701,8 +688,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write

@@ -167,6 +167,6 @@ fn header_time(file: &File) -> Option<i64> {
         })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "terminal_tests.rs"]
 mod tests;

@@ -39,9 +39,7 @@ import sys
 # The path rules live in docs/benches/relevance-map.toml's [[live_rule]] table, the same map `cmux-bench for-paths`
 # reads (one table, two consumers); the block below is generated from it and a test fails when they differ.
 # ---- generated from docs/benches/relevance-map.toml [[live_rule]] by `cmux-bench for-paths --write` ----
-# Packages/Shared/CmuxMobileFFI is the iPhone app's pinned FFI package (ios/CmuxiOS/Package.swift is its only user; no Mac
-# app target, Packages/macOS or project file names it), so its re-pin (mobile-ffi-pin.json, Package.swift) needs no Mac rebuild.
-IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFFI)/")
+IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS)/")
 # Folders and files that never ship in the app, checked before everything but IOS. images/ is the Cloud
 # machine image (its bot's image rolls); ci-target-graph.json is CI's test-target map. Root examples/ holds
 # sample extensions only a lint reads; cmux-tui/bindings/examples/ is built into the app, so the rule is anchored.
@@ -52,17 +50,7 @@ IOS = re.compile(r"^(ios|cmux-next-ios|Packages/iOS|Packages/Shared/CmuxMobileFF
 # their outputs are committed where the app reads them, cmux-icons.json, AgentBrandCatalog+Generated.swift, brand.rs)
 # and design pages. vault/ is the cmux-vault Go service (its own go.mod; the app's Rust uses cmux-vault-egress);
 # capture-scratch/ holds screenshot replay output. No Xcode phase, Package.swift resource or build script copies any of them.
-# Prototypes/UiLayerHost is the debug UI-shell host: it consumes CmuxNext's CmuxNextUi* library products (Packages/macOS/CmuxNext/Package.swift),
-# nothing in the app depends on it, so its Package.swift, Package.resolved and Resources/ are not the app's. The root .node-version* files are
-# the Node pin setup-node and scripts/ci read; no app target reads them.
-# CmuxNext's app-ffi-pin.json is the release the NEXT app build links its Rust FFI from (the repin bot, after a publish). The library
-# itself rides the commit that changed the FFI sources (hot_apply_ffi.py swaps it in from that release, not from this pin), so the repin
-# commit changes nothing a running app loads: with its checksum comment line in Package.swift (live_apply.py PIN_LINE) it needs no build.
-# Test sources never ship: a Go `*_test.go` file only `go test` compiles, and cmuxTests/ and cmuxUITests/ are the app's XCTest bundles
-# (test targets in the Xcode project, linked into no app target), so a landing that changes only them needs no new app.
-# The root matrix.json is the iOS/network reliability case list (id, axis, suite, test, asserts, gate, status): the tests and CI read
-# it; no Xcode phase, Package.swift resource, build script or include_str! does, so a change to it ships in no app.
-NOAPP_PATH = re.compile(r"^Packages/macOS/CmuxNext/app-ffi-pin\.json$|^Prototypes/UiLayerHost/|^\.node-version[^/]*$|(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|_test\.go$|^(cmuxTests|cmuxUITests)/|^matrix\.json$|\.gallery\.(ts|tsx|css)$|/gallery/")
+NOAPP_PATH = re.compile(r"(^|/)(docs?|plans|research|\.github|tests?|Tests|UITests|scripts|skills|release-notes|schemas|fixtures|bench|benchmarks|tools|build-fleet)(/|$)|^(web|backend|workers|services|images|examples|cmux-tui/relays|evals|dogfood|design|vault|capture-scratch)/|^Native/.+/evals/|^\.gitattributes$|(^|/)ci-target-graph\.json$|-gallery\.html$|(^|/)CHANGELOG|LICENSE|\.gitignore$|\.test\.(ts|tsx)$|\.gallery\.(ts|tsx|css)$|/gallery/")
 # clients/ts and config/vite-plus hold TypeScript that only the web bundles import (the Cloud page's wire types,
 # clients/ts/cloud/src/generated.ts) or lint with: nothing native reads them (cmux_next_route.py BUNDLE_INPUTS).
 WEB = re.compile(r"^(webviews|cmux-tui/frontends/web|clients/ts|config/vite-plus)/")
@@ -88,40 +76,31 @@ PATH_RULES = [
     (NOAPP_EXT, "no-app", None),
 ]
 # ---- end of generated live rules ----
-# The CCmuxAppFFI repin (scripts/cmux-next/repin-app-ffi.sh) rewrites app-ffi-pin.json and exactly one comment line of this
-# manifest, the pin's checksum, so SwiftPM re-reads the manifest. The pin json is a no-app path (relevance-map.toml
-# NOAPP_PATH); a manifest diff of only that line is too. Any other line in the manifest still rebuilds.
-FFI_MANIFEST = "Packages/macOS/CmuxNext/Package.swift"
-PIN_LINE = re.compile(r"^\s*//\s*app-ffi-pin-checksum:\s*[0-9a-f]{64}\s*$")
-# The Swift diff-line rules and the verdict order live in live-apply-rules.json beside this file, one copy: the
-# cmux-tui daemon's save router (`cmux live auto`, cmux-tui-core src/live_auto/rules.rs) reads the same file, and
-# the path rules above from the same [[live_rule]] table.
-RULES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "live-apply-rules.json")
-with open(RULES_FILE) as _rules_file:
-    RULES = json.load(_rules_file)
-COMMENT = re.compile(RULES["comment"])
-STORED = re.compile(RULES["stored"])
-FUNC = re.compile(RULES["func"])
-TYPE_DECL = re.compile(RULES["type_decl"])
+COMMENT = re.compile(r"^\s*(//|/\*|\*|\*/)")
+STORED = re.compile(r"^(\s*)(@\w+(\([^)]*\))?\s+)*((public|private|fileprivate|internal|package|open|final|static|nonisolated|lazy|weak|unowned|override)(\([^)]*\))?\s+)*(let|var)\s+\w+[^{]*$")
+FUNC = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|private|fileprivate|internal|package|open|final|static|class|override|mutating|nonisolated|required|convenience)(\([^)]*\))?\s+)*(func\s+\w+|init[?!]?\s*[(<]|subscript\s*[(<])")
+TYPE_DECL = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*((public|private|fileprivate|internal|package|open|final|indirect)\s+)*(struct|class|enum|actor|protocol|extension)\s+\w+")
 # A constant with an initializer that belongs to no instance: `static let x = ...` (any access, `nonisolated(unsafe)`
 # and the like) or a file-level `let x = ...` (indent 0). It changes no type's size, so a patch can carry it: the patch
 # defines the variable and its addressor, the app repoints the addressor, and every caller (patched or not) reaches the
 # patch's copy. Only `let`: a `static var` is state a patch would reset, and an instance property changes the layout.
-STATIC_LET = re.compile(RULES["static_let"])
-FILE_LET = re.compile(RULES["file_let"])
-ENTRY = re.compile(RULES["entry"])
+STATIC_LET = re.compile(r"^(\s*)(@\w+(\([^)]*\))?\s+)*((public|private|fileprivate|internal|package|open|final|nonisolated(\([^)]*\))?)\s+)*"
+                        r"(static|class)\s+((public|private|fileprivate|internal|package|open|final|nonisolated(\([^)]*\))?)\s+)*let\s+\w+[^{]*=")
+FILE_LET = re.compile(r"^((public|private|fileprivate|internal|package|nonisolated(\([^)]*\))?)\s+)*let\s+\w+[^{]*=")
+ENTRY = re.compile(r"^\s*(@\w+(\([^)]*\))?\s+)*@main\b")
 # The modules a patch can replace code in: the app's live code build makes every CmuxNext module's
 # symbols interposable (live_code_targets in scripts/live-code/lib/xcodebuild-args.sh: the
 # CmuxNext targets of Packages/macOS/CmuxNext/Package.swift, and MessagesLabHome, the Home transcript
 # CmuxNextHome links from Packages/Shared/CmuxMessagesLab), and the view shell's inject.sh patches
 # its own module. Third-party modules are linked into the app as they were built.
-LIVE_MODULE = re.compile(RULES["live_module"])
-LIVE_PACKAGE = re.compile(RULES["live_package"])
-SWIFT_MODULE = re.compile(RULES["swift_module"])
-CASE = re.compile(RULES["case"])
+LIVE_MODULE = re.compile(r"^(CmuxNext[A-Za-z0-9_]*|MessagesLabHome|ViewShell)$")
+LIVE_PACKAGE = re.compile(r"(?:^|/)Packages/macOS/CmuxNext/Sources/|(?:^|/)Packages/Shared/CmuxMessagesLab/Sources/MessagesLabHome/"
+                          r"|(?:^|/)Prototypes/ViewShell/Sources/")
+SWIFT_MODULE = re.compile(r"(?:^|/)Sources/([^/]+)/")
+CASE = re.compile(r"^ {4}(\t)?case\s+\w+|^\tcase\s+\w+")
 
 # Heaviest first: a change takes the verdict of its heaviest file.
-ORDER = list(RULES["order"])
+ORDER = ["rebuild", "swift-live", "daemon", "web-live", "strings", "ios-only", "no-app"]
 
 
 # The keyword and name of a type declaration (TYPE_DECL's line): `struct Reply`, `extension CloudWait.State`.
@@ -337,10 +316,6 @@ def classify(files, diffs, confined=None):
             reasons.setdefault(why, []).append(path)
 
     for status, path in files:
-        if status == "M" and path == FFI_MANIFEST and diffs.get(path) and all(PIN_LINE.match(d[1]) for d in diffs[path]):
-            # The FFI repin's one line in the manifest (see PIN_LINE): nothing a running app loads.
-            note("no-app", path)
-            continue
         rule = next((r for r in PATH_RULES if r[0].search(path)), None)
         if rule:
             note(rule[1], path, rule[2])
@@ -497,36 +472,20 @@ def with_kinds(lines, kinds):
             for sign, text, number in lines]
 
 
-def ffi_closure(repo):
-    """The app FFI archive's inputs and the folders under them Cargo never builds into it."""
-    from pathlib import Path  # noqa: PLC0415
-    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ci"))
-    import cmux_next_route  # noqa: PLC0415 - scripts/ci
-    root = Path(repo).resolve()
-    return {"inputs": list(cmux_next_route.app_ffi_inputs(root)),
-            "excluded": list(cmux_next_route.app_ffi_excluded(root))}
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", default=os.getcwd())
     parser.add_argument("--json", action="store_true")
-    parser.add_argument("--ffi-closure", action="store_true",
-                        help="print {inputs, excluded}: the paths the app FFI archive is built from "
-                             "(cmux_next_route.app_ffi_inputs, app_ffi_excluded), for the daemon's save router")
     parser.add_argument("--paths-from", help="classify STATUS<TAB>PATH lines by path alone; prints JSON")
     parser.add_argument("base", nargs="?")
     parser.add_argument("head", nargs="?")
     args = parser.parse_args(argv)
-    if args.ffi_closure:
-        print(json.dumps(ffi_closure(args.repo)))
-        return 0
     if args.paths_from:
         text = sys.stdin.read() if args.paths_from == "-" else open(args.paths_from).read()
         print(json.dumps(classify_paths(parse_name_status(text))))
         return 0
     if not (args.base and args.head):
-        parser.error("BASE and HEAD are required without --paths-from or --ffi-closure")
+        parser.error("BASE and HEAD are required without --paths-from")
     result = classify_range(args.repo, args.base, args.head)
     if args.json:
         print(json.dumps(result, indent=2))

@@ -77,8 +77,6 @@ or changes what moves, so the transcript still never shifts.
 | `--cmux-ease-settle` | `cubic-bezier(0.16, 1, 0.3, 1)` | a fold settling into its height |
 | `--cmux-ease-send` | `cubic-bezier(0.16, 1, 0.3, 1)` | a sent prompt's motion |
 | `--cmux-ease-stream` | the host's ease-out | the curve those words fade in on |
-| `--cmux-motion-morph` | the move step | the send slot turning Send into Stop and back; the button never moves |
-| `--cmux-ease-morph` | the host's ease-out | the curve that glyph turns on |
 
 A duration is 0 to 600ms (`150ms`, `0.15s`) or another motion token (`var(--cmux-motion-large)`). An
 easing is `cubic-bezier(x1, y1, x2, y2)` with x1 and x2 within 0 to 1, `linear`, `linear(...)` or

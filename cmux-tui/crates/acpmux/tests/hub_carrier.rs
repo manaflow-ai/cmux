@@ -2796,14 +2796,6 @@ async fn hub_carrier_a_pre_copied_chat_moves_only_its_tail_inside_the_freeze() {
     assert!(copied.bundle * 5 < whole.bundle, "the freeze's bundle is the tail: {copied:?}");
     assert!(copied.page_bytes * 5 < whole.page_bytes, "{copied:?} vs {whole:?}");
     assert!(copied.pages < whole.pages, "{copied:?} vs {whole:?}");
-    // The freeze's pages ride in the `move` body over the parked circuit
-    // (`hub/transfer_inline.rs`): zero page round trips inside it (before: one per file, 1 to 3
-    // between clouds, 105 ms each). The whole move, over the hub, still pages every one.
-    assert!(copied.pages >= 1, "{copied:?}");
-    assert_eq!(copied.page_reads, 0, "a page round trip inside the freeze: {copied:?}");
-    assert_eq!(copied.inline_pages, copied.pages, "{copied:?}");
-    assert_eq!(whole.page_reads, whole.pages, "{whole:?}");
-    assert_eq!(whole.inline_pages, 0, "{whole:?}");
     assert!(copied.carried_in_freeze * 5 < whole.carried_in_freeze, "{copied:?} vs {whole:?}");
     // A loose wall-clock bound (measured 132 ms): a freeze that waits on a timeout fails here.
     assert!(copied.freeze_ms < 5_000, "the pre-copied freeze took {} ms", copied.freeze_ms);
@@ -2811,9 +2803,31 @@ async fn hub_carrier_a_pre_copied_chat_moves_only_its_tail_inside_the_freeze() {
     assert!(copied.staged_carried >= whole.bundle / 2, "{copied:?} vs {whole:?}");
 }
 
-#[path = "hub_carrier/move_run.rs"]
-mod move_run;
-use move_run::{MoveRun, Way};
+/// How [`move_over_relay`] moves the chat.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// Whole, its control as op `move` to B's hook.
+    Whole,
+    /// Pre-copied, its control as op `move` to B's hook.
+    PreCopiedHub,
+    /// Pre-copied, its control from A's `_acpmux/transfer_hub` over B's parked stage circuit.
+    PreCopiedCircuit,
+}
+
+/// What one move over the relay measured, from its freeze (the begin) to its commit.
+#[derive(Debug)]
+struct MoveRun {
+    via: String,
+    dial_ms: Option<u64>,
+    bundle: u64,
+    pages: u64,
+    page_bytes: u64,
+    pages_ms: u64,
+    freeze_ms: u128,
+    carried_in_freeze: u64,
+    staged_carried: u64,
+    staging_ms: u128,
+}
 
 async fn move_over_relay(way: Way) -> MoveRun {
     let precopy = way != Way::Whole;
@@ -3077,8 +3091,6 @@ async fn move_over_relay(way: Way) -> MoveRun {
         dial_ms: moved_timings["dialMs"].as_u64(),
         bundle,
         pages: moved_timings["pages"].as_u64().unwrap_or(0),
-        page_reads: moved_timings["pageReads"].as_u64().unwrap_or(u64::MAX),
-        inline_pages: moved_timings["inlinePages"].as_u64().unwrap_or(0),
         page_bytes: moved_timings["pageBytes"].as_u64().unwrap_or(0),
         pages_ms: moved_timings["pagesMs"].as_u64().unwrap_or(0),
         freeze_ms: freeze.as_millis(),
@@ -3583,19 +3595,6 @@ fn hub_carrier_held_machines_resolve_host_names_through_the_address_book() {
     assert_eq!((keys, unlisted), (vec![key_a], Vec::<String>::new()));
 }
 
-/// `*` holds every machine the address book lists, each once, beside any named one.
-#[test]
-fn hub_carrier_held_star_is_every_machine_the_book_lists() {
-    use acpmux::hub_carrier::{held_machines, resolve_held};
-    let key_a = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=".to_owned();
-    let key_b = "AgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI=".to_owned();
-    let book = vec![(key_a.clone(), "lane-1".to_owned()), (key_b.clone(), "lane-2".to_owned())];
-    let entries = held_machines(Some("lane-1, *"));
-    assert!(entries.iter().any(|e| e == "*"));
-    let (keys, unlisted) = resolve_held(&entries, &book);
-    assert_eq!((keys, unlisted), (vec![key_a, key_b], Vec::<String>::new()));
-}
-
 /// RFD 0127 cut 3: health is link liveness plus a 1-RTT echo. With a kept circuit open, the link's
 /// age is a local read, and an echo is one stream open and one round trip through the real path;
 /// a machine that keeps no circuits answers it on a plain one.
@@ -3609,13 +3608,6 @@ async fn hub_carrier_health_is_link_age_and_a_one_round_trip_echo() {
     assert!(fixture.a.link_age(&fixture.b_key).is_some());
     assert!(started.elapsed() < Duration::from_millis(5), "a local read: {:?}", started.elapsed());
 
-    // The fixture's readiness dials opened the bulk circuit; an echo is cheap, so the first one
-    // opens the cheap circuit beside it, and every echo after rides that.
-    let first = within("the first echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
-    eprintln!(
-        "echo opening the cheap circuit: open {:?}, round trip {:?}",
-        first.open, first.round_trip
-    );
     let circuits = fixture.kept_circuits();
     let report = within("an echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
     eprintln!("echo on a kept circuit: open {:?}, round trip {:?}", report.open, report.round_trip);
@@ -3628,24 +3620,6 @@ async fn hub_carrier_health_is_link_age_and_a_one_round_trip_echo() {
         "echo on a plain circuit: open {:?}, round trip {:?}",
         report.open, report.round_trip
     );
-}
-
-/// RFD 0060 move 4's reading: N echoes on one stream ride the one kept circuit, each its own
-/// round trip in order, and the path the circuit runs on is named.
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn hub_carrier_echo_rounds_run_on_one_stream_of_the_kept_circuit() {
-    let _ = HERMETIC;
-    let fixture = kept_fixture(Duration::ZERO, true, true).await;
-    // The first echo opens the cheap circuit beside the fixture's bulk one.
-    within("the first echo", fixture.a.echo(&fixture.b_key)).await.unwrap();
-    let circuits = fixture.kept_circuits();
-    let rounds = within("50 echoes", fixture.a.echo_rounds(&fixture.b_key, 50)).await.unwrap();
-    assert_eq!(rounds.round_trips.len(), 50);
-    assert_eq!(fixture.kept_circuits(), circuits, "every echo rode the open circuit");
-    assert_eq!(fixture.plain_dials(), 0);
-    assert_eq!(rounds.paths, vec!["relay".to_owned()], "{rounds:?}");
-    let zero = within("a clamped echo", fixture.a.echo_rounds(&fixture.b_key, 0)).await.unwrap();
-    assert_eq!(zero.round_trips.len(), 1, "a count of 0 still runs one");
 }
 
 /// One cheap circuit per host pair: the acpmux peer link and its hub probe (two acpmux dials)

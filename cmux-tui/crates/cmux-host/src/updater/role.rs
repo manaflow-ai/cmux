@@ -1,4 +1,6 @@
-//! `updater` role, `cmux host update` verbs ([`super`]). Linux, root, image layout.
+//! The `updater` role and the `cmux host update` verbs: the system half of
+//! the self-update (see the module docs of [`super`]). Linux, root, the
+//! image's system layout only.
 
 use std::cell::Cell;
 use std::fs;
@@ -22,7 +24,6 @@ use super::resolve::{
     GuardStep, Resolved, guard_rollback_waits, resolve_with, timeout_rollback_waits,
 };
 use super::store::{self, STORE_DIR};
-use super::unread::{UNREAD_MAX_HOLD, UnreadHold};
 use super::{
     DOWNLOAD_DIR, Decision, Pending, Plan, clear_pending, decide, load_pending, load_state,
     off_reason, record_installed, record_rollback, save_pending, save_state,
@@ -38,48 +39,62 @@ pub(crate) use carrier_reads::carrier_input_idle_within;
 #[allow(unused_imports)]
 pub(in crate::updater) use carrier_reads::*;
 
-/// First check after `cmux host run`.
+/// The first check after `cmux host run` starts (a boot or an update's restart).
 const BOOT_DELAY: Duration = Duration::from_secs(30);
-/// Every 15 s (+[`JITTER`]): a fix reaches an idle machine in ~20 s. At 60 s
-/// the half-interval wait dominated publish-to-first-seen (23 builds,
-/// 2026-11-13: p50 65 s, 17 s floor). A look: GET of the ~2 KB uncached
-/// signed channel file, a signature check; logs only on change.
+/// Every 15 s while the machine runs (plus [`JITTER`]): a merged fix reaches
+/// an idle machine within about 20 s of the channel moving. The fleet's first
+/// machine on a new build waited half the interval on average, so at 60 s
+/// that wait was most of the published-to-first-seen stage (23 builds of
+/// 2026-11-13: p50 65 s over a 17 s floor). One check is a GET of the small
+/// signed channel file (about 2 KB; the CDN does not cache it, every GET
+/// reads the origin) and a signature check, no process but curl; it logs
+/// only when its outcome changes.
 const INTERVAL: Duration = Duration::from_secs(15);
-/// Waiting for a turn to end or a carrier detach: go within ~20 s of idle.
-/// The busy look is local (acpmux, admin channel).
-pub(crate) const BUSY_RETRY: Duration = Duration::from_secs(15);
-/// Max added per wait, drawn fresh ([`next_look`]), so machines started
-/// together don't look in step.
+/// An update waiting for a turn to end or a carrier session to detach looks
+/// again this soon, so it goes within about 20 s of the machine going idle,
+/// not up to a minute after. The busy look is local (acpmux and the session
+/// host's admin channel) and runs only while an update waits.
+pub(super) const BUSY_RETRY: Duration = Duration::from_secs(15);
+/// At most this much is added to each wait, a fresh draw each time
+/// ([`next_look`]), so machines that started together (spares restored from
+/// one snapshot, a fleet that restarted into one update) do not look in step.
 const JITTER: Duration = Duration::from_millis(3_750);
 
-/// [`BUSY_RETRY`] while waiting for idle, else [`INTERVAL`], plus jitter.
+/// How long the worker waits after a check that ended in `outcome` before it
+/// looks again: [`BUSY_RETRY`] while an update waits for idle, else
+/// [`INTERVAL`], plus `draw` folded into [`JITTER`].
 pub(super) fn next_look(outcome: &Outcome, draw: u64) -> Duration {
     let base = if matches!(outcome, Outcome::Busy(_)) { BUSY_RETRY } else { INTERVAL };
     base + Duration::from_millis(draw % (JITTER.as_millis() as u64 + 1))
 }
 
-/// Between looks on an unused machine (empty [`busy_sessions`]). Leo,
-/// 2026-11-27: "we defo dont wanna waste the freestyle vms TOO much". The
-/// provider pauses a VM after `idleTimeoutSeconds` (300 s) without traffic,
-/// so the 15 s GET kept idle VMs up for days (staging, 2026-11-27: 77
-/// running VMs with recent traffic, 23 of one team's 24 over a day old).
-/// `Resumed`, `Bound` or a channel change sends [`Msg::Check`] (look now);
-/// busy machines keep 15 s.
+/// Between looks on a machine nobody uses: no agent turn runs or waits and no
+/// carrier session is attached ([`busy_sessions`] answered empty). Leo,
+/// 2026-11-27: "we defo dont wanna waste the freestyle vms TOO much". Each
+/// [`INTERVAL`] look is a GET of the channel, outbound traffic, and the
+/// provider pauses a VM only after `idleTimeoutSeconds` (300 s) with none, so
+/// the 15 s look alone kept every idle machine that the platform did not pause
+/// itself running for days (staging, 2026-11-27: 77 running VMs showed
+/// traffic in the last 2 minutes, 23 of one team's 24 older than a day). This
+/// is longer than any provider idle timeout, so an idle machine goes quiet
+/// and pauses. A wake (`Resumed`), a bind (`Bound`) or a channel change sends
+/// [`Msg::Check`] and the worker looks at once, so a machine someone comes back
+/// to still takes a merged fix within seconds, and a busy machine keeps the
+/// 15 s look.
 pub(super) const IDLE_INTERVAL: Duration = Duration::from_secs(30 * 60);
 
-/// Network channel reads; only these keep a VM awake.
+/// Whether a look that ended in `outcome` read (or tried to read) the channel
+/// over the network: only those keep a VM awake.
 pub(super) fn read_channel_look(outcome: &Outcome) -> bool {
     matches!(
         outcome,
-        Outcome::Current(_)
-            | Outcome::Older
-            | Outcome::RolledBackBefore
-            | Outcome::Staged(_)
-            | Outcome::Failed(_)
+        Outcome::Current(_) | Outcome::Older | Outcome::RolledBackBefore | Outcome::Failed(_)
     )
 }
 
-/// Idle after a channel read: [`IDLE_INTERVAL`] + jitter; else [`next_look`].
+/// [`next_look`] for a machine the look after `outcome` found `idle`:
+/// [`IDLE_INTERVAL`] (plus [`JITTER`]) after a look that read the channel, so
+/// its GETs stop holding the VM awake; otherwise [`next_look`].
 pub(super) fn next_look_when(outcome: &Outcome, idle: bool, draw: u64) -> Duration {
     if idle && read_channel_look(outcome) {
         IDLE_INTERVAL + Duration::from_millis(draw % (JITTER.as_millis() as u64 + 1))
@@ -96,9 +111,11 @@ fn jitter_draw() -> u64 {
     hasher.finish()
 }
 pub(super) use super::gate::CONNECT_HOLD;
-/// Session hosts replay their journal before listening (minutes).
+/// The new build has this long to serve after its restart: a session host
+/// replays its journal before it listens (minutes for a large one).
 pub(super) const HEALTH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-/// Guard rolls back an unproven update this long after the flip.
+/// The previous build's guard runs this long after the flip, past the
+/// health check, and rolls back an update that never proved itself.
 const GUARD_AFTER_SECS: u64 = 20 * 60;
 const GUARD_UNIT: &str = "cmux-self-update-guard";
 const HOST_UNIT: &str = "cmux-host.service";
@@ -119,9 +136,11 @@ pub(super) enum Msg {
     Stop,
 }
 
-/// Role state ([`machine::State`]): stop count (a stale worker touches
-/// nothing, [`stopped`]; verbs never stop), [`Committing`], unrecorded
-/// holds. Locked per [`machine::step`].
+/// The role's state in this process ([`machine::State`]): the stop count (a worker whose
+/// generation it no longer is has been told to stop, also one that outlived its role's
+/// deadline, and touches nothing more, [`stopped`]; the `cmux host update` verbs run outside
+/// any worker and never stop), the commit section ([`Committing`]) and the holds the gate
+/// could not record. Locked only for one [`machine::step`].
 static ROLE: LazyLock<Mutex<machine::State>> = LazyLock::new(Mutex::default);
 
 /// Notified whenever a commit leaves its section.
@@ -135,14 +154,16 @@ fn role_step(event: Event) -> Verdict {
     step.verdict
 }
 
-/// Impossible verdict; caller plays safe.
+/// A verdict the machine never gives for `event`: logged, and the caller does the safe thing.
 fn unexpected(event: Event, verdict: Verdict) {
     log(&format!("the role machine answered {event:?} with {verdict:?}"));
 }
 
-/// [`machine::Commit::Held`] from a worker's last [`stopped`] look through
-/// flip and restarts; a stop waits it out (a rename, a few `--no-block`
-/// systemctl calls) before bumping. Left on drop, even on panic.
+/// The commit section ([`machine::Commit::Held`]): held from a worker's last [`stopped`] look
+/// through the flip and the queued restarts, and waited for by a stop before it bumps the
+/// count: once a stop returns, no worker flips or restarts anything; a stop that comes during
+/// one waits for it (a rename and a few `--no-block` systemctl calls). Left when dropped, also
+/// on a panic, as the mutex it replaces was still taken once poisoned.
 struct Committing {
     entered: bool,
 }
@@ -187,14 +208,25 @@ pub(super) fn wall_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// Starts/extends the connect hold ([`HoldKind::Resume`]: start, resume,
-/// restore; [`HoldKind::Connect`]: bind, carrier). Cloud's bind takes it
-/// before sending (`Bound` is late). In the state dir ([`Gate`]) for every
-/// flipper. False if a restart is pending (a bind leaves `bind.json`).
-/// Takes the gate flock: never call it,
-/// [`hold_if_paused`], [`flip_look`] or [`carrier_busy_from`] in
-/// [`Gate::run`]/[`flip_in_gate`] (deadlock); use `Inside::hold_connects(now)`.
-/// Unrecordable holds stay in [`ROLE`] (local flips wait; no bind).
+/// Starts (or extends) the connect hold now, as a hold of `kind`: a role
+/// start, a resume or a restore ([`HoldKind::Resume`]), a bind or a new
+/// carrier session ([`HoldKind::Connect`]). The Cloud role's bind takes it
+/// before the bind goes out, which the supervisor's `Bound` (an instance id
+/// change) does not see.
+///
+/// The hold lives in the state dir ([`Gate`]), so every process that flips or
+/// restarts the services sees it: this service's updater, the operator's
+/// `cmux host update check` and the guard. False when a restart of the
+/// service is pending: the caller's link would be cut, so a bind leaves
+/// `bind.json` for the restarted service, which clears the mark at its start.
+///
+/// It takes the gate's flock ([`super::gate::hold_connects`]): never call it
+/// (or [`hold_if_paused`], [`flip_look`], [`carrier_busy_from`]) inside
+/// [`Gate::run`] or [`flip_in_gate`], which would deadlock on that flock.
+/// Inside, use `Inside::hold_connects(now)`.
+///
+/// A hold the gate can't record is kept in this process ([`ROLE`]),
+/// and this process's flips wait for it; the caller then does not bind.
 pub(crate) fn hold_connects(paths: &Paths, kind: HoldKind) -> bool {
     hold_connects_at(paths, wall_ms(), kind)
 }
@@ -206,18 +238,6 @@ fn hold_connects_at(paths: &Paths, now: u64, kind: HoldKind) -> bool {
         Err(e) => {
             log(&format!("the connect hold was not recorded ({e}); this process holds it"));
             unrecorded_hold(now, kind);
-            false
-        }
-    }
-}
-
-/// [`super::gate::hold_pause_wake`] at `now`; failures kept locally.
-fn hold_pause_wake_at(paths: &Paths, now: u64) -> bool {
-    match super::gate::hold_pause_wake(paths, now) {
-        Ok(go) => go,
-        Err(e) => {
-            log(&format!("the pause-wake hold was not recorded ({e}); this process holds it"));
-            unrecorded_hold(now, HoldKind::Resume);
             false
         }
     }
@@ -244,7 +264,8 @@ fn unrecorded_left(now_ms: u64, honor: Honor) -> Option<Duration> {
     }
 }
 
-/// Flip's answer under the connect hold; retried as busy.
+/// What the flip answers when the connect hold is on: a bind or resume that
+/// came while the update downloaded or staged holds it too (it is retried as busy).
 fn connect_hold_busy(left: Duration) -> Outcome {
     Outcome::Busy(vec![format!("connect hold, {} s left", left.as_secs())])
 }
@@ -255,8 +276,9 @@ pub(super) fn held_outcome(paths: &Paths) -> Option<Outcome> {
     held_for(paths).map(connect_hold_busy)
 }
 
-/// `realtime - boottime` jumped since the last look (not a baseline, so
-/// small syncs never add up).
+/// One look at `realtime - boottime`: whether it moved by a restore's jump
+/// since the look just before (never a remembered baseline, so clock syncs
+/// that each move it less never add up to one), and it becomes the last.
 pub(super) fn restore_look(last: &mut Option<i128>, now: i128) -> bool {
     let restored = restored_between(*last, now);
     *last = Some(now);
@@ -266,18 +288,26 @@ pub(super) fn restore_look(last: &mut Option<i128>, now: i128) -> bool {
 /// `realtime - boottime` at the worker's last look ([`hold_after_restore`]).
 static CLOCK_OFFSET: Mutex<Option<i128>> = Mutex::new(None);
 
-/// `realtime - boottime` moved by a whole stop (a restore).
+/// Whether `realtime - boottime` moved from `before` to `now` by a whole stop:
+/// a snapshot restore, as the supervisor's clock-set wake counts one.
 pub(super) fn restored_between(before: Option<i128>, now: i128) -> bool {
     before.is_some_and(|before| {
         crate::agent::clock_set_wake(before, now) == crate::agent::Wake::ClockSet
     })
 }
 
-/// Connect hold for a snapshot restore `Resumed` hasn't reached (it waits on
-/// a metadata read; a new machine restores the bake's snapshot with its
-/// start hold expired; probe 2026-11-08: a flip 10 s after create cut the
-/// app's first link). For a boot clock that stops while stopped; one running
-/// through is [`hold_if_paused`]'s.
+/// Starts the connect hold for a snapshot restore the supervisor's
+/// `Resumed` has not reached yet. A new machine is a restore of the bake's
+/// snapshot, so the hold its role start set ran out long before. Its
+/// `Resumed` comes only after a metadata read, and this worker's next
+/// look could flip first (production probe, 2026-11-08: a new machine
+/// flipped 10 s after its create and the app's first link ended).
+///
+/// This covers a provider whose boot clock stops while the machine is
+/// stopped, and reads the clocks itself: the supervisor's record of the same
+/// clock set ([`crate::agent::PauseWatch::found`]) waits on its own dispatch.
+/// A boot clock that runs through the pause moves nothing here; the pause
+/// watch's record covers that ([`hold_if_paused`]).
 fn hold_after_restore(paths: &Paths) {
     #[cfg(target_os = "linux")]
     {
@@ -297,17 +327,24 @@ fn clocks() -> (i128, u64) {
     (crate::linux::boottime_ns(), wall_ms())
 }
 
-/// Last handled pause count ([`crate::agent::PauseWatch::pause_seq`]); set
-/// at role start, whose hold (or own-flip restart's 2-min mark) covers
-/// earlier pauses.
+/// The pause count ([`crate::agent::PauseWatch::pause_seq`]) this process's
+/// updater last handled, kept across its waits and checks. The role start
+/// takes the count then: a pause before it is covered by the start's hold
+/// (or, at the own flip's restart, which takes none, was in the two minutes
+/// the mark is good for, and a restore in them makes the start a cold one).
 static HANDLED: AtomicU64 = AtomicU64::new(0);
 
-/// Starts the connect hold at `now` if `watch` counted a pause past `handled`
-/// (taking it) or is still waking: the machine was paused, restored or
-/// forked. Reads the pause watch directly, not waiting for `Resumed` (after
-/// a wake and a metadata read): claimed spares flipped 1-184 s after create
-/// (chat probe, 17 of 45 runs, 2026-11-07 to 11-08). A count, not a time, so
-/// no pause between steps is missed.
+/// Starts the connect hold at `now` when `watch` counted a pause after the
+/// last one `handled` holds (which it then takes), or is still waking from
+/// one: the machine was stopped (paused, restored, forked).
+///
+/// The updater reads the supervisor's pause watch at its own steps rather
+/// than wait for the `Resumed` it leads to. That event comes after the
+/// watch's next wake and a metadata read, while this worker's wait or check
+/// ends at the resume itself: a claimed spare (a paused machine resumed)
+/// flipped 1 to 184 s after its create (production chat probe, 17 of 45
+/// runs, 2026-11-07 to 11-08). A count, not a time against the step's start,
+/// so a pause found between two steps is never missed.
 pub(super) fn hold_if_paused(
     paths: &Paths,
     watch: &crate::agent::PauseWatch,
@@ -317,7 +354,8 @@ pub(super) fn hold_if_paused(
     hold_if_paused_past(paths, watch, handled, None, now)
 }
 
-/// [`hold_if_paused`] minus `own` ([`own_wake_covers`])
+/// [`hold_if_paused`], where the pause `own` is the check's own wake
+/// ([`own_wake_covers`]) and starts no hold.
 fn hold_if_paused_past(
     paths: &Paths,
     watch: &crate::agent::PauseWatch,
@@ -328,15 +366,16 @@ fn hold_if_paused_past(
     if !paused_since(watch, handled, own, now) {
         return false;
     }
-    // Own wake (links hold for themselves); still paused for its person, a
-    // flip would restart its agent (gate::PAUSE_WAKE_HOLD).
-    hold_pause_wake_at(paths, now.1);
-    log("the machine was stopped (a pause or restore): no flip during the pause-wake hold");
+    // A stop is the machine's own wake (as a resume is): a person's link takes its own connect hold.
+    hold_connects_at(paths, now.1, HoldKind::Resume);
+    log("the machine was stopped (a pause or restore): no flip during the connect hold");
     true
 }
 
-/// [`hold_if_paused`]'s test minus `own` ([`own_wake_covers`]), no hold:
-/// safe in the gate flock ([`flip_in_gate`]).
+/// Whether `watch` counted a pause after the last one `handled` holds (which
+/// it then takes), or is still waking from one, other than the wake `own`
+/// ([`own_wake_covers`]); it starts no hold, so it can run inside the gate's
+/// flock ([`flip_in_gate`]).
 pub(super) fn paused_since(
     watch: &crate::agent::PauseWatch,
     handled: &AtomicU64,
@@ -352,12 +391,16 @@ pub(super) fn paused_since(
     counted || seen.waking(now.0)
 }
 
-/// Whether `seen` (at boot time `now_ns`) is still `own`, the wake a
-/// `--skip-resume-hold` check started in (the Scaler refresh's resume): the
-/// watch has not looked since, or counted exactly one pause, the one after
-/// `own`'s last look, and is not waking. A pause after any later look is a
-/// new stop (review F1 on ffbe82dc, #39366); one before the first look reads
-/// as the same wake.
+/// Whether `seen` (a look at boot time `now_ns`) is still the wake `own`,
+/// the watch as a `--skip-resume-hold` check found it at its start, still
+/// waking from the resume the Scaler's refresh made: the watch has not looked
+/// since (the same count and last look), or it counted exactly one pause
+/// since, that pause is the one after `own`'s last look (the gap the refresh's
+/// resume ended), and it has not been stopped again (it is not waking). A
+/// pause counted after any later look names that look, not `own`'s, so it is
+/// a new stop, whether or not the first look since counted one (review F1 on
+/// ffbe82dc, #39366). A new stop before that first look reads as the same
+/// wake (one gap to the watch; the check itself was stopped in it).
 pub(super) fn own_wake_covers(own: PauseSeen, seen: PauseSeen, now_ns: i128) -> bool {
     seen == own
         || (seen.pauses == own.pauses.saturating_add(1)
@@ -365,8 +408,10 @@ pub(super) fn own_wake_covers(own: PauseSeen, seen: PauseSeen, now_ns: i128) -> 
             && !seen.waking(now_ns))
 }
 
-/// A pause not `own` ([`hold_if_paused`]) or restore since `last`
-/// ([`restore_look`]) starts the connect hold; true if it did.
+/// The last look before a flip: a pause the watch counted or is waking from
+/// other than the check's own wake `own` ([`hold_if_paused`]), or a restore
+/// `realtime - boottime` shows from `last` to `offset_now` ([`restore_look`]),
+/// starts the connect hold. True when it did.
 pub(super) fn flip_look(
     paths: &Paths,
     watch: &crate::agent::PauseWatch,
@@ -385,7 +430,9 @@ pub(super) fn flip_look(
     paused || restored
 }
 
-/// A check's looks: record, handled count, last offset, watch at start.
+/// The pause and restore looks one check makes: the record it reads, the
+/// pause count it handled, its last `realtime - boottime` and the watch as
+/// the check found it at its start.
 pub(super) struct Looks<'a> {
     pub(super) watch: &'a crate::agent::PauseWatch,
     pub(super) handled: &'a AtomicU64,
@@ -405,11 +452,15 @@ impl Looks<'static> {
     }
 }
 
-/// Stops a check looks for before its flip and in its gate.
+/// The stops one check looks for before its flip and inside its gate.
 ///
-/// Review F1 of #39032 at 51f0d38f: with `--skip-resume-hold` the Scaler's
-/// refresh follows its own resume; that wake is no stop ([`own_wake_covers`]).
-/// A new pause or restore still stops the flip in the gate whatever `honor` is.
+/// Review F1 of #39032 at 51f0d38f: with `--skip-resume-hold`, the Scaler's
+/// refresh runs right after the resume it made, and the pause watch can still
+/// be waking from that resume (or count it) during the check. That is the
+/// wake whose hold the flag skips, so it is no stop ([`own_wake_covers`]). A
+/// new pause or restore during the check still is: a look before the gate
+/// that finds one starts a resume hold, which the flag would skip, so the
+/// stop is kept here and stops the flip inside the gate whatever `honor` is.
 pub(super) struct Stops<'l, 'a> {
     looks: &'l Looks<'a>,
     /// The wake the check's skipped resume hold covers.
@@ -419,7 +470,9 @@ pub(super) struct Stops<'l, 'a> {
 }
 
 impl<'l, 'a> Stops<'l, 'a> {
-    /// Under [`Honor::AllButResume`], a wake at start is the refresh's own.
+    /// At the check's start (boot time `now_ns`): with `honor`
+    /// [`Honor::AllButResume`] and the watch still waking, that wake is the
+    /// refresh's own.
     pub(super) fn new(looks: &'l Looks<'a>, honor: Honor, now_ns: i128) -> Self {
         let own =
             (honor == Honor::AllButResume && looks.start.waking(now_ns)).then_some(looks.start);
@@ -442,8 +495,9 @@ impl<'l, 'a> Stops<'l, 'a> {
         self.note(stop)
     }
 
-    /// In gate: a stop found earlier, or a pause/restore since; starts no hold
-    /// (flock held).
+    /// Inside the gate, after the carrier look: whether a look before found
+    /// a stop, or a pause or restore came since (its query can take
+    /// seconds). It starts no hold: the gate's flock is held.
     pub(super) fn in_gate(&self, offset_now: i128, now: (i128, u64)) -> bool {
         let paused = paused_since(self.looks.watch, self.looks.handled, self.own, now);
         let mut last = self.looks.offset.lock().unwrap_or_else(|e| e.into_inner());
@@ -459,8 +513,10 @@ impl<'l, 'a> Stops<'l, 'a> {
     }
 }
 
-/// An outside check's looks (`cmux host update check`): [`super::PAUSE_FILE`]
-/// reread each look, own count and restore look.
+/// The looks of a check outside the service's process (the operator's
+/// `cmux host update check`): the record the service's watch writes
+/// ([`super::PAUSE_FILE`]), read again at every look, with this check's own
+/// pause count and restore look, both taken at its start.
 pub(super) struct OtherLook {
     watch: crate::agent::PauseWatch,
     handled: AtomicU64,
@@ -496,7 +552,8 @@ fn wait_watching(paths: &Paths, rx: &Receiver<Msg>, d: Duration) -> bool {
     go_on
 }
 
-/// Hold left, with unrecorded ones; an unreadable gate: [`BUSY_RETRY`].
+/// How much of the connect hold is left now, with the holds this process
+/// could not record. A gate that can't be read holds for [`BUSY_RETRY`].
 pub(super) fn held_for(paths: &Paths) -> Option<Duration> {
     let now = wall_ms();
     let gate = Gate::new(paths).held_left(now).unwrap_or_else(|e| {
@@ -511,7 +568,8 @@ thread_local! {
 }
 
 thread_local! {
-    /// [`within`]'s deadline: kills a running GET.
+    /// The deadline of the step this thread runs ([`within`]): a GET still running
+    /// at it is killed.
     static DEADLINE: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
@@ -528,15 +586,18 @@ fn past_deadline() -> bool {
 }
 
 thread_local! {
-    /// [`commands_within`]'s deadline; else each command's own 60 s.
+    /// The deadline every `systemctl` and `systemd-run` this thread runs ends by
+    /// ([`commands_within`]); none outside it but each command's own 60 s.
     static COMMANDS_BY: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
 /// The longest any one `systemctl` or `systemd-run` may take.
 const COMMAND_LIMIT: Duration = Duration::from_secs(60);
 
-/// Kills `f`'s systemd commands at `deadline`, starts none past it: bounds the
-/// bind's flock wait ([`super::first_ready::RESTORE_BOUND`]).
+/// Runs `f` with every `systemctl` and `systemd-run` it runs ([`systemctl`],
+/// [`arm_guard`], [`restart_others`]) killed at `deadline`, and none started
+/// past it: the restore's step holds the restart gate's flock, which a bind
+/// waits on, at most until `deadline` ([`super::first_ready::RESTORE_BOUND`]).
 pub(super) fn commands_within<T>(deadline: Instant, f: impl FnOnce() -> T) -> T {
     let before = COMMANDS_BY.with(|d| d.replace(Some(deadline)));
     let out = f();
@@ -544,8 +605,10 @@ pub(super) fn commands_within<T>(deadline: Instant, f: impl FnOnce() -> T) -> T 
     out
 }
 
-/// `timeout` arg: min of [`COMMAND_LIMIT`] and time left (ms rounded up,
-/// never `0` = none); `None` past the deadline: don't run.
+/// The `timeout` argument for the next command, at most [`COMMAND_LIMIT`] and
+/// at most what is left before [`commands_within`]'s deadline (in whole
+/// milliseconds rounded up, never `0`, which is no timeout at all); `None` past
+/// that deadline: the command does not run.
 pub(super) fn command_timeout() -> Option<String> {
     command_timeout_at(COMMANDS_BY.with(Cell::get), Instant::now())
 }
@@ -596,7 +659,8 @@ impl UpdaterRole {
     fn halt(&mut self, deadline: Instant) -> Result<(), RoleError> {
         let Some(worker) = self.worker.take() else { return Ok(()) };
         let _ = worker.tx.send(Msg::Stop);
-        // Once no commit runs: a flip ends, none starts.
+        // Bump the generation once no commit runs, so a flip in progress
+        // finishes first and none starts after.
         loop {
             match role_step(Event::Stop) {
                 Verdict::Stopped { .. } => break,
@@ -614,7 +678,8 @@ impl UpdaterRole {
         }
         match worker.done.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
             Err(RecvTimeoutError::Timeout) => {
-                // Worker kills its download; restarts end on their own.
+                // The worker kills its download and stops before it changes
+                // anything more; a restart command is bounded and ends on its own.
                 Err(RoleError("updater did not stop by the deadline".to_owned()))
             }
             _ => {
@@ -695,11 +760,16 @@ impl Role for UpdaterRole {
     }
 }
 
-/// Role start's hold at `now_ms` (offset `offset_ns`): a boot may be a new or
-/// claimed machine whose first link comes soon, so it takes the connect hold
-/// (resume kind). The own flip's restart ([`super::gate::Gate::take_own_flip`])
-/// takes none, so the worker can take a newer build at once; later binds,
-/// sessions, pauses still hold. True when it was the own flip's restart.
+/// The role start's hold at `now_ms` (`realtime - boottime` at `offset_ns`):
+/// a boot may be a new or claimed machine whose first link comes up in the
+/// next minutes, so it takes the connect hold (resume kind). The restart an
+/// update's own flip queued ([`super::gate::Gate::take_own_flip`]) is the
+/// machine that was just idle enough to flip, neither new nor claimed: it
+/// takes none, so the worker keeps looking at the channel and can take a
+/// newer build at once. A bind, a `Bound` or a new carrier session after it
+/// takes its own connect hold, and a pause or restore its resume hold, as on
+/// any machine; attached carrier sessions and busy agent turns still hold the
+/// flip. True when it was the own flip's restart.
 pub(super) fn start_hold(paths: &Paths, now_ms: u64, offset_ns: i128) -> bool {
     if Gate::new(paths).take_own_flip(now_ms, offset_ns) {
         log("the restart after this machine's own update: no start hold");
@@ -727,7 +797,9 @@ fn run(paths: &Paths, rx: &Receiver<Msg>) {
         return;
     }
     loop {
-        // A check waits the hold out, unless never bound ([`adopt_before_bind`]).
+        // A check during the hold waits it out (a Check message only wakes it
+        // to look again), but on a machine never bound to Cloud, where the
+        // hold guards no link yet ([`adopt_before_bind`]).
         hold_after_restore(paths);
         if let Some(left) = held_for(paths) {
             let wait = adopt_before_bind(paths).map_or(left, |next| next.min(left));
@@ -737,7 +809,8 @@ fn run(paths: &Paths, rx: &Receiver<Msg>) {
             continue;
         }
         let (outcome, _) = check(paths, Honor::All);
-        // Local looks only: idle stops channel reads till wake or bind.
+        // Local looks only (acpmux and the session host's admin channel): an
+        // idle machine stops reading the channel until a wake or a bind.
         let idle = read_channel_look(&outcome)
             && matches!(busy_sessions(paths), Ok(busy) if busy.is_empty());
         let next = next_look_when(&outcome, idle, jitter_draw());
@@ -747,19 +820,26 @@ fn run(paths: &Paths, rx: &Receiver<Msg>) {
     }
 }
 
-/// Generation [`UpdaterRole::start`] began last; `u64::MAX` if none.
+/// The worker generation the role started last ([`UpdaterRole::start`]); `u64::MAX` while no
+/// worker ever started in this process.
 static LIVE_GENERATION: AtomicU64 = AtomicU64::new(u64::MAX);
 
-/// Offset and pause count at [`adopt_before_bind`]'s last decision: a restore
-/// moves the first ([`restored_between`]) or the watch counts it.
+/// `realtime - boottime` and the pause count when [`adopt_before_bind`] last decided the
+/// channel's build (current, or flipped to it): a restore since moves the first by the stopped
+/// time ([`restored_between`]) on a provider whose boot clock stops, and the pause watch counts
+/// it on one whose boot clock runs through.
 static STEPPED_AT: Mutex<Option<(i128, u64)>> = Mutex::new(None);
 
-/// Cloud role's first bind runs the step first, unless it ran since the
-/// last restore. A snapshot restore gets its bind token and `Resumed` together;
-/// when the bind went first its connect hold refused the step ("the restart
-/// gate: connect hold, 299 s left") and the machine served the image's build
-/// for five minutes (2026-11-26: most guests). Runs as the live
-/// generation ([`stopped`]), ends by [`super::first_ready::RESTORE_BOUND`].
+/// The Cloud role's first bind runs the step before the first bind itself, unless it already
+/// ran since this machine's last restore. A machine restored from the image's snapshot gets
+/// its bind token and its supervisor `Resumed` in the same moments, and the worker only looks
+/// after the `Resumed` reaches it: when the bind went first, its connect hold refused the step
+/// ("the restart gate: connect hold, 299 s left") and the new machine served the image's build
+/// through its first five minutes (development read-back, 2026-11-26: most guests). Here the
+/// step comes first; a flip queues the service's restart, the gate then refuses the bind, and
+/// the restarted service binds on the channel's build. It runs as the live worker's
+/// generation, so a stopped updater flips nothing ([`stopped`]), and ends by
+/// [`super::first_ready::RESTORE_BOUND`].
 pub(crate) fn before_first_bind(paths: &Paths) {
     let generation = LIVE_GENERATION.load(Ordering::SeqCst);
     if generation == u64::MAX {
@@ -775,8 +855,9 @@ pub(crate) fn before_first_bind(paths: &Paths) {
     WORKER_GENERATION.with(|g| g.set(before));
 }
 
-/// The step decided the build with no stop since (`offset`, `seen` at
-/// `boot`); a waking watch may not have counted it.
+/// Whether the step decided the channel's build (`stepped`, [`STEPPED_AT`]) with no stop of
+/// this machine since: `realtime - boottime` is `offset` now, the pause watch as `seen` at boot
+/// time `boot`. A watch still waking may not have counted the stop yet.
 pub(super) fn stepped_since_restore(
     stepped: Option<(i128, u64)>,
     offset: i128,
@@ -788,10 +869,15 @@ pub(super) fn stepped_since_restore(
             .is_some_and(|(at, seq)| seq == seen.pauses && !restored_between(Some(at), offset))
 }
 
-/// Never-bound machine under a resume hold: take the channel build now. A new
-/// machine is a snapshot restore ([`hold_after_restore`], [`hold_if_paused`]);
-/// no link comes before the bind, ordered after the flip
-/// ([`super::first_ready::after_restore`]). When to look again; None if bound.
+/// The channel's build at once on a machine never bound to Cloud that a
+/// resume hold holds: a new machine is a restore of the image's memory
+/// snapshot, whose `cmux host run` goes on (so `first_ready::run` never
+/// sees it) and whose restore starts that hold ([`hold_after_restore`],
+/// [`hold_if_paused`]). The hold guards a person's first link, and none can
+/// come before the bind, which the step's gate run orders after the flip
+/// ([`super::first_ready::after_restore`]). When to look again, or None
+/// when the machine is bound (or the step is not its to take): it waits the
+/// hold out.
 fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
     if !paths.is_system_root() || super::first_ready::not_before_bind(paths).is_some() {
         return None;
@@ -803,7 +889,9 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
     }
     let started = Instant::now();
     let deadline = started + super::first_ready::RESTORE_BOUND;
-    // All GETs and commands end by the deadline: bounds the bind's flock wait.
+    // Every GET and every systemctl and systemd-run in the step ends by the
+    // deadline, so the gate's flock, which a bind waits on, is held that long
+    // at most.
     let first = within(deadline, || {
         commands_within(deadline, || {
             super::first_ready::after_restore(
@@ -811,7 +899,9 @@ fn adopt_before_bind(paths: &Paths) -> Option<Duration> {
                 target,
                 deadline,
                 &mut super::first_ready::Machine,
-                // As [`check`]: commit from the last [`stopped`] look on; a stop flips nothing.
+                // As [`check`]'s flip: the commit section from the last
+                // [`stopped`] look through the flip and the queued restarts,
+                // so once a stop returns this worker flips and restarts nothing.
                 || {
                     let commit = Committing::enter();
                     if stopped() { Err("the updater stopped".to_owned()) } else { Ok(commit) }
@@ -850,8 +940,6 @@ pub enum Outcome {
     Current(String),
     Older,
     RolledBackBefore,
-    /// The channel's staged rollout does not cover this machine yet.
-    Staged(String),
     Busy(Vec<String>),
     /// The flip happened; this process is about to be restarted.
     Updating(String),
@@ -865,21 +953,20 @@ impl Outcome {
             Outcome::Current(commit) => format!("current ({commit})"),
             Outcome::Older => "the channel's build is older than the one applied here".to_owned(),
             Outcome::RolledBackBefore => "the channel's build was rolled back here".to_owned(),
-            Outcome::Staged(why) => why.clone(),
             Outcome::Busy(names) => format!("waiting for idle: {}", names.join(", ")),
             Outcome::Updating(commit) => format!("updating to {commit}"),
             Outcome::Failed(why) => format!("failed: {why}"),
         }
     }
 
-    /// Verb answer; `skipped_hold`: hold passed, for the Scaler's count.
+    /// The operator verb's answer; `skipped_hold` names the hold the check
+    /// went past (`--skip-resume-hold`), so the Scaler can count them.
     pub(super) fn json(&self, skipped_hold: Option<HoldKind>) -> Value {
         let state = match self {
             Outcome::Off(_) => "off",
             Outcome::Current(_) => "current",
             Outcome::Older => "older",
             Outcome::RolledBackBefore => "rolled-back-before",
-            Outcome::Staged(_) => "staged",
             Outcome::Busy(_) => "busy",
             Outcome::Updating(_) => "updating",
             Outcome::Failed(_) => "failed",
@@ -892,9 +979,13 @@ impl Outcome {
     }
 }
 
-/// Updater flock (`<state>/lock`): one check, commit, rollback or guard at a
-/// time across processes. Drop unlocks before close so a forked child's copy
-/// keeps no lock (else "another update check runs").
+/// The updater's lock (`<state>/lock`, flock): one check, commit, rollback
+/// or guard at a time, in this process or another (`cmux host update
+/// check`). Released when the holder lets go (commit and rollback do while
+/// the service lives on) or exits, also when the restart ends it. The drop
+/// unlocks before it closes: a child the service forked meanwhile keeps no
+/// lock through its copy, so the next check does not fail as "another update
+/// check runs".
 pub(super) struct Lock {
     _lock: cmux_file_lock::FileLock,
 }
@@ -920,12 +1011,15 @@ impl Lock {
     }
 }
 
-/// One check under `honor`, and the hold passed; updates restart the service.
+/// One check, honoring the holds `honor` names; on an update this ends with
+/// `cmux-host.service` restarting. With the outcome, the hold the flip went
+/// past, if it went past one.
 pub fn check(paths: &Paths, honor: Honor) -> (Outcome, Option<HoldKind>) {
     let Some(_lock) = Lock::take(paths, false) else {
         return (Outcome::Failed("another update check runs".to_owned()), None);
     };
-    // Service's own watch; elsewhere its record, own count and restore.
+    // The service's own watch; in another process (the operator's check), the
+    // record that watch writes, with this check's own count and restore look.
     let other;
     let looks = if crate::agent::PAUSES.has_looked() {
         Looks::worker()
@@ -945,7 +1039,8 @@ pub fn check(paths: &Paths, honor: Honor) -> (Outcome, Option<HoldKind>) {
     (outcome, skipped)
 }
 
-/// Outcome for `update status` and Cloud (`look.rs`); `prefix`: the step.
+/// Keeps a check's outcome for `cmux host update status` and, as codes, for the
+/// machine's Cloud status report (`look.rs`); `prefix` names the step that ran it.
 pub(super) fn save_outcome(paths: &Paths, outcome: &Outcome, prefix: &str) {
     let mut state = load_state(paths);
     let line = format!("{prefix}{}", outcome.line());
@@ -959,8 +1054,10 @@ pub(super) fn save_outcome(paths: &Paths, outcome: &Outcome, prefix: &str) {
     let _ = save_state(paths, &state);
 }
 
-/// Runs `inner`, then the pause look on every exit but a flip: an early
-/// return after a pause starts the connect hold.
+/// Runs one check (`inner`), then the pause look over it on every way out
+/// but a flip (which looked right before it): a check that returned early
+/// after a pause (a busy look that timed out across it) starts the connect
+/// hold, or a flip could follow at the next look.
 pub(super) fn check_step(
     paths: &Paths,
     watch: &crate::agent::PauseWatch,
@@ -975,7 +1072,8 @@ pub(super) fn check_step(
     outcome
 }
 
-/// [`check`]'s work with `stops`; `skipped` gets the hold passed.
+/// [`check`]'s work, honoring the holds `honor` names, with its pause and
+/// restore looks (`stops`); `skipped` gets the hold the flip's gate went past.
 fn check_inner(
     paths: &Paths,
     stops: &Stops<'_, '_>,
@@ -1001,7 +1099,6 @@ fn check_inner(
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
-        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     match busy_sessions(paths) {
@@ -1028,11 +1125,13 @@ fn check_inner(
         clear_pending(paths);
         return Outcome::Failed(format!("arming the guard: {e}"));
     }
-    // Staged: last look right before flip, so a turn fits only in ms, and
-    // acpmux adopts its agent. Carrier look: [`flip_in_gate`].
+    // Everything is staged: the last look is right before the flip and the
+    // restarts, so a turn can only start in the milliseconds between them,
+    // and acpmux's restart keeps and adopts even that one's agent. The
+    // carrier sessions' last look is inside the gate ([`flip_in_gate`]).
     let last = match off_reason(paths) {
         Some(why) => Some(Outcome::Off(why)),
-        None => match unread_bounded(acpmux_busy_before_flip()) {
+        None => match acpmux_busy_before_flip() {
             Ok(busy) if busy.is_empty() => None,
             Ok(busy) => Some(Outcome::Busy(busy)),
             Err(e) => Some(Outcome::Busy(vec![e])),
@@ -1049,11 +1148,17 @@ fn check_inner(
         clear_pending(paths);
         return outcome;
     }
-    // Recount pauses before the gate, which sees the hold a new one starts.
+    // The pause count read again right before the gate, which then sees the
+    // hold a pause found since the look above starts (a resume-kind hold:
+    // the machine's own wake).
     stops.recount(paths, clocks());
-    // Hold and carrier looks, flip and restarts run in `Gate::run`:
-    // a bind or session before the restart is seen, after waits.
-    // After the carrier look: a stop found above, or a pause/restore since.
+    // The connect hold's last look, the carrier sessions' last look, the flip
+    // and the queued restarts run inside the gate (`Gate::run`, shared with
+    // every process): a bind or a new session that takes the hold before the
+    // restart is seen here, and one after waits.
+    // After the carrier look (inside the gate): a stop a look above found
+    // (its resume hold is one `--skip-resume-hold` skips), or a pause or
+    // restore during the query.
     let stopped = || stops.in_gate(crate::linux::realtime_minus_boottime_ns(), clocks());
     let carrier = || carrier_sessions_within(CARRIER_READ_IN_GATE);
     let (flipped, went_past) = flip_in_gate(paths, wall_ms, honor, carrier, stopped, |inside| {
@@ -1066,7 +1171,6 @@ fn check_inner(
             short_hex(&plan.commit)
         ));
         inside.flip_restart_queued(wall_ms(), crate::linux::realtime_minus_boottime_ns());
-        note_turns_at_restart(paths, &pending);
         restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
         Ok::<(), std::io::Error>(())
     });
@@ -1085,14 +1189,20 @@ fn check_inner(
     }
 }
 
-/// `cmux host update adopt`: puts a machine predating self-update (or whose
-/// work link the Mac app replaced, turning the updater off) on the channel
-/// build via the Cloud exec route when it never registers on the carrier relay
-/// (cmuxterm-hq#7086). Its link is down: no holds, no busy/carrier reads.
-/// Relinks work cmux-tui ([`super::relink_work_link`]), stages, builds, flips,
-/// restarts; the new `cmux host run` proves or rolls back ([`healthy`]), its
-/// guard its own. A rollback leaves the work link on the image's build (old
-/// file kept at [`super::WORK_CMUX_TUI_KEPT`]).
+/// `cmux host update adopt`: puts a machine whose software predates the self-update (or
+/// whose work link the Mac app's in-place update replaced, which turns the updater off)
+/// on the channel's build once, from outside: a client runs it over the Cloud exec route
+/// with a copy of the new build when the machine never registers on the carrier relay
+/// (cmuxterm-hq#7086). Such a machine's link is down, so nothing waits on it: unlike
+/// [`check`] it honors no hold and reads no busy session or carrier session (the old
+/// build answers neither), and runs as soon as it is asked. It relinks the work user's
+/// cmux-tui into `current` ([`super::relink_work_link`]), then stages, builds and flips
+/// the next profile as [`check`] does, records the update as pending and restarts the
+/// services: the new `cmux host run` proves it or rolls it back ([`healthy`]), and its
+/// guard is the new build's own (the old one has no `host update guard`). From then on
+/// the machine updates itself. A rollback after the flip leaves the work link on
+/// `current`, that is on the image's build, not the file the Mac app had put there
+/// (kept at [`super::WORK_CMUX_TUI_KEPT`]).
 pub fn adopt(paths: &Paths) -> Outcome {
     let Some(_lock) = Lock::take(paths, false) else {
         return Outcome::Failed("another update check runs".to_owned());
@@ -1116,7 +1226,6 @@ pub fn adopt(paths: &Paths) -> Outcome {
         Ok(Decision::Current) => return Outcome::Current(payload.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
-        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if let Err(e) = stage(paths, &plan) {
@@ -1130,12 +1239,16 @@ pub fn adopt(paths: &Paths) -> Outcome {
     flip_and_restart(paths, *plan, "adopt")
 }
 
-/// `cmux host update install --file PATH --commit C --committed-at T`: stores
-/// `file` (a client's pinned cmux-tui, e.g. `cmux link machine update
-/// --to-bundled`) and flips to it as [`adopt`] does. Run as root from the new
-/// build. Only cmux-tui changes ([`super::decide_pinned`]); a build not newer
-/// than the last applied, or rolled back here, is skipped so nothing moves a
-/// machine back. Honors no hold: the caller waits.
+/// `cmux host update install --file PATH --commit C --committed-at T`: puts the build at
+/// `file` (a client's own pinned cmux-tui, the cmux NEXT app's: `cmux link machine update
+/// --to-bundled` on a machine whose work link is the store link) in the store and flips
+/// the profile to it, as [`adopt`] does with the channel's build: it relinks the work
+/// user's cmux-tui into `current`, arms the guard, restarts acpmux, the cmux units and
+/// last `cmux-host.service`, and the new `cmux host run` proves the build or rolls it
+/// back ([`healthy`]). Run as root, from the new build itself. Only cmux-tui changes
+/// ([`super::decide_pinned`]); a build not newer than the last one applied here, or one
+/// rolled back here, is left out, so the channel and the app never move a machine back.
+/// Like [`adopt`] it honors no hold: the caller asked for it while it waits.
 pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u64) -> Outcome {
     let Some(_lock) = Lock::take(paths, false) else {
         return Outcome::Failed("another update check runs".to_owned());
@@ -1158,7 +1271,6 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
         Ok(Decision::Current) => return Outcome::Current(pinned.commit),
         Ok(Decision::Older) => return Outcome::Older,
         Ok(Decision::RolledBack) => return Outcome::RolledBackBefore,
-        Ok(Decision::Staged(why)) => return Outcome::Staged(why),
         Err(e) => return Outcome::Failed(e),
     };
     if !store::has_entry(paths, &pinned.sha256, CMUX_TUI)
@@ -1169,7 +1281,7 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
     if let Err(e) = store::build_profile(paths, plan.from, plan.to, &plan.replacements()) {
         return Outcome::Failed(format!("building profile {}: {e}", plan.to));
     }
-    // Hook entry stays the profile's.
+    // Only the new cmux-tui is this update's: the hook entry stays the profile's own.
     if !state.installed.contains(&pinned.sha256) {
         state.installed.push(pinned.sha256);
     }
@@ -1177,11 +1289,13 @@ pub fn install_pinned(paths: &Paths, file: &Path, commit: &str, committed_at: u6
     flip_and_restart(paths, *plan, "install")
 }
 
-/// [`adopt`]/[`install_pinned`] tail: pending, guard, relink, flip, restart;
-/// `what` names the verb.
+/// The last steps of [`adopt`] and [`install_pinned`], once the next profile is built:
+/// records the update as pending, arms the guard, relinks the work link, flips
+/// `/opt/cmux/current` and restarts the services. `what` names the verb in the log.
 fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
-    // No hold, but memory-only credential chats get woken first so the restart
-    // keeps them (cmux#57418: "Not logged in").
+    // Honors no hold, but a chat whose launch credential only acpmux's memory keeps still gets its
+    // agent woken first, so the restart does not sign it out (cmux#57418: the app's update on every
+    // reconnect, a resumed VM's, restarted acpmux under a sleeping Claude chat: "Not logged in").
     wake_credentials_before_restart(what);
     let pending = plan.pending(now());
     if let Err(e) = save_pending(paths, &pending) {
@@ -1194,7 +1308,7 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         return Outcome::Failed(format!("arming the guard: {e}"));
     }
     let commit = Committing::enter();
-    // Last: earlier failures keep the link.
+    // Last before the flip, so a step that failed above left the work link as it was.
     let relinked = match super::relink_work_link(paths) {
         Ok(relinked) => relinked,
         Err(e) => {
@@ -1221,7 +1335,6 @@ fn flip_and_restart(paths: &Paths, plan: Plan, what: &str) -> Outcome {
         short_hex(&plan.cmux_tui.sha256),
         short_hex(&plan.commit)
     ));
-    note_turns_at_restart(paths, &pending);
     restart_after_flip(paths, &store_binary(&plan.old_cmux_tui));
     drop(commit);
     Outcome::Updating(plan.commit)
@@ -1240,13 +1353,19 @@ pub(super) enum Gated<E> {
     Failed(E),
 }
 
-/// The flip's last step, in the gate ([`Gate::run`], flock held): `honor`'s
-/// holds, [`super::OFF_FILE`], a live `carrier` look, then `flip` (calls
-/// `restart_queued` between flip and restarts). A new session's hold shares
-/// the flock. The carrier look can take up to
-/// [`CARRIER_READ_IN_GATE`] (past: busy), so `stopped` rechecks pauses after;
-/// one starts a resume hold and stops the flip whatever `honor`. Holds start at
-/// `clock()` when taken. Returns the hold passed (`--skip-resume-hold`).
+/// The flip's last step, inside the gate (its flock held, [`Gate::run`]): the
+/// holds `honor` honors, [`super::OFF_FILE`], then a live look at the
+/// carrier sessions (`carrier`), then `flip` (the flip and its restarts; it calls
+/// `restart_queued` between them). The carrier look is under the flock, so a
+/// session that attached after the hold was read is seen here, and a new one
+/// takes its connect hold under the same flock and stops this flip. The
+/// carrier look can take seconds (its query's bound inside the gate is
+/// [`CARRIER_READ_IN_GATE`]; one past it is busy), so `stopped`
+/// looks for a pause or restore again after it: one during the query starts
+/// the hold (resume kind) and stops this flip whatever `honor` is, as a pause
+/// found before the gate would. Each hold starts at `clock()` when it is
+/// taken, after the look, not at the run's start. With the hold the run went
+/// past (`--skip-resume-hold`), if any.
 pub(super) fn flip_in_gate<E>(
     paths: &Paths,
     clock: impl Fn() -> u64,
@@ -1265,7 +1384,9 @@ pub(super) fn flip_in_gate<E>(
         }
         let new_session = Cell::new(false);
         let busy = match carrier() {
-            // Timeout: busy, not a look, so slow never reads as no sessions.
+            // No answer within the in-gate bound: busy, and no carrier look
+            // (it starts no bound and forgets no session), so a slow channel
+            // never reads as no sessions, also past the carrier hold's bound.
             Err(Unread::TimedOut(limit)) => Some(format!(
                 "carrier sessions unknown (no answer within {} s inside the gate)",
                 limit.as_secs()
@@ -1304,7 +1425,8 @@ pub(super) fn flip_in_gate<E>(
     })
 }
 
-/// A hash's first 12 chars; shorter or non-ASCII stays whole.
+/// The first 12 characters of a hash for a log line; a shorter or non-ASCII text is logged whole, never sliced
+/// inside a character.
 pub(super) fn short_hex(hash: &str) -> &str {
     hash.get(..12).unwrap_or(hash)
 }
@@ -1313,7 +1435,7 @@ pub(super) fn store_binary(sha: &str) -> PathBuf {
     Path::new(STORE_DIR).join(sha).join(CMUX_TUI)
 }
 
-/// Fetches missing, signed sha256+size.
+/// Downloads what the store lacks, each checked against the signed sha256 and size.
 fn stage(paths: &Paths, plan: &Plan) -> Result<(), String> {
     stage_with(paths, plan, |bin, file| fetch(&bin.url, bin.size, Some(file)).map(drop))
 }
@@ -1364,10 +1486,12 @@ fn free_bytes(path: &Path) -> Option<u64> {
     Some(st.f_bavail as u64 * st.f_frsize as u64)
 }
 
-/// Last verified channel ([`channel::Cache`]).
+/// The last channel file that verified in this process, with its validators
+/// ([`channel::Cache`]).
 static CHANNEL_CACHE: Mutex<channel::Cache> = Mutex::new(channel::Cache::new());
 
-/// Conditional GET, verified now.
+/// The channel's payload, verified now: a conditional GET of [`CHANNEL_URL`]
+/// against [`CHANNEL_CACHE`].
 pub(super) fn read_channel() -> Result<channel::Payload, String> {
     read_channel_from(&CHANNEL_CACHE, CHANNEL_URL, "=https", &channel::trusted_keys(), now())
 }
@@ -1375,8 +1499,10 @@ pub(super) fn read_channel() -> Result<channel::Payload, String> {
 /// Room for the status line and headers `--include` puts before the body.
 const HEAD_MAX_BYTES: u64 = 32 << 10;
 
-/// Conditional GET over `proto`; [`channel::Cache::take`] verifies a file or
-/// 304. Cache unlocked during GET.
+/// [`read_channel`] from `url` over `proto` (curl's `--proto`): sends the
+/// kept file's validators, and hands the answer, a whole file or a 304, to
+/// [`channel::Cache::take`], which verifies whatever payload it returns. The
+/// cache is not held during the GET.
 pub(super) fn read_channel_from(
     cache: &Mutex<channel::Cache>,
     url: &str,
@@ -1403,12 +1529,15 @@ pub(super) fn read_channel_from(
         .map_err(|e| format!("refusing {url}: {e}"))
 }
 
-/// HTTPS curl GET, no redirects, `max` bytes max.
+/// HTTPS GET with curl (the image has it; no redirects), at most `max`
+/// bytes; into `out`, or the body.
 pub(super) fn fetch(url: &str, max: u64, out: Option<&Path>) -> Result<Vec<u8>, String> {
     curl(url, "=https", max, max, &[], false, out)
 }
 
-/// curl GET over `proto` with `headers`; `include` prepends status and headers.
+/// GET `url` with curl over `proto`, a body of at most `max_body` bytes and
+/// at most `max` bytes on stdout, with `headers`; with `include`, stdout
+/// starts with the response's status line and headers. Into `out`, or stdout.
 fn curl(
     url: &str,
     proto: &str,
@@ -1439,7 +1568,8 @@ fn curl(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("curl: {e}"))?;
-    // Drain pipes on threads so curl never blocks.
+    // Read both pipes on their own threads so curl never blocks on a full
+    // one while this thread watches for a stop.
     let drain = |pipe: Option<Box<dyn std::io::Read + Send>>, limit: u64| {
         std::thread::spawn(move || {
             let mut buf = Vec::new();
@@ -1480,7 +1610,7 @@ fn curl(
     Ok(body)
 }
 
-/// Work-user acpmux, 20 s: (ok, stdout).
+/// `acpmux …` as the work user, at most 20 s: whether it exited 0, and its stdout.
 fn acpmux(args: &[&str]) -> Option<(bool, String)> {
     let user = crate::linux::spawn::lookup_user(WORK_USER)?;
     let output = Command::new("timeout")
@@ -1496,8 +1626,10 @@ fn acpmux(args: &[&str]) -> Option<(bool, String)> {
     Some((output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned()))
 }
 
-/// `cmd`'s stdout on exit 0; past `limit` + [`READ_KILL_AFTER`] its process
-/// group is killed: [`Unread::TimedOut`].
+/// The stdout of `cmd` (a `timeout LIMIT ...` command line) once it exits 0,
+/// read under a hard deadline of `limit` + [`READ_KILL_AFTER`]: past it, the
+/// whole process group the command leads is killed and the read is
+/// [`Unread::TimedOut`], whatever the children do with SIGTERM or the pipe.
 pub(super) fn output_within(mut cmd: Command, limit: Duration) -> Result<Vec<u8>, Unread> {
     use std::os::unix::process::CommandExt as _;
     let mut child = cmd
@@ -1510,7 +1642,7 @@ pub(super) fn output_within(mut cmd: Command, limit: Duration) -> Result<Vec<u8>
     let pid = child.id();
     let mut out = child.stdout.take();
     let (tx, rx) = mpsc::channel();
-    // Detached: stuck reader holds only a pipe.
+    // Detached: a reader a killed group's escapee keeps blocked holds nothing but its pipe.
     std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(out) = out.as_mut() {
@@ -1537,13 +1669,15 @@ pub(super) fn output_within(mut cmd: Command, limit: Duration) -> Result<Vec<u8>
     Ok(bytes)
 }
 
-/// Busy acpmux sessions (turn or permission). Fails closed; empty only when
-/// no daemon runs and its unit is down or absent.
+/// The acpmux sessions that run a turn or wait on a permission, by name
+/// (as `acpmux host update --if-idle` reads them). Fails closed: an error,
+/// which the caller counts as busy, unless acpmux answered. Empty only when
+/// it answered that no daemon runs and its unit is down (or absent).
 fn acpmux_busy_sessions() -> Result<Vec<String>, String> {
     Ok(acpmux_look()?.0)
 }
 
-/// Plus `acpmux --json ls` (None: no daemon).
+/// [`acpmux_busy_sessions`] with the list it read (`acpmux --json ls`; None when no daemon runs).
 fn acpmux_look() -> Result<(Vec<String>, Option<String>), String> {
     let (_, status) = acpmux(&["--json", "daemon", "status"]).ok_or("acpmux did not run")?;
     match super::daemon_running(&status) {
@@ -1568,12 +1702,16 @@ fn acpmux_look() -> Result<(Vec<String>, Option<String>), String> {
 /// What the wakes keep between looks ([`super::credential_wake`]).
 static CREDENTIAL_WAKES: Mutex<WakeTries> = Mutex::new(WakeTries::new());
 
-/// Wake budget per look; guard armed by then ([`GUARD_AFTER_SECS`]). Unreached
-/// sessions hold, woken next time.
+/// How long one look may keep starting wakes. The guard is armed by then
+/// ([`GUARD_AFTER_SECS`]), and each wake starts an agent (seconds; `acpmux` gives it 20 s). A
+/// session not reached in time holds the look and is woken at the next, with its tries intact.
 const WAKES_WITHIN: Duration = Duration::from_secs(90);
 
-/// Pre-flip look: busy sessions, else wake memory-only-credential chats
-/// ([`WakeTries::before_flip`]); a failed wake holds. No wake after a stop.
+/// The last look before a flip: [`acpmux_busy_sessions`], and with none busy, the wake of every
+/// chat whose launch credential only acpmux's memory holds, so the restart does not lose it
+/// ([`WakeTries::before_flip`]). A wake that failed or was not reached holds the update like a
+/// busy session. No wake starts once the updater is told to stop (a park waits only
+/// `ROLE_STOP_GRACE` for this thread).
 fn acpmux_busy_before_flip() -> Result<Vec<String>, String> {
     let began = Instant::now();
     CREDENTIAL_WAKES.lock().unwrap_or_else(|e| e.into_inner()).before_flip(
@@ -1583,8 +1721,10 @@ fn acpmux_busy_before_flip() -> Result<Vec<String>, String> {
     )
 }
 
-/// One wake round for [`flip_and_restart`] within [`WAKES_WITHIN`], so the new
-/// acpmux adopts each agent; failures are logged, the flip goes on.
+/// One round of [`acpmux_busy_before_flip`]'s wakes for a flip that waits for nothing
+/// ([`flip_and_restart`]): every chat whose launch credential only acpmux's memory holds gets its agent
+/// started on it, within [`WAKES_WITHIN`], so the new acpmux adopts that agent and reads the credential
+/// back. A wake that fails or is not reached is logged, and the flip goes anyway.
 fn wake_credentials_before_restart(what: &str) {
     let ls = match acpmux_look() {
         Ok((_, Some(ls))) => ls,
@@ -1602,6 +1742,7 @@ fn wake_credentials_before_restart(what: &str) {
     }
 }
 
+/// `acpmux session wake ID`, unless the updater was told to stop or the look's time ran out.
 fn wake_session(id: &str, began: Instant) -> credential_wake::Woke {
     if stopped() || began.elapsed() >= WAKES_WITHIN {
         return credential_wake::Woke::NotReached;
@@ -1627,8 +1768,11 @@ fn user_unit_state(unit: &str) -> Option<String> {
     (!word.is_empty()).then_some(word)
 }
 
-/// The session host answers `identify` and it and acpmux run the new store
-/// entry (the executable, not the commit, tells builds apart).
+/// Whether the new build serves: the session host answers `identify` and
+/// its process, and the work user's acpmux daemon (where the image runs
+/// one), run the new store entry. (A build reports the commit of the first
+/// build of its source tree, which need not be the channel's commit, so the
+/// executable is what tells the builds apart.)
 fn healthy(paths: &Paths, pending: &Pending) -> bool {
     let new = store_binary(&pending.cmux_tui);
     let runs_new = |pid: &str| exe_of(pid).as_deref() == Some(new.as_path());
@@ -1650,8 +1794,11 @@ fn healthy(paths: &Paths, pending: &Pending) -> bool {
         .is_some_and(|pid| runs_new(&pid.to_string()))
 }
 
-/// Executable of one known `pid` (decimal, trimmed), no scan: [`healthy`]
-/// and `linux::procs::runs_other_build` tell builds apart by it.
+/// The executable of the one pid `pid` names (decimal, surrounding space
+/// allowed): the session host the agent's pid file names, or acpmux's
+/// daemon. An identity check of one known process, no scan: [`healthy`]
+/// and the agent's adopt (`linux::procs::runs_other_build`) tell the
+/// builds apart by it.
 pub(crate) fn exe_of(pid: &str) -> Option<PathBuf> {
     let pid = pid.trim();
     if pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
@@ -1660,7 +1807,8 @@ pub(crate) fn exe_of(pid: &str) -> Option<PathBuf> {
     fs::read_link(format!("/proc/{pid}/exe")).ok()
 }
 
-/// Proves or rolls back; false if role stopped (guard covers it).
+/// The new `cmux host run` proves the pending update or rolls it back.
+/// False when the role stopped meanwhile (the guard still covers it).
 fn resolve(paths: &Paths, pending: &Pending, rx: &Receiver<Msg>) -> bool {
     if store::current_generation(paths).ok() != Some(pending.to) {
         log("the pending update's profile is not current (rolled back?); clearing it");
@@ -1716,11 +1864,7 @@ fn commit(paths: &Paths, pending: &Pending) {
     state.applied_committed_at = pending.committed_at;
     let took = now().saturating_sub(pending.started_at);
     state.last = Some(format!("updated to {} (serving {took} s after the flip)", pending.commit));
-    let turns_lost = count_turns_lost(pending);
-    state.look = Some(
-        settled_look(state.look.take(), pending, super::look::Settle::Updated)
-            .with_turns_lost(&pending.commit, turns_lost),
-    );
+    state.look = Some(settled_look(state.look.take(), pending, super::look::Settle::Updated));
     state.last_at = now();
     clear_pending(paths);
     disarm_guard();
@@ -1733,40 +1877,8 @@ fn commit(paths: &Paths, pending: &Pending) {
     ));
 }
 
-/// Records acpmux sessions mid-turn before the restarts (usually none;
-/// `adopt`/`install` skip the idle wait). If `ls` fails, count stays unknown.
-fn note_turns_at_restart(paths: &Paths, pending: &Pending) {
-    let at_restart = match acpmux(&["--json", "ls"]) {
-        Some((true, ls)) => super::busy_sessions_in(&ls),
-        _ => None,
-    };
-    let Some(at_restart) = at_restart else {
-        return log("the sessions before the restart are unread; turns lost stay uncounted");
-    };
-    if !at_restart.is_empty() {
-        log(&format!("{} session(s) mid-turn at the restart", at_restart.len()));
-    }
-    let noted = Pending { turns_at_restart: Some(at_restart), ..pending.clone() };
-    if let Err(e) = save_pending(paths, &noted) {
-        log(&format!("noting the sessions before the restart: {e}"));
-    }
-}
-
-/// Turns the restarts cut ([`super::turns_lost_in`]); None if either session list is unread.
-fn count_turns_lost(pending: &Pending) -> Option<u32> {
-    let at_restart = pending.turns_at_restart.as_ref()?;
-    if at_restart.is_empty() {
-        return Some(0);
-    }
-    let lost = match acpmux(&["--json", "ls"]) {
-        Some((true, ls)) => super::turns_lost_in(&ls, at_restart),
-        _ => None,
-    };
-    log(&format!("turns lost to the update: {lost:?} of {}", at_restart.len()));
-    lost
-}
-
-/// Look after the flip, for the Cloud census (did a build stay put).
+/// The look once `pending`'s flip ended as `how`, for the Cloud report: the
+/// census reads whether a build stayed on its first machine from it.
 pub(super) fn settled_look(
     look: Option<super::look::Look>,
     pending: &Pending,
@@ -1781,8 +1893,10 @@ pub(super) fn settled_look(
     )
 }
 
-/// Flips back, restarts the new build. `Some(wait)`: a bind is in flight,
-/// nothing done; recheck carrier sessions after `wait`.
+/// Flips back to the previous profile and restarts what runs the new build.
+/// `Some(wait)` when a bind's request is in flight: the rollback did nothing,
+/// and its caller looks at carrier sessions again after `wait` (the bound
+/// machine's first link may be one) and retries.
 fn rollback(paths: &Paths, pending: &Pending, why: &str, in_host: bool) -> Option<Duration> {
     let _lock = Lock::take(paths, true);
     if load_pending(paths).as_ref() != Some(pending) {
@@ -1793,7 +1907,8 @@ fn rollback(paths: &Paths, pending: &Pending, why: &str, in_host: bool) -> Optio
     if stopped() {
         return None;
     }
-    // Gated: no bind goes out or is in flight; the hold doesn't stop it.
+    // The flip back and its restarts go through the gate, so no bind goes out
+    // between them and none is in flight; the hold does not stop a rollback.
     let rolled = Gate::new(paths).run(wall_ms(), Honor::Nothing, |inside| {
         log(&format!("rolling {} back to profile {}: {why}", pending.commit, pending.from));
         if let Err(e) = store::flip(paths, pending.from) {
@@ -1839,7 +1954,7 @@ fn systemctl(args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Work user's `systemctl --user`, ≤60 s.
+/// `systemctl --user …` in the work user's manager, at most 60 s ([`command_timeout`]).
 fn user_systemctl(args: &[&str]) -> bool {
     let Some(user) = crate::linux::spawn::lookup_user(WORK_USER) else { return false };
     let Some(limit) = command_timeout() else {
@@ -1859,12 +1974,14 @@ fn user_systemctl(args: &[&str]) -> bool {
         .is_ok_and(|s| s.success())
 }
 
-/// Old build's guard, timer at [`GUARD_AFTER_SECS`].
+/// The previous build's `cmux host update guard --to <to>`, as a transient
+/// timer [`GUARD_AFTER_SECS`] from now.
 pub(super) fn arm_guard(pending: &Pending) -> Result<(), String> {
     arm_guard_with(pending, &store::profile_dir(&Paths::new("/"), pending.from).join("bin/cmux"))
 }
 
-/// [`arm_guard`] with `program`: an [`adopt`]'s old build has no guard.
+/// [`arm_guard`] with `program` as the guard's `cmux`: an adopt's previous build has
+/// no `host update guard`, so its guard is the new build's own ([`adopt`]).
 fn arm_guard_with(pending: &Pending, program: &Path) -> Result<(), String> {
     disarm_guard();
     let _ = systemctl(&["stop", &format!("{GUARD_UNIT}.service")]);
@@ -1873,14 +1990,16 @@ fn arm_guard_with(pending: &Pending, program: &Path) -> Result<(), String> {
         &format!("{GUARD_UNIT}.service"),
         &format!("{GUARD_UNIT}.timer"),
     ]);
-    // Bounded: a loaded boot keeps the manager busy.
+    // Bounded as every systemctl is ([`command_timeout`]): systemd-run waits on
+    // the manager, which a loaded boot keeps busy.
     let limit = command_timeout().ok_or("systemd-run not run: past the bound")?;
     let status = Command::new("timeout")
         .arg(limit)
         .arg("systemd-run")
         .arg(format!("--unit={GUARD_UNIT}"))
         .arg(format!("--on-active={GUARD_AFTER_SECS}"))
-        // --collect: next update can recreate the units.
+        // --collect: the units go once they ran or stopped, failed or not, so
+        // the next update can create them again.
         .args(["--collect", "--timer-property=AccuracySec=10s", "--property=Type=oneshot"])
         .arg("--quiet")
         .arg(program)
@@ -1891,14 +2010,17 @@ fn arm_guard_with(pending: &Pending, program: &Path) -> Result<(), String> {
     if status.success() { Ok(()) } else { Err(format!("systemd-run exited {status}")) }
 }
 
-/// Stops the guard timer (never called by guard).
+/// Stops the guard's timer (its service, a oneshot, has not started; the
+/// guard itself never calls this).
 pub(super) fn disarm_guard() {
     let _ = systemctl(&["stop", &format!("{GUARD_UNIT}.timer")]);
     let _ = systemctl(&["reset-failed", &format!("{GUARD_UNIT}.timer")]);
 }
 
-/// Reports stopping ([`report_then_restart`]), then restarts acpmux,
-/// other `cmux-*` units, last `cmux-host.service`.
+/// Restarts what runs `old` (the binary just replaced): the work user's
+/// acpmux, the other `cmux-*` system services, and last `cmux-host.service`.
+/// First it tells the Cloud the machine is stopping, within
+/// [`crate::cloud::role::STOPPING_REPORT_BOUND`] ([`report_then_restart`]).
 pub(super) fn restart_after_flip(paths: &Paths, old: &Path) {
     report_then_restart(
         || after_flip::report_stopping(paths),
@@ -1906,7 +2028,8 @@ pub(super) fn restart_after_flip(paths: &Paths, old: &Path) {
     );
 }
 
-/// [`restart_after_flip`]'s effects; tests swap in a call record.
+/// [`restart_after_flip`]'s two effects. Tests swap them for a record of the calls, so a test
+/// drives the real `restart_after_flip` and never restarts a unit or reaches the Cloud.
 #[cfg(not(test))]
 mod after_flip {
     use std::path::Path;
@@ -1945,8 +2068,9 @@ pub(super) mod after_flip {
     }
 }
 
-/// Bounded `stopping` `report` (Cloud hands no spare out), then `restart`
-/// anyway; a failed report is logged.
+/// A restart of the services after a flip: `report` (the bounded `stopping` report, so the Cloud
+/// clears the machine's ready and hands no spare out while its services restart), then `restart`
+/// whatever the report did. A failed report is logged, never fatal.
 pub(super) fn report_then_restart(
     report: impl FnOnce() -> Result<(), String>,
     restart: impl FnOnce(),
@@ -1958,9 +2082,11 @@ pub(super) fn report_then_restart(
     restart();
 }
 
-/// [`restart_after_flip`] minus `cmux-host.service`: acpmux, and `cmux-*` units
-/// systemd says start cmux-tui; not by `_old`, which a pinned install may
-/// not match (plans/cmux-next/pty-holder.md §4).
+/// [`restart_after_flip`] but `cmux-host.service`: the work user's acpmux and the
+/// other `cmux-*` system services whose `ExecStart` program is a cmux-tui. systemd says
+/// which units run and what each starts, so nothing lists processes and `_old` (the
+/// binary just replaced) does not decide which unit restarts (plans/cmux-next/pty-holder.md
+/// section 4); a pinned install's old binary may not be the store entry the profile named.
 pub(super) fn restart_others(_old: &Path) {
     if !user_systemctl(&["restart", "--no-block", ACPMUX_UNIT]) {
         log("restarting the work user's acpmux.service failed (none on this image?)");
@@ -1975,7 +2101,8 @@ pub(super) fn restart_others(_old: &Path) {
         "cmux-*.service",
     ]);
     for unit in running_units(listed.as_deref().unwrap_or_default()) {
-        // Only image units; other runners of the binary stay.
+        // Only the image's own cmux units: a provider agent or an operator's
+        // shell that happens to run the binary (`cmux host update check`) stays.
         if unit == HOST_UNIT || unit.starts_with(GUARD_UNIT) {
             continue;
         }
@@ -1986,7 +2113,7 @@ pub(super) fn restart_others(_old: &Path) {
     }
 }
 
-/// Bounded `systemctl` stdout, or None.
+/// `systemctl …`'s standard output, at most 60 s ([`command_timeout`]); `None` when it fails.
 fn systemctl_stdout(args: &[&str]) -> Option<String> {
     let Some(limit) = command_timeout() else {
         log(&format!("systemctl {} not run: past the bound", args.join(" ")));
@@ -2003,7 +2130,8 @@ fn systemctl_stdout(args: &[&str]) -> Option<String> {
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).into_owned())
 }
 
-/// `cmux-*` units in `list-units` output (first words).
+/// The `cmux-*` service names in `systemctl list-units --plain --no-legend`
+/// output (the first word of each line).
 pub(super) fn running_units(listed: &str) -> Vec<String> {
     let mut units: Vec<String> = Vec::new();
     for line in listed.lines() {
@@ -2019,7 +2147,9 @@ pub(super) fn running_units(listed: &str) -> Vec<String> {
     units
 }
 
-/// Whether `ExecStart` (`{ path=… ; argv[]=… }`) runs cmux-tui.
+/// Whether a unit's `ExecStart` (`systemctl show --property=ExecStart
+/// --value`: `{ path=/x/cmux-tui ; argv[]=… }`, one per command) starts a
+/// program named cmux-tui.
 pub(super) fn starts_cmux_tui(exec_start: &str) -> bool {
     exec_start.split(';').any(|field| {
         let field = field.trim().trim_start_matches('{').trim();
@@ -2029,8 +2159,10 @@ pub(super) fn starts_cmux_tui(exec_start: &str) -> bool {
     })
 }
 
-/// `status [--json] | check [--skip-resume-hold] | guard --to N`; the skip is
-/// for the Scaler's warmed spare ([`Honor::AllButResume`]).
+/// `cmux host update status [--json] | check [--skip-resume-hold] | guard --to N`.
+/// `--skip-resume-hold` is for the Scaler's refresh of a spare it just
+/// warmed: the resume it made holds no person's link, and every other hold
+/// still holds the flip ([`Honor::AllButResume`]).
 pub fn verb(args: &[String]) -> u8 {
     let paths = Paths::new("/");
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
@@ -2068,8 +2200,11 @@ pub fn verb(args: &[String]) -> u8 {
             println!("{}", outcome.json(skipped));
             if matches!(outcome, Outcome::Failed(_)) { 1 } else { 0 }
         }
-        // No pause record: the guard's rollback ignores holds (`Honor::Nothing`,
-        // #37280) and waits only for attached carrier sessions.
+        // The guard reads no pause record: its rollback flips past the connect
+        // hold on purpose (`rollback` runs the gate with `Honor::Nothing`,
+        // #37280: keeping a build that never proved itself is worse than a
+        // restart) and waits only for attached carrier sessions, so a pause's
+        // hold could not change what it does.
         ["guard", "--to", to] => {
             let Ok(to) = to.parse::<u64>() else { return 2 };
             let Some(pending) = load_pending(&paths).filter(|p| p.to == to) else { return 0 };
@@ -2102,5 +2237,26 @@ pub fn verb(args: &[String]) -> u8 {
 }
 
 #[cfg(test)]
-#[path = "role_lock_tests.rs"]
-mod lock_tests;
+mod lock_tests {
+    use super::*;
+    use crate::updater::gate::tests::{end, forked_keeper};
+
+    /// The updater's lock is free once a commit or rollback lets go, also while a child the
+    /// service forked meanwhile still has the descriptor: else the next check fails with
+    /// "another update check runs".
+    #[test]
+    fn a_dropped_updater_lock_is_free_while_a_forked_child_keeps_its_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path());
+        let lock = Lock::take(&paths, false).expect("a free updater lock");
+        assert!(Lock::take(&paths, false).is_none(), "the lock is held");
+        let child = forked_keeper();
+        drop(lock);
+        let again = Lock::take(&paths, false);
+        end(child);
+        assert!(
+            again.is_some(),
+            "a dropped updater lock stayed held through a forked child's copy"
+        );
+    }
+}

@@ -3,7 +3,6 @@ import AppKit
 @testable import CmuxNextPages
 import CmuxNextPagesTestSupport
 import CmuxNextTestSupport
-import CmuxNextWakeups
 import Foundation
 import Testing
 @testable import CmuxNextAgentPane
@@ -302,9 +301,6 @@ struct AgentPaneDocumentCoverTests {
         #expect(AgentPaneView.giveUpKeepsCover(documentDrew: false))
         #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: true))
         #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: nil))
-        // A page that answered its handshake shows: its paint probe was lost, not its document.
-        #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: false, pageAnswered: true))
-        #expect(!AgentPaneView.giveUpKeepsCover(documentDrew: true, pageAnswered: true))
         // A document that never loads (no file there) never draws.
         let (view, window) = try await Self.pane(source: URL(filePath: "/dev/null/none.html"))
         let page = try #require(view.page)
@@ -315,30 +311,6 @@ struct AgentPaneDocumentCoverTests {
         #expect(!view.model.hasPainted)
         #expect(view.loadingView.awaitsGiveUp, "the give-up stopped checking")
         #expect(view.documentCover.blankReveals == 0)
-    }
-
-    /// App idle (cmux20-bench, 2026-11-29: `agentPane.paintCheck` 0.49/s of the app's 3.41/s): a cover the give-up
-    /// keeps over a document that drew nothing waits for that document's first frame, not on a timer that looked
-    /// again every interval for as long as the document drew nothing.
-    @Test func aKeptCoverWaitsForTheDocumentWithNoTimer() async throws {
-        let (view, window) = try await Self.pane(source: URL(filePath: "/dev/null/none.html"))
-        let page = try #require(view.page)
-        defer { page.close(); window.close() }
-        view.loadingView.paintCheckInterval = .milliseconds(40)
-        try await Task.sleep(for: .milliseconds(600))
-        let checks = { WakeupLedger.shared.snapshot().filter { $0.owner == "agentPane.paintCheck" }.reduce(UInt64(0)) { $0 + $1.count } }
-        let before = checks()
-        try await Task.sleep(for: .milliseconds(400))
-        let kept = checks() - before
-        print("paint-check kept cover: \(kept) checks in 400 ms, pending \(view.loadingView.paintCheckIsPending)")
-        #expect(kept == 0, "a kept cover over a document that drew nothing checked \(kept) times in 400 ms")
-        #expect(view.loadingView.superview === view, "the give-up showed a document that drew nothing")
-        #expect(view.loadingView.awaitsGiveUp, "the give-up stopped waiting")
-        // The page answers its handshake (cmux#68955: then it is running, and only its paint report was lost): the
-        // wait ends with no timer, the checks start again and the page shows.
-        view.model.hasHandshake = true
-        try await Self.settle(.seconds(5)) { view.model.hasPainted }
-        #expect(view.model.hasPainted, "a kept cover whose page answered its handshake never checked again")
     }
 
     /// The real thing on real WebKit: the page's web content process is killed (`_killWebContentProcess`, what app

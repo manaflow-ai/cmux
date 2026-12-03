@@ -98,20 +98,8 @@ class CacheSeedMatchesRestores(unittest.TestCase):
         on = self.seed.get("on") or self.seed.get(True)
         self.assertEqual(on["push"]["branches"], ["feat-cmux-next"])
         self.assertNotIn("pull_request", on)
+        self.assertFalse(self.seed["concurrency"]["cancel-in-progress"])
         jobs = self.seed["jobs"]
-        # No run-wide group: one per ref let a newer push replace a pending seed of another key (13% of keys
-        # reached R2, #68079). Each build job holds one group per FFI key and is never cancelled.
-        self.assertNotIn("concurrency", self.seed)
-        self.assertNotIn("concurrency", jobs["key"])
-        for job in ("fleet", "mac", "r2"):
-            group = jobs[job]["concurrency"]
-            self.assertIn("${{ needs.key.outputs.key }}", group["group"], job)
-            self.assertIn(f"-{job}-", group["group"], job)
-            self.assertFalse(group["cancel-in-progress"], job)
-        recheck = jobs["fleet"]["steps"][0]
-        self.assertEqual(recheck.get("id"), "recheck")
-        self.assertTrue(recheck["with"]["lookup-only"])
-        self.assertIn("steps.recheck.outputs.cache-hit == 'true'", jobs["fleet"]["outputs"]["saved"])
         lookup = next(s for s in jobs["key"]["steps"] if s.get("id") == "lookup")
         self.assertTrue(lookup["with"]["lookup-only"])
         for job in ("fleet", "mac"):

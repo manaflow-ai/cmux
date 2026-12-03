@@ -113,11 +113,6 @@ public protocol TabsDataSource: AnyObject, Observable {
     /// Back / forward (`TabsKitTabFeatures.history`).
     func goBack(_ id: TabsKitTab.ID)
     func goForward(_ id: TabsKitTab.ID)
-    /// Top-left Back under a history-style prototype that keeps it for leaving the tab
-    /// (`TabsKitHistoryStyle.backLeaves`). Default: `goBack`.
-    func leave(_ id: TabsKitTab.ID)
-    /// One step back in the page's own history (the prototypes' page controls). Default: `goBack`.
-    func goBackInPage(_ id: TabsKitTab.ID)
     /// True when `history(_:for:)` returns lists: long-pressing back or
     /// forward then shows them in a menu.
     var providesHistoryMenus: Bool { get }
@@ -131,8 +126,6 @@ public protocol TabsDataSource: AnyObject, Observable {
     func reloadOrStop(_ id: TabsKitTab.ID)
     /// The page menu's groups (`TabsKitTabFeatures.pageMenu`).
     func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]]
-    /// A direct action at the trailing end of a title capsule. Default: none.
-    func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem?
     /// False while a tab's live content would show nothing yet (a terminal
     /// still attaching): the kit keeps the tab's card over it, so opening a
     /// card never flashes blank. Default true.
@@ -194,15 +187,12 @@ extension TabsDataSource {
     public func resumeLiveContent(_ id: TabsKitTab.ID) {}
     public func goBack(_ id: TabsKitTab.ID) {}
     public func goForward(_ id: TabsKitTab.ID) {}
-    public func leave(_ id: TabsKitTab.ID) { goBack(id) }
-    public func goBackInPage(_ id: TabsKitTab.ID) { goBack(id) }
     public var providesHistoryMenus: Bool { false }
     public func history(_ direction: TabsKitHistoryDirection, for id: TabsKitTab.ID) -> [TabsKitHistoryItem] { [] }
     public func goToHistoryItem(_ item: TabsKitHistoryItem, in id: TabsKitTab.ID) {}
     public func navigate(_ id: TabsKitTab.ID, to text: String) {}
     public func reloadOrStop(_ id: TabsKitTab.ID) {}
     public func pageMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
-    public func titleAction(for tab: TabsKitTab) -> TabsKitMenuItem? { nil }
     public func isContentReady(_ id: TabsKitTab.ID) -> Bool { true }
     public func cardMenu(for tab: TabsKitTab) -> [[TabsKitMenuItem]] { [] }
     public var supportsReordering: Bool { false }

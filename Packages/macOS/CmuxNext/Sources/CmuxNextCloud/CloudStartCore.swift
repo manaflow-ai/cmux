@@ -152,23 +152,6 @@ public nonisolated struct CloudStartCore: Sendable {
         return .rerun(ms: ms, cls: reply.class)
     }
 
-    /// What a failed start's card says (`surface::surface`, ask-17e4ae3662): what failed (`what`, for example
-    /// `repoDidNotClone`) and the step it offers (`next`, for example `agentSignIn`), as the card's
-    /// `details.surface`. `nil` for a failure it cannot name, or an FFI that does not answer: the card shows the
-    /// failure's words alone, as before.
-    public func paneSurface(code: String?, message: String) -> [String: String]? {
-        struct Request: Encodable { var code: String, message: String }
-        struct Reply: Decodable { var what: String, next: String }
-        guard let reply = call("cloud_start_pane_surface", Request(code: code ?? "", message: message), as: Reply?.self) ?? nil else { return nil }
-        return ["what": reply.what, "next": reply.next]
-    }
-
-    /// [`paneSurface`] as a failed reply's `details` (`{"surface": {what, next}}`), the card's headline and next step
-    /// (ask-17e4ae3662: "surfacing right errors"); `nil` when it names nothing.
-    public func paneSurfaceDetails(code: String?, message: String) -> [String: Any]? {
-        paneSurface(code: code, message: message).map { ["surface": $0] }
-    }
-
     /// A failed start the table reads: its code, words and whether the card would offer Retry.
     public struct PaneFailure: Sendable, Equatable {
         public let code: String?, message: String, retryable: Bool
@@ -265,30 +248,30 @@ public nonisolated struct CloudStartCore: Sendable {
 /// decision is cmux-cloud-start-core `hybrid_gui` (FFI `cloud_hybrid_gui_start`); this only passes
 /// the facts, logs the probe line (`cloud hybrid gui start: here` or `... off <reason>`) and runs
 /// `cmux cloud hybrid-begin SESSION new` once the chat here has its session. Kill switches:
-/// `CMUX_HYBRID_START=0`, `CMUX_GUI_HYBRID_START=0` (read by the FFI); `hybrid-begin`'s extra flags are the FFI's `beginFlags`.
+/// `CMUX_HYBRID_START=0`, `CMUX_GUI_HYBRID_START=0` (read by the FFI).
 public nonisolated struct CloudHybridGUIStart {
     public nonisolated init() {}
     /// What the app knows of its Cloud send (cmux-cloud-start-core `hybrid_gui::Send`).
     public struct Send: Sendable {
         public var plan: String?, signedIn: Bool, cloudDisabled: Bool
-        public var folder: Bool, repository: Bool, team: Bool, replacesChat: Bool, environment: Bool, attachments: Bool
+        public var folder: Bool, repository: Bool, team: Bool, replacesChat: Bool, environment: Bool
         public var harness: String?
         /// This Mac's acpmux `_acpmux/harnesses` answer, JSON; nil: it did not answer.
         public var catalog: Data?
         public init(plan: String?, signedIn: Bool, cloudDisabled: Bool, folder: Bool, repository: Bool, team: Bool,
-                    replacesChat: Bool, environment: Bool, harness: String?, catalog: Data?, attachments: Bool = false) {
+                    replacesChat: Bool, environment: Bool, harness: String?, catalog: Data?) {
             self.plan = plan; self.signedIn = signedIn; self.cloudDisabled = cloudDisabled; self.folder = folder
             self.repository = repository; self.team = team; self.replacesChat = replacesChat
-            self.environment = environment; self.harness = harness; self.catalog = catalog; self.attachments = attachments
+            self.environment = environment; self.harness = harness; self.catalog = catalog
         }
     }
 
-    /// Whether the send runs its first turn here (nil: not), as `hybrid-begin`'s extra flags; logs Rust's probe line either way.
-    public static func runsHere(_ send: Send, logger: Logger) -> [String]? {
+    /// Whether the send runs its first turn here; logs Rust's probe line either way.
+    public static func runsHere(_ send: Send, logger: Logger) -> Bool {
         var request: [String: Any] = [
             "account": ["plan": send.plan as Any, "signedIn": send.signedIn, "cloudDisabled": send.cloudDisabled],
             "folder": send.folder, "repository": send.repository, "team": send.team,
-            "replacesChat": send.replacesChat, "environment": send.environment, "attachments": send.attachments,
+            "replacesChat": send.replacesChat, "environment": send.environment,
         ]
         if let harness = send.harness { request["harness"] = harness }
         if let catalog = send.catalog, let object = try? JSONSerialization.jsonObject(with: catalog) { request["catalog"] = object }
@@ -296,17 +279,17 @@ public nonisolated struct CloudHybridGUIStart {
               let reply = CloudStartCore().callData("cloud_hybrid_gui_start", data),
               let answer = (try? JSONSerialization.jsonObject(with: reply)) as? [String: Any] else {
             logger.notice("cloud hybrid gui start: unanswered")
-            return nil
+            return false
         }
         logger.notice("\((answer["probe"] as? String) ?? "cloud hybrid gui start: unanswered", privacy: .public)")
-        return answer["here"] as? Bool == true ? (answer["beginFlags"] as? [String] ?? []) : nil
+        return answer["here"] as? Bool == true
     }
 
     /// Begins the machine and the move for `session`, the chat here: the CLI's own detached driver.
-    public static func begin(session: String, flags: [String], cli: URL, logger: Logger) {
+    public static func begin(session: String, cli: URL, logger: Logger) {
         // task-owner: fire and forget; the CLI returns once its detached driver is spawned (30 s bound)
         Task(priority: WorkPriority.bestEffort.taskPriority) {
-            let result = try? await ProcessRunner.run(executable: cli, arguments: ["cloud", "hybrid-begin", session, "new"] + flags,
+            let result = try? await ProcessRunner.run(executable: cli, arguments: ["cloud", "hybrid-begin", session, "new"],
                                                       environment: nil, timeout: .seconds(30), clock: ContinuousClock())
             let said = result.map { String(decoding: $0.stdout, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) } ?? "not run"
             logger.notice("cloud hybrid gui start: begun \(session, privacy: .public) status \(result?.status ?? -1) \(said, privacy: .public)")

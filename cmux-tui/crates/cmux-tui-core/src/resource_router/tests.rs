@@ -13,7 +13,7 @@ fn terminal_host_launch_failures_keep_their_machine_readable_reason() {
     assert_eq!(error.details["extra"]["reason_code"], "pty_capacity_exhausted");
 }
 
-pub(super) fn catalog_fixture(descriptor: &Value, parameters: &HashMap<String, Value>) -> Value {
+fn catalog_fixture(descriptor: &Value, parameters: &HashMap<String, Value>) -> Value {
     match descriptor["kind"].as_str().expect("fixture descriptor kind") {
         "primitive" => match descriptor["name"].as_str().expect("fixture primitive name") {
             "json" => Value::Null,

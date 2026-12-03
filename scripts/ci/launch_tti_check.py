@@ -138,12 +138,6 @@ PRERUN_S = 60.0
 # p50/p95, and a KIND_FRONT cell with fewer than MIN_QUIET_ROUNDS quiet rounds posts no number (`refused`).
 LOAD_BOUND_PER_CORE = 0.5
 LOAD_WAIT_S = 120.0
-# The whole plan's load waits share this budget: once it is spent, rounds launch at once (a round over the bound is kept
-# and left out of the p50/p95, as above). Without it, a busy Mac spent the plan's deadline waiting: on 2026-11-29
-# (cmuxterm-hq job 141303190061, cmux33 at 6.65 load as the run began) 10 of 15 rounds waited 95-120 s, 1031 of 1359 s
-# went to waits and the check stopped at 15 of 48 rounds with every row refused. 300 s is the idle run's 255 s of waits
-# (job 141274368830, cmux31, 48 rounds) with room.
-LOAD_WAIT_TOTAL_S = 300.0
 LOAD_POLL_S = 5.0
 MIN_QUIET_ROUNDS = 5
 # The plan stops starting rounds this many seconds after the check began, so its TTI lines print inside the workflow
@@ -197,17 +191,6 @@ KEPT_MARK_PREFIXES = ("cef.", "chromium_page.", "first_page.", "agent_pane.", "h
                       "daemon.", FIRST_KEY_PREFIX, "main.", "dfl.", "window.", "services.", "launch.", "app.",
                       "frame.", "launch_shell.", "layout_cache.", "cloud_env.")
 KEPT_MARKS_MAX = 200  # a round's line stays small; the stage marks and KEPT_MARKS always fit first
-
-
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
 
 
 def kept_marks(marks: dict) -> dict:
@@ -464,7 +447,7 @@ def put_front(inst: rr.Instance, which: str, made: dict) -> str | None:
         return "no browser tab recorded at seed"
     for step in (("workspace", ws, "focus"), ("tab", tab, "focus")):
         answer = inst.cmux(*step)
-        if isinstance(answer, dict) and answer.get("error") and not rr.still_running(answer["error"]):
+        if isinstance(answer, dict) and answer.get("error"):
             return f"putting browser in front failed: {answer['error']}"
     if not rr.wait(lambda: browser_fronted(rr.front(inst.topology())), 10, 0.1):
         return f"browser never showed in the front window: {json.dumps(rr.front(inst.topology()))[:300]}"
@@ -590,21 +573,6 @@ def input_path(post_access: bool, chosen: str = "auto") -> str:
     if chosen in ("posted", "in_app"):
         return chosen
     return "posted" if post_access else "in_app"
-
-
-KEEP_HELPERS_VARIABLE = "CMUX_DEV_KEEP_HELPERS"
-
-
-def keep_helpers(env: dict) -> dict:
-    """Keep the app's terminal owner and its shells across each measured quit (DevBuildReaper.swift). launch-tti.sh's
-    app is a tagged DEV build (`ttilaunch`), and a tagged DEV build starts `cmux-tui __dev-reaper` at launch: once the
-    app's process is gone it SIGTERMs, then SIGKILLs, the terminal owner, its holders and every shell. A warm round then
-    measured a daemon the reaper had ended, not a warm one, and the reaper racing the next launch lost the front
-    workspace: round 3 never painted its terminal and rounds 4-8 read `selector.not_found` for it (steps
-    f7ea450811ad312edc17a298 and b23935f8, 2026-11-30). restore-journey.py refuses such an app for the same reason.
-    launch-tti.sh's own teardown (tag_teardown.py) still ends the build's processes when the step ends."""
-    env[KEEP_HELPERS_VARIABLE] = "1"
-    return env
 
 
 def launch_env(env: dict, probe: Path, path: str, delay_ms: int = 0, which: str = "terminal") -> dict:
@@ -801,41 +769,13 @@ def staged_prewarm_plan(app: Path) -> list[tuple[Path, list[str]]]:
             runs.append((binary, ["--version"]))
     if main.is_file() and os.access(main, os.X_OK):
         runs.append((main, ["--cmux-prewarm-chromium"]))
-        # Chromium's code-sign clone hard-links the executable and its cleanup helper unlinks it about 1 s after
-        # quit; the next exec of that file waits ~1.4 s before dyld. The updater execs it once more after the link
-        # is gone, so that wait lands in the pre-warm, not the person's launch.
-        runs.append((main, ["--cmux-prewarm-launch"]))
     return runs
-
-
-def await_unlinked(executable: Path, links: int, timeout: float = 10.0) -> dict:
-    """Mirror of the updater's staged_prewarm.await_unlinked: wait until EXECUTABLE's link count is back to LINKS."""
-    started = time.monotonic()
-    count = links
-    while True:
-        try:
-            count = executable.stat().st_nlink
-        except OSError:
-            break
-        if count <= links or time.monotonic() - started >= timeout:
-            break
-        time.sleep(0.05)
-    return {"links": count, "unlinked": count <= links, "waited_ms": round((time.monotonic() - started) * 1000, 1)}
 
 
 def staged_update_prewarm(app: Path, env: dict) -> dict:
     """Mirror the updater's best-effort process and Frameworks-page pre-warm on a fresh copy."""
     result: dict = {"runs": []}
-    links: int | None = None
     for executable, arguments in staged_prewarm_plan(app):
-        if arguments == ["--cmux-prewarm-chromium"]:
-            try:
-                links = executable.stat().st_nlink
-            except OSError:
-                links = 1
-        elif links is not None:
-            result["clone_link"] = await_unlinked(executable, links)
-            links = None
         started = time.monotonic()
         status: int | str
         try:
@@ -994,7 +934,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     # The old process's end to this launch (a cold round's copy and prewarm sit in it, a warm round's is ~0), and the
     # Mac's 1-minute load at the launch: a stage median mixes rounds, and both decide whether rounds compare.
     row["quit_to_launch_ms"] = round((time.monotonic() - quit_end) * 1000, 1)
-    row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, getattr(args, "round_wait", args.load_wait))
+    row["load_per_core"], row["load_wait_s"] = wait_for_quiet(args.max_load_per_core, args.load_wait)
     row["load_1m"], row["cpus"] = load_1m(), os.cpu_count()
     # --load busy starts after the quiet wait: started before it, the round would wait out --load-wait on its own load.
     args.load_runner.start()
@@ -1064,7 +1004,7 @@ def round_once(n: int, kind: str, which: str, process, inst: rr.Instance, app: P
     drain_end = time.monotonic() + 2.0
     while time.monotonic() < drain_end:
         try:
-            ready, _, _ = (_readable([fd], 0.2), [], [])
+            ready, _, _ = select.select([fd], [], [], 0.2)
         except (OSError, ValueError):
             break
         if not ready:
@@ -1200,15 +1140,9 @@ def restart_first_paint(rounds: list[dict], load: str) -> tuple[list[dict], list
 
 # ---- the check ------------------------------------------------------------------------------
 
-def round_fits(began: float, now: float, slowest: float, deadline_s: float, wait_s: float = 0.0) -> bool:
-    """Whether one more round, as slow as the slowest so far (its own work, no load wait) plus the load wait it may
-    still take (WAIT_S), ends before DEADLINE_S seconds after BEGAN."""
-    return now - began + slowest + wait_s <= deadline_s
-
-
-def round_wait(per_round: float, total: float, spent: float) -> float:
-    """The next round's load-wait bound: --load-wait, but never past what is left of the plan's --load-wait-total."""
-    return round(max(0.0, min(per_round, total - spent)), 1)
+def round_fits(began: float, now: float, slowest: float, deadline_s: float) -> bool:
+    """Whether one more round, as slow as the slowest so far, ends before DEADLINE_S seconds after BEGAN."""
+    return now - began + slowest <= deadline_s
 
 
 def check(args) -> int:
@@ -1247,21 +1181,16 @@ def check(args) -> int:
         subprocess.run(["ditto", str(app), str(pristine)], check=True, timeout=600)
         failures = []
         slowest = 0.0
-        waited = 0.0
         for n, (kind, which) in enumerate(args.plan, 1):
-            args.round_wait = round_wait(args.load_wait, args.load_wait_total, waited)
-            if not round_fits(began, time.monotonic(), slowest, args.deadline_s, args.round_wait):
+            if not round_fits(began, time.monotonic(), slowest, args.deadline_s):
                 result["deadline"] = {"rounds_run": n - 1, "of": len(args.plan), "deadline_s": args.deadline_s,
-                                      "elapsed_s": round(time.monotonic() - began, 1), "slowest_round_s": round(slowest, 1),
-                                      "load_wait_s": round(waited, 1)}
+                                      "elapsed_s": round(time.monotonic() - began, 1), "slowest_round_s": round(slowest, 1)}
                 rr.safe_print("TTI-DEADLINE " + json.dumps(result["deadline"]), flush=True)
                 failures.append(f"deadline: {n - 1} of {len(args.plan)} rounds in {args.deadline_s:.0f} s")
                 break
             round_began = time.monotonic()
             row, process, app = round_once(n, kind, which, process, inst, app, pristine, env, made, keys, args, out)
-            row_wait = float(row.get("load_wait_s") or 0.0)
-            waited += row_wait
-            slowest = max(slowest, time.monotonic() - round_began - row_wait)
+            slowest = max(slowest, time.monotonic() - round_began)
             result["rounds"].append(row)
             failures += [f"round {n}: {f}" for f in row["failures"]]
             if process.poll() is not None:
@@ -1292,7 +1221,6 @@ def check(args) -> int:
     smoke.AFTER_RENDER = journey
 
     def prepare(env):
-        keep_helpers(env)
         smoke.login_keychain(env)
         rr.write_harness(env["HOME"], args.fake_agent)
 
@@ -1385,9 +1313,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-load-per-core", type=float, default=LOAD_BOUND_PER_CORE,
                         help="the load bound: a round waits (up to --load-wait s) for the 1-minute load per core to "
                              "fall to this, and a round launched over it is left out of the p50/p95")
-    parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S, help="seconds one round may wait for the load bound")
-    parser.add_argument("--load-wait-total", type=float, default=LOAD_WAIT_TOTAL_S,
-                        help="seconds the whole plan's rounds may wait for the load bound; once spent, rounds launch at once")
+    parser.add_argument("--load-wait", type=float, default=LOAD_WAIT_S)
     parser.add_argument("--min-quiet", type=int, default=MIN_QUIET_ROUNDS,
                         help="a KIND_FRONT cell with fewer quiet measured rounds posts no p50/p95 (refused)")
     parser.add_argument("--fake-agent", default=str(rr.DEFAULT_FAKE_AGENT))

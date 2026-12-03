@@ -15,8 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::control::{
-    self, CLIPBOARD_MEDIA_CAP, CLIPBOARD_TEXT_CAP, CLOCK_CAP, DEFAULT_MAX_DATAGRAM, Hello,
-    INPUT_SERVICE_CAP, Incoming,
+    self, CLIPBOARD_TEXT_CAP, CLOCK_CAP, DEFAULT_MAX_DATAGRAM, Hello, INPUT_SERVICE_CAP, Incoming,
 };
 use super::cursor::{self, CursorImage};
 use super::handshake::Handshake;
@@ -96,8 +95,6 @@ pub struct ControlActions {
     pub create_upstream: Option<Vec<String>>,
     /// Create clipboard sync.
     pub create_clipboard: bool,
-    /// With `create_clipboard`: the welcome lists `clipboard.media` too (images and files).
-    pub clipboard_media: bool,
     pub upstream: Option<UpstreamAnswer>,
     /// The session ended with this message: finish every stream.
     pub ended: bool,
@@ -243,7 +240,6 @@ impl Transport {
         {
             self.clipboard = true;
             out.create_clipboard = true;
-            out.clipboard_media = welcome.as_ref().is_some_and(|w| w.has_cap(CLIPBOARD_MEDIA_CAP));
         }
         if self.upstream
             && let Incoming::Control { control } = &incoming

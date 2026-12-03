@@ -178,6 +178,6 @@ pub(super) async fn tick(
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_self_update_ring_tests.rs"]
 mod tests;

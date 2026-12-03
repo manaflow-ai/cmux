@@ -138,6 +138,6 @@ impl AsyncWrite for Replayed {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "ws_peek_tests.rs"]
 mod tests;

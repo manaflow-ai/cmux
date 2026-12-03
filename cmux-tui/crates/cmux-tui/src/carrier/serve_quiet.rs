@@ -53,12 +53,8 @@ pub(super) fn quiet_path(socket: &Path) -> Option<PathBuf> {
 
 /// [`RECHECK`], or `CMUX_CARRIER_SERVE_ASLEEP_RECHECK_MS` when set.
 pub(super) fn recheck_time() -> Duration {
-    recheck_time_in(&super::process_var)
-}
-
-/// [`recheck_time`], read from `vars`.
-pub(super) fn recheck_time_in(vars: super::Vars<'_>) -> Duration {
-    vars("CMUX_CARRIER_SERVE_ASLEEP_RECHECK_MS")
+    std::env::var("CMUX_CARRIER_SERVE_ASLEEP_RECHECK_MS")
+        .ok()
         .and_then(|text| text.trim().parse::<u64>().ok())
         .filter(|ms| (1..=3_600_000).contains(ms))
         .map_or(RECHECK, Duration::from_millis)

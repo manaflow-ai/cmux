@@ -63,7 +63,6 @@ class CloudChatProofTests(unittest.TestCase):
         imported = "home" in FakeCodexImport.answer
         folders = []
         configs = []
-        claude_homes = set()
         clock = 0.0
         auth_reads = 0
         expected_api = STAGING_API if backend_name == "staging" else "https://cloud-api.cmux.dev"
@@ -71,7 +70,6 @@ class CloudChatProofTests(unittest.TestCase):
         environment = backend_name if environment is None else environment
         launcher = Mock()
         launcher.wait.return_value = 0
-        launcher.poll.return_value = 0  # `open -W` already returned; launch_diagnostics records it
         if not app_exits:
             launcher.wait.side_effect = subprocess.TimeoutExpired("open", 60)
 
@@ -90,12 +88,9 @@ class CloudChatProofTests(unittest.TestCase):
                 import plistlib
                 (app / "Contents/Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": "com.cmuxterm.app.nightly"}))
 
-            def run(command, *, env=None, capture_output, text, timeout, input=None):
+            def run(command, *, env, capture_output, text, timeout, input=None):
                 nonlocal clock, auth_reads
                 clock += 0.25
-                if command[0] == "/usr/bin/pgrep":
-                    # launch_diagnostics (#64908) lists the app's processes when a launch never answers.
-                    return subprocess.CompletedProcess(command, 1, "", "")
                 self.assertEqual(command[0], str(app / "Contents/Resources/bin/cmux"))
                 # The token reaches the CLI on `cloud secret set`'s stdin only, never its environment or argv.
                 self.assertNotIn(claude_login_cache.TOKEN_ENV, env)
@@ -107,12 +102,6 @@ class CloudChatProofTests(unittest.TestCase):
                 if codex:
                     # Every CLI call of a Codex proof reads the home that holds the imported connection.
                     self.assertEqual(env.get("ACPMUX_HOME"), FAKE_CODEX_HOME)
-                else:
-                    # A Claude proof's CLI calls read the run's own fresh acpmux home, the app's, never ~/.acpmux
-                    # (run 46214019386: `cloud connect claude` found no daemon there).
-                    home = env.get("ACPMUX_HOME") or ""
-                    self.assertTrue(Path(home).name.startswith("ccp-acp-"), home)
-                    claude_homes.add(home)
                 config = env.get("CMUX_NEXT_CONFIG_FILE")
                 if grant:
                     # The app's own scratch cmux.json, private to this run, holding only the consent.
@@ -219,9 +208,6 @@ class CloudChatProofTests(unittest.TestCase):
                     value = {"deleted": True}
                 elif words == ["app", "quit", "--json"]:
                     value = {"quitting": True}
-                elif words == ["daemon", "stop"]:
-                    # A shipped app's launch first stops the session's owner (any NIGHTLY copy's).
-                    value = {"stopped": False}
                 else:
                     self.fail(f"Unexpected CLI invocation: {words!r}")
                 return subprocess.CompletedProcess(command, code,
@@ -238,22 +224,9 @@ class CloudChatProofTests(unittest.TestCase):
                 token_env["CODEX_AUTH_JSON"] = FAKE_CODEX_AUTH
             handlers = {each: signal.getsignal(each) for each in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
             self.addCleanup(lambda: [signal.signal(each, handler) for each, handler in handlers.items()])
-            # The app launch is the one Popen the proof makes for itself; a failed launch also streams the app's
-            # unified log (launch_diagnostics, #64908), which reads as an empty log here.
-            launch = Mock(return_value=launcher)
-
-            def popen(command, **kwargs):
-                if command[1:2] == ["show"] and "--predicate" in command:
-                    log = Mock()
-                    log.stdout = iter(())
-                    log.wait.return_value = 0
-                    return log
-                return launch(command, **kwargs)
-
             with patch.object(sys, "argv", argv), patch("subprocess.run", side_effect=run), \
                     patch.dict(os.environ, token_env), \
-                    patch.object(claude_login_cache, "probe", return_value=("ok", "HTTP 200")), \
-                    patch("subprocess.Popen", side_effect=popen), \
+                    patch("subprocess.Popen", return_value=launcher) as launch, \
                     patch.object(codex_chatgpt_import, "Import", FakeCodexImport), \
                     patch("time.monotonic", side_effect=lambda: clock), \
                     patch("time.sleep", side_effect=sleep), contextlib.redirect_stdout(io.StringIO()):
@@ -273,10 +246,6 @@ class CloudChatProofTests(unittest.TestCase):
                 expected_launch += ["--env", f"ACPMUX_HOME={FAKE_CODEX_HOME}"]
             else:
                 self.assertEqual(FakeCodexImport.made, [], "A Claude proof imports no Codex login")
-                self.assertEqual(len(claude_homes), 1, "The CLI calls and the launch read one acpmux home")
-                home = next(iter(claude_homes))
-                expected_launch += ["--env", f"ACPMUX_HOME={home}"]
-                self.assertFalse(Path(home).exists(), "The proof removes its acpmux home")
             if grant:
                 self.assertEqual(len(configs), 1, "The CLI and the launch read one scratch cmux.json")
                 expected_launch += ["--env", f"CMUX_NEXT_CONFIG_FILE={configs[0]}"]
@@ -351,11 +320,6 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertFalse(any(words[:2] == ["app", "call"] for words in calls))
         steps = {step["step"]: step for step in evidence["steps"]}
         self.assertEqual(steps["selected backend active and signed in"]["exit"], 0)
-        # Before its launch it stops the NIGHTLY session's owner, which any proof copy's left up (run 46345728152).
-        self.assertIn(["daemon", "stop"], calls)
-        self.assertLess(calls.index(["daemon", "stop"]), calls.index(["app", "identify", "--json"]))
-        self.assertIn("stop the app session's owner", steps)
-        self.assertIn("owners_before_launch", evidence)
 
     def test_a_shipped_nightly_caches_the_login_for_the_user_its_machine_list_names(self):
         # Run 45797490933: the shipped path read sign-in from list-machines but the cache step read `actual`,
@@ -389,8 +353,7 @@ class CloudChatProofTests(unittest.TestCase):
                 code, evidence, calls = self.run_proof(backend_name=backend_name, grant=True, login="pass", cache=True)
                 self.assertEqual(code, 0, evidence)
                 self.assertEqual(evidence["claude_login"], {"consent_granted": True, "login": "pass", "cached": True,
-                                                             "connection": True,
-                                                             "rotation": ["slot 0 of 1 ok (HTTP 200)"]})
+                                                             "connection": True})
                 entries = [claude_login_cache.name("stack-user-1", "team-1"),
                            claude_login_cache.name("stack-user-1", None)]
                 self.assertEqual([words[3] for words in calls if words[:3] == ["cloud", "secret", "set"]], entries)
@@ -453,19 +416,6 @@ class CloudChatProofTests(unittest.TestCase):
         self.assertEqual(code, 0, evidence)
         self.assertEqual(evidence["codex_import"]["connection"]["kind"], "chatgpt-plan")
         self.assertIn("import codex chatgpt connection", [step["step"] for step in evidence["steps"]])
-
-    def test_a_codex_proof_never_picks_a_claude_login(self):
-        # Run 46278387862: the workflow passes --cache-claude-login to every agent, and the codex prod proof stopped at
-        # "pick claude login" (the shared Claude login spent, HTTP 429) before its Codex chat. Codex takes no Claude login.
-        spent = Mock(return_value=("spent", "HTTP 429"))
-        with patch.object(claude_login_cache, "pick", side_effect=lambda env, ask=None: ("", ["slot 0 of 1 spent (HTTP 429)"])) as pick, \
-                patch.object(claude_login_cache, "probe", spent):
-            code, evidence, calls = self.run_proof(agent="codex", grant=True, login="pass", cache=True)
-        self.assertEqual(code, 0, evidence)
-        pick.assert_not_called()
-        self.assertEqual(evidence["claude_login"]["cached"], False)
-        self.assertNotIn("pick claude login", [step["step"] for step in evidence["steps"]])
-        self.assertFalse(any(words[:3] == ["cloud", "secret", "set"] for words in calls))
 
     def test_a_refused_codex_import_fails_before_the_launch(self):
         code, evidence, calls = self.run_proof(agent="codex", codex_import={
@@ -681,12 +631,7 @@ class CloudPausedCaptureTests(unittest.TestCase):
         self.assertIn("a month while paused", evidence["paused_capture"]["detail_text"])
         order = [words[:2] for words in calls if words[0] == "cloud"]
         self.assertLess(order.index(["cloud", "new-machine"]), order.index(["cloud", "pause-machine"]))
-        # The capture kills its machine last, before the app quits. Since #67857 kill_titled lists the machines once
-        # after the kill (a chat's other machines with its title), so the kill is the last cloud write, not calls[-2].
-        kill = calls.index(["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
-        self.assertGreater(kill, max(i for i, words in enumerate(calls) if words[:2] == ["cloud", "pause-machine"]))
-        self.assertEqual(calls[-1], ["app", "quit", "--json"])
-        self.assertTrue(all(words == ["cloud", "list-machines", "--json"] for words in calls[kill + 1:-1]), calls[kill:])
+        self.assertEqual(calls[-2], ["cloud", "kill-machine", "--target", "machine:vm_abc", "--confirm", "--json"])
         self.assertFalse(any(words[:2] in (["vm", "token"], ["cloud", "start-chat"]) for words in calls))
 
     def test_reuses_the_machine_its_name_already_has(self):

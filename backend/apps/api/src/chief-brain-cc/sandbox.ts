@@ -1,7 +1,7 @@
 import type { ChiefBrainDO } from "../chief-brain/brain-do.ts"
 import { writeConfig } from "../chief-brain/brain-store.ts"
 import { CcError, freestyle, vmName } from "./vm.ts"
-import { freestyleCustomer } from "./customer.ts"
+import { freestyleCustomer } from "../providers/freestyle/customer.ts"
 import { freestyleIdleSeconds } from "../auto-pause.ts"
 import type { Env } from "../env.ts"
 import { execAs, grant, LINUX_USERS, revokeGrant, revokeIdentity } from "./sandbox-access.ts"

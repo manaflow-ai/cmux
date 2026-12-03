@@ -51,11 +51,6 @@ public final class SettingsModels {
     var claudeLogins: [ClaudeLoginTarget: ClaudeLoginState] = [:]
     @ObservationIgnored var claudeLoginTasks: [ClaudeLoginTarget: Task<Void, Never>] = [:]
     @ObservationIgnored var claudeLoginTimers: [ClaudeLoginTarget: DemandTimer] = [:]
-    var cloudGoogleLogins: [String: ClaudeLoginState] = [:]
-    @ObservationIgnored var cloudGoogleLoginTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored var cloudGoogleLoginTimers: [String: DemandTimer] = [:]
-    @ObservationIgnored var cloudGoogleLoginAttempts: [String: ClaudeLoginAttempt] = [:]
-    @ObservationIgnored var cloudGoogleLoginCancellations: Set<String> = []
     @ObservationIgnored var onCloudClaudeSignIn: (@MainActor (String) -> Void)?
     @ObservationIgnored var presentClaudeCallback: CloudClaudeMachine.CallbackOpener?
     @ObservationIgnored var claudeLoginAttempts: [ClaudeLoginTarget: ClaudeLoginAttempt] = [:]
@@ -182,8 +177,6 @@ public final class SettingsModels {
             "members": members,
             "claudeLogin": claudeLoginState(.mac).pageState,
             "cloudClaudeLogin": claudeLoginState(.cloud).pageState,
-            "cloudAntigravityLogin": googleLoginState("antigravity").pageState,
-            "cloudGeminiLogin": googleLoginState("gemini").pageState,
             "cloudClaudeApprovalBusy": .bool(cloudClaudeApproval.isBusy(for: cloudClaudeApprovalOwner)),
             "claudeCodeAvailable": claudeCodeAvailable.map(JSONValue.bool) ?? .null,
             "chatgpt": ["attempt": chatgptAttempt.map(JSONValue.string) ?? .null, "error": chatgptError.map(JSONValue.string) ?? .null],
@@ -389,11 +382,6 @@ public final class SettingsModels {
                                    machine: params["machine"]?.stringValue, environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
             return .object([:])
         }
-        if action == "checkGoogleLogin", let agent = params["agent"]?.stringValue, ["antigravity", "gemini"].contains(agent) {
-            await checkGoogleLogin(agent: agent, machine: params["machine"]?.stringValue,
-                                   environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
-            return .object([:])
-        }
         if action == "closeKeyPage", let url = params["url"]?.stringValue {
             dismissSignInPage?("key:\(url)")
             return .object([:])
@@ -487,21 +475,6 @@ public final class SettingsModels {
                 await cancelClaudeLogin(target, machine: params["machine"]?.stringValue, recoverySession: params["recoverySession"]?.stringValue)
             default:
                 try await signOutClaude(target, machine: params["machine"]?.stringValue)
-            }
-        case "connectGoogleLogin", "finishGoogleLogin", "cancelGoogleLogin", "signOutGoogleLogin":
-            guard let agent = params["agent"]?.stringValue, ["antigravity", "gemini"].contains(agent) else {
-                throw PageError.invalidParams("Google login requires agent antigravity or gemini")
-            }
-            switch action {
-            case "connectGoogleLogin":
-                try beginGoogleLogin(agent: agent, machine: params["machine"]?.stringValue,
-                                     environment: params["environment"]?.stringValue, name: params["machineName"]?.stringValue)
-            case "finishGoogleLogin":
-                finishGoogleLogin(agent: agent, code: params["code"]?.stringValue ?? "", machine: params["machine"]?.stringValue)
-            case "cancelGoogleLogin":
-                await cancelGoogleLogin(agent: agent, machine: params["machine"]?.stringValue)
-            default:
-                try await signOutGoogleLogin(agent: agent, machine: params["machine"]?.stringValue)
             }
         case "connectClaudeToken":
             return try await connectClaudeToken(label: params["label"]?.stringValue)

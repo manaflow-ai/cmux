@@ -91,8 +91,6 @@ impl Fetch for Fake {
     }
 }
 
-/// The most files one readahead batch asks for, by default.
-const BATCH_FILES: usize = crate::tune::DEFAULT_READAHEAD_FILES;
 const BIG: u64 = 9 * 1024 * 1024;
 
 fn big_bytes() -> Vec<u8> {
@@ -1728,17 +1726,11 @@ fn warm_with_the_mac_away_stops_at_the_first_absence_and_pins_nothing() {
     assert!(overlay.pins().is_empty());
 }
 
-/// Bulk options for a test: no pause, and the disk budget whatever the temp disk has free.
-fn bulk_options(inflight: usize) -> bulk::BulkOptions {
-    bulk::BulkOptions { pause: Duration::ZERO, inflight, disk_reserve: 0, ..Default::default() }
-}
-
 #[test]
 fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_nothing() {
     let (state, manifest, fake) = setup(false);
-    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
-    // One ask in flight: the asks go in the walk's order.
-    let options = bulk_options(1);
+    let overlay = open(state.path(), &manifest, &fake);
+    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
     let stop = AtomicBool::new(false);
     let report = overlay.bulk_copy(&options, &stop);
     assert!(report.complete && !report.full && !report.away, "{report:?}");
@@ -1750,9 +1742,6 @@ fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_not
     let flat: Vec<u32> = batches.concat();
     assert!(flat.windows(2).all(|pair| pair[0] < pair[1]));
     let asked = fake.calls.load(Ordering::Relaxed);
-    // The bytes went to the content store, not the cache: the agent's cached reads keep their room.
-    assert_eq!(overlay.cache_bytes(), 0);
-    assert!(overlay.content_bytes() > BIG, "{}", overlay.content_bytes());
     // Every read now comes off the disk.
     let big = path_ino(&overlay, "big.bin");
     assert_eq!(overlay.read(big, 0, 64).unwrap(), big_bytes()[..64]);
@@ -1766,35 +1755,10 @@ fn bulk_copy_brings_the_whole_tree_local_in_path_order_and_a_second_run_asks_not
 }
 
 #[test]
-fn bulk_copy_with_asks_in_flight_fetches_every_file_once() {
-    let (state, manifest, fake) = setup(false);
-    let overlay = open(state.path(), &manifest, &fake).with_content_floor(0);
-    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
-    assert!(report.complete && !report.full && !report.away, "{report:?}");
-    assert_eq!(report.files, 6);
-    let mut flat: Vec<u32> = fake.batches.lock().unwrap().concat();
-    flat.sort_unstable();
-    flat.dedup();
-    assert_eq!(flat.len(), 5, "no small file asked twice");
-    assert_eq!(report.bytes, overlay.content_bytes());
-}
-
-#[test]
-fn bulk_copy_stops_at_the_disk_floor_and_evicts_nothing() {
-    let (state, manifest, fake) = setup(false);
-    // A floor no disk has: no room at all.
-    let overlay = open(state.path(), &manifest, &fake).with_content_floor(u64::MAX);
-    let report = overlay.bulk_copy(&bulk_options(4), &AtomicBool::new(false));
-    assert!(report.full && !report.complete, "{report:?}");
-    assert_eq!(fake.calls.load(Ordering::Relaxed), 0, "nothing past the budget is asked");
-    assert_eq!((overlay.cache_evicted(), overlay.cache_bytes()), (0, 0));
-}
-
-#[test]
-fn bulk_copy_without_the_disk_stops_short_of_the_cache_cap_and_evicts_nothing() {
+fn bulk_copy_stops_short_of_the_cache_cap_and_evicts_nothing() {
     let (state, manifest, fake) = setup(false);
     let overlay = open(state.path(), &manifest, &fake).with_cache_max(64);
-    let options = bulk::BulkOptions { to_disk: false, ..bulk_options(4) };
+    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
     let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
     assert!(report.full && !report.complete, "{report:?}");
     assert_eq!(overlay.cache_evicted(), 0);
@@ -1805,7 +1769,7 @@ fn bulk_copy_without_the_disk_stops_short_of_the_cache_cap_and_evicts_nothing() 
 fn bulk_copy_stops_when_the_mac_is_away_and_when_told_to() {
     let (state, manifest, fake) = setup(true);
     let overlay = open(state.path(), &manifest, &fake);
-    let options = bulk_options(4);
+    let options = bulk::BulkOptions { pause: Duration::ZERO, ..Default::default() };
     let report = overlay.bulk_copy(&options, &AtomicBool::new(false));
     assert!(report.away && !report.complete, "{report:?}");
     let (state, manifest, fake) = setup(false);
@@ -1813,67 +1777,4 @@ fn bulk_copy_stops_when_the_mac_is_away_and_when_told_to() {
     let report = overlay.bulk_copy(&options, &AtomicBool::new(true));
     assert_eq!(report, bulk::BulkReport::default());
     assert_eq!(fake.calls.load(Ordering::Relaxed), 0);
-}
-
-/// The sync status reads a `.gitignore` this machine holds and counts what it ignores apart:
-/// not in the full sync, in `ignored_bytes`, unless the chat names it. One not held yet is never
-/// fetched for the status, so its folder counts in full until it arrives.
-#[test]
-fn sync_status_counts_gitignored_files_apart_once_the_gitignore_is_here() {
-    let files: [(&str, &[u8]); 6] = [
-        (".gitignore", b"dist/\n*.log\n!keep.log\n"),
-        ("src/a.rs", b"fn a() {}"),
-        ("dist/app.js", b"0123456789"),
-        ("x.log", b"logloglog"),
-        ("keep.log", b"kept"),
-        ("sub/.gitignore", b"out.txt\n"),
-    ];
-    let mut items: Vec<Item> = files
-        .iter()
-        .map(|(path, bytes)| Item {
-            path: (*path).into(),
-            kind: Kind::File,
-            mode: 0o644,
-            size: bytes.len() as u64,
-            mtime_ns: 1,
-            link: None,
-        })
-        .collect();
-    items.push(Item {
-        path: "sub/out.txt".into(),
-        kind: Kind::File,
-        mode: 0o644,
-        size: 7,
-        mtime_ns: 1,
-        link: None,
-    });
-    let manifest = Arc::new(Manifest::build(1, items).unwrap());
-    let mut fake = Fake::default();
-    for (path, bytes) in files {
-        fake.bytes.insert(manifest.resolve(path).unwrap(), bytes.to_vec());
-    }
-    fake.bytes.insert(manifest.resolve("sub/out.txt").unwrap(), b"outout!".to_vec());
-    let fake = Arc::new(fake);
-    let state = tempfile::tempdir().unwrap();
-    let overlay = open(state.path(), &manifest, &fake);
-
-    // Nothing held: no .gitignore is read, every file counts, and the status fetched nothing.
-    let calls = fake.calls.load(Ordering::Relaxed);
-    let status = overlay.sync_status(&[]);
-    assert_eq!(fake.calls.load(Ordering::Relaxed), calls);
-    assert_eq!(status.ignored_bytes, 0);
-    assert_eq!(status.full.files, 7);
-
-    // Both .gitignores here: dist/, x.log and sub/out.txt are ignored; keep.log is let back in.
-    for path in [".gitignore", "sub/.gitignore"] {
-        overlay.read(path_ino(&overlay, path), 0, 4096).unwrap();
-    }
-    let status = overlay.sync_status(&[]);
-    assert_eq!(status.ignored_bytes, 10 + 9 + 7);
-    assert_eq!(status.full.files, 4); // the two .gitignores, src/a.rs, keep.log
-
-    // A path the chat names is waited for, ignored or not.
-    let status = overlay.sync_status(&["x.log".into()]);
-    assert_eq!((status.working_set.files, status.working_set.bytes), (1, 9));
-    assert_eq!(status.ignored_bytes, 26);
 }

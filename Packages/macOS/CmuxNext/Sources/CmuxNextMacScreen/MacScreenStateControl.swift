@@ -3,7 +3,6 @@ public import CmuxNextControl
 import CmuxNextDevices
 import CmuxNextRemoteView
 import Foundation
-import QuartzCore
 import CmuxNextSettings
 
 /// `mac_screen.state` (every build; `cmux app mac-screens [--tab TAB]`): one row per Mac Screen
@@ -13,7 +12,7 @@ import CmuxNextSettings
 /// - `state`: where the tab is, from the hub's request to the picture (``stateName(hub:session:hasFrame:)``):
 ///   `idle` (the Connect card), `requesting`, `waiting_for_approval`, `connecting`, `waiting_for_frame`,
 ///   `viewing`, `failed`, `declined`, `refused`, `revoked`, `ended`; `hub_phase` and `scope` (`view`, `full`)
-///   are the hub's own, as is `hub_reason` (why the hub revoked or ended the session); `error` is the text the tab's card says for a failure, refusal or end (null otherwise);
+///   are the hub's own; `error` is the text the tab's card says for a failure, refusal or end (null otherwise);
 /// - `phase` (`connecting`, `connected`, `failed`, `ended`; null with no session), `connected`,
 ///   `has_frame` (a picture is up in this connection), `path` (Direct, Relayed, ...);
 /// - `started_by`: who started the view without a person's click (the agent session's title or the
@@ -31,9 +30,7 @@ import CmuxNextSettings
 ///   max} over the last 60 round trips and 120 frames; null before the first sample.
 /// - `window_pid`, `window_id` (the pane's window, for a screen capture of it to time the presented
 ///   frame: screen-share-vs.py `--app-viewer`), `window_on_primary_display`; `hub_session` and
-///   `session_scope` (the hub's session id and the scope it streams), `hub_approval` (`permission` when a
-///   stored permission approved the last request with no one on the host acting, `requested` when the host
-///   was asked; null before an answer or from an older hub), `transport` (the stream's carrier).
+///   `session_scope` (the hub's session id and the scope it streams), `transport` (the stream's carrier).
 /// And `hub` (``hubStateRow``): this Mac's device hub, whether it runs, is registered and shares.
 /// No credential, no device address, no pixel of the screen. Nothing here connects, disconnects or
 /// sends input: those stay the person's clicks in the pane (and `debug.mac_screen` in DEV builds).
@@ -118,10 +115,6 @@ extension MacScreenPages {
         var row: [String: JSONValue] = [
             "configured": .bool(hubConfigured), "running": .bool(hub != nil),
             "startup_error": hubStartupError.map(JSONValue.string) ?? .null,
-            // With no hub, the device list draws Sign In only when neither of these holds; either one draws
-            // "Loading your devices…" with no button (MacScreenHomeSnapshot.setupDevices). connection-reconnect
-            // runs 46314021916 and 46315089775 read a restored device list with no hub and only Close Tab.
-            "restoring": .bool(hubRestoring), "connecting": .bool(hubConnecting),
         ]
         guard let hub else { return .object(row) }
         let me = hub.identity.id
@@ -185,7 +178,6 @@ extension MacScreenPages {
         let hubPhase = pane.model.hub?.phase
         row["state"] = .string(stateName(hub: hubPhase, session: pane.session?.phase, hasFrame: pane.model.hasFrame))
         row["hub_phase"] = hubPhase.map { .string(hubPhaseName($0)) } ?? .null
-        row["hub_reason"] = hubPhase.flatMap(Self.hubReason).map(JSONValue.string) ?? .null
         row["scope"] = hubPhase.flatMap(Self.scope).map { .string($0.rawValue) } ?? .null
         row["error"] = errorText(pane.model).map(JSONValue.string) ?? .null
         // Waiting for Connect to show: the hub holds a scope to resume.
@@ -193,7 +185,6 @@ extension MacScreenPages {
         row.merge(windowFields(pane.view.window)) { $1 }
         row["hub_session"] = pane.model.hub?.phase.sessionID.map(JSONValue.string) ?? .null
         row["session_scope"] = pane.model.hub?.phase.streamingScope.map { .string($0.rawValue) } ?? .null
-        row["hub_approval"] = pane.model.hub?.hubApproval.map(JSONValue.string) ?? .null
         guard let session = pane.session else { return .object(row) }
         // A session that never connected sits in its initial `.ended`: no stream, not one that ended.
         let started = session.timings.startedAt != nil || session.phase != .ended
@@ -241,9 +232,6 @@ extension MacScreenPages {
         row["decode_ms"] = frames.map { summary($0.decode) } ?? .null
         row["glass_ms"] = frames.map { summary($0.glass) } ?? .null
         row["decode_present_ms"] = frames.map { summary($0.decodePresent) } ?? .null
-        // The picture's content: luma variance of the first sampled frame and the newest (0 is a flat picture).
-        row["first_luma_variance"] = frames?.firstLumaVariance.map { .number(($0 * 10).rounded() / 10) } ?? .null
-        row["luma_variance"] = frames?.lumaVariance.map { .number(($0 * 10).rounded() / 10) } ?? .null
         // Frames macOS never put on the glass (no presented time): left out of the two above.
         row["unpresented_frames"] = frames.map { .number(Double($0.unpresented)) } ?? .null
         return .object(row)
@@ -257,31 +245,8 @@ extension MacScreenPages {
         }
         let main = NSScreen.screens.first { screenID($0) == CGMainDisplayID() }
         let onMain = main.map { screenID(window.screen) == CGMainDisplayID() && $0.frame.contains(window.frame) } ?? false
-        // The rest says why a window on the main display can still get no presented time from macOS (every
-        // drawable's handler reports 0): ordered out, covered, on another Space, see-through, app not active.
         return ["window_pid": .number(Double(ProcessInfo.processInfo.processIdentifier)),
-                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain),
-                "window_frame_points": .string(NSStringFromRect(window.frame)),
-                "primary_screen_frame_points": main.map { .string(NSStringFromRect($0.frame)) } ?? .null,
-                "window_visible": .bool(window.isVisible),
-                "window_occluded": .bool(!window.occlusionState.contains(.visible)),
-                "window_on_active_space": .bool(window.isOnActiveSpace),
-                "window_miniaturized": .bool(window.isMiniaturized),
-                "window_alpha": .number(Double(window.alphaValue)),
-                "window_level": .number(Double(window.level.rawValue)),
-                "app_active": .bool(NSApp.isActive),
-                "metal_layers": .array(metalLayers(in: window.contentView?.layer).map { (layer: CAMetalLayer) -> JSONValue in
-                    .object(["display_sync": .bool(layer.displaySyncEnabled), "hidden": .bool(layer.isHidden),
-                             "opacity": .number(Double(layer.opacity)),
-                             "drawable_size": .string(NSStringFromSize(layer.drawableSize))])
-                })]
-    }
-
-    /// Every `CAMetalLayer` under `layer`: whether each one is composited (display sync on, not hidden, opaque enough).
-    private static func metalLayers(in layer: CALayer?) -> [CAMetalLayer] {
-        guard let layer else { return [] }
-        let own = (layer as? CAMetalLayer).map { [$0] } ?? []
-        return own + (layer.sublayers ?? []).flatMap { metalLayers(in: $0) }
+                "window_id": .number(Double(window.windowNumber)), "window_on_primary_display": .bool(onMain)]
     }
 
     private static func screenID(_ screen: NSScreen?) -> CGDirectDisplayID? {
@@ -338,15 +303,6 @@ extension MacScreenPages {
         case .refused: "refused"
         case .revoked: "revoked"
         case .ended: "ended"
-        }
-    }
-
-    /// The hub's own words for why it ended the session (`session.revoked` / `session.ended`'s reason,
-    /// with `approve_failed`'s step as `approve_failed:relay`); nil in any other phase.
-    nonisolated static func hubReason(_ phase: MacScreenHubPhase) -> String? {
-        switch phase {
-        case let .revoked(reason), let .ended(reason): reason
-        default: nil
         }
     }
 

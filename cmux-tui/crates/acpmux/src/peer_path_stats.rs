@@ -256,6 +256,6 @@ impl LinkStats {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_path_stats_tests.rs"]
 mod tests;

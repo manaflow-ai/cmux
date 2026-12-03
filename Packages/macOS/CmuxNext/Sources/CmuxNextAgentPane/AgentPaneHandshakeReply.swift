@@ -154,16 +154,26 @@ enum AgentPaneHandshakeReply {
         } catch {
             let message = AgentPaneHostError.userMessage(for: error)
             var reply = AgentPaneReply.failure(code: "host_unavailable", message: message)
-            // The page shows nothing while a daemon starts or restarts and its retries can outlast it, no chip for a
-            // restart the host carries out, a refused machine's name, and Restart acpmux when another binary holds
-            // this app's socket (cmux-agent-pane-policy `handshake_reply`).
-            let (details, restart) = AgentPaneHostError.failureDetails(for: error)
-            if restart, case .daemonRefused(_, _, _, _, let owner?) = error as? AgentPaneHostError {
+            var details: [String: Any] = [:]
+            // The web pane shows nothing while a daemon starts or restarts and its retries can
+            // outlast it (``AgentPaneHostError/isTransient``); a refusal they cannot is said at once.
+            let hostError = error as? AgentPaneHostError
+            let unclassified = hostError == nil && !(error is any AgentPaneHostRefusal)
+            if hostError?.isTransient == true || unclassified { details["reconnecting"] = true }
+            // A restart the host carries out (an update's handoff, a start under way): the page's
+            // link is not down, so it shows no chip (webviews hostRetry.ts `hostPlannedRestart`).
+            if (error as? AgentPaneHostError)?.isPlannedRestart == true { details["handoff"] = true }
+            // A refused chat of another machine still names that machine on its chip (cx-k21v).
+            if let machine = (error as? any AgentPaneHostRefusal)?.machineName { details["machineName"] = machine }
+            // A daemon another binary runs holds this app's socket: the page offers Restart acpmux
+            // (`acpmux.restart`), which replaces it with this app's own.
+            if case .daemonRefused(_, _, _, _, let owner?) = error as? AgentPaneHostError {
+                details["restartAcpmux"] = true
                 model.acpmuxRestartOffered = owner
             } else {
                 model.acpmuxRestartOffered = nil
             }
-            if let details, var failure = reply["error"] as? [String: Any] {
+            if !details.isEmpty, var failure = reply["error"] as? [String: Any] {
                 failure["details"] = details
                 reply["error"] = failure
             }

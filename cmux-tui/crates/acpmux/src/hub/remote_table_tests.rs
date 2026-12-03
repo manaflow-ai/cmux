@@ -147,22 +147,3 @@ fn writers_waiting_on_a_held_lock_never_park_the_runtime() {
     assert!(took < Duration::from_millis(500), "it answered in {took:?}");
     assert!(RemoteTable::contended() - before >= 8);
 }
-
-/// A write wakes the lane-death watch (`lane_death_watch.rs`), which waits for one with no
-/// timer: one stored wake, so a write made while the watch is busy is not lost.
-#[tokio::test]
-async fn idle_wake_a_write_wakes_the_change_watch() {
-    let table = RemoteTable::default();
-    let changes = table.changes();
-    {
-        let (key, r) = row("peer-a", "s1");
-        table.write().insert(key, r);
-    }
-    tokio::time::timeout(Duration::from_secs(5), changes.notified())
-        .await
-        .expect("a published write did not wake the watch");
-    assert!(
-        tokio::time::timeout(Duration::from_millis(50), changes.notified()).await.is_err(),
-        "one write woke the watch twice"
-    );
-}

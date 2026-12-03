@@ -118,25 +118,9 @@ fn entry_matches(entry: &str, name: &str, id: &str) -> bool {
     }
 }
 
-/// The longest the thaw task sleeps before it reads an active fleet hold again (a hold the host
-/// slept through thaws within this), or, with no watch on its file, any hold another tool wrote.
+/// The longest the thaw task sleeps before it reads the fleet hold again: a file written by
+/// another tool, or a hold the host slept through, thaws within this.
 pub const THAW_POLL_MS: u64 = 60_000;
-
-/// How long the thaw task sleeps before it reads the fleet hold again, at `now` (ms since the
-/// epoch): to the active hold's lift, within [`THAW_POLL_MS`]. `None`: no timer, until a wake.
-/// `file_watched`: a change of the hold's file wakes the task.
-pub(crate) fn thaw_sleep_ms(hold: &FleetHold, now: u64, file_watched: bool) -> Option<u64> {
-    if hold.active(now) {
-        Some(hold.lifts_at().saturating_sub(now).min(THAW_POLL_MS))
-    } else {
-        (!file_watched).then_some(THAW_POLL_MS)
-    }
-}
-
-#[cfg(target_os = "macos")]
-type FleetHoldWatch = crate::agent_host::record_watch::DirWatch;
-#[cfg(not(target_os = "macos"))]
-type FleetHoldWatch = ();
 
 /// The fleet hold a daemon read last, by the file's modification time.
 #[derive(Default)]
@@ -239,8 +223,7 @@ impl Hub {
             Some(RELEASED) => false,
             _ => {
                 let fleet = self.fleet_hold();
-                fleet.active(now_ms())
-                    && !fleet.allows(&session.read_meta(|m| m.name.clone()), &session.id)
+                fleet.active(now_ms()) && !fleet.allows(&session.meta().name, &session.id)
             }
         }
     }
@@ -328,43 +311,6 @@ impl Hub {
         Ok(json!({"fleetHold": hold, "held": held}))
     }
 
-    /// Wakes the thaw task when the fleet hold's file changes (its identity, size or time): the
-    /// folder's entries are watched, as the file is written by rename. None off macOS, or when
-    /// the watch cannot start: then the task keeps its bounded look ([`THAW_POLL_MS`]).
-    fn watch_fleet_hold_file(self: &Arc<Self>) -> Option<FleetHoldWatch> {
-        #[cfg(target_os = "macos")]
-        {
-            let file = {
-                let cache = self.fleet_hold.lock().unwrap_or_else(|e| e.into_inner());
-                // A test hub never reads (nor watches) the machine's own fleet hold.
-                if cfg!(test) && cache.path.is_none() {
-                    return None;
-                }
-                cache.path()
-            };
-            let dir = file.parent()?.to_path_buf();
-            crate::home_fs::create_dirs(&dir).ok()?;
-            let stamp = |file: &std::path::Path| {
-                use std::os::unix::fs::MetadataExt;
-                let m = std::fs::symlink_metadata(file).ok()?;
-                Some((m.dev(), m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
-            };
-            let mut last = stamp(&file);
-            let hub = Arc::downgrade(self);
-            crate::agent_host::record_watch::DirWatch::start(&[dir], move || {
-                let now = stamp(&file);
-                if now != last {
-                    last = now;
-                    let Some(hub) = hub.upgrade() else { return true };
-                    hub.fleet_thaw.notify_one();
-                }
-                false
-            })
-        }
-        #[cfg(not(target_os = "macos"))]
-        None
-    }
-
     /// The chats the fleet hold holds now, by id: no hold of their own, and not allowed.
     pub(crate) fn fleet_held_ids(&self) -> std::collections::HashSet<String> {
         let fleet = self.fleet_hold();
@@ -373,9 +319,7 @@ impl Hub {
         }
         self.session_handles()
             .into_iter()
-            .filter(|s| {
-                tag_of(s).is_none() && !fleet.allows(&s.read_meta(|m| m.name.clone()), &s.id)
-            })
+            .filter(|s| tag_of(s).is_none() && !fleet.allows(&s.meta().name, &s.id))
             .map(|s| s.id.clone())
             .collect()
     }
@@ -398,7 +342,7 @@ impl Hub {
             .into_iter()
             .filter(|s| was.contains(&s.id) && tag_of(s).is_none() && !self.session_held(s))
             .map(|s| {
-                let name = s.read_meta(|m| m.name.clone());
+                let name = s.meta().name;
                 (order.thaw_rank(&name, &s.id), name, s)
             })
             .collect();
@@ -421,26 +365,21 @@ impl Hub {
             async move {
                 let Some(hub) = weak.upgrade() else { return };
                 hub.wait_startup().await;
-                // A hold another tool writes to the file wakes the task: with no hold, no timer.
-                let watch = hub.watch_fleet_hold_file();
-                let watched = watch.is_some();
                 let mut was = hub.fleet_held_ids();
                 loop {
                     let rearm = hub.fleet_thaw.notified();
                     // The hold as it was: its thaw order is the one that lifts.
                     let hold = hub.fleet_hold();
-                    let sleep = async {
-                        match thaw_sleep_ms(&hold, now_ms(), watched) {
-                            Some(ms) => {
-                                tokio::time::sleep(std::time::Duration::from_millis(ms)).await
-                            }
-                            None => std::future::pending().await,
-                        }
+                    let now = now_ms();
+                    let ms = if hold.active(now) {
+                        hold.lifts_at().saturating_sub(now).min(THAW_POLL_MS)
+                    } else {
+                        THAW_POLL_MS
                     };
                     tokio::select! {
                         () = hub.shutdown.notified() => break,
                         () = rearm => {}
-                        () = sleep => {}
+                        () = tokio::time::sleep(std::time::Duration::from_millis(ms)) => {}
                     }
                     let thawed = hub.thaw_fleet(&was, &hold);
                     if !thawed.is_empty() {
@@ -515,6 +454,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "session_hold_tests.rs"]
 mod tests;

@@ -21,7 +21,6 @@ pub(super) const UNREAD_AFTER: Duration = Duration::from_secs(120);
 /// The most times one steer stops the step.
 const MAX_STEPS: usize = 5;
 /// The longest the agent's answer to a stop of its step is waited for.
-// timeout: a stop that goes unanswered only logs stopped=false; the steer stays queued and is looked at again after UNREAD_AFTER.
 const STEP_NOW_WAIT: Duration = Duration::from_secs(5);
 
 /// Whether an inbox notice's provenance carries a blocker in any of its threads.
@@ -57,7 +56,7 @@ impl Hub {
                     return;
                 }
                 let child = session.child.lock().await.clone();
-                let (Some(child), Some(sid)) = (child, session.read_meta(|m| m.agent_session_id.clone())) else {
+                let (Some(child), Some(sid)) = (child, session.meta().agent_session_id) else {
                     return;
                 };
                 let ask = child.request(method::MUX_STEP_NOW, json!({"sessionId": sid}));
@@ -77,6 +76,21 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "urgent_steer_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::carries_blocker;
+    use serde_json::json;
+
+    #[test]
+    fn a_notice_with_a_blocker_thread_is_urgent() {
+        let p = json!({"kind": "inbox_notice", "threads": [{"blocker": false}, {"blocker": true}]});
+        assert!(carries_blocker(Some(&p)));
+    }
+
+    #[test]
+    fn a_notice_without_one_is_not() {
+        let p = json!({"kind": "inbox_notice", "threads": [{"blocker": false}]});
+        assert!(!carries_blocker(Some(&p)));
+        assert!(!carries_blocker(None));
+    }
+}

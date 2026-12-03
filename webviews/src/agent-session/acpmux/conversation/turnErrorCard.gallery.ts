@@ -216,7 +216,7 @@ export default agentPaneEntry({
     // c-763204aef8 (asks board: "API-error turn shows an empty 'Worked for Ns'"): the turn's only step
     // was an omitted thought, which draws nothing, and it folded under a line that opened to nothing.
     "rate-limited-after-omitted-thought": {
-      note: "A Codex turn that thought (omitted, nothing to read) and then hit a 429: Failed after 6s stays over the card as words alone (no chevron, nothing to open), and Retry leads since nothing ran.",
+      note: "A Codex turn that thought (omitted, nothing to read) and then hit a 429: the card stands alone, with no Worked for or Failed after line over nothing, and Retry leads since nothing ran.",
       snapshot: chat(
         [
           user(prompt, 6),

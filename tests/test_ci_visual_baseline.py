@@ -103,22 +103,5 @@ class PostThroughRateLimitTest(unittest.TestCase):
         self.assertEqual(self.run_post([(1, "gh: Not Found (HTTP 404)\n")], hold=True), (1, 1, 0))
 
 
-class VerdictPostTokenTest(unittest.TestCase):
-    """The verdict post has a token of its own budget: github.token's spent hour lost two success verdicts (#68436)."""
-
-    def test_comment_job_post_has_a_status_spare(self):
-        import yaml
-
-        job = yaml.safe_load((ROOT / ".github/workflows/gallery-advisory.yml").read_text())["jobs"]["comment"]
-        steps = job["steps"]
-        names = [s.get("name") for s in steps]
-        mint = steps[names.index("Mint the status token")]
-        post = steps[names.index("Post the baseline check")]
-        self.assertLess(names.index("Mint the status token"), names.index("Post the baseline check"))
-        self.assertEqual(mint["with"]["permission-statuses"], "write")
-        self.assertTrue(mint.get("continue-on-error"))
-        self.assertEqual(post["env"]["GH_TOKEN_SPARE"], "${{ steps.%s.outputs.token }}" % mint["id"])
-
-
 if __name__ == "__main__":
     unittest.main()

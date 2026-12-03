@@ -23,8 +23,6 @@ struct Harness {
     stdout: BufReader<std::io::PipeReader>,
     worker: std::thread::JoinHandle<i32>,
     dir: PathBuf,
-    /// The `activity` lines read so far, set aside by [`Harness::recv`].
-    activity: Vec<Value>,
 }
 
 impl Harness {
@@ -44,7 +42,7 @@ impl Harness {
         });
         let dir = PathBuf::from(format!("/tmp/cuw{tag}{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        Self { stdin: Some(in_w), stdout: BufReader::new(out_r), worker, dir, activity: Vec::new() }
+        Self { stdin: Some(in_w), stdout: BufReader::new(out_r), worker, dir }
     }
     fn socket(&self) -> PathBuf {
         self.dir.join("r").join("cu.sock")
@@ -52,33 +50,10 @@ impl Harness {
     fn send(&mut self, v: Value) {
         writeln!(self.stdin.as_mut().unwrap(), "{v}").unwrap();
     }
-    /// The next line that is not `activity` (those go to [`Harness::activity`]).
     fn recv(&mut self) -> Value {
-        loop {
-            let line = self.recv_any();
-            if line["type"] != "activity" {
-                return line;
-            }
-            self.activity.push(line);
-        }
-    }
-    fn recv_any(&mut self) -> Value {
         let mut line = String::new();
         self.stdout.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap_or(Value::Null)
-    }
-    /// The next `activity` line (one set aside first).
-    fn recv_activity(&mut self) -> Value {
-        if !self.activity.is_empty() {
-            return self.activity.remove(0);
-        }
-        loop {
-            let line = self.recv_any();
-            if line["type"] == "activity" {
-                return line;
-            }
-            assert!(!line.is_null(), "the worker's output ended");
-        }
     }
     fn configure(&mut self, config: Value) -> Value {
         let socket = self.socket();
@@ -265,98 +240,4 @@ fn a_replaced_helper_finishes_the_call_in_flight_then_hands_the_next_one_over() 
     assert!(!h.socket().exists(), "the old worker stopped serving");
     assert_eq!(h.finish(), EXIT_OK);
     let _ = std::fs::remove_file(&exe);
-}
-
-fn call(w: &mut UnixStream, id: u64, name: &str, arguments: Value) {
-    writeln!(
-        w,
-        "{}",
-        json!({"id": id, "method": "tools/call", "name": name, "session": "s", "label": "Claude Code",
-               "arguments": arguments, "call_id": format!("c{id}")})
-    )
-    .unwrap();
-}
-
-#[test]
-fn an_agents_actions_reach_the_host_as_activity_and_its_turn_end_ends_it() {
-    let mut h = Harness::start("act", fake, ASK_TIMEOUT);
-    assert_eq!(h.configure(json!({"mode": "fullAccess"}))["type"], "ready");
-    let (mut w, mut r) = agent(&h.socket());
-    // A point click (after a screenshot) draws the cursor, so the turn end has one to hide; an
-    // element click is an accessibility action and draws none.
-    call(&mut w, 9, "screenshot", json!({"window_id": "1"}));
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    call(&mut w, 1, "click", json!({"window_id": "1", "x": 10, "y": 100, "observe": false}));
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    // A look may come first, before the call names its app: the line that names it.
-    let line = loop {
-        let line = h.recv_activity();
-        if line["app"].is_object() {
-            break line;
-        }
-    };
-    assert_eq!(line["session"], "s", "{line}");
-    assert_eq!(line["label"], "Claude Code");
-    assert!(line["app"]["id"].as_str().is_some_and(|id| !id.is_empty()), "{line}");
-    assert!(line["app"]["pid"].as_u64().is_some(), "{line}");
-    assert!(line["at_ms"].as_i64().is_some());
-    // The turn ends: the session's line says ended.
-    writeln!(w, "{}", json!({"id": 2, "method": "session/idle", "session": "s"})).unwrap();
-    let _ = recv(&mut r);
-    loop {
-        let line = h.recv_activity();
-        if line["ended"] == true {
-            assert_eq!(line["session"], "s");
-            break;
-        }
-    }
-    assert_eq!(h.finish(), EXIT_OK);
-}
-
-#[test]
-fn show_window_raises_the_agents_last_window_and_show_cursor_needs_a_cursor() {
-    let mut h = Harness::start("raise", fake, ASK_TIMEOUT);
-    assert_eq!(h.configure(json!({"mode": "fullAccess"}))["type"], "ready");
-    // No agent worked yet: nothing to raise, no cursor to show.
-    h.send(json!({"type": "window/raise", "session": "s", "id": 1}));
-    let answer = h.recv();
-    assert_eq!((answer["type"].as_str(), answer["id"].as_u64()), (Some("session"), Some(1)));
-    assert_eq!(answer["error"]["code"], "no_window", "{answer}");
-    h.send(json!({"type": "cursor/spotlight", "session": "s", "id": 2}));
-    assert_eq!(h.recv()["result"]["shown"], false);
-    let (mut w, mut r) = agent(&h.socket());
-    // A point click glides the cursor (an element click draws none): its point is Show Cursor's.
-    call(&mut w, 3, "screenshot", json!({"window_id": "1"}));
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    call(&mut w, 6, "click", json!({"window_id": "1", "x": 10, "y": 100, "observe": false}));
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    h.send(json!({"type": "window/raise", "session": "s", "id": 4}));
-    let answer = h.recv();
-    assert_eq!(answer["result"]["raised"], true, "{answer}");
-    assert_eq!(answer["result"]["window"], "1");
-    assert!(answer["result"]["pid"].as_u64().is_some());
-    h.send(json!({"type": "cursor/spotlight", "session": "s", "id": 5}));
-    assert_eq!(h.recv()["result"]["shown"], true);
-    assert_eq!(h.finish(), EXIT_OK);
-}
-
-#[test]
-fn stop_and_resume_answer_when_asked_and_the_activity_says_stopped() {
-    let mut h = Harness::start("stopact", fake, ASK_TIMEOUT);
-    assert_eq!(h.configure(json!({"mode": "fullAccess"}))["type"], "ready");
-    let (mut w, mut r) = agent(&h.socket());
-    call(&mut w, 1, "click", json!({"window_id": "1", "element_id": "e1", "observe": false}));
-    assert_eq!(recv(&mut r)["result"]["is_error"], false);
-    assert!(h.recv_activity()["stopped"].is_null());
-    h.send(json!({"type": "session", "action": "stop", "session": "s", "label": "Claude Code", "id": 7}));
-    let answer = h.recv();
-    assert_eq!(answer["id"], 7);
-    assert_eq!(answer["result"], json!({"session": "s", "stopped": true, "changed": true}));
-    // The stopped line was written before the answer.
-    assert!(h.activity.iter().any(|l| l["stopped"] == true), "{:?}", h.activity);
-    h.send(json!({"type": "session", "action": "resume", "session": "s", "id": 8}));
-    assert_eq!(h.recv()["result"]["stopped"], false);
-    h.send(json!({"type": "session", "action": "pause", "session": "s", "id": 9}));
-    assert_eq!(h.recv()["error"]["code"], "bad_request");
-    assert_eq!(h.finish(), EXIT_OK);
 }

@@ -24,59 +24,10 @@ private nonisolated final class MenuTrackingConfinement: NSObject, NSMenuDelegat
 
     @MainActor
     func confinementRect(for menu: NSMenu, on screen: NSScreen?) -> NSRect {
-        let previous = original?.confinementRect?(for: menu, on: screen)
-        // cmux-design-core's `overlay.confinementRect`: the original's rect cut to `bounds`.
-        let reply = DesignCore.value("overlay.confinementRect",
-                                     ConfineRequest(bounds: WireRect(bounds), previous: previous.map(WireRect.init)),
-                                     as: WireRect.self, else: WireRect(bounds))
-        return reply.rect
+        guard let previous = original?.confinementRect?(for: menu, on: screen), !previous.isEmpty else { return bounds }
+        let intersection = previous.intersection(bounds)
+        return intersection.isEmpty ? previous : intersection
     }
-}
-
-/// A rect as cmux-design-core's overlay ops spell it (`x`, `y`, `width`, `height`).
-nonisolated struct WireRect: Codable, Sendable {
-    let x: Double
-    let y: Double
-    let width: Double
-    let height: Double
-
-    init(_ rect: CGRect) {
-        x = rect.origin.x
-        y = rect.origin.y
-        width = rect.size.width
-        height = rect.size.height
-    }
-
-    var rect: CGRect { CGRect(x: x, y: y, width: width, height: height) }
-}
-
-/// A size as cmux-design-core's ops spell it (`width`, `height`).
-nonisolated struct WireSize: Codable, Sendable {
-    let width: Double
-    let height: Double
-
-    init(_ size: CGSize) {
-        width = size.width
-        height = size.height
-    }
-}
-
-/// A point as cmux-design-core's ops spell it (`x`, `y`).
-nonisolated struct WirePoint: Codable, Sendable {
-    let x: Double
-    let y: Double
-
-    init(_ point: CGPoint) {
-        x = point.x
-        y = point.y
-    }
-
-    var point: CGPoint { CGPoint(x: x, y: y) }
-}
-
-private nonisolated struct ConfineRequest: Encodable {
-    let bounds: WireRect
-    let previous: WireRect?
 }
 
 extension NSMenu {

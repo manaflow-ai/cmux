@@ -274,6 +274,6 @@ impl Transport {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "wireguard_learned_tests.rs"]
 mod tests;

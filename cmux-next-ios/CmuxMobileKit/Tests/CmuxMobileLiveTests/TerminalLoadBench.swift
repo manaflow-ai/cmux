@@ -384,7 +384,7 @@ struct TerminalLoadBench {
     static func rig(_ mac: Mac, rtt: Double, jitter: Double = 0) -> Rig {
         let channels = Channels()
         // As `LiveCoordinator.terminalSession` builds a tab's session.
-        let daemon = DaemonTerminalSession.patient(
+        let daemon = DaemonTerminalSession(
             surface: 7, terminalID: "term_load_bench", programName: "zsh",
             clientInfo: ["name": "load bench", "kind": "ios", "device_kind": "iphone", "device_name": "load bench", "device_id": "bench"],
             open: { DaemonClient(channel: channels.make(mac, rtt: rtt, jitter: jitter), eventCapacity: BoundedDaemonEventBuffer.defaultCapacity) },

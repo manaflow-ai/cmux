@@ -29,17 +29,8 @@
 //! turn). Uncommitted, a hold that runs out hands the last answer up as it came,
 //! or a 529 `overloaded_error` with `retry-after` after transport failures.
 //!
-//! A 401 from the hub is held too, for [`Timings::auth_budget`] from the first
-//! one: a joined machine's credential is valid, and the hub refused it only
-//! while its own check failed (2026-11-29 02:08Z, three lanes on
-//! fs-agent-lane-28 ended as signed out while 25 others on the same machine
-//! kept working). Before each retry the headers are substituted afresh from
-//! the placeholders Claude sent ([`Fresh`]), so a credential the machine
-//! rotated or re-read in the meantime goes out. Each such wait is a
-//! `vault.egress_auth_hold` line; a 401 past that budget is handed up as it
-//! came, with a `vault.egress_auth_give_up`.
-//!
-//! The body goes out the same on every try. Each wait is a `vault.egress_hold` line, each run-out a
+//! Headers (the substituted credential included) and the body go out the same
+//! on every try. Each wait is a `vault.egress_hold` line, each run-out a
 //! `vault.egress_hold_give_up`, and an answer after holds a `vault.egress_held_ok`.
 
 use std::pin::Pin;
@@ -54,10 +45,6 @@ use hyper::body::{Frame, Incoming};
 use tokio::sync::{Mutex, mpsc, oneshot};
 
 use crate::proxy::{Body, Upstream};
-
-/// The request's headers with the vault's values substituted as they are now;
-/// None when that failed (the retry then sends the headers it had).
-pub(crate) type Fresh = Box<dyn Fn() -> Option<HeaderMap> + Send>;
 
 /// Whether requests to `host`, `port` are held.
 pub type Applies = Arc<dyn Fn(&str, u16) -> bool + Send + Sync>;
@@ -93,13 +80,6 @@ pub struct Timings {
     pub max_body: usize,
     /// How long a refused answer's body is read before its connection is dropped.
     pub drain: Duration,
-    /// How long 401s are held from the first one, the credential re-substituted each try.
-    pub auth_budget: Duration,
-    /// How long a request whose hub credential the policy cannot fill yet waits for it
-    /// (`vault.egress_unfilled`): a credential file mid-rewrite, a failed read.
-    pub unfilled_wait: Duration,
-    /// How often that wait re-reads the policy.
-    pub unfilled_step: Duration,
 }
 
 impl Default for Timings {
@@ -115,9 +95,6 @@ impl Default for Timings {
             ping: Duration::from_secs(15),
             max_body: 64 << 20,
             drain: Duration::from_secs(10),
-            auth_budget: Duration::from_secs(90),
-            unfilled_wait: Duration::from_secs(8),
-            unfilled_step: Duration::from_millis(500),
         }
     }
 }
@@ -247,12 +224,11 @@ fn request(parts: &http::request::Parts, body: &Bytes) -> Request<Body> {
 /// Send `parts` + `body` on `upstream`, holding as [`Timings`] say; the answer goes to `head`.
 pub(crate) async fn run(
     upstream: Arc<Mutex<Upstream>>,
-    mut parts: http::request::Parts,
+    parts: http::request::Parts,
     body: Bytes,
     t: Timings,
     head: oneshot::Sender<Response<Body>>,
     host: Arc<String>,
-    fresh: Option<Fresh>,
 ) {
     let stream = is_stream(&body);
     let client_timeout = parts.headers.get("x-stainless-timeout").and_then(|v| v.to_str().ok());
@@ -262,35 +238,14 @@ pub(crate) async fn run(
     let mut first_fail: Option<Instant> = None;
     let mut tries: u32 = 0;
     let mut refusals: u32 = 0;
-    let mut first_auth: Option<Instant> = None;
     loop {
         tries += 1;
-        if tries > 1
-            && let Some(headers) = fresh.as_ref().and_then(|f| f())
-        {
-            parts.headers = headers;
-        }
         let sent = tokio::select! {
             sent = upstream.send(request(&parts, &body), true) => sent,
             () = sink.closed() => return,
         };
-        let auth =
-            matches!(&sent, Ok(r) if r.status() == StatusCode::UNAUTHORIZED) && fresh.is_some();
-        if auth {
-            let first = *first_auth.get_or_insert_with(Instant::now);
-            if first.elapsed() >= t.auth_budget {
-                tracing::warn!(
-                    host = %host, tries, held_s = first.elapsed().as_secs_f64(),
-                    auth_budget_s = t.auth_budget.as_secs_f64(), stream, "vault.egress_auth_give_up"
-                );
-                if let Ok(response) = sent {
-                    deliver(response, sink).await;
-                }
-                return;
-            }
-        }
         let (last, hint) = match sent {
-            Ok(response) if !auth && !retryable(response.status()) => {
+            Ok(response) if !retryable(response.status()) => {
                 if let Some(first) = first_fail {
                     tracing::info!(
                         host = %host, status = response.status().as_u16(),
@@ -332,17 +287,10 @@ pub(crate) async fn run(
             give_up(last, sink).await;
             return;
         }
-        if auth {
-            tracing::warn!(
-                host = %host, status, tries, wait_s = wait.as_secs_f64(),
-                auth_budget_s = t.auth_budget.as_secs_f64(), stream, "vault.egress_auth_hold"
-            );
-        } else {
-            tracing::info!(
-                host = %host, status, tries, wait_s = wait.as_secs_f64(),
-                budget_s = budget.as_secs_f64(), stream, "vault.egress_hold"
-            );
-        }
+        tracing::info!(
+            host = %host, status, tries, wait_s = wait.as_secs_f64(),
+            budget_s = budget.as_secs_f64(), stream, "vault.egress_hold"
+        );
         if stream && now + wait - first >= t.commit && matches!(sink, Sink::Head(_)) {
             let (body_tx, body_rx) = mpsc::channel(16);
             let mut response = Response::new(Channel(body_rx).boxed());

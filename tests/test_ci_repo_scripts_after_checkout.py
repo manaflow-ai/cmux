@@ -24,12 +24,6 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github/workflows"
 # A repository path the step runs: `bash scripts/...`, `./scripts/...`, `python3 -I scripts/...`, a bare `scripts/x.sh`.
 REPO_SCRIPT = re.compile(r"(?:^|[\s;&|(])(?:\./)?(scripts|tools)/[A-Za-z0-9_./-]+\.(?:sh|py|mjs|js|ts)\b")
-# A shell array literal (`files=(scripts/ci/nightly_runner_preflight.py ...)`) names paths as data and runs nothing: the
-# nightly's runner-preflight lists the files it then fetches through `git archive` or the contents API before Checkout.
-ARRAY_LITERAL = re.compile(r"\b[A-Za-z_][A-Za-z0-9_]*\+?=\([^()]*\)")
-# `git ... archive REV PATH...` (up to a pipe) names the paths it packs as data and runs none of them: the nightly's
-# publish jobs read scripts/ci from the host's git mirror that way before Checkout (#67107).
-GIT_ARCHIVE = re.compile(r"\bgit\b[^\n|;&]*\sarchive\s[^\n|;&]*")
 
 
 def is_checkout(step: dict) -> bool:
@@ -55,7 +49,7 @@ def job_failures(where: str, job: dict) -> list[str]:
         # A shell comment that names a script (`# scripts/ci/needs_verdict.py SHELL_RULE, copied verbatim`) runs nothing.
         run = "\n".join(line.split(" #", 1)[0] for line in str(step.get("run") or "").splitlines()
                          if not line.lstrip().startswith("#"))
-        hit = REPO_SCRIPT.search(GIT_ARCHIVE.sub("", ARRAY_LITERAL.sub("", run)))
+        hit = REPO_SCRIPT.search(run)
         if hit and not step.get("working-directory"):
             failures.append(f"{where}: step {index + 1} ({step.get('name') or step.get('id') or 'unnamed'}) runs "
                             f"{hit.group(0).strip()!r} before the job's actions/checkout; a fresh workspace has no "
@@ -90,31 +84,10 @@ class RepoScriptsAfterCheckout(unittest.TestCase):
             {"name": "hook", "run": "'/Users/cmux/actions-runner-glaeda-1/glaeda-hooks/job-started.sh'"},
             {"name": "home", "run": 'home="$RUNNER_TEMP/acpmux-home"\nrm -rf "$home"'},
             {"name": "verdict", "run": "f() {  # scripts/ci/needs_verdict.py SHELL_RULE, copied verbatim\n  :\n}"},
-            {"name": "fetch", "run": "files=(scripts/ci/nightly_runner_preflight.py scripts/ci/deadline_http.py .gitmodules)\n"
-                                     'git archive "$GITHUB_SHA" "${files[@]}" | tar -x'},
             {"name": "Checkout", "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"},
             {"name": "Log", "run": "bash scripts/ci/cmux-next-steps/generated-files-linux.sh fallback"},
         ]}
         self.assertEqual(job_failures("w:j", job), [])
-
-    def test_a_script_run_beside_an_array_literal_is_still_caught(self) -> None:
-        job = {"steps": [
-            {"name": "fetch then run", "run": "files=(scripts/ci/x.py)\npython3 scripts/ci/nightly_runner_preflight.py"},
-            {"name": "Checkout", "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"},
-        ]}
-        self.assertEqual(len(job_failures("w:j", job)), 1)
-        self.assertIn("nightly_runner_preflight.py", job_failures("w:j", job)[0])
-
-    def test_a_git_archive_of_repo_paths_runs_none_of_them(self) -> None:
-        mirror = ('git --git-dir="$m" archive "$GITHUB_SHA" scripts/ci scripts/prune_nightly_release_assets.py '
-                  '| tar -x -C "$d"')
-        job = {"steps": [
-            {"name": "mirror", "run": mirror},
-            {"name": "mirror then run", "run": mirror + "\nbash scripts/ci/x.sh"},
-            {"name": "Checkout", "uses": "actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803"},
-        ]}
-        self.assertEqual(len(job_failures("w:j", job)), 1)
-        self.assertIn("scripts/ci/x.sh", job_failures("w:j", job)[0])
 
 
 if __name__ == "__main__":

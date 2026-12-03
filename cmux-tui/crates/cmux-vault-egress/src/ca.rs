@@ -76,9 +76,9 @@ fn window(days: i64) -> (time::OffsetDateTime, time::OffsetDateTime) {
 /// The CA's parameters: path length 0 (it signs leaves only). The issuer
 /// built from them and a kept key signs exactly as the first one did (same
 /// subject, key usages and key identifier, which comes from the key).
-fn ca_params(ca_name: &str, days: i64) -> Result<CertificateParams, rcgen::Error> {
+fn ca_params(days: i64) -> Result<CertificateParams, rcgen::Error> {
     let mut params = CertificateParams::new(Vec::<String>::new())?;
-    params.distinguished_name = name(ca_name);
+    params.distinguished_name = name(CA_NAME);
     params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     params.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::DigitalSignature];
     (params.not_before, params.not_after) = window(days);
@@ -93,13 +93,7 @@ impl Authority {
 
     /// A new CA, valid for `days` (a kept CA's renewal is tested with a short one).
     pub fn generate_for(days: i64) -> Result<Authority, rcgen::Error> {
-        Self::generate_named(CA_NAME, days)
-    }
-
-    /// A new CA with its own subject `ca_name`, valid for `days`: another daemon's CA (an
-    /// edge proxy) that is not the vault egress CA.
-    pub fn generate_named(ca_name: &str, days: i64) -> Result<Authority, rcgen::Error> {
-        let params = ca_params(ca_name, days)?;
+        let params = ca_params(days)?;
         let key = KeyPair::generate()?;
         let pem = params.self_signed(&key)?.pem();
         Ok(Authority { issuer: Issuer::new(params, key), pem, leaves: Mutex::new(HashMap::new()) })
@@ -110,15 +104,6 @@ impl Authority {
     /// CA's pair or it ends within [`CA_RENEW_BEFORE`]; the caller then makes
     /// a new one.
     pub fn from_kept(key_pem: &str, cert_pem: &str) -> Result<Authority, NotKept> {
-        Self::from_kept_named(CA_NAME, key_pem, cert_pem)
-    }
-
-    /// [`Authority::from_kept`] for a CA made by [`Authority::generate_named`] with `ca_name`.
-    pub fn from_kept_named(
-        ca_name: &str,
-        key_pem: &str,
-        cert_pem: &str,
-    ) -> Result<Authority, NotKept> {
         let key = KeyPair::from_pem(key_pem).map_err(|_| NotKept::Key)?;
         let (_, pem) = x509_parser::pem::parse_x509_pem(cert_pem.as_bytes())
             .map_err(|_| NotKept::Certificate)?;
@@ -129,7 +114,7 @@ impl Authority {
         let subject = cert.subject().iter_common_name().next().and_then(|cn| cn.as_str().ok());
         // The SubjectPublicKeyInfo ends with the key's public point.
         if !cert.is_ca()
-            || subject != Some(ca_name)
+            || subject != Some(CA_NAME)
             || !cert.public_key().raw.ends_with(key.public_key_raw())
         {
             return Err(NotKept::NotOurs);
@@ -141,7 +126,7 @@ impl Authority {
         {
             return Err(NotKept::Expiring);
         }
-        let params = ca_params(ca_name, CA_DAYS).map_err(|_| NotKept::NotOurs)?;
+        let params = ca_params(CA_DAYS).map_err(|_| NotKept::NotOurs)?;
         Ok(Authority {
             issuer: Issuer::new(params, key),
             pem: cert_pem.to_owned(),

@@ -21,7 +21,6 @@ extension PageWebView {
     /// loaded, or one whose process ended, reloads as before.
     public func swapReload() async {
         guard !isClosed else { return }
-        if reloadCause == nil { reloadCause = .webUpdate }
         guard loaded, !isParkedSpare else { return reloadPage() }
         let prepared = await callPageFunction(Self.swapPrepareScript, timeout: .milliseconds(400)) as? Bool == true
         guard !isClosed else { return }

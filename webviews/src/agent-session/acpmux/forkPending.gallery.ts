@@ -24,8 +24,9 @@ const before = chat([...rows, row("notice", 0, { text: "Forking…" })], { title
 const pending = (seconds: number) =>
   chat(rows, { title: "Release asset step", forkPending: { since: Date.now() - seconds * 1000 } });
 
-const hasPendingLine: Play = async (ctx) => {
+const hasCancel: Play = async (ctx) => {
   await ctx.waitFor(() => ctx.document.querySelector("[data-fork-pending]"));
+  ctx.find({ role: "button", name: "Cancel" });
   if ([...ctx.document.querySelectorAll(".acpmux-scroll *")].some((node) => node.textContent === "Forking…"))
     throw new Error("The pending fork drew a transcript row");
 };
@@ -52,7 +53,7 @@ const restyled =
     line.hidden = true;
     const host = ctx.document.querySelector(look === "pill" ? ".acpmux-composer" : ".acpmux-composer-box");
     host?.prepend(copy);
-    await hasPendingLine(ctx);
+    await hasCancel(ctx);
   };
 
 export default agentPaneEntry({
@@ -64,11 +65,11 @@ export default agentPaneEntry({
   anchors: [{ selector: ".acpmux-composer-bar" }],
   covers: ["agent-session/acpmux/ForkPendingLine.tsx"],
   variants: {
-    before: { snapshot: before, note: "Before: a bare Forking… row at the transcript's end." },
-    line: { snapshot: pending(0), play: hasPendingLine, note: "Picked. The host line's look above the composer." },
+    before: { snapshot: before, note: "Before: a bare Forking… row at the transcript's end, no way to stop it." },
+    line: { snapshot: pending(0), play: hasCancel, note: "Picked. The host line's look above the composer." },
     "line-counting": {
       snapshot: pending(7),
-      play: hasPendingLine,
+      play: hasCancel,
       note: "Picked, past 2 s: the line counts how long the fork has taken.",
     },
     pill: {

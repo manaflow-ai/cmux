@@ -28,8 +28,7 @@ extension AgentPaneView: WebReloadCovering {
             && !holdsPageAway && !drawsUnseenForHold && pageContent.frame.width >= 1 && pageContent.frame.height >= 1)
     }
 
-    public func reloadUnderCover(cause: PageReloadCause, _ reload: @escaping @MainActor () -> Void) {
-        recordReload(cause, covered: coversNextReload)
+    public func reloadUnderCover(_ reload: @escaping @MainActor () -> Void) {
         guard coversNextReload else { return reload() }
         // A second update while the first one's picture is up: the picture stays, its bound starts again.
         if let cover = reloadCover {
@@ -42,13 +41,6 @@ extension AgentPaneView: WebReloadCovering {
             showReloadCover(image)
             reload()
         }
-    }
-
-    /// One `reload` ring line: who asked (``PageReloadCause``; `unknown` for a page's own), and whether a
-    /// picture holds the chat through it.
-    func recordReload(_ cause: PageReloadCause?, covered: Bool) {
-        flickerLog?.record("reload", ["cause": cause?.rawValue ?? "unknown", "page": AgentPageFlickerLog.pageName(self),
-                                      "engine": engineName, "covered": covered])
     }
 
     private func showReloadCover(_ image: NSImage) {
@@ -86,7 +78,7 @@ extension AgentPaneView: WebReloadCovering {
     }
 }
 
-/// The chat's picture held over its page while the page reloads (``AgentPaneView/reloadUnderCover(cause:_:)``). It takes no
+/// The chat's picture held over its page while the page reloads (``AgentPaneView/reloadUnderCover(_:)``). It takes no
 /// clicks and says nothing to accessibility: the page under it is the chat.
 final class AgentPaneReloadCover: NSView {
     /// Ends the hold when the reloaded page never reports a frame.

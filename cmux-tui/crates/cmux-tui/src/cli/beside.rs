@@ -133,45 +133,6 @@ pub(super) fn browser_placement(identity: &Value) -> Option<Placement> {
     Some(Placement::Pane { workspace, pane: chosen.to_owned() })
 }
 
-/// The tab a browser or an agent's terminal placed in a pane goes right after, from that pane's
-/// `tab.list` answer: the caller agent `session`'s latest tab there (its
-/// `extra.created_by.session`), else the pane's selected tab, so the tab
-/// lands next to what the agent already opened, not at the strip's end (Leo,
-/// ask-9a479b69cf: "it'd be nice if you could literally open the tab right
-/// after your existing tab. that would often make a lot of these things much
-/// easier."). `None` for an empty pane: the strip's end is all there is.
-pub(super) fn anchor_tab(tabs: &Value, session: Option<&str>) -> Option<String> {
-    let tabs = tabs.get("value").filter(|value| value.is_array()).unwrap_or(tabs).as_array()?;
-    let index = |tab: &&Value| tab.get("index").and_then(Value::as_u64).unwrap_or(0);
-    let own = session.and_then(|session| {
-        tabs.iter()
-            .filter(|tab| {
-                tab.pointer("/extra/created_by/session").and_then(Value::as_str) == Some(session)
-            })
-            .max_by_key(index)
-    });
-    let selected =
-        || tabs.iter().find(|tab| tab.get("focused").and_then(Value::as_bool) == Some(true));
-    own.or_else(selected)?.get("id").and_then(Value::as_str).map(str::to_owned)
-}
-
-/// The params of the `tab.list` that reads `pane` for [`anchor_tab`].
-pub(super) fn pane_tabs_params(
-    create: &Map<String, Value>,
-    workspace: &str,
-    pane: &str,
-) -> Map<String, Value> {
-    let mut list = Map::new();
-    for key in ["machine", "session"] {
-        if let Some(value) = create.get(key) {
-            list.insert(key.into(), value.clone());
-        }
-    }
-    list.insert("workspace".into(), json!(workspace));
-    list.insert("pane".into(), json!(pane));
-    list
-}
-
 /// The `pane.split` params that open the terminal a `tab.create_terminal`
 /// asked for as a new column right of `chat_pane`: its command, directory
 /// and size carry over; `name` does not (a split has none), so the caller
@@ -296,27 +257,8 @@ pub(super) fn apply_cli(
     };
     match placed {
         Placement::Pane { workspace, pane } => {
-            // A browser or an agent's terminal goes right after the caller's
-            // own tab there, else the selected one (tab-create-browser-after-v1,
-            // tab-create-terminal-after-v1; an older daemon gets the strip's
-            // end, as before).
-            let capability = if creates_browser {
-                cmux_tui_core::server::TAB_CREATE_BROWSER_AFTER_CAPABILITY
-            } else {
-                cmux_tui_core::server::TAB_CREATE_TERMINAL_AFTER_CAPABILITY
-            };
-            let after = super::launch_credential::advertises(reader, daemon_socket, capability)
-                .then(|| {
-                    let list = pane_tabs_params(params, &workspace, &pane);
-                    super::resolve::call(reader, ResourceOperation::TabList, list, None).ok()
-                })
-                .flatten()
-                .and_then(|tabs| anchor_tab(&tabs, super::wire::agent_session().as_deref()));
             params.insert("workspace".into(), json!(workspace));
             params.insert("pane".into(), json!(pane));
-            if let Some(after) = after {
-                params.insert("after".into(), json!(after));
-            }
             CliOutcome::Placed
         }
         Placement::NewColumn { workspace, chat_pane } => {

@@ -263,17 +263,6 @@
       "title" : "Message Layout",
       "type" : "string"
     },
-    "agentPane.display.liveLineTokens" : {
-      "default" : "off",
-      "description" : "Show how many tokens a running turn has written so far, after its time.",
-      "enum" : [
-        "off",
-        "total",
-        "split"
-      ],
-      "title" : "Tokens on the Working Line",
-      "type" : "string"
-    },
     "agentPane.display.minimap" : {
       "default" : "compact",
       "description" : "What runs down the chat's edge.",
@@ -290,23 +279,6 @@
       "description" : "Shows the provider's logo next to the model's name in the message box. Right-click the model to turn it off or on.",
       "title" : "Model Logo in Composer",
       "type" : "boolean"
-    },
-    "agentPane.display.modelMenu.accountRow" : {
-      "default" : true,
-      "description" : "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings.",
-      "title" : "Account Row in Model Menu",
-      "type" : "boolean"
-    },
-    "agentPane.display.modelMenu.searchField" : {
-      "default" : "always",
-      "description" : "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick.",
-      "enum" : [
-        "always",
-        "typed",
-        "long"
-      ],
-      "title" : "Model Menu Search Field",
-      "type" : "string"
     },
     "agentPane.display.modelPickerOrder" : {
       "default" : [
@@ -581,14 +553,6 @@
       "maximum" : 4000,
       "minimum" : 600,
       "title" : "Shimmer Speed",
-      "type" : "number"
-    },
-    "agentPane.display.thinking.shimmerSteps" : {
-      "default" : 0,
-      "description" : "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly.",
-      "maximum" : 120,
-      "minimum" : 0,
-      "title" : "Shimmer Steps",
       "type" : "number"
     },
     "agentPane.display.transcriptLook" : {
@@ -3208,16 +3172,6 @@
       "title" : "Status Icons",
       "type" : "string"
     },
-    "appearance.statusIndicator.pulse" : {
-      "default" : "smooth",
-      "description" : "How a pulsing status dot fades. Stepped holds, then dims in even steps.",
-      "enum" : [
-        "smooth",
-        "stepped"
-      ],
-      "title" : "Pulse",
-      "type" : "string"
-    },
     "appearance.statusIndicator.showAgentWorkingOnTabs" : {
       "default" : true,
       "description" : "Three dots take the tab's icon place while an agent works.",
@@ -4197,8 +4151,8 @@
       "type" : "boolean"
     },
     "cloud.useMyGitHubLogin" : {
-      "default" : true,
-      "description" : "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine.",
+      "default" : false,
+      "description" : "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine.",
       "title" : "Use My GitHub Login on Cloud Machines",
       "type" : "boolean"
     },
@@ -4364,6 +4318,12 @@
       "default" : true,
       "description" : "Inspect Element and ⌥⌘I in chats, Home, Markdown and Settings.",
       "title" : "Developer Tools for cmux Pages",
+      "type" : "boolean"
+    },
+    "developerTools.overloadNotice" : {
+      "default" : false,
+      "description" : "Shows a banner above the composer when this Mac's load or swap is too high.",
+      "title" : "Overload Warning in Chats",
       "type" : "boolean"
     },
     "deviceHub.url" : {
@@ -5024,12 +4984,6 @@
       "title" : "Feed",
       "type" : "boolean"
     },
-    "experiments.findGlass" : {
-      "default" : false,
-      "description" : "The find bar in chats sits on the same glass as the app's own find bar.",
-      "title" : "Find Glass",
-      "type" : "boolean"
-    },
     "experiments.foldSummaryCounts" : {
       "default" : false,
       "description" : "A finished turn's Worked for line also says what it hides, such as ran 4 commands, edited 2 files.",
@@ -5066,17 +5020,6 @@
       "title" : "Intro Walk",
       "type" : "boolean"
     },
-    "experiments.lookDescriptions" : {
-      "default" : "phrase",
-      "description" : "How each look in the Looks gallery is described.",
-      "enum" : [
-        "phrase",
-        "name",
-        "tagged"
-      ],
-      "title" : "Look Descriptions",
-      "type" : "string"
-    },
     "experiments.menuRowStates" : {
       "default" : false,
       "description" : "Menu rows that are unavailable say why, and rows that start work show their progress.",
@@ -5111,12 +5054,6 @@
       "default" : false,
       "description" : "Hide Resuming… and connection waits that end within 10 seconds.",
       "title" : "Quiet Connections",
-      "type" : "boolean"
-    },
-    "experiments.quietToasts" : {
-      "default" : false,
-      "description" : "Show a toast only when there is something to do, such as Undo, or something went wrong. Confirmations go to the toast log instead.",
-      "title" : "Quiet Toasts",
       "type" : "boolean"
     },
     "experiments.seeThroughDock" : {
@@ -6787,24 +6724,6 @@
       "description" : "While your Mac is locked, it stays awake for an agent that is working, even on battery, for up to 2 hours. Closing the lid on battery still puts it to sleep.",
       "title" : "Keep Agents Running While Locked",
       "type" : "boolean"
-    },
-    "sessions.lockdown" : {
-      "default" : false,
-      "description" : "Turns off Cloud and computer use, and runs only the agents and models listed below.",
-      "title" : "Lockdown Mode",
-      "type" : "boolean"
-    },
-    "sessions.lockdownHarnesses" : {
-      "default" : "",
-      "description" : "Agent ids such as claude, codex, comma separated. Empty allows every agent.",
-      "title" : "Lockdown Agents",
-      "type" : "string"
-    },
-    "sessions.lockdownModels" : {
-      "default" : "",
-      "description" : "Model ids or prefixes such as claude-opus, comma separated. Empty allows every model.",
-      "title" : "Lockdown Models",
-      "type" : "string"
     },
     "sessions.promptSuggestions" : {
       "default" : true,
@@ -8523,12 +8442,6 @@
       ],
       "title" : "Update Channel",
       "type" : "string"
-    },
-    "updates.checkExtensions" : {
-      "default" : false,
-      "description" : "Checks your installed extensions for new versions every few hours and sends a notification when one is available.",
-      "title" : "Check for Extension Updates",
-      "type" : "boolean"
     },
     "updates.checkIntervalSeconds" : {
       "default" : 3600,

@@ -13,14 +13,7 @@
 //! <- {"type":"approvals","id":N,"saved":{"always":[...],"never":[...]}}
 //! <- {"type":"ask","id":N,"question":{"session","agent","app":{"id","name"},"remember","from_machine"}}
 //! -> {"type":"answer","id":N,"answer":"allow_once|allow_session|always|deny|never|unavailable"}
-//! -> {"type":"session","action":"stop|resume","session":S,"label":L,"id"?:N}
-//! <- {"type":"session","id":N,"result":{"session","stopped","changed"}}  (or "error":{code,message})
-//! -> {"type":"cursor/spotlight","session":S,"id":N}
-//! <- {"type":"session","id":N,"result":{"shown":B}}
-//! -> {"type":"window/raise","session":S,"id":N}
-//! <- {"type":"session","id":N,"result":{"raised":true,"pid":P}}   (or "error":{"code":"no_window",...})
-//! <- {"type":"activity","session":S,"label":L,"app":{id,name,pid},"at_ms":T,"stopped"?:true}
-//! <- {"type":"activity","session":S,"ended":true}
+//! -> {"type":"session","action":"stop|resume","session":S,"label":L}
 //! <- {"type":"replaced"}
 //! ```
 //!
@@ -69,7 +62,6 @@ fn emit(out: &Out, value: &Value) {
 /// Sends questions upstream and waits for their answers.
 struct StdioApprover {
     out: Out,
-    activity: Arc<crate::activity::ActivityReporter>,
     pending: Mutex<HashMap<u64, SyncSender<Answer>>>,
     next: AtomicU64,
     timeout: Duration,
@@ -93,7 +85,6 @@ impl StdioApprover {
 
 impl Approver for StdioApprover {
     fn ask(&self, q: &Question) -> Answer {
-        self.activity.note_question(&q.session, &q.agent, &q.app.id, &q.app.name);
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = sync_channel(1);
         self.pending.lock().unwrap_or_else(PoisonError::into_inner).insert(id, tx);
@@ -287,15 +278,7 @@ pub fn run_watching(
         emit(&out, &json!({"type": "unavailable", "reason": reason}));
         return EXIT_UNAVAILABLE;
     }
-    // Which agent sessions act, for the host's menu bar (activity.rs).
-    let activity = {
-        let out = Arc::clone(&out);
-        Arc::new(crate::activity::ActivityReporter::new(Arc::new(move |line: &Value| {
-            emit(&out, line);
-        })))
-    };
     let approver = Arc::new(StdioApprover {
-        activity: Arc::clone(&activity),
         out: Arc::clone(&out),
         pending: Mutex::new(HashMap::new()),
         next: AtomicU64::new(1),
@@ -306,43 +289,14 @@ pub fn run_watching(
         platform.cursor,
         configure.config.show_cursor,
     ));
-    let previews = Arc::new(crate::preview_poll::PollingPreview::new());
     let mut parts = EngineParts::new(platform.desktop);
     parts.config = configure.config;
     parts.state_dir = configure.state_dir;
-    parts.cursor = Arc::new(crate::activity::ActivityCursor {
-        reporter: Arc::clone(&activity),
-        inner: show_cursor.clone(),
-    });
+    parts.cursor = show_cursor.clone();
     parts.takeover = platform.takeover;
     parts.approver = approver.clone();
     parts.machine_name = configure.machine;
-    parts.preview = previews.clone();
-    parts.targets = Some({
-        let activity = Arc::clone(&activity);
-        Arc::new(
-            move |ctx: &crate::engine::CallContext,
-                  window: &crate::desktop::Window,
-                  app: &crate::policy::TargetApp| {
-                activity.note_target(
-                    &ctx.session,
-                    &ctx.label,
-                    &window.id,
-                    crate::activity::App {
-                        id: app.id.clone(),
-                        name: app.name.clone(),
-                        pid: Some(window.pid),
-                    },
-                );
-            },
-        )
-    });
     let engine = Arc::new(Engine::new(parts));
-    {
-        let frames: Arc<dyn crate::preview_poll::FrameSource> = engine.clone();
-        previews.attach(engine.preview(), Arc::downgrade(&frames));
-    }
-    let controls = Controls { activity, show_cursor: Arc::clone(&show_cursor) };
     let served = match &swap {
         Some(swap) => crate::server::serve_replaceable(
             Arc::clone(&engine),
@@ -376,7 +330,7 @@ pub fn run_watching(
         match inbox.recv() {
             Ok(Event::Line(line)) => {
                 let Ok(message) = serde_json::from_str::<Value>(&line) else { continue };
-                control(&engine, &approver, &controls, &out, &message);
+                control(&engine, &approver, &show_cursor, &out, &message);
             }
             Ok(Event::Replaced) => break true,
             Ok(Event::Closed) | Err(_) => break false,
@@ -415,60 +369,19 @@ fn read_control(
     Ok(())
 }
 
-/// What the control lines reach besides the engine.
-struct Controls {
-    activity: Arc<crate::activity::ActivityReporter>,
-    show_cursor: Arc<crate::cursor_draw::ShowCursor>,
-}
-
-/// How long Show Cursor keeps the cursor up where the agent's was.
-pub const SPOTLIGHT: Duration = Duration::from_secs(4);
-
-/// The answer to a control line that carries an `id`.
-fn reply(out: &Out, id: Option<u64>, answer: Result<Value, (&str, String)>) {
-    let Some(id) = id else { return };
-    let line = match answer {
-        Ok(result) => json!({"type": "session", "id": id, "result": result}),
-        Err((code, message)) => {
-            json!({"type": "session", "id": id, "error": {"code": code, "message": message}})
-        }
-    };
-    emit(out, &line);
-}
-
-/// Show Cursor: the agent's cursor shows where it was last, for
-/// [`SPOTLIGHT`], under its own key so the session's own cursor (and its
-/// preview) is untouched. Nothing while `computerUse.showCursor` is off.
-fn spotlight(controls: &Controls, session: &str) -> bool {
-    let Some((at, label)) = controls.activity.point_of(session) else { return false };
-    if !controls.show_cursor.on() {
-        return false;
-    }
-    let key = format!("spotlight:{session}");
-    controls.show_cursor.set_target_window(&key, None);
-    controls.show_cursor.show(crate::cursor::CursorEvent::Move { session: key.clone(), label, at });
-    let show_cursor = Arc::clone(&controls.show_cursor);
-    let _ = std::thread::Builder::new().name("cmux-cu-spotlight".into()).spawn(move || {
-        std::thread::sleep(SPOTLIGHT);
-        show_cursor.show(crate::cursor::CursorEvent::Hide { session: key });
-    });
-    true
-}
-
 fn control(
     engine: &Engine,
     approver: &StdioApprover,
-    controls: &Controls,
+    show_cursor: &crate::cursor_draw::ShowCursor,
     out: &Out,
     message: &Value,
 ) {
-    let id = message.get("id").and_then(Value::as_u64);
     match message.get("type").and_then(Value::as_str).unwrap_or_default() {
         "config" => {
             if let Some(Ok(config)) =
                 message.get("config").map(|c| serde_json::from_value::<PolicyConfig>(c.clone()))
             {
-                controls.show_cursor.set(config.show_cursor);
+                show_cursor.set(config.show_cursor);
                 engine.set_config(config);
             }
         }
@@ -491,61 +404,16 @@ fn control(
         "session" => {
             let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
             let label = message.get("label").and_then(Value::as_str).unwrap_or_default();
-            if session.is_empty() {
-                return reply(out, id, Err(("bad_request", "no session".into())));
-            }
-            match message.get("action").and_then(Value::as_str).unwrap_or_default() {
-                "stop" => {
-                    // Before the stop, so its Stopped cursor event is no action.
-                    controls.activity.note_stopped(session, true);
-                    let changed = engine.stop_session(session, label);
-                    reply(
-                        out,
-                        id,
-                        Ok(json!({"session": session, "stopped": true, "changed": changed})),
-                    );
+            if !session.is_empty() {
+                match message.get("action").and_then(Value::as_str).unwrap_or_default() {
+                    "stop" => {
+                        engine.stop_session(session, label);
+                    }
+                    "resume" => {
+                        engine.resume_session(session);
+                    }
+                    _ => {}
                 }
-                "resume" => {
-                    let changed = engine.resume_session(session);
-                    controls.activity.note_stopped(session, false);
-                    reply(
-                        out,
-                        id,
-                        Ok(json!({"session": session, "stopped": false, "changed": changed})),
-                    );
-                }
-                other => reply(
-                    out,
-                    id,
-                    Err(("bad_request", format!("unknown session action {other:?}"))),
-                ),
-            }
-        }
-        // The person's Show Cursor (the cmux menu bar).
-        "cursor/spotlight" => {
-            let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
-            reply(out, id, Ok(json!({"shown": spotlight(controls, session)})));
-        }
-        // The person's Show Window: the window the agent worked in last,
-        // raised within its app; the cmux app brings the app forward.
-        "window/raise" => {
-            let session = message.get("session").and_then(Value::as_str).unwrap_or_default();
-            let Some((window, _)) = controls.activity.window_of(session) else {
-                return reply(
-                    out,
-                    id,
-                    Err(("no_window", "this agent has not worked in a window yet".into())),
-                );
-            };
-            match engine.raise_window(&window) {
-                Ok(pid) => {
-                    reply(out, id, Ok(json!({"raised": true, "pid": pid, "window": window})));
-                }
-                Err(error) => reply(
-                    out,
-                    id,
-                    Err(("no_window", format!("the agent's window could not be raised: {error}"))),
-                ),
             }
         }
         "answer" => {

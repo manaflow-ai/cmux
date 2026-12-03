@@ -169,36 +169,31 @@ extension AgentPaneCloudStart {
 extension CloudSetup {
     /// The credential for this send on the resolved machine.
     public func launchReadiness(for start: AgentPaneCloudStart, checkMachineLogin: Bool = true) async -> (choice: Choice, refusal: Refusal?) {
+        let ready = checkMachineLogin ? await readyClaudeMachines(for: start) : []
         if start.usesMachineLogin {
-            let ready = checkMachineLogin ? await readyClaudeMachines(for: start) : []
             return (ready.isEmpty ? .setup(family: "claude", model: start.model) : .claudeMachineLogin, nil)
         }
-        let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        guard checkMachineLogin, initial.refusal != nil, start.machine != nil else { return initial }
-        let ready = await readyClaudeMachines(for: start)
-        return ready.isEmpty ? initial : (.claudeMachineLogin, nil)
+        return await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty)
     }
 
     public func readyClaudeMachines(for start: AgentPaneCloudStart) async -> [String] {
-        guard Self.family(of: start.harness) == "claude", let machine = start.machine else { return [] }
-        return await readyClaudeMachines(machine: machine, environment: start.environment)
+        guard Self.family(of: start.harness) == "claude", !start.usesMachineLogin || start.machine != nil else { return [] }
+        return await readyClaudeMachines(machine: start.machine, environment: start.environment)
     }
 
     /// The readiness choice and candidate machines used by the first-send planner.
-    /// When `start.machine == nil`, a new Cloud chat always creates a fresh VM (cmux#68875),
-    /// so existing running VMs are never probed; when a machine is pinned, it is only probed
-    /// if no personal/organization/gateway route serves the agent (or machine login is explicit).
     package func plannerReadiness(for start: AgentPaneCloudStart) async -> (choice: Choice, machines: Set<String>) {
-        if start.usesMachineLogin {
-            let ready = await readyClaudeMachines(for: start)
-            return (.claudeMachineLogin, Set(ready))
+        let ready = await readyClaudeMachines(for: start)
+        // Keep the approved launch choice while the planner reconnects the pinned machine.
+        if start.usesMachineLogin { return (.claudeMachineLogin, Set(ready)) }
+        var choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
+        // This Mac's connections came back unread (the read's deadline passed on a loaded Mac, or acpmux was still
+        // starting): read once more before the start goes on with no connection. A Cloud machine gives an agent no
+        // model route of its own (cmux-platform#1489), so a start on `.fallback` ended at its route check with
+        // "aren't routed through the Cloud service" while a connection of this Mac served it (cmux#66059).
+        if choice == .fallback {
+            choice = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: !ready.isEmpty).choice
         }
-        // The read waits out a loaded Mac's acpmux (`AcpmuxHost.readyCloudCredentialConnections`, cmux#66059).
-        let initial = await launchReadiness(harness: start.harness, model: start.model, account: start.account, readyClaude: false)
-        if initial.refusal != nil, start.machine != nil {
-            let ready = await readyClaudeMachines(for: start)
-            if !ready.isEmpty { return (.claudeMachineLogin, Set(ready)) }
-        }
-        return (initial.choice, [])
+        return (choice, Set(ready))
     }
 }

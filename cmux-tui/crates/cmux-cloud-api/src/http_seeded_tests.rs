@@ -94,26 +94,3 @@ fn seeded_secrets_go_only_where_the_rule_allows() {
         }
     }
 }
-
-/// Calls share one client pair per build space, so a Cloud call reuses the last call's
-/// connection and TLS session instead of building a pool and handshaking each time.
-#[test]
-fn calls_share_one_client_per_build_space() {
-    let space = reqwest::header::HeaderMap::new();
-    super::shared_clients(space.clone()).unwrap();
-    let count =
-        || super::SHARED_CLIENTS.lock().unwrap().iter().filter(|(key, _)| *key == space).count();
-    assert_eq!(count(), 1);
-    for _ in 0..5 {
-        super::shared_clients(space.clone()).unwrap();
-    }
-    assert_eq!(count(), 1, "a call built a second client for the same build space");
-
-    let mut other = reqwest::header::HeaderMap::new();
-    other.insert("x-cmux-build-space", "dev-shared-client-test".parse().unwrap());
-    super::shared_clients(other.clone()).unwrap();
-    super::shared_clients(other.clone()).unwrap();
-    let others =
-        super::SHARED_CLIENTS.lock().unwrap().iter().filter(|(key, _)| *key == other).count();
-    assert_eq!(others, 1, "a second build space gets its own client, once");
-}

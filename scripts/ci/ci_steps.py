@@ -15,28 +15,16 @@ lists `needs = ["bun"]` also gets that `[tools]` command run first (bun, node: a
 routed steps that need it pay for), all of them at once after the setup, each in `$CI_TOOLS`. A
 setup or tool that fails fails the job. It exits 1 only when a step with `blocks = true` failed. A step with
 `blocks = false` that fails or runs past its timeout is a warning annotation: an advisory
-step never turns its job red. A step with `remote = true` waits on another machine (the build fleet) and starts with
-the job's first steps on a thread of its own. A step with `alone = true` runs by itself, after the others, in table order,
+step never turns its job red. A step with `alone = true` runs by itself, after the others, in table order,
 and is skipped (a notice, not a failure) once a step with `blocks = true` has failed: the job is red
 already, and the re-run that fixes it runs the step anyway. `--alone-on-red` (or CI_RUN_ALONE_ON_RED=1) runs it all the same: the
 post-merge batch has no re-run, so a base that stays red would otherwise never run its alone steps.
-With --alone-on-red those alone steps get a time budget, red job or green: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
+On a red job those alone steps get a time budget: `--alone-deadline EPOCH` (or CI_ALONE_DEADLINE) is when the last
 of them must have ended. One starts only with ALONE_MIN_LEFT seconds left, its timeout cut to what is left, and one
-cut short is skipped with a warning, not called red: no verdict, and a later run takes its turn. `--alone-turn N` (or CI_ALONE_TURN, the
+cut short is skipped with a warning, not called red: the job is red already. `--alone-turn N` (or CI_ALONE_TURN, the
 run number) rotates which one starts first, so a base that stays red runs each of them in turn, not the first few
 every time (28 alone steps of 15 to 65 minutes fill no 85-minute job: base linux ran into its timeout on every run
 after cmux#64297, 10:07Z and 11:32Z on 11-28, so neither showed a verdict).
-Every remote step waits at once, outside the CPU steps' slots. Was `alone`, so the swift canary's and the test compile's fleet waits (each up to 25 min) ran one
-after the other once every other step had ended, the linux job idle for all of it: pr pipeline / linux 13.5 runner-min
-per merged PR, rolling 24 h to 11-29 01:00Z, its longest jobs 10.5-13 of their 12.8-16.3 min in swift-test-compile
-(jobs 141146873013, 141190367779). A blocking step's red (not in the post-merge batch) stops a remote wait still
-running (a skip with a notice, as an alone step's): the job is red already. Leo: "de facto, im asking for 99% fewer minutes of ci
-time, period."
-A blocking step that runs past its timeout while other steps share the machine runs once more, alone, after the
-others (up to CONTENDED_RETRY_MAX of them a job, none once a step failed on its own): a timeout under contention
-measures the neighbours, not the step. webviews-typecheck ran past its 360 s beside six steps and went green on a
-rerun, 6 of 215 false reds in NOW's rolling 24 h to 11-29 14Z (jobs 141297814681, 141217465638, 141123081239).
-One that passes is a warning; one that runs past its timeout alone too is red.
 `--label NAME` says the event is a label change of NAME;
 then only the steps that list NAME in `labels` run. `--only NAMES` (comma or space separated)
 runs only those of the routed steps; empty means every routed step. A name the table does
@@ -127,23 +115,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "ci" / "steps.toml"
-# One file per step beside the table (RFD 0212, conflict-free by construction): `ci/steps.d/NAME.toml` holds the one
-# table `[step.NAME]`, and `load` merges them into the table's steps. Two pull requests that each add a step add two
-# files and never conflict; tests/test_ci_step_table.py refuses a new step in ci/steps.toml itself.
-ENTRIES = "steps.d"
-ENTRY_NAME = re.compile(r"[A-Za-z0-9_-]+")
 MAX_JOBS = 8
 SETUP_TIMEOUT = 600
 # Each `[tools]` command, all started together after the setup: a download and a checksum, not a build.
 TOOL_TIMEOUT = 180
 # An alone step on a red job starts only with this much of the job's budget left (`--alone-deadline`).
 ALONE_MIN_LEFT = 600
-# After a step's group is killed, how long its output may still take to end. A process the step started in a session
-# of its own (setsid, a daemon) is outside the group, outlives the kill and can hold the output pipe open forever:
-# batch 46231028589's linux job sat 3 h+ in an unbounded read after its step's timeout, under a 2880 min ceiling.
-DRAIN_TIMEOUT = 30
-# Blocking steps a job runs again alone after they ran past their timeout beside others (see the module's doc).
-CONTENDED_RETRY_MAX = 2
 # The pipeline's own definition: a change to any of them routes every step, so the change runs what it moved.
 CONTROLLER = "http://100.89.225.106:18765"
 PUBLIC_CONTROLLER = "https://gh-events.cmux.com"  # the controller's public listener (hq build-fleet/cmd/controller)
@@ -189,9 +166,6 @@ class Step:
     about: str = ""
     needs: tuple[str, ...] = ()
     alone: bool = False
-    # The step waits on work another machine does (the build fleet's compile it submits): it holds no core here, so it
-    # starts with the job's first steps on a thread of its own, not in a worker slot and not after the others.
-    remote: bool = False
     reuse: bool = True
     # False: a pull request's --pr-scope route keeps every input of this step (security-holes: a secret or a
     # workflow hole must not land to be found post-merge).
@@ -202,9 +176,6 @@ class Step:
     nightly: tuple[str, ...] = ()
     # Runs on a landing head of the affected tier when routed, as a `nightly` step does (the module's docs).
     land_gate: bool = False
-    # A repo file of globs, one a line (`#` comments), added to `inputs`: a list a check keeps exact because it is
-    # derived (ci/test-reads.txt, scripts/ci/python_tests_reading_changes.py --write), not kept by hand.
-    inputs_from: str = ""
 
 
 TIERS = ("pr", "push")
@@ -280,21 +251,12 @@ def parse(doc: dict) -> Table:
             about=raw.get("about", ""),
             needs=tuple(raw.get("needs", ())),
             alone=raw.get("alone", False),
-            remote=raw.get("remote", False),
             reuse=raw.get("reuse", True),
             pr_scope=raw.get("pr_scope", True),
             tier=raw.get("tier", "pr"),
             nightly=tuple(raw.get("nightly", ())),
             land_gate=raw.get("land_gate", False),
-            inputs_from=raw.get("inputs_from", ""),
         )
-        if step.inputs_from:
-            listed = ROOT / step.inputs_from
-            if not listed.is_file():
-                raise TableError(f"step {name}: `inputs_from` {step.inputs_from} is not a file")
-            step = replace(step, inputs=step.inputs + tuple(
-                line.strip() for line in listed.read_text(encoding="utf-8").splitlines()
-                if line.strip() and not line.startswith("#")))
         if step.tier not in TIERS:
             raise TableError(f"step {name}: `tier` is one of {TIERS}")
         if step.job not in jobs:
@@ -303,10 +265,6 @@ def parse(doc: dict) -> Table:
             raise TableError(f"step {name}: `blocks` is true or false")
         if not isinstance(step.alone, bool):
             raise TableError(f"step {name}: `alone` is true or false")
-        if not isinstance(step.remote, bool):
-            raise TableError(f"step {name}: `remote` is true or false")
-        if step.remote and step.alone:
-            raise TableError(f"step {name}: a `remote` step runs beside the others, an `alone` one after them: not both")
         if not isinstance(step.reuse, bool):
             raise TableError(f"step {name}: `reuse` is true or false")
         if not isinstance(step.pr_scope, bool):
@@ -335,51 +293,8 @@ def parse(doc: dict) -> Table:
     return Table(jobs=dict(jobs), steps=steps, setup=dict(setup), tools=dict(tools))
 
 
-def merge_entries(doc: dict, entries: Mapping[str, str]) -> dict:
-    """The table's document with each `steps.d/NAME.toml` text (ENTRIES) merged in as its step NAME."""
-    steps = dict(doc.get("step") or {})
-    for name, text in sorted(entries.items()):
-        where = f"ci/{ENTRIES}/{name}.toml"
-        if not ENTRY_NAME.fullmatch(name):
-            raise TableError(f"{where}: a step file is named NAME.toml, NAME of letters, digits, `-` and `_`")
-        try:
-            raw = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as error:
-            raise TableError(f"{where}: {error}") from error
-        if set(raw) != {"step"} or not isinstance(raw["step"], dict) or set(raw["step"]) != {name}:
-            raise TableError(f"{where}: holds the one table [step.{name}] and nothing else")
-        if name in steps:
-            raise TableError(f"step {name}: in both ci/steps.toml and {where}")
-        steps[name] = raw["step"][name]
-    return {**doc, "step": steps}
-
-
-def entry_texts(path: Path = TABLE) -> dict[str, str]:
-    """NAME -> text of each step file beside the table at PATH (none when it has no ENTRIES directory)."""
-    entries = path.parent / ENTRIES
-    if not entries.is_dir():
-        return {}
-    return {f.stem: f.read_text(encoding="utf-8") for f in sorted(entries.glob("*.toml"))}
-
-
-def raw_steps(path: Path = TABLE) -> dict:
-    """Every step's TOML table, the table's and its step files' (`tomllib.loads(...)["step"]`, merged)."""
-    return merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path))["step"]
-
-
-def table_texts(path: Path = TABLE) -> list[str]:
-    """The table's text and each step file's: what a reader that greps the step table for a command reads."""
-    return [path.read_text(encoding="utf-8"), *entry_texts(path).values()]
-
-
 def load(path: Path = TABLE) -> Table:
-    return parse(merge_entries(tomllib.loads(path.read_text(encoding="utf-8")), entry_texts(path)))
-
-
-def step_file(path: str) -> str | None:
-    """The step a `ci/steps.d/NAME.toml` path defines, else None."""
-    match = re.fullmatch(rf"ci/{re.escape(ENTRIES)}/({ENTRY_NAME.pattern})\.toml", path)
-    return match.group(1) if match else None
+    return parse(tomllib.loads(path.read_text(encoding="utf-8")))
 
 
 def named_input(glob: str) -> bool:
@@ -393,9 +308,6 @@ def routed(step: Step, paths: list[str] | None, pr_scope: bool = False) -> bool:
     named inputs route it, and a change to the pipeline does not route every step (see the module's `--pr-scope`)."""
     narrow = pr_scope and step.pr_scope and not step.nightly and not step.land_gate
     if not step.inputs or paths is None or (not narrow and any(p in PIPELINE_PATHS for p in paths)):
-        return True
-    # A step's own file routes that step, and only it: a change to one step reruns that step, not the table.
-    if any(step_file(p) == step.name for p in paths):
         return True
     patterns = [glob_pattern(g) for g in step.inputs if not narrow or named_input(g)]
     ignored = [(g.startswith("!"), glob_pattern(g.lstrip("!"))) for g in reversed(step.ignore)]
@@ -434,7 +346,7 @@ class Result:
     seconds: float
     output: str
     reused: str = ""  # the run whose pass this step reused; empty when it ran
-    skipped: bool = False  # an alone step not started, or a remote one stopped: a blocking step had failed
+    skipped: bool = False  # an alone step not started: a blocking step had failed
 
     @property
     def ok(self) -> bool:
@@ -478,20 +390,13 @@ WORKFLOW_PATH = ".github/workflows/pr-pipeline.yml"
 
 def job_block_hash(text: str, job: str) -> str | None:
     """sha256 of `jobs.<job>` in pr-pipeline.yml as it runs: its lines less comments, blank lines and the job's own
-    `timeout-minutes` (a step's bound is its table entry's `timeout`, already in the key), with the workflow's
-    top-level `env:` block, which every job's steps read. None: no such job."""
+    `timeout-minutes` (a step's bound is its table entry's `timeout`, already in the key). None: no such job."""
     lines: list[str] = []
-    top_env: list[str] = []
-    in_jobs = in_env = found = False
+    in_jobs = found = False
     for line in text.splitlines():
         if re.match(r"^\S", line):
             in_jobs = line.rstrip() == "jobs:"
-            in_env = re.sub(r"\s+#.*$", "", line).rstrip() == "env:"
             found = False
-            continue
-        if in_env:
-            if line.strip() and not line.lstrip().startswith("#"):
-                top_env.append(re.sub(r"\s+#\s.*$", "", line).rstrip())
             continue
         head = re.match(r"^  ([A-Za-z0-9_-]+):\s*(#.*)?$", line)
         if in_jobs and head:
@@ -506,8 +411,6 @@ def job_block_hash(text: str, job: str) -> str | None:
         lines.append(re.sub(r"\s+#\s.*$", "", line).rstrip())
     if not lines:
         return None
-    if top_env:
-        lines = ["env:", *top_env, *lines]
     return hashlib.sha256("\n".join(lines).encode("utf-8", "surrogateescape")).hexdigest()
 
 
@@ -539,7 +442,7 @@ def step_key(step: Step, table: Table, files: list[tuple[str, str, str]], tree: 
         changed = None if paths is None else sorted(paths)
     doc = {
         "v": STEP_KEY_VERSION,
-        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope", "remote", "inputs_from")},
+        "step": {f: getattr(step, f) for f in Step.__dataclass_fields__ if f not in ("title", "about", "pr_scope")},
         "setup": table.setup.get(step.job, ""),
         "tools": {t: table.tools[t] for t in sorted(step.needs)},
         "pipeline": pipeline,
@@ -666,46 +569,7 @@ def audited(key: str, env: dict[str, str]) -> bool:
     return int(hashlib.sha256(seed).hexdigest()[:8], 16) % 100 < AUDIT_PERCENT
 
 
-# Steps a job runs once more after they exited non-zero on an infra failure (infra_failure.py: the network, GitHub's
-# 5xx, a killed rustc, a busy cache or git lock) with no compile error or failed test in their output. Goal
-# ci-false-reds-under-half-pct: 182 rerun-green reds in the 24 h to 2026-11-30 12Z fell over about 70 signatures,
-# most of five or fewer, which a whole-job rerun cleared; this clears them inside the job, where the attempt stays green.
-INFRA_RETRY_MAX = int(os.environ.get("CI_INFRA_RETRY_MAX", "3"))
-INFRA_RETRY_PAUSE_S = 10.0
-_infra_retry_lock = threading.Lock()
-_infra_retries = [0]
-
-
-def run_step(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
-    """Run the step to its end or its timeout (run_step_once); once more after an exit whose output infra_failure.py
-    calls a retryable infra failure, up to INFRA_RETRY_MAX steps a job. A stopped step and a timeout are not retried
-    here (contended_retries owns a timeout)."""
-    result = run_step_once(step, env, stop)
-    if result.code in (0, None) or (stop is not None and stop.is_set()):
-        return result
-    try:
-        import infra_failure  # scripts/ci, beside this file
-    except ImportError:
-        return result
-    p = infra_failure.retryable(result.output)
-    if p is None:
-        return result
-    with _infra_retry_lock:
-        if _infra_retries[0] >= INFRA_RETRY_MAX:
-            return result
-        _infra_retries[0] += 1
-    print(infra_failure.warning(step.name, "step", p, f"running it once more in {INFRA_RETRY_PAUSE_S:.0f} s"),
-          flush=True)
-    time.sleep(INFRA_RETRY_PAUSE_S)
-    second = run_step_once(step, env, stop)
-    print(infra_failure.warning(step.name, "step", p, "it passed on the second try" if second.code == 0
-                                else f"it failed again (exit {second.code})"), flush=True)
-    return Result(step, second.code, result.seconds + second.seconds,
-                  f"{result.output}\n[infra retry: {p.name}]\n{second.output}")
-
-
-def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading.Event | None = None) -> Result:
-    """Run the step to its end or its timeout. STOP, once set, ends it as a timeout does (code None)."""
+def run_step(step: Step, env: dict[str, str] | None = None) -> Result:
     start = time.monotonic()
     proc = subprocess.Popen(
         ["bash", "-euo", "pipefail", "-c", step.run],
@@ -713,19 +577,7 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
         env=env, start_new_session=True,
     )
     try:
-        if stop is None:
-            out, _ = proc.communicate(timeout=step.timeout)
-        else:
-            deadline = start + step.timeout
-            while True:
-                if stop.is_set():
-                    raise subprocess.TimeoutExpired(step.run, step.timeout)
-                try:
-                    out, _ = proc.communicate(timeout=max(0.0, min(1.0, deadline - time.monotonic())))
-                    break
-                except subprocess.TimeoutExpired:
-                    if time.monotonic() >= deadline:
-                        raise
+        out, _ = proc.communicate(timeout=step.timeout)
         code: int | None = proc.returncode
     except subprocess.TimeoutExpired:
         # The step's own process group, which start_new_session made: its children go with it. A group that is
@@ -734,50 +586,9 @@ def run_step_once(step: Step, env: dict[str, str] | None = None, stop: threading
             os.killpg(proc.pid, signal.SIGKILL)
         except (ProcessLookupError, PermissionError):
             pass
-        out = drain(proc)
+        out, _ = proc.communicate()
         code = None
     return Result(step, code, time.monotonic() - start, out or "")
-
-
-def contended_retries(results: list[Result], run, out=sys.stdout) -> list[Result]:
-    """RESULTS with each blocking step that ran past its timeout beside others run once more by RUN, alone: up to
-    CONTENDED_RETRY_MAX of them, and none once a blocking step failed by exiting (the job is red on its own)."""
-    timed_out = [r for r in results if r.code is None and r.step.blocks and not r.skipped]
-    if not timed_out or any(r.code not in (0, None) and r.step.blocks and not r.skipped for r in results):
-        return results
-    again = {id(r) for r in timed_out[:CONTENDED_RETRY_MAX]}
-    kept = []
-    for r in results:
-        if id(r) not in again:
-            kept.append(r)
-            continue
-        second = run(r.step)
-        print_log(second, out)
-        if second.ok:
-            print(f"::warning title=Step table::step {r.step.name} ran past its {r.step.timeout} s beside other "
-                  f"steps, then passed alone in {second.seconds:.0f} s: the machine was contended, not the step",
-                  file=out)
-        kept.append(second)
-    return kept
-
-
-def drain(proc: subprocess.Popen) -> str:
-    """What a killed step printed, read for at most DRAIN_TIMEOUT: a pipe still held by a process outside the step's
-    group is closed with what came, and the log says so, instead of blocking the job to its ceiling."""
-    try:
-        out, _ = proc.communicate(timeout=DRAIN_TIMEOUT)
-        return out or ""
-    except subprocess.TimeoutExpired as err:
-        got = err.output or ""
-        got = got.decode("utf-8", "replace") if isinstance(got, bytes) else got
-    if proc.stdout is not None:
-        proc.stdout.close()
-    try:
-        proc.wait(timeout=DRAIN_TIMEOUT)
-    except subprocess.TimeoutExpired:
-        pass
-    return (got.rstrip("\n") + f"\nci/run: the output stayed open {DRAIN_TIMEOUT} s after the step was stopped: a process "
-            "it started outside its process group (setsid, a daemon) still holds it; that process was not stopped\n")
 
 
 def print_log(r: Result, out=sys.stdout) -> None:
@@ -802,45 +613,6 @@ def report(results: list[Result], job: str, out=sys.stdout, logs: bool = True) -
             print(f"::{level} title={r.step.title or r.step.name}::step {r.step.name} {what}{note}; see its log group", file=out)
         rows.append(f"| {r.step.name} | {'yes' if r.step.blocks else 'no'} | {r.step.klass} | {result} | {r.seconds:.1f} |")
     return "\n".join(rows) + "\n"
-
-
-# One job's steps across N machines (`--shard I/N`, CI_RUN_SHARD): the post-merge linux batch ran about 84 steps at
-# once on one 16-vCPU pool VM, then its 24 alone steps one after another. In job 141446000189 (11-29 18:21-20:22Z) 11
-# steps ran past their bounds in the first 15 minutes, among them tooling-tests-1..5, egress-scan-guards 600 s,
-# diff-sidecar-check 300 s and cmux-next-daemon-crates 360 s (contention, not the steps). The alone cargo steps were
-# SIGKILLed at CARGO_BUILD_JOBS=1, and the job before it ran out of disk (141198680755). Each shard takes a disjoint
-# part of the job's steps, balanced by bound (longest first onto the lightest shard, parallel, alone and remote steps
-# each balanced on their own). The split reads the job's whole table, not the route, so a step stays on its shard
-# whatever a commit routes, and a bisect probe of one shard (`only` linux-I) runs the step that went red.
-SHARD_RE = re.compile(r"^(\d+)/(\d+)$")
-
-
-def parse_shard(text: str | None) -> tuple[int, int] | None:
-    """`I/N` (1 <= I <= N) as (I, N); empty or `1/1` is no shard. Anything else is refused."""
-    text = (text or "").strip()
-    if not text:
-        return None
-    m = SHARD_RE.match(text)
-    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
-        raise ValueError(f"shard {text!r} is not I/N with 1 <= I <= N")
-    index, count = int(m.group(1)), int(m.group(2))
-    return None if count == 1 else (index, count)
-
-
-def shard_of(table: Table, job: str, count: int) -> dict[str, int]:
-    """Each of job's steps to its shard, 1..count: longest bound first onto the shard with the least bound so far
-    (ties: the lower shard), parallel, alone and remote steps each balanced on their own. Deterministic."""
-    steps = [s for s in table.steps.values() if s.job == job]
-    out: dict[str, int] = {}
-    for kind in ("parallel", "alone", "remote"):
-        group = [s for s in steps if (s.remote and kind == "remote") or (not s.remote and s.alone and kind == "alone")
-                 or (not s.remote and not s.alone and kind == "parallel")]
-        load_s = [0] * count
-        for s in sorted(group, key=lambda s: (-s.timeout, s.name)):
-            i = min(range(count), key=lambda k: (load_s[k], k))
-            load_s[i] += s.timeout
-            out[s.name] = i + 1
-    return out
 
 
 def parse_only(text: str | None) -> list[str]:
@@ -896,13 +668,8 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             workers: int | None = None, only: list[str] | None = None, store: StepResults | None = None,
             root: Path = ROOT, pr_scope: bool = False, tier: str = "full", tools_only: bool = False,
             alone_on_red: bool = False, strict: bool = False, alone_deadline: float | None = None,
-            alone_turn: int = 0, fail_fast: bool = False, shard: tuple[int, int] | None = None) -> int:
+            alone_turn: int = 0, fail_fast: bool = False) -> int:
     names = route(table, paths, label, pr_scope=pr_scope, tier=tier).get(job, [])
-    if shard is not None:
-        index, count = shard
-        owner = shard_of(table, job, count)
-        names = [n for n in names if owner.get(n) == index]
-        print(f"Shard {index}/{count}: {len(names)} routed step(s) of job {job} are this shard's.", file=out)
     if pr_scope:
         deferred = [n for n in route(table, paths, label, tier=tier).get(job, []) if n not in names]
         if deferred:
@@ -968,103 +735,48 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
             pass
         elif ready:
             # Advisory steps wait on the network, not a CPU: they all start at once, as before.
-            local = [s for s in steps if not s.remote]
-            limit = len(local) if job == ADVISORY_JOB else min(len(local), workers or max(2, os.cpu_count() or 1))
-            # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
-            # that finished and which one was running.
-            red = threading.Event()
-            red_name: list[str] = []
-            # Remote steps wait on another machine: all at once, from the start, beside the CPU steps. A blocking
-            # red (fail-fast, not the post-merge batch) stops the ones still waiting.
-            remote = [s for s in steps if s.remote]
-            stop_remote = threading.Event()
-            stop_name: list[str] = []
-
-            def stop_on_red(result: Result) -> None:
-                # The job is red: an alone step would be skipped now, and a remote wait still running stops.
-                if not result.ok and result.step.blocks and not alone_on_red and not stop_remote.is_set():
-                    stop_name.append(result.step.name)
-                    stop_remote.set()
-
-            def run_remote(step: Step) -> Result:
-                result = run_step(step, env, stop_remote)
-                if result.code is None and stop_remote.is_set():
-                    print(f"::notice title=Step table::step {step.name} stopped: blocking step "
-                          f"{stop_name[0] if stop_name else '?'} failed", file=out)
-                    result = Result(step, 0, result.seconds, result.output, skipped=True)
-                print_log(result, out)
-                if fail_fast and not result.ok and result.step.blocks and not red.is_set():
-                    red_name.append(result.step.name)
-                    red.set()
-                stop_on_red(result)
-                return result
-            remote_pool = ThreadPoolExecutor(max_workers=len(remote)) if remote else None
-            remote_runs = [remote_pool.submit(run_remote, s) for s in remote] if remote_pool else []
-            with ThreadPoolExecutor(max_workers=max(limit, 1)) as pool:
+            limit = len(steps) if job == ADVISORY_JOB else min(len(steps), workers or max(2, os.cpu_count() or 1))
+            with ThreadPoolExecutor(max_workers=limit) as pool:
+                # A step's log prints when it ends, so a job cut by its own timeout still shows the steps
+                # that finished and which one was running.
+                red = threading.Event()
+                red_name: list[str] = []
 
                 def run_and_print(step: Step) -> Result:
                     # fail_fast: once a blocking step is red the job is red and the re-run runs every step again,
                     # so a step not yet started would only spend the machine (253 of 493 linux runs were red on
-                    # 11-28 and held 3835 of 6006 runner-min). A step already running stops too, as a remote wait
-                    # does: #67181's linux job (141274038697) was red at 07:52:27 and held its runner to 07:57:09
-                    # for guard-steps-reached, 4.7 of its 6 min.
+                    # 11-28 and held 3835 of 6006 runner-min). Steps already running finish.
                     if fail_fast and red.is_set() and not alone_on_red:
                         print(f"::notice title=Step table::step {step.name} skipped: blocking step "
                               f"{red_name[0]} failed (fail-fast)", file=out)
                         return Result(step, 0, 0.0, "", skipped=True)
-                    stop = red if fail_fast and not alone_on_red else None
-                    result = run_step(step, env, stop)
-                    if stop is not None and result.code is None and stop.is_set() and red_name \
-                            and red_name[0] != step.name:
-                        print(f"::notice title=Step table::step {step.name} stopped: blocking step "
-                              f"{red_name[0]} failed (fail-fast)", file=out)
-                        result = Result(step, 0, result.seconds, result.output, skipped=True)
+                    result = run_step(step, env)
                     print_log(result, out)
-                    if contended and result.code is None and result.step.blocks and not step.alone:
-                        return result  # judged after the batch: it may run again alone (contended_retries)
                     if fail_fast and not result.ok and result.step.blocks and not red.is_set():
                         red_name.append(result.step.name)
                         red.set()
-                    stop_on_red(result)
                     return result
-                # The remote steps (waits on the build fleet) started above, beside this batch: as `alone` steps the
-                # compiles they wait on began only after every other step ended, and ended the linux job 10 to 25 min
-                # after the batch (11-28/29; #66590, lane ci-wall-resource-signal).
-                parallel = [s for s in local if not s.alone]
-                contended = limit > 1 and len(parallel) > 1
+                parallel = [s for s in steps if not s.alone]
                 if fail_fast:
                     # The cheap steps first, so the likeliest reds (guards, lints) come before a heavy step starts.
                     parallel.sort(key=lambda s: s.timeout)
                 results += pool.map(run_and_print, parallel)
-                if contended:
-                    results = contended_retries(results, lambda s: run_step(s, env), out)
-                    for r in results:
-                        if r.code is None and r.step.blocks:
-                            if fail_fast and not red.is_set():
-                                red_name.append(r.step.name)
-                                red.set()
-                            stop_on_red(r)
             # An `alone` step takes the whole machine: it runs by itself, after the others, in table order.
             # Once a blocking step failed the job is red, and the re-run runs every step again: an alone step
             # (the long ones: 15 to 65 minutes) would only spend the machine, so it is skipped. `alone_on_red`
             # (the post-merge batch, which nothing re-runs) runs it anyway: it is that commit's only run of it.
-            alone = [s for s in local if s.alone]
-            # Not `red`: run_and_print reads that Event when it runs an alone step below.
-            # The budget holds on a green job too: batch 46246862008 (11-29) had no blocking red before its alone
-            # steps, so none was bounded and they ran one after another for 170 min (10:07Z to 12:57Z, past the
-            # 120-minute CI_ALONE_BUDGET_MINUTES); its linux job held every later batch for 3 h 36 min.
-            if alone_on_red and alone_deadline is not None and alone:
-                # A turn of the order, so each alone step gets its run on a base whose budget fits only some.
+            alone = [s for s in steps if s.alone]
+            red = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
+            if red is not None and alone_on_red and alone_deadline is not None and alone:
+                # Red already: a turn of the order, so each alone step gets its run on a base that stays red.
                 turn = alone_turn % len(alone)
                 alone = alone[turn:] + alone[:turn]
             for s in alone:
                 failed = next((r.step.name for r in results if not r.ok and r.step.blocks), None)
-                if failed is None and stop_name:
-                    failed = stop_name[0]  # a remote step's red: its result joins `results` at the end
-                if failed is None and (not alone_on_red or alone_deadline is None):
+                if failed is None:
                     results.append(run_and_print(s))
                     continue
-                if failed is not None and not alone_on_red:
+                if not alone_on_red:
                     print(f"::notice title=Step table::step {s.name} skipped: blocking step {failed} failed",
                           file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
@@ -1073,10 +785,9 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                     results.append(run_and_print(s))
                     continue
                 left = int(alone_deadline - time.time())
-                why = f"blocking step {failed} failed" if failed is not None else "no blocking step failed yet"
                 if left < ALONE_MIN_LEFT:
                     print(f"::notice title=Step table::step {s.name} skipped: {max(left, 0)} s of the job's budget "
-                          f"left ({why}; a later run takes its turn)", file=out)
+                          f"left (blocking step {failed} failed; a later run takes its turn)", file=out)
                     results.append(Result(s, 0, 0.0, "", skipped=True))
                     continue
                 cut = left < s.timeout
@@ -1084,13 +795,10 @@ def run_job(table: Table, job: str, paths: list[str] | None, label: str | None =
                 result.step = s
                 if cut and result.code is None:
                     print(f"::warning title=Step table::step {s.name} was cut at the job's budget after {left} s "
-                          f"(its timeout is {s.timeout} s; {why}): no verdict, a later run "
+                          f"(its timeout is {s.timeout} s; blocking step {failed} failed): no verdict, a later run "
                           f"takes its turn", file=out)
                     result = Result(s, 0, result.seconds, result.output, skipped=True)
                 results.append(result)
-            if remote_pool is not None:
-                results += [f.result() for f in remote_runs]
-                remote_pool.shutdown()
     if store is not None:
         for r in results:
             key = keys.get(r.step.name)
@@ -1178,15 +886,13 @@ def main(argv: list[str] | None = None) -> int:
                    help="run the `alone` steps even after a blocking step failed (the post-merge batch: no re-run); "
                         "CI_RUN_ALONE_ON_RED=1 says the same")
     x.add_argument("--alone-deadline", type=float, default=float(os.environ.get("CI_ALONE_DEADLINE") or 0) or None,
-                   help="with --alone-on-red, red or green: the Unix time the alone steps must have ended by "
+                   help="with --alone-on-red on a red job: the Unix time the alone steps must have ended by "
                         "(CI_ALONE_DEADLINE)")
     x.add_argument("--alone-turn", type=int, default=int(os.environ.get("CI_ALONE_TURN") or 0),
                    help="with --alone-deadline: which alone step starts first, rotating (CI_ALONE_TURN)")
     x.add_argument("--fail-fast", action="store_true", default=os.environ.get("CI_RUN_FAIL_FAST") == "1",
                    help="after a blocking step fails, start no further step (running ones finish); "
                         "CI_RUN_FAIL_FAST=1 says the same")
-    x.add_argument("--shard", default=os.environ.get("CI_RUN_SHARD", ""),
-                   help="I/N: run only shard I of the job's steps split N ways by bound (CI_RUN_SHARD; see shard_of)")
     args = parser.parse_args(argv)
     table = load(Path(args.table))
     paths = read_paths(getattr(args, "paths_file", None))
@@ -1197,20 +903,12 @@ def main(argv: list[str] | None = None) -> int:
         return run_named_step(table, args.name, workers=args.workers or None, root=Path.cwd())
     if args.job not in table.jobs:
         parser.error(f"--job {args.job!r} is not one of {sorted(table.jobs)}")
-    try:
-        shard = parse_shard(args.shard)
-    except ValueError as err:
-        parser.error(str(err))
-    # The shard is this run's alone: a step's own `ci/run` (a test of the runner) would read it and split its job too
-    # (batch 46332777249: tooling-tests-5 lost the steps of its fixture job to "Shard 1/6").
-    os.environ.pop("CI_RUN_SHARD", None)
     # A label event runs only the steps that name the label: those read the event, so none is reused.
     store = None if args.label or args.tools_only else StepResults.from_env(dict(os.environ))
     return run_job(table, args.job, paths, args.label or None, workers=args.workers or None,
                    only=parse_only(args.only), store=store, root=Path.cwd(), pr_scope=args.pr_scope, tier=args.tier,
                    tools_only=args.tools_only, alone_on_red=args.alone_on_red,
-                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast,
-                   shard=shard)
+                   alone_deadline=args.alone_deadline, alone_turn=args.alone_turn, fail_fast=args.fail_fast)
 
 
 if __name__ == "__main__":

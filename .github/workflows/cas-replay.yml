@@ -46,10 +46,6 @@ on:
       - "tests/test_cas_acpmux_update_replay.py"
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - ".github/actions/r2-artifact/download/action.yml"
-      - ".github/actions/r2-artifact/upload/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
   pull_request:
     paths:
       - "cmux-tui/crates/cmux-cas/**"
@@ -66,10 +62,6 @@ on:
       - "tests/test_cas_acpmux_update_replay.py"
       - "tests/test_cas_replay_workflow.py"
       - "tests/test_verify_cas_replay_artifact.py"
-      # Scripts and actions its steps run (as on push).
-      - ".github/actions/r2-artifact/download/action.yml"
-      - ".github/actions/r2-artifact/upload/action.yml"
-      - ".github/actions/setup-cmux-tui-rust/action.yml"
   workflow_dispatch:
     inputs:
       count:
@@ -93,10 +85,6 @@ concurrency:
   # (about 40 runner-h/day cancelled, cmuxterm-hq#29655). The group keeps one run going and the newest push pending
   # (GitHub drops an older pending one, which holds no runner). A pull request's newer head still supersedes its run.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   cas_replay_build:
@@ -132,9 +120,7 @@ jobs:
 
       - name: Build cas-replay
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Stage cas-replay and provenance manifest
         env:
@@ -199,7 +185,7 @@ jobs:
           name: ${{ steps.artifact_name.outputs.name }}
           path: ${{ runner.temp }}/cas-replay-artifact
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
       - name: Upload cas-replay executable without OIDC
         if: steps.artifact-transport.outputs.transport == 'github'
@@ -208,7 +194,7 @@ jobs:
           name: ${{ steps.artifact_name.outputs.name }}
           path: ${{ runner.temp }}/cas-replay-artifact
           if-no-files-found: error
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
   w1:
     name: cas/1 replay, row W1 (web update bytes per merge)
@@ -245,9 +231,7 @@ jobs:
 
       - name: cargo test -p cmux-cas
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo test -p cmux-cas --locked
+        run: cargo test -p cmux-cas --locked
 
       - name: Download cas-replay executable from R2
         if: needs.cas_replay_build.outputs.artifact_transport == 'r2'
@@ -288,7 +272,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-w1/rows.jsonl
             ${{ runner.temp }}/w1.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 14
 
   b1:
     name: cas/1 replay, row B1 (DerivedData seed restore bytes)
@@ -306,54 +290,25 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-          # The merge commit and its first parent (the base), so the scope step can diff them.
-          fetch-depth: 2
 
       - name: Test the replay driver
         run: python3 tests/test_cas_derived_data_replay.py
 
-      # B1 replays main's published seeds, not anything this pull request builds, and takes 40 to 70
-      # min. A pull request that leaves B1's own inputs alone gets the same row as main, and every
-      # re-push used to cancel that replay part way (about 117 runner-min in three hours on one
-      # branch). Such a pull request runs the driver's unit test above and skips the replay. Push,
-      # dispatch, and a pull request that changes an input still run it. A failed diff runs it too.
-      - name: Decide whether this run needs the seed replay
-        id: scope
-        env:
-          EVENT: ${{ github.event_name }}
-        run: |
-          set -uo pipefail
-          replay=true
-          if [[ "$EVENT" == pull_request ]] && changed="$(git diff --name-only HEAD^1 HEAD 2>/dev/null)"; then
-            replay=false
-            while IFS= read -r path; do
-              case "$path" in
-                scripts/cas/derived_data_replay.py|cmux-tui/crates/cmux-cas/*|cmux-tui/crates/cmux-signed-envelope/*|\
-                .github/workflows/cas-replay.yml|scripts/ci/verify_cas_replay_artifact.py|.github/actions/r2-artifact/*|\
-                .github/actions/setup-cmux-tui-rust/*|cmux-tui/rust-toolchain.toml|cmux-tui/Cargo.lock)
-                  replay=true ;;
-              esac
-            done <<< "$changed"
-          fi
-          echo "replay=$replay" >> "$GITHUB_OUTPUT"
-          [[ "$replay" == true ]] || echo "::notice::B1 seed replay skipped: this pull request changes none of its inputs (main's row stands)"
-
       - name: Download cas-replay executable from R2
-        if: steps.scope.outputs.replay == 'true' && needs.cas_replay_build.outputs.artifact_transport == 'r2'
+        if: needs.cas_replay_build.outputs.artifact_transport == 'r2'
         uses: ./.github/actions/r2-artifact/download
         with:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
           path: ${{ runner.temp }}/cas-replay-artifact
 
       - name: Download cas-replay executable without OIDC
-        if: steps.scope.outputs.replay == 'true' && needs.cas_replay_build.outputs.artifact_transport == 'github'
+        if: needs.cas_replay_build.outputs.artifact_transport == 'github'
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: ${{ needs.cas_replay_build.outputs.artifact_name }}
           path: ${{ runner.temp }}/cas-replay-artifact
 
       - name: Verify cas-replay provenance and install it
-        if: steps.scope.outputs.replay == 'true'
         run: |
           python3 scripts/ci/verify_cas_replay_artifact.py "$RUNNER_TEMP/cas-replay-artifact" \
             --source-sha "$(git rev-parse HEAD)" \
@@ -361,7 +316,6 @@ jobs:
             --install-to cmux-tui/target/release/cas-replay
 
       - name: Replay main's newest DerivedData seeds (B1)
-        if: steps.scope.outputs.replay == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           COUNT: ${{ inputs.seeds || '2' }}
@@ -371,7 +325,7 @@ jobs:
             --count "$COUNT" --work "$RUNNER_TEMP/cas-replay-b1" | tee "$RUNNER_TEMP/b1.json"
 
       - name: Keep the rows
-        if: always() && steps.scope.outputs.replay == 'true'
+        if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: cas-replay-b1
@@ -379,7 +333,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-b1/rows.jsonl
             ${{ runner.temp }}/b1.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 14
 
   u2:
     name: cas/1 replay, row U2 (Mac update bytes, 20 NIGHTLYs behind)
@@ -476,7 +430,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/u2-marker" && cp "$RUNNER_TEMP/u2.json" "$RUNNER_TEMP/u2-marker/"
 
       - name: Save the marker
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/u2-marker
@@ -491,7 +445,7 @@ jobs:
             ${{ runner.temp }}/cas-replay-u2/rows.jsonl
             ${{ runner.temp }}/u2.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 14
 
   a1:
     name: cas/1 replay, row A1 (acpmux update bytes per published build)
@@ -536,7 +490,7 @@ jobs:
           SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
+          git fetch --no-tags --depth=1 origin "$SHA"
           git checkout "$SHA" -- scripts/cas tests/test_cas_acpmux_update_replay.py cmux-tui/crates/cmux-cas
 
       - name: Test the replay driver
@@ -561,9 +515,7 @@ jobs:
       - name: Build cas-replay
         if: steps.seen.outputs.cache-hit != 'true'
         working-directory: cmux-tui
-        run: |
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
-          cargo build --release --locked -p cmux-cas --bin cas-replay
+        run: cargo build --release --locked -p cmux-cas --bin cas-replay
 
       - name: Replay the newest published acpmux builds (A1)
         if: steps.seen.outputs.cache-hit != 'true'
@@ -579,7 +531,7 @@ jobs:
         run: mkdir -p "$RUNNER_TEMP/a1-marker" && cp "$RUNNER_TEMP/a1.json" "$RUNNER_TEMP/a1-marker/"
 
       - name: Save the marker
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.seen.outputs.cache-hit != 'true'
+        if: github.event_name == 'push' && steps.seen.outputs.cache-hit != 'true'
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/a1-marker
@@ -594,4 +546,4 @@ jobs:
             ${{ runner.temp }}/cas-replay-a1/rows.jsonl
             ${{ runner.temp }}/a1.json
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 14

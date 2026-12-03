@@ -63,12 +63,6 @@ public final class MacScreenPaneModel {
     var toolbarBarOverride: MacScreenToolbarBar?
     /// How the floating bar arranges its controls, read live like ``viewerLook``.
     var toolbarBar: MacScreenToolbarBar { toolbarBarOverride ?? MacScreenTunables.toolbarBar.value }
-    /// The gallery's reveal variant; nil reads Debug Settings.
-    var topBarRevealOverride: MacScreenTopBarReveal?
-    /// How look A's bar comes back once it fades, read live like ``viewerLook``.
-    var topBarReveal: MacScreenTopBarReveal { topBarRevealOverride ?? MacScreenTunables.topBarReveal.value }
-    /// The person chose More › Keep Toolbar Shown: the bar stays while live (this tab only).
-    var keepsToolbarShown = false
     /// The toolbar's Record button: this stream copied into an MP4 as it arrives.
     public let recording = MacScreenRecording()
 
@@ -82,12 +76,6 @@ public final class MacScreenPaneModel {
 
     /// A View Only device hub session: the picture streams, no input is sent.
     public var viewOnly: Bool { hub?.phase.streamingScope == .view }
-
-    /// Open Terminal and Run Command on this machine show only in a Full Control device hub session: the
-    /// person already holds the machine's keyboard there (View Only never gets them). The machine itself
-    /// still decides (`MacScreenTabEvents/openTerminal`): this only keeps the items out of a session that
-    /// could not use them.
-    public var offersTerminal: Bool { hub?.phase.streamingScope == .full }
 }
 
 /// What the pane asks of its owner.
@@ -105,9 +93,6 @@ public struct MacScreenPaneHandlers {
     /// Whether this screen holds the keyboard may have changed (focus, the
     /// release chord, the session's phase): the system shortcut tap follows.
     public var keyboardChanged: () -> Void = {}
-    /// More › Open Terminal on NAME (nil command) or Run Command on NAME… (the line typed): the owner
-    /// opens a terminal on the machine this tab shows (``MacScreenTabEvents/openTerminal``).
-    public var openTerminal: (_ command: String?) -> Void = { _ in }
 
     public init() {}
 }
@@ -244,7 +229,6 @@ public final class MacScreenPane {
         actions.closeTab = { [weak self] in self?.handlers.closeTab() }
         actions.openHome = { [weak self] in self?.handlers.openHome() }
         actions.signIn = { [weak self] in self?.handlers.signIn() }
-        actions.openTerminal = { [weak self] command in self?.handlers.openTerminal(command) }
         actions.signInBackend = { [weak self] in self?.handlers.signInBackend }
         actions.selectDisplay = { [weak self] index in
             session.selectDisplay(index)
@@ -308,10 +292,6 @@ public final class MacScreenPane {
         let counter = MacScreenFrameCounter()
         session?.frameCounter = counter
         let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
-            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
-            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
-                counter.sampledLuma(variance)
-            }
             presenter.present(frame)
             // The stats and the first picture, without a main-actor hop per frame.
             guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,

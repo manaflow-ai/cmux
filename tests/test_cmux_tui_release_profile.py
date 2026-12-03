@@ -65,8 +65,6 @@ class CmuxTuiReleaseProfileTest(unittest.TestCase):
 
 BUILD_PACKAGE = "./.github/workflows/cmux-tui-build-package.yml"
 MACHINE_PREFIX = "machine-channel-"
-SEED_PREFIX = "machine-channel-seed-"
-SEED_WORKFLOW = "cmux-machine-channel-cargo-seed.yml"
 PROFILES_PATH = ROOT / "scripts/cmux-next/cmux-tui-build-profiles.json"
 PROFILE_REF = re.compile(r"fromJSON\(needs\.tree-preflight\.outputs\.build_profiles\)\.([a-z_]+)\.([a-z0-9_]+)")
 # The build-package inputs that decide what a tree build makes.
@@ -87,14 +85,10 @@ def resolve(value):
         whole = re.fullmatch(r"\$\{\{\s*" + PROFILE_REF.pattern + r"\s*\}\}", value)
         if whole:
             return profiles()[whole.group(1)][whole.group(2)]
-        # cmux-machine-channel.yml's plan job prints the machine_channel profile as its outputs. On a pull
-        # request pr-router.yml passes `inputs.K` first, from the same profile (its route job runs
-        # scripts/ci/cmux-machine-channel-pr-plan.sh, which prints machine_channel), so
-        # `inputs.K || needs.plan.outputs.K` reads that profile value too.
-        plan = re.fullmatch(r"\$\{\{\s*(?:inputs\.([a-z0-9_]+)\s*\|\|\s*)?needs\.plan\.outputs\.([a-z0-9_]+)\s*\}\}", value)
-        # Plan outputs that are not profile keys (x86_64_matrix: the push's prebuilt targets_matrix) stay as is.
-        if plan and plan.group(1) in (None, plan.group(2)) and plan.group(2) in profiles()["machine_channel"]:
-            return profiles()["machine_channel"][plan.group(2)]
+        # cmux-machine-channel.yml's plan job prints the machine_channel profile as its outputs.
+        plan = re.fullmatch(r"\$\{\{\s*needs\.plan\.outputs\.([a-z0-9_]+)\s*\}\}", value)
+        if plan:
+            return profiles()["machine_channel"][plan.group(1)]
     return value
 
 
@@ -118,10 +112,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
                 if lto == "thin":
                     thin.append((file, name))
                     self.assertIn(inputs.get("target_set"), ("linux-x86_64", "linux-aarch64"))
-                    # cmux-machine-channel-cargo-seed.yml (cmux#59403) builds the same thin legs to seed the R2
-                    # cargo cache; its artifacts are machine-channel-seed-*, which no point downloads.
-                    self.assertEqual(inputs.get("artifact_prefix"),
-                                     SEED_PREFIX if file == SEED_WORKFLOW else MACHINE_PREFIX)
+                    self.assertEqual(inputs.get("artifact_prefix"), MACHINE_PREFIX)
                     self.assertFalse(inputs.get("package_npm", True))
                     self.assertFalse(inputs.get("package_pypi", True))
                 else:
@@ -129,9 +120,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
                     self.assertEqual(inputs.get("artifact_prefix", ""), "")
         # MACHINE_CHANNEL_THIN: the Cloud machine channel's own copy of the Linux targets, alone.
         # LINUX_X86_64_FIRST: one call per target, so the x86_64 point waits for no aarch64 leg.
-        self.assertEqual(thin, [(SEED_WORKFLOW, "seed-x86_64"),
-                                (SEED_WORKFLOW, "seed-aarch64"),
-                                ("cmux-machine-channel.yml", "build-x86_64"),
+        self.assertEqual(thin, [("cmux-machine-channel.yml", "build-x86_64"),
                                 ("cmux-machine-channel.yml", "build-aarch64")])
         plan = workflow(ROOT / ".github/workflows/cmux-machine-channel.yml")["jobs"]["plan"]
         self.assertIn('["machine_channel"]', "\n".join(str(st.get("run", "")) for st in plan["steps"]))
@@ -174,24 +163,20 @@ class ChannelOnlyThinTest(unittest.TestCase):
                                    ("cmux-machine-channel.yml", "point-linux")])
         jobs = workflow(ROOT / ".github/workflows/cmux-machine-channel.yml")["jobs"]
         early = jobs["point-x86_64"]
-        # LINUX_X86_64_FIRST: the x86_64 point waits for the x86_64 leg only: this run's build
-        # (NO_SELF_WAITER) or the earlier push's, which the plan looked for once (TWIN_NO_WAITER).
+        # LINUX_X86_64_FIRST: the x86_64 point waits for the x86_64 leg alone.
         self.assertEqual(early["needs"], ["plan", "build-x86_64"])
         self.assertIn("needs.build-x86_64.result == 'success'", early["if"])
         # PR_HEAD_FAST_LANE: or the merged PR head's run, which the plan found; a pull request run points nothing.
-        for job, twin, own in ((early, "plan.outputs.twin_x86_64_from", ""),
-                               (jobs["point-linux"], "plan.outputs.twin_linux_from", "")):
+        for job in (early, jobs["point-linux"]):
             self.assertIn("needs.plan.outputs.from_run != ''", job["if"])
-            self.assertIn(f"needs.{twin} != ''", job["if"])
             self.assertIn("github.event_name == 'push'", job["if"])
             run_ids = [step["with"].get("run-id") for step in job["steps"]
                        if "download-artifact" in str(step.get("uses", ""))]
-            self.assertEqual(run_ids, ["${{ needs.plan.outputs.from_run || needs.%s || %sgithub.run_id }}" % (twin, own)])
-            # This run's own artifacts take no token (the runtime service, not REST: run 45730730942);
-            # the merged PR head's or the twin's run takes the App token.
+            self.assertEqual(run_ids, ["${{ needs.plan.outputs.from_run || github.run_id }}"])
+            # This run's own artifacts take no token (the runtime service, not REST: run 45730730942).
             tokens = [step["with"].get("github-token") for step in job["steps"]
                       if "download-artifact" in str(step.get("uses", ""))]
-            self.assertEqual(tokens, ["${{ (needs.plan.outputs.from_run != '' || needs.%s != '') && steps.app.outputs.token || '' }}" % twin])
+            self.assertEqual(tokens, ["${{ needs.plan.outputs.from_run != '' && steps.app.outputs.token || '' }}"])
         both = jobs["point-linux"]
         self.assertIn("build-x86_64", both["needs"])
         self.assertIn("build-aarch64", both["needs"])
@@ -208,9 +193,7 @@ class ChannelOnlyThinTest(unittest.TestCase):
     def test_the_build_workflow_refuses_thin_outside_the_channel_shape(self):
         jobs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")["jobs"]
         plan = next(step["run"] for step in jobs["plan-build"]["steps"] if step.get("id") == "targets")
-        self.assertIn("scripts/ci/cmux_tui_select_targets.py", plan)
-        script = (ROOT / "scripts/ci/cmux_tui_select_targets.py").read_text()
-        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', script)
+        self.assertIn('lto=thin needs a Linux target_set (linux, linux-x86_64, linux-aarch64), no packages and an artifact_prefix', plan)
         inputs = workflow(ROOT / ".github/workflows/cmux-tui-build-package.yml")[True]["workflow_call"]["inputs"]
         self.assertEqual(inputs["lto"]["default"], "fat")
         self.assertEqual(inputs["artifact_prefix"]["default"], "")

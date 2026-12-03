@@ -363,17 +363,6 @@ PAIRED = ("by the act: a show belongs to the key whose commit started last befor
           "act's commit, not at the key with the next number; by time only: the tab that a show names is not compared")
 
 
-def _readable(fds, timeout=None):
-    """The FDS (fds or objects with fileno()) ready to read within TIMEOUT seconds (None: no limit), as
-    select.select's first list. Through poll(): select.select() refuses an fd at or above FD_SETSIZE (1024)."""
-    import select
-    poller = select.poll()
-    for f in fds:
-        poller.register(f, select.POLLIN)
-    got = {fd for fd, _ in poller.poll(None if timeout is None else min(max(0.0, timeout) * 1000, 2**31 - 1))}
-    return [f for f in fds if (f if isinstance(f, int) else f.fileno()) in got]
-
-
 def hid_grant():
     """May a process of this step post a key at the HID tap? None when the check itself failed."""
     try:
@@ -975,7 +964,7 @@ def sampler_start(pid, seconds, path):
                                  text=True, errors="replace")
     except OSError as error:
         return None, f"the sampler did not start: {error!r}", False
-    first = child.stdout.readline() if (_readable([child.stdout], SAMPLE_START_S), [], [])[0] else None
+    first = child.stdout.readline() if select.select([child.stdout], [], [], SAMPLE_START_S)[0] else None
     return child, first, child.poll() is None
 
 

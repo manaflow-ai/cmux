@@ -217,7 +217,6 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
         "protocolVersion": 1,
         "clientCapabilities": {},
         "clientInfo": {"name": "acpmux-mesh-read", "version": crate::hub::VERSION},
-        "_meta": crate::abi_hello::meta(),
     });
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
@@ -599,20 +598,6 @@ pub(crate) async fn mesh_status(
     Some(settle(conn, Some(&device), reply))
 }
 
-/// The rows a list read by `conn` may hold ([`crate::hub::page_replies::Reach`]): no hub machine's row for a
-/// client that may not reach the hub ([`may_reach_hub`]: a web client with the listener token and
-/// no device, or a local one without the daemon's socket), since every open of one would be
-/// refused (`device.required`); every row for any other. A peer daemon's link keeps what it read
-/// before (its watch reads this daemon's own rows, `list_reply.rs`). `may_read` decides the app
-/// and the local socket with no lock taken.
-pub(crate) fn list_reach(conn: &Conn) -> crate::hub::page_replies::Reach {
-    if conn.origin == Origin::Peer || may_reach_hub(conn) {
-        crate::hub::page_replies::Reach::ALL
-    } else {
-        crate::hub::page_replies::Reach::NO_HUB
-    }
-}
-
 /// Whether anything here may reach the hub for `conn`: [`may_read`], or a device it presented
 /// (or had, until the hub revoked it). The cheap test before a request's routing.
 fn may_reach_hub(conn: &Conn) -> bool {
@@ -912,10 +897,6 @@ fn through_hub_only(host: &str, why: &str) -> String {
     )
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "mesh_read_tests.rs"]
 mod tests;
-
-#[cfg(test)]
-#[path = "mesh_read_reach_tests.rs"]
-mod reach_tests;

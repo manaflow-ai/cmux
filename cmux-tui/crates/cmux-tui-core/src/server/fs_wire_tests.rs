@@ -472,7 +472,7 @@ fn fs_stat_code(mux: &Arc<Mux>, client: u64) -> Value {
 #[test]
 fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
     let mux = test_mux();
-    let client = mux.control_clients().register(ClientTransport::Remote, fs_writer().0);
+    let client = mux.control_clients.register(ClientTransport::Remote, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied", "no peer bound yet");
     mux.bind_remote_peer(client, &peer()).unwrap();
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
@@ -484,10 +484,10 @@ fn the_fs_hook_refuses_a_revoked_install_and_a_remote_client_without_a_peer() {
 #[test]
 fn the_fs_hook_refuses_on_a_poisoned_registry_lock() {
     let mux = test_mux();
-    let client = mux.control_clients().register(ClientTransport::Unix, fs_writer().0);
+    let client = mux.control_clients.register(ClientTransport::Unix, fs_writer().0);
     assert_eq!(fs_stat_code(&mux, client), "fs.unavailable");
     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _held = mux.control_clients().state.lock().unwrap();
+        let _held = mux.control_clients.state.lock().unwrap();
         panic!("poisons the registry lock for a fail-closed test");
     }));
     assert_eq!(fs_stat_code(&mux, client), "fs.permission_denied");
@@ -817,29 +817,4 @@ fn on_a_machine_of_ones_own_a_classic_dial_sends_no_data_frame() {
     let other = r#"{"id":1,"cmd":"identify"}"#;
     assert!(remote_dial_admits_in(true, None, other));
     assert!(remote_dial_admits_in(true, Some(Some(VmKind::Team)), other));
-}
-
-/// Moved from cloud_repos/tests.rs (RFD 0174 step 5b): the gate is `server`'s.
-#[test]
-fn cloud_repo_remote_gate_never_exports_mac_projects_or_accepts_lookalike_commands() {
-    use crate::server::RemoteGate;
-    let peer = RemotePeer { install: "i".into(), user: "u".into(), team: "t".into() };
-    for cmd in [
-        "cloud.repo.add",
-        "cloud.repo.list",
-        "cloud.repo.attached",
-        "cloud.repo.sync",
-        "cloud.repo.wait_github",
-    ] {
-        assert!(FsGate.admit(&peer, &json!({"cmd":cmd,"session":"chat"}).to_string()));
-    }
-    for value in [
-        json!({"cmd":"cloud.repo.local"}),
-        json!({"cmd":"cloud.repo.remember"}),
-        json!({"cmd":"cloud.repo.addx"}),
-        json!({"cmd":"cloud.repo.add","protocol":"cmux.protocol/2"}),
-        json!({"cmd":"ping","note":"cloud.repo.add"}),
-    ] {
-        assert!(!FsGate.admit(&peer, &value.to_string()));
-    }
 }

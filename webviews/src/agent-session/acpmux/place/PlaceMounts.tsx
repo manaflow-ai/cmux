@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, memo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useExperimentSwitch } from "../../../experiments/switches";
 import { CLOUD_TOGGLE_SWITCH } from "../hybrid/hybridModel";
 import { MoveProgress, type MoveProgressLook } from "./MoveProgress";
@@ -46,7 +46,7 @@ export function PlaceChip({
 }
 
 /// The chat's move over its composer; nothing while it has none. A move for another chat draws nothing.
-function MoveDockView({
+export function MoveDock({
   session,
   say,
   claims,
@@ -108,7 +108,7 @@ export function ComputerStatusLine({
 /// drawn and the rest folded behind "N earlier". A held row's Upgrade asks for the plan (`cloud.plan.subscribe`, the
 /// pricing card's call; the app opens checkout) and says a refusal in `say`. Nothing while Settings > Experiments'
 /// Cloud Toggle is off or there is no row.
-function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
+export function AutoSizeDock({ say }: { say?: (text: string) => void }) {
   const on = useExperimentSwitch(CLOUD_TOGGLE_SWITCH);
   const { place } = useHeaderState();
   const rows = place?.autosize;
@@ -124,11 +124,3 @@ function AutoSizeDockView({ say }: { say?: (text: string) => void }) {
     </div>
   );
 }
-
-// The pane draws again on every streamed token (its snapshot is new each time); these take no props that change
-// with it, so they draw only when their own props or state do (bench/transcript-scroll-roundtrip.bench.ts, STREAM=1).
-export const AutoSizeDock = memo(AutoSizeDockView);
-
-/// Drawn again only when its props change: the pane renders on every streamed token and hands it
-/// stable callbacks (pane/paneHeld.ts), so a token draws none of it.
-export const MoveDock = memo(MoveDockView);

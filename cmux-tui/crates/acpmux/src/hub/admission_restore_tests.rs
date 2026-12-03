@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A chat whose live agent keeps background subagents running, restored with many queued
 //! agent notices (Leo, 2026-11-25: 66 `bg-done-…` notices sat in claude-sr2-coord-old's queue
 //! after a restart, none ran, and every new delivery to it waited unanswered). After the

@@ -19,7 +19,7 @@ import CmuxNextSettings
 /// window the app's key window, without activating the app (as `debug.window.focus` does): the shell
 /// window for a terminal, or the Chromium page window of the pane's selected page, as when a person
 /// clicked into the page, so the keys take the path a key in a focused page takes. Without it the
-/// keys go to whatever window is key (with `CMUX_NEXT_NO_ACTIVATE=1`, none; `address_when_inactive`: ``DebugKeySequence/Delivery``).
+/// keys go to whatever window is key (with `CMUX_NEXT_NO_ACTIVATE=1`, none).
 ///
 /// The sequence starts when this call runs (`base_s` in the reply, in `NSEvent.timestamp`'s seconds
 /// since boot), and each event's timestamp is its intended press time, the base plus its offset,
@@ -31,10 +31,10 @@ extension DebugKey {
         guard let steps = params["sequence"]?.arrayValue, let sequence = DebugKeySequence(steps) else {
             return .object(["error": .string("each step needs key_code and down")])
         }
-        var keyWindow: String?, addressee: NSWindow?  // `addressee`: the window each event names (`addressed`)
+        var keyWindow: JSONValue = .null
         if let wanted = params["key_window"]?.stringValue {
-            if let refusal = makeKey(wanted, params, services: services, addressee: &addressee) { return .object(["error": .string(refusal)]) }
-            keyWindow = wanted
+            if let refusal = makeKey(wanted, params, services: services) { return .object(["error": .string(refusal)]) }
+            keyWindow = .string(wanted)
         }
         // The start in the event system's own units (``DebugKeySequence/Stamp``): the probe's, else the host clock.
         let source = CGEventSource(stateID: .privateState), probe = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true)
@@ -42,16 +42,18 @@ extension DebugKey {
                                                        probeSeconds: probe.flatMap { NSEvent(cgEvent: $0)?.timestamp }) else {
             return .object(["error": .string("no event timestamp to start the sequence from")])
         }
-        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { [weak addressee] cgEvent in
-            if let event = stamp.keyEvent(from: cgEvent, addressedTo: addressee) { NSApp.postEvent(event, atStart: false) }
+        let baseSeconds = Double(stamp.base) / stamp.ticksPerSecond
+        player.play(sequence, stamp: stamp, source: source, clock: ContinuousClock()) { cgEvent in
+            if let event = NSEvent(cgEvent: cgEvent) { NSApp.postEvent(event, atStart: false) }
         }
-        return sequence.scheduledReply(stamp: stamp, keyWindow: keyWindow, delivery: addressee == nil ? .keyWindow : .addressed)
+        return .object(["scheduled": .number(Double(sequence.steps.count)), "base_s": .number(baseSeconds),
+                        "duration_ms": .number(sequence.durationSeconds * 1000), "key_window": keyWindow])
     }
 
     /// Makes the `wanted` window (`shell`, the `page` window of `params["pane"]` or the focused pane, or a window's
     /// identifier such as `cmux.densityPlayground`) of `params["window"]` (default: the active window) the key window without
-    /// activating the app (a never-activated app's `NSApp.keyWindow` can stay nil on macOS 27: the window's own flag counts); returns why not, or nil.
-    @MainActor private static func makeKey(_ wanted: String, _ params: [String: JSONValue], services: AppServices, addressee: inout NSWindow?) -> String? {
+    /// activating the app; returns why it could not, or nil.
+    @MainActor private static func makeKey(_ wanted: String, _ params: [String: JSONValue], services: AppServices) -> String? {
         let windowID = params["window"]?.stringValue
         let controller = windowID.map { id in services.windows.controllers.first { $0.state.id == id } } ?? services.windows.active
         guard let controller, let shell = controller.window else { return "no window" }
@@ -68,9 +70,7 @@ extension DebugKey {
         }
         shell.orderFrontRegardless()
         window.makeKey()
-        let delivery = DebugKeySequence.Delivery(of: window, addressWhenInactive: params["address_when_inactive"]?.boolValue == true)
-        addressee = delivery == .addressed ? window : nil
-        return delivery != nil ? nil : "the \(wanted) window did not become key (app active: \(NSApp.isActive))"
+        return NSApp.keyWindow === window ? nil : "the \(wanted) window did not become key"
     }
 }
 #endif

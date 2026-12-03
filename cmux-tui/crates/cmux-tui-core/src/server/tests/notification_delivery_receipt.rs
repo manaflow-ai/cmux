@@ -8,7 +8,7 @@ type Conn = (u64, MessageWriter, Arc<BoundedOutbound>, Arc<ConnectionSurfaceSche
 
 fn app(mux: &Arc<Mux>) -> Conn {
     let (writer, outbound) = captured_writer();
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     (client, writer, outbound, scheduler)
@@ -27,24 +27,6 @@ fn delivery_of(mux: &Arc<Mux>, conn: &Conn, title: &str) -> Value {
     row["delivery"].clone()
 }
 
-fn resource_delivery_of(
-    mux: &Arc<Mux>,
-    (client, writer, outbound, scheduler): &Conn,
-    title: &str,
-) -> Value {
-    let request = resource_request(
-        "list",
-        "notification.list",
-        json!({"machine": "current", "session": "current"}),
-        None,
-    );
-    assert!(handle_connection_message(mux, *client, &request, writer, scheduler));
-    let listed = pop_json(outbound);
-    let rows = listed["result"].as_array().unwrap_or_else(|| panic!("{listed}"));
-    let row = rows.iter().find(|row| row["title"] == title).unwrap_or_else(|| panic!("{listed}"));
-    row["delivery"].clone()
-}
-
 #[test]
 fn the_app_records_a_banner_outcome_and_list_notifications_returns_it() {
     let mux = test_mux();
@@ -54,7 +36,6 @@ fn the_app_records_a_banner_outcome_and_list_notifications_returns_it() {
     assert_eq!(posted["ok"], true, "{posted}");
     let notification = posted["data"]["notification"].as_u64().unwrap();
     assert_eq!(delivery_of(&mux, &app, "build done"), Value::Null, "no report yet");
-    assert_eq!(resource_delivery_of(&mux, &app, "build done"), Value::Null, "no report yet");
 
     let recorded = line(
         &mux,
@@ -67,10 +48,6 @@ fn the_app_records_a_banner_outcome_and_list_notifications_returns_it() {
     assert_eq!(delivery["desktop"], "suppressed", "{delivery}");
     assert_eq!(delivery["reason"], "viewed", "{delivery}");
     assert!(delivery["at_ms"].as_u64().unwrap() > 0, "{delivery}");
-    assert_eq!(
-        resource_delivery_of(&mux, &app, "build done"),
-        json!({"desktop": "suppressed", "reason": "viewed", "at_ms": delivery["at_ms"].to_string()})
-    );
 
     let shown = line(
         &mux,
@@ -82,10 +59,6 @@ fn the_app_records_a_banner_outcome_and_list_notifications_returns_it() {
     let delivery = delivery_of(&mux, &app, "build done");
     assert_eq!(delivery["desktop"], "shown", "{delivery}");
     assert_eq!(delivery["reason"], Value::Null, "{delivery}");
-    assert_eq!(
-        resource_delivery_of(&mux, &app, "build done"),
-        json!({"desktop": "shown", "reason": null, "at_ms": delivery["at_ms"].to_string()})
-    );
 
     for bad in [
         json!({"id": "b1", "cmd": "record-notification-delivery", "notification": notification,

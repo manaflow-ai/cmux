@@ -1,9 +1,10 @@
 // l10n-allow-file: gallery fixtures (agents, commands, their output), not shipped UI.
 // The Background tasks panel as a tab of its own, redesigned (Leo, 2026-11-24: "this bugged? or had an
 // ultra slow load. and looked like ass ... there is no delineation between subagents and tool calls").
-// No title (the tab says it), one list of rows on one grid (Lucas, 2026-11-28): agents and commands
-// told apart by a leading glyph, a command opening in place to its command and output, Copy output and
-// Clear finished only on hover, and a drill-in on the same grid with no empty spinner row.
+// No title (the tab says it), agents and commands told apart by a leading glyph, a command's output in
+// the chat's Shell block with no "No output yet" filler, Open in terminal and Clear finished only on
+// hover, and a drill-in with no empty spinner row. The three arms of backgroundTasksRows.experiment.ts
+// differ in how the blocks sit; compare them in `compare`.
 import { componentEntry } from "../../../gallery/format";
 import { minutesAgo } from "../../../gallery/clock";
 import { activity, row, tool, user } from "../../../gallery/fixtures/acpmux";
@@ -14,6 +15,7 @@ import type { BackgroundCommand } from "../session-info/processes";
 import { SUBAGENTS, type Subagent } from "../subagents/subagentFold";
 import { backgroundGroups } from "./backgroundTasks";
 import { BackgroundTasksPanel } from "./BackgroundTasksPanel";
+import { backgroundTasksRows } from "./backgroundTasksRows.experiment";
 
 type Shape = "list" | "drill" | "idle";
 type Props = { shape: Shape };
@@ -149,7 +151,12 @@ export default componentEntry<Props>({
   covers: [
     "agent-session/acpmux/backgroundTasks/BackgroundTasksPanel.tsx",
     "agent-session/acpmux/backgroundTasks/SubagentTranscript.tsx",
+    "agent-session/acpmux/backgroundTasks/BackgroundTaskCard.tsx",
   ],
+  experiment: {
+    definition: backgroundTasksRows,
+    script: [{ name: "finished", run: openFinished }],
+  },
   load: async () => RowsPanel,
   variants: {
     list: {
@@ -157,7 +164,7 @@ export default componentEntry<Props>({
       props: { shape: "list" },
     },
     "hover-actions": {
-      note: "Clear finished shows only on the Finished heading's hover.",
+      note: "The pointer on a command's card shows Open in terminal on its head; Clear finished shows only on the Finished heading's hover.",
       props: { shape: "list" },
       play: async (ctx) => {
         await openFinished(ctx);

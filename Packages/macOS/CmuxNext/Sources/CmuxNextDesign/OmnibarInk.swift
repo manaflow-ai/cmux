@@ -26,91 +26,53 @@ public nonisolated struct OmnibarInk: Hashable, Sendable {
     public let grounds: [ThemeRGB]
 
     /// Inks for `grounds` (each composited to opaque), from the theme's `text` and `secondaryText`.
-    /// The icon starts from Chrome's results-icon tone, the primary at 83%. Rust decides
-    /// (`tokens.omnibar_ink_new`, cmux-design-core `tokens/omnibar_ink.rs`), once per distinct input.
-    @MainActor public init(text: ThemeRGB, secondaryText: ThemeRGB, grounds: [ThemeRGB],
-                           minimum: Double = ThemeTokens.minimumTextContrast) {
-        self.init(Self.memo.value("tokens.omnibar_ink_new", NewRequest(text: Wire(text), secondaryText: Wire(secondaryText),
-                                                                        grounds: grounds.map(Wire.init), minimum: minimum),
-                                  as: InkWire.self,
-                                  else: InkWire(primary: text, secondary: secondaryText, icon: text, grounds: grounds)))
+    /// The icon starts from Chrome's results-icon tone, the primary at 83%.
+    public init(text: ThemeRGB, secondaryText: ThemeRGB, grounds: [ThemeRGB],
+                minimum: Double = ThemeTokens.minimumTextContrast) {
+        let grounds = grounds.isEmpty ? [ThemeRGB.black] : grounds.map { $0.withAlpha(1) }
+        self.grounds = grounds
+        let primary = Self.readable(text, over: grounds, minimum: minimum)
+        self.primary = primary
+        self.secondary = Self.readable(secondaryText, over: grounds, minimum: minimum, fallback: primary)
+        self.icon = Self.readable(text.withAlpha(text.alpha * 0.83), over: grounds, minimum: minimum, fallback: primary)
     }
-
-    init(_ wire: InkWire) {
-        primary = wire.primary.rgb
-        secondary = wire.secondary.rgb
-        icon = wire.icon.rgb
-        grounds = wire.grounds.map(\.rgb)
-    }
-
-    /// The replies of `tokens.omnibar_ink_*`, held by ``DesignSettings/shared`` (`TokenMemos`).
-    @MainActor static var memo: DesignCore.Cache { DesignSettings.shared.tokenMemos.designCore }
 
     /// The icon ink for a mark that sits on the bar bare and on each of `plates` laid over it (a badge's plate, the
     /// star's and the chip's hover and press plates): the icon ink when it reads on all of them, else the primary, else a
     /// step toward black or white. One color, so a hover or a press changes the plate, never the mark.
-    @MainActor public func icon(on plates: [ThemeRGB], bare: Bool = true, minimum: Double = ThemeTokens.minimumTextContrast) -> ThemeRGB {
-        Self.memo.value("tokens.omnibar_ink_icon_on", IconOnRequest(ink: InkWire(self), plates: plates.map(Wire.init),
-                                                                    bare: bare, minimum: minimum),
-                        as: Wire.self, else: Wire(icon)).rgb
+    public func icon(on plates: [ThemeRGB], bare: Bool = true, minimum: Double = ThemeTokens.minimumTextContrast) -> ThemeRGB {
+        var under = bare ? grounds : []
+        for plate in plates { under += grounds.map { plate.composited(over: $0) } }
+        guard !under.isEmpty else { return icon }
+        return Self.readable(icon, over: under, minimum: minimum, fallback: primary)
     }
 
     /// The least contrast `ink` keeps over `grounds` (composited, for a translucent ink).
-    @MainActor public static func worstContrast(_ ink: ThemeRGB, over grounds: [ThemeRGB]) -> Double {
-        memo.value("tokens.omnibar_ink_worst_contrast", WorstRequest(ink: Wire(ink), grounds: grounds.map(Wire.init)),
-                   as: Double.self, else: 1)
-    }
-}
-
-// MARK: - The wire of `tokens.omnibar_ink_*` (cmux-design-core `tokens/omnibar_ink.rs`, `tokens/color.rs`)
-
-extension OmnibarInk {
-    /// A colour on the wire: sRGB 0...1 and opacity.
-    nonisolated struct Wire: Codable, Hashable, Sendable {
-        let r: Double, g: Double, b: Double, a: Double
-        init(_ c: ThemeRGB) { (r, g, b, a) = (c.red, c.green, c.blue, c.alpha) }
-        var rgb: ThemeRGB { ThemeRGB(red: r, green: g, blue: b, alpha: a) }
+    public static func worstContrast(_ ink: ThemeRGB, over grounds: [ThemeRGB]) -> Double {
+        grounds.map { ink.composited(over: $0).contrast(with: $0.withAlpha(1)) }.min() ?? 21
     }
 
-    nonisolated struct InkWire: Codable, Hashable, Sendable {
-        let primary: Wire, secondary: Wire, icon: Wire
-        let grounds: [Wire]
-        init(_ ink: OmnibarInk) {
-            self.init(primary: ink.primary, secondary: ink.secondary, icon: ink.icon, grounds: ink.grounds)
+    /// `preferred` when it reads on every ground; else `fallback` (the primary) when it does; else the
+    /// preferred color moved toward black or white, whichever reads better, the least step that reaches
+    /// `minimum`; else the better pole (no single ink reaches it on grounds both light and dark).
+    static func readable(_ preferred: ThemeRGB, over grounds: [ThemeRGB], minimum: Double, fallback: ThemeRGB? = nil) -> ThemeRGB {
+        if worstContrast(preferred, over: grounds) >= minimum { return preferred }
+        if let fallback, worstContrast(fallback, over: grounds) >= minimum { return fallback }
+        let poles = [ThemeRGB.white, ThemeRGB.black]
+        let pole = poles.max { worstContrast($0, over: grounds) < worstContrast($1, over: grounds) } ?? .white
+        // Opaque on the first ground, so the step is a color a person sees, not a translucent one.
+        let start = preferred.composited(over: grounds[0])
+        for percent in stride(from: 5, through: 100, by: 5) {
+            let candidate = start.mixed(toward: pole, Double(percent) / 100)
+            if worstContrast(candidate, over: grounds) >= minimum { return candidate }
         }
-        init(primary: ThemeRGB, secondary: ThemeRGB, icon: ThemeRGB, grounds: [ThemeRGB]) {
-            (self.primary, self.secondary, self.icon) = (Wire(primary), Wire(secondary), Wire(icon))
-            self.grounds = grounds.map(Wire.init)
-        }
-    }
-
-    private nonisolated struct NewRequest: Encodable {
-        let text: Wire, secondaryText: Wire
-        let grounds: [Wire]
-        let minimum: Double
-    }
-
-    private nonisolated struct IconOnRequest: Encodable {
-        let ink: InkWire
-        let plates: [Wire]
-        let bare: Bool
-        let minimum: Double
-    }
-
-    private nonisolated struct WorstRequest: Encodable {
-        let ink: Wire
-        let grounds: [Wire]
-    }
-
-    nonisolated struct ReadsRequest: Encodable {
-        let grounds: [Wire]
-        let color: Wire
+        return pole
     }
 }
 
 public extension AddressBarSurface {
     /// What draws under the bar's ink at rest (`OmnibarGlassLook.Material`).
-    nonisolated enum Backing: Hashable, Sendable {
+    enum Backing: Hashable, Sendable {
         /// The flat tonal fill at the look's `coverage`.
         case flat(coverage: Double)
         /// No fill: the toolbar shows through; `hover` is the see-through hover fill.
@@ -121,91 +83,48 @@ public extension AddressBarSurface {
     }
 
     /// The desktop extremes behind a see-through window (`worstContrast`); one ground in an opaque window.
-    @MainActor var desktops: [ThemeRGB] { resolved(0).desktops.map(\.rgb) }
+    var desktops: [ThemeRGB] { windowOpacity < 1 ? [.black, .white] : [.black] }
 
     /// The toolbar behind the bar over each desktop: the theme background at the window's opacity.
-    @MainActor var toolbarGrounds: [ThemeRGB] {
-        // A NaN opacity composites in Swift, as before: Rust takes no NaN.
-        guard !windowOpacity.isNaN else { return desktops.map { background.withAlpha(windowOpacity).composited(over: $0) } }
-        return resolved(0).toolbarGrounds.map(\.rgb)
+    var toolbarGrounds: [ThemeRGB] { desktops.map { background.withAlpha(windowOpacity).composited(over: $0) } }
+
+    /// Liquid Glass's own frost before the tint: lighter than what is behind it in a light look, darker in a
+    /// dark one. Measured over the cmux toolbar on macOS 26 (glass regular, no tint): about a third of the way
+    /// toward white (light) or black (dark).
+    static func glassFrost(isDark: Bool) -> (toward: ThemeRGB, step: Double) {
+        isDark ? (ThemeRGB.black, 0.30) : (ThemeRGB.white, 0.35)
     }
 
     /// Every opaque ground the bar can show its ink on with `backing`: rest and hover, over each desktop,
-    /// and the opaque card the bar becomes while editing (`tokens.omnibar_ink_grounds`).
-    @MainActor func inkGrounds(_ backing: Backing) -> [ThemeRGB] {
-        OmnibarInk.memo.value("tokens.omnibar_ink_grounds", GroundsRequest(surface: wire, backing: backing),
-                              as: [OmnibarInk.Wire].self, else: [OmnibarInk.Wire(background)]).map(\.rgb)
-    }
-
-    /// The bar's ink with `backing` (`tokens.omnibar_ink_for_surface`).
-    @MainActor func ink(_ backing: Backing, secondaryText: ThemeRGB) -> OmnibarInk {
-        OmnibarInk(OmnibarInk.memo.value("tokens.omnibar_ink_for_surface",
-                                         ForSurfaceRequest(surface: wire, backing: backing, secondaryText: OmnibarInk.Wire(secondaryText)),
-                                         as: OmnibarInk.InkWire.self,
-                                         else: OmnibarInk.InkWire(primary: text, secondary: secondaryText, icon: text, grounds: [background])))
-    }
-}
-
-/// `Backing` on the wire: `{"kind": "flat" | "clear" | "glass", ...}` (`BackingWire`).
-nonisolated extension AddressBarSurface.Backing: Codable {
-    private nonisolated enum Key: String, CodingKey { case kind, coverage, hover, tints }
-
-    public nonisolated init(from decoder: any Decoder) throws {
-        let c = try decoder.container(keyedBy: Key.self)
-        switch try c.decode(String.self, forKey: .kind) {
-        case "flat": self = .flat(coverage: try c.decode(Double.self, forKey: .coverage))
-        case "clear": self = .clear(hover: try c.decode(OmnibarInk.Wire.self, forKey: .hover).rgb)
-        case "glass": self = .glass(tints: try c.decode([OmnibarInk.Wire?].self, forKey: .tints).map { $0?.rgb },
-                                    hover: try c.decode(OmnibarInk.Wire.self, forKey: .hover).rgb)
-        case let kind: throw DecodingError.dataCorruptedError(forKey: .kind, in: c, debugDescription: "no backing \(kind)")
-        }
-    }
-
-    public nonisolated func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: Key.self)
-        switch self {
+    /// and the opaque card the bar becomes while editing.
+    func inkGrounds(_ backing: Backing) -> [ThemeRGB] {
+        var grounds: [ThemeRGB] = [card]
+        switch backing {
         case .flat(let coverage):
-            try c.encode("flat", forKey: .kind)
-            // A non-finite coverage reads as 0 either side; JSON has no NaN.
-            try c.encode(coverage.isFinite ? coverage : 0, forKey: .coverage)
+            let coverage = resolvedCoverage(coverage)
+            for state in State.allCases {
+                let fill = layered(step: readableStep(state), coverage: coverage)
+                grounds += toolbarGrounds.map { fill.composited(over: $0) }
+            }
         case .clear(let hover):
-            try c.encode("clear", forKey: .kind)
-            try c.encode(OmnibarInk.Wire(hover), forKey: .hover)
+            grounds += toolbarGrounds
+            grounds += toolbarGrounds.map { hover.composited(over: $0) }
         case .glass(let tints, let hover):
-            try c.encode("glass", forKey: .kind)
-            try c.encode(tints.map { $0.map(OmnibarInk.Wire.init) }, forKey: .tints)
-            try c.encode(OmnibarInk.Wire(hover), forKey: .hover)
+            let frost = Self.glassFrost(isDark: isDark)
+            for ground in toolbarGrounds {
+                let frosted = ground.mixed(toward: frost.toward, frost.step)
+                for tint in tints.isEmpty ? [nil] : tints {
+                    let glass = tint.map { $0.composited(over: frosted) } ?? frosted
+                    grounds += [glass, hover.composited(over: glass)]
+                }
+            }
         }
-    }
-}
-
-extension AddressBarSurface {
-    private nonisolated struct GroundsRequest: Encodable {
-        let surface: SurfaceWire
-        let backing: Backing
+        return grounds
     }
 
-    private nonisolated struct ForSurfaceRequest: Encodable {
-        let surface: SurfaceWire
-        let backing: Backing
-        let secondaryText: OmnibarInk.Wire
-    }
-
-    private nonisolated struct BackingRequest: Encodable {
-        let glass: Bool
-        let transparent: Bool
-        let glassTints: [OmnibarInk.Wire?]
-        let hoverFill: OmnibarInk.Wire
-        let coverage: Double
-    }
-
-    /// What draws under the bar's ink for the omnibar look (`tokens.omnibar_ink_backing`).
-    @MainActor static func backing(glass: Bool, transparent: Bool, glassTints: [ThemeRGB?], hover: ThemeRGB, coverage: Double) -> Backing {
-        let coverage = coverage.isFinite ? coverage : 0
-        return OmnibarInk.memo.value("tokens.omnibar_ink_backing",
-                                     BackingRequest(glass: glass, transparent: transparent, glassTints: glassTints.map { $0.map(OmnibarInk.Wire.init) },
-                                                    hoverFill: OmnibarInk.Wire(hover), coverage: coverage),
-                                     as: Backing.self, else: .flat(coverage: coverage))
+    /// The bar's ink with `backing`.
+    func ink(_ backing: Backing, secondaryText: ThemeRGB) -> OmnibarInk {
+        OmnibarInk(text: text, secondaryText: secondaryText, grounds: inkGrounds(backing))
     }
 }
 
@@ -214,9 +133,13 @@ public extension Palette {
     /// `glassTints` when `glass`, over nothing (the toolbar) when `transparent`, else over the flat fill at `coverage`.
     @MainActor static func omnibarInk(glass: Bool, transparent: Bool, glassTints: [NSColor?], coverage: Double) -> OmnibarInk {
         let tokens = ThemeContext.active ?? ThemeScope.app.tokens
-        let backing = AddressBarSurface.backing(glass: glass, transparent: transparent,
-                                                glassTints: glassTints.map { $0.flatMap(ThemeRGB.init(srgb:)) },
-                                                hover: tokens.hoverFill, coverage: coverage)
+        let backing: AddressBarSurface.Backing = if glass {
+            .glass(tints: glassTints.map { $0.flatMap(ThemeRGB.init(srgb:)) }, hover: tokens.hoverFill)
+        } else if transparent {
+            .clear(hover: tokens.hoverFill)
+        } else {
+            .flat(coverage: coverage)
+        }
         return addressBar.ink(backing, secondaryText: tokens.textSecondary)
     }
 }
@@ -229,15 +152,12 @@ public extension OmnibarInk {
     /// ``icon`` for AppKit.
     nonisolated var iconColor: NSColor { icon.nsColor }
     /// Whether `color` reads on every ground at the text minimum.
-    @MainActor func reads(_ color: NSColor) -> Bool {
-        ThemeRGB(srgb: color).map {
-            Self.memo.value("tokens.omnibar_ink_reads", ReadsRequest(grounds: grounds.map(Wire.init), color: Wire($0)),
-                            as: Bool.self, else: false)
-        } ?? false
+    nonisolated func reads(_ color: NSColor) -> Bool {
+        ThemeRGB(srgb: color).map { Self.worstContrast($0, over: grounds) >= ThemeTokens.minimumTextContrast } ?? false
     }
     /// ``icon(on:bare:minimum:)`` for plates of these colors (a color with no sRGB form is left out). `bare`: the
     /// mark also shows with no plate (the star and chip at rest; a badge always has its plate).
-    @MainActor func iconColor(on plates: [NSColor], bare: Bool = true) -> NSColor {
+    nonisolated func iconColor(on plates: [NSColor], bare: Bool = true) -> NSColor {
         icon(on: plates.compactMap(ThemeRGB.init(srgb:)), bare: bare).nsColor
     }
 }

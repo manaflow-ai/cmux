@@ -15,8 +15,6 @@ cat > "$work/repo/scripts/ci/r2-cache.sh" <<F
 #!/usr/bin/env bash
 echo "r2 \$*" >> "$log"
 [[ -n "\${FAKE_R2_FAIL:-}" ]] && exit 1
-# A hit leaves files in the destination (restore applies the workspace delta only from a non-empty overlay).
-[[ "\$1" == restore ]] && mkdir -p "\$2" && echo hit > "\$2/restored"
 exit 0
 F
 cat > "$work/repo/scripts/ci/cargo-target-delta.sh" <<F
@@ -24,12 +22,12 @@ cat > "$work/repo/scripts/ci/cargo-target-delta.sh" <<F
 echo "delta \$*" >> "$log"
 exit 0
 F
-run() { CARGO_HOME="$work/fleet-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$@"; }
+run() { bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$@"; }
 
 : > "$log"; run "$work/cold" >/dev/null 2>&1
 check "cold target restores the deps entry, the ws delta, then applies" \
   '[[ "$(grep -c "^r2 restore" "$log")" == 2 && "$(grep -c "^delta apply" "$log")" == 1 ]]'
-check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v2-[0-9a-f]{16} " "$log"'
+check "the deps key carries the 16-hex input hash" 'grep -Eq "seed-deps-v1-[0-9a-f]{16} " "$log"'
 
 mkdir -p "$work/warm/release/.fingerprint"; : > "$log"; run "$work/warm" >/dev/null 2>&1
 check "a warm target is left alone" '[[ ! -s "$log" ]]'
@@ -40,40 +38,6 @@ check "CMUX_CLIPPY_BASE_SEED=off does nothing" '[[ ! -s "$log" ]]'
 : > "$log"; FAKE_R2_FAIL=1 run "$work/cold3" >/dev/null 2>&1; rc=$?
 check "a miss is not fatal" '[[ $rc == 0 ]]'
 
-: > "$log"; CARGO_HOME="$work/runner-cargo" CMUX_CLIPPY_SEED_CARGO_HOME="$work/fleet-cargo" bash "$work/repo/scripts/ci/clippy-base-seed.sh" restore "$work/cold4" >/dev/null 2>&1; rc=$?
-check "another CARGO_HOME than the seed's skips the restore" '[[ $rc == 0 && ! -s "$log" ]]'
-check "cargo-home defaults to a path inside the checkout, one string for writer and reader on every pool runner" '[[ "$(env -u CMUX_CLIPPY_SEED_CARGO_HOME bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == "$work/repo/.build/clippy-seed-cargo-home" ]]'
-check "cargo-home prints the seed's CARGO_HOME" '[[ "$(CMUX_CLIPPY_SEED_CARGO_HOME=/x/cargo bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home)" == /x/cargo ]]'
-
-# A seed built under another CARGO_HOME rebuilds every registry crate for its readers (PathToSourceChanged), so the
-# CARGO_HOME is in the key: such a seed is a key miss, not a poisoned hit.
-inputs() { CARGO_HOME="$1" bash "$work/repo/scripts/ci/clippy-base-seed.sh" inputs; }
-check "inputs differ by CARGO_HOME" '[[ -n "$(inputs /srv/cargo)" && "$(inputs /srv/cargo)" != "$(inputs /home/runner/.cargo)" ]]'
-check "inputs ignore a trailing slash on CARGO_HOME" '[[ "$(inputs /srv/cargo)" == "$(inputs /srv/cargo/)" ]]'
-rustup_home="${RUSTUP_HOME:-$HOME/.rustup}"
-check "an unset CARGO_HOME keys as HOME/.cargo" '[[ "$(env -u CARGO_HOME HOME=/h RUSTUP_HOME="$rustup_home" bash "$work/repo/scripts/ci/clippy-base-seed.sh" inputs)" == "$(inputs /h/.cargo)" ]]'
-: > "$log"; run "$work/cold5" >/dev/null 2>&1
-check "restore asks for the deps key of its own CARGO_HOME" 'grep -q "seed-deps-v2-$(inputs "$work/fleet-cargo") " "$log"'
-
-# The seed workflow saves nothing when its build ran under another CARGO_HOME than the seed's.
-wf="$src/.github/workflows/cmux-tui-clippy-seed.yml"
-check "the cargo-home step reports ok only after it set CARGO_HOME" \
-  'awk "/id: cargo-home/,/^      - name: Key the seed/" "$wf" | grep -q "echo \"ok=true\" >> \"\$GITHUB_OUTPUT\""'
-check "every R2 save in the seed workflow is gated on the cargo-home step" \
-  '[[ "$(python3 - "$wf" <<"PY"
-import re, sys
-steps = re.split(r"\n      - name: ", open(sys.argv[1]).read())
-gated = {s.split(chr(10))[0]: s for s in steps if "cache-save" in s or "id: pack" in s}
-ok = {"pack"}
-for name, body in gated.items():
-    cond = re.search(r"if: \$\{\{(.*)\}\}", body)
-    c = cond.group(1) if cond else ""
-    if "steps.cargo-home.outputs.ok == '"'"'true'"'"'" in c or any(f"steps.{d}." in c for d in ("pack", "strip")):
-        continue
-    print("ungated:", name)
-PY
-)" == "" ]]'
-
 verdict() { bash "$work/repo/scripts/ci/clippy-base-seed.sh" verdict "$@"; }
 : > "$log"; verdict "$work/v" abc123 >/dev/null 2>&1; rc=$?
 check "verdict restores the base's own key, then the newest by prefix, in the shared namespace" \
@@ -83,36 +47,5 @@ check "a verdict miss is not fatal" '[[ $rc == 0 ]]'
 : > "$log"; CMUX_CLIPPY_BASE_VERDICT=off verdict "$work/v3" abc123 >/dev/null 2>&1
 check "CMUX_CLIPPY_BASE_VERDICT=off reads nothing" '[[ ! -s "$log" ]]'
 
-# The newest verdict at or before the base, by first-parent order, from a local stand-in for the public URL.
-g() { git -C "$work/repo" -c user.name=t -c user.email=t@t "$@"; }
-g commit -qm c1 --allow-empty; c1="$(g rev-parse HEAD)"
-g commit -qm c2 --allow-empty; c2="$(g rev-parse HEAD)"
-g commit -qm c3 --allow-empty; c3="$(g rev-parse HEAD)"
-g commit -qm c4 --allow-empty; c4="$(g rev-parse HEAD)"
-objs="$work/www/v1/Linux-X64/objects"; mkdir -p "$objs"
-: > "$objs/cmux-tui-clippy-verdict-v1-$c1.tar.zst"; : > "$objs/cmux-tui-clippy-verdict-v1-$c4.tar.zst"
-port="$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1",0)); print(s.getsockname()[1])')"
-python3 -m http.server "$port" --bind 127.0.0.1 --directory "$work/www" >/dev/null 2>&1 & srv=$!
-for _ in $(seq 50); do curl -sf -o /dev/null "http://127.0.0.1:$port/" && break; sleep 0.1; done
-: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v4" "$c3" >/dev/null 2>&1
-check "verdict reads the newest at or before the base, not a newer one" \
-  'grep -q "^r2 restore $work/v4 cmux-tui-clippy-verdict-v1-$c1 cmux-tui-clippy-verdict-v1-$" "$log"'
-: > "$log"; CI_CACHE_R2_PUBLIC_URL="http://127.0.0.1:$port" verdict "$work/v5" "$c4" >/dev/null 2>&1
-check "verdict reads the base's own when it has one" \
-  'grep -q "^r2 restore $work/v5 cmux-tui-clippy-verdict-v1-$c4 " "$log"'
-kill "$srv" 2>/dev/null
-
-prep() { CMUX_CLIPPY_SEED_NO_SUDO=1 CMUX_CLIPPY_SEED_CARGO_HOME="$1" CMUX_CLIPPY_SEED_CARGO_GROUP="$2" bash "$work/repo/scripts/ci/clippy-base-seed.sh" cargo-home-prepare; }
-mygroup="$(id -gn)"
-out="$(prep "$work/srv/cmux-ci/cache/cargo" "$mygroup" 2>/dev/null)"; rc=$?
-check "cargo-home-prepare makes a missing path and prints it" '[[ $rc == 0 && "$out" == "$work/srv/cmux-ci/cache/cargo" && -d "$out" ]]'
-check "cargo-home-prepare makes it group-writable and setgid for the shared group" \
-  '[[ "$(stat -c %G "$out")" == "$mygroup" && -g "$out" && "$(( 0$(stat -c %a "$out") & 020 ))" != 0 ]]'
-out="$(prep "$work/srv/cmux-ci/cache/cargo" "no-such-group-$$" 2>/dev/null)"; rc=$?
-check "an existing writable path with no shared group is used as is" '[[ $rc == 0 && "$out" == "$work/srv/cmux-ci/cache/cargo" ]]'
-mkdir -p "$work/ro"; chmod 555 "$work/ro"
-out="$(prep "$work/ro/cargo" "$mygroup" 2>"$work/prep.err")"; rc=$?
-check "a path this user cannot make or write fails with the reason" '[[ $rc == 1 && -z "$out" ]] && grep -q "is not writable here" "$work/prep.err"'
-chmod 755 "$work/ro"
 check "usage error without a mode" '! bash "$work/repo/scripts/ci/clippy-base-seed.sh" >/dev/null 2>&1'
 exit $fail

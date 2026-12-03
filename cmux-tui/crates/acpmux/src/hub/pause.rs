@@ -61,7 +61,7 @@ impl Hub {
         }
         // Nothing it did not report may end with it (`idle_census.rs`).
         let sidecars = self.sidecars(session, &child).await;
-        let census = self.idle_census(child.pid, sidecars, false).await;
+        let census = self.idle_census(child.pid, sidecars).await;
         if !matches!(census, super::idle_census::Census::Clear) {
             self.note_refusal(session, &census);
             return Err(not_idle(session, "process"));
@@ -95,7 +95,7 @@ impl Hub {
             let reason = if running { "running" } else { "stopped" };
             return Ok(json!({"sessionId": session.id, "woke": false, "reason": reason}));
         }
-        if session.read_meta(|m| m.watching.clone()).is_some() {
+        if session.meta().watching.is_some() {
             return Err(RpcError::invalid_params(
                 "this chat is watched: it starts no agent until Take Over",
             ));

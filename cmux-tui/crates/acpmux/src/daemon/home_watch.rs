@@ -355,7 +355,7 @@ pub(crate) fn watch(
     Box::pin(std::future::pending())
 }
 
-#[cfg(all(test, acpmux_tests_rest, unix))]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

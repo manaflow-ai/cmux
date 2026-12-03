@@ -15,9 +15,7 @@ use cmux_json::JsonSet as _;
 use futures_util::StreamExt;
 
 mod checkpoint;
-mod hosted_spawn;
 mod journal;
-mod permission_reask;
 
 /// How long adoption waits for the next replayed entry of one host to be logged before it recovers
 /// from the log as it is (`REPLAY_STALL`), and the most one host's replay may hold adoption and
@@ -141,9 +139,6 @@ pub(super) struct OpenWork {
     /// `keep_processes`): the adoption rebuilds the table from it (`recover_work`).
     #[serde(skip)]
     pub(super) processes: Option<super::processes::SavedProcesses>,
-    /// The first record this fold read: past a resumed checkpoint's, or 0 for the whole log.
-    #[serde(skip)]
-    pub(super) read_from: u64,
 }
 
 impl OpenWork {
@@ -725,8 +720,8 @@ impl Hub {
     /// Adoption reads the log four times, and on the executor each pass of a 1 GB log was a
     /// stretch nothing could interrupt: a stop waited 583 ms (p50) for the startup task's poll to
     /// return, against none for a small chat (`tests/stop_under_load.rs`). A caller dropped
-    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; the caller applies
-    /// what it found after it.
+    /// meanwhile (a stop aborts startup) leaves the read to end unobserved; what it found is
+    /// applied by the caller, after it.
     async fn read_whole_log<T: Send + 'static>(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -734,7 +729,7 @@ impl Hub {
     ) -> anyhow::Result<T> {
         let (hub, session) = (self.clone(), session.clone());
         // bare blocking (daemon): owned startup, loader, probe, timer, or restore work
-        tokio::task::spawn_blocking(move || processes::trim(&session, read(&hub, &session)))
+        tokio::task::spawn_blocking(move || read(&hub, &session))
             .await
             .map_err(|e| anyhow::anyhow!("the chat's log was not read: {e}"))
     }
@@ -751,7 +746,7 @@ impl Hub {
         // learned its conversation (no agent session id), so every prompt to it would answer
         // "no agent session". It ends, and the chat's next prompt starts its agent as the cut
         // start would have (a fork from its chat's conversation: `fork_start.rs`; cmux#50096).
-        if session.read_meta(|m| m.agent_session_id.clone()).is_none() {
+        if session.meta().agent_session_id.is_none() {
             let dir = agent_host::hosts_dir();
             let ended = end_host_blocking(
                 dir.clone(),
@@ -769,7 +764,7 @@ impl Hub {
             return Ok(());
         }
         let of = incarnation.clone();
-        if session.read_meta(|m| m.remote_origin)
+        if session.meta().remote_origin
             && !self
                 .read_whole_log(session, move |hub, s| hub.remote_host_env_current(s, &of))
                 .await?
@@ -812,7 +807,7 @@ impl Hub {
         let tap = self.session_tap(session);
         let caller_token = record.caller_token.clone();
         let attached = ChildAgent::attach_hosted(
-            &session.read_meta(|m| m.harness.clone()),
+            &session.meta().harness,
             record,
             resume_after,
             Vec::new(),
@@ -1409,6 +1404,161 @@ impl Hub {
             });
         }
     }
+
+    /// A permission prompt the previous daemon showed: keep the same id so a
+    /// client answers it as before, and answer the agent's original request.
+    /// `asked`: the permission epoch and turn its previous answer was sent under; a stop or a
+    /// new turn since cancels it instead (review 86 of #23322).
+    pub(super) async fn reregister_permission(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        agent_request_id: Value,
+        permission_id: String,
+        mut request: Value,
+        incarnation: &str,
+        asked: Option<(u64, Option<String>)>,
+    ) {
+        // A record from a daemon without question normalization gets it here,
+        // so its answers are checked like a new ask's.
+        super::questions::normalize(&mut request, Self::preview_format(session));
+        // The display line is acpmux's own, worked out again (`permissions/display.rs`): never
+        // one the record held.
+        self.stamp_permission_display(session, &mut request);
+        let (tx, rx) = oneshot::channel();
+        let decision_nonce = super::person::new_nonce();
+        let key =
+            super::permission_groups::AgentRequestKey::new(Some(incarnation), &agent_request_id);
+        let asked = {
+            let mut state = session.permissions.lock().unwrap_or_else(|e| e.into_inner());
+            let stopped = asked.as_ref().is_some_and(|(epoch, turn)| {
+                session.permission_epoch.load(Ordering::SeqCst) != *epoch
+                    || super::permissions::stale_turn(session, turn)
+            });
+            if stopped || state.cancelled_requests.remove(&key) {
+                None
+            } else {
+                // The epoch and turn it is asked under, read under the lock a Stop takes: an
+                // answer to it that is cut is asked again only while they hold (review 88 of
+                // #23322).
+                let asked = asked.unwrap_or_else(|| {
+                    let epoch = session.permission_epoch.load(Ordering::SeqCst);
+                    (epoch, session.turn().map(|t| t.turn_id))
+                });
+                state.pending.insert(
+                    permission_id.clone(),
+                    PendingPermission {
+                        // The agent's own ask, judged like a fresh one (a re-adopted AskUserQuestion).
+                        ancestor_may_answer: super::questions::ancestor_answerable(&request, true),
+                        request: request.clone(),
+                        reply: tx,
+                        decision_nonce: decision_nonce.clone(),
+                        // Settled by the task below, from a turn or none (`status_after_ask`).
+                        prev_status: SessionStatus::Waiting,
+                        agent_request: Some(agent_request_id.clone()),
+                        agent_host_incarnation: Some(incarnation.to_owned()),
+                    },
+                );
+                Some(asked)
+            }
+        };
+        // Withdrawn by the agent, or cancelled by a stop or a new turn since its previous answer.
+        let Some(asked) = asked else {
+            let outcome = json!({"outcome": "cancelled"});
+            self.append(
+                session,
+                "mux",
+                "permission_decision",
+                json!({"permissionId": permission_id, "outcome": outcome}),
+            );
+            let _ = child.respond(agent_request_id.clone(), Ok(permission_answer(outcome))).await;
+            self.finish_agent_request(session, &agent_request_id, Some(incarnation));
+            return;
+        };
+        // The prompt's new nonce under this daemon run, for a relayed allow
+        // (`person.rs`): clients get it as `_acpmux/permission_pending`.
+        self.append(
+            session,
+            "mux",
+            "permission_reissued",
+            json!({"permissionId": permission_id, "decisionNonce": decision_nonce,
+                   "personInstance": self.person.instance(), "request": request.clone(),
+                   "agentRequestId": agent_request_id.clone()}),
+        );
+        self.set_waiting(session, super::WaitReason::of_request(&request));
+        // A chat restored as Waiting changes no status here, so its parent's count of asks below
+        // is decided now: a new daemon starts every count at none (`asks_below.rs`).
+        self.refresh_parent_asks_below(session);
+        let hub = self.clone();
+        let s = session.clone();
+        let c = child.clone();
+        let incarnation = incarnation.to_owned();
+        tokio::spawn(async move {
+            let mut outcome = rx.await.unwrap_or_else(|_| json!({"outcome": "cancelled"}));
+            // Who answered, beside the outcome as an ask logs it, so the next restart knows an
+            // ancestor's answer; never sent to the agent (review 84 of #23322).
+            let answered_by = outcome.as_object_mut().and_then(|o| o.remove(ANSWERED_BY_SLOT));
+            let mut decision = json!({"permissionId": permission_id, "outcome": outcome.clone()});
+            if let Some(by) = answered_by {
+                decision.set("answeredBy", by);
+            }
+            hub.append(&s, "mux", "permission_decision", decision);
+            {
+                let state = s.permissions.lock().unwrap_or_else(|e| e.into_inner());
+                hub.settle_after_ask(&s, &state, || {
+                    if s.turn().is_some() {
+                        super::NotWaiting::Running
+                    } else {
+                        super::NotWaiting::Ready
+                    }
+                });
+            }
+            // An ancestor's answer: written under its fence (`subsession_answer.rs`).
+            let fence = hub.answer_fences.lock().unwrap().remove(&permission_id);
+            let asked = Some(asked);
+            let answer = Ok(permission_answer(outcome));
+            let _ = c.respond_fenced(agent_request_id.clone(), answer, fence.as_ref()).await;
+            if let Some(fence) = fence {
+                // Finished once the fence settles (`ask_again_once_cut`).
+                let again = (agent_request_id, permission_id, request, incarnation, asked);
+                hub.ask_again_once_cut(&s, &c, fence, again);
+            } else {
+                hub.finish_agent_request(&s, &agent_request_id, Some(&incarnation));
+            }
+        });
+    }
+
+    /// An ancestor's answer to the prompt `permission_id`, sent under `fence`: once an off push
+    /// cut it while queued it never reaches the agent, which still waits, so the prompt is asked
+    /// again (review 84 of #23322), unless a stop or a new turn since `again.4`, or the agent's
+    /// withdrawal, cancelled it. The agent's request stays open until the fence settles, so a
+    /// withdrawal while the answer waits is kept for the ask again (review 88, round 7); it is
+    /// finished here, or by the ask again.
+    fn ask_again_once_cut(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        child: &Arc<ChildAgent>,
+        fence: crate::agent::Fence,
+        again: ReAsk,
+    ) {
+        let (hub, s, c) = (self.clone(), session.clone(), child.clone());
+        // task-owner: ends once its writer takes the answer or it is cut: only a queued one can
+        // be (review 88 of #23322).
+        tokio::spawn(async move {
+            fence.taken().await;
+            // A writer that stopped cuts what it still had: its agent is gone and asks nothing.
+            // Asked again only of the agent that asked it, while it still has the session: a
+            // failover's agent starts its request ids over (review 130 of #23322).
+            let (id, permission_id, request, incarnation, asked) = again;
+            let asking = s.child.lock().await.as_ref().is_some_and(|now| Arc::ptr_eq(now, &c));
+            if fence.is_cut() && asking && c.is_alive().await {
+                hub.reregister_permission(&s, &c, id, permission_id, request, &incarnation, asked)
+                    .await;
+            } else {
+                hub.finish_agent_request(&s, &id, Some(&incarnation));
+            }
+        });
+    }
 }
 
 /// A prompt to ask again (`Hub::ask_again_once_cut`): the agent's request id, the permission id,
@@ -1547,6 +1697,238 @@ impl Hub {
     /// children in job objects (sessions do not outlive the daemon there).
     pub fn enable_agent_hosts(&self) {
         self.agent_hosts.store(cfg!(unix), Ordering::SeqCst);
+    }
+
+    pub(super) async fn spawn_hosted_child(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        profile: &HarnessProfile,
+        meta: &SessionMeta,
+        command_line: Option<(String, Vec<String>)>,
+        translator: Option<crate::agent_host::TranslatorSpec>,
+        tap: crate::agent::Tap,
+    ) -> Result<Arc<ChildAgent>, RpcError> {
+        let internal = |e: anyhow::Error| {
+            crate::launch_policy::spawn_error(e, |e| RpcError::internal(format!("{e:#}")))
+        };
+        // From the profile, before its CODEX_PATH picks the binary.
+        let codex_bridge = command_line.is_none()
+            && translator.is_none()
+            && crate::codex_app_server::is_profile_launch(&profile.argv);
+        // Host launches receive a complete environment snapshot. It must be
+        // current when that snapshot is made, including on credential revocation.
+        if !crate::login_env::machine_env_fresh_before_spawn().await {
+            return Err(RpcError::internal(
+                "machine environment changed; login env refresh failed",
+            ));
+        }
+        let (cmd, mut scratch) = crate::agent::harness_command_ready(
+            &meta.harness,
+            profile,
+            &meta.cwd,
+            command_line.clone(),
+            Some((&session.id, &meta.name)),
+        )
+        .await
+        .map_err(|error| {
+            #[cfg(unix)]
+            if error.is::<crate::agent::CopilotKeychainLocked>() {
+                return RpcError::invalid_params(error.to_string())
+                    .with_data(serde_json::json!({"reason": "subscription.keychain_locked"}));
+            }
+            if error.is::<crate::agent::CopilotReconnect>() {
+                crate::server::connections::announce_later(self);
+                return RpcError::invalid_params(error.to_string())
+                    .with_data(serde_json::json!({"reason": "subscription.reauth_required"}));
+            }
+            internal(error)
+        })?;
+        self.record_preview_format(session, crate::agent::pinned_preview_format(&cmd));
+        let std_cmd = cmd.as_std();
+        let hosts = crate::agent_host::hosts_dir();
+        let env = if meta.remote_origin {
+            crate::agent::command_env_cleared(&cmd)
+        } else {
+            crate::agent::command_env(&cmd)
+        };
+        // The class it runs at once its start is over, from the harness's own env: its profile's
+        // value as resolved (`cpu_class.rs`). It starts at normal class.
+        let run_class = crate::cpu_class::CpuClass::for_session(
+            profile.kind,
+            &profile.argv,
+            env.iter().map(|(k, v)| (k.as_str(), v.as_str())),
+        );
+        let mut spec = crate::agent_host::SpawnSpec {
+            session_id: session.id.clone(),
+            program: std_cmd.get_program().to_string_lossy().into_owned(),
+            args: std_cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect(),
+            env,
+            cwd: meta.cwd.clone(),
+            codex_bridge,
+            codex_prompt_suggestions: codex_bridge && self.codex_suggests(session),
+            translator,
+            socket: crate::agent_host::socket_path(&hosts, &session.id),
+            hosts_dir: hosts,
+            buffer_cap: crate::agent_host::DEFAULT_BUFFER_CAP,
+            cwd_pin: crate::cwd_pin::CwdPin::current(),
+            orphan_exit: None,
+            prompt_suggestions_managed: crate::claude_stdio::prompt_suggestions::managed(),
+            holder: None,
+            copilot_scratch: scratch
+                .as_ref()
+                .zip(profile.env.get(crate::agent_credentials::COPILOT_TOKEN))
+                .map(|(dir, token)| crate::agent_host::CopilotScratch {
+                    path: dir.path().to_owned(),
+                    redaction: token.clone(),
+                }),
+            local_kimi_expiry: profile
+                .env
+                .get(crate::subscriptions::LOCAL_KIMI_EXPIRY)
+                .and_then(|v| v.parse().ok()),
+            local_chatgpt_expiry: profile
+                .env
+                .get(crate::chatgpt::LOCAL_EXPIRY_ENV)
+                .and_then(|v| v.parse().ok()),
+        };
+        // The agent holder (`agent_host/custody.rs`): a harness that speaks ACP itself keeps its
+        // turn through a host crash. A translated one still has its translator in the host.
+        #[cfg(unix)]
+        if crate::agent_host::custody::holder_on()
+            && spec.translator.is_none()
+            && !spec.codex_bridge
+        {
+            spec.holder = Some(crate::agent_host::HolderSpec::default());
+        }
+        let launcher = crate::agent_host::link::HostLauncher::current().map_err(internal)?;
+        // Its MCP configs are read before it starts, never after (`hub/idle_census.rs`).
+        let launch = crate::agent::Launch::new(&spec.program, &spec.args, &spec.env, &spec.cwd);
+        let servers =
+            LaunchServers::read(&launch, meta.family.clone().unwrap_or_default(), profile.kind)
+                .await;
+        spec.orphan_exit = servers.orphan_exit(self.orphan_exit());
+        let launched = |child: Arc<ChildAgent>| {
+            child.record_launch(servers.clone());
+            child.set_run_class(run_class);
+            child
+        };
+        let first = match self.start_hosted(session, meta, &launcher, &spec, tap.clone()).await {
+            Ok(child) => {
+                if let Some(dir) = scratch {
+                    dir.keep();
+                }
+                return Ok(launched(child));
+            }
+            Err(e) => e,
+        };
+        // A host that started but did not answer (a wedged or dead host: its hello missed the
+        // `link::connect` budget) is ended and one fresh host takes its place, once; never for a
+        // remote-origin chain, whose sandbox canary proves only the start it preceded.
+        let Some(failed) = first.started else { return Err(internal(first.error)) };
+        let ended = self.end_unanswered_host(session, &failed, &first.error).await;
+        if !ended || meta.remote_origin {
+            return Err(internal(first.error));
+        }
+        tracing::warn!(session = %session.id, "agent host did not answer ({:#}); starting a fresh host", first.error);
+        if scratch.is_some() {
+            let (_, next) = crate::agent::harness_command_ready(
+                &meta.harness,
+                profile,
+                &meta.cwd,
+                command_line,
+                Some((&session.id, &meta.name)),
+            )
+            .await
+            .map_err(internal)?;
+            let dir = next
+                .as_ref()
+                .ok_or_else(|| RpcError::internal("missing GitHub Copilot launch folder"))?;
+            if let Some(launch) = spec.copilot_scratch.as_mut() {
+                launch.path = dir.path().to_owned();
+            }
+            if let Some((_, data_home)) =
+                spec.env.iter_mut().find(|(name, _)| name == "XDG_DATA_HOME")
+            {
+                *data_home = dir.path().to_string_lossy().into_owned();
+            }
+            scratch = next;
+        }
+        match self.start_hosted(session, meta, &launcher, &spec, tap).await {
+            Ok(child) => {
+                if let Some(dir) = scratch {
+                    dir.keep();
+                }
+                Ok(launched(child))
+            }
+            Err(second) => {
+                if let Some(failed) = &second.started {
+                    let _ = self.end_unanswered_host(session, failed, &second.error).await;
+                }
+                Err(RpcError::internal(format!(
+                    "{:#} (a fresh agent host also failed: {:#})",
+                    first.error, second.error
+                )))
+            }
+        }
+    }
+
+    /// Start one host for `spec` and attach to it. A failure after the host
+    /// started carries its record, so the caller can end it.
+    async fn start_hosted(
+        self: &Arc<Self>,
+        session: &Arc<Session>,
+        meta: &SessionMeta,
+        launcher: &crate::agent_host::link::HostLauncher,
+        spec: &crate::agent_host::SpawnSpec,
+        tap: crate::agent::Tap,
+    ) -> Result<Arc<ChildAgent>, HostStartFailed> {
+        // A start runs only once the session's old host is gone (`ensure_child`), so a host this
+        // build could not speak to no longer counts: cleared before the new host's record is
+        // live, so no off push in between ends the new one for it (#26337).
+        session.floor.unjudged_host.store(false, Ordering::SeqCst);
+        let record = crate::agent_host::program_wait::spawn(launcher, spec)
+            .await
+            .map_err(|error| HostStartFailed { error, started: None })?;
+        // Not at a background class another process set (`cpu_class.rs`, item 1). Its host reaps
+        // it: a harness that already ended leaves the pid to a process of this user at most.
+        if let Some(pid) = record.harness_pid {
+            crate::cpu_class::clear_running(pid);
+        }
+        self.forget_adopted_caller(&session.id, &record.incarnation);
+        // Logged before the first entry, so a later controller counts every
+        // entry of this incarnation.
+        let mut started = json!({
+            "incarnation": record.incarnation.clone(),
+            "hostPid": record.host_pid,
+            "hostBuild": record.host_build.clone()
+        });
+        if meta.remote_origin {
+            started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
+        }
+        self.append(session, "mux", "host_started", started);
+        // Its first adoption resumes from a checkpoint, not the whole log (`checkpoint.rs`).
+        self.prime_adoption_checkpoint(session, &record.incarnation);
+        // A new host: its log is read back again under MDM's off, no end is pending for it, and
+        // none of its reports waits (`full_access_bound.rs`).
+        session.floor.left_host_read.store(false, Ordering::SeqCst);
+        session.floor.full_access_end_pending.store(false, Ordering::SeqCst);
+        session.floor.unapplied_full_access.store(0, Ordering::SeqCst);
+        let attached = ChildAgent::attach_hosted(
+            &meta.harness,
+            record.clone(),
+            0,
+            Vec::new(),
+            session.inbound_tx().clone(),
+            tap,
+        )
+        .await;
+        match attached {
+            Ok(crate::agent::Attached::Ready(child, _, _)) => Ok(child),
+            Ok(crate::agent::Attached::Incompatible { .. }) => Err(HostStartFailed {
+                error: anyhow::anyhow!("a host of this build refused its controller"),
+                started: None,
+            }),
+            Err(error) => Err(HostStartFailed { error, started: Some(record) }),
+        }
     }
 
     /// End a host this daemon started but could not attach to, by nonce

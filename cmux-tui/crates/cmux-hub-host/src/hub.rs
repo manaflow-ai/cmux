@@ -3,11 +3,11 @@
 //! renewal of a host-scoped session; or a joined machine's sign-in with its machine
 //! credential), and the hub's two WebSockets.
 
-use crate::Res;
 use crate::b64;
 use crate::identity::{Device, Signer};
 use crate::net::{self, Url, WebSocket};
-use serde_json::{Value, json};
+use crate::Res;
+use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -231,10 +231,10 @@ impl Hub {
     /// The account session, renewed when it is about to end.
     pub fn session(&self) -> Res<String> {
         let mut slot = self.session.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((token, expires)) = slot.as_ref()
-            && *expires > now_ms() + RENEW_BEFORE_MS
-        {
-            return Ok(token.clone());
+        if let Some((token, expires)) = slot.as_ref() {
+            if *expires > now_ms() + RENEW_BEFORE_MS {
+                return Ok(token.clone());
+            }
         }
         let fresh = self.renew()?;
         let token = fresh.0.clone();
@@ -248,8 +248,7 @@ impl Hub {
         self.send(method, path, body, Some(&session), true)
     }
 
-    /// `POST /v1/devices`: registers this device as `platform` (`linux`, `macos`), with
-    /// its locally detected hardware kind for the device glyph.
+    /// `POST /v1/devices`: registers this device as `platform` (`linux`, `macos`).
     pub fn register(&self, platform: &str) -> Res<Value> {
         self.register_with(platform, serde_json::Map::new())
     }
@@ -265,7 +264,6 @@ impl Hub {
         body.insert("id".into(), json!(self.device.id));
         body.insert("name".into(), json!(self.device.name));
         body.insert("platform".into(), json!(platform));
-        body.insert("kind".into(), json!(cmux_device_kind::this_device().kind.as_str()));
         body.insert("signingKey".into(), json!(self.signer.public_key()));
         body.insert("agreementKey".into(), json!(self.device.agreement_key()?));
         self.call("POST", "/v1/devices", Some(&Value::Object(body)))

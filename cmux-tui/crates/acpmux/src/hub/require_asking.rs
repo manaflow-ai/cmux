@@ -96,6 +96,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "require_asking_tests.rs"]
 mod tests;

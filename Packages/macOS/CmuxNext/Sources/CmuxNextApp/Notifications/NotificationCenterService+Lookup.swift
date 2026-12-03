@@ -44,8 +44,6 @@ extension NotificationCenterService {
         store.tab(id: id)
     }
 
-    /// This Mac's daemon notification `id`'s banner id, or `machine`'s (DesktopNotifier.tabBannerID).
-    func bannerID(of id: NotificationID, machine: String? = nil) -> String { DesktopNotifier.tabBannerID(id.rawValue, daemonPID: machine == nil ? services?.daemon.store.identity?.pid : nil, machine: machine) }
     /// The machine a tab banner of another machine names (`cmux-notification-<id>@<machine>`, cmux#66086); nil: this Mac's.
     static func bannerMachine(_ id: String?) -> String? { id.flatMap { $0.hasPrefix(DesktopNotifier.tabBannerPrefix) ? $0.split(separator: "@", maxSplits: 1).dropFirst().first.map(String.init) : nil } }
     /// A tab's banners, by machine: tab ids are each daemon's (a forked machine shares them).

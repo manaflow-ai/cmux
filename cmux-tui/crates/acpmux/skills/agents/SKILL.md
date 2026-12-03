@@ -511,7 +511,6 @@ cmux agent worktree list                       # this machine's worktrees and th
 cmux agent ls --archived                       # archived chats, newest archive first, and who archived each
 cmux agent archive NAME OTHER                  # take chats off the lists (--json says what changed)
 cmux agent unarchive NAME                      # bring an archived chat back
-cmux agent restore NAME                        # an archived or deleted chat back, its log fetched again if offloaded
 cmux agent pr-wait 1234 --sha $(git rev-parse HEAD) --timeout 1800  # block until a PR's checks finish, one shared poller
 cmux agent ci wait run 45363996714 --timeout 1800  # wait for a workflow run (or `ci wait pr N`) at no quota while nothing changes
 ```
@@ -527,20 +526,16 @@ several models), `fork-run` (fork a Cloud machine N ways, keep one), `continue`
 groups), `account` (sign the Codex, Claude and GitHub accounts in or out, add,
 switch, remove, list; `account readiness` says which still need installing or a
 sign-in), `harness`, `capabilities`,
-`machine-auth`, `machine-logout` (break-glass provider sign-out), `audit-export` (the audit log as JSON lines), `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
+`machine-auth`, `hand`, `share-host`, `router`, `web`, `board`, `attach`, `resume-here`,
 `stdio`, `cli-agent`, `uniichat-agent`, `pr-wait` and `ci` (wait on a pull request's checks or a
-workflow run with one shared poller), `gh-read` (one GitHub read through that poller), `gh-write` (one GitHub write, metered with every other agent's here), `gh-content` (which content write a `gh` call is, for a `gh` wrapper), `gh-merged` (the merge line after a `gh` merge, for a `gh` wrapper), `care`
-(keep this machine's disk under budget: `care status`, `care why`, `care clean`), `scorecard` (tokens and steering per settled pull request),
+workflow run with one shared poller), `scorecard` (tokens and steering per settled pull request),
 `fetch` (one large download over parallel ranges), `channel` (named byte channels to an agent on
 another machine: `channel listen SERVICE`, `channel open PEER SERVICE`), `listen` (read a
 teammate's agent address while its grant lets you), `memory` (the memory mount shared by your machines, ~/.cmux/memory), `succeed`
 (make a session the successor of ones that died or moved), `role` (claim `goal:SLUG`-style
 addresses), `exec-router` (where heavy commands like cargo ran and why: `acpmux exec-router trace`;
 `CMUX_EXEC_ROUTE=local|routed` forces a side; `acpmux exec-router conformance` runs a fixed
-corpus both ways and compares exit, output and file tree), `gh-read` (one GitHub read through this
-machine's one poller, kept answers and 304s cost no quota), `restore` (bring an archived chat
-back, its log fetched again when offloaded), `care` (keep this machine's disk under budget:
-`care status`, `care clean`), and `skill` (this guide).
+corpus both ways and compares exit, output and file tree), and `skill` (this guide).
 
 ## 8. Output
 

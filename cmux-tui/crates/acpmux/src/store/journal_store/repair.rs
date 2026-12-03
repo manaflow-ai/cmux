@@ -145,12 +145,9 @@ impl Inner {
             .collect();
         // The metadata, then the logs. Neither makes a folder that is gone (`meta.rs`).
         self.apply_metas(metas)?;
-        let work: Vec<(String, Vec<(Lsn, Vec<u8>)>)> =
-            chats.into_iter().filter(|(_, lines)| !lines.is_empty()).collect();
-        let repaired = self.repair_all(&work);
-        for ((chat, journaled), repaired) in work.into_iter().zip(repaired) {
+        for (chat, journaled) in chats {
             let Some(first_lsn) = journaled.first().map(|(lsn, _)| *lsn) else { continue };
-            match repaired {
+            match self.repair(&chat, &journaled) {
                 Ok(Repaired::Done) => {
                     self.order.lock_or_recover().dirty.insert(chat);
                 }
@@ -183,63 +180,6 @@ impl Inner {
             order.log_lsn.insert(chat, newest);
         }
         Ok(())
-    }
-
-    /// Repairs every replayed chat's log ([`Inner::repair`]), each chat's result in `work`'s order.
-    ///
-    /// The chats' repairs run side by side: each reads and writes only its own chat's log, and the
-    /// shared state (`order`, the journal) is taken for a moment, as the appends of different
-    /// chats do. Run one after another, a restart after a shutdown that left its last checkpoint
-    /// to the replay (`checkpoint.rs`) read and wrote back thousands of chats' logs before the
-    /// first chat could attach: 3.6 to 4.1 s in the degenerate lab's god shape (base-red
-    /// `god_daemon.rs:1356`, restart to chat attach within 2 s). Tests run them on the open's
-    /// thread, where their thread-local switches (`STOP_AFTER_CUT`, `FAIL_NEXT_WRITE_BACK`) act.
-    fn repair_all(
-        &self,
-        work: &[(String, Vec<(Lsn, Vec<u8>)>)],
-    ) -> Vec<std::result::Result<Repaired, RepairError>> {
-        let threads = if cfg!(test) {
-            1
-        } else {
-            std::thread::available_parallelism()
-                .map_or(1, std::num::NonZeroUsize::get)
-                .min(REPAIR_THREADS)
-                .min(work.len())
-        };
-        if threads <= 1 {
-            return work.iter().map(|(chat, journaled)| self.repair(chat, journaled)).collect();
-        }
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let slots: Vec<Mutex<Option<std::result::Result<Repaired, RepairError>>>> =
-            work.iter().map(|_| Mutex::new(None)).collect();
-        std::thread::scope(|scope| {
-            for _ in 0..threads {
-                scope.spawn(|| {
-                    loop {
-                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        let Some((chat, journaled)) = work.get(at) else { break };
-                        let repaired = self.repair(chat, journaled);
-                        if let Some(slot) = slots.get(at) {
-                            *slot.lock_or_recover() = Some(repaired);
-                        }
-                    }
-                });
-            }
-        });
-        slots
-            .into_iter()
-            .zip(work)
-            .map(|(slot, (chat, _))| {
-                slot.into_inner().unwrap_or_else(|poisoned| poisoned.into_inner()).unwrap_or_else(
-                    || {
-                        Err(RepairError::Chat {
-                            error: anyhow::anyhow!("the repair of chat {chat} did not finish"),
-                            keep: Vec::new(),
-                        })
-                    },
-                )
-            })
-            .collect()
     }
 
     /// Repairs `id`'s log with its journaled lines (`journaled`, in LSN order): it never deletes a

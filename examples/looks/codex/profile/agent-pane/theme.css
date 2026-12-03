@@ -32,7 +32,4 @@
   --cmux-motion-stream: 600ms;
   /* ...on its streaming-text curve. */
   --cmux-ease-stream: cubic-bezier(0.37, 0.55, 0.86, 0.88);
-  /* Send turning into Stop: its icon swap, a quarter turn over 0.48 s on easeOutCubic (V8uZ m4). */
-  --cmux-motion-morph: 480ms;
-  --cmux-ease-morph: cubic-bezier(0.33, 1, 0.68, 1);
 }

@@ -15,16 +15,12 @@
 //! - the close's reason and closer;
 //! - what it owned: the pull requests its reports named, its goal, the role addresses it claimed,
 //!   its folder;
-//! - its checkpoint: the harness transcript id and the command that reads its log;
-//! - its death record (RFD 0179 idea 18, kdump and pstore adapted): the tool call it slept on as it
-//!   ended (its `wchan`, with its bound, and whether it was past it) and the host's pressure then.
-//!   pstore's lesson: written from what acpmux already kept, never read after the fact.
+//! - its checkpoint: the harness transcript id and the command that reads its log.
 //!
 //! A parent that is closed passes the record up to its own parent, the way an orphan reparents
 //! (at most [`MAX_HOPS`]). This module is the pure part: no hub, no clock.
 
 use crate::close_why::CloseRecord;
-use crate::protocol::session::Wchan;
 use crate::store::SessionMeta;
 use serde::Serialize;
 
@@ -88,10 +84,6 @@ pub struct Owned {
     pub goal: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub roles: Vec<String>,
-    /// A goal tag an automatic take set ([`AUTO_TAKE`]), which the session never asked for: it is
-    /// named, but it is not work the parent inherits.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub auto_goal: Option<String>,
     pub folder: String,
 }
 
@@ -102,61 +94,8 @@ impl Owned {
     }
 }
 
-/// The host's pressure as a session ended (RFD 0179 idea 18; idea 19's PSI is the meter's
-/// `psi_some_avg10`, read into its verdict): the budget meter's verdict, cut to what a parent reads.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Pressure {
-    /// `normal`, `warn`, `critical` or `unknown`.
-    pub level: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub load1: Option<f64>,
-    pub cores: u32,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub available_ram_fraction: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cpu_busy_pct: Option<f64>,
-    /// Why it was over budget, one phrase each; empty within it.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub over: Vec<String>,
-}
-
-impl From<&crate::host_pressure::Verdict> for Pressure {
-    fn from(v: &crate::host_pressure::Verdict) -> Self {
-        Self {
-            level: v.pressure.to_owned(),
-            load1: v.load1,
-            cores: v.cores,
-            available_ram_fraction: v.available_ram_fraction,
-            cpu_busy_pct: v.cpu_busy_pct,
-            over: v.over.clone(),
-        }
-    }
-}
-
-impl Pressure {
-    /// "warn: load 12.4 on 8 cores, 6% RAM free (load over 8)".
-    fn words(&self) -> String {
-        let mut parts = vec![];
-        if let Some(l) = self.load1 {
-            parts.push(format!("load {l:.1} on {} cores", self.cores));
-        }
-        if let Some(f) = self.available_ram_fraction {
-            parts.push(format!("{:.0}% RAM free", f * 100.0));
-        }
-        let mut out = self.level.clone();
-        if !parts.is_empty() {
-            out.push_str(&format!(": {}", parts.join(", ")));
-        }
-        if !self.over.is_empty() {
-            out.push_str(&format!(" ({})", self.over.join("; ")));
-        }
-        out
-    }
-}
-
 /// One session's exit record.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExitRecord {
     pub session: String,
@@ -171,39 +110,16 @@ pub struct ExitRecord {
     /// Its taint letters (`SessionMeta::taint`, RFD 0179 idea 11), sorted; empty for none.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub taint: String,
-    /// What it slept on as it ended (idea 18): its oldest tool call in flight, or the one its last
-    /// turn ended with in flight; none when it waited on no call.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub wchan: Option<Wchan>,
-    /// The host's pressure as it ended; none before the meter's first sample (or over a minute old).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub pressure: Option<Pressure>,
 }
 
-/// The `goal.via` tag value an automatic goal take writes beside `goal`: the session was handed
-/// the goal at the end of its first turn and never took it itself. A session that keeps the goal
-/// drops the `goal.via` tag, and the goal is then its own.
-pub const AUTO_TAKE: &str = "auto-take";
-
-/// The session's `goal` tag, when set.
-fn goal_tag(meta: &SessionMeta) -> Option<String> {
-    meta.tags.get("goal").map(|t| t.value.trim().to_owned()).filter(|s| !s.is_empty())
-}
-
-/// Whether the `goal` tag came from an automatic take ([`AUTO_TAKE`]).
-fn goal_auto_taken(meta: &SessionMeta) -> bool {
-    meta.tags.get("goal.via").is_some_and(|t| t.value.trim() == AUTO_TAKE)
-}
-
-/// The goal a session holds unfinished: its harness goal not done, else its `goal` tag (unless an
-/// automatic take set it).
+/// The goal a session holds unfinished: its harness goal not done, else its `goal` tag.
 fn open_goal(meta: &SessionMeta) -> Option<String> {
     if let Some(g) = &meta.goal
         && g.status != crate::goal::GoalStatus::Done
     {
         return Some(g.objective.clone());
     }
-    if goal_auto_taken(meta) { None } else { goal_tag(meta) }
+    meta.tags.get("goal").map(|t| t.value.trim().to_owned()).filter(|s| !s.is_empty())
 }
 
 impl ExitRecord {
@@ -217,41 +133,13 @@ impl ExitRecord {
                 prs,
                 goal: open_goal(meta),
                 roles: meta.roles.iter().map(|r| r.address.clone()).collect(),
-                auto_goal: if open_goal(meta).is_none() && goal_auto_taken(meta) {
-                    goal_tag(meta)
-                } else {
-                    None
-                },
                 folder: meta.cwd.display().to_string(),
             },
             close,
             transcript: meta.agent_session_id.clone(),
             harness: meta.harness.clone(),
             taint: meta.taint.keys().map(String::as_str).collect(),
-            wchan: None,
-            pressure: None,
         }
-    }
-
-    /// With its death record: the call it slept on and the host's pressure as it ended.
-    pub fn with_death(mut self, wchan: Option<Wchan>, pressure: Option<Pressure>) -> Self {
-        self.wchan = wchan;
-        self.pressure = pressure;
-        self
-    }
-
-    /// "It slept on `cargo test` for 12m (bound 10m, past it)": the wchan as of its close.
-    fn wchan_words(&self) -> Option<String> {
-        let w = self.wchan.as_ref()?;
-        let held = self.close.closed_at.saturating_sub(w.started_at);
-        let what = w.title.as_deref().map_or_else(|| w.tool_call_id.clone(), |t| cut(t, 120));
-        let mut out = format!("It slept on `{what}` for {}", span(held));
-        if let Some(b) = w.bound_ms {
-            let past = if held > b { ", past it" } else { "" };
-            out.push_str(&format!(" (bound {}{past})", span(b)));
-        }
-        out.push('.');
-        Some(out)
     }
 
     /// The prompt id: the same for every try of this close, so a resend never doubles it.
@@ -288,21 +176,8 @@ impl ExitRecord {
             }
             out.push_str(&format!(" It owned: {}; that work is yours now.", owned.join("; ")));
         }
-        if let Some(g) = &o.auto_goal {
-            out.push_str(&format!(
-                " It held goal \"{}\" only because an automatic take gave it at its first turn; it \
-never took it, so it is not handed to you (its lease lapses).",
-                cut(g, 160)
-            ));
-        }
         if !self.taint.is_empty() {
             out.push_str(&format!(" Tainted `{}`: {}.", self.taint, taint_words(&self.taint)));
-        }
-        if let Some(w) = self.wchan_words() {
-            out.push_str(&format!(" {w}"));
-        }
-        if let Some(p) = &self.pressure {
-            out.push_str(&format!(" Host pressure: {}.", p.words()));
         }
         out.push_str(&format!(" Folder: `{}`.", o.folder));
         if let Some(t) = &self.transcript {
@@ -329,17 +204,6 @@ fn taint_words(letters: &str) -> String {
     words.join(", ")
 }
 
-/// `ms` as people read a span: "45s", "12m", "2h 5m".
-fn span(ms: u64) -> String {
-    let s = ms / 1000;
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        _ if s % 3600 / 60 == 0 => format!("{}h", s / 3600),
-        _ => format!("{}h {}m", s / 3600, s % 3600 / 60),
-    }
-}
-
 /// `s` cut to `n` characters, with `…` when cut.
 fn cut(s: &str, n: usize) -> String {
     if s.chars().count() <= n {
@@ -358,6 +222,87 @@ pub fn parent_tag(meta: &SessionMeta) -> Option<String> {
         .map(str::to_owned)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "exit_record_tests.rs"]
-mod tests;
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::close_why::{CloseActor, CloseWhy};
+    use serde_json::{Value, json};
+
+    fn meta(tags: Value) -> SessionMeta {
+        let mut m: SessionMeta = serde_json::from_value(json!({
+            "schema": crate::store::META_SCHEMA, "id": "s1", "name": "lane-a", "harness": "claude",
+            "cwd": "/w/lane-a", "createdAt": 1, "updatedAt": 1, "status": "idle",
+            "agentSessionId": "t-1",
+        }))
+        .unwrap();
+        m.tags = serde_json::from_value(tags).unwrap();
+        m
+    }
+
+    #[test]
+    fn the_class_follows_the_outcome_and_the_closer() {
+        let lane = meta(json!({"lane.reportsTo": {"value": "coord"}}));
+        let class = |why: CloseWhy| ExitClass::of(&CloseRecord::new(why, &lane, 5));
+        assert_eq!(class(CloseWhy::by("cli", "x").outcome("done")), ExitClass::Done);
+        assert_eq!(class(CloseWhy::by("cli", "x").outcome("dropped")), ExitClass::Dropped);
+        assert_eq!(class(CloseWhy::by("harness_exit", "exit 1")), ExitClass::Crashed);
+        assert_eq!(class(CloseWhy::by("ttl", "idle")), ExitClass::Killed);
+        let plain = meta(json!({}));
+        assert_eq!(
+            ExitClass::of(&CloseRecord::new(CloseWhy::by("ttl", "idle"), &plain, 5)),
+            ExitClass::Dropped
+        );
+    }
+
+    #[test]
+    fn the_record_names_owned_work_and_its_checkpoint() {
+        let m =
+            meta(json!({"spawnedBy": {"value": "coord"}, "goal": {"value": "ship exit records"}}));
+        let close =
+            CloseRecord::new(CloseWhy::actor(CloseActor::new("ttl")).outcome("unfinished"), &m, 42);
+        let r = ExitRecord::new(&m, close, vec!["https://github.com/o/r/pull/7".into()]);
+        assert_eq!(r.prompt_id(), "exit-s1-42");
+        assert_eq!(r.class, ExitClass::Killed);
+        assert!(r.owned.any());
+        let text = r.text(&[]);
+        assert_eq!(
+            text,
+            "[exit] `lane-a`, which you started, ended killed: unrecorded (closed by ttl). It \
+owned: PRs https://github.com/o/r/pull/7; goal \"ship exit records\"; that work is yours now. \
+Folder: `/w/lane-a`. Checkpoint: claude transcript `t-1`; read it with `acpmux session tail \
+lane-a`."
+        );
+        let up = r.text(&["mid".into(), "coord".into()]);
+        assert!(up.contains("which `mid` < `coord` started (closed, so it comes to you)"), "{up}");
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(v["class"], "killed");
+        assert_eq!(v["owned"]["goal"], "ship exit records");
+        assert_eq!(v["transcript"], "t-1");
+        assert!(v.get("taint").is_none(), "an untainted record has no taint: {v}");
+    }
+
+    #[test]
+    fn a_tainted_session_s_record_says_so() {
+        let mut m = meta(json!({}));
+        m.taint = [("O".to_owned(), 3), ("R".to_owned(), 4)].into();
+        let close = CloseRecord::new(CloseWhy::by("cli", "x").outcome("done"), &m, 9);
+        let r = ExitRecord::new(&m, close, vec![]);
+        assert_eq!(r.taint, "OR");
+        let text = r.text(&[]);
+        assert!(
+            text.contains(" Tainted `OR`: it overrode a guard, it forced a rerun. Folder:"),
+            "{text}"
+        );
+        assert_eq!(serde_json::to_value(&r).unwrap()["taint"], "OR");
+    }
+
+    #[test]
+    fn the_parent_tag_reads_in_order() {
+        assert_eq!(parent_tag(&meta(json!({}))), None);
+        let m = meta(json!({"lane.reportsTo": {"value": "lead"}, "spawnedBy": {"value": " "}}));
+        assert_eq!(parent_tag(&m).as_deref(), Some("lead"));
+        let m =
+            meta(json!({"lane.reportsTo": {"value": "lead"}, "mux.parent": {"value": "chief"}}));
+        assert_eq!(parent_tag(&m).as_deref(), Some("chief"));
+    }
+}

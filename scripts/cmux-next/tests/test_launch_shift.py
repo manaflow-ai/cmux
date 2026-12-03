@@ -58,29 +58,6 @@ class LaunchShiftTests(unittest.TestCase):
         self.assertEqual(w["blank_frames"], 1)
         self.assertEqual(w["pixel_frames"], 2)  # into the flash and out of it
 
-    def test_a_chat_pane_gone_white_counts_as_blank_while_the_sidebar_draws(self):
-        """relaunch-shift frames 857786b9 at d790eb02, round 1: the launch picture cleared at a frame the page drew
-        headless, and the chat pane showed white in frames 34 to 41 while the sidebar and the tab row drew. The whole
-        window is not flat, so blank_frames read 0; frame 42 shows the chat and is not blank."""
-        data = json.loads((Path(__file__).resolve().parent / "fixtures" / "launch-shift-white-pane-d790.json").read_text())
-        cells = [ls.grid(c) for c in data["cells"]]
-        bg, content = ls.content_cells(cells[-1])
-        verdicts = {n: ls.pane_blank(c, bg, content) for n, c in zip(data["frames"], cells)}
-        self.assertEqual([n for n, blank in verdicts.items() if blank], list(range(34, 42)), verdicts)
-        self.assertFalse(verdicts[42], "frame 42 shows the chat")
-        self.assertFalse(any(ls.flat(c) for c in cells), "the whole window is never flat: the old detector's miss")
-        w = ls.window(data)
-        self.assertEqual((w["pane_blank_frames"], w["blank_frames"]), (8, 8))
-
-    def test_a_pane_scrolled_or_restyled_is_not_blank(self):
-        # A settled frame with content in its first 64 cells on a 252 ground; the same content shifted by a row draws.
-        settled = [200 if k < 64 else 252 for k in range(256)]
-        shifted = [252] * 16 + settled[:240]
-        bg, content = ls.content_cells(settled)
-        self.assertFalse(ls.pane_blank(shifted, bg, content))
-        self.assertFalse(ls.pane_blank(settled, bg, content))
-        self.assertTrue(ls.pane_blank([252] * 256, bg, content))
-
     def test_moved_views_and_a_moved_window_count_once_per_frame(self):
         moved = [0, 0, 3, 0, 0]
         window = [[80, 220, 1100, 700]] * 4 + [[80, 220, 1200, 700]]
@@ -246,63 +223,6 @@ class RelaunchBenchMedianTests(unittest.TestCase):
         self.assertEqual(median["first_frame_final_rounds"], "2/3")
         self.assertTrue(ls.headline(median).startswith(
             "PERCEIVED settled_match_ms=950 shift_score=0.02 tti_ms=800 first_frame_is_final=true"))
-
-
-WHITE = "fe" * 256  # the window server's fill where a Chromium page draws (its GPU process's window is left out)
-
-
-class RecorderBlindTests(unittest.TestCase):
-    """The recorder could not see Chromium pages: a chat pane read as a plain fill after its launch image gave way to
-    the live page, and that blank became the settled frame (relaunch-shift, 2026-11-29)."""
-
-    def test_a_blind_last_frame_leaves_first_frame_is_final_unmeasured(self):
-        rec = recording([PAGE] * 5 + [WHITE] * 25)
-        rec["pagesMissing"] = [0] * 5 + [1] * 25
-        w = ls.window(rec)
-        self.assertTrue(w["recorder_blind"])
-        self.assertEqual(w["blind_frames"], 25)
-        self.assertIsNone(w["first_frame_is_final"])
-        # The change into the blind frames is not a pixel frame: the recording did not see what the screen showed.
-        self.assertEqual(w["pixel_frames"], 0)
-
-    def test_painted_pages_are_seen_and_judged(self):
-        rec = recording([PAGE] * 30)
-        rec["pagesMissing"] = [0, 1] + [0] * 28  # the first capture gave no image of the page
-        w = ls.window(rec)
-        self.assertFalse(w["recorder_blind"])
-        self.assertEqual(w["blind_frames"], 1)
-        self.assertTrue(w["first_frame_is_final"])
-
-    def test_an_old_recording_with_a_flat_hosted_page_at_the_end_is_blind(self):
-        n = 30
-        rec = recording([PAGE] * 10 + [WHITE] * 20)
-        rec["movedViews"] = [[] for _ in range(n)]
-        rec["movedViews"][10] = ["CEFHostedPageView appeared 316,4,780,696", "NSView went away 316,4,780,695"]
-        rec["moved"] = [0] * n
-        rec["moved"][10] = 2
-        w = ls.window(rec)
-        self.assertTrue(w["recorder_blind"])
-        self.assertIsNone(w["first_frame_is_final"])
-
-    def test_an_old_recording_whose_hosted_page_shows_pixels_is_not_blind(self):
-        n = 30
-        rec = recording([PAGE] * n)
-        rec["movedViews"] = [[] for _ in range(n)]
-        rec["movedViews"][3] = ["CEFHostedPageView appeared 316,4,780,696"]
-        self.assertFalse(ls.window(rec)["recorder_blind"])
-
-    def test_the_launch_verdict_is_unmeasured_when_an_open_window_is_blind(self):
-        with tempfile.TemporaryDirectory() as folder:
-            blind_rec = recording([PAGE] * 5 + [WHITE] * 25)
-            blind_rec["pagesMissing"] = [1] * 30
-            for i, rec in enumerate((recording([PAGE] * 30), blind_rec), start=1):
-                os.makedirs(os.path.join(folder, f"window-{i}"))
-                with open(os.path.join(folder, f"window-{i}", "frames.json"), "w") as f:
-                    json.dump(rec, f)
-            total = ls.summarize(folder)["total"]
-        self.assertTrue(total["recorder_blind"])
-        self.assertIsNone(total["first_frame_is_final"])
-        self.assertIn("recorder_blind=true", ls.headline(total))
 
 
 if __name__ == "__main__":

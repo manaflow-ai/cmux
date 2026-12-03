@@ -583,7 +583,7 @@ impl Hub {
     /// Restores the folder of `session` from cleanup's archive when it is missing and one holds
     /// it. Whether an archive for it was found (restored or not).
     async fn care_restore_for(&self, session: &Arc<Session>) -> bool {
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         if tokio::fs::try_exists(&cwd).await.unwrap_or(true) {
             return false;
         }
@@ -629,7 +629,7 @@ impl Hub {
     /// or `folder_recall_failed`. Whether an evicted folder held it. A few stats when none does;
     /// nothing evicts unless a caller asks, so this is a no-op by default.
     async fn cold_recall_for(&self, session: &Arc<Session>) -> bool {
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         let Some(records) = cmux_worktree_care::cold::default_records() else { return false };
         let recalled = tokio::task::spawn_blocking(move || {
             cmux_worktree_care::cold::recall_for(&cwd, &records)
@@ -649,6 +649,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "worktree_care_care_tests.rs"]
 mod care_tests;

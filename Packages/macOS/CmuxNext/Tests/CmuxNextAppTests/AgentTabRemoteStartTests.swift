@@ -94,23 +94,6 @@ struct AgentTabRemoteStartTests {
         }
     }
 
-    /// The preflight's Claude login read is the start's: the launch's readiness on that machine asks it no second time.
-    /// A machine the preflight did not find signed in is asked again (it may have come up since).
-    @Test func theLaunchReadinessReusesThePreflightsClaudeLogin() async throws {
-        var reads: [String] = []
-        let setup = CloudSetup(read: { .init(personal: [], organization: []) })
-        setup.claudeMachines = { [CloudMachine(id: "vm_a"), CloudMachine(id: "vm_b")] }
-        setup.readClaudeMachineLogin = { reads.append($0); return $0 == "vm_b" }
-        let preflight = try await CloudStartSessionRequest(machineID: "vm_b", agent: "claude").preflight(setup: setup, scheme: "cmux")
-        #expect(reads == ["vm_b"])
-        #expect(preflight.claudeSignedIn == ["vm_b"])
-        #expect(preflight == CloudStartSessionRequest(machineID: "vm_b", agent: "claude"))
-        #expect(await preflight.launchReadiness(setup: setup, machine: "vm_b").choice == .claudeMachineLogin)
-        #expect(reads == ["vm_b"])
-        _ = await preflight.launchReadiness(setup: setup, machine: "vm_a")
-        #expect(reads == ["vm_b", "vm_a"])
-    }
-
     @Test func aModernCloudDaemonReceivesNoFolderForRustToChoose() async throws {
         let request = try await start(harness: nil, model: nil, seedCwd: nil, expectedCwd: nil,
                                      supportsNoCwd: true, remoteFolder: "/home/cmux/work/stale-chat")

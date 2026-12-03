@@ -44,10 +44,6 @@ enum DebugMouse {
         let windowID = params["window"]?.stringValue
         guard let controller = services.windows.controllers.first(where: { windowID == nil || $0.state.id == windowID }),
               let window = params["target"]?.stringValue == "chief-launcher" ? controller.chiefPanelView?.launcher : controller.window else { return .object(["error": .string("no window")]) }
-        if params["action"]?.stringValue == "leave" { // Takes no point (asking for one failed media run 46228923047).
-            movePointer(nil, controller: controller, window: window) // The pointer leaves the window; divider hover clears.
-            return .object(["window": .string(controller.state.id)])
-        }
         guard let point = point(params, controller: controller, window: window) else {
             return .object(["error": .string("pass x and y, a pane shown in the window, or a workspace row in its sidebar")])
         }
@@ -119,6 +115,10 @@ enum DebugMouse {
             if movesPointer { movePointer(baseLocation(point, in: window), controller: controller, window: window) }
             return .object(["window": .string(controller.state.id), "x": .number(point.x), "y": .number(point.y),
                             "delivered_to": .string(String(describing: type(of: target)))])
+        case "leave":
+            // The synthesized pointer leaves the window (divider hover clears).
+            movePointer(nil, controller: controller, window: window)
+            return .object(["window": .string(controller.state.id)])
         case "hover":
             // Hover: tracking-area owners get the events at once (DebugHover).
             let delivered = DebugHover.move(to: baseLocation(point, in: window), in: window)

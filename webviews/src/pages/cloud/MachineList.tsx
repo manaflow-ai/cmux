@@ -24,7 +24,7 @@ import {
   type MachineLayout,
   type MachineRow,
 } from "./model";
-import { archiving, deleteDate, noticeKey, shownNotice, type DeleteDate } from "./retention";
+import { archiving, deleteDate, shownNotice, type DeleteDate, noticeKey } from "./retention";
 import { machineCapNote } from "./spendCap";
 import { format, L } from "./strings";
 import { DiskHealthSummary } from "./DiskHealth";

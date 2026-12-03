@@ -78,10 +78,6 @@ const HTTP_ONLY_OPS: ReadonlySet<string> = new Set([
   // Team shared agent keys: the key travels only in the HTTP request and is sealed outside the reducer (team-agent-keys.ts).
   "team.agent_key.set",
   "team.agent_key.remove",
-  // Team sandbox provider keys (bring your own key): sealed outside the reducer like the agent keys (team-provider-keys.ts).
-  "team.provider_key.set",
-  "team.provider_key.remove",
-  "team.provider_key.test",
   // The members policy for model connections: a side table beside the shared agent keys (team-models-policy.ts).
   "team.models_policy.set"
 ])
@@ -359,14 +355,6 @@ export const teamDomain: Domain<TeamState> = withAuditRows<TeamState>({
         const what = { set: "added", replaced: "replaced", removed: "removed" }[t.action ?? ""]
         if (!what || typeof t.by !== "string" || typeof t.agent !== "string") return reject("validation.invalid", "action, agent and by required")
         return withAudit({ ok: true, state, value: { audited: true }, audit: { summary: `Team shared ${t.agent} key ${what} by ${t.by} (generation ${t.generation})`, detail: params } }, state.team.id, ctx, op)
-      }
-      case "team.provider_key.audit": {
-        // TeamDO's own submit after an owner or admin set, replaced or removed a sandbox provider key (team-provider-keys.ts): audit only, never the key.
-        if (p.kind !== "system" || p.identity !== "system:team" || !state.team) return reject("auth.forbidden", "internal op")
-        const t = params as { action?: string; provider?: string; generation?: number; by?: string }
-        const what = { set: "added", replaced: "replaced", removed: "removed" }[t.action ?? ""]
-        if (!what || typeof t.by !== "string" || typeof t.provider !== "string") return reject("validation.invalid", "action, provider and by required")
-        return withAudit({ ok: true, state, value: { audited: true }, audit: { summary: `Team ${t.provider} sandbox key ${what} by ${t.by} (generation ${t.generation})`, detail: params } }, state.team.id, ctx, op)
       }
       case "team.models_policy.audit": {
         // TeamDO's own submit after an owner or admin changed the members policy for model connections (team-models-policy.ts).

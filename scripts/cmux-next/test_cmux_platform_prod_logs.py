@@ -322,32 +322,6 @@ class GuardTests(unittest.TestCase):
         for leak in (VM, logs.base.tag(VM), "hunter2", "9999"):
             self.assertNotIn(leak, text)
 
-    def test_cmux_vm_window_keeps_a_vm_create_lines_failed_step_and_drops_free_text(self):
-        # handlers/vms.ts createFailureOf: production's sub-second create 503s named their step, the reader dropped it.
-        fenced = event({"event": "vm_create", "vmId": VM, "ok": False, "recoverMs": 120, "verifyImageMs": 90,
-                        "totalMs": 400, "failedStep": "createSendUncertain", "failedStatus": 503})
-        intent = event({"event": "vm_create", "vmId": VM, "ok": False, "totalMs": 300,
-                        "failedStep": "persistCreateIntent: hunter2 " + VM, "failedStatus": None})
-        junk = event({"event": "vm_create", "vmId": VM, "ok": False, "totalMs": 200,
-                      "failedStep": "hunter2 " + VM, "failedStatus": 9999})
-        path = event_file({"service": VM_PROD, "id": "window", "needles": "vm_create"})
-        try:
-            code, out, _, upload = run_main(["--from", "2026-11-26T19:30:30Z", "--from-event", path],
-                                            response={"result": {"events": {"events": [fenced, intent, junk]}}})
-        finally:
-            os.unlink(path)
-        self.assertEqual(code, 0)
-        _, _, rows = upload.call_args.args
-        logs_kept = [r["log"] for r in rows]
-        self.assertIn({"event": "vm_create", "ok": False, "recoverMs": 120, "verifyImageMs": 90, "totalMs": 400,
-                       "failedStep": "createSendUncertain", "failedStatus": 503}, logs_kept)
-        self.assertIn({"event": "vm_create", "ok": False, "totalMs": 300, "failedStep": "persistCreateIntent",
-                       "failedStatus": "none"}, logs_kept)
-        self.assertIn({"event": "vm_create", "ok": False, "totalMs": 200}, logs_kept)
-        text = json.dumps(rows) + out
-        for leak in (VM, logs.base.tag(VM), "hunter2", "9999"):
-            self.assertNotIn(leak, text)
-
     def test_cmux_vm_window_keeps_a_vm_start_lines_split_and_drops_its_ids(self):
         # handlers/vms.ts timedStart: startMs is the provider's start call, totalMs the handler's whole time.
         start = event({"event": "vm_start", "vmId": VM, "route": "start", "ok": True, "stateBefore": None,
@@ -371,84 +345,6 @@ class GuardTests(unittest.TestCase):
         text = json.dumps(rows) + out
         for leak in (VM, logs.base.tag(VM), "hunter2"):
             self.assertNotIn(leak, text)
-
-    def test_cmux_vm_window_keeps_the_address_census_and_drops_network_ids_and_slugs(self):
-        # workers/cmux-vm address-census.ts censusLogLines (cmux#66133): unlisted, run 46220753998 kept 0 rows.
-        census = event({"event": "cmux_vm_address_census", "environment": "production", "at": "2026-11-29T03:05:00Z",
-                        "account": {"total": 400, "running": 9, "starting": 0, "paused": 245, "pausing": 0,
-                                    "stopped": 146, "holding": 254},
-                        "owners": {"internal": 203, "customer": 51, "internalPaused": 200, "customerPaused": 45,
-                                   "listed": 400, "complete": True},
-                        "networks": [{"id": "vpc_hunter2", "slug": "acme-secret-team", "cidr": "10.0.0.0/20",
-                                      "capacity": 4094, "held": 30, "ratio": 0.00733},
-                                     {"id": "vpc_bot", "slug": "slack-bot", "cidr": "10.166.100.0/24",
-                                      "capacity": 254, "held": 254, "ratio": 1},
-                                     {"id": "vpc_x", "slug": "x", "cidr": "8.8.8.0/24 hunter2", "capacity": 254,
-                                      "held": 1, "ratio": 0.004}],
-                        "networksComplete": True, "alerts": 1})
-        alert = event({"event": "cmux_vm_address_alert", "environment": "production", "network": "vpc_bot",
-                       "slug": "slack-bot", "cidr": "10.166.100.0/24", "held": 254, "capacity": 254, "ratio": 1,
-                       "threshold": 0.8, "internal": 203, "customer": 51, "internal_paused": 200,
-                       "customer_paused": 45})
-        path = event_file({"service": VM_PROD, "id": "window", "needles": "cmux_vm_address"})
-        try:
-            code, out, _, upload = run_main(["--from", "2026-11-29T03:00:00Z", "--from-event", path],
-                                            response={"result": {"events": {"events": [census, alert]}}})
-        finally:
-            os.unlink(path)
-        self.assertEqual(code, 0)
-        _, _, rows = upload.call_args.args
-        kept = {r["log"]["event"]: r["log"] for r in rows}
-        self.assertEqual(kept["cmux_vm_address_census"], {
-            "event": "cmux_vm_address_census", "environment": "production",
-            "account": {"total": 400, "running": 9, "starting": 0, "paused": 245, "pausing": 0, "stopped": 146,
-                        "holding": 254},
-            "owners": {"internal": 203, "customer": 51, "internalPaused": 200, "customerPaused": 45, "listed": 400,
-                       "complete": True},
-            "networks": [{"held": 254, "capacity": 254, "cidr": "10.166.100.0/24", "ratio": 1.0},
-                         {"held": 30, "capacity": 4094, "cidr": "10.0.0.0/20", "ratio": 0.007},
-                         {"held": 1, "capacity": 254, "ratio": 0.004}],
-            "networksComplete": True, "alerts": 1})
-        self.assertEqual(kept["cmux_vm_address_alert"], {
-            "event": "cmux_vm_address_alert", "environment": "production", "held": 254, "capacity": 254,
-            "internal": 203, "customer": 51, "internal_paused": 200, "customer_paused": 45,
-            "cidr": "10.166.100.0/24", "ratio": 1.0, "threshold": 0.8})
-        text = json.dumps(rows) + out
-        for leak in ("vpc_", "hunter2", "acme-secret-team", "slack-bot", "8.8.8.0"):
-            self.assertNotIn(leak, text)
-
-    def test_platform_window_keeps_forum_failure_rows_with_leg_and_cause_words(self):
-        # cmux-platform src/server/forum/Forum.ts (#2946, #2965): msg-less, event-less rows the reader used to skip.
-        auth = event({"forum": "unavailable", "leg": "auth",
-                      "cause": "D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001"})
-        store = event({"forum": "unavailable", "leg": "store 503", "cause": None})
-        retry = event({"forum": "auth_retry", "cause": "Network connection lost."})
-        odd = event({"forum": "unavailable", "leg": "https://x/hunter2", "cause": "{\"secret\":\"hunter2\"}"})
-        path = event_file({"service": PROD, "id": "window", "needles": "forum"})
-        try:
-            code, out, query, upload = run_main(["--from", "2026-11-30T17:00:00Z", "--from-event", path],
-                                                response={"result": {"events": {"events": [auth, store, retry, odd]}}})
-        finally:
-            os.unlink(path)
-        self.assertEqual(code, 0)
-        _, _, rows = upload.call_args.args
-        kept = [r["log"] for r in rows if "log" in r]
-        tag = logs.base.tag
-        self.assertIn({"forum": "unavailable", "leg": "auth", "cause": "D1_ERROR: no such table: forum_tokens",
-                       "cause_tag": tag("D1_ERROR: no such table: forum_tokens team_hunter2 deadbeefcafe0001")}, kept)
-        self.assertIn({"forum": "unavailable", "leg": "store 503", "cause": None}, kept)
-        self.assertIn({"forum": "auth_retry", "cause": "Network connection lost.",
-                       "cause_tag": tag("Network connection lost.")}, kept)
-        self.assertIn({"forum": "unavailable", "leg": "other", "cause_tag": tag("{\"secret\":\"hunter2\"}")}, kept)
-        text = json.dumps(rows) + out
-        for leak in ("hunter2", "deadbeefcafe0001", "team_"):
-            self.assertNotIn(leak, text)
-        self.assertEqual(logs.window_needle(["auth_retry"]), "auth_retry")
-        self.assertEqual(logs.window_needle(["unavailable"]), "unavailable")
-        self.assertTrue(logs.count_needle_ok("auth_retry"))
-
-    def test_the_address_census_is_a_window_needle(self):
-        self.assertEqual(logs.window_needle(["cmux_vm_address_census"]), "cmux_vm_address_census")
 
     def test_team_read_keeps_the_snapshot_reapers_census_and_drops_its_ids(self):
         # cmux-platform Sweep.ts reapSnapshots: `{"event": ...}` lines, dropped as unlisted before (run 46141895410).
@@ -667,21 +563,6 @@ class ProjectionTests(unittest.TestCase):
                                       "ms": 812})
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
-    def test_a_mesh_acl_backoff_keeps_its_member_count_budget_and_retry_after(self):
-        # cmux-platform vmapi/Network.ts backoff(): the 2026-11-29 19:20Z team read kept only outcome "backoff", so
-        # a mesh whose every ACL write was refused (HTTP 429) could not name the limit it hit.
-        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "team": TEAM, "mesh": "mesh_secret",
-                               "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60}))
-        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "backoff", "team": logs.base.tag(TEAM),
-                                      "vms": 21, "budget": "firewallRule.perMesh", "retry_after_s": 60})
-        for budget in ("has space", "x" * 65, "1abc"):
-            row = logs.line(event({"msg": "cloud mesh acl", "outcome": "backoff", "budget": budget}))
-            self.assertNotIn("budget", row["log"])
-        row = logs.line(event({"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
-                               "unreached": 13}))
-        self.assertEqual(row["log"], {"msg": "cloud mesh acl", "outcome": "kept", "acl_version": 4, "vms": 13,
-                                      "unreached": 13})
-
     def test_a_dropped_token_msg_is_named_and_free_text_is_not(self):
         counts = {}
         for msg in ("cloud.someday.new_line", "cloud.someday.new_line", "the merger closes friday",
@@ -722,17 +603,6 @@ class ProjectionTests(unittest.TestCase):
                 row = logs.line(event({"msg": "cloud.spare.promotion_failed", "step": "edge_dns", "image": image}))
                 self.assertNotIn("image_rev", row["log"])
 
-    def test_a_no_shape_create_counts_by_the_size_it_asked_never_whose(self):
-        # cmux-platform#2882: pre_no_shape was 0.29 of staging's create misses (2026-11-29) with no line naming the
-        # size; a window read groups them by cpu/memory/disk so the Scaler's spare shapes can follow the asks.
-        line = {"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480, "named": 2,
-                "team": TEAM, "user": "user_secret"}
-        head, rows = logs.window_totals([event(line), event(line)], ["cloud.spare.no_shape"])
-        self.assertEqual([(r["log"], r["n"]) for r in rows],
-                         [({"msg": "cloud.spare.no_shape", "cpu": 4, "memory_mb": 8192, "disk_mb": 20480,
-                            "named": 2}, 2)])
-        self.assertNotIn("user_secret", json.dumps(rows))
-
     def test_the_spare_gateway_read_keeps_its_booleans_and_mode(self):
         # cmux-platform#1629: the 2026-11-22 09:13Z gateway claim's line was dropped unlisted (hq#18324).
         for mode, kept in (("gateway", "gateway"), (None, "null"), ("unread", "unread")):
@@ -742,23 +612,6 @@ class ProjectionTests(unittest.TestCase):
                 self.assertEqual(row["log"], {"msg": "cloud.spare.gateway_read", "team": logs.base.tag(TEAM),
                                               "mode": kept, "lacks": True, "shared": False})
                 self.assertNotIn(TEAM, json.dumps(row))
-
-    def test_an_edge_no_rule_keeps_whether_the_machine_stayed_on_the_refresh_schedule(self):
-        # cmux-platform#2662: a no_rule refresh keeps the machine rechecking for 2 h; `kept` says it did.
-        for msg in ("cloud coderouter edge", "cloud platform edge"):
-            for kept in (True, False):
-                with self.subTest(msg=msg, kept=kept):
-                    row = logs.line(event({"msg": msg, "outcome": "no_rule", "machine": VM, "kept": kept}))
-                    self.assertEqual(row["log"], {"msg": msg, "outcome": "no_rule", "machine": logs.base.tag(VM),
-                                                  "kept": kept})
-                    self.assertNotIn(VM, json.dumps(row))
-
-    def test_a_stale_gateway_token_keeps_its_route_and_age_only(self):
-        # cmux-platform#2648: an expired machine token answered 503 + retry logs its route and seconds stale.
-        for route, read in (("gateway", "gateway"), ("router", "router"), ("x" * 80, "other")):
-            with self.subTest(route=route):
-                row = logs.line(event({"msg": "inference.gateway_token_stale", "route": route, "stale_s": 42}))
-                self.assertEqual(row["log"], {"msg": "inference.gateway_token_stale", "route": read, "stale_s": 42})
 
     def test_a_late_bind_line_keeps_the_agent_state_and_whether_it_was_kicked(self):
         # cmux-platform#2182: a guest unbound at 120 s is read and its stuck bind agent restarted; the line says which
@@ -817,18 +670,6 @@ class ProjectionTests(unittest.TestCase):
         self.assertNotIn("exit", odd["log"])
         self.assertNotIn("10.0.0.2", json.dumps(row))
 
-    def test_an_unresolved_edge_dns_keeps_resolv_as_link_kind_and_counts_only(self):
-        # cmux-platform#2777 adds guest.resolv (/etc/resolv.conf's link and lines) to the unresolved edge_dns row, for
-        # the vault probe's guest-DNS reds (cmuxterm-hq run 46250339872); its search words stay on the machine.
-        guest = {"resolv": "link:../run/systemd/resolve/stub-resolv.conf|nameserver 127.0.0.53|search tenant-corp.example cmux.internal|options edns0 trust-ad"}
-        row = logs.line(event({"msg": "cloud.machine.edge_dns", "machine": VM, "outcome": "unresolved", "guest": guest}))
-        self.assertEqual(row["log"]["guest"]["resolv"], {"link": "stub", "nameservers": 1, "nameserver_kinds": ["loopback"],
-                                                          "search_internal": True, "options_lines": 1})
-        self.assertNotIn("tenant-corp", json.dumps(row))
-        flat = logs.edge_dns_resolv("file|nameserver 10.0.0.2|nameserver 8.8.8.8")
-        self.assertEqual((flat["link"], flat["nameservers"], flat["nameserver_kinds"]), ("file", 2, ["private", "public"]))
-        self.assertEqual(logs.edge_dns_resolv("link:/somewhere/else")["link"], "other")
-
     def test_an_unresolved_edge_dns_keeps_guest_facts_as_counts_and_flags_only(self):
         # Production 2026-11-26 21:50Z, 22:15Z and 23:48Z: three cloud-chat auth.signed_out guests stayed unresolved
         # after every kick; cmux-platform#2293 logs their DNS facts as `guest`, raw text a tenant's lookups can be in.
@@ -880,17 +721,6 @@ class ProjectionTests(unittest.TestCase):
         self.assertEqual(row["log"], {"msg": "cloud.submit.cut_off", "machine": logs.base.tag("vm_cutoff"),
                                       "op": "start", "ms": 25001})
         self.assertNotIn("vm_cutoff", json.dumps(row))
-
-    def test_an_exec_wake_keeps_where_it_ended(self):
-        # cmux-platform#2791: a wake that ran out of its 30 s budget names the step it was on.
-        row = logs.line(event({"msg": "cloud.machine.exec_wake", "team": TEAM, "machine": VM, "ok": False,
-                               "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
-                               "ended": "timeout:starting", "caller": "x"}))
-        self.assertEqual({k: row["log"][k] for k in ("ok", "ms", "budget_ms", "from", "to", "ended")},
-                         {"ok": False, "ms": 30000, "budget_ms": 30000, "from": "paused", "to": "starting",
-                          "ended": "timeout:starting"})
-        self.assertNotIn("caller", row["log"])
-        self.assertNotIn(VM, json.dumps(row))
 
     def test_a_behind_ledger_wake_keeps_how_long_it_was_paused(self):
         # cmux-platform CloudDO reconcileWokenPaused: how soon after its pause an inbound wake landed tells a client's
@@ -955,19 +785,6 @@ class NeverBoundTests(unittest.TestCase):
         self.assertEqual(list(row["log"]["steps"]), ["driver", "edge", "ensure"])
         for msg in ("cloud.create.submit", "cloud.start.submit", "cloud.start.trace"):
             self.assertIn(msg, logs.PLATFORM_MSGS)
-
-    def test_a_mesh_503_keeps_its_op_kind_and_type(self):
-        """Lane VM daemons got ~610 503 mesh.authority_unavailable 2026-11-29 12:00-15:10Z; cmux-platform#2831 logs
-        `mesh.authority.unavailable` with which authority call failed and how (Mesh.ts hubFailure kinds)."""
-        for msg, op in (("mesh.authority.unavailable", "member_role"), ("mesh.hub.unavailable", None)):
-            fields = {"msg": msg, "kind": "overloaded", "type": "error", "retried": False}
-            if op:
-                fields["op"] = op
-            row = logs.line(event(fields))
-            self.assertEqual(row["log"]["kind"], "overloaded", msg)
-            self.assertEqual(row["log"].get("op"), op, msg)
-        odd = logs.line(event({"msg": "mesh.authority.unavailable", "op": "member_9f3a2b1c7d", "kind": "reset"}))
-        self.assertEqual(odd["log"]["op"], "other")
 
     def test_a_create_trace_keeps_why_it_ran_as_a_fixed_word(self):
         """cmux-vm's create queue (3 slots, development and staging) refused 61 of 69 creates 2026-11-28 01:36-01:48Z;
@@ -1114,16 +931,6 @@ class NeverBoundTests(unittest.TestCase):
                  # Production messages carry their module's prefix (vmapi/CloudProvider.ts unavailable).
                  ("VM API: restore snapshot is missing", "VM API: restore snapshot is missing"),
                  ("VM API: HTTP 503 (busy) secret-tenant-words", "VM API: HTTP 503"),
-                 # vmapi/CloudProvider.ts transientCause: the fixed tag and its budget or dependency name stay.
-                 ("VM API: HTTP 429: QuotaExceeded (rate)", "VM API: HTTP 429: QuotaExceeded (rate)"),
-                 ("VM API: HTTP 429: QuotaExceeded (capacity)", "VM API: HTTP 429: QuotaExceeded (capacity)"),
-                 ("VM API: HTTP 429: QuotaExceeded", "VM API: HTTP 429: QuotaExceeded"),
-                 ("VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))",
-                  "VM API: HTTP 503: ServiceUnavailable (vm-provider.createVm (no response))"),
-                 ("VM API: HTTP 503: ServiceUnavailable (database.ownership.record)",
-                  "VM API: HTTP 503: ServiceUnavailable (database.ownership.record)"),
-                 ("VM API: HTTP 503: ServiceUnavailable (secret tenant words)", "VM API: HTTP 503"),
-                 ("VM API: HTTP 429: QuotaExceeded (rate) " + VM, "VM API: HTTP 429"),
                  ("VM API: boot image img_secret-tenant-words is not listed yet",
                   "VM API: boot image is not listed yet"),
                  ("VM API network: unconfirmed mesh ACL apply", "VM API network: unconfirmed mesh ACL apply"),
@@ -1260,15 +1067,6 @@ class IdleKeptTests(unittest.TestCase):
         self.assertIsNone(logs.window_needle(["cloud.idle.kept", "workload"]))
         self.assertIsNone(logs.window_needle(["hunter2 secret"]))
 
-    def test_a_piece_of_an_own_error_phrase_is_a_window_needle(self):
-        # Staging 2026-11-29: the phrase matched only after the 20,000-event cap read a sampled 0 (hq#41390-41393).
-        self.assertEqual(logs.window_needle(["tenant read did not answer"]), "tenant read did not answer")
-        self.assertEqual(logs.window_needle(["the personal VM tenant is still being confirmed"]),
-                         "the personal VM tenant is still being confirmed")
-        self.assertIsNone(logs.window_needle(["did not"]))
-        self.assertIsNone(logs.window_needle(["tenant read did not answer", "retry"]))
-        self.assertIsNone(logs.window_needle(["tenant read hunter2 secret"]))
-
 
 class QueryTests(unittest.TestCase):
     def test_the_query_filters_on_the_chosen_service_in_the_shared_account(self):
@@ -1391,9 +1189,7 @@ class TeamOfTests(unittest.TestCase):
         self.assertNotIn(VM, public)
         self.assertNotIn(TEAM, json.dumps([header, rows]))
 
-    def test_none_or_several_teams_publish_the_machine_read(self):
-        """Run 46216484085 (2026-11-29): a 1-minute team_of read named 0 teams, exited 1 and showed on NOW as a base
-        red of feat-cmux-next; the machine's own lines, already fetched, are the read instead."""
+    def test_none_or_several_teams_refuse_before_a_team_query(self):
         cases = {
             "none": [event({"msg": LISTED, "machine": VM})],
             "several": [event({"msg": LISTED, "machine": VM, "team": TEAM}),
@@ -1405,14 +1201,11 @@ class TeamOfTests(unittest.TestCase):
             with self.subTest(case=name):
                 code, out, query, up = run_main(self.args("team_of:" + VM),
                                                 response={"result": {"events": {"events": events}}})
-                self.assertEqual(code, 0)
-                self.assertNotIn(VM, out)
+                self.assertIsInstance(code, SystemExit)
+                self.assertIn("not one", str(code))
+                self.assertNotIn(VM, str(code))
                 self.assertEqual(query.call_count, 1)
-                header = up.call_args.args[1]
-                self.assertEqual(header["id_kind"], "vm")
-                self.assertEqual(header["id"], logs.base.tag(VM))
-                self.assertEqual(header["team_of"], logs.base.tag(VM))
-                self.assertNotEqual(header["team_of_teams"], 1)
+                up.assert_not_called()
 
     def test_refuses_on_cmux_vm_and_bad_forms(self):
         for ident, service in (("team_of:" + VM, VM_STAGING), ("team_of:" + TEAM, STAGING), ("team_of:", STAGING)):
@@ -1429,191 +1222,6 @@ class TeamOfTests(unittest.TestCase):
         self.assertNotIn("teams", head)
         head, _ = logs.publish([own], [LISTED], TEAM)
         self.assertNotIn("teams", head)
-
-
-class CountTests(unittest.TestCase):
-    """`count`: whole days of one msg's events in chunks, by day and fixed fields, no id (2026-11-29)."""
-
-    DAY = 86_400_000
-    T0 = 1795392000000  # 2026-11-23T00:00:00Z
-
-    def carrier(self, ts, site, eid):
-        e = event({"msg": "cloud.carrier.delete", "team": TEAM, "machine": VM, "site": site,
-                   "at": "at Reaper.reapOne (src/server/machines/Reaper.ts:239:9) < at run (x.ts:1:1)"}, status=200)
-        e["timestamp"] = ts
-        e["$metadata"]["id"] = eid
-        return e
-
-    def test_chunks_cover_the_range_end_to_end(self):
-        chunks = logs.count_chunks(self.T0, self.T0 + 7 * self.DAY)
-        self.assertEqual(len(chunks), 28)
-        self.assertEqual(chunks[0][0], self.T0)
-        self.assertEqual(chunks[-1][1], self.T0 + 7 * self.DAY)
-        self.assertTrue(all(a[1] == b[0] for a, b in zip(chunks, chunks[1:])))
-        self.assertEqual(logs.count_chunks(0, 90 * 60_000, minutes=60), [(0, 3_600_000), (3_600_000, 5_400_000)])
-
-    def test_a_full_chunk_is_halved_until_it_fits_or_reaches_the_floor(self):
-        calls = []
-
-        def read(a, b, needle):
-            calls.append((a, b))
-            return [{"x": a}], b - a <= 90 * 60_000
-        events, reads, cut = logs.fetch_split(read, 0, 6 * 3_600_000, "cloud.carrier.delete")
-        self.assertEqual(cut, 0)
-        self.assertEqual(reads, len(calls))
-        fitting = [c for c in calls if c[1] - c[0] <= 90 * 60_000]
-        self.assertEqual(sum(b - a for a, b in fitting), 6 * 3_600_000)
-        # A cut read's events are dropped, not kept beside its halves': each event is counted once.
-        self.assertEqual(len(events), len(fitting))
-        _, _, cut = logs.fetch_split(lambda a, b, n: ([], False), 0, 20 * 60_000, "x", min_ms=5 * 60_000)
-        self.assertEqual(cut, 4)
-
-    def test_count_groups_by_day_and_site_with_no_id_and_drops_edge_duplicates(self):
-        evs = [self.carrier(self.T0 + 10, "destroy", "a"), self.carrier(self.T0 + 20, "destroy", "b"),
-               self.carrier(self.T0 + 20, "destroy", "b"), self.carrier(self.T0 + self.DAY + 5, "reap", "c")]
-        other = event({"msg": "cloud.carrier.delete_failed_x", "team": TEAM}, status=200)
-        other["$metadata"]["id"] = "d"
-        path = event_file({"service": PROD, "id": "count", "needles": "cloud.carrier.delete", "days": "2",
-                           "start": "2026-11-23T00:00:00Z"})
-        try:
-            code, out, query, upload = run_main(["--from", "2026-11-28T10:00:00Z", "--from-event", path],
-                                                response={"result": {"events": {"events": evs + [other]}}})
-        finally:
-            os.unlink(path)
-        self.assertEqual(code, 0)
-        # 2 days in 6-hour chunks, each answered complete (5 events < 1000): 8 reads, every one asking the msg.
-        self.assertEqual(query.call_count, 8)
-        self.assertEqual({c.kwargs["needle"] for c in query.call_args_list}, {"cloud.carrier.delete"})
-        self.assertEqual(query.call_args_list[0].args[2], self.T0)
-        self.assertEqual(query.call_args_list[-1].args[3], self.T0 + 2 * self.DAY)
-        _, header, rows = upload.call_args.args
-        self.assertEqual((header["id_kind"], header["id"], header["range_utc"]), ("count", "count",
-                                                                              ["2026-11-23T00:00:00Z", 2]))
-        self.assertEqual(header["per_needle"]["cloud.carrier.delete"],
-                         {"events": 3, "other_text": 1, "reads": 8, "chunks_cut": 0})
-        self.assertEqual(header["by_day"], {"cloud.carrier.delete": {"2026-11-23": 2, "2026-11-24": 1}})
-        self.assertEqual(sorted((r["day"], r["site"], r["n"]) for r in rows),
-                         [("2026-11-23", "destroy", 2), ("2026-11-24", "reap", 1)])
-        self.assertEqual(rows[0]["callers"], "Reaper.reapOne < run")
-        self.assertFalse(header["truncated"])
-        text = json.dumps(rows) + json.dumps(header) + out
-        for leak in (TEAM, VM, logs.base.tag(TEAM), logs.base.tag(VM)):
-            self.assertNotIn(leak, text)
-        self.assertEqual(set(json.loads(out)), {"row_count", "pointer"})
-
-    def test_count_sums_the_agent_reapers_deletes(self):
-        def report(n):
-            e = event(f'timestamp=2026-11-28T21:10:01.000Z level=INFO fiber=#3 message="cmux-vm agent reaper" '
-                      f'agentKeys=1 vmsDeleted={n} identitiesRevoked=0 failures=0', status=200)
-            e["timestamp"] = self.T0 + n
-            e["$metadata"]["id"] = f"r{n}"
-            return e
-        path = event_file({"service": VM_PROD, "id": "count", "needles": "cmux-vm agent reaper", "days": "1",
-                           "start": "2026-11-23T00:00:00Z"})
-        try:
-            code, _, _, upload = run_main(["--from-event", path],
-                                          response={"result": {"events": {"events": [report(2), report(3)]}}})
-        finally:
-            os.unlink(path)
-        self.assertEqual(code, 0)
-        _, _, rows = upload.call_args.args
-        self.assertEqual(len(rows), 1)
-        self.assertEqual((rows[0]["n"], rows[0]["sums"]["vmsDeleted"], rows[0]["sums"]["agentKeys"]), (2, 5, 2))
-
-    def test_count_covers_every_delete_paths_msg(self):
-        # interim coordinator 2026-11-29: the count must cover each delete path's line.
-        for needle in ("machine.reaped", "cloud.machine.test_reaped", "cloud.machine.evicted", "machine.reap_stranded",
-                       "cloud.carrier.delete", "cmux-vm agent reaper", "turn machine deleted"):
-            self.assertTrue(logs.count_needle_ok(needle), needle)
-        evicted = event({"level": "warn", "event": "cloud.machine.evicted", "stream": "team-object-1", "team": TEAM,
-                         "machine": VM, "reason": "idle", "evict_at": 1, "archive": None}, status=200)
-        stranded = event({"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty", "team": TEAM, "machine": VM,
-                          "vm": "vm_provider_1"}, status=200)
-        head, rows = logs.count_totals({"cloud.machine.evicted": ([evicted], 1, 0),
-                                        "machine.reap_stranded": ([stranded], 1, 0)}, 1)
-        self.assertEqual(head["per_needle"]["cloud.machine.evicted"]["events"], 1)
-        self.assertEqual(head["per_needle"]["machine.reap_stranded"]["events"], 1)
-        got = {r["needle"]: {k: v for k, v in r.items() if k not in ("day", "needle", "n")} for r in rows}
-        self.assertEqual(got["cloud.machine.evicted"], {"event": "cloud.machine.evicted", "reason": "idle"})
-        self.assertEqual(got["machine.reap_stranded"], {"msg": "machine.reap_stranded", "mode": "warn", "why": "dirty"})
-
-    def test_count_splits_delete_lines_by_owner_kind_with_no_ids(self):
-        # interim coordinator 2026-11-29: split each 7-day count line into our machines and customers', with no ids.
-        def evicted(kind, machine):
-            return event({"level": "warn", "event": "cloud.machine.evicted", "stream": "team-object-1", "team": TEAM,
-                          "machine": machine, "reason": "failed_create", "evict_at": 1, "archive": None,
-                          **({"owner_kind": kind} if kind is not None else {})}, status=200)
-        lines = [evicted("user", VM), evicted("user", "vm_other"), evicted("ours", VM), evicted("Acme Corp", VM),
-                 evicted(None, VM)]
-        _, rows = logs.count_totals({"cloud.machine.evicted": (lines, 1, 0)}, 1)
-        got = {r.get("owner_kind"): r["n"] for r in rows}
-        self.assertEqual(got, {"user": 2, "ours": 1, "other": 1, None: 1})
-        text = json.dumps(rows)
-        for secret in (TEAM, VM, "vm_other", "Acme"):
-            self.assertNotIn(secret, text)
-
-    def test_count_splits_carrier_and_reaper_deletes_by_owner_kind_with_no_ids(self):
-        # Leo, 2026-11-29: "damn we cant be having machines vanish esp from users..."; reapOne's machine.reaped and the
-        # carrier's delete lines carry owner_kind too (cmux-platform lane/reap-carrier-owner-kind).
-        def line(msg, kind, machine, site=None):
-            return event({"msg": msg, "team": TEAM, "machine": machine, "expiresAt": 1,
-                          **({"site": site} if site else {}), **({"owner_kind": kind} if kind is not None else {})},
-                         status=200)
-        reaped = [line("machine.reaped", "user", VM), line("machine.reaped", "ours", "vm_other"),
-                  line("machine.reaped", "Acme Corp", VM), line("machine.reaped", None, VM)]
-        deletes = [line("cloud.carrier.delete", "ours", VM, "destroy"),
-                   line("cloud.carrier.delete", "ours", "vm_other", "destroy"),
-                   line("cloud.carrier.delete", "user", VM, "size_mismatch"),
-                   line("cloud.carrier.delete", None, VM, "destroy")]
-        _, rows = logs.count_totals({"machine.reaped": (reaped, 1, 0), "cloud.carrier.delete": (deletes, 1, 0)}, 1)
-        got = {(r["needle"], r.get("site"), r.get("owner_kind")): r["n"] for r in rows}
-        self.assertEqual(got, {("machine.reaped", None, "user"): 1, ("machine.reaped", None, "ours"): 1,
-                               ("machine.reaped", None, "other"): 1, ("machine.reaped", None, None): 1,
-                               ("cloud.carrier.delete", "destroy", "ours"): 2,
-                               ("cloud.carrier.delete", "size_mismatch", "user"): 1,
-                               ("cloud.carrier.delete", "destroy", None): 1})
-        text = json.dumps(rows)
-        for secret in (TEAM, VM, "vm_other", "Acme"):
-            self.assertNotIn(secret, text)
-
-    def test_count_splits_stranded_holds_into_git_and_histories_with_no_ids_or_paths(self):
-        # Leo, 2026-11-25: "what if data gets stranded?"; RFD 0218 step 1 needs VMs held, git vs histories.
-        def line(git, histories, why="stranded", machine=VM):
-            body = {"msg": "machine.reap_stranded", "mode": "warn", "why": why, "team": TEAM, "machine": machine,
-                    "vm": machine}
-            if git is not None:
-                body.update(count=git + histories, git=git, histories=histories,
-                            paths=["/home/user/.claude/projects/secret-project/a.jsonl"])
-            return event(body, status=200)
-        lines = [line(0, 3), line(0, 5, machine="vm_other"), line(2, 0), line(1, 4), line(None, None, "no_answer")]
-        _, rows = logs.count_totals({"machine.reap_stranded": (lines, 1, 0)}, 1)
-        got = {(r.get("why"), r.get("has_git"), r.get("has_histories")): (r["n"], r.get("sums", {}).get("histories")) for r in rows}
-        self.assertEqual(got, {("stranded", False, True): (2, 8), ("stranded", True, False): (1, 0),
-                               ("stranded", True, True): (1, 4), ("no_answer", None, None): (1, None)})
-        text = json.dumps(rows)
-        for secret in (TEAM, VM, "vm_other", "secret-project"):
-            self.assertNotIn(secret, text)
-
-    def test_count_refuses_free_text_needles_and_more_than_seven_days(self):
-        for inputs, want in (({"needles": "hunter2 words"}, "msg literals"),
-                             ({"needles": "machine.reaped", "days": "8"}, "days: 1-7"),
-                             ({"needles": "machine.reaped", "days": "x"}, "days: 1-7")):
-            path = event_file({"service": PROD, "id": "count", **inputs})
-            try:
-                code, _, query, upload = run_main(["--from-event", path])
-            finally:
-                os.unlink(path)
-            self.assertRegex(str(code), want)
-            query.assert_not_called()
-            upload.assert_not_called()
-
-    def test_the_workflow_takes_days_and_gives_a_count_time(self):
-        with open(WORKFLOW) as f:
-            text = f.read()
-        self.assertRegex(text, r"(?m)^      days:\n")
-        self.assertNotIn("inputs.days", text)
-        minutes = int(re.search(r"(?m)^    timeout-minutes: (\d+)$", text).group(1))
-        self.assertGreaterEqual(minutes, 30)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,5 @@
 public import AppKit
 import CmuxNextDesign
-import CmuxNextCompat
 
 /// Settings > Menus' row icons: `cmux-page://cmux.settings/symbol/<name>` answers the SF Symbol
 /// `name` as a black template PNG at twice the menu's point size, which the page tints with a CSS
@@ -19,13 +18,7 @@ public struct MenuSymbolImages {
     }
 
     /// The PNG of `name` at `weight`; nil for a name that is not an SF Symbol name or that macOS lacks.
-    /// The symbol drawn on the main actor (AppKit's symbol images live there), encoded off it (hang-watch 3cbda935f7).
-    public func png(_ name: String, weight: NSFont.Weight = .regular) async -> Data? {
-        await image(name, weight: weight)?.pngDataOffMain()
-    }
-
-    /// The symbol `name` drawn at twice the menu font's size.
-    public func image(_ name: String, weight: NSFont.Weight = .regular) -> CGImage? {
+    public func png(_ name: String, weight: NSFont.Weight = .regular) -> Data? {
         guard !name.isEmpty, name.allSatisfy({ $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == ".") }) else { return nil }
         let pointSize = NSFont.menuFont(ofSize: 0).pointSize * 2
         let configuration = NSImage.SymbolConfiguration(pointSize: pointSize, weight: weight)
@@ -40,6 +33,6 @@ public struct MenuSymbolImages {
         NSGraphicsContext.current = context
         image.draw(in: NSRect(origin: .zero, size: size))
         NSGraphicsContext.restoreGraphicsState()
-        return bitmap.cgImage
+        return bitmap.representation(using: .png, properties: [:])
     }
 }

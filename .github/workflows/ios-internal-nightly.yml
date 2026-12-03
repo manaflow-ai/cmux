@@ -54,8 +54,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # The archive prefers the dedicated minis (vars.CI_IOS_INTERNAL_RUNNER: one or
@@ -97,8 +97,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
 
       - name: Pick the dedicated mini while it can take the job, else an Xcode 27 fleet Mac
@@ -110,7 +110,7 @@ jobs:
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token }}
           DEDICATED_LABEL: ${{ vars.CI_IOS_INTERNAL_RUNNER }}
           # Where the archive goes when no online runner carries xcode-27.2 (the signer's Mac: its image has Xcode 27).
-          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }}
+          FALLBACK_MAC: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }}
         run: python3 scripts/ci/ios_internal_runner.py
 
   archive:
@@ -135,8 +135,6 @@ jobs:
       SHA: ${{ inputs.sha }}
       # Keep these paths in step with testflight-build.sh's source inputs. The
       # source review also reads string catalogs anywhere under the iOS tree.
-      # tests/test_ios_archive_inputs.py fails when a package plugin reads a
-      # repo file outside either list.
       ARCHIVE_PATHS: |
         /.gitmodules
         /.gitattributes
@@ -144,8 +142,6 @@ jobs:
         /scripts/select-ci-xcode.sh
         /scripts/ci/xcode-pins.txt
         /scripts/ci/ios_internal_builder.py
-        /scripts/ci/fleet-compilation-cache.sh
-        /scripts/ci/lib/fleet-cache-fallback.sh
         /scripts/cmux-next/check-app-store-rules.py
         /cmux-next-ios/
         !/cmux-next-ios/verify/**
@@ -162,8 +158,6 @@ jobs:
         /skills/
         /mux/
         /samples/
-        /scripts/cmux-next/gen-device-glyph-swift.py
-        /webviews/src/ui/deviceGlyphKinds.json
       # The dedicated mini keeps ~/cmux-mobile-builds/.cache (xcframework, cargo,
       # SwiftPM) warm between builds; a fallback Mac builds under its temp.
       HOSTED_FALLBACK: ${{ !(needs.pick-archive-runner.outputs.attempt == format('{0}', github.run_attempt) && needs.pick-archive-runner.outputs.dedicated != '') }}
@@ -180,12 +174,6 @@ jobs:
 
       # Use only objects from the managed mirror. Each job owns a new Git
       # directory and its own shallow pack, even if the mirror is replaced.
-      # A just-pushed commit the mirror lacks (run 46341555105: dispatched 25 s
-      # after the push) takes its commit and trees from GitHub (1 s) and every
-      # blob the mirror has from the mirror, so checkout asks GitHub only for
-      # the blobs this commit changed (was 126 s of lazy blob fetches). The
-      # mirror is a temporary alternate during checkout only; its blobs are
-      # then copied into the job's own pack and the alternate removed.
       - name: Checkout from the verified fleet mirror
         id: kept
         if: runner.environment == 'self-hosted'
@@ -193,68 +181,29 @@ jobs:
         continue-on-error: true
         env:
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
-          # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           mirror="${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"
           if [[ -L "$mirror" || -L "$mirror/objects" || ! -d "$mirror/objects" ||
                 ! -f "$mirror/HEAD" || ! -f "$mirror/glaeda-verified" ||
-                -e "$mirror/glaeda-repair-pending" || -e "$mirror/shallow" ]]; then
+                -e "$mirror/glaeda-repair-pending" || -e "$mirror/shallow" ]] ||
+                ! git --git-dir="$mirror" cat-file -e "$SHA^{commit}" 2>/dev/null; then
             echo "No verified local source for $SHA"
             exit 0
           fi
           src=$(mktemp -d "$RUNNER_TEMP/ios-archive.XXXXXX")
           git init -q "$src"
           cd "$src"
+          git remote add origin "$mirror"
+          git config remote.origin.uploadpack "git -c uploadpack.allowFilter=true -c uploadpack.allowAnySHA1InWant=true upload-pack"
+          git config remote.origin.promisor true
+          git config remote.origin.partialclonefilter blob:none
           git sparse-checkout set --no-cone --stdin <<< "$ARCHIVE_PATHS"
-          if git --git-dir="$mirror" cat-file -e "$SHA^{commit}" 2>/dev/null; then
-            git remote add origin "$mirror"
-            git config remote.origin.promisor true
-            git config remote.origin.partialclonefilter blob:none
-            git config remote.origin.uploadpack "git -c uploadpack.allowFilter=true -c uploadpack.allowAnySHA1InWant=true upload-pack"
-            git fetch --no-recurse-submodules \
-              --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
-            git checkout -q --detach "$SHA"
-            git config --unset remote.origin.uploadpack
-          else
-            echo "The mirror lacks $SHA: commit and trees from GitHub, blobs from the mirror"
-            git remote add origin "$REPO_URL"
-            git config remote.origin.promisor true
-            git config remote.origin.partialclonefilter blob:none
-            auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 | tr -d '\n')"
-            gh=(git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=30
-                -c "http.https://github.com/.extraheader=$auth")
-            fetched=""
-            for wait in 0 5; do
-              sleep "$wait"
-              if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 45 "${gh[@]}" fetch --no-tags --no-recurse-submodules \
-                   --depth=1 --filter=blob:none origin "$SHA"; then
-                fetched=1
-                break
-              fi
-            done
-            [ -n "$fetched" ] || { echo "could not fetch $SHA from GitHub"; exit 1; }
-            alternates="$src/.git/objects/info/alternates"
-            trap 'rm -f "$alternates"' EXIT
-            printf '%s\n' "$(cd "$mirror/objects" && pwd -P)" > "$alternates"
-            # Blobs in the mirror resolve locally; GitHub sends only the rest.
-            perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 100 "${gh[@]}" checkout -q --detach "$SHA"
-            needed=$(git ls-files -s -t | awk '$1 == "H" && $2 != "160000" { print $3 }' | sort -u)
-            rm -f "$alternates"
-            # Copy the checked-out blobs the mirror holds into this job's pack.
-            printf '%s\n' "$needed" | git --git-dir="$mirror" cat-file --batch-check='%(objectname) %(objecttype)' |
-              awk '$2 == "blob" { print $1 }' |
-              git --git-dir="$mirror" pack-objects --stdout -q --window=0 |
-              git index-pack --stdin > /dev/null
-            missing=$(printf '%s\n' "$needed" | GIT_NO_LAZY_FETCH=1 git cat-file --batch-check | grep -c ' missing$' || true)
-            [ "$missing" = 0 ] || { echo "$missing checked-out blobs are not in the job's own objects"; exit 1; }
-            echo "Took $(git --git-dir="$mirror" cat-file --batch-check <<< "$needed" | grep -vc ' missing$' || true) of $(wc -l <<< "$needed" | tr -d ' ') blobs from the mirror"
-          fi
-          [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" &&
-             ! -e "$src/.git/objects/info/alternates" ]]
+          git fetch \
+            --no-tags --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"
+          git checkout -q --detach "$SHA"
+          [[ "$(git rev-parse HEAD)" == "$SHA" && ! -e "$mirror/glaeda-repair-pending" ]]
+          git config --unset remote.origin.uploadpack
           git remote set-url origin "$REPO_URL"
           echo "directory=$src" >> "$GITHUB_OUTPUT"
 
@@ -276,9 +225,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # macOS has no coreutils timeout (run 46372386099 on glaeda-5: "timeout:
-          # command not found", so every fetch failed at once); perl's alarm bounds it.
-          command -v timeout >/dev/null || timeout() { perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$@"; }
           src="$GITHUB_WORKSPACE/${{ steps.source.outputs.remote }}"
           cd "$src"
           git init -q .
@@ -291,7 +237,7 @@ jobs:
               echo "::warning::fetch of $SHA stalled or failed; asking again in $wait s"
               sleep "$wait"
             fi
-            if perl -e 'alarm shift; exec @ARGV or die "exec: $!"' 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
+            if timeout 600 git -c protocol.version=2 -c http.lowSpeedLimit=1 -c http.lowSpeedTime=60 \
                  -c "http.https://github.com/.extraheader=$auth" \
                  fetch --no-tags --prune --no-recurse-submodules --depth=1 --filter=blob:none origin "$SHA"; then
               fetched=1
@@ -368,8 +314,6 @@ jobs:
         timeout-minutes: 40
         env:
           CMUX_INTERNAL_SPARSE_ARCHIVE: '1'
-          # Xcode's compilation cache (testflight-build.sh): the fleet CAS on a fleet Mac. On unless repo variable IOS_INTERNAL_COMPILATION_CACHE=0 (unset reads '1'; a bare unset var compares equal to '0').
-          CMUX_MOBILE_COMPILATION_CACHE: ${{ (vars.IOS_INTERNAL_COMPILATION_CACHE || '1') == '0' && '0' || '1' }}
           MARKETING: ${{ steps.stamp.outputs.marketing }}
           BUILD_NUMBER: ${{ steps.stamp.outputs.build_number }}
         run: |
@@ -377,12 +321,10 @@ jobs:
           root="$HOME/cmux-mobile-builds"
           [ "$HOSTED_FALLBACK" != true ] || root="$RUNNER_TEMP/cmux-mobile-builds"
           export CMUX_MOBILE_BUILDS_ROOT="$root"
-          # Hosted fallback jobs use a disposable build root. Keep Swift package clones and the local
-          # compilation cache under the runner's home so repeated INTERNAL archives do not fetch the same
-          # pins from GitHub or recompile cold: a CAS under $RUNNER_TEMP is wiped after every job.
+          # Hosted fallback jobs use a disposable build root. Keep Swift package clones under the
+          # runner's home so repeated INTERNAL archives do not fetch the same pins from GitHub.
           if [ "$HOSTED_FALLBACK" = true ]; then
             export CMUX_MOBILE_SPM_CACHE="$HOME/Library/Caches/cmux-mobile-internal/spm"
-            export CMUX_MOBILE_COMPILATION_CACHE_DIR="$HOME/Library/Caches/cmux-mobile-internal/compilation-cache"
           fi
           cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" --unsigned --no-asc \
             --marketing-version "$MARKETING" --build-number "$BUILD_NUMBER"
@@ -414,23 +356,8 @@ jobs:
         with:
           name: cmux-mobile-internal-archive-${{ github.run_id }}
           path: ${{ runner.temp }}/handoff/
-          retention-days: 3  # retention-class: report
+          retention-days: 3
           if-no-files-found: error
-          compression-level: 0  # the archive is already a ditto zip; deflating it again cost ~10 s
-
-      # The signer's wait learns from this marker that no archive is coming (it reads no job list). A cancelled
-      # job posts it too, or the signer holds its Mac to the 90 min deadline.
-      - name: Tell the signer no archive is coming
-        if: failure() || cancelled()
-        run: echo "failed" > "$RUNNER_TEMP/archive-failed.txt"
-
-      - name: Hand the failure to the signer
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cnx-ios-internal-archive-failed-${{ github.run_id }}
-          path: ${{ runner.temp }}/archive-failed.txt
-          retention-days: 3  # retention-class: report
 
       - name: Clear the hand-off and checkout copies
         if: always()
@@ -526,7 +453,7 @@ jobs:
           # feat-cmux-next's history without blobs, not fetch-depth 0's every
           # branch and tag (205 s of this job, job 141000547805); then the build's commit.
           scripts/ci/fetch_branch_history.sh feat-cmux-next
-          git fetch --no-recurse-submodules -q --no-tags --filter=blob:none origin "$SHA"
+          git fetch -q --no-tags --filter=blob:none origin "$SHA"
           mkdir -p "$RUNNER_TEMP/notes"
           python3 -I scripts/ci/ios_internal_notes.py notes --sha "$SHA" --base "$BASE" --asc-ref "$ASC_REF" \
             --out "$RUNNER_TEMP/notes/what-to-test.txt"
@@ -537,37 +464,16 @@ jobs:
         with:
           name: cnx-ios-internal-notes-${{ github.run_id }}
           path: ${{ runner.temp }}/notes/what-to-test.txt
-          retention-days: 3  # retention-class: report
+          retention-days: 3
           if-no-files-found: ignore
 
-      # The signer's wait learns from this marker that no note is coming (it reads no job list).
-      - name: Tell the signer no note is coming
-        if: failure() || cancelled()
-        timeout-minutes: 1
-        continue-on-error: true
-        run: echo "failed" > "$RUNNER_TEMP/note-failed.txt"
-
-      - name: Hand the failure to the signer
-        if: failure() || cancelled()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: cnx-ios-internal-notes-failed-${{ github.run_id }}
-          path: ${{ runner.temp }}/note-failed.txt
-          retention-days: 3  # retention-class: report
-
-  # The signer starts with the run, not after the archive: its Blacksmith queue (0.4-2 min) and
-  # setup (checkout, Xcode, asc, key, certificate, profiles: ~35 s) overlap the archive build, and
-  # "Wait for the archive" returns once the archive job's hand-off step has uploaded it (runs
-  # 46232340084, 46233472511, 2026-11-29). Signing still happens only here, on the ephemeral
-  # signer with the release environment; the archive job still holds no secret.
   upload:
     name: Sign, validate, upload to cmux INTERNAL
-    if: ${{ !cancelled() && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'cmux-mac' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
-    timeout-minutes: 120  # waits out the archive job (90) before its own 30
+    needs: [archive, notes]
+    if: ${{ !cancelled() && needs.archive.result == 'success' && github.repository == 'manaflow-ai/cmux' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/rc/cnx-ios-builder' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.MACOS_RUNNER_26 || 'blacksmith-6vcpu-macos-26' }} # ephemeral signer (Blacksmith is trusted like hosted); the signing key stays off owned machines
+    timeout-minutes: 75
     environment: release
-    permissions:
-      contents: read
     outputs:
       marketing: ${{ steps.upload.outputs.marketing }}
       build_number: ${{ steps.upload.outputs.build_number }}
@@ -606,7 +512,7 @@ jobs:
       - name: Fetch the built commit
         run: |
           set -euo pipefail
-          git fetch --no-recurse-submodules --no-tags --depth=1 origin "$SHA"
+          git fetch --no-tags --depth=1 origin "$SHA"
           git cat-file -e "$SHA^{commit}"
 
       - name: Check the builder branch carries the signing script
@@ -627,21 +533,6 @@ jobs:
 
       - name: Install asc
         run: brew list asc >/dev/null 2>&1 || brew install asc
-
-      # Reads this run's artifact list every 5 s; returns when the archive artifact is finalized, fails on
-      # the archive job's failure marker. The note then gets 90 s. Before the key and the certificate, so
-      # the keychain's idle lock starts after the wait. A JavaScript step, so the wait has the job's
-      # runtime token (the artifact service download-artifact uses, outside the repository's shared REST
-      # budget; run 46284261962 lost 20 min to HTTP 403 job-list reads), and no REST read at all.
-      # github-script hands its environment to the child process only, never to $GITHUB_ENV, and no
-      # signing material exists yet.
-      - name: Wait for the archive
-        timeout-minutes: 90
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
-        with:
-          script: |
-            const run = require('child_process').spawnSync('python3', ['-I', 'scripts/ci/ios_internal_wait_handoff.py', '--deadline-minutes', '88'], {stdio: 'inherit'})
-            if (run.status !== 0) core.setFailed(`ios_internal_wait_handoff.py exited ${run.status ?? run.signal}`)
 
       - name: Download the archive
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -734,11 +625,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/archive"
           ditto -x -k "$RUNNER_TEMP/handoff/CmuxMobileApp.xcarchive.zip" "$RUNNER_TEMP/archive"
           # Nightlies: internal testers only. `submittable`: a build App Review may take.
-          # An internal upload skips the separate altool --validate-app (41-64 s): the upload
-          # runs Apple's same validation. A submittable build still validates first.
           reach=(--internal-only)
           [ "$SUBMITTABLE" != true ] || reach=(--submittable)
-          [ "$SUBMITTABLE" = true ] || reach+=(--skip-validate)
           CMUX_MOBILE_BUILDS_ROOT="$RUNNER_TEMP/cmux-mobile-builds" cmux-next-ios/scripts/testflight-build.sh --ref "$SHA" \
             --from-archive "$RUNNER_TEMP/archive/CmuxMobileApp.xcarchive" --upload "${reach[@]}" \
             --what-to-test "$(cat "$RUNNER_TEMP/what-to-test.txt")"
@@ -777,7 +665,7 @@ jobs:
         with:
           name: cmux-internal-submission-ipa-${{ github.run_id }}
           path: ${{ runner.temp }}/submission-ipa/CmuxMobileApp.ipa
-          retention-days: 3  # retention-class: report
+          retention-days: 14
           if-no-files-found: error
 
       - name: Keep the manifest and logs
@@ -785,7 +673,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: cmux-mobile-internal-${{ github.run_id }}
-          retention-days: 3  # retention-class: report
+          retention-days: 3
           path: |
             ${{ runner.temp }}/cmux-mobile-builds/*-testflight/MANIFEST.md
             ${{ runner.temp }}/cmux-mobile-builds/*-testflight/ExportOptions.plist
@@ -826,7 +714,6 @@ jobs:
       ASC_API_ISSUER_ID: ${{ secrets.ASC_API_ISSUER_ID }}
       ASC_API_KEY_P8_BASE64: ${{ secrets.ASC_API_KEY_P8_BASE64 }}
       GLAEDA_ROUTE_APP_KEY: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
-      CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
 
   # The receipt ios-internal-submit.yml refuses to submit without: written only
   # when the gate judged this run's commit and IPA with no blocker.
@@ -859,5 +746,5 @@ jobs:
         with:
           name: cmux-internal-submission-receipt-${{ github.run_id }}
           path: ${{ runner.temp }}/receipt/submission.json
-          retention-days: 3  # retention-class: report
+          retention-days: 14
           if-no-files-found: error

@@ -31,6 +31,6 @@ where
         .map(|name| (*name).clone())
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "default_harness_auto_default_tests.rs"]
 mod auto_default_tests;

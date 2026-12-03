@@ -587,10 +587,6 @@ impl FrameLink for SecureLink {
     async fn close(&self) -> Result<(), LinkError> {
         self.inner.close().await
     }
-
-    fn closed_by(&self) -> Option<String> {
-        self.inner.closed_by()
-    }
 }
 
 impl SecureLink {
@@ -823,11 +819,9 @@ pub(crate) async fn verify_secure_link(
     if prelude.name != HANDSHAKE_NAME {
         return Err(CryptoError::BadPrelude("unexpected handshake name".into()));
     }
-    // hq RFD 0224: a client inside this build's range is served; one outside it gets the typed
-    // `version.incompatible`, naming the side to update, never a bare "bad prelude".
-    cmux_remote_protocol::ProtocolRange::ours()
-        .negotiate(cmux_remote_protocol::ProtocolRange::exactly(prelude.protocol))
-        .map_err(CryptoError::VersionIncompatible)?;
+    if prelude.protocol != REMOTE_PROTOCOL_VERSION {
+        return Err(CryptoError::BadPrelude(format!("unsupported protocol {}", prelude.protocol)));
+    }
     validate_lanes(prelude.lane, &prelude.lanes)?;
 
     let invitation_secret =
@@ -1060,7 +1054,7 @@ async fn read_handshake(
     handshake: &mut snow::HandshakeState,
 ) -> Result<Vec<u8>, CryptoError> {
     let message =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
     if message.len() > NOISE_MAX_MESSAGE {
         return Err(CryptoError::PayloadTooLarge(message.len()));
     }
@@ -1080,12 +1074,6 @@ fn handshake_remote_static(handshake: &snow::HandshakeState) -> Result<[u8; 32],
         .ok_or(CryptoError::MissingRemoteStatic)
 }
 
-/// The link ended mid-handshake: [`CryptoError::UnexpectedEof`], naming who ended it when the
-/// transport says ([`FrameLink::closed_by`]: a relay's close code and reason).
-fn handshake_eof<L: FrameLink + ?Sized>(link: &L) -> CryptoError {
-    CryptoError::UnexpectedEof { closed_by: link.closed_by() }
-}
-
 async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoError> {
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
@@ -1095,7 +1083,7 @@ async fn send_bytes(link: &dyn FrameLink, encoded: Bytes) -> Result<(), CryptoEr
 
 async fn receive_bytes(link: &dyn FrameLink) -> Result<Bytes, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
     if encoded.len() > HANDSHAKE_PAYLOAD_MAX {
         return Err(CryptoError::PayloadTooLarge(encoded.len()));
     }
@@ -1111,7 +1099,7 @@ async fn receive_secure_json<T: for<'de> Deserialize<'de>>(
     link: &SecureLink,
 ) -> Result<T, CryptoError> {
     let encoded =
-        link.receive().await.map_err(CryptoError::LinkError)?.ok_or_else(|| handshake_eof(link))?;
+        link.receive().await.map_err(CryptoError::LinkError)?.ok_or(CryptoError::UnexpectedEof)?;
     serde_json::from_slice(&encoded).map_err(CryptoError::Json)
 }
 
@@ -1125,11 +1113,7 @@ pub enum CryptoError {
     BadPrelude(String),
     PayloadTooLarge(usize),
     MissingRemoteStatic,
-    /// The link ended before the handshake did; `closed_by` names who ended it when the
-    /// transport says (a relay circuit's close code and reason).
-    UnexpectedEof {
-        closed_by: Option<String>,
-    },
+    UnexpectedEof,
     DaemonKeyMismatch {
         expected: String,
         actual: String,
@@ -1144,8 +1128,6 @@ pub enum CryptoError {
     HandshakeTimeout {
         timeout: Duration,
     },
-    /// The client's remote protocol is outside this daemon's range (hq RFD 0224).
-    VersionIncompatible(cmux_remote_protocol::VersionIncompatible),
 }
 
 impl fmt::Display for CryptoError {
@@ -1163,12 +1145,7 @@ impl fmt::Display for CryptoError {
             Self::MissingRemoteStatic => {
                 formatter.write_str("Noise handshake omitted remote static key")
             }
-            Self::UnexpectedEof { closed_by: None } => {
-                formatter.write_str("link closed during handshake")
-            }
-            Self::UnexpectedEof { closed_by: Some(who) } => {
-                write!(formatter, "link closed during handshake: {who}")
-            }
+            Self::UnexpectedEof => formatter.write_str("link closed during handshake"),
             Self::DaemonKeyMismatch { expected, actual } => {
                 write!(formatter, "daemon key mismatch: expected {expected}, got {actual}")
             }
@@ -1185,21 +1162,26 @@ impl fmt::Display for CryptoError {
                  connection but never completed the cmux remote handshake",
                 timeout.as_millis()
             ),
-            Self::VersionIncompatible(refusal) => write!(
-                formatter,
-                "{}: {}",
-                refusal.code(),
-                refusal.message("the client", "the daemon")
-            ),
         }
     }
 }
 
-impl std::error::Error for CryptoError {}
+/// What a person does next after the host refused this device, from the host's words.
+fn unauthorized_next_step(message: &str) -> Option<&'static str> {
+    if message.contains("revoked") {
+        Some(
+            "the host's owner removed this device; ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
+        )
+    } else if message.contains("expired") || message.contains("already claimed") {
+        Some(
+            "ask for a new invitation (on the host: `cmux remote enroll create`), then join with `cmux remote connect --invite-file PATH`",
+        )
+    } else {
+        None
+    }
+}
 
-#[path = "crypto_next_step.rs"]
-mod next_step;
-use next_step::unauthorized_next_step;
+impl std::error::Error for CryptoError {}
 
 #[cfg(test)]
 #[path = "crypto_next_step_tests.rs"]

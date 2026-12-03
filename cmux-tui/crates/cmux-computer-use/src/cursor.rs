@@ -101,11 +101,6 @@ impl CursorEvent {
 /// Where cursor events go. The worker forwards them to its overlay.
 pub trait CursorSink: Send + Sync {
     fn show(&self, event: CursorEvent);
-    /// The platform window id `session` is currently targeting (e.g. a macOS
-    /// `CGWindowID`), or `None` for display-level / spotlight events. Overlays
-    /// use this to z-order directly above the target window (behind foreground
-    /// windows like cmux) and hide when the target is occluded or off-screen.
-    fn set_target_window(&self, _session: &str, _window_id: Option<&str>) {}
 }
 
 /// No overlay (headless, or the person turned the cursor off).
@@ -181,10 +176,6 @@ impl CursorSink for Lifecycle {
             self.preview.cursor(&event);
         }
         self.inner.show(event);
-    }
-
-    fn set_target_window(&self, session: &str, window_id: Option<&str>) {
-        self.inner.set_target_window(session, window_id);
     }
 }
 

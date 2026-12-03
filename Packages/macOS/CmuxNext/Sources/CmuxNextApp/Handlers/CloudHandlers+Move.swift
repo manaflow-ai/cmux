@@ -279,9 +279,13 @@ extension AppServices: CloudPlaceHost {
     func placeOnTurnEnded(_ handler: @escaping @MainActor (String) -> Void) { AgentTurnStateStore.shared.turnEndedObservers.append { session, _ in handler(session) } }
 
     /// The account, team and Cloud a new machine is made under now (as an Always grant is scoped, ``CloudMoveAsks``).
-    func placeIdentity() -> CloudPlaceIdentity? { CloudPlaceIdentity(signedIn: cloud.auth) }
+    func placeIdentity() -> CloudPlaceIdentity? {
+        let auth = cloud.auth
+        guard auth.isSignedIn else { return nil }
+        return CloudPlaceIdentity(user: auth.user?.id, team: auth.teamID, cloud: auth.configuration.apiBaseURL.absoluteString)
+    }
 
     func placeIdentityChangedReason() -> String { CloudMoveStrings.identityChanged }
-    func placeVerdict() async -> Data? { await QuitAgents.environment(self)?.hostPressure(deadline: .seconds(5)) } // timeout: one Auto pass's read; a slower daemon gives no verdict and the next tick asks again.
+    func placeVerdict() async -> Data? { await QuitAgents.environment(self)?.hostPressure(deadline: .seconds(5)) }
     func placeShadow(_ line: String) { QuitAgents.environment(self).map { CloudPlaceShadowLog.appendDetached(line, home: $0.home) } }
 }

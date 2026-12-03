@@ -155,6 +155,6 @@ fn git_init(
     init
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "project_new_tests.rs"]
 mod tests;

@@ -1021,9 +1021,6 @@ pub struct ResourceRow {
     pub bars: Option<Vec<f64>>,
 }
 
-/// Below this busiest CPU sample (cores) the history draws no bars.
-pub const QUIET_CPU: f64 = 0.05;
-
 /// The resource row for a report's total CPU (nil before the first sample) and the CPU of
 /// each sample since the card showed, newest last.
 pub fn resource_row(report: bool, cpu: Option<f64>, history: &[f64]) -> Option<ResourceRow> {
@@ -1038,10 +1035,8 @@ pub fn resource_row(report: bool, cpu: Option<f64>, history: &[f64]) -> Option<R
     } else {
         Tone::Secondary
     };
-    let busiest = history.iter().copied().fold(0.0f64, f64::max);
-    let peak = busiest.max(1.0);
-    // A quiet tab's bars are all 1 pt specks that read as a stray mark (#64979): draw none.
-    let bars = (busiest >= QUIET_CPU).then(|| history.iter().map(|v| v / peak).collect());
+    let peak = history.iter().copied().fold(0.0f64, f64::max).max(1.0);
+    let bars = (!history.is_empty()).then(|| history.iter().map(|v| v / peak).collect());
     Some(ResourceRow { tone, bars })
 }
 

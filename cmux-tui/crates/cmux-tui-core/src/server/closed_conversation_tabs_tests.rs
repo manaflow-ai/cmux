@@ -38,8 +38,8 @@ fn closed_conversation_tabs_negotiate_independently_and_keep_plain_browsers() {
     ] {
         let canonical = capabilities.contains(&"closed-conversation-tabs-v1");
         let (writer, outbound) = writer_with_outbound();
-        let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
-        mux.control_clients()
+        let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
+        mux.control_clients
             .set_info(
                 client,
                 None,

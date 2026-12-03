@@ -24,7 +24,7 @@ impl Hub {
         if self.shown(session) {
             return false;
         }
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         let Some(reason) = crate::protected_folders::restored_work_refusal(&cwd) else {
             return false;
         };
@@ -44,7 +44,7 @@ impl Hub {
         if !session.protected_hold.load(Ordering::SeqCst) {
             return None;
         }
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         let reason = crate::protected_folders::restored_work_refusal(&cwd)
             .unwrap_or_else(|| format!("{} is a guarded folder", cwd.display()));
         Some(crate::protocol::session::PersonHold { folder: cwd.display().to_string(), reason })

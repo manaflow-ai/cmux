@@ -25,7 +25,7 @@ impl Hub {
         // Auto reads memory and battery from this one object (RFD 0072), never its own sampler.
         let (verdict, power) =
             tokio::join!(Meter::shared().current(), crate::server::host_power::power());
-        let mut v = match verdict.as_ref().and_then(|v| serde_json::to_value(v).ok()) {
+        let mut v = match verdict.and_then(|v| serde_json::to_value(v).ok()) {
             Some(v) => v,
             None => {
                 json!({"host": Meter::shared().host(), "ok": null, "over": [], "warning": null})
@@ -56,7 +56,7 @@ impl Hub {
             turns += turn;
             processes += running;
             if turn + running > 0 {
-                top.push((running, turn, s.id.clone(), s.read_meta(|m| m.name.clone())));
+                top.push((running, turn, s.id.clone(), s.meta().name));
             }
         }
         top.sort_by_key(|t| std::cmp::Reverse((t.0, t.1)));
@@ -82,37 +82,14 @@ impl Hub {
                 obj.insert("mem_stall".into(), json!(stall));
             }
         }
-        // One gauge per pressure read above (RFD 0182 B10), for the app's one gauge component.
-        cmux_host_budget::gauges::with_gauges(&mut v);
         // The agents' own cores and memory (RFD 0072 piece 2), read off the runtime and at most
-        // once per `session_usage::MIN_INTERVAL`; then Auto on reserve judges them in shadow
-        // (RFD 0072 stage 1, `views/reserve_shadow.rs`): `reserve` says what it would move, nothing moves.
-        let judged = verdict;
-        // The agents' use (sampled every 3 s) and the reserve's judgment of it, reused for a
-        // second (`qos::Recent`): no blocking hop on most calls.
-        type Read = (Option<Value>, Option<Value>);
-        static READ: crate::qos::Recent<(), Read> =
-            crate::qos::Recent::new(crate::qos::STATUS_READ_KEEP);
-        let read = READ
-            .get((), move || {
-                let agents = crate::hub::session_usage::sample(roots);
-                let sample = Meter::shared().last_sample();
-                let reserve = super::reserve_shadow::judge_now(
-                    crate::store::now_ms(),
-                    sample.as_ref(),
-                    judged.as_ref(),
-                    &agents,
-                );
-                (serde_json::to_value(agents).ok(), reserve)
-            })
-            .await;
-        if let (Some(obj), Some((agents, reserve))) = (v.as_object_mut(), read) {
-            if let Some(agents) = agents {
-                obj.insert("agents".into(), agents);
-            }
-            if let Some(reserve) = reserve {
-                obj.insert("reserve".into(), reserve);
-            }
+        // once per `session_usage::MIN_INTERVAL`.
+        let agents = tokio::task::spawn_blocking(move || crate::hub::session_usage::sample(roots))
+            .await
+            .ok()
+            .and_then(|a| serde_json::to_value(a).ok());
+        if let (Some(obj), Some(agents)) = (v.as_object_mut(), agents) {
+            obj.insert("agents".into(), agents);
         }
         // The readings the shadow admission verdict uses beside the meter's
         // (`shadow_admission::local_readings`): `cpus`, `pressureAgeMs`, `load`,

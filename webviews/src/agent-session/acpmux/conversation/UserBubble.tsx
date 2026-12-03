@@ -66,7 +66,7 @@ import { readLinkedImage } from "../chips/host";
 import { useMessageScope } from "../chips/messageScope";
 import { useTranscriptReadOnly } from "./readOnly";
 
-/// A waiting steer swaps the hover actions for queue controls until delivery is accepted.
+/// A waiting steer replaces the hover actions with queue controls until delivery is accepted.
 export function UserBubble({
   row: given,
   text: givenText,
@@ -76,14 +76,16 @@ export function UserBubble({
   text: string;
   pending?: (actions: ReactNode, queued: QueuedActions) => ReactNode;
 }) {
-  // A video's frames and note went to the agent only; the bubble draws the video's tile. A Codex skill reads `/name`, not the sent `/$name` (slashCommands.ts withoutSkillDollars), in the bubble, Copy and editor; Retry sends it as it went.
-  // Only a skill in the chat's list reads so (skillWords.ts).
+  // A video's frames and their note went to the agent only; the bubble draws the video's tile. A
+  // Codex skill reads `/name` as typed, not `/$name` as sent (slashCommands.ts withoutSkillDollars):
+  // in the bubble, its Copy and its editor; Retry sends the prompt as it went.
+  // Only a skill of the chat's list reads so (skillWords.ts).
   const skills = useContext(SkillWordsContext);
   // A linked file's note ("Attached file: …") went to the agent only too (userBubbleModel.ts).
   const row = useMemo(() => shownSkills(withoutFileNotes(withoutVideoFrames(given)), skills), [given, skills]);
   // Read before the frames go: a video's note and first frame are its tile (sentVideos.ts).
   const videos = useMemo(() => sentVideosOf(given), [given]);
-  // A repo tour's prompt reads as its first line; the rest is agent instructions (repoTour/).
+  // A repo tour's prompt reads as its first line; the rest is instructions to the agent (repoTour/).
   const text = useMemo(
     () =>
       tourBubbleText(givenText) ??
@@ -99,58 +101,79 @@ export function UserBubble({
   const { edit, branches, fork, forkSeq, forkAny, promptTurns } = useContext(TurnActionsContext);
   const branch = branches?.of.get(row.id);
   const [editing, setEditing] = useState(false);
-  // A prompt still on its way says so in its footer's time slot only (PromptDelivery.tsx).
+  // A prompt still on its way says so in its footer's time slot, and only there (PromptDelivery.tsx).
   const pendingShown = usePendingShown(row.delivery, Boolean(row.steer || row.delivery?.queued));
   const through = edit?.seqs.get(row.id);
-  // Fork goes through the prompt's own turn, as right-click Fork does, so the new chat keeps it.
+  // Fork goes through the prompt's own turn, as its right-click Fork does, so the new chat keeps it.
   const own = promptTurns?.get(row.id);
   const forkThrough = fork && own !== undefined && (forkAny || own === forkSeq) ? own : undefined;
-  // Only a recorded companion relation or an exact retained original path ties a file to an image; an unrelated file after an image stays visible on replay. The ordered bubble skips them by the same rule.
+  // Only a recorded companion relation or an exact retained original path proves that a
+  // file belongs to an image. An unrelated file after an image must remain visible on replay.
+  // The ordered bubble below skips them by the same rule.
   const originals = imageOriginals(row);
   const recorded = recordedFiles(row.inlineParts, originals);
   const files = (
     recorded?.length
       ? recorded
-      : // A video, with or without frames, is its tile (sentVideos.ts), left out below.
+      : // A video, with its frames or without, is its tile (sentVideos.ts), left out below.
         row.retryAttachments?.flatMap((file): FileAttachmentInfo[] =>
           file.kind === "link" ? [{ ...file, size: file.mimeType || file.size > 0 ? file.size : undefined }] : [],
         )
   )?.filter((file) => !sentVideoFor(file, videos));
-  // Every recorded non-text part is an attachment, including documents, audio and pasted blocks that are not legacy file chips.
+  // Every recorded non-text part is an attachment, including documents, audio and pasted blocks
+  // that do not become legacy file chips.
   const hasAttachment = Boolean(
     row.images?.length ||
     row.retryAttachments?.length ||
     files?.length ||
     row.inlineParts?.some((part) => part.kind !== "text"),
   );
-  // A prompt sent with `data:` image text (before the composer stopped making them) reads each as its name: a bubble never draws base64 (inlineImages.ts, Leo 2026-10-20). Edit opens it without images; Copy copies it as sent.
+  // A prompt that went out with an image as `data:` text (before the composer stopped making them)
+  // reads each one as its name: a bubble never draws base64 (inlineImages.ts, Leo 2026-10-20).
+  // Edit opens it without the images (the field would draw them full size again); Copy copies it as sent.
   const imageName = t("image.viewer");
   const show = useCallback((part: string) => withoutDataUris(part, imageName), [imageName]);
   const orderedParts = useMemo(() => {
     const kept = imageOriginals(row);
     return recordedPromptParts(row)?.filter((part) => !isImageOriginal(part, kept));
   }, [row]);
-  // A prompt whose attachments the composer placed draws in recorded order, each where it was put, the last part included (Leo, 2026-11-22: "there should be no problem doing so for inline attachments after send"; each at final size from the first frame, sentImageSize and sentVideoSize). Placed: the pane marked it `placed` (acpmux keeps it; inlinePrompt.ts), or text follows an attachment, which the old shape never has.
-  // The old shape (text, pastes, attachments) keeps legacy bands: over the bubble at top, at its end inline (`legacyInBubble`). Attachments with no text draw alone.
+  // A prompt whose attachments the composer placed draws in its recorded order, each attachment
+  // where it was put, the last part included (Leo, 2026-11-22: "there should be no problem doing so
+  // for inline attachments after send"; each at its final size from the first frame, sentImageSize
+  // and sentVideoSize, which the row's estimate reads too). Placed: the pane marked it so (`placed`, acpmux
+  // keeps it; inlinePrompt.ts), or text follows an attachment, which the old shape never has.
+  // The old shape (its text, then its pastes, then its attachments) keeps the legacy bands: over
+  // the bubble at top, at the bubble's end inline (`legacyInBubble`). A prompt with nothing to read
+  // beside its attachments draws them alone.
   // The row's height estimate reads the same rule (promptCollapse.ts `inlineBubbleParts`).
   const hasInterleaved = orderedParts !== undefined && inlineBubbleParts(orderedParts) !== undefined;
-  // An attachment-only inline prompt has no text bubble to host its media. Keep its attachments in the legacy `images` strip, else the estimator reserves a thumbnail row the DOM never draws and the next virtualized row jumps.
-  // The estimate reads the same rule (bubbleParts.ts `attachmentOnlyPrompt`).
+  // An attachment-only inline prompt has no text bubble to host its media. Keep its attachments
+  // in the same strip as the legacy `images` shape, otherwise the estimator reserves a thumbnail
+  // row while the DOM draws nothing and the next virtualized row jumps into that space.
+  // The row's estimate reads the same rule (bubbleParts.ts `attachmentOnlyPrompt`).
   const inlineAttachmentOnly = attachmentOnly(orderedParts, text);
-  // One place per view (Leo, 2026-11-27: inline was showing "inline + top bar", and "pure inline isn't giving pure inline"): at top, every attachment in the band and none in the bubble; inline, the reverse. Attachments alone draw alone, the same in both.
+  // One place per view (Leo, 2026-11-27: inline was showing "inline + top bar", and "pure inline
+  // isn't giving pure inline"): at top, every attachment in the band over the bubble and none in it;
+  // inline, every one in the bubble and none over it. A prompt of attachments alone has no text to
+  // place them in and draws them alone, the same in both.
   const view = useComposerSettings().attachmentView;
   const strip = (view === "strip" && hasInterleaved) || inlineAttachmentOnly;
-  // Legacy bands draw `images` and files only when recorded parts do not: an attachment-only row carries both shapes, and drawing both showed every attachment twice.
+  // The legacy bands draw a prompt's `images` and files only when its recorded parts do not: an
+  // attachment-only row carries both shapes (send and replay record each), and drawing both drew
+  // every attachment twice.
   const legacyBands = !hasInterleaved && !inlineAttachmentOnly;
-  // An attachment-only row whose recorded parts hold fewer images than `images` (one recorded only in the legacy shape beside an inline file) still draws those images.
+  // An attachment-only row whose recorded parts hold fewer images than its `images` (an image
+  // recorded only in the legacy shape beside an inline-recorded file) still draws those images.
   const inlineImages = orderedParts?.filter((part) => part.kind === "image") ?? [];
   const looseImages =
     inlineAttachmentOnly && (row.images?.length ?? 0) > inlineImages.length
       ? row.images!.filter((image) => !inlineImages.some((part) => part.id === image.id))
       : [];
-  // The inline view bands nothing: an attachment left in the composer's strip (unmarked, beside placed ones) draws at the bubble's end (bubbleParts.ts `inlineOrder`).
+  // The inline view bands nothing: an attachment the composer left in its strip (unmarked, beside
+  // placed ones) draws at the end of the bubble (bubbleParts.ts `inlineOrder`).
   const banded = (part: PromptContentPart) => strip && isStripMedia(part);
-  // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`), as the row's estimate measures it (bubbleParts.ts `bubbleLayout`).
+  // A video attached twice is one tile (sentVideos.ts `withoutRepeatedVideos`), as the row's
+  // estimate measures it (bubbleParts.ts `bubbleLayout`).
   const stripMedia = withoutRepeatedVideos(orderedParts?.filter(isStripMedia).filter(banded) ?? [], videos);
   // These are bubbleParts.ts `bubbleParts` in the pane's view, which Find and the row's estimate read.
   const shownParts = withoutRepeatedVideos(
@@ -171,7 +194,7 @@ export function UserBubble({
             <SentVideoTile video={video} />
           </span>
         );
-      // An image sent as its file's link is its thumbnail (userBubbleModel.ts `linkedImagePath`).
+      // An image that went as its file's link is its thumbnail (userBubbleModel.ts `linkedImagePath`).
       const path = linkedImagePath(part);
       return path ? (
         <span className="cv-user__inline-image">
@@ -188,7 +211,9 @@ export function UserBubble({
     [videos],
   );
   const editable = useMemo(() => (editing ? liftInlineImages(row.text ?? text).text : ""), [editing, row.text, text]);
-  // An open editor survives chat changes (reconnect, a turn starting), keeping the draft; Send waits until the prompt can be forked before again. A failed resend (fork refused, reader opened another chat) keeps the draft open too.
+  // An open editor stays while the chat changes under it (a reconnect, a turn starting), so the
+  // draft is kept; Send waits until the prompt can be forked before again. A resend that fails
+  // (the fork refused, the reader opened another chat) leaves the draft open too.
   if (editing) {
     return (
       <PromptEditor
@@ -197,27 +222,28 @@ export function UserBubble({
         onCancel={() => setEditing(false)}
         onSend={async (value) => {
           if (!edit || through === undefined) return;
-          // Skills go as `/$name` again, a named skill keeping its name where a command shares it, and skills added in the editor too.
+          // Its skills go as `/$name` again, a skill it named keeping that name where a command
+          // shares it, and a skill added in the editor too.
           const sent = withSkillDollars(value, skills, pickedSkillsOf(given.text ?? givenText, skills));
           if (await edit.send(row.id, through, sent)) setEditing(false);
         }}
       />
     );
   }
-  // An answered prompt of an agent that forks only from its latest reply keeps the control and says why, rather than showing it on the latest prompt alone (Leo, 2026-11-11: "why are only some chats forkable").
+  // An answered prompt of an agent that forks only from its latest reply keeps the control and says
+  // why, rather than drawing it on the latest prompt alone (Leo, 2026-11-11: "why are only some
+  // chats forkable").
   const forkButton =
     forkThrough !== undefined ? (
       <ForkButton throughSeq={forkThrough} onFork={() => forkWithFeedback(forkThrough, () => fork!(forkThrough))} />
     ) : fork && own !== undefined ? (
       <ForkButton onFork={() => undefined} unavailable={t("turn.forkLatestOnly")} />
     ) : null;
-  // No text means no bubble: an images-only prompt is its images (an empty glass bubble read as a lost message; Leo 2026-10-21).
+  // No text to read draws no bubble: a prompt of images alone is its images (an empty glass
+  // bubble under them read as a lost message; Leo 2026-10-21).
   const hasBubble = strip ? shownParts.some(readsAsText) : hasInterleaved || Boolean(text.trim());
   const showsLegacyImages = legacyBands && (Boolean(row.images?.length) || videos.length > 0);
   const showsLegacyFiles = legacyBands && Boolean(files?.length);
-  // A prompt held while its agent starts keeps the footer too (time and Copy), so nothing moves
-  // once it goes (Leo, 2026-11-01: "then the stupid ass layout shift").
-  const footer = (!row.failed || resendsItself(row.delivery)) && Boolean(text || hasAttachment || pending);
   // A prompt with no recorded place for its attachments (sent before placing, or from a composer in
   // the strip view) draws them at the end of its bubble in the inline view, never in a band over it.
   const legacyInBubble = view === "inline" && legacyBands && hasBubble;
@@ -233,7 +259,7 @@ export function UserBubble({
       {showsLegacyFiles && (
         <div className={legacyInBubble ? "cv-user__files cv-user__files--in-bubble" : "cv-user__files"}>
           {files!.map((file, index) => {
-            // An image sent as its file's link is its thumbnail (userBubbleModel.ts `linkedImagePath`).
+            // An image that went as its file's link is its thumbnail (userBubbleModel.ts `linkedImagePath`).
             const path = linkedImagePath(file);
             return path ? (
               <SentLinkedImage
@@ -271,12 +297,11 @@ export function UserBubble({
           )}
         </div>
       )}
-      {/* `data-actions-pending`: the body holds the pending footer (conversation.css styles the
-          bubble beside it from this, not from a `:has()` Chromium checks on every insert). */}
-      <div className="cv-user__body" data-actions-pending={(footer && pendingShown) || undefined}>
+      <div className="cv-user__body">
         {branch && branches && <VersionSwitcher branch={branch} branches={branches} slot="head" />}
         {hasBubble ? (
-          // The bubble is the theme slot `chat.sendTransition` (slots/sendTransition); its default draws the glass div this row drew before.
+          // The bubble is the theme slot `chat.sendTransition` (slots/sendTransition): its default draws
+          // the glass div this row drew before.
           <Slot
             slot={sendTransitionSlot}
             props={{
@@ -300,7 +325,9 @@ export function UserBubble({
             }}
           />
         ) : null}
-        {footer && (
+        {/* A prompt held while its agent starts keeps the footer too (time and Copy), so nothing
+            moves once it goes (Leo, 2026-11-01: "then the stupid ass layout shift"). */}
+        {(!row.failed || resendsItself(row.delivery)) && (text || hasAttachment || pending) && (
           <UserFooter
             className={
               (branch ? "cv-user__actions cv-user__actions--versions" : "cv-user__actions") +
@@ -355,7 +382,8 @@ export function UserBubble({
   );
 }
 
-/// `row` with prompt and placed text parts as the bubble reads them (`withoutSkillDollars`); `row` itself when no Codex skill is named.
+/// `row` with its prompt text and placed text parts as the bubble reads them (`withoutSkillDollars`);
+/// `row` itself when it names no Codex skill.
 function shownSkills(row: AcpmuxRow, skills: SkillCatalog): AcpmuxRow {
   const sent = [row.text, ...(row.inlineParts ?? []).map((part) => (part.kind === "text" ? part.text : ""))];
   if (!sent.some((text) => text?.includes("/$"))) return row;
@@ -382,8 +410,8 @@ function UserFooter({
   return <div className={className}>{pending ? pending(children) : children}</div>;
 }
 
-/// A prompt's images, each opening the viewer; IncomingMessageCard shows another agent's.
-/// `leading` goes first in the row: the prompt's videos (SentVideoTile.tsx).
+/// A prompt's images, each opening the image viewer; IncomingMessageCard shows another agent's.
+/// `leading` goes first in the same row: the prompt's videos (SentVideoTile.tsx).
 export const SentImages = memo(function SentImages({
   images,
   className,
@@ -408,7 +436,13 @@ export function SentVideoTiles({ videos }: { videos: readonly SentVideo[] }) {
   return videos.map((video) => <SentVideoTile key={`${video.name}\n${video.path}`} video={video} />);
 }
 
-/// One sent image, read from acpmux by id (conversation/imageEntries.ts keeps it, so remounts draw the same <img> at once). Its slot has the thumbnail's shape from the first frame when the size is known, and says "Couldn't load image" when it cannot be drawn. A read that failed after retries, or went unanswered past IMAGE_READ_MS (imageEntries.ts), shows Retry, never a endless spinner. An image acpmux no longer has shows nothing. Fades in on first draw only.
+/// One sent image, read from acpmux by its id (conversation/imageEntries.ts keeps it, so a
+/// re-render or a remount draws the same <img> at once). Its slot holds the thumbnail's own shape
+/// from its first frame when its size is known (the pane sent it, it drew before, its header says
+/// it), and says "Couldn't load image" when the image cannot be drawn. A read that still failed
+/// after its tries again, or went unanswered past IMAGE_READ_MS (imageEntries.ts), says so with
+/// Retry, never nothing and never a spinner that waits forever. An image acpmux no longer has shows
+/// nothing. It fades in on its first draw only.
 export const SentImage = memo(function SentImage({
   image,
   read,
@@ -417,7 +451,7 @@ export const SentImage = memo(function SentImage({
 }: {
   image: PromptImage;
   path?: string;
-  /// Reads the image by id (a dataURL) when acpmux does not keep it (`SentLinkedImage`).
+  /// Reads the image by its id (a dataURL), when acpmux does not keep it (`SentLinkedImage`).
   read?: (id: string) => Promise<string | undefined>;
   /// What draws when the image cannot be read or decoded; nothing by default.
   fallback?: ReactNode;
@@ -428,14 +462,16 @@ export const SentImage = memo(function SentImage({
   // Bytes the row holds (this pane's own send) draw at once; acpmux cannot read a composer id.
   const shown = useStableImage(image.src ? { src: image.src } : { id: image.id, read: read ?? promptImage }, image);
   const [failed, setFailed] = useState<string>();
-  // The source app, at the thumbnail's top-right corner (composer/SourceBadge.tsx).
+  // The app it came from, at the thumbnail's top-right corner (composer/SourceBadge.tsx).
   const from = useSourceLabel(image.source);
   if (shown.status === "missing") return <>{fallback}</>;
   const { width, height } = sentImageSize(shown);
-  // Its shape, at most `width` wide: in a narrow chat the bubble's width scales it down whole (conversation.css).
-  // `height: auto` stays in the style: the <img> `height` attribute must never set height beside this width, or it stretches (https://github.com/manaflow-ai/cmux/issues/59858).
+  // Its shape, at most `width` wide: in a narrow chat the bubble's width scales it down whole
+  // (conversation.css), never past the bubble's edge.
+  // `height: auto` in the style itself: the <img>'s `height` attribute (its natural height) must
+  // never set its height beside this width, or it draws stretched (https://github.com/manaflow-ai/cmux/issues/59858).
   const shape = { width, height: "auto", aspectRatio: `${width} / ${height}` };
-  // The failed slot keeps the known shape, so the row does not reflow.
+  // The failed slot keeps the image's known shape, so the row does not reflow when it fails.
   const broken = shown.status === "failed" || (shown.src !== undefined && failed === shown.src);
   if (broken && fallback !== null) return <>{fallback}</>;
   if (broken)
@@ -456,8 +492,11 @@ export const SentImage = memo(function SentImage({
         )}
       </span>
     );
-  // Keep the row slot while the host reads the attachment, else the band appears late and pushes the prompt and rows below down a frame.
-  // The box a send from the latest row lands its chip's copy on (sendMorph.ts): the badge's box if it names a source, else the thumbnail.
+  // Keep the thumbnail's row slot while the host reads the attachment. Without this, the
+  // sent-image band appears after the transcript row has already been placed and pushes the
+  // prompt and everything below it down by a frame.
+  // The box a send from the latest row lands its chip's copy on (sendMorph.ts): the badge's box when
+  // it names its source, else the thumbnail.
   const key = image.source ? undefined : image.id;
   if (shown.src === undefined)
     return (
@@ -469,7 +508,7 @@ export const SentImage = memo(function SentImage({
       />
     );
   const src = shown.src;
-  // A pasted image's name is WebKit's "image.png": name it by size instead (imageLabel.ts).
+  // A pasted image's name is WebKit's "image.png": name it by its size instead (imageLabel.ts).
   const label = imageLabel(t, { name: image.name, width: shown.width, height: shown.height });
   const thumbnail = (
     <img
@@ -477,14 +516,14 @@ export const SentImage = memo(function SentImage({
       data-send-key={key}
       src={src}
       alt={label}
-      // Decoded ahead (imageEntries.ts): paints with its mounting frame, no blank frame.
+      // Decoded ahead (imageEntries.ts): it paints with the frame that mounts it, no blank frame.
       decoding={shown.decoded ? "sync" : "async"}
       width={shown.width}
       height={shown.height}
       style={shape}
       onError={() => setFailed(src)}
       onLoad={(event) => {
-        // An image decoding to no pixels draws nothing: it failed too.
+        // An image that decodes to no pixels draws nothing: it failed too.
         if (!event.currentTarget.naturalWidth || !event.currentTarget.naturalHeight) setFailed(src);
         else shown.onLoad(event);
       }}
@@ -493,8 +532,10 @@ export const SentImage = memo(function SentImage({
   const opened = openImage ? (
     <button
       type="button"
-      // Its own class, not its band's: an image sent as a file link draws in the file band (`cv-user__files`), where no band rule reaches it (conversation.css).
+      // Its own class, not its band's: an image sent as its file's link draws in the file band
+      // (`cv-user__files`), where no band rule reaches it (conversation.css).
       className="cv-user__image-open"
+      /* The image drags out as a file (conversation/dragOut.ts). */
       draggable
       /* tooltip-allow: an image thumbnail shows no name */ title={withSourceLabel(label, from)}
       aria-label={label || t("image.view")}
@@ -518,7 +559,10 @@ export const SentImage = memo(function SentImage({
   );
 });
 
-/// An image a prompt sent as its file's link (userBubbleModel.ts `linkedImagePath`), read from its file by the host (`image.load`) into a sent image's thumbnail. One the host cannot read (another machine's chat, read-only transcript, file gone) is its file chip, never a nameless "0 byte" one.
+/// An image a prompt sent as its file's link (userBubbleModel.ts `linkedImagePath`): the image,
+/// read from its file by the host (`image.load`, as a reply's image is), in a sent image's
+/// thumbnail. One the host cannot read here (another machine's chat, a read-only transcript, a
+/// file gone) is its file chip, never a nameless "0 byte" one.
 function SentLinkedImage({
   name,
   path,
@@ -546,7 +590,10 @@ function SentLinkedImage({
   );
 }
 
-/// A prompt open for typing: Enter sends, Shift-Enter breaks the line, Escape cancels. Used by edit and resend, and a message card's Reply (IncomingMessageCard.tsx) under `label`, keeping its draft via `onChange`; a redraw after scrolling back leaves focus alone (`autoFocus` false).
+/// A prompt open for typing: Enter sends, Shift-Enter breaks the line, Escape cancels. Edit and
+/// resend uses it here; a message card's Reply too (IncomingMessageCard.tsx), under `label`,
+/// keeping its draft through `onChange`; one it draws again after scrolling back leaves the focus
+/// alone (`autoFocus` false).
 export function PromptEditor({
   initial,
   canSend,
@@ -568,7 +615,7 @@ export function PromptEditor({
   const [value, setValue] = useState(initial);
   const [sending, setSending] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
-  // Opened to type: caret at the end, field as tall as the prompt.
+  // Opened to type in: the caret at the end, the field as tall as the prompt.
   useLayoutEffect(() => {
     const element = field.current;
     if (!element || !autoFocus) return;
@@ -602,7 +649,7 @@ export function PromptEditor({
         }}
         // ui-allow: the editor's own Enter (send) and Escape (cancel), as the composer's
         onKeyDown={(event) => {
-          // WebKit may end an IME composition before Enter's keydown, which then says only 229.
+          // WebKit may end an IME composition before its Enter's keydown, which then says only 229.
           if (event.nativeEvent.isComposing || event.keyCode === 229) return;
           if (event.key === "Escape") {
             event.preventDefault();

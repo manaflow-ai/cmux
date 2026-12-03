@@ -22,7 +22,6 @@ import stat
 import subprocess
 import sys
 import tempfile
-from datetime import datetime
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "ci", "cmux-tui-point-channel.sh")
@@ -69,14 +68,6 @@ name = url.rsplit("/", 1)[1]
 if name == "daemon-tests.json":
     sys.exit(0 if os.environ.get("FAKE_MARKER", "1") == "1" else 22)
 if name == "completion.json":
-    # FAKE_PUBLISHED=0: the tree is daemon-tested but not published yet (404, curl exit 0 without -f);
-    # FAKE_PUBLISHED=fail: the read itself fails.
-    published = os.environ.get("FAKE_PUBLISHED", "1")
-    if published == "fail":
-        sys.exit(28)
-    if published == "0":
-        sys.stdout.write("404")
-        sys.exit(0 if "-f" not in args and "-fsSL" not in args else 22)
     key = url.split("/tree/")[1].split("/")[0]
     body = json.dumps({"key": key, "binaries": {
         "cmux-tui-acpmux-x86_64-unknown-linux-musl": "1" * 64,
@@ -86,8 +77,6 @@ if name == "completion.json":
         "cmux-tui-rd-notices-x86_64-unknown-linux-gnu.md": "7" * 64,
     }})
     open(out, "w").write(body)
-    if "-w" in args:
-        sys.stdout.write("200")
     sys.exit(0)
 if name == "completion-windows.json":
     windows = os.environ.get("FAKE_WINDOWS", "1")
@@ -182,14 +171,6 @@ def commit_of(text):
         return None
 
 
-def same_instant(at, want):
-    """git 2.45+ prints a UTC committer time as "Z", older git as "+00:00"; both are the same instant."""
-    try:
-        return datetime.fromisoformat(str(at).replace("Z", "+00:00")) == datetime.fromisoformat(want)
-    except ValueError:
-        return False
-
-
 def main():
     # No pointer yet: the first write, which must not replace one another run wrote.
     result, after, uploads = run()
@@ -200,24 +181,6 @@ def main():
         "cmux-tui-acpmux-aarch64-unknown-linux-musl", "cmux-tui-acpmux-x86_64-unknown-linux-musl",
         "cmux-tui-rd-x86_64-unknown-linux-gnu"],
         f"the pointer names the tree, its acpmux and cmux-rd binaries, and no notices: {after}")
-
-    # The commit's committer time rides along as "committed_at", so lane hosts can
-    # take the newer of this file and the controller's marker; when git cannot
-    # read the commit the field is left out, never guessed.
-    _check("committed_at" not in channel, f"no committed_at when git cannot read the commit: {after}")
-    with tempfile.TemporaryDirectory() as repo:
-        git_env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
-                       GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
-                       GIT_AUTHOR_DATE="2026-11-28T23:00:00+00:00", GIT_COMMITTER_DATE="2026-11-29T04:10:00+00:00")
-        subprocess.run(["git", "init", "-q", repo], check=True, env=git_env)
-        subprocess.run(["git", "-C", repo, "commit", "-q", "--allow-empty", "-m", "x"], check=True, env=git_env)
-        head = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], check=True, env=git_env,
-                              capture_output=True, text=True).stdout.strip()
-        result, after, _ = run(GITHUB_SHA=head, POINT_GIT_DIR=repo)
-        timed = json.loads(after or "{}")
-        _check(result.returncode == 0 and timed.get("commit") == head and
-               same_instant(timed.get("committed_at"), "2026-11-29T04:10:00+00:00"),
-               f"the pointer carries the commit's committer time: {after} {result.stderr}")
 
     # An older commit: moved, by a swap on the bytes that were compared.
     result, after, uploads = run(pointer(OLD))
@@ -296,14 +259,6 @@ def main():
     # A tree that is not daemon-tested is not pointed at.
     result, after, uploads = run(pointer(OLD), FAKE_MARKER="0")
     _check(result.returncode == 0 and commit_of(after) == OLD and not uploads, "an untested tree is not pointed at")
-    # A daemon-tested tree that is not published yet (the marker is written on a pass, published or not):
-    # the channel stays and the job stays green; a read that fails is still an error.
-    result, after, uploads = run(pointer(OLD), FAKE_PUBLISHED="0")
-    _check(result.returncode == 0 and commit_of(after) == OLD and not uploads and "not published yet" in result.stdout,
-           f"a tested, unpublished tree is not pointed at and the job stays green: {uploads} {result.stdout}{result.stderr}")
-    result, after, uploads = run(pointer(OLD), FAKE_PUBLISHED="fail")
-    _check(result.returncode != 0 and commit_of(after) == OLD and not uploads,
-           f"a failed completion.json read is an error, not a pass: {uploads} {result.stdout}{result.stderr}")
 
     # The Windows channel: the tree's Windows acpmux, from completion-windows.json.
     result, after, uploads = run(channel="windows-feat-cmux-next")

@@ -66,33 +66,21 @@ def private_write(path: str, data: bytes):
         handle.write(data)
 
 
-# acpmux journals a chat's metadata and writes `session.json` only at a running daemon's checkpoint, one
-# every 30 s (store/journal_store.rs CHECKPOINT_EVERY). Its shutdown writes none (cmux#65644 left the metadata
-# images to the next daemon's replay), so a seeder reads a chat while its daemon runs, `PeerDaemon.read_chat`,
-# never after `stop()`: a chat made in the last 30 s before a stop has no session.json at all (2026-11-30: every
-# split-scale nightly step measured 0 of 312 cells on that).
+# acpmux journals a chat's metadata and writes `session.json` only at a checkpoint: one every 30 s
+# (store/journal_store.rs CHECKPOINT_EVERY) and one at its shutdown (#37118). A read from a running
+# daemon waits for the next one; a seeder that is done with its daemon reads after `stop()` instead.
 CHECKPOINT_WAIT = 75.0
 
 
-def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT, fresh_after: float | None = None) -> dict:
-    """A chat as its daemon stored it: session.json and its event log segments. With `fresh_after` (a
-    time.time()), it waits for a session.json written at or after it, the checkpoint after the chat's last change;
-    one that exists but is older is taken when the wait ends (a checkpoint taken during that change already wrote it)."""
+def read_chat(home: str, session: str, wait: float = CHECKPOINT_WAIT) -> dict:
+    """A chat as its daemon stored it: session.json and its event log segments."""
     folder = os.path.join(home, "sessions", session)
     path = os.path.join(folder, "session.json")
-
-    def ready() -> bool:
-        try:
-            return fresh_after is None or os.stat(path).st_mtime >= fresh_after
-        except FileNotFoundError:
-            return False
-
     deadline = time.monotonic() + wait
-    while not ready() and time.monotonic() < deadline:
+    while not os.path.exists(path) and time.monotonic() < deadline:
         time.sleep(0.5)
     if not os.path.exists(path):
-        raise RuntimeError(f"chat {session} has no session.json in {folder} after {wait:.0f} s (no acpmux checkpoint;"
-                           f" a stopped daemon writes none: read it before the stop)")
+        raise RuntimeError(f"chat {session} has no session.json in {folder} after {wait:.0f} s (no acpmux checkpoint)")
     with open(path, "rb") as handle:
         meta = handle.read()
     events = {}
@@ -193,7 +181,6 @@ class PeerDaemon:
         self.agent = os.path.abspath(agent)
         self.process: subprocess.Popen | None = None
         self.entry: dict = {}
-        self.changed_at = 0.0
 
     def start(self):
         """Starts the daemon and registers the test agent; `entry` is its `_acpmux/peer_add` params."""
@@ -233,17 +220,7 @@ class PeerDaemon:
         self.entry = {"name": PEER, "url": f"ws://{listen}", "token": token, "peerToken": peer_token, "wait": True}
 
     def acpmux(self, *words: str, timeout: float = 120) -> subprocess.CompletedProcess:
-        try:
-            return subprocess.run([self.binary, *words], capture_output=True, text=True, timeout=timeout, env=self.env)
-        finally:
-            self.changed_at = time.time()  # a call may have changed a chat; read_chat waits for a checkpoint after it
-
-    def read_chat(self, session: str, wait: float = CHECKPOINT_WAIT) -> dict:
-        """A chat as this running daemon stored it, from a checkpoint after the last call (see read_chat)."""
-        if self.process is None or self.process.poll() is not None:
-            raise RuntimeError(f"read chat {session}: the peer acpmux is not running, and a stopped one writes no"
-                               f" session.json (cmux#65644): read before stop()")
-        return read_chat(self.home, session, wait, fresh_after=self.changed_at)
+        return subprocess.run([self.binary, *words], capture_output=True, text=True, timeout=timeout, env=self.env)
 
     def new_chat(self, text: str) -> str | None:
         """A chat on the test agent whose first turn has ended; its session id."""
@@ -265,7 +242,7 @@ class PeerDaemon:
         killed = self.acpmux("kill", closed)
         if killed.returncode != 0:
             raise SystemExit(f"idle-cost: acpmux kill: {(killed.stdout + killed.stderr).strip()[:2000]}")
-        return self.read_chat(answered), self.read_chat(closed)
+        return read_chat(self.home, answered), read_chat(self.home, closed)
 
     def pids(self) -> set[int]:
         """The daemon and every process under it: the remote machine's, never the app's."""

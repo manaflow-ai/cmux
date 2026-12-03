@@ -6,11 +6,9 @@ import OSLog
 /// Pin, color, order, read marks and Clear All Notifications on the linked
 /// Mac, with the commands the Mac's own sidebar sends (cmux-next-ios/SECURITY.md
 /// "Workspace pins, order and Clear All Notifications"):
-/// - Pin / Unpin on a Mac with the sidebar document: `sidebar.pin` / `sidebar.unpin` of
-///   the workspace's document item, as the Mac's own sidebar does.
-/// - Pin otherwise: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
+/// - Pin: `set-workspace-metadata {pinned: true}`. A Mac whose sidebar has
 ///   pinned tiles turns the flag into its tile (its legacy-pin migration).
-/// - Unpin otherwise: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
+/// - Unpin: `sidebar_layout.update {item.remove}` of the tile (else the flag off).
 /// - Color: `set-workspace-metadata {color}` (a palette name, or null to reset).
 /// - Move Up / Down: `set-personal-workspace {index}` in the person's order, or
 ///   `move-workspace {index}` on a Mac without personal order.
@@ -22,12 +20,7 @@ extension LiveWorkspaceCreationBackend: WorkspaceArrangementBackend, Notificatio
 
     public func setPinned(_ workspace: Workspace, _ pinned: Bool) async throws {
         let client = try daemonClient(workspace.macID)
-        if let items = sync.arrangement?.documentItems, let registry = sync.tree?.registryID,
-           let resourceID = workspace.resourceID,
-           let item = items[SidebarArrangement.refValue(registryID: registry, resourceID: resourceID)] {
-            try await resource(client, pinned ? "sidebar.pin" : "sidebar.unpin", ["items": [item]],
-                               key: pinned ? "cmux-next-ios-pin" : "cmux-next-ios-unpin")
-        } else if !pinned, let item = workspace.pinItemID {
+        if !pinned, let item = workspace.pinItemID {
             try await resource(client, "sidebar_layout.update", ["op": ["kind": "item.remove", "id": item]], key: "cmux-next-ios-unpin")
             // A flag the Mac has not turned into a tile yet goes too.
             if sync.tree?.legacyPinned.contains(workspace.id) == true {

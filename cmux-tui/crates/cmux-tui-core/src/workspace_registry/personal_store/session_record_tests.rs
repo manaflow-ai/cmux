@@ -22,10 +22,8 @@ fn temp_root(label: &str) -> PathBuf {
 /// This daemon's own advertised list, grown with tokens of the same shape
 /// until it is at least `bytes` long as JSON.
 fn capabilities_of_at_least(bytes: usize) -> Value {
-    let mut names: Vec<String> = (crate::server_hooks::server_hooks().static_capabilities)()
-        .into_iter()
-        .map(str::to_owned)
-        .collect();
+    let mut names: Vec<String> =
+        crate::server::static_capabilities().into_iter().map(str::to_owned).collect();
     let mut index = 0;
     while serde_json::to_string(&names).unwrap().len() < bytes {
         names.push(format!("restore-size-probe-{index}-v1"));
@@ -377,19 +375,13 @@ fn two_machines_putting_one_session_id_in_turn_journal_one_row_not_one_per_put()
 /// `gemini` on its PATH advertised `agent-session-start-endpoint-harness:gemini`, the rule had
 /// no `:`, and the app's `put-session` of each such machine was refused: "... was not saved for
 /// restore: cmux refused its record" (Leo's NIGHTLY, 2026-11-28, three lane machines).
-#[cfg(unix)]
 #[test]
-#[cfg(unix)] // the endpoint harnesses live in the unix-only agent_session_attach
 fn every_capability_a_daemon_advertises_is_recorded() {
     let mut registry = WorkspaceRegistry::in_memory("session-record-advertised").unwrap();
     let transport = json!({"kind":"ssh","host":"build-box"});
-    let mut names: Vec<&str> =
-        (crate::server_hooks::server_hooks().static_capabilities)().into_iter().collect();
+    let mut names: Vec<&str> = crate::server::static_capabilities().into_iter().collect();
     names.extend(
-        crate::server_hooks::server_hooks()
-            .endpoint_harness_capabilities
-            .iter()
-            .map(|(_, capability)| *capability),
+        crate::server::ENDPOINT_HARNESS_CAPABILITIES.iter().map(|(_, capability)| *capability),
     );
     let capabilities = json!(names);
     let (record, _) = registry
@@ -405,17 +397,11 @@ fn every_capability_a_daemon_advertises_is_recorded() {
 /// opens the same registry and the app sends every record again on the new connection) each
 /// Cloud machine's whole advertised record is accepted, restored as written, and the resend
 /// changes nothing.
-#[cfg(unix)]
 #[test]
-#[cfg(unix)] // the endpoint harnesses live in the unix-only agent_session_attach
 fn cloud_machines_save_and_restore_across_an_update_handoff() {
-    let mut names: Vec<&str> =
-        (crate::server_hooks::server_hooks().static_capabilities)().into_iter().collect();
+    let mut names: Vec<&str> = crate::server::static_capabilities().into_iter().collect();
     names.extend(
-        crate::server_hooks::server_hooks()
-            .endpoint_harness_capabilities
-            .iter()
-            .map(|(_, capability)| *capability),
+        crate::server::ENDPOINT_HARNESS_CAPABILITIES.iter().map(|(_, capability)| *capability),
     );
     names.sort_unstable();
     assert!(names.iter().any(|name| name.contains(':')), "the list carries a ':' token");

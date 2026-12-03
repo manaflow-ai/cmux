@@ -1397,7 +1397,7 @@ pub(super) async fn web_starts_asking(
     }
     // A copy or a mode switch of a session at its owner's VM boundary is its owner's alone
     // (`hub/vm_boundary.rs`): a fork keeps the boundary.
-    if sets_mode || (web && copies && s.read_meta(|m| m.vm_boundary)) {
+    if sets_mode || (web && copies && s.meta().vm_boundary) {
         hub.web_control_check(&s, control, device)?;
     }
     let meta = s.meta();
@@ -1605,11 +1605,7 @@ fn outside_roots(field: &str) -> RpcError {
 /// `~/.ssh` or `~/Library` to the Web. Compared by path components.
 async fn web_roots(hub: &std::sync::Arc<crate::hub::Hub>) -> Vec<std::path::PathBuf> {
     let mut raw: Vec<String> = hub.config.read().await.web_roots.clone();
-    raw.extend(
-        hub.sessions()
-            .iter()
-            .map(|s| s.read_meta(|m| m.cwd.clone()).to_string_lossy().into_owned()),
-    );
+    raw.extend(hub.sessions().iter().map(|s| s.meta().cwd.to_string_lossy().into_owned()));
     // The folders of the workspaces the person's app lists now (its own
     // daemon's tabs, `_acpmux/workspace_roots_set`), under the same guards.
     raw.extend(hub.person.workspace_roots());
@@ -1662,6 +1658,6 @@ async fn canonical_dir(path: &str) -> Option<String> {
         .then(|| canonical.to_string_lossy().into_owned())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "remote_guard_cloud_chat_tests.rs"]
 mod cloud_chat_tests;

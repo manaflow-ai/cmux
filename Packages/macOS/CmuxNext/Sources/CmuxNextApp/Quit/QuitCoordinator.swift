@@ -2,7 +2,6 @@ import AppKit
 import CmuxNextActions
 import CmuxNextAgentActivity
 import CmuxNextAgentPane
-import CmuxNextBridge
 import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextDaemon
@@ -189,7 +188,7 @@ final class QuitCoordinator {
         // 2026-10-20); an End quit arms it once its sessions ended. An update's relaunch is expected.
         if !choice.ends {
             deadline.arm(after: QuitDeadline.keepQuitLimit)
-            if services.updater.relaunchingForUpdate { await QuitAgents.environment(services)?.expectRelaunch() }
+            if services.updater.relaunchingForUpdate { QuitAgents.environment(services)?.expectRelaunch() }
         } else { reply.hold() } // End's failure alert waits on the person
         // The quit is decided: an end before AppKit's reply (a bounded wait's SIGKILL, a slow Chromium shutdown) is still
         // a quit the user asked for, not a crash. Awaited (500 ms bound) so `quitting` is on disk first; written off main.
@@ -224,7 +223,7 @@ final class QuitCoordinator {
                         await services.incognitoChats.drain(); await services.daemon.connection?.flushLaunchSnapshot()
                     },
                     stopSavingWindows: { services.windows.stopSavingForTermination() },
-                    sidebar: { await services.sidebarSnapshots.flush(); await KeptChatFacesFile.beside(folder: services.environment.sidebarSnapshotFile?.url.deletingLastPathComponent())?.save(store: services.daemon.store, icons: services.harnessIcons.icons, on: services.work) },
+                    sidebar: { await services.sidebarSnapshots.flush() },
                     homeCache: { await services.home.flushCacheForQuit() },
                     cloud: { await services.cloud.prepareForTermination() }
                 ).run(steps)

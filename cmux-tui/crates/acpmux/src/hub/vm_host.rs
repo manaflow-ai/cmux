@@ -66,7 +66,7 @@ impl Hub {
             return Err(RpcError::invalid_params(
                 "this chat uses a provider route; sign in to that route",
             )
-            .with_data(json!({"reason": "route.unavailable", "gate": "claude.route_change.delivered_credential"})));
+            .with_data(json!({"reason": "route.unavailable"})));
         }
         Ok(())
     }
@@ -195,6 +195,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "vm_host_tests.rs"]
 mod tests;

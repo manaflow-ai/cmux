@@ -18,13 +18,12 @@ import CmuxMobileAgentChat
         let clock: GridTestClock
     }
 
-    static func rig(showsBrowsers: Bool = true) -> Rig {
+    static func rig() -> Rig {
         let store = AppStore.mock(tabMemory: .inMemory([:]))
         store.macConnection[mac] = .connected
         let clock = GridTestClock()
         // Every pane: the default filter (#56982) hides t-docs, the browser tab these tests count.
         let source = everyPane(WorkspaceTabsSource(store: store, workspaceID: "ws-cmux", sessions: AgentSessionDirectory(), clock: clock))
-        source.paneFilter.showsBrowsers = showsBrowsers
         source.opened()
         source.activate("t-zsh")
         return Rig(store: store, source: source, clock: clock)
@@ -45,8 +44,8 @@ import CmuxMobileAgentChat
         for _ in 0..<20 { await Task.yield() }
     }
 
-    @Test(arguments: [false, true]) func disconnectResyncReconnectKeepsTheTabOnScreen(showsBrowsers: Bool) async {
-        let rig = Self.rig(showsBrowsers: showsBrowsers)
+    @Test func disconnectResyncReconnectKeepsTheTabOnScreen() async {
+        let rig = Self.rig()
         #expect(rig.source.activeTabID == "t-zsh")
         // The link drops; a resync publishes the workspace without the terminal tab.
         rig.store.macConnection[Self.mac] = .connecting
@@ -69,8 +68,7 @@ import CmuxMobileAgentChat
         Self.publish(rig.store, without: nil)
         rig.source.refreshTabs()
         #expect(rig.source.activeTabID == "t-zsh")
-        #expect(rig.source.allTabs.map(\.id) == ["t-claude", "t-zsh", "t-docs"])
-        #expect(rig.source.tabs.map(\.id) == (showsBrowsers ? ["t-claude", "t-zsh", "t-docs"] : ["t-claude", "t-zsh"]))
+        #expect(rig.source.tabs.map(\.id) == ["t-claude", "t-zsh", "t-docs"])
         // The tab comes back: no stale hold clock fires later.
         rig.clock.advance(by: .seconds(60))
         await Self.settle()

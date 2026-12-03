@@ -6,7 +6,7 @@ impl Hub {
     /// The profile to fall over to, when the current one names one that exists.
     pub(super) async fn fallback_profile(&self, session: &Session) -> Option<String> {
         let cfg = self.config.read().await;
-        let agent = session.read_meta(|m| m.harness.clone());
+        let agent = session.meta().harness;
         let to = cfg.harnesses.get(&agent)?.fallback.clone()?;
         if to == agent || !cfg.harnesses.contains_key(&to) {
             return None;
@@ -64,16 +64,6 @@ impl Hub {
         let asked_mode = (m == method::SESSION_SET_MODE)
             .then(|| params.get("modeId").and_then(Value::as_str).map(str::to_owned))
             .flatten();
-        // Translate cmux's synthetic full-access mode (e.g. Antigravity `full-access`) to the
-        // harness's backing mode (`auto`) on the wire.
-        let wire_mode = asked_mode.as_deref().and_then(|asked| {
-            let meta = session.meta();
-            let family = crate::web_modes::family_of(&meta);
-            super::start_mode::standin_wire_mode(&family, &meta, asked).map(str::to_owned)
-        });
-        if let Some(wire) = &wire_mode {
-            params["modeId"] = Value::String(wire.clone());
-        }
         // A mode picked through the harness's `mode` option (Claude Code's, or a harness whose
         // mode is only that option).
         let asked_option_mode = (m == method::SESSION_SET_CONFIG_OPTION
@@ -110,10 +100,8 @@ impl Hub {
                         session.stderr_tail.lock().unwrap().iter().cloned().collect();
                     if let Some(last) = tail.iter().rev().find(|line| explains_exit(line)).cloned()
                     {
-                        e.message = format!(
-                            "agent process closed ({}): {last}",
-                            session.read_meta(|m| m.harness.clone())
-                        );
+                        e.message =
+                            format!("agent process closed ({}): {last}", session.meta().harness);
                     }
                 }
                 return Err(e);
@@ -130,14 +118,7 @@ impl Hub {
                 if let Some(opts) = res.get("configOptions").filter(|o| o.is_array()) {
                     writes.push(ModeWrite::ConfigOptions(opts.clone()));
                 }
-                let effective = match (&asked_mode, &wire_mode, &reported) {
-                    (Some(asked), Some(wire), Some(Value::String(rep))) if rep == wire => {
-                        Some(Value::String(asked.clone()))
-                    }
-                    (Some(asked), Some(_), None) => Some(Value::String(asked.clone())),
-                    _ => reported.or_else(|| asked_mode.clone().map(Value::String)),
-                };
-                if let Some(mode) = effective {
+                if let Some(mode) = reported.or_else(|| asked_mode.clone().map(Value::String)) {
                     writes.push(ModeWrite::CurrentMode(mode));
                 }
                 if !writes.is_empty() {
@@ -347,7 +328,6 @@ impl Hub {
         // start's model) as the catalog names it: `fable-5.2` runs as `claude-fable-5-2`.
         let model_id = &self.rewrite_session_model(session, model_id, "set_model").await?;
         let model_id = model_id.as_str();
-        crate::lockdown::check_model(model_id)?;
         // A harness that takes its model on the command line or in env
         // gets it at the next spawn: record it and drop the current process.
         // Same test as `new_session`: the profile, its defaults' env, or the

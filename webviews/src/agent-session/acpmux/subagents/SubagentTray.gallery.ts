@@ -1269,21 +1269,6 @@ export default pinKindsHead(
           { isWorking: true, harness: "codex" },
         ),
       },
-      // An Antigravity chat's subagent: acpmux reads agy's `invoke_subagent` call as one
-      // (subagents_antigravity.rs), named by its role, with its type as its kind.
-      antigravity: {
-        experiments: CARD_HEAD,
-        note: "An Antigravity chat's subagent, started by its invoke_subagent call: its role names it, and it runs until its turn ends.",
-        play: openTray,
-        snapshot: chat(
-          [
-            user("Start a subagent that lists the top-level folders", 1.2),
-            group([agent("Repo Scout", 1, "running", { kind: "research" })], 1),
-            assistant("Started the Repo Scout subagent. Waiting for its report.", 0.9),
-          ],
-          { isWorking: true, harness: "antigravity" },
-        ),
-      },
       // Leo, 2026-11-07, on the hat's rows: "instead of the done on the left, you can just put like a check
       // mark right where this stop square would be", a title cut far before its time, and "me clicking
       // this, the entire box, it just feels like, okay, I would be expanding this".

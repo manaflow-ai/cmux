@@ -475,7 +475,7 @@ impl Mux {
         // No terminal is creating, so no queue can be ahead of this input: the count says so with no lock
         // (R-DAEMON-STATE stage S1). A queue of this surface's terminal was added before the terminal went live,
         // and the count drops to zero only after the last queue was written (Release, read here with Acquire).
-        if self.input_lane.on() && inputs.creating.load(Ordering::Acquire) == 0 {
+        if self.control_clients.input_lane.on() && inputs.creating.load(Ordering::Acquire) == 0 {
             return;
         }
         let mut terminals = inputs.terminals.lock().unwrap_or_else(PoisonError::into_inner);
@@ -740,7 +740,7 @@ impl Mux {
         // `Mux::surface`'s, this old read recovers the poison: the creation checks answer from the state, as the old
         // path did (a create whose commit panicked has its terminal in the state, and the routes lack it until a later
         // change that recovers the poison publishes them).
-        if self.input_lane.on() {
+        if self.control_clients.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return routes.live_terminal(terminal_id);

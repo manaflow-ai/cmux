@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_hub)]
 //! A fork onto another harness (`fork.rs` `Retarget`; Leo 2026-11-11: "if i switch to a
 //! different model in a chat, it should just be able to seamlesly within the same pane do
 //! stuff"): the fork runs the picked harness, shows the chat's history, and its first prompt
@@ -25,20 +24,13 @@ fn hub() -> Arc<Hub> {
                         "listing": {"argv": ["python3", fake], "family": "listing",
                                     "env": {"FAKE_MODEL_ARG": "${model}", "FAKE_NEW_MODE": "strict"},
                                     "models": ["haiku", "opus"]},
-                        // Cloud credential families (cmux#57418). The parent runs in full access
-                        // (#57479): a fork onto a harness that asks less than its parent is
-                        // refused, and these tests check the credential a fork carries, not its
-                        // permission level.
-                        "claude-like": {"argv": ["python3", fake, "--dangerously-skip-permissions"],
-                                        "family": "claude", "env": {"FAKE_NEW_MODE": "strict"}},
+                        // Cloud credential families (cmux#57418), asking as the others do, so a
+                        // fork across them holds the chat's level.
+                        "claude-like": {"argv": ["python3", fake], "family": "claude",
+                                        "env": {"FAKE_NEW_MODE": "strict"}},
                         "claude-other": {"argv": ["python3", fake], "family": "claude",
                                          "env": {"FAKE_NEW_MODE": "strict"}},
-                        // A Codex-family fake (`Family::of_harness` reads the prefix) that has a mode
-                        // that asks: real Codex has none (`web_modes::REFUSED_FAMILIES`), so a fork of
-                        // an asking chat onto it is refused before the credential is ever weighed. Its
-                        // name is not `codex-…`: a profile named or running Codex stays refused
-                        // whatever family it declares (`web_modes::refused_families`).
-                        "fake-codex": {"argv": ["python3", fake], "family": "codex-like",
+                        "codex-like": {"argv": ["python3", fake], "family": "codex",
                                        "env": {"FAKE_NEW_MODE": "strict"}}},
                      "defaults": {"spawned": {"env": {"FAKE_MODEL_ARG": "${model}"}}},
                      "webAskingModes": {"fake": ["normal", "strict"],
@@ -47,7 +39,7 @@ fn hub() -> Arc<Hub> {
                                          "spawned": ["normal", "strict"],
                                          "listing": ["normal", "strict"],
                                          "claude": ["normal", "strict"],
-                                         "codex-like": ["normal", "strict"]},
+                                         "codex": ["normal", "strict"]},
                      "defaultHarness": "fake",
                      "titles": {"generate": false}});
     let mut cfg: Config = serde_json::from_value(cfg).unwrap();
@@ -274,7 +266,7 @@ async fn a_fork_carries_the_chats_cloud_credential_only_to_its_own_family() {
         .unwrap();
     assert_eq!(held(&claude), Some(credential), "a fork onto another Claude harness");
     let codex = hub
-        .fork_to(&parent, to("fake-codex"), None, None, Default::default(), None, true)
+        .fork_to(&parent, to("codex-like"), None, None, Default::default(), None, true)
         .await
         .unwrap();
     assert_eq!(held(&codex), None, "a Claude token never goes to a Codex fork");

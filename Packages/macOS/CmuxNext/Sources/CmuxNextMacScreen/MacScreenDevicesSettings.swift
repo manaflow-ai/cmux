@@ -117,11 +117,9 @@ public final class MacScreenDevicesSettings {
             var access: String?
             var screenAction: ScreenAction?
             var removeConfirm: Confirm
-            /// What kind of device it is (`macbook`, `iphone`), as its hub record says; null when it never said.
-            var kind: String?
 
             enum CodingKeys: String, CodingKey {
-                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm, kind
+                case id, name, platform, fingerprint, fingerprintFull, online, presence, thisDevice, sharesText, access, screenAction, removeConfirm
             }
 
             /// The page reads null for an absent value, never a missing key.
@@ -139,7 +137,6 @@ public final class MacScreenDevicesSettings {
                 try c.encode(access, forKey: .access)
                 try c.encode(screenAction, forKey: .screenAction)
                 try c.encode(removeConfirm, forKey: .removeConfirm)
-                try c.encode(kind, forKey: .kind)
             }
         }
 
@@ -347,8 +344,7 @@ public final class MacScreenDevicesSettings {
             presence: row?.presence.string ?? "", thisDevice: isMe, sharesText: device.macScreenShared ? L.t("devices.shares", "Shares Mac Screen") : nil,
             access: isMe ? nil : hub.scope(host: me, viewer: device.id).rawValue,
             screenAction: row?.screen.map { .init(kind: $0.kind, title: $0.title.string, disabled: $0.disabled) },
-            removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""),
-            kind: device.kind ?? (device.platform == .ios ? "iphone" : nil))
+            removeConfirm: .init(title: confirm["title"]?.string ?? "", body: confirm["body"]?.string ?? "", confirm: confirm["confirm"]?.string ?? ""))
     }
 
     /// The `rd_devices_*` answers this card reads: a device row (its words, screen button and Remove
@@ -379,7 +375,7 @@ public final class MacScreenDevicesSettings {
                                                                       tone: "neutral", device: "—", host: "—", scope: "—", detail: "", duration: "")
     }
 
-    nonisolated static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
+    static func historyRows(_ entries: [AuditEntry], names: [String: String]) -> [State.HistoryRow] {
         guard let encoded = try? JSONEncoder().encode(entries), let list = try? JSONSerialization.jsonObject(with: encoded),
               let rows = MacScreenRules.rdDevices("rd_devices_history", ["entries": list, "names": names], as: [Wire.Row].self) else { return [] }
         return zip(entries, rows).map { entry, row in
@@ -390,7 +386,7 @@ public final class MacScreenDevicesSettings {
     }
 
     /// "Oct 19, 9:12:04 PM": short enough for a narrow History table.
-    nonisolated static func timeText(_ date: Date) -> String {
+    static func timeText(_ date: Date) -> String {
         date.formatted(.dateTime.month(.abbreviated).day().hour().minute().second())
     }
 
@@ -526,7 +522,7 @@ public final class MacScreenDevicesSettings {
         draft.urls.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
     }
 
-    nonisolated private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
+    private static func relay<T: Decodable>(_ operation: String, _ draft: Run.RelayDraft, existing: RelaySecret?, as type: T.Type) -> T? {
         guard let encoded = try? JSONEncoder().encode(draft), let object = try? JSONSerialization.jsonObject(with: encoded) else { return nil }
         let secret = existing.flatMap { try? JSONEncoder().encode($0) }.flatMap { try? JSONSerialization.jsonObject(with: $0) }
         return MacScreenRules.rdDevices(operation, ["draft": object, "existing": secret as Any], as: type)

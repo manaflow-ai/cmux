@@ -378,17 +378,12 @@ else:
 
 
 def leave_in_slot(heads: list[str], tip: str, *, feat: str = "", asked_min_ago: float = 0.5, calls: list | None = None,
-                  gh_prelude: str = "", admitted_min_ago: float | None = None, **env_extra) -> tuple:
+                  gh_prelude: str = "", **env_extra) -> tuple:
     """resolve-leave-build-slot.sh with IN_SLOT=1: the fake gh answers `heads` for nightly-next in turn (the last one
     repeats), `feat` for feat-cmux-next and, for the run's jobs, resolve's end `asked_min_ago` minutes ago. Every gh
-    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake.
-    `admitted_min_ago` adds nightly-next-one's start (the slot admitted it) that many minutes ago."""
+    call, with the GH_BUDGET_WAIT_MAX_SECONDS it saw, is appended to `calls`; `gh_prelude` runs first in the fake."""
     import datetime as dt
     asked = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=asked_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    admitted = asked
-    if admitted_min_ago is not None:
-        # Only a filter that reads nightly-next-one's start gets it, as from the real gh.
-        admitted += " " + (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=admitted_min_ago)).strftime("%Y-%m-%dT%H:%M:%SZ")
     with tempfile.TemporaryDirectory() as tmp:
         (Path(tmp) / "heads").write_text("\n".join(heads) + "\n")
         fake = Path(tmp) / "gh"
@@ -399,7 +394,7 @@ case "$2" in
   */heads/nightly-next) n=$(cat {tmp}/n 2>/dev/null || echo 1); sed -n "${{n}}p" {tmp}/heads | grep . || tail -n 1 {tmp}/heads
                         echo $((n + 1)) > {tmp}/n ;;
   */heads/feat-cmux-next) echo {feat} ;;
-  */actions/runs/*/jobs*) case "$*" in *'"nightly-next-one"'*) echo "{admitted}" ;; *) echo "{asked}" ;; esac ;;
+  */actions/runs/*/jobs*) echo {asked} ;;
   */actions/runs/*) echo 2020-01-01T00:00:00Z ;;
 esac
 """)
@@ -471,14 +466,6 @@ got = leave_in_slot([OLD_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, gh_pr
 if time.monotonic() - started > 30 or got != ("superseded=false", ""):
     failures.append(f"each gh call of the leave step is bounded (GH_CALL_SECONDS) and an unanswered read builds, "
                     f"got {got!r} after {time.monotonic() - started:.0f} s")
-# The slot wait ends when nightly-next-one starts, not at this step: retry 46215755555 of b9665b95 (2026-11-29) was
-# admitted at once on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" and left a free Mac.
-got = leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=11, admitted_min_ago=10.5)
-if got != ("superseded=false", ""):
-    failures.append(f"a run admitted at once whose runner set-up took 10 min builds its commit, got {got!r}")
-got = leave_in_slot([OLD_HEAD, OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=30, admitted_min_ago=1)
-if got != ("superseded=true\npending=true", "LEFT_SLOT=1"):
-    failures.append(f"a run admitted after 29 min in the group still leaves the slot, got {got!r}")
 # Admitted at once (the slot was free): it builds, however old the run (resolve already checked its age).
 if leave_in_slot([OLD_HEAD, NEW_HEAD], OLD_HEAD, feat=FEAT_TIP, asked_min_ago=1) != ("superseded=false", ""):
     failures.append("a run admitted with no wait at the slot builds its commit at once")

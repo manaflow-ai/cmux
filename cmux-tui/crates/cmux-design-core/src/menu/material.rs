@@ -109,26 +109,6 @@ pub fn web_clear_css(tokens: &MaterialTokens) -> String {
     format!("{:.3}", web_clear(tokens))
 }
 
-/// `webSecondaryInk(for:)`: the glass secondary ink's share of the text (WebTheme's
-/// `--cmux-glass-ink-secondary`). From ``WEB_SECONDARY_INK_SHARE`` up in 0.02 steps, at most to 1,
-/// until that ink reads 4.5:1 plus the headroom on the surface (or the text's own contrast less 0.05),
-/// rounded to 2 decimals. Default themes keep 0.68; a soft-text theme such as Rose Pine Dawn rises.
-pub fn web_secondary_ink(tokens: &MaterialTokens) -> f64 {
-    let surface = tokens.surface_background.with_alpha(1.0);
-    let primary = tokens.text_primary.with_alpha(1.0);
-    let wants = (4.5 + CONTRAST_HEADROOM).min(primary.contrast(surface) - 0.05);
-    let mut share = WEB_SECONDARY_INK_SHARE;
-    while share < 1.0 && primary.with_alpha(share).composited(surface).contrast(surface) < wants {
-        share = (share + 0.02).min(1.0);
-    }
-    (share * 100.0).round() / 100.0
-}
-
-/// WebTheme's `--cmux-glass-ink-secondary` string: ``web_secondary_ink`` as a whole percentage.
-pub fn web_secondary_ink_css(tokens: &MaterialTokens) -> String {
-    format!("{}%", (web_secondary_ink(tokens) * 100.0).round() as i64)
-}
-
 /// `menuCornerRadius(surface:)`: the surface radius around the hover pill, concentric with it;
 /// square stays square.
 pub fn menu_corner_radius(surface: f64) -> f64 {

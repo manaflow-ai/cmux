@@ -8,9 +8,15 @@ public import CmuxNextDesign
 public nonisolated struct TabShapeSetting: Sendable {
     public init() {}
 
-    /// Rust's `chrome_placement.parse` (cmux-config `app_ops/chrome_theme.rs`) reads it.
     static func parse(_ root: JSONValue, diagnostics: inout [SettingsDiagnostic]) -> TabShape {
-        chromePlacementRead(root, configPath, &diagnostics)?.stringValue.flatMap(TabShape.init(rawValue:)) ?? fallback
+        guard let value = root.value(at: configPath) else { return fallback }
+        guard let text = value.stringValue, let shape = TabShape(rawValue: text) else {
+            let choices = TabShape.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ", ")
+            diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: configPath.joined(separator: "."),
+                                                  message: "expected one of \(choices)"))
+            return fallback
+        }
+        return shape
     }
 
     /// The shape `snapshot` asks for.

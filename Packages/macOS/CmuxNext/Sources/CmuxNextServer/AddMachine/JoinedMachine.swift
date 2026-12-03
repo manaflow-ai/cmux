@@ -184,39 +184,3 @@ public nonisolated enum JoinedDialAnswer: Equatable, Sendable {
         }
     }
 }
-
-/// Which of the person's machines a screen they are viewing is (More › Open Terminal on NAME in a Screen
-/// Sharing tab): its hub record names the physical machine (`machineId`) and a name; the app reaches a
-/// machine as a connected session (Cloud, SSH, a server) or a joined machine dialed over the hub.
-public nonisolated enum ViewedMachine: Equatable, Sendable {
-    /// A machine session the app has connected: its machine id in the registry.
-    case connected(String)
-    /// A joined machine, opened over its hub route (``SignedInMachineDial``).
-    case joined(JoinedMachine)
-    /// None of them, or more than one by name: nothing is guessed.
-    case unknown
-
-    /// The machine of a viewed screen: the joined machine whose id is the record's `machineId`, then a
-    /// connected session already showing that joined machine, then the one connected session or joined
-    /// machine of that name (case-insensitive). Two of a name match nothing.
-    public static func match(name: String, machineID: String?, joined: [JoinedMachine],
-                             connected: [(id: String, name: String?)], joinedByMachine: [String: String] = [:]) -> ViewedMachine {
-        let live = joined.filter { $0.state != .revoked }
-        var found = machineID.flatMap { id in live.first { $0.id == id } }
-        if found == nil {
-            let key = name.lowercased()
-            let named = live.filter { [$0.name, $0.hostname].contains { $0?.lowercased() == key } }
-            if named.count == 1 { found = named[0] }
-        }
-        if let found {
-            // Already opened on its route: the server session for it is the way in.
-            if let session = joinedByMachine.first(where: { $0.value == found.id })?.key, connected.contains(where: { $0.id == session }) {
-                return .connected(session)
-            }
-            return .joined(found)
-        }
-        let key = name.lowercased()
-        let sessions = connected.filter { $0.name?.lowercased() == key }
-        return sessions.count == 1 ? .connected(sessions[0].id) : .unknown
-    }
-}

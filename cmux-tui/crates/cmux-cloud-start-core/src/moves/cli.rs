@@ -340,10 +340,6 @@ pub struct StartChatPlan {
     /// now): a start that can't go on after it deletes it, as it deletes one the app made for it.
     /// A machine it found, or a reserved warm one it bound, is never this send's to delete.
     pub made_for_send: bool,
-    /// The automatic pick reused `machine` (not one the person chose, nor one made for this
-    /// send): one that never connects (paused, stuck starting) is planned again without it, as
-    /// `unreachable`, so the send takes a new machine or another of the person's.
-    pub falls_back: bool,
 }
 
 /// The plan an answer names. An ok answer without its keys is no answer: a create or open
@@ -377,8 +373,6 @@ pub fn start_chat_plan(
                 .and_then(Value::as_object)
                 .and_then(|ensured| boolean(ensured, "created"))
                 == Some(true),
-        falls_back: string(object, "machine").is_some()
-            && boolean(object, "falls_back").unwrap_or(false),
     };
     if answer.ok && (plan.create_key.is_empty() || plan.tab_key.is_empty()) {
         return (
@@ -549,16 +543,12 @@ pub enum Call {
         machine: String,
         #[serde(default)]
         workspace: Option<String>,
-        #[serde(default)]
-        provider: Option<String>,
     },
     StartChatCreateBegin {
         key: String,
         account: String,
         name: String,
         create_key: String,
-        #[serde(default)]
-        provider: Option<String>,
     },
     StartChatCreateSent {
         key: String,
@@ -844,7 +834,7 @@ pub fn invocation(call: &Call) -> Invocation {
         Call::StartChatPlan { request } => {
             plain(words(&["link", "start-chat", "plan", "--request", request]))
         }
-        Call::StartChatPin { key, account, machine, workspace, provider } => {
+        Call::StartChatPin { key, account, machine, workspace } => {
             let mut args = words(&[
                 "link",
                 "start-chat",
@@ -859,30 +849,21 @@ pub fn invocation(call: &Call) -> Invocation {
             if let Some(workspace) = workspace {
                 args.extend(words(&["--workspace", workspace]));
             }
-            if let Some(provider) = provider {
-                args.extend(words(&["--provider", provider]));
-            }
             ledger(args)
         }
-        Call::StartChatCreateBegin { key, account, name, create_key, provider } => {
-            let mut args = words(&[
-                "link",
-                "start-chat",
-                "create-begin",
-                "--key",
-                key,
-                "--account",
-                account,
-                "--name",
-                name,
-                "--create-key",
-                create_key,
-            ]);
-            if let Some(provider) = provider {
-                args.extend(words(&["--provider", provider]));
-            }
-            ledger(args)
-        }
+        Call::StartChatCreateBegin { key, account, name, create_key } => ledger(words(&[
+            "link",
+            "start-chat",
+            "create-begin",
+            "--key",
+            key,
+            "--account",
+            account,
+            "--name",
+            name,
+            "--create-key",
+            create_key,
+        ])),
         Call::StartChatCreateSent { key, account, team, create_key, route } => {
             let mut args = words(&[
                 "link",

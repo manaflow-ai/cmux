@@ -126,24 +126,10 @@ fn settle_secs() -> u64 {
     })
 }
 
-/// How many more times, [`SETTLE_RETRY_SECS`] apart, the settle check asks a daemon that gave
-/// no pid before it calls it wedged. a Linux host, 2026-11-29: at load1 64 to 134 on
-/// 32 cores a good build (8a7d8a4ac) was still loading 36 chat logs (13.5 s) when its one
-/// settle ask landed; it missed that one answer, was rolled back and marked, and the host then
-/// refused the channel's build until a newer one. A wedged runtime answers none of these asks.
-const SETTLE_RETRIES: u32 = 4;
-/// Seconds between [`SETTLE_RETRIES`].
-const SETTLE_RETRY_SECS: u64 = 5;
-
 /// Waits `secs`, then prints the daemon's `--json daemon status` (a wedged daemon's CLI gives up
-/// on its hello and prints `"running": false`), asking [`SETTLE_RETRIES`] more times while the
-/// reply has no pid, so one answer missed on a loaded host is not read as a wedge.
+/// on its hello and prints `"running": false`).
 fn settle_script(secs: u64) -> String {
-    format!(
-        "sleep {secs}; i=0; while :; do s=$(~/.local/bin/acpmux --json daemon status 2>/dev/null); \
-         case \"$s\" in *'\"pid\":'*) break;; esac; [ \"$i\" -ge {SETTLE_RETRIES} ] && break; \
-         i=$((i+1)); sleep {SETTLE_RETRY_SECS}; done; printf '%s\\n' \"$s\""
-    )
+    format!("sleep {secs}; ~/.local/bin/acpmux --json daemon status 2>/dev/null")
 }
 
 /// Why the daemon that answered `first` did not answer as the same process `secs` later, in
@@ -473,10 +459,6 @@ pub fn busy_sessions(ls: &str, caller: Option<&str>) -> Option<Vec<String>> {
             }
             asks || !s.get("turn").unwrap_or(&Value::Null).is_null()
                 || matches!(s.get("status").and_then(Value::as_str), Some("running" | "waiting"))
-                // A move of it under way (`moving`): a restart cuts the transfer, and the move
-                // fails as "acpmux is restarting" (a drain, 2026-11-30 10:52Z: the self-update
-                // swapped the binary mid-drain and 54 moves were cut).
-                || s.get("moving").and_then(Value::as_bool) == Some(true)
                 // An agent start under way (`starting`): a restart now ends it. A row without the
                 // field is from an older acpmux: one it made or changed in the last two minutes
                 // may be starting.
@@ -978,9 +960,7 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
         );
         return up.end(Outcome::Current, SAME_BUILD_SILENT, why);
     }
-    // From here on the peer changes; the host first learns who asks (`update_caller.rs`).
-    let asker = crate::update_caller::of(remote.host(), (&probe.build, &binary_build));
-    let _ = run(remote, &asker.stamp_script());
+    // From here on the peer changes.
     let running = probe.build.as_deref().and_then(build_commit);
     let version = match push_update(remote, &binary, running, opts.allow_downgrade, opts.now) {
         Ok(version) => version,
@@ -1027,8 +1007,9 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
             format!("this Mac's daemon runs the cmux app's acpmux {held}; it updates with the app");
         return up.end(Outcome::Current, APP_HELD_REASON, why);
     }
-    // A turn may have started while the binary was copied: read the sessions again right
-    // before the restart, and put the binary back rather than restart under it.
+    // A turn may have started while the binary was copied: read the
+    // sessions again right before the restart, and put the binary back
+    // rather than restart under it.
     if opts.if_idle {
         let again = match remote.exec(&probe_script(true, opts.now), None) {
             Ok(out) => Some(out),
@@ -1056,11 +1037,11 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     let linux = probe.uname.starts_with("Linux");
     let restart = if linux { linux_restart(false, true) } else { launchd_restart() };
     let restarted = restart_checked(remote, &restart, pushed.as_deref());
-    // The daemon was stopped (a refusal stops nothing): the window starts now, whether it came
-    // back on the new build, needs a rollback, or the link dropped; the host's ledger names who
-    // asked. A stamp or row that cannot be written only loses the window or the row.
+    // The daemon was stopped (a refusal stops nothing): the window starts
+    // now, whether it came back on the new build, needs a rollback, or the
+    // link dropped. A stamp that cannot be written only loses the window.
     if !restarted.refused {
-        let _ = run(remote, &asker.after_restart(remote.host(), stamp_restart()));
+        let _ = run(remote, &stamp_restart());
     }
     let (reason, why) = match restarted.result {
         Ok(status) => {
@@ -1078,10 +1059,11 @@ fn update_peer(remote: &dyn Remote, opts: &UpdateOptions) -> PeerUpdate {
     if reason == "lockLost" {
         return up.end(Outcome::Failed, &reason, why);
     }
-    // The ssh link dropped under the restart (`Connection to UNKNOWN port 65535 timed out`: a
-    // keepalive timeout through a ProxyJump, huge-blue 2026-11-06), which says nothing about the
-    // new daemon. Ask again on a new connection: a daemon on the pushed build is updated, and a
-    // host that still does not answer is unreachable, never rolled back blind.
+    // The ssh link dropped under the restart (`Connection to UNKNOWN port
+    // 65535 timed out`: a keepalive timeout through a ProxyJump, huge-blue
+    // 2026-11-06), which says nothing about the new daemon. Ask again on a
+    // new connection: a daemon on the pushed build is updated, and a host
+    // that still does not answer is unreachable, never rolled back blind.
     if restarted.link_lost {
         match remote.exec(AWAIT_DAEMON, None) {
             Ok(out) if out.ok => {
@@ -1469,6 +1451,6 @@ pub(crate) async fn update(
     Ok(())
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "host_update_tests.rs"]
 mod tests;

@@ -309,8 +309,7 @@ pub(crate) fn owner_call<'a>(
         }
         let _connection =
             Connection(tokio::spawn(super::serve_connection(hub.clone(), input, output)));
-        let mut hello = json!({"protocolVersion":1,"clientInfo":{"name":"workflow","version":crate::hub::VERSION},
-            "_meta": crate::abi_hello::meta()});
+        let mut hello = json!({"protocolVersion":1,"clientInfo":{"name":"workflow","version":crate::hub::VERSION}});
         hello.set_path(
             &["_meta", "acpmux", crate::hub::person::CALLER_FIELD],
             json!({
@@ -358,6 +357,6 @@ pub(crate) fn owner_call<'a>(
     })
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "workflow_activity_tests.rs"]
 mod tests;

@@ -111,49 +111,6 @@ fn session_evidence(meta: &SessionMeta) -> Option<TurnEvidence> {
     last.and_then(turn_evidence)
 }
 
-impl Hub {
-    /// This host's broken harness sign-ins for its health's `signIn` (`placement::sign_in`):
-    /// each chat's newest turn that says something of its agent's own login, and each harness
-    /// check that read it signed out or expired. A failure on an API key is that key's, not the
-    /// host's login, and says nothing here; so does a check that reads it signed in.
-    pub(crate) fn sign_in_census(&self) -> Value {
-        use crate::placement::sign_in::{Evidence, Seen, census};
-        let mut evidence = Vec::new();
-        for s in self.session_handles() {
-            let seen = s.read_meta(|meta| {
-                let turn = session_evidence(meta)?;
-                if turn.credential.is_some_and(|c| c != Credential::Login) {
-                    return None;
-                }
-                let seen = match turn.state {
-                    State::Ready => Seen::Ready,
-                    State::SignedOut => Seen::SignedOut,
-                    State::Expired => Seen::Expired,
-                    State::Unknown => Seen::Changed,
-                    _ => return None,
-                };
-                Some(Evidence {
-                    harness: meta.harness.clone(),
-                    at: turn.at,
-                    seen,
-                    detail: turn.detail,
-                })
-            });
-            evidence.extend(seen);
-        }
-        for row in self.health.rows() {
-            let seen = match row.auth {
-                Auth::SignedOut => Seen::SignedOut,
-                Auth::Expired => Seen::Expired,
-                Auth::SignedIn | Auth::Unknown => continue,
-            };
-            let detail = row.auth_detail.unwrap_or_else(|| "its harness check".into());
-            evidence.push(Evidence { harness: row.id, at: row.checked_at, seen, detail });
-        }
-        census(evidence, now_ms())
-    }
-}
-
 /// Terminal logins do not call agent_login/finish. A dedicated credential file written after
 /// the failed turn is evidence of a replacement, never evidence that the replacement works.
 /// Read metadata only; settings files and the keychain are deliberately not probed here.
@@ -207,17 +164,13 @@ fn account_home(family: &str, env: &BTreeMap<String, String>) -> Option<PathBuf>
 /// as for Claude and Codex.
 fn signs_in_by_store(family: &str) -> Option<crate::agent_login::Agent> {
     use crate::agent_login::Agent;
-    Agent::parse(login_family(family)).filter(|a| {
-        matches!(
-            a,
-            Agent::Gemini | Agent::Antigravity | Agent::Grok | Agent::Cursor | Agent::OpenCode
-        )
-    })
+    Agent::parse(login_family(family))
+        .filter(|a| matches!(a, Agent::Gemini | Agent::Grok | Agent::Cursor | Agent::OpenCode))
 }
 
-/// Antigravity signs in to its own store (under `~/.gemini`), which also holds its API key.
+/// Antigravity's API key is saved in Gemini's store and loaded at spawn.
 fn login_family(family: &str) -> &str {
-    family
+    if family == "antigravity" { "gemini" } else { family }
 }
 
 fn mark_credentials_changed(meta: &mut SessionMeta, at: u64) {
@@ -427,9 +380,8 @@ impl Hub {
                 return Err(provider_route());
             }
             if super::spawn::launch_requires_claude_machine_login(&meta) {
-                profile.env = crate::server::claude_machine_login_env(&cfg).ok_or_else(|| {
-                    super::spawn::claude_route_unavailable("claude.auth.no_machine_login")
-                })?;
+                profile.env = crate::server::claude_machine_login_env(&cfg)
+                    .ok_or_else(super::spawn::claude_route_unavailable)?;
                 return Ok((profile, None));
             }
         }
@@ -638,7 +590,7 @@ impl Hub {
                 let source_turn_id = self
                     .resolve(id)
                     .ok()
-                    .and_then(|s| s.read_meta(|m| m.last_turn.clone()))
+                    .and_then(|s| s.meta().last_turn)
                     .and_then(|v| v.get("turnId").and_then(Value::as_str).map(str::to_owned));
                 if let Ok(changed_session) = self.resolve(id) {
                     let current = {
@@ -747,9 +699,7 @@ impl Hub {
         let dir = routes::places(&*self.config.read().await).0;
         let mut best: Option<(String, TurnEvidence)> = None;
         for s in self.sessions() {
-            if s.read_meta(|m| m.harness.clone()) != harness
-                || like.cwd != Some(s.read_meta(|m| m.cwd.clone()).as_path())
-            {
+            if s.meta().harness != harness || like.cwd != Some(s.meta().cwd.as_path()) {
                 continue;
             }
             // A chat whose log is not read yet (a deferred start) has only its summary.
@@ -884,6 +834,6 @@ fn target_home(
     picked.and_then(|(r, _)| r.file.account_home.as_ref().map(PathBuf::from)).or(pinned)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "session_auth_tests.rs"]
 mod tests;

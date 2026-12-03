@@ -1300,32 +1300,6 @@ fn a_daemon_that_answers_once_then_wedges_fails_the_settle_check() {
     assert!(settle_verdict(up, "", 30).is_some(), "no reply passed");
     assert!(settle_verdict(up, r#"{"pid": 8}"#, 30).is_some(), "a replaced daemon passed");
     assert!(settle_script(30).starts_with("sleep 30;"));
-    // A reply with no pid is asked again before it is read as a wedge (a loaded host).
-    assert!(settle_script(30).contains("sleep 5; done"), "{}", settle_script(30));
-}
-
-/// The tests that set [`SETTLE_ENV`] take this, so one's `remove_var` cannot land inside another's run.
-static SETTLE_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
-/// A Linux host, 2026-11-29: at load1 134 on 32 cores a good build missed its one settle
-/// answer and was rolled back. A daemon that misses one answer and then answers keeps its build.
-#[test]
-#[cfg(unix)]
-fn a_pushed_build_that_misses_one_settle_answer_is_kept() {
-    let peer = FakePeer::new("slow-once");
-    peer.offer(NEW, Some(NEW));
-    // The settle sleep (7 s) hides the fake daemon; the first retry's sleep (5 s) brings it back.
-    peer.exe(
-        "fakebin/sleep",
-        "#!/bin/sh\n[ \"$1\" = 7 ] && mv \"$HOME/daemon\" \"$HOME/daemon.slow\"\n\
-         [ \"$1\" = 5 ] && [ -e \"$HOME/daemon.slow\" ] && mv \"$HOME/daemon.slow\" \"$HOME/daemon\"\nexit 0\n",
-    );
-    // SAFETY: as in the wedge test below: only this fake peer's settle sleeps, and they return.
-    let _env = SETTLE_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    unsafe { std::env::set_var(SETTLE_ENV, "7") };
-    let up = peer.update(true);
-    unsafe { std::env::remove_var(SETTLE_ENV) };
-    assert_eq!((up.outcome, up.reason.as_deref()), (Outcome::Updated, None), "{up:?}");
 }
 
 /// End to end on a fake peer: a pushed build whose daemon stops answering after its first
@@ -1339,7 +1313,6 @@ fn a_pushed_build_that_wedges_after_its_first_answer_is_rolled_back() {
     peer.exe("fakebin/sleep", "#!/bin/sh\n[ \"$1\" = 7 ] && rm -f \"$HOME/daemon\"\nexit 0\n");
     // SAFETY: a test of this binary that reads the variable meanwhile only settles 7 s on its
     // own fake peer, whose sleep returns at once and whose daemon still answers.
-    let _env = SETTLE_ENV_LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     unsafe { std::env::set_var(SETTLE_ENV, "7") };
     let up = peer.update(true);
     unsafe { std::env::remove_var(SETTLE_ENV) };

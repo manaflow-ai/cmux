@@ -43,10 +43,6 @@ const PAGE: u64 = 500;
 /// session was still failing over onto a slow ssh route.
 const RESUME_WAIT: Duration = Duration::from_secs(30);
 const RESUME_PAUSE: Duration = Duration::from_millis(250);
-/// How long the first stream waits, before the turn starts, for the session's ssh route to be able to take over
-/// (its carrier key authorized, `CarrierSession::ssh_ready`): past a fresh VM's mesh admission, which took over 25 s
-/// on Nightly b38d70c9.
-const SSH_READY_WAIT: Duration = Duration::from_secs(90);
 
 /// Dials the session, once.
 pub(crate) type Connect = Box<
@@ -140,9 +136,6 @@ impl EventRoutes for SessionRoutes {
             match attach(session.clone(), route, self.surface, after_seq.unwrap_or(0)).await {
                 Ok(opened) => {
                     if let Some(send) = self.send.take() {
-                        // The turn starts once ssh could take over at once: a kill then times the
-                        // failover, not a fresh VM's mesh admitting this device's key.
-                        session.ssh_ready(Instant::now() + SSH_READY_WAIT).await?;
                         send_off(send).await?;
                     }
                     return Ok(opened);

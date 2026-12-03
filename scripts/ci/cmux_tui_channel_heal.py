@@ -10,8 +10,7 @@ channel-stops-following-its-branch.md).
 
 Each tick (cmux-tui-channel-heal.yml, every 15 minutes) this reads the channel's commit, measures
 how old the oldest feat-cmux-next first-parent commit it lacks is, and when that passes the bound
-and no artifacts run on feat-cmux-next is queued or running (past HEAL_STARVE_MIN of lag only a workflow_dispatch
-run counts: push runs are always in flight), it takes one action:
+and no artifacts run on feat-cmux-next is queued or running, it takes one action:
 
   rerun     the newest failed run's failed jobs (it reuses that run's build), when that run is
             recent and has attempts left;
@@ -46,7 +45,6 @@ an older commit never moves the channel back. Two GitHub reads a tick at most.
 Usage: cmux_tui_channel_heal.py [--dry-run] [--cloud-machine]
 Env: GH_TOKEN (actions: write), GITHUB_REPOSITORY, CHANNEL_URL, BRANCH (default feat-cmux-next),
      HEAL_LAG_MIN (default 45), HEAL_RERUN_MAX_AGE_H (default 6), HEAL_MAX_ATTEMPT (default 3),
-     HEAL_STARVE_MIN (default 120: past it only an in-flight dispatch holds a tick),
      HEAL_ALARM_MIN (default 180; 0 turns the alarm off).
 """
 
@@ -87,7 +85,6 @@ class Run:
     attempt: int
     created: float  # unix seconds
     minutes: float = 0.0  # run_started_at to updated_at: how long the attempt ran
-    event: str = "push"  # push or workflow_dispatch: the heal's own dispatch is the one in-flight run that always blocks
 
 
 def _ts(value: str | None) -> float | None:
@@ -101,7 +98,7 @@ def parse_runs(payload: dict) -> list[Run]:
         started, updated = _ts(r.get("run_started_at")) or created, _ts(r.get("updated_at"))
         minutes = (updated - started) / 60 if updated is not None else 0.0
         runs.append(Run(int(r["id"]), r["status"], r.get("conclusion"), int(r.get("run_attempt") or 1), created,
-                        minutes, r.get("event") or "push"))
+                        minutes))
     return runs
 
 
@@ -133,7 +130,7 @@ def build_failed(jobs: dict) -> list[str]:
 
 
 def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: float = 45,
-           rerun_max_age_h: float = 6, max_attempt: int = 3, starve_min: float = 120,
+           rerun_max_age_h: float = 6, max_attempt: int = 3,
            compile_red: Callable[[int], bool] = lambda run_id: False) -> tuple[str, int | None, str]:
     """Return (action, run_id, why). action is fresh, waiting, hold, rerun or dispatch.
 
@@ -144,16 +141,9 @@ def decide(lag_min: float | None, runs: list[Run], now: float, *, lag_bound: flo
     if lag_min is not None and lag_min < lag_bound:
         return "fresh", None, f"oldest missing commit {lag_min:.0f} min old (bound {lag_bound:.0f})"
     lag_txt = "unknown" if lag_min is None else f"{lag_min:.0f} min"
-    # STARVED: feat-cmux-next pushes land about once a minute and each starts a run, so some push run is always
-    # queued or running and "waiting" alone never let this job act. 2026-11-29 10Z-21Z almost no tree published
-    # (windowed builds replaced in the one feat-push group, musl red from the #65619 chunks/c/ asset) while every
-    # tick said waiting. Past starve_min of lag, push runs no longer hold the tick; only an in-flight dispatch
-    # does (this job's own, or cmux-tui-tree-request.yml's), which builds in its own per-run group and cannot be
-    # replaced by a newer window, so ticks still never stack dispatches.
-    starved = lag_min is None or lag_min > starve_min
     for r in runs:
-        if r.status in IN_FLIGHT and (not starved or r.event == "workflow_dispatch"):
-            return "waiting", r.id, f"lag {lag_txt}; run {r.id} ({r.event}) is {r.status}"
+        if r.status in ("queued", "in_progress", "waiting", "pending", "requested"):
+            return "waiting", r.id, f"lag {lag_txt}; run {r.id} is {r.status}"
     for r in runs:  # newest first, as the API lists them
         if r.status != "completed":
             continue
@@ -291,7 +281,6 @@ def main() -> int:
                                  lag_bound=float(os.environ.get("HEAL_LAG_MIN", "45")),
                                  rerun_max_age_h=float(os.environ.get("HEAL_RERUN_MAX_AGE_H", "6")),
                                  max_attempt=int(os.environ.get("HEAL_MAX_ATTEMPT", "3")),
-                                 starve_min=float(os.environ.get("HEAL_STARVE_MIN", "120")),
                                  compile_red=lambda run_id: failed_on_compile_error(repo, run_id))
     print(f"channel-heal: channel {commit[:12] or '?'} action={action} {why}")
     line = alarm(lag, runs, float(os.environ.get("HEAL_ALARM_MIN", "180")))

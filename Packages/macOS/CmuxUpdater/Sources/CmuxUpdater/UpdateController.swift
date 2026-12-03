@@ -174,7 +174,6 @@ public final class UpdateController {
         self.installWatchdog = InstallWatchdog(clock: clock)
         let model = UpdateStateModel()
         let driver = UpdateDriver(model: model, log: log, clock: clock, isDevLikeBundle: isDevLikeBundle)
-        driver.installNeedsPassword = { [bundle = hostBundle.bundleURL] in UpdateInstallAuthorization.needsPassword(bundle: bundle) }
         self.driver = driver
         self.updater = updaterFactory(driver, hostBundle)
         driver.eventDelegate = self

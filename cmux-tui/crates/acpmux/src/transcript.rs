@@ -107,9 +107,6 @@ pub struct Transcript {
     /// The row the next `turn_started` belongs to when it is not the last user row: a re-run
     /// steer's, which stays where it was sent.
     starts_turn: Option<usize>,
-    /// The next reply chunk starts a reply of its own: a re-run steer's turn adds no row at the
-    /// end, so its reply would otherwise run on into the reply before it.
-    reply_ends: bool,
     /// Item indices removed since the TUI last read them, in order, so it can move
     /// state it keys by index (folds) with the rows that stay.
     pub removed_items: Vec<usize>,
@@ -251,6 +248,40 @@ impl Transcript {
         self.layout_dirty_from = self.layout_dirty_from.min(from);
     }
 
+    /// Removes user item `pos`, keeping the per-item indices after it in step.
+    fn remove_user_item(&mut self, pos: usize) -> Item {
+        self.invalidate_layout(pos);
+        let item = self.items.remove(pos);
+        self.removed_items.push(pos);
+        let moved: std::collections::HashMap<usize, u64> = self
+            .user_at
+            .drain()
+            .filter_map(|(k, v)| match k.cmp(&pos) {
+                std::cmp::Ordering::Equal => None,
+                std::cmp::Ordering::Greater => Some((k - 1, v)),
+                std::cmp::Ordering::Less => Some((k, v)),
+            })
+            .collect();
+        self.user_at = moved;
+        for tt in self.turn_times.iter_mut() {
+            if tt.0 > pos {
+                tt.0 -= 1;
+            }
+        }
+        self.waiting_steers.retain(|(_, i)| *i != pos);
+        for (_, i) in self.waiting_steers.iter_mut() {
+            if *i > pos {
+                *i -= 1;
+            }
+        }
+        self.starts_turn = self.starts_turn.and_then(|s| match s.cmp(&pos) {
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => Some(s - 1),
+            std::cmp::Ordering::Less => Some(s),
+        });
+        item
+    }
+
     /// Apply a `session/update` params object (live or replayed).
     /// Apply a live or replayed update. Records carry the daemon's sequence
     /// number; anything at or below what was already applied is a duplicate
@@ -313,10 +344,9 @@ impl Transcript {
             "agent_message_chunk" => {
                 let t = text_of(update.get("content").unwrap_or(&Value::Null));
                 match self.items.last_mut() {
-                    Some(Item::Assistant { text }) if !self.reply_ends => text.push_str(&t),
+                    Some(Item::Assistant { text }) => text.push_str(&t),
                     _ => self.items.push(Item::Assistant { text: t }),
                 }
-                self.reply_ends = false;
                 self.activity = Some("Writing response".into());
             }
             "agent_thought_chunk" => {
@@ -579,7 +609,6 @@ impl Transcript {
                         self.user_at.insert(pos, at);
                     }
                     self.starts_turn = Some(pos);
-                    self.reply_ends = true;
                     return;
                 }
                 // A queued prompt leaves the dock when it is delivered and takes its place at
@@ -1027,7 +1056,7 @@ pub fn item_text(item: &Item) -> String {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "transcript_tests.rs"]
 mod tests;
 

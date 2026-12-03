@@ -27,18 +27,6 @@ import type { TenantOwnsResource } from "../proofs/tenant-owns-resource.ts";
 
 /** The operation a create refused by the provider create queue fails with (limits/create-admission.ts); nothing was sent. */
 export const CREATE_QUEUE_FULL = "createQueueFull";
-/**
- * The operation a create refused by the provider create queue for its own deadline fails with (create-admission.ts
- * `past_deadline`): nothing was sent, and no retry under the same deadline can finish, so the platform stops.
- */
-export const CREATE_PAST_DEADLINE = "createPastDeadline";
-/** The operation a create fails with when the VM it took over had none of its TLS edge rule and was deleted (live-create.ts). */
-export const CREATE_EDGE_RULE_MISSING = "createVmEdgeRuleMissing";
-/**
- * The operation a create fails with when the VM it took over has none of its TLS edge rule yet but its create may still
- * be in progress (live-create.ts TAKEOVER_SETTLE_MS): nothing is deleted, and the same key's retry reads it again.
- */
-export const CREATE_EDGE_RULE_PENDING = "createVmEdgeRulePending";
 
 export class UpstreamError extends Data.TaggedError("UpstreamError")<{
   readonly operation: string;
@@ -95,12 +83,6 @@ export interface CreateVmSpec {
     readonly source: string | null;
     /** A resumed creation's retained request digest (its probe's `request`): what its VM carries as `cmux_create`. */
     readonly request: string | null;
-    /**
-     * When an earlier attempt under this key began its provider send (the ledger's dispatch `at`, state `sent`), or null
-     * (none began, or a legacy record without the time). Takeover (live-create.ts) leaves a VM whose create may still be
-     * in progress alone. Absent: unknown, as null.
-     */
-    readonly sentAt?: number | null;
     readonly beforeSend: (context: string, probe: VmCreationProbe) => Effect.Effect<void, UpstreamError>;
     /**
      * Fails as beginSend would refuse now (a send under this key still in flight or of unknown outcome, a cancelled or

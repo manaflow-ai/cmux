@@ -179,6 +179,57 @@ extension CEFRuntime {
         }
     }
 
+    /// App content shortcuts first (through the host's key router, which
+    /// also runs extension shortcuts), then, for Option chords the router
+    /// does not see, the profile's extension shortcuts (`chrome.commands`),
+    /// which Chromium would dispatch from the Chromium toolbar cmux hides.
+    func routeKey(_ event: NSEvent, browser: Int32) -> Bool {
+        guard event.type == .keyDown, let tab = tabsByBrowser[browser] else { return false }
+        // A paste is about to reach the page: a cmux page records it first (`pagePasted`). A picture
+        // the pasteboard holds as TIFF only gets its PNG first, off the main thread, and the same key
+        // goes on once it is there: Chromium's own TIFF to PNG encode held the page 300 ms and more
+        // for a 5K screenshot (#41016). It goes on only where it was pressed: the person who moved
+        // to another window or field meanwhile does not get the paste there.
+        if Self.isPaste(event), tab.pagePasted != nil, let window = event.window {
+            let responder = window.firstResponder
+            if pastedImagePNG.hold(resume: { _ in
+                guard window.isKeyWindow, window.firstResponder === responder else { return }
+                NSApp.sendEvent(event)
+            }) { return true }
+        }
+        if Self.isPaste(event) { tab.pagePasted?() }
+        if !event.modifierFlags.isDisjoint(with: [.command, .control]), let router = tab.keyRouter,
+           router.browserTab(tab, keyEquivalent: event) == .handledByHost {
+            return true
+        }
+        guard !event.modifierFlags.isDisjoint(with: [.command, .control, .option]),
+              tab.keyRouter?.pageOwnsAllKeys(tab) != true else { return false }
+        let store = extensionStores.readyStore(for: tab.profileID)
+        guard let command = store.command(matching: event) else { return false }
+        return store.run(command, in: tab)
+    }
+
+    /// Whether `event` is Cmd-V (Paste): Command alone of the chord modifiers (Caps Lock aside).
+    /// Cmd-Shift-V is Paste and Match Style, plain text only.
+    nonisolated static func isPaste(_ event: NSEvent) -> Bool {
+        event.type == .keyDown && event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+            && event.charactersIgnoringModifiers?.lowercased() == "v"
+    }
+
+    /// The page left a Command or Control chord unhandled: the host runs the shortcut it held
+    /// back for the page (Find after a page without its own search), else Chromium goes on.
+    func routeUnhandledKey(_ event: NSEvent, browser: Int32) -> Bool {
+        guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
+              let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
+        return router.browserTab(tab, unhandledKeyEquivalent: event)
+    }
+
+    func routeDevToolsKey(_ event: NSEvent, inspected browser: Int32) -> Bool {
+        guard event.type == .keyDown, !event.modifierFlags.isDisjoint(with: [.command, .control]),
+              let tab = tabsByBrowser[browser], let router = tab.keyRouter else { return false }
+        return router.browserTab(tab, devToolsKeyEquivalent: event) == .handledByHost
+    }
+
     // MARK: Browser lifetime
 
     /// Keeps `host` and its view until Chromium's creation of its window has returned. Chromium holds the host
@@ -221,11 +272,11 @@ extension CEFRuntime {
     }
 
     func register(_ tab: CEFTab, browser: Int32) {
-        windowRequests.linkClicks.onGesture = { [weak self] browser, press in
+        windowRequests.linkClicks.onGesture = { [weak self] browser in
             guard let tab = self?.tabsByBrowser[browser] else { return }
             tab.automaticDownloads.userGesture()
             tab.refusesDownloadsUntilGesture = false
-            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime, press)
+            tab.pageUserInput?(ProcessInfo.processInfo.systemUptime)
         }
         windowRequests.linkClicks.onPersonInput = { [weak self] browser in self?.tabsByBrowser[browser]?.allowWebAuthnForPerson() }
         windowRequests.linkClicks.startRecordingClicks { [weak self] in self?.windowRequests.clickTargets() ?? [] }

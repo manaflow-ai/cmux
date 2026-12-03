@@ -244,6 +244,6 @@ impl Slots {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "peer_dial_gate_tests.rs"]
 mod tests;

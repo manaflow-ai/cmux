@@ -145,7 +145,7 @@ button.cv-subagent > :last-child {
   visibility: hidden;
 }
 .cv-subagent-stoppable:has(> .cv-subagent-resume-control) > .cv-subagent > .cv-subagent__time {
-  margin-right: calc(var(--ds-space-fixed-5) + var(--cv-subagent-gap));
+  margin-right: calc(24px + var(--cv-subagent-gap));
 }
 .cv-subagent-stoppable > button.cv-subagent + .cv-subagent__stop {
   right: calc(var(--cv-subagent-inset) + 12px + var(--cv-subagent-gap));
@@ -272,6 +272,148 @@ button.cv-subagent > :last-child {
 }
 .cv-subagent[data-agent-tone] .cv-subagent__name {
   color: var(--agent-tone-ink);
+}
+/* The agents pill (AgentsPill.tsx): a part of the bottom stack (bottomStack.css places it), at
+   the column's leading edge. Its list opens upward over the transcript, as a popover does. */
+.acpmux-agents-pill {
+  all: unset;
+  cursor: default;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 var(--ds-space-3) 0 var(--ds-space-2);
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  border-radius: var(--ds-radius-popup);
+  background: color-mix(in srgb, var(--agent-page-bg) 82%, var(--agent-text) 6%);
+  box-shadow:
+    inset 0 0 0 var(--cmux-hairline, 0.5px) color-mix(in srgb, var(--agent-text) 18%, transparent),
+    var(--elevation-2);
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+  font-size: var(--text-control);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+  letter-spacing: var(--text-control--letter-spacing);
+}
+.acpmux-agents-pill:hover,
+.acpmux-agents-pill[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--agent-page-bg) 70%, var(--agent-text) 10%);
+}
+.acpmux-agents-pill:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: 2px;
+}
+/* The list opens above the pill (Codex's card): Active, then Completed. */
+.acpmux-agents-list {
+  position: absolute;
+  left: var(--cv-inset);
+  bottom: 100%;
+  z-index: var(--layer-dropdown);
+  box-sizing: border-box;
+  width: min(320px, calc(100% - 2 * var(--cv-inset)));
+  max-height: min(360px, 60vh);
+  margin: 0 0 var(--ds-space-2);
+  padding: var(--ds-space-2);
+  overflow-y: auto;
+  border: 0;
+  border-radius: var(--ui-popup-radius);
+  color: var(--agent-text);
+  font-family: var(--cv-font);
+  font-size: var(--text-control);
+  line-height: 18px;
+  letter-spacing: var(--text-control--letter-spacing);
+}
+.acpmux-agents-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.acpmux-agents-list__section + .acpmux-agents-list__section {
+  margin-top: var(--ds-space-2);
+}
+.acpmux-agents-list__heading {
+  margin: 0;
+  padding: var(--ds-space-2) var(--ds-space-2) var(--ds-space-1);
+  color: var(--agent-muted);
+  font-size: var(--text-detail);
+  font-weight: var(--weight-emphasis);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+.acpmux-agents-list__row {
+  all: unset;
+  cursor: default;
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 var(--ds-space-2);
+  display: flex;
+  align-items: center;
+  gap: var(--ds-space-2);
+  border-radius: var(--ds-radius-control);
+  color: var(--agent-muted);
+}
+/* An agent another one spawned sits under it, moved in a step per level (AgentsPill.tsx). */
+.acpmux-agents-list__row[data-depth="1"] {
+  padding-inline-start: var(--ds-space-5);
+}
+.acpmux-agents-list__row[data-depth="2"] {
+  padding-inline-start: 40px;
+}
+.acpmux-agents-list__row[data-depth="3"] {
+  padding-inline-start: 56px;
+}
+.acpmux-agents-list__row:hover {
+  background: var(--agent-control-hover);
+}
+.acpmux-agents-list__row:focus-visible {
+  outline: 2px solid var(--agent-accent);
+  outline-offset: -2px;
+}
+/* The dot's slot: a harness mark (size 9) or the toned dot below, either at the same size. */
+.acpmux-agents-list__mark {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.acpmux-agents-list__dot {
+  display: block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--agent-tone-ink, var(--agent-muted));
+}
+.acpmux-agents-list__text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.acpmux-agents-list__name,
+.acpmux-agents-list__state {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.acpmux-agents-list__name {
+  color: var(--agent-text);
+  font-weight: var(--weight-emphasis);
+}
+.acpmux-agents-list__state {
+  font-size: var(--text-detail);
+  letter-spacing: var(--text-detail--letter-spacing);
+}
+.acpmux-agents-list__row[data-status="failed"] .acpmux-agents-list__state {
+  color: var(--agent-status-failure);
+}
+.acpmux-agents-list__time {
+  flex: none;
+  font-size: var(--text-detail);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: var(--text-detail--letter-spacing);
 }
 /* ---------- The tray of running work above the composer (SubagentTray.tsx) ---------- */
 /* The user bubble's tinted glass (conversation.css .cv-user__bubble): the theme's text at a low
@@ -825,7 +967,7 @@ button.cv-subagent > :last-child {
   height: auto;
   min-height: 28px;
   align-items: flex-start;
-  padding-block: var(--ds-space-fixed-1);
+  padding-block: 4px;
 }
 /* One leading title track, then the time and status tracks, then fixed Stop and chevron tracks. The
    time and status tracks take only what their words need, up to their old fixed widths
@@ -1145,7 +1287,7 @@ button.cv-subagent > :last-child {
 }
 .acpmux-running-tray__tail:hover .acpmux-running-tray__terminal,
 .acpmux-running-tray__tail:has([data-popup-open]) .acpmux-running-tray__terminal,
-.acpmux-running-tray__tail:is(:has([data-popup-open]), :has(:focus-visible)) .acpmux-running-tray__terminal {
+.acpmux-running-tray__tail:is(:has([data-popup-open]), :focus-within) .acpmux-running-tray__terminal {
   opacity: 1;
 }
 .acpmux-running-tray__tail-foot a:hover,
@@ -1897,12 +2039,6 @@ button.cv-subagent > :last-child {
   height: var(--acpmux-tray-pull-band);
   margin: 0 var(--cv-inset-end, var(--cv-inset, 0px)) 0 var(--cv-inset, 0px);
 }
-/* The band never gives up its height: in a floating dock at its max-height (a short pane, the
-   composer-hat gallery stage) the column shrank it first, as it has no content of its own, and the
-   pill sank 2px into the card below the line it sits on. The card's field scrolls instead. */
-.acpmux-main[data-dock="float"] > .acpmux-dock > .acpmux-tray-pull {
-  flex: none;
-}
 .acpmux-tray-pull__tab {
   top: calc(var(--acpmux-tray-pull-band) - 8px);
   width: var(--acpmux-tray-pull-tab-width);
@@ -1931,7 +2067,7 @@ button.cv-subagent > :last-child {
   display: inline-flex;
   align-items: center;
   height: var(--acpmux-tray-pull-control-height);
-  padding-inline: calc((var(--acpmux-tray-pull-control-width) - var(--ds-space-fixed-3)) / 2);
+  padding-inline: calc((var(--acpmux-tray-pull-control-width) - 12px) / 2);
   border-radius: var(--ds-radius-control, 6px);
   background: var(--glass-tint, color-mix(in srgb, var(--glass-surface, Canvas) 18%, transparent));
   box-shadow: var(--glass-rim-shadow, inset 0 0 0 var(--cmux-hairline) var(--glass-edge));
@@ -1945,7 +2081,7 @@ button.cv-subagent > :last-child {
    (below), so the pill and that line are the one shape; keyboard focus is the pill's outline.
    test/composer-hat-line-gap.test.ts measures that nothing is drawn beside the pill over the line. */
 .acpmux-tray-pull__tab:hover > .acpmux-tray-pull__hat,
-.acpmux-tray-pull__tab[data-popup-within] > .acpmux-tray-pull__hat {
+.acpmux-tray-pull__tab:has([data-popup-open]) > .acpmux-tray-pull__hat {
   background: color-mix(in srgb, var(--glass-surface, Canvas) 30%, transparent);
   box-shadow: var(--glass-rim-shadow, inset 0 0 0 var(--cmux-hairline) var(--glass-edge)),
     0 var(--ds-space-1) var(--ds-space-2) color-mix(in srgb, var(--glass-surface, CanvasText) 12%, transparent);
@@ -2072,13 +2208,6 @@ button.cv-subagent > :last-child {
   .acpmux-tray-pull[data-drawn] + .acpmux-composer {
     transition: none;
   }
-}
-/* The kept band with nothing running (PaneComposer.tsx, App.tsx `hatBandKept`): its height only, no pill,
-   so the composer's line runs whole under it. */
-.acpmux-tray-pull[data-empty] + .acpmux-composer {
-  --acpmux-tray-pull-control-width: 0px;
-  --acpmux-tray-pull-gap-pad: 0px;
-  --acpmux-tray-pull-gap-digits: 0;
 }
 .acpmux-tray-pull[data-mark] + .acpmux-composer {
   --acpmux-tray-pull-gap-pad: var(--ds-space-1);
@@ -2236,10 +2365,8 @@ button.cv-subagent > :last-child {
   color: var(--agent-accent);
   opacity: 0.8;
 }
-/* A popup opened inside the tab marks it `data-popup-within` (ui/popupWithin.ts), not a `:has()`:
-   that one restyled every icon in the pane each time the rail gained an entry. */
 .acpmux-tray-pull__tab:hover .acpmux-tray-pull__hat > svg[data-icon],
-.acpmux-tray-pull__tab[data-popup-within] .acpmux-tray-pull__hat > svg[data-icon],
+.acpmux-tray-pull__tab:has([data-popup-open]) .acpmux-tray-pull__hat > svg[data-icon],
 .acpmux-tray-pull__tab:focus-visible .acpmux-tray-pull__hat > svg[data-icon] {
   opacity: 1;
 }
@@ -2502,7 +2629,7 @@ button.cv-subagent > :last-child {
   translate: calc(var(--hat-face-index) * var(--hat-face-step)) 0;
   display: inline-flex;
   line-height: 0;
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   /* No painted ring: the page colour was a dark outline on the hat's lighter glass (Leo, 2026-11-23:
      "claude icon has a black outline!?"). Where the next icon overlaps, this one is cut a ring out
      under it instead (the mask, as SenderIcon.tsx cuts under its badge), so it shows the glass
@@ -2568,7 +2695,7 @@ button.cv-subagent > :last-child {
   position: absolute;
   inset: calc(-1 * var(--ds-space-1)) auto calc(-1 * var(--ds-space-1)) calc(-1 * var(--ds-space-1));
   width: calc(var(--hat-face-open-width) + 2 * var(--ds-space-1));
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   /* The fan's backing is the ink ladder's inset level over a blur of what is under it, not the page
      colour (a dark slab on the hat's lighter glass, the same fault as the icons' old ring): the header's
      words under a spread icon blur out, and it follows any theme. */
@@ -2791,16 +2918,13 @@ button.cv-subagent > :last-child {
   height: var(--acpmux-tray-control);
 }
 /* The lines under the header keep its columns: each mark centred in +'s box, its
-   words at the prompt's start. `:not([data-crown])` as the line grid's own rules above take it: without
-   it they outranked these, so a line's mark kept a 14 px box flush left, its centre 7 px left of +'s and
-   the header's, and its words 10 px short of the prompt's (cmux#68791; the person: "why are these not
-   aligned"). test/hat-line-icon-column.test.ts. */
-.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-lineage__icon {
+   words at the prompt's start. */
+.acpmux-running-tray .acpmux-agent-line__button > .acpmux-lineage__icon {
   box-sizing: border-box;
   width: var(--acpmux-tray-lead-box);
   justify-content: center;
 }
-.acpmux-running-tray:not([data-crown]) .acpmux-agent-line__button > .acpmux-summary-text {
+.acpmux-running-tray .acpmux-agent-line__button > .acpmux-summary-text {
   margin-left: calc(var(--acpmux-tray-lead-box) + var(--acpmux-tray-lead-gap) + var(--acpmux-tray-indent, 0px));
 }
 

@@ -577,7 +577,7 @@ impl Hub {
         if !enabled() {
             return;
         }
-        let cwd = session.read_meta(|m| m.cwd.clone());
+        let cwd = session.meta().cwd.clone();
         let mut files: Vec<PathBuf> =
             paths.iter().filter_map(|p| canonical_path(p, Some(&cwd))).map(PathBuf::from).collect();
         let e = entry(&session.id);
@@ -786,6 +786,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "verify_tests.rs"]
 mod tests;

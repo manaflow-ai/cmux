@@ -3,7 +3,7 @@
 `scripts/ci/wine-smoke.sh` runs the Windows binaries that `scripts/ci/windows-gnu-cross-build.sh` builds
 on Linux (x86_64-pc-windows-gnu) under Wine 9.0 (Ubuntu noble `wine64`). The checks themselves are the
 Windows runner's, from `cmux-tui-build-package.yml` `build-windows`: the same smoke scripts, run by a
-Windows CPython 3.15.2 (the embeddable zip, sha-pinned, with the pywinpty wheel that
+Windows CPython 3.12.10 (the embeddable zip, sha-pinned, with the pywinpty wheel that
 `cmux-tui/scripts/requirements-windows-conpty.txt` pins) against the same `.exe` files. Each Windows API
 the binary calls goes through Wine's implementation of it.
 
@@ -50,7 +50,7 @@ The relay check exercises Winsock, tokio's Windows I/O driver and TLS-free HTTP 
 - Files and paths through Win32: creating `\\?\` long paths, `CreateFileW`, `MoveFileExW` and lock files. Wine maps
   these onto the Linux filesystem, so the code paths run, but NTFS's own limits do not apply.
 - Process spawn and exit codes via `CreateProcessW` (Python's `subprocess` and the daemon's own spawns).
-- Windows Python with native wheels (pywinpty loads; CPython 3.15.2 runs the smoke scripts).
+- Windows Python with native wheels (pywinpty loads; CPython 3.12.10 runs the smoke scripts).
 
 ## What Wine cannot verify (stays on the Windows runner)
 

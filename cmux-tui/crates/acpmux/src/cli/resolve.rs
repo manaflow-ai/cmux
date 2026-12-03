@@ -200,6 +200,6 @@ fn model(v: &Value) -> String {
         .to_owned()
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 #[path = "resolve_tests.rs"]
 mod tests;

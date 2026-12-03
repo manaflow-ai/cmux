@@ -158,14 +158,12 @@ mod harness_watch;
 mod health_view;
 // What appending a held tool output snapshot costs, small chat and god chat (manual, `--ignored`).
 #[cfg(test)]
+#[path = "held_append_bench.rs"]
 mod held_append_bench;
 mod held_asks;
 mod held_lock;
 pub mod here;
 pub(crate) mod history_delete;
-mod history_fold;
-#[cfg(test)]
-mod history_fold_tests;
 pub(crate) mod history_search;
 mod history_timing;
 mod host_level;
@@ -181,7 +179,6 @@ mod hybrid_hold;
 pub(super) mod idle;
 mod idle_census;
 pub(super) mod residency;
-mod wait_handoff;
 pub use residency::IdlePolicyKind;
 pub(crate) mod chat_export;
 mod idle_digest;
@@ -243,7 +240,6 @@ mod memory_inbox;
 mod mesh_book;
 mod mesh_rows;
 mod message_events;
-mod message_key;
 mod meta_save;
 mod model_alias;
 pub(crate) mod model_availability;
@@ -252,7 +248,6 @@ mod model_lists;
 mod model_options;
 mod model_probe;
 mod models_view;
-use message_key::message_key;
 pub(crate) mod move_authority;
 mod moved_forward;
 mod moved_prompt_fence;
@@ -309,11 +304,8 @@ mod permission_groups;
 pub(crate) mod permission_modes;
 mod permissions;
 pub mod person;
-pub(crate) mod reply_slot;
 /// Four session states, never unknown (`hub/session_state.rs`).
 pub(crate) mod session_state;
-#[cfg(any(test, feature = "test-support"))]
-mod test_sessions;
 mod wait_edges;
 // The person's prompts to a held chat wait to go in together (`person_hold.rs`).
 mod person_hold;
@@ -405,9 +397,6 @@ pub(crate) mod session_pages;
 mod session_usage;
 mod settings_watch;
 pub(crate) mod settled_view;
-mod shared;
-mod turns_file;
-pub use shared::Shared;
 #[cfg(test)]
 mod shared_row_tests;
 mod shutdown;
@@ -504,7 +493,6 @@ mod transfer_in;
 mod transfer_out;
 pub mod transfer_park;
 pub mod transfer_pull;
-mod transfer_secrets;
 mod transfer_watch;
 #[cfg(test)]
 mod translator_queue_tests;
@@ -773,8 +761,14 @@ pub(crate) fn is_question(request: &Value) -> bool {
     questions::needs_person(request)
 }
 
-pub(crate) use questions::question_prompt;
-
+/// The first prompt of an agent's question: the normalized copy, else Claude Code's own input.
+pub(crate) fn question_prompt(request: &Value) -> Option<&str> {
+    questions::question(request)
+        .and_then(|q| q.pointer("/items/0/prompt"))
+        .or_else(|| request.pointer("/toolCall/rawInput/questions/0/question"))
+        .and_then(Value::as_str)
+        .filter(|p| !p.is_empty())
+}
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -803,12 +797,12 @@ pub struct HubEvent {
     /// origin but a peer daemon's), built by the first connection that sends it and shared by the
     /// rest (`server::deliver`). HOT PATH AUDIT area F, row A4: a streamed token is copied and
     /// encoded once, not once per attached connection.
-    pub update_line: Arc<Shared<String>>,
+    pub update_line: Arc<std::sync::OnceLock<Option<Arc<str>>>>,
     /// The record's `_acpmux/event` params (`server::event_value`) for an event stream of a chat
     /// of this daemon's own, built by the first connection that sends it and shared by the rest
     /// (`server::deliver`): a streamed token's message is copied and converted once, not once per
     /// attached connection, and a client that asked for compact chunks reads it in place.
-    pub event_params: Arc<Shared<serde_json::Value>>,
+    pub event_params: Arc<std::sync::OnceLock<serde_json::Value>>,
     /// The session's row as a watcher's `_acpmux/session_changed` carries it, without and with
     /// its tools, built by the first watching connection that sends it and shared by the rest
     /// (`server::deliver`): one build per record, not one per watching connection. The ring
@@ -867,7 +861,6 @@ pub(crate) const MAX_HELD_ROWS: usize = 256;
 static HELD_ROWS: AtomicUsize = AtomicUsize::new(0);
 
 /// Rows held now, over every event (a gauge for the tests).
-#[cfg(test)]
 pub(crate) fn held_rows() -> usize {
     HELD_ROWS.load(Ordering::Acquire)
 }
@@ -941,6 +934,16 @@ impl SharedRow {
     /// Lets go of the row kept for later receivers.
     pub(crate) fn release(&self) {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).release();
+    }
+}
+
+/// One `_acpmux/message` copy in a journal: its message id, plus for a sender's copy the chat
+/// that received it and the peer holding that chat.
+fn message_key(id: &str, target: Option<&str>, peer: Option<&str>) -> String {
+    match (target, peer) {
+        (None, _) => id.to_owned(),
+        (Some(target), None) => format!("{target}\0{id}"),
+        (Some(target), Some(peer)) => format!("{peer}\u{1}{target}\0{id}"),
     }
 }
 
@@ -1420,7 +1423,7 @@ pub struct Hub {
     /// start: by harness, the profile key it was probed under and the list. Each fills
     /// `model_lists`, stale, for a profile with the same key until its probe answers
     /// (`model_probe.rs`).
-    pub(super) acp_cached: StdMutex<HashMap<String, crate::live_models::AcpCachedEntry>>,
+    pub(super) acp_cached: StdMutex<HashMap<String, (String, Vec<(String, String)>)>>,
     /// What each ACP harness's startup probe's `session/new` answered about a new chat's choices,
     /// by profile name: its `modes` and `configOptions`, as sent. A `_acpmux/harnesses` row's
     /// `reported` falls back to it until a chat of the harness reports (`start_mode.rs`).
@@ -1435,21 +1438,12 @@ pub struct Hub {
     pub(super) live_ages: StdMutex<live_ages::LiveAges>,
     /// A check of the live lists' programs is running (`revalidate_live_models`): one at a time.
     pub(super) live_binary_check: std::sync::atomic::AtomicBool,
-    /// When each ACP list's probe last started (`hub/live_ages.rs`): a read probes an old one again.
-    pub(super) acp_ages: StdMutex<live_ages::LiveAges>,
-    /// A check of the ACP lists' binaries and auth files is running (`revalidate_acp_models`): one at a time.
-    pub(super) acp_fingerprint_check: std::sync::atomic::AtomicBool,
     /// (harness, model) pairs whose backend refused them, with its message (model_availability.rs).
     pub(super) refused_models: StdMutex<HashMap<(String, String), String>>,
     /// False while the daemon finishes startup work (login environment,
     /// launcher checks) in the background. Session creation and agent
     /// spawns wait for it; every other request is answered at once.
     pub(super) startup_ready: tokio::sync::watch::Sender<bool>,
-    /// False from `begin_startup` until the model list is first read or `KEPT_LIST_PROBE_DEFER`
-    /// after startup: background model probes, list kept or missing, wait (`model_probe.rs`).
-    pub(super) kept_list_probes: tokio::sync::watch::Sender<bool>,
-    /// When `kept_list_probes` opens unread: a deadline the waiting probes sleep to, not a task.
-    pub(super) kept_list_probe_bound: StdMutex<Option<tokio::time::Instant>>,
     /// The first local client reached the daemon. Deferred peer dials wait for this so remote
     /// handshakes cannot consume the runtime while the app paints its first chat.
     pub(super) local_ready: tokio::sync::watch::Sender<bool>,
@@ -1519,7 +1513,7 @@ pub struct Hub {
     pub(super) shutdown_plan: StdMutex<shutdown::ShutdownPlan>,
     /// Turns a shutdown settled as cancelled (`endAgents`) or handed to the next daemon: their
     /// prompt futures write no result of their own when the agent ends.
-    pub(super) settled_by_shutdown: std::sync::RwLock<HashSet<String>>,
+    pub(super) settled_by_shutdown: StdMutex<std::collections::HashSet<String>>,
     /// A turn's end under way (`Session::ending`) landed or went: a shutdown waiting for those
     /// ends looks again (`shutdown.rs` `settle_ends`).
     pub(super) ends_moved: Notify,
@@ -2046,12 +2040,8 @@ impl Hub {
             live_rechecks: StdMutex::new(HashMap::new()),
             live_ages: StdMutex::new(live_ages::LiveAges::default()),
             live_binary_check: std::sync::atomic::AtomicBool::new(false),
-            acp_ages: StdMutex::new(live_ages::LiveAges::default()),
-            acp_fingerprint_check: std::sync::atomic::AtomicBool::new(false),
             refused_models: StdMutex::new(HashMap::new()),
             startup_ready: tokio::sync::watch::channel(true).0,
-            kept_list_probes: tokio::sync::watch::channel(true).0,
-            kept_list_probe_bound: StdMutex::new(None),
             local_ready: tokio::sync::watch::channel(start_peers).0,
             spawn_ready: tokio::sync::watch::channel(true).0,
             startup_work_done: tokio::sync::watch::channel(true).0,
@@ -2083,7 +2073,7 @@ impl Hub {
             handoffs,
             agent_hosts: AtomicBool::new(false),
             shutdown_plan: StdMutex::new(shutdown::ShutdownPlan::default()),
-            settled_by_shutdown: std::sync::RwLock::new(Default::default()),
+            settled_by_shutdown: StdMutex::new(Default::default()),
             ends_moved: Notify::new(),
             launchers: StdMutex::new(HashMap::new()),
             probe_errors: StdMutex::new(HashMap::new()),
@@ -2127,7 +2117,7 @@ impl Hub {
             fleet_hold: StdMutex::new(session_hold::FleetHoldCache::default()),
             fleet_thaw: Notify::new(),
             surge_triage_journals: StdMutex::new(HashMap::new()),
-            surge_subscribers: Default::default(),
+            surge_subscribers: StdMutex::new(None),
             surge_digest_pace: StdMutex::new(HashMap::new()),
             prompt_triager: StdMutex::new(None),
             start_mode_state,
@@ -2487,10 +2477,10 @@ impl Hub {
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_CATCH_UP_LOCK, "takes the append lock");
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
     }
 
-    fn catch_up_locked(&self, session: &Session, checked: bool) {
+    fn catch_up_locked(&self, session: &Session) {
         // Once: every caller holds `append_lock`. Marked only once the tail is counted, since
         // `scan_events` reads the mark without that lock (review of #36022, finding 1).
         if session.caught_up.load(Ordering::SeqCst) {
@@ -2501,9 +2491,9 @@ impl Hub {
         let after =
             session.meta.lock().unwrap_or_else(|e| e.into_inner()).harness_failures.through_seq;
         let mut results = Vec::new();
-        // Under the append lock; `turn_result` is indexed: an all-failure chat reads its copies.
-        let restored = self.store.scan_back_read(
-            checked,
+        // Under the append lock: `turn_result` is indexed, so a chat whose results are all
+        // failures reads only the index copies back, not its whole log.
+        let restored = self.store.scan_back_indexed(
             &session.id,
             after,
             u64::MAX,
@@ -2591,16 +2581,8 @@ impl Hub {
     pub(super) fn make_session(&self, mut meta: SessionMeta) -> Arc<Session> {
         // Hibernated before a restart: marked again; a turn, not an open, wakes it (`wake_for`).
         let hibernated_at = if meta.hibernated_ms != 0 { self.clock_now().max(1) } else { 0 };
-        // Its gaps between turns, kept across the restart (`residency.rs` `Rhythm`).
-        let idle_rhythm = self.restored_rhythm(&meta);
         // A Claude chat saved without `steering` (an older build) still steers once adopted.
         meta.steering |= crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
-        // A chat saved before synthetic full access existed (e.g. an older or hibernated
-        // Antigravity session) still gets its synthetic Full access row on restore.
-        let family = crate::web_modes::family_of(&meta);
-        if let Some(modes) = meta.modes.as_mut() {
-            start_mode::augment_standin_modes(&family, modes);
-        }
         let steering = meta.steering;
         // Unstarted, an adopted chat goes by its saved `agentInfo`.
         let backgrounds_work = crate::claude_stdio::steers_by_info(meta.agent_info.as_ref());
@@ -2639,8 +2621,6 @@ impl Hub {
             meta_writer: Default::default(),
             message_ids: StdMutex::new(None),
             log_deferral: StdMutex::new(Default::default()),
-            reply_slot: Default::default(),
-            history_fold: StdMutex::new(None),
             loading: AtomicBool::new(false),
             replaying: StdMutex::new(Vec::new()),
             caught_up: AtomicBool::new(true),
@@ -2716,7 +2696,6 @@ impl Hub {
             codex_answer_asked: StdMutex::default(),
             launch_env: StdMutex::new(None),
             credential: StdMutex::new(None),
-            credential_set: Notify::new(),
             route_switch: AtomicBool::new(false),
             profile_respawn: AtomicBool::new(false),
             respawn_when_quiet: AtomicBool::new(false),
@@ -2734,7 +2713,6 @@ impl Hub {
             fork_from: StdMutex::new(fork_from),
             agent_fork: StdMutex::new(None),
             applied: Default::default(),
-            pending_start_effort: Default::default(),
             purged: Arc::new(AtomicBool::new(false)),
             replaced: AtomicBool::new(false),
             purging: AtomicBool::new(false),
@@ -2799,7 +2777,6 @@ impl Hub {
             last_model_at: AtomicU64::new(0),
             silent_turn: StdMutex::new(None),
             turn_cap_timer: StdMutex::new(None),
-            last_wchan: StdMutex::new(None),
             inbox_state: Default::default(),
             inbox_loaded: AtomicBool::new(false),
             inbox_load: StdMutex::new(()),
@@ -2808,7 +2785,7 @@ impl Hub {
             evict_tried_at: AtomicU64::new(0),
             start_for: std::sync::atomic::AtomicU8::new(0),
             hibernated_at: AtomicU64::new(hibernated_at),
-            idle_rhythm: StdMutex::new(idle_rhythm),
+            idle_rhythm: StdMutex::new(Default::default()),
             wake_cause: StdMutex::new(None),
             policy_refusal: Default::default(),
             launch_backoff: Default::default(),
@@ -2837,7 +2814,25 @@ impl Hub {
         self.child_tags.note(&session);
         // Its pull requests wait for a review verdict (`review_queue.rs`).
         self.note_session_prs(&session);
-        self.restore_kept_credential(&session);
+        self.restore_kept_credential(&session, hibernated_at);
+        session
+    }
+
+    /// Changes a session's metadata in place, with no record or save (tests outside the hub).
+    #[cfg(test)]
+    pub(crate) fn edit_test_meta(&self, session: &Session, edit: impl FnOnce(&mut SessionMeta)) {
+        edit(&mut session.meta.lock_or_recover());
+        // A change no record carries, as any direct metadata write is (`list_order.rs`).
+        self.events.row_changed(session);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn insert_test_session(&self, meta: SessionMeta) -> Arc<Session> {
+        let id = meta.id.clone();
+        let session = self.make_session(meta);
+        self.sessions.lock_or_recover().insert(id, session.clone());
+        self.update_live_session_index(&session);
+        self.session_came(&session);
         session
     }
 
@@ -3183,7 +3178,7 @@ impl Hub {
         }
         tool_paths::add_canonical_paths(session, "_acpmux/message", &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         // A forwarded delivery can be accepted more than once while a caller retries
         // the same id.  Keep one projection per delivery id in the durable journal,
         // including after a daemon restart. Load the id index once, not once per
@@ -3302,7 +3297,7 @@ impl Hub {
         let mut msg = msg;
         tool_paths::add_canonical_paths(session, kind, &mut msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         self.append_at_locked(session, dir, kind, msg, None, None, false, false).0
     }
 
@@ -3327,7 +3322,7 @@ impl Hub {
         // The turn's artifact card gathers its edits, tests and PRs (`turn_artifacts.rs`).
         turn_artifacts::record(&session.id, kind, &msg);
         let _order = session.append_lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        self.catch_up_locked(session, false);
+        self.catch_up_locked(session);
         self.append_at_locked(session, dir, kind, msg, host_seq, at, false, true)
     }
 
@@ -3522,8 +3517,6 @@ impl Hub {
                 m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
             }
         }
-        // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
-        reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).
         self.ledger.observe(session, &record);
         // Its row's sequence numbers and date moved, sent or not: its cached closed row is stale.
@@ -3661,10 +3654,122 @@ impl Hub {
             .map_err(|e| RpcError::internal(format!("the session's log could not be read: {e}")))
     }
 
-    /// Turn-by-turn summary from the event log (`history_fold.rs`): the records since the
-    /// chat's last read, folded onto what that read kept.
+    /// Turn-by-turn summary from the event log.
     pub fn history(&self, session: &Session, limit: usize) -> Vec<Value> {
-        self.history_folded(session, limit)
+        // Only the kinds a summary reads are parsed, one record at a time: the whole log
+        // as records grew the daemon by 347 MB for a 70 MB Chief log (perf100, rbx).
+        const KINDS: &[&str] = &[
+            "user_message",
+            "tool_call",
+            "permission_request",
+            "permission_auto",
+            "usage_update",
+            "turn_result",
+            "turn_end",
+            "turn_error",
+        ];
+        let kinds: Vec<&str> = KINDS.iter().chain(history_timing::KINDS).copied().collect();
+        let mut timing = history_timing::Timing::default();
+        let mut turns: Vec<Value> = Vec::new();
+        let mut cur: Option<serde_json::Map<String, Value>> = None;
+        let _ = self.scan_kinds_off(&session.id, &kinds, &mut |e: EventRecord| {
+            let mut opened = false;
+            match e.kind.as_str() {
+                "user_message" if e.msg.get("steer").and_then(Value::as_bool) != Some(true) => {
+                    if let Some(t) = cur.take() {
+                        turns.push(Value::Object(t));
+                    }
+                    let mut t = serde_json::Map::new();
+                    t.insert("seq".into(), json!(e.seq));
+                    t.insert("startedAt".into(), json!(e.at));
+                    t.insert(
+                        "prompt".into(),
+                        json!(short_text(
+                            e.msg.get("text").and_then(Value::as_str).unwrap_or(""),
+                            120
+                        )),
+                    );
+                    t.insert("toolCalls".into(), json!(0));
+                    t.insert("permissions".into(), json!(0));
+                    t.insert("status".into(), json!("running"));
+                    cur = Some(t);
+                    opened = true;
+                }
+                "tool_call" => {
+                    if let Some(t) = cur.as_mut() {
+                        let n = t.get("toolCalls").and_then(Value::as_u64).unwrap_or(0);
+                        t.insert("toolCalls".into(), json!(n + 1));
+                    }
+                }
+                "permission_request" | "permission_auto" => {
+                    if let Some(t) = cur.as_mut() {
+                        let n = t.get("permissions").and_then(Value::as_u64).unwrap_or(0);
+                        t.insert("permissions".into(), json!(n + 1));
+                    }
+                }
+                "usage_update" => {
+                    if let Some(t) = cur.as_mut()
+                        && let Some(u) =
+                            e.msg.pointer("/params/update/used").and_then(Value::as_u64)
+                    {
+                        t.insert("tokens".into(), json!(u));
+                    }
+                }
+                "turn_result" => {
+                    if let Some(t) = cur.as_mut() {
+                        if let Some(id) = e.msg.get("turnId") {
+                            t.insert("turnId".into(), id.clone());
+                        }
+                        t.insert(
+                            "status".into(),
+                            e.msg.get("status").cloned().unwrap_or(json!("completed")),
+                        );
+                        t.insert(
+                            "stopReason".into(),
+                            e.msg.get("stopReason").cloned().unwrap_or(Value::Null),
+                        );
+                        t.insert("endedAt".into(), json!(e.at));
+                        let started = t.get("startedAt").and_then(Value::as_u64).unwrap_or(e.at);
+                        t.insert("wallMs".into(), json!(e.at.saturating_sub(started)));
+                        if let Some(err) = e.msg.get("error") {
+                            t.insert("error".into(), err.clone());
+                        }
+                        // Why a failed turn ended with no answer (`outcome_unknown`: a daemon
+                        // restart cut it short), so a reader tells that from an agent error.
+                        if let Some(detail) = e.msg.get("detail") {
+                            t.insert("detail".into(), detail.clone());
+                        }
+                    }
+                }
+                "turn_end" | "turn_error" => {
+                    // Older logs without turn_result.
+                    if let Some(t) = cur.as_mut()
+                        && t.get("endedAt").is_none()
+                    {
+                        let failed = e.kind == "turn_error";
+                        t.insert(
+                            "status".into(),
+                            json!(if failed { "failed" } else { "completed" }),
+                        );
+                        t.insert(
+                            "stopReason".into(),
+                            e.msg.get("stopReason").cloned().unwrap_or(Value::Null),
+                        );
+                        t.insert("endedAt".into(), json!(e.at));
+                        let started = t.get("startedAt").and_then(Value::as_u64).unwrap_or(e.at);
+                        t.insert("wallMs".into(), json!(e.at.saturating_sub(started)));
+                    }
+                }
+                _ => {}
+            }
+            timing.note(&e, cur.as_mut(), opened);
+            true
+        });
+        if let Some(t) = cur.take() {
+            turns.push(Value::Object(t));
+        }
+        let n = turns.len();
+        turns.into_iter().skip(n.saturating_sub(limit)).collect()
     }
 
     /// The seq of the log's last `turn_result`; only those records are parsed.
@@ -3863,7 +3968,7 @@ impl Hub {
         // counted first, so the cap below leaves out only a line whose record is not appended
         // yet. A caught-up chat takes no lock here (a replay never waits for an append).
         self.catch_up_tail(&session);
-        let last = session.read_meta(|m| m.last_seq);
+        let last = session.meta().last_seq;
         #[cfg(test)]
         log_load::catch_up_note(&log_load::NOTE_BEFORE_REPLAY_SCAN, "scans the log");
         self.store.scan(id, after, &mut |record| record.seq <= last && visit(record))
@@ -3878,7 +3983,7 @@ impl Hub {
         let Some(session) = live else { return self.store.newest_window(id, u64::MAX, n) };
         self.warm_chat(&session);
         self.catch_up_tail(&session);
-        let last = session.read_meta(|m| m.last_seq);
+        let last = session.meta().last_seq;
         self.store.newest_window(id, last.saturating_add(1), n)
     }
 

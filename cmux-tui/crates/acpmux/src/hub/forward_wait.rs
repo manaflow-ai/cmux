@@ -73,6 +73,6 @@ pub(crate) fn no_answer(m: &str, bound: Duration) -> crate::rpc::RpcError {
     ))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "forward_wait_tests.rs"]
 mod tests;

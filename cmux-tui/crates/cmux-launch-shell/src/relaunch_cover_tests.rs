@@ -59,7 +59,6 @@ fn window(id: &str, order: u32, surfaces: &[&str]) -> CoverWindow {
 fn manifest(windows: Vec<CoverWindow>) -> CoverManifest {
     CoverManifest {
         version: MANIFEST_VERSION,
-        readable_by: None,
         cause: CoverCause::Update,
         written_at_ms: T0,
         build: "4300.abc".into(),
@@ -204,11 +203,7 @@ fn a_cover_is_taken_once() {
     let dir = store(&m);
     let path = write(&dir.0, &m).unwrap();
     assert_eq!(path, dir.0.join(MANIFEST_FILE));
-    // The write says which older readers can read it.
-    assert_eq!(
-        take(&dir.0),
-        Some(CoverManifest { readable_by: Some(MANIFEST_READABLE_BY), ..m.clone() })
-    );
+    assert_eq!(take(&dir.0), Some(m.clone()));
     assert!(!path.exists());
     assert_eq!(take(&dir.0), None);
     clear_images(&dir.0, &m);
@@ -305,28 +300,4 @@ fn the_style_byte_defaults_to_crossfade() {
     assert_eq!(SwapStyle::from_u8(1), SwapStyle::Crossfade);
     assert_eq!(SwapStyle::from_u8(2), SwapStyle::Progressive);
     assert_eq!(SwapStyle::from_u8(9), SwapStyle::Crossfade);
-}
-
-#[test]
-fn a_newer_builds_cover_reads_when_it_says_this_build_can() {
-    // An update's relaunch reads the old build's cover, and a rollback's reads the newer build's.
-    let mut m = manifest(vec![window("a", 0, &["t"])]);
-    let mut value = serde_json::to_value(&m).unwrap();
-    value["version"] = (MANIFEST_VERSION + 1).into();
-    value["readable_by"] = MANIFEST_READABLE_BY.into();
-    value["cause"] = "a_cause_from_later".into();
-    value["added_later"] = serde_json::json!({"x": 1});
-    value["windows"][0]["added_later"] = true.into();
-    let read = CoverManifest::from_json(&value.to_string()).expect("a newer additive cover reads");
-    assert_eq!(read.cause, CoverCause::Unknown);
-    assert_eq!(read.windows, m.windows);
-    // A newer cover that says only newer readers draw it right is not shown, never misdrawn.
-    value["readable_by"] = (MANIFEST_VERSION + 1).into();
-    assert!(CoverManifest::from_json(&value.to_string()).is_none());
-    // So is a newer one with no `readable_by`: its writer did not say.
-    value.as_object_mut().unwrap().remove("readable_by");
-    assert!(CoverManifest::from_json(&value.to_string()).is_none());
-    // Every version up to this build's still reads (a build before `readable_by` wrote none).
-    m.readable_by = None;
-    assert!(CoverManifest::from_json(&m.to_json()).is_some());
 }

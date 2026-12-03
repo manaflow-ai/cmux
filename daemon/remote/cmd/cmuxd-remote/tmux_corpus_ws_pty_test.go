@@ -37,7 +37,7 @@ func TestTmuxCorpusWebSocketPTYInitialSizeAndResizeControl(t *testing.T) {
 		t.Fatalf("first frame should be ready text, type=%v payload=%q", msgType, string(payload))
 	}
 
-	if err := conn.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE1:%s\\n' \"$s\"\r")); err != nil {
+	if err := conn.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE1:'; stty size\r")); err != nil {
 		t.Fatalf("write first size probe: %v", err)
 	}
 	output := readPTYBinaryUntil(t, ctx, conn, "SIZE1:10 40")
@@ -49,7 +49,7 @@ func TestTmuxCorpusWebSocketPTYInitialSizeAndResizeControl(t *testing.T) {
 	if err := conn.Write(ctx, websocket.MessageText, resize); err != nil {
 		t.Fatalf("write resize control frame: %v", err)
 	}
-	if err := conn.Write(ctx, websocket.MessageBinary, []byte("s=$(stty size); printf 'SIZE2:%s\\n' \"$s\"; exit\r")); err != nil {
+	if err := conn.Write(ctx, websocket.MessageBinary, []byte("printf 'SIZE2:'; stty size; exit\r")); err != nil {
 		t.Fatalf("write second size probe: %v", err)
 	}
 	output += readPTYBinaryUntil(t, ctx, conn, "SIZE2:31 100")

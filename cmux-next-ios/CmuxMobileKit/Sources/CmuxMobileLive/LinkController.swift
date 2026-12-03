@@ -1,7 +1,4 @@
 import CmuxConnectivityTelemetry
-#if canImport(CmuxMobileLinkFFI)
-import func CmuxMobileLinkFFI.setAppBackgrounded
-#endif
 import class CmuxMobileModel.ConnectTimeline
 import enum CmuxMobileModel.DeveloperOptions
 import enum CmuxMobileModel.UserFacingError
@@ -24,7 +21,6 @@ private let log = Logger(subsystem: "dev.cmux.mobile", category: "link")
 @Observable
 public final class LinkController {
     public private(set) var phase: LinkMachine.Phase = .idle
-    public private(set) var target: LinkMachine.Target?
     public private(set) var link: (any MacLink)?
     /// This Mac's data is on screen (a terminal, the Feed, a chat). With the
     /// app in front, the Rust link then runs its foreground probe
@@ -175,15 +171,14 @@ public final class LinkController {
         accessToken: @escaping @Sendable (_ forceRefresh: Bool) async throws -> String
     ) {
         machine = LinkMachine(transport: transport, relayOnly: relayOnly, blockUDP: blockUDP)
-        if UserDefaults.standard.bool(forKey: LinkMachine.fastForegroundRetryKey) {
-            machine.useFastForegroundRetry(seed: UInt64.random(in: .min ... .max))
-        }
         self.dialer = dialer
         self.clock = clock
         self.beat = beat
         self.events = LinkConnectivityEvents(telemetry: telemetry)
         self.accessToken = accessToken
     }
+
+    public var target: LinkMachine.Target? { machine.target }
 
     /// Warms the next dial in `teamID` (signaling socket, ICE servers); logs the steps.
     public func prewarm(baseURL: URL, teamID: String, deviceID: String) {
@@ -321,9 +316,6 @@ public final class LinkController {
             break
         }
         quickProbe = (event == .foreground || isResume) && effects.contains { if case .probe = $0 { true } else { false } }
-        if target != machine.target {
-            target = machine.target
-        }
         if phase != machine.phase {
             log.info("link \(String(describing: self.machine.phase), privacy: .public)")
             phase = machine.phase
@@ -675,10 +667,6 @@ public final class LinkController {
 
     private func applyForegroundProbe() {
         link?.setForegroundProbe(onScreen && !machine.isBackgrounded)
-        #if canImport(CmuxMobileLinkFFI)
-        // Rust stops the 750 ms direct re-probe while backgrounded (`set_app_backgrounded`).
-        setAppBackgrounded(backgrounded: machine.isBackgrounded)
-        #endif
     }
 
     /// The keyboard is coming up over this link's terminal or chat: the

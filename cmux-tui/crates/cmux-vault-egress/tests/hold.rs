@@ -133,9 +133,6 @@ fn quick() -> Timings {
         ping: Duration::from_millis(20),
         max_body: 1 << 20,
         drain: Duration::from_secs(1),
-        auth_budget: Duration::from_secs(2),
-        unfilled_wait: Duration::from_millis(600),
-        unfilled_step: Duration::from_millis(50),
     }
 }
 
@@ -146,13 +143,8 @@ struct Proxy {
 
 /// The proxy holding hub.test's requests; `up` is where hub.test and other.test resolve.
 async fn proxy(up: SocketAddr, hub_ca: CertificateDer<'static>, timings: Timings) -> Proxy {
-    let policy = full_policy();
-    proxy_with(up, hub_ca, timings, Arc::new(move || policy.clone())).await
-}
-
-/// The policy with both hosts' secrets.
-fn full_policy() -> Arc<Policy> {
-    Arc::new(Policy::new(vec![
+    let authority = Arc::new(Authority::generate().unwrap());
+    let policy = Arc::new(Policy::new(vec![
         Secret::new(
             "HUB",
             Zeroizing::new(KEY.to_owned()),
@@ -163,21 +155,11 @@ fn full_policy() -> Arc<Policy> {
             Zeroizing::new("other".to_owned()),
             vec![HostPattern::parse("other.test").unwrap()],
         ),
-    ]))
-}
-
-/// [`proxy`] whose policy is `policy`'s answer at each request.
-async fn proxy_with(
-    up: SocketAddr,
-    hub_ca: CertificateDer<'static>,
-    timings: Timings,
-    policy: Arc<dyn Fn() -> Arc<Policy> + Send + Sync>,
-) -> Proxy {
-    let authority = Arc::new(Authority::generate().unwrap());
+    ]));
     let fixed: HashMap<(String, u16), SocketAddr> =
         ["hub.test", "other.test"].into_iter().map(|h| ((h.to_owned(), 443), up)).collect();
     let config = Arc::new(Config {
-        policy,
+        policy: Arc::new(move || policy.clone()),
         authority: authority.clone(),
         upstream_tls: cmux_vault_egress::upstream_tls_with_roots(roots(hub_ca)).unwrap(),
         resolver: Resolver::Fixed(fixed),
@@ -231,43 +213,6 @@ fn assert_same_request_each_try(seen: &Seen, tries: usize, body: &str) {
         assert_eq!(key, KEY, "the credential goes out substituted on every try");
         assert_eq!(sent, body, "the body is replayed as it came");
     }
-}
-
-/// Lane VMs 2026-11-29 02:08Z: a hub request whose machine credential the daemon could not read
-/// for a moment went out with its placeholder, the hub answered 401 and four lanes ended signed
-/// out. The proxy re-reads the credential and sends the request once it fills.
-#[tokio::test]
-async fn an_unfilled_hub_credential_is_waited_for_not_sent() {
-    let (up, ca, seen) = hub(vec![]).await;
-    let reads = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    let full = full_policy();
-    let counted = reads.clone();
-    let policy: Arc<dyn Fn() -> Arc<Policy> + Send + Sync> = Arc::new(move || {
-        // The first three reads find no credential (a file mid-rewrite).
-        if counted.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 3 {
-            Arc::new(Policy::new(vec![]))
-        } else {
-            full.clone()
-        }
-    });
-    let p = proxy_with(up, ca, quick(), policy).await;
-    let a = send(&p, "hub.test", "POST", BODY).await;
-    assert_eq!((a.status, a.body.as_str()), (200, "ok"));
-    assert_same_request_each_try(&seen, 1, BODY);
-}
-
-/// A credential that stays unreadable is answered 503 with a retry-after, which the agent retries
-/// as an outage, and the placeholder never reaches the hub (it would answer 401).
-#[tokio::test]
-async fn an_unreadable_hub_credential_is_answered_retryable() {
-    let (up, ca, seen) = hub(vec![]).await;
-    let policy: Arc<dyn Fn() -> Arc<Policy> + Send + Sync> =
-        Arc::new(|| Arc::new(Policy::new(vec![])));
-    let p = proxy_with(up, ca, quick(), policy).await;
-    let a = send(&p, "hub.test", "POST", BODY).await;
-    assert_eq!(a.status, 503, "{}", a.body);
-    assert_eq!(a.headers.get("retry-after").and_then(|v| v.to_str().ok()), Some("2"));
-    assert!(seen.lock().unwrap().is_empty(), "the placeholder never goes out");
 }
 
 #[tokio::test]
@@ -374,43 +319,4 @@ async fn other_hosts_and_methods_are_not_held() {
     assert_eq!(send(&p, "other.test", "POST", BODY).await.status, 529);
     assert_eq!(send(&p, "hub.test", "PUT", BODY).await.status, 529);
     assert_eq!(seen.lock().unwrap().len(), 2);
-}
-
-#[tokio::test]
-async fn a_401_is_held_then_answered_with_the_credential_substituted_afresh() {
-    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#;
-    let (up, ca, seen) = hub(vec![
-        Step::Status(401, None, refused),
-        Step::Status(401, None, refused),
-        Step::Ok("answer"),
-    ])
-    .await;
-    let p = proxy(up, ca, quick()).await;
-    let a = send(&p, "hub.test", "POST", BODY).await;
-    assert_eq!((a.status, a.body.as_str()), (200, "answer"));
-    assert_same_request_each_try(&seen, 3, BODY);
-}
-
-#[tokio::test]
-async fn a_401_hold_that_runs_out_hands_up_the_401() {
-    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"no"}}"#;
-    let (up, ca, seen) = hub(vec![Step::Status(401, None, refused); 1000]).await;
-    let timings = Timings { auth_budget: Duration::from_millis(300), ..quick() };
-    let started = std::time::Instant::now();
-    let p = proxy(up, ca, timings).await;
-    let a = send(&p, "hub.test", "POST", BODY).await;
-    assert_eq!((a.status, a.body.as_str()), (401, refused));
-    assert!(started.elapsed() < Duration::from_secs(2), "{:?}", started.elapsed());
-    let tries = seen.lock().unwrap().len();
-    assert!(tries >= 2, "held before handing up: {tries}");
-    assert_same_request_each_try(&seen, tries, BODY);
-}
-
-#[tokio::test]
-async fn a_401_from_another_host_is_not_held() {
-    let refused = r#"{"type":"error","error":{"type":"authentication_error","message":"x"}}"#;
-    let (up, ca, seen) = hub(vec![Step::Status(401, None, refused)]).await;
-    let p = proxy(up, ca, quick()).await;
-    assert_eq!(send(&p, "other.test", "POST", BODY).await.status, 401);
-    assert_eq!(seen.lock().unwrap().len(), 1);
 }

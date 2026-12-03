@@ -167,28 +167,4 @@ export const CloudVmMachineRequest = vmDef(
   "Ask for more capacity for the work this machine runs: grows it live within the creator's plan, or says what it takes (over the plan, a kind not offered); past one machine, makes a fan-out of K machines and answers its handle (each machine's id). Never waits for a machine to be ready."
 )
 
-/**
- * `cmux machine keep-warm --hours N --for WHY` from the agent on the machine (RFD 0214 sections 9 and 13; Leo,
- * 2026-11-29: "a few break in case of glass type things if it needs"): no automatic pause of this machine for N hours,
- * not even the 24 h backstops; billed at its size while it runs. 0 hours ends it. One audit line per call.
- */
-export const CloudVmMachineKeepWarm = vmDef(
-  "cloud.vm.machine.keep_warm",
-  "mutation",
-  Schema.Struct({
-    machine: MachineId,
-    hours: Schema.Number.check(Schema.isBetween({ minimum: 0, maximum: 24 })),
-    for: Short(500)
-  }),
-  Schema.Struct({
-    outcome: Schema.Literals(["kept", "ended", "refused"]),
-    message: Schema.String,
-    machine: Schema.String,
-    until: Schema.optionalKey(Millis),
-    usd_per_hour: Schema.optionalKey(Schema.Number),
-    code: Schema.optionalKey(Schema.String)
-  }),
-  "Keep this machine awake for N hours (at most 24): no idle or backstop pause until then, billed at its size while it runs; 0 hours ends it. A person's pause still pauses it."
-)
-
-export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit, CloudVmMachineRequest, CloudVmMachineKeepWarm] as const
+export const cloudVmOps = [CloudVmSelfGet, CloudVmNetworkPolicy, CloudVmReceiverLifecycle, CloudVmStatusReport, CloudVmEventEmit, CloudVmAttentionEmit, CloudVmMachineRequest] as const

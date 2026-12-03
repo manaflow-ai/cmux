@@ -28,13 +28,10 @@ public nonisolated struct CloudNewWorkspaceSetting: Sendable {
         root.value(at: Self.turnCheckpointsPath)?.boolValue ?? Self.turnCheckpointsDefault
     }
 
-    /// Whether a Cloud start carries this Mac's GitHub CLI login to the person's own machine: on unless the person's
-    /// file turns it off, or an administrator's policy does (cmux#66109: the person's own login is how a Cloud machine's
-    /// git pushes and gh opens pull requests; the cmux GitHub App stays the fallback). Only the person's file can turn
-    /// it on: a policy's `true` never reaches `effective` (cmux-config `limit_github_login_policy`).
+    /// Only an explicit opt-in shares this Mac's personal GitHub CLI login with a Cloud machine.
     public func useMyGitHubLogin(personal: JSONValue, effective: JSONValue) -> Bool {
-        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
-            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue != false
+        personal.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
+            && effective.value(at: Self.useMyGitHubLoginPath)?.boolValue == true
     }
 
     @MainActor public static func useMyGitHubLogin(_ settings: SettingsController?) -> Bool {

@@ -91,20 +91,12 @@ where
     let hung_since = (first.is_err() && serving_holder(current_home)).then_some(dialed);
     // A daemon that holds the home and is not serving yet (a restart or an update mid-dial):
     // wait for it to answer instead of failing or starting a second one (F10).
-    if hung_since.is_none()
-        && let Some(value) = connect_when_ready(current_home, &connect).await
-    {
-        return Ok(value);
-    }
-    if !autostart {
-        // A managed unit mid-restart (a self-update swap) has no lock holder for a moment: wait
-        // for its next daemon instead of failing in that gap.
-        if hung_since.is_none()
-            && let Some(value) =
-                managed_unit_restart_wait(systemctl, current_home, path, &connect).await
-        {
+    if hung_since.is_none() {
+        if let Some(value) = connect_when_ready(current_home, &connect).await {
             return Ok(value);
         }
+    }
+    if !autostart {
         return Err(anyhow!("no acpmux daemon at {} (run `acpmux daemon`)", path.display()));
     }
     // Starting the managed unit can recreate a removed home, just like a detached start.
@@ -176,22 +168,7 @@ where
         // (`daemon/hung_holder.rs`): wait with it rather than start one more every retry.
         #[cfg(unix)]
         if hung_holder::says_waiter_stands(&ready) {
-            // Bounded: the standing waiter may never replace a holder it may not (cmux16,
-            // 2026-11-29: refused 14,196 times); past the budget the command says so.
-            let budget = hung_holder::Bounds::current().starting;
-            let began = tokio::time::Instant::now();
             while hung_holder::waiter_stands(&home()) {
-                let waited = began.elapsed();
-                let bound = crate::client_deadline::bound();
-                if waited >= budget
-                    || (crate::client_deadline::armed().is_some() && waited >= bound)
-                {
-                    return Err(crate::client_deadline::not_answering(
-                        &format!("a dial of {} while another start waits on it", path.display()),
-                        waited,
-                        lock::live_holder_pid(&home().join("daemon.lock")),
-                    ));
-                }
                 tokio::time::sleep(HANDOVER_RETRY).await;
                 // Bounded: the holder may be the hung one, whose queue nobody accepts from.
                 if let Ok(Ok(c)) = tokio::time::timeout(hung_holder::PROBE_BOUND, connect()).await {
@@ -264,21 +241,6 @@ where
             }
         };
         let unanswered = now - since;
-        // A one-shot call (`acpmux ls`) never waits out a holder that does not answer, nor
-        // stands as the waiter that replaces it: the bound, then the error naming it
-        // (`client_deadline.rs`). 515 of them queued behind one on cmux16.
-        if crate::client_deadline::armed().is_some() {
-            let bound = crate::client_deadline::bound();
-            if unanswered >= bound {
-                return Err(crate::client_deadline::not_answering(
-                    &format!("a dial of {}", socket_path().display()),
-                    unanswered,
-                    Some(pid),
-                ));
-            }
-            tokio::time::sleep(HANDOVER_RETRY).await;
-            continue;
-        }
         if hung_holder::stalled(unanswered, hung_holder::beat_of(&home, pid), bounds) {
             match hung_holder::stand(&home) {
                 Ok(_standing) => {

@@ -1,4 +1,3 @@
-#![cfg(acpmux_tests_server)]
 //! A record's row is built, and a peer's row parsed, once however many connections watch it
 //! (`SharedRow`, `HubEvent::row`): the fan-out tasks send it one after another, and each found the
 //! row let go by the one before and built it again (a symbolized sample of a 45-peer host: the
@@ -99,8 +98,6 @@ async fn watchers_of_one_record_build_its_row_once() {
     assert!(built <= RECORDS, "{built} rows built for {RECORDS} records to {WATCHERS} watchers");
 }
 
-// getrusage is not in libc for windows-gnu, so the CPU reader and the bench that reads it are unix-only.
-#[cfg(unix)]
 fn cpu_seconds() -> f64 {
     let mut usage = std::mem::MaybeUninit::<libc::rusage>::zeroed();
     // SAFETY: getrusage fully initializes the supplied rusage structure.
@@ -116,7 +113,6 @@ fn cpu_seconds() -> f64 {
 /// The duress bench: 45 connected watchers (tools on) and one peer's row changing 600 times, each
 /// change heard by every watcher. Prints the process CPU and wall time per event.
 /// `cargo test -p acpmux --lib -- --ignored --nocapture fanout_45_watchers_peer_rows`
-#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "a bench: run on a fleet Mac"]
 async fn fanout_45_watchers_peer_rows() {

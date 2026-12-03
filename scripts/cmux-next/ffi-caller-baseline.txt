@@ -1,8 +1,7 @@
 # Port-drift ratchet (scripts/cmux-next/ffi_caller_ratchet.py): functions exported in
 # cmux-tui/crates/*/include/*.h with no caller in Packages/**/*.swift (test targets excluded).
 # header<TAB>function. This list only shrinks: `--update` removes entries that gained a caller.
-# Never add a line by hand: a new export ships with its Swift caller. The one exception, which --update
-# writes: an export the pinned app library lacks yet (step A), so its re-pin is never refused.
+# Never add a line: a new export ships with its Swift caller.
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_close
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_connected
 cmux-tui/crates/acpmux-client/include/acpmux_client.h	acpmux_page_driver_disconnected
@@ -85,6 +84,7 @@ cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_engine
 cmux-tui/crates/cmux-computer-use-ffi/include/cmux_computer_use.h	cmux_cu_tools_list
 cmux-tui/crates/cmux-cookie-sync/include/cmux_cookie_sync.h	cmux_cookie_sync_abi_version
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_abi_version
+cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_conn_call
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_bucket_count
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_free
 cmux-tui/crates/cmux-daemon-conn-core/include/cmux_daemon_conn.h	cmux_daemon_latency_new
@@ -105,12 +105,6 @@ cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon
 cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon_launch_watch_call
 cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon_launch_watch_free
 cmux-tui/crates/cmux-daemon-launch-core/include/cmux_daemon_launch.h	cmux_daemon_launch_watch_new
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_abi_version
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_hover_reveal_step
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_pointer_hover_check
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_scroll_edges_hidden
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_thin_scroller_part
-cmux-tui/crates/cmux-design-core/include/cmux_design.h	cmux_design_thin_scroller_value
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_ffi_abi_version
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_judge_json
 cmux-tui/crates/cmux-host-budget/include/cmux_host_budget_ffi.h	cmux_host_budget_local_verdict_json
@@ -174,13 +168,8 @@ cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_s
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_mirror_view
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_needs_you
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_sidebar_project_rows
-cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drag_ghost_motion_new
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_tab_drop_edge_pane_edge
 cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h	cmux_window_close_selection_kept
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_apply
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_free
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_hits
-cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_global_search_new
 cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h	cmux_palette_ranker_abi_version
 cmux-tui/crates/cmux-pane-pictures/include/cmux_pane_pictures.h	cmux_pane_pictures_abi_version
 cmux-tui/crates/cmux-pane-pictures/include/cmux_pane_pictures.h	cmux_pane_pictures_schedule_generation
@@ -193,30 +182,6 @@ cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_session_clock
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_session_note_frame_decode
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_session_stalled
 cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h	cmux_rd_upstream_target_bps
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_abi_version
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_assembler_free
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_assembler_image
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_assembler_new
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_assembler_take
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_attempt_timeout
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_bytes_free
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_call
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_cursor_finish
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_cursor_free
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_cursor_new
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_cursor_prepare
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_demand_cap
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_demand_free
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_demand_new
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_demand_report
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_gives_up
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_pixel
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_reconnect_deadline
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_source_check
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_source_free
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_source_new
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_source_state
-cmux-tui/crates/cmux-screen-stream/include/cmux_screen_stream.h	cmux_screen_stream_source_stop
 cmux-tui/crates/cmux-sdk-ffi/include/cmux_sdk_ffi.h	cmux_sdk_bytes_free
 cmux-tui/crates/cmux-sdk-ffi/include/cmux_sdk_ffi.h	cmux_sdk_call
 cmux-tui/crates/cmux-sdk-ffi/include/cmux_sdk_ffi.h	cmux_sdk_cancel

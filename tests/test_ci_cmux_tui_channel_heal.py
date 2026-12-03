@@ -18,8 +18,8 @@ import cmux_tui_channel_heal as heal  # noqa: E402
 NOW = 1_800_000_000.0
 
 
-def run(i, status="completed", conclusion="success", attempt=1, age_h=1.0, event="push"):
-    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600, 0.0, event)
+def run(i, status="completed", conclusion="success", attempt=1, age_h=1.0):
+    return heal.Run(i, status, conclusion, attempt, NOW - age_h * 3600)
 
 
 class Decide(unittest.TestCase):
@@ -28,16 +28,6 @@ class Decide(unittest.TestCase):
 
     def test_in_flight_run_waits(self):
         a, rid, _ = heal.decide(120, [run(2, status="in_progress", conclusion=None), run(1, conclusion="failure")], NOW)
-        self.assertEqual((a, rid), ("waiting", 2))
-
-    def test_push_runs_do_not_starve_the_heal_past_the_bound(self):
-        # 2026-11-29 10Z-21Z: a push run was always queued or running, so every tick said waiting for 11 h.
-        a, _, _ = heal.decide(300, [run(2, status="queued", conclusion=None), run(1)], NOW)
-        self.assertEqual(a, "dispatch")
-
-    def test_a_dispatch_in_flight_still_waits_when_starved(self):
-        a, rid, _ = heal.decide(300, [run(3, status="queued", conclusion=None), run(2, status="in_progress",
-                                conclusion=None, event="workflow_dispatch")], NOW)
         self.assertEqual((a, rid), ("waiting", 2))
 
     def test_newest_failed_run_is_rerun(self):

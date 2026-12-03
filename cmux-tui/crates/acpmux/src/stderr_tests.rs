@@ -94,15 +94,3 @@ fn a_line_containing_only_escapes_is_empty() {
     assert!(clean_stderr_line("\x1b[31m\x1b]title\x07").is_empty());
     assert!(clean_stderr_line("\x1b(B\x1b[m").is_empty());
 }
-
-#[test]
-fn a_line_without_controls_is_borrowed_not_copied() {
-    use std::borrow::Cow;
-    let line = "2026-11-30T11:58:00Z  INFO codex_core::client: chunk ünïcode";
-    assert!(matches!(super::strip(line), (Cow::Borrowed(text), None) if text == line));
-    // A C1 control (lead byte 0xC2) or CR still takes the copying path.
-    assert_eq!(super::strip_ansi("a\u{009b}31mb"), "ab");
-    assert_eq!(super::strip_ansi("a\rb"), "ab");
-    // A 0xC2 that leads an ordinary character is kept.
-    assert_eq!(super::strip_ansi("°C"), "°C");
-}

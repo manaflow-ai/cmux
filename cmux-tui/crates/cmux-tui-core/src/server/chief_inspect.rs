@@ -132,7 +132,7 @@ pub(super) fn tools_socket() -> Option<PathBuf> {
 /// The owner: a registered Unix client with no link peer record (local, or
 /// the owner_session splice) acting as the local user (not agent-bound).
 fn require_owner(mux: &Mux, client: u64) -> anyhow::Result<()> {
-    let unix = matches!(mux.control_clients().transport_of(client), Some(ClientTransport::Unix));
+    let unix = matches!(mux.control_clients.transport_of(client), Some(ClientTransport::Unix));
     let owner =
         unix && !mux.is_remote_client(client) && mux.conversation_principal(client) == LOCAL_USER;
     if owner { Ok(()) } else { Err(NotOwner.into()) }

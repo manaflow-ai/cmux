@@ -6,7 +6,7 @@
 // the order they were sent, each once acpmux took the one before. A refused one comes back to the
 // composer with every prompt behind it, so nothing is lost and nothing goes out of order.
 import type { ComposerAttachment } from "./attachments";
-import { attachedImages, sentRowContent } from "./direct";
+import { attachedImages, sentPromptShape } from "./direct";
 import type { SendGesture } from "./heldPrompt";
 import { carryInline, inlinePlainText } from "./inlinePrompt";
 import type { AcpmuxRow, AcpmuxSnapshot, QueuedPrompt } from "./model";
@@ -22,9 +22,6 @@ export type StartingSend = {
   /// chat whose agent is idle that waits only for acpmux to connect (Leo, 2026-11-17: "make it look
   /// like it's sent or just send it").
   asSent?: boolean;
-  /// Steered from its queued row (`StartingSends.steer`): the transcript's sent row from that press,
-  /// wherever it is in line, and it goes as a steer.
-  steer?: true;
 };
 /// Where the pane is: the chat it shows (none: a new chat not started yet) and its visit, the
 /// client's `selectionToken`, which moves on every selection.
@@ -45,18 +42,9 @@ export function startingQueueEntry(row: Pick<StartingSend, "id" | "text" | "atta
 }
 /// `lost`: an edit saved while the prompt was going, which comes back only once it went.
 /// `gesture`: the Enter or click the composer bound to it while it held it for its files.
-/// `sent`: its send read `steered` (the moment it went to acpmux): a Steer pressed after that is too late.
-type Item = StartingSend & { going: boolean; sent?: boolean; lost?: string; gesture?: SendGesture };
-/// Sends a queued prompt, with the gesture its send bound, if any, and under its row's id (`id`),
-/// so the chat's own row for it is the row drawn here. `steered`: read once, at the moment the send
-/// goes to acpmux (after the sends before it were taken): whether its row's Steer was pressed by then.
-type Go = (
-  text: string,
-  attachments: ComposerAttachment[],
-  gesture?: SendGesture,
-  steered?: () => boolean,
-  id?: string,
-) => Promise<unknown>;
+type Item = StartingSend & { going: boolean; lost?: string; gesture?: SendGesture };
+/// Sends a queued prompt, with the gesture its send bound, if any.
+type Go = (text: string, attachments: ComposerAttachment[], gesture?: SendGesture) => Promise<unknown>;
 
 export class StartingSends {
   private items: Item[] = [];
@@ -78,14 +66,13 @@ export class StartingSends {
 
   /** The prompts waiting or going, oldest first. */
   get rows(): readonly StartingSend[] {
-    return this.items.map(({ id, text, attachments, at, sentIn, asSent, steer }) => ({
+    return this.items.map(({ id, text, attachments, at, sentIn, asSent }) => ({
       id,
       text,
       attachments,
       at,
       sentIn,
       ...(asSent ? { asSent } : {}),
-      ...(steer ? { steer } : {}),
     }));
   }
   /** Some prompt has not been taken yet: a prompt sent now waits behind it. */
@@ -115,17 +102,14 @@ export class StartingSends {
    */
   /// `id`: the prompt id its send goes with, so the chat's own row for it keeps the row drawn here
   /// (`withStartingPrompt`).
-  /// `sent`: its prompt already went to the host, so its row's Steer is acpmux's queue edit.
-  /// `asSent`: whether its row is the transcript's (`StartingSend`). `steer`: a steer (Return mid-turn)
-  /// that waits only for acpmux to take the prompts before it: its sent row from the send, as a
-  /// steered row (`steer`), never a queued row first.
+  /// `asSent`: whether its row is the transcript's (`StartingSend`).
   add(
     text: string,
     attachments: ComposerAttachment[],
     go: Go,
     gesture?: SendGesture,
     id?: string,
-    { asSent, steer, sent }: { asSent?: boolean; steer?: boolean; sent?: boolean } = {},
+    { asSent }: { asSent?: boolean } = {},
   ) {
     const item: Item = {
       id: id ?? `starting-${crypto.randomUUID()}`,
@@ -136,31 +120,10 @@ export class StartingSends {
       going: false,
       ...(gesture ? { gesture } : {}),
       ...(asSent ? { asSent: true } : {}),
-      ...(steer ? { steer: true as const } : {}),
-      // Already handed to the host (its `go` only waits for acpmux to take it): Steer is acpmux's.
-      ...(sent ? { sent: true } : {}),
     };
     this.items.push(item);
     this.emit();
     this.tail = this.tail.then(() => this.run(item, go));
-  }
-
-  /**
-   * Steer on row `id` (ComposerQueue's Steer): in one step the row leaves the queue and is the
-   * transcript's sent row (`withStartingPrompt`), and the prompt goes as a steer into the running turn, as soon
-   * as acpmux took the prompts sent before it, never as a queued prompt first (Leo, 2026-11-30:
-   * "there are these weird two step processes like it sends a queued message then steers afterwards
-   * instead of just sending the steered thing from the satart"). False once it went: a second press
-   * sends nothing again.
-   */
-  steer(id: string): boolean {
-    // A row whose send waits for acpmux to take the ones before it is `going` but not sent yet: it
-    // still becomes a steer. Once its send read the flag it went as it was.
-    const item = this.items.find((each) => each.id === id && !each.sent);
-    if (!item || item.steer) return false;
-    item.steer = true;
-    this.emit();
-    return true;
   }
 
   /** Withdraws a prompt that has not gone yet; false once it went. */
@@ -194,11 +157,7 @@ export class StartingSends {
     if (!this.items.includes(item)) return;
     try {
       item.going = true;
-      const steered = () => {
-        item.sent = true;
-        return item.steer === true;
-      };
-      await go(item.text, item.attachments, item.gesture, steered, item.id);
+      await go(item.text, item.attachments, item.gesture);
     } catch (error) {
       // This prompt and every one behind it come back; the composer puts each before what it
       // holds, so the last goes back first and they read in the order they were sent.
@@ -221,14 +180,20 @@ export class StartingSends {
 /// The row a starting prompt draws as: the one the chat's client draws for it once it went
 /// (direct.ts `sendNow`, `local-<promptId>`), so it stays the same row, and pending, so the
 /// Thinking line draws under it in its start look (conversation/turns.ts `waiting`).
-/// Its text, pastes, inline parts and images are the ones that row draws (direct/queue.ts `sentRowContent`).
+/// Its text, pastes and inline parts are the ones that row draws (direct.ts `sentPromptShape`).
 function startingRow(send: StartingSend): AcpmuxRow {
+  const { inline, text, pasted } = sentPromptShape(send.text, send.attachments, { dropped: () => false });
   return {
     id: `local-${send.id}`,
     version: 0,
     at: send.at,
     kind: "user",
-    ...sentRowContent(send.text, send.attachments),
+    text,
+    ...(pasted.length ? { pasted } : {}),
+    ...(inline ? { inlineParts: inline.parts } : {}),
+    ...(send.attachments.length
+      ? { images: attachedImages(send.attachments), retryAttachments: send.attachments }
+      : {}),
     pending: true,
     queued: send.id,
   };
@@ -246,20 +211,18 @@ export function withStartingPrompt(raw: AcpmuxSnapshot, starting: readonly Start
   const first = starting[0];
   if (!first) return raw;
   // A prompt sent to an idle chat that waits for acpmux to connect (`asSent`) is its sent row from
-  // the send, as is each sent the same way right behind it, until the client draws each. A row
-  // steered from the queue (`steer`) is its sent row from that press wherever it is in line: it
-  // waits only for acpmux to take the prompts before it, never as a queued row (Leo, 2026-11-30).
-  // A new chat's first prompt is its first row too, while the chat has none of the person's yet.
-  const opens = !first.asSent && !raw.rows.some((row) => row.kind === "user");
-  const drawn = new Set(raw.rows.map((row) => row.id));
-  let leading = true;
-  const sent: AcpmuxRow[] = [];
-  for (const send of starting) {
-    leading &&= send.asSent === true;
-    const shows = leading || send.steer === true || (opens && send === first);
-    if (shows && !drawn.has(`local-${send.id}`)) sent.push(startingRow(send));
+  // the send, as is each sent the same way right behind it, until the client draws each.
+  if (first.asSent) {
+    const drawn = new Set(raw.rows.map((row) => row.id));
+    const sent: AcpmuxRow[] = [];
+    for (const send of starting) {
+      if (!send.asSent) break;
+      if (!drawn.has(`local-${send.id}`)) sent.push(startingRow(send));
+    }
+    return sent.length ? { ...raw, rows: [...raw.rows, ...sent] } : raw;
   }
-  return sent.length ? { ...raw, rows: [...raw.rows, ...sent] } : raw;
+  if (raw.rows.some((row) => row.kind === "user")) return raw;
+  return { ...raw, rows: [...raw.rows, startingRow(first)] };
 }
 
 /**

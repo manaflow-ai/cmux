@@ -63,17 +63,8 @@ select {
 }
 
 :disabled {
-  /* The design system's disabled level (controls.css): at 0.5 a disabled button's label read 2.2:1 on Rose Pine
-     Dawn's paper, under the 2.5:1 a disabled control holds; 0.6 reads 2.7:1. */
-  opacity: var(--ds-disabled-opacity, 0.6);
+  opacity: 0.5;
   cursor: default;
-}
-
-/* The fieldset that disables a card's row controls while a change is in flight (cardWindow.ts
-   cardBusy, ProviderAccounts' BusyControls): no box of its own, so the rows and controls in it lay
-   out as its parent's children. */
-.card-busy {
-  display: contents;
 }
 
 .icon {
@@ -1136,22 +1127,15 @@ mark {
   resize: vertical;
 }
 
-/* One variable per row, Vercel-style: name, kind, value, Remove, in fixed columns so rows line up.
-   The kind picker is a `ui-btn` trigger, the height, radius and fill of the fields beside it; it drew
-   as a bare square-cornered bezel, shorter than the fields, with its caret off their baseline
-   (https://github.com/manaflow-ai/cmux/issues/66913). */
 .environment-variable {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--page-size-140) minmax(0, 1fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--ds-space-2);
-  width: 100%;
-  max-width: var(--page-size-520);
 }
 
-.environment-variable > .ui-select,
-.environment-variable > .ui-select .ui-select-button {
-  width: 100%;
+.environment-variable > .field {
+  width: var(--page-size-160);
 }
 
 /* Wrap complete controls rather than shrinking their labels in narrow profile editors. */
@@ -1900,7 +1884,7 @@ mark {
   text-align: center;
   padding: 0 var(--page-size-7);
   border: 1px solid var(--border);
-  border-radius: var(--ds-radius-full, 999px);
+  border-radius: 999px;
   color: var(--muted-text);
 }
 
@@ -2450,25 +2434,10 @@ mark {
   background: var(--accent-soft);
   font-size: var(--density-body);
   white-space: nowrap;
-  /* A tab gives up width before its neighbour is cut off: the label ends in an ellipsis. */
-  min-width: 0;
-}
-
-/* The sample labels grow with the density while the tile does not, so a label that no longer fits
-   ends in an ellipsis instead of being cut mid-letter by the tile's edge. */
-.density-text {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
 }
 
 .density-tab:not([data-on]) {
   background: transparent;
-}
-
-/* The selected tab keeps its short label whole; the tab after it is the one that gives up width. */
-.density-tab[data-on] {
-  flex: none;
 }
 
 .density-list {
@@ -3554,6 +3523,23 @@ button.menu-disclosure {
   visibility: hidden;
 }
 
+.models-dialog-backdrop {
+  -webkit-backdrop-filter: var(--ds-glass-lens-blur);
+  backdrop-filter: var(--ds-glass-lens-blur);
+}
+
+:root[data-reduce-transparency] .models-dialog-backdrop {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .models-dialog-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
 .models-dialog-content,
 .models-form {
   display: grid;
@@ -3600,14 +3586,6 @@ button.menu-disclosure {
 
 .models-dialog .models-footer-buttons {
   margin-block-start: var(--ds-space-2);
-}
-
-.models-alternative {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding-block-start: var(--ds-space-1);
-  border-block-start: var(--cmux-hairline) solid var(--ds-border-subtle);
 }
 
 .models-access-line {
@@ -3945,16 +3923,6 @@ button.menu-disclosure {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-/* Look Descriptions `tagged`: the look's traits as one quiet line under its tagline. */
-.looks-traits {
-  overflow: hidden;
-  font-size: var(--text-caption);
-  letter-spacing: 0.02em;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  opacity: 0.75;
 }
 
 .looks-controls {
@@ -4908,7 +4876,7 @@ button.menu-disclosure {
   width: fit-content;
 }
 .models-claude-paste[open] > summary {
-  margin-bottom: var(--ds-space-fixed-2);
+  margin-bottom: 8px;
 }
 
 /* Settings > General's Replay the Intro card (ReplayIntroCard), right under Text Size: a line and a button that
@@ -4958,7 +4926,7 @@ button.menu-disclosure {
 /* A link that named nothing on the page says what it asked for. */
 .link-missing {
   display: block;
-  margin: 0 0 var(--ds-space-fixed-3);
+  margin: 0 0 12px;
 }
 
 /* RFD 0123 Slack awake card (gallery-first): the right-hand spent / allowance value. */

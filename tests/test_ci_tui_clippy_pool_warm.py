@@ -1,6 +1,6 @@
 """cmux-tui-spec.yml's clippy job keeps a warm target on a cmux-runner-pool slot, behind a repo variable.
 
-Set to 0 the job restores the stripped R2 build as before; unset (the default) or 1 a pool slot links its own
+Unset (today's default) the job restores the stripped R2 build as before; set to 1 a pool slot links its own
 tree (scripts/ci/machine-channel-warm-target.sh pool-dir), and a run linked to it never saves to R2.
 """
 
@@ -31,10 +31,9 @@ class ClippyPoolWarmTest(unittest.TestCase):
     def setUp(self) -> None:
         self.steps = clippy_steps()
 
-    def test_on_unless_variable_is_0(self) -> None:
+    def test_gated_off_by_default(self) -> None:
         _, locate = step(self.steps, "pool-warm")
-        # #66772 reads a default-on switch through format('{0}', ...) so an unset variable compares as '' (on).
-        self.assertIn("format('{0}', vars.CI_TUI_CLIPPY_POOL_WARM) != '0'", locate["if"])
+        self.assertIn("vars.CI_TUI_CLIPPY_POOL_WARM == '1'", locate["if"])
         self.assertIn("startsWith(runner.name, 'cmux-runner-pool-')", locate["if"])
         self.assertTrue(locate.get("continue-on-error"))
 

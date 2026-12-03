@@ -54,7 +54,7 @@ struct Client {
 impl Client {
     fn connect(mux: &Arc<Mux>) -> Self {
         let (writer, outbound) = captured_writer();
-        let id = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+        let id = mux.control_clients.register(ClientTransport::Unix, writer.clone());
         let scheduler =
             Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
         Self { id, writer, outbound, scheduler }

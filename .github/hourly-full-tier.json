@@ -38,10 +38,6 @@
         "docs/ci/health-report.md",
         "docs/privacy.md",
         "docs/network-requirements.md",
-        "docs/ci/cmux-next-workflow-notes.md",
-        "docs/benches/coverage-map.md",
-        "README.md",
-        "README.ja.md",
         "**/notices/**",
         "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md",
         "cmux-tui/README.md",
@@ -58,10 +54,7 @@
         "cmux-tui/crates/cmux-extension-sdk/README.md",
         "cmux-tui/vendor/terminput-crossterm/README.md",
         "mux/packages/brain/conformance/README.md",
-        "Native/OptChat/chief-kernel/src/turn_checks.md",
-        "README.ja.md",
-        "README.md",
-        "docs/ci/cmux-next-workflow-notes.md"
+        "Native/OptChat/chief-kernel/src/turn_checks.md"
       ]
     },
     "auth-refresh-tests.yml": {
@@ -97,9 +90,7 @@
         "backend/catalog/cloud-operations.json",
         "backend/catalog/cloud-vectors.json",
         "cmux-tui/Cargo.*",
-        ".github/workflows/cmux-cloud-cli.yml",
-        ".github/actions/setup-cmux-tui-rust/action.yml",
-        "scripts/ci/warnings_policy.py"
+        ".github/workflows/cmux-cloud-cli.yml"
       ]
     },
     "cmux-vnc.yml": {
@@ -111,11 +102,11 @@
         ".github/workflows/cmux-vnc.yml"
       ]
     },
+    "ios-e2e.yml": {},
     "iroh-v2.yml": {
       "paths": [
         "workers/iroh-v2/**",
-        ".github/workflows/iroh-v2.yml",
-        "scripts/ci/toolchain-r2.sh"
+        ".github/workflows/iroh-v2.yml"
       ]
     },
     "measure-swift-typecheck.yml": {

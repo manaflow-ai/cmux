@@ -24,26 +24,6 @@
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 accounts.google.com
-# the Vercel AI Gateway API, when you add Vercel AI Gateway in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Vercel AI Gateway key; the key alone when Settings reads its model list
-# when: when you add Vercel AI Gateway in Settings > Models, or an agent uses your Vercel AI Gateway key
-# off: remove the Vercel AI Gateway key in Settings > Models
-ai-gateway.vercel.sh
-# Google Vertex AI, when you give an agent (Gemini, Antigravity) a Google Cloud Vertex key
-# sends: your prompts, the files and output the agent sends, and your Google Cloud key
-# when: when an agent uses your Vertex key
-# off: remove the Google Cloud key
-aiplatform.googleapis.com
-# the Antigravity CLI installer reads its release manifest here (Google's own script runs this request, not cmux)
-# sends: a plain download request, no account data
-# when: when you install Antigravity
-# off: don't install Antigravity
-antigravity-cli-auto-updater-974169037036.us-central1.run.app
-# the Antigravity CLI installer's script (`antigravity.google/cli/install.sh`), which `acpmux harness install antigravity` fetches
-# sends: a plain download request, no account data
-# when: when you install Antigravity from the agent picker or `acpmux harness install antigravity`
-# off: don't install Antigravity
-antigravity.google
 # cmux's chat relay API on staging, only when chosen
 # sends: your chatmux session's messages and your account token
 # when: only when you choose staging
@@ -69,11 +49,6 @@ api.artic.edu
 # when: as you type, when Bing is your search engine
 # off: `browser.omnibar.remoteSuggestions` off, or another `browser.searchEngine`
 api.bing.com
-# the Cerebras API, when you add Cerebras in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Cerebras key; the key alone when Settings reads its model list
-# when: when you add Cerebras in Settings > Models, or an agent uses your Cerebras key
-# off: remove the Cerebras key in Settings > Models
-api.cerebras.ai
 # cmux's chat relay API, for chatmux sessions
 # sends: your chatmux session's messages and your account token
 # when: when you use chatmux sessions
@@ -84,21 +59,6 @@ api.chatmux.dev
 # when: only `cmux keys connect cloudflare` or `cmux keys mint`
 # off: don't run those commands
 api.cloudflare.com
-# the DeepSeek API, when you add DeepSeek in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your DeepSeek key; the key alone when Settings reads its model list
-# when: when you add DeepSeek in Settings > Models, or an agent uses your DeepSeek key
-# off: remove the DeepSeek key in Settings > Models
-api.deepseek.com
-# the Mistral API's Europe region, when you add Mistral in Settings > Models and choose Europe
-# sends: your prompts, the files and output the agent sends, and your Mistral key; the key alone when Settings reads its model list
-# when: when you add Mistral in Settings > Models, or an agent uses your Mistral key
-# off: remove the Mistral key in Settings > Models
-api.eu.mistral.ai
-# the Fireworks API, when you add Fireworks in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Fireworks key; the key alone when Settings reads its model list
-# when: when you add Fireworks in Settings > Models, or an agent uses your Fireworks key
-# off: remove the Fireworks key in Settings > Models
-api.fireworks.ai
 # only `cmux vm pool` (the CI runner pool tool, run by cmux's own CI with its own Freestyle key): lists, starts and pauses the pool's VMs; never run by the app
 # sends: the CI pool's own requests with cmux CI's credential
 # when: only `cmux vm pool`, run by cmux's own CI
@@ -114,11 +74,6 @@ api.github.com
 # when: when an agent on a Cloud machine calls a GitHub tool
 # off: don't connect GitHub to Cloud machines
 api.githubcopilot.com
-# the Groq API, when you add Groq in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Groq key; the key alone when Settings reads its model list
-# when: when you add Groq in Settings > Models, or an agent uses your Groq key
-# off: remove the Groq key in Settings > Models
-api.groq.com
 # the Kimi Code API, when you connect a Kimi Code subscription
 # sends: your Kimi token, to read the account it signed in
 # when: when you connect Kimi Code
@@ -129,41 +84,6 @@ api.kimi.ai
 # when: when you connect Kimi Code in China
 # off: disconnect Kimi Code in Settings > Models
 api.kimi.com
-# the Meta Llama API, when you add Meta Llama in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Meta Llama key; the key alone when Settings reads its model list
-# when: when you add Meta Llama in Settings > Models, or an agent uses your Meta Llama key
-# off: remove the Meta Llama key in Settings > Models
-api.meta.ai
-# the MiniMax API, when you add MiniMax in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your MiniMax key; the key alone when Settings reads its model list
-# when: when you add MiniMax in Settings > Models, or an agent uses your MiniMax key
-# off: remove the MiniMax key in Settings > Models
-api.minimax.io
-# the MiniMax API in mainland China, when you add MiniMax in Settings > Models and choose that region
-# sends: your prompts, the files and output the agent sends, and your MiniMax key; the key alone when Settings reads its model list
-# when: when you add MiniMax in Settings > Models, or an agent uses your MiniMax key
-# off: remove the MiniMax key in Settings > Models
-api.minimaxi.com
-# the Mistral API, when you add Mistral in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Mistral key; the key alone when Settings reads its model list
-# when: when you add Mistral in Settings > Models, or an agent uses your Mistral key
-# off: remove the Mistral key in Settings > Models
-api.mistral.ai
-# the Moonshot API, when you add Moonshot in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Moonshot key; the key alone when Settings reads its model list
-# when: when you add Moonshot in Settings > Models, or an agent uses your Moonshot key
-# off: remove the Moonshot key in Settings > Models
-api.moonshot.ai
-# the Moonshot API in mainland China, when you add Moonshot in Settings > Models and choose that region
-# sends: your prompts, the files and output the agent sends, and your Moonshot key; the key alone when Settings reads its model list
-# when: when you add Moonshot in Settings > Models, or an agent uses your Moonshot key
-# off: remove the Moonshot key in Settings > Models
-api.moonshot.cn
-# the Morph API, when you add Morph in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Morph key; the key alone when Settings reads its model list
-# when: when you add Morph in Settings > Models, or an agent uses your Morph key
-# off: remove the Morph key in Settings > Models
-api.morphllm.com
 # the clock and weather widget's forecast, only when you install it (a customize template)
 # sends: your city's coordinates
 # when: when the clock and weather widget refreshes
@@ -184,26 +104,11 @@ api.stack-auth.com
 # when: only when you add a Cloud machine to your tailnet with an OAuth client
 # off: don't add Cloud machines to a tailnet with an OAuth client
 api.tailscale.com
-# the Together AI API, when you add Together AI in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Together AI key; the key alone when Settings reads its model list
-# when: when you add Together AI in Settings > Models, or an agent uses your Together AI key
-# off: remove the Together AI key in Settings > Models
-api.together.ai
-# the Mistral API's United States region, when you add Mistral in Settings > Models and choose it
-# sends: your prompts, the files and output the agent sends, and your Mistral key; the key alone when Settings reads its model list
-# when: when you add Mistral in Settings > Models, or an agent uses your Mistral key
-# off: remove the Mistral key in Settings > Models
-api.us.mistral.ai
 # the xAI API, when you give an agent an xAI API key
 # sends: your prompts, the files and output the agent sends, and your xAI key
 # when: when an agent uses your xAI key or sign-in
 # off: remove the xAI key or sign-in
 api.x.ai
-# the Z.ai API, when you add Z.ai in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Z.ai key; the key alone when Settings reads its model list
-# when: when you add Z.ai in Settings > Models, or an agent uses your Z.ai key
-# off: remove the Z.ai key in Settings > Models
-api.z.ai
 # the Notion integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -224,12 +129,12 @@ auth.kimi.ai
 # when: when you connect Kimi Code in China, and when its token is renewed
 # off: disconnect Kimi Code in Settings > Models
 auth.kimi.com
-# OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models); its sign-in page also opens in your browser when you sign Codex in
+# OpenAI's sign-in service, when you sign in with ChatGPT (Codex in Cloud, Settings > Models)
 # sends: the sign-in's one-time code for your ChatGPT tokens, and the refresh token when one expires
 # when: when you sign in with ChatGPT, and when that sign-in's token is renewed
 # off: sign out of ChatGPT in Settings > Models
 auth.openai.com
-# xAI's sign-in service, when you connect a SuperGrok subscription; its sign-in page also opens in your browser when you sign an agent in
+# xAI's sign-in service, when you connect a SuperGrok subscription
 # sends: the sign-in's device code for your SuperGrok tokens, and the refresh token when one expires
 # when: when you connect SuperGrok, and when its token is renewed
 # off: disconnect SuperGrok in Settings > Models
@@ -239,16 +144,6 @@ auth.x.ai
 # when: when a GitHub page or agent reply you open shows an image
 # off: not a setting: it follows what you open
 avatars.githubusercontent.com
-# the Amazon Bedrock API in the region you choose, when you add Amazon Bedrock in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Amazon Bedrock key; the key alone when Settings reads its model list
-# when: when you add Amazon Bedrock in Settings > Models, or an agent uses your Amazon Bedrock key
-# off: remove the Amazon Bedrock key in Settings > Models
-bedrock-mantle.*.api.aws
-# the Amazon Bedrock API's default region (us-east-1), when you add Amazon Bedrock in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Amazon Bedrock key; the key alone when Settings reads its model list
-# when: when you add Amazon Bedrock in Settings > Models, or an agent uses your Amazon Bedrock key
-# off: remove the Amazon Bedrock key in Settings > Models
-bedrock-mantle.us-east-1.api.aws
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -394,31 +289,11 @@ commons.wikimedia.org
 # when: only `cmux vm pool`, run by cmux's own CI
 # off: the app never runs it
 compute.googleapis.com
-# the Alibaba Model Studio API's international region, when you add Alibaba Model Studio in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Alibaba Model Studio key; the key alone when Settings reads its model list
-# when: when you add Alibaba Model Studio in Settings > Models, or an agent uses your Alibaba Model Studio key
-# off: remove the Alibaba Model Studio key in Settings > Models
-dashscope-intl.aliyuncs.com
-# the Alibaba Model Studio API's United States region, when you add Alibaba Model Studio in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Alibaba Model Studio key; the key alone when Settings reads its model list
-# when: when you add Alibaba Model Studio in Settings > Models, or an agent uses your Alibaba Model Studio key
-# off: remove the Alibaba Model Studio key in Settings > Models
-dashscope-us.aliyuncs.com
-# the Alibaba Model Studio API in mainland China, when you add Alibaba Model Studio in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Alibaba Model Studio key; the key alone when Settings reads its model list
-# when: when you add Alibaba Model Studio in Settings > Models, or an agent uses your Alibaba Model Studio key
-# off: remove the Alibaba Model Studio key in Settings > Models
-dashscope.aliyuncs.com
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
 # off: don't give an agent the integration, or sign out of the site in cmux's browser
 docs.google.com
-# the Claude Code installer's script and native build: claude.ai/install.sh redirects here, and `acpmux harness install claude` follows it
-# sends: a plain download request, no account data
-# when: when you install Claude Code from the first-run Install button or `acpmux harness install claude`
-# off: don't install Claude Code
-downloads.claude.ai
 # the Google integration, only when an agent uses it in your signed-in browser
 # sends: the requests your signed-in browser makes for the agent's task, with that site's cookies
 # when: only when an agent uses that integration in your signed-in browser
@@ -454,11 +329,6 @@ fonts.gstatic.com
 # when: when a Homebrew-installed cmux CLI checks for a newer version
 # off: no setting yet
 formulae.brew.sh
-# the Cloudflare AI Gateway at the account and gateway you name, when you add it in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Cloudflare AI Gateway key; the key alone when Settings reads its model list
-# when: when you add Cloudflare AI Gateway in Settings > Models, or an agent uses your Cloudflare AI Gateway key
-# off: remove the Cloudflare AI Gateway key in Settings > Models
-gateway.ai.cloudflare.com
 # the Google AI API, when you give an agent a Google AI API key
 # sends: your prompts, the files and output the agent sends, and your Google AI key
 # when: when an agent uses your Google AI key or sign-in
@@ -504,16 +374,6 @@ ice2.somafm.com
 # when: when a Cloud machine's crates cache needs an index file no peer has fresh
 # off: create `/etc/cmux/crates-cache.disabled` on the Cloud machine
 index.crates.io
-# the Baseten API, when you add Baseten in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Baseten key; the key alone when Settings reads its model list
-# when: when you add Baseten in Settings > Models, or an agent uses your Baseten key
-# off: remove the Baseten key in Settings > Models
-inference.baseten.co
-# the NVIDIA NIM API, when you add NVIDIA NIM in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your NVIDIA NIM key; the key alone when Settings reads its model list
-# when: when you add NVIDIA NIM in Settings > Models, or an agent uses your NVIDIA NIM key
-# off: remove the NVIDIA NIM key in Settings > Models
-integrate.api.nvidia.com
 # images in agent replies
 # sends: an image request (your IP address and the image's URL)
 # when: when a GitHub page or agent reply you open shows an image
@@ -549,16 +409,11 @@ monitoring.googleapis.com
 # when: only after you turn telemetry on
 # off: `app.sendAnonymousTelemetry` off (the default)
 o4507547940749312.ingest.us.sentry.io
-# the same release and log files, on GitHub's older download host; also the pinned cmux-rd release download on a joined Linux machine
-# sends: a download request for the file asked for (no account data)
-# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
-# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
+# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
+# sends: a download request for the pinned cmux-rd release (no account data)
+# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
+# off: no setting yet; it never runs on a machine that is not joined
 objects.githubusercontent.com
-# the Zhipu BigModel API (Z.ai in mainland China), when you add it in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Zhipu BigModel key; the key alone when Settings reads its model list
-# when: when you add Zhipu BigModel in Settings > Models, or an agent uses your Zhipu BigModel key
-# off: remove the Zhipu BigModel key in Settings > Models
-open.bigmodel.cn
 # museum art for backgrounds, when you search for art
 # sends: your art search words, then image requests
 # when: when you search for background art
@@ -574,7 +429,7 @@ openaccess-cdn.clevelandart.org
 # when: when you install OpenCode
 # off: don't install OpenCode
 opencode.ai
-# OpenRouter's sign-in service, when you connect an OpenRouter account; Settings also opens its API key page in your browser
+# OpenRouter's sign-in service, when you connect an OpenRouter account
 # sends: the sign-in's one-time code for your OpenRouter key
 # when: when you connect OpenRouter
 # off: disconnect OpenRouter in Settings > Models
@@ -609,16 +464,11 @@ raw.githubusercontent.com
 # when: when an npm-installed cmux CLI checks for a newer version, or an agent installs a package
 # off: no setting yet
 registry.npmjs.org
-# a release file github.com redirects to: an agent's installer, a fork's release, or the pinned cmux-rd download on a joined Linux machine
-# sends: a download request for the file asked for (no account data); GitHub learns the file asked for
-# when: when you install or update an agent or a fork's release, or once per pinned cmux-rd version on an x86_64 Linux machine joined to your hub
-# off: no setting yet; the cmux-rd download never runs on a machine that is not joined
+# the pinned cmux-rd release download on a joined Linux machine (GitHub redirects release assets here)
+# sends: a download request for the pinned cmux-rd release (no account data)
+# when: once per pinned cmux-rd version, on an x86_64 Linux machine joined to your hub
+# off: no setting yet; it never runs on a machine that is not joined
 release-assets.githubusercontent.com
-# the Hugging Face API, when you add Hugging Face in Settings > Models
-# sends: your prompts, the files and output the agent sends, and your Hugging Face key; the key alone when Settings reads its model list
-# when: when you add Hugging Face in Settings > Models, or an agent uses your Hugging Face key
-# off: remove the Hugging Face key in Settings > Models
-router.huggingface.co
 # shared workspace links in development builds
 # sends: the shared workspace link's contents
 # when: development builds only, or when you choose that stack
@@ -644,11 +494,6 @@ somafm.com
 # when: when a Cloud machine's crates cache needs a `.crate` neither the machine nor a peer has
 # off: create `/etc/cmux/crates-cache.disabled` on the Cloud machine
 static.crates.io
-# the Antigravity CLI build the manifest names, checked against its sha512 by Google's installer
-# sends: a plain download request, no account data
-# when: when you install Antigravity
-# off: don't install Antigravity
-storage.googleapis.com
 # a STUN server for the phone and remote-desktop links when the link names none: it learns only the device's public address, no session traffic
 # sends: a STUN probe: only the device's public address
 # when: when a phone or remote-desktop link starts and names no STUN server
@@ -659,16 +504,6 @@ stun.cloudflare.com
 # when: when the remote-desktop link's first STUN server fails
 # off: don't start a remote-desktop link
 stun.l.google.com
-# a public STUN server answering over TCP: a machine's agent link learns its own public address to connect direct; it learns only that address, no session traffic
-# sends: a STUN probe: only the machine's public address
-# when: every 5 minutes while a machine's agent link is up (the direct-connection punch)
-# off: set ACPMUX_PUNCH_REFLEXIVE=0, or name your own servers in ACPMUX_PUNCH_STUN_TCP
-stun.nextcloud.com
-# a public STUN server answering over UDP: a machine's agent link learns its own public address when no TCP server answers; it learns only that address, no session traffic
-# sends: a STUN probe: only the machine's public address
-# when: when no TCP STUN server answered the direct-connection punch
-# off: set ACPMUX_PUNCH_REFLEXIVE=0, or name your own servers in ACPMUX_PUNCH_STUN_UDP
-stun1.l.google.com
 # search suggestions as you type, when Google is your search engine
 # sends: what you type in the address bar
 # when: as you type, when Google is your search engine

@@ -71,9 +71,6 @@ const { spawnedSessions, startedSessions } = await importWithDom(
 const { openSourceFile } = await importWithDom(
   () => import("../src/agent-session/acpmux/session-info/sourcesSectionModel"),
 );
-const { openSessionInfoUrl } = await importWithDom(
-  () => import("../src/agent-session/acpmux/session-info/sessionInfoLinks"),
-);
 const { NativeError } = await importWithDom(() => import("../src/agent-session/acpmux/nativeError"));
 const { sessionSummary } = await importWithDom(() => import("../src/agent-session/acpmux/summary/sessionSummary"));
 const { activity, assistant, chat, tool } = await importWithDom(() => import("../src/gallery/fixtures/acpmux"));
@@ -101,7 +98,6 @@ function installDom(sessionInfo: boolean): HTMLElement {
       observers.push(() => this.callback());
     }
     observe() {}
-    unobserve() {}
     disconnect() {}
   }
   const replacements: Record<string, unknown> = {
@@ -294,9 +290,8 @@ test("Session Info Sources navigate mixed targets and preserve expansion during 
   expect(files).toEqual(["/project/.claude/worktrees/a/app.ts"]);
   await click(fold());
   expect(list()).toHaveLength(8);
-  // Every file is a button, one outside the chat's folder too (openSourceFile decides how it opens).
   const fileButtons = "ul[data-section=sources] button.acpmux-session-info-source__link";
-  expect(container.querySelectorAll(fileButtons)).toHaveLength(5);
+  expect(container.querySelectorAll(fileButtons)).toHaveLength(2);
   expect(fold().textContent).toContain("Show less");
   await draw([{ ...assistant("stream", 1), streaming: true }]);
   expect(list()).toHaveLength(8);
@@ -342,118 +337,6 @@ test("file Sources use native editor fallback and show a transient failure", asy
   } finally {
     timer.mockRestore();
   }
-});
-
-// cmux#66270: every Sources row opened nothing but a local page. The panel sent each link to the
-// header's Preview (`pane.action preview`), which the App takes only for localhost (its decoder
-// refuses any other address), and dropped the refusal; a file outside the chat's folder was plain
-// text. Wired as App.tsx wires it, against a host that refuses what the App refuses, each kind opens:
-// a pull request and a web page in a cmux tab (`browser.openIn` cmux, as a reply's link), a local
-// page beside the chat (Preview), a file outside the folder through the path chip's `link.openPath`,
-// and a cmux app link keeps its anchor's click for the App (`link.open`).
-test("every Sources row opens: web pages in a cmux tab, local pages beside, outside files, app links", async () => {
-  const container = installDom(true);
-  setSessionInfoSection("sources", true);
-  const calls: unknown[][] = [];
-  const native = async (method: string, params: Record<string, unknown>) => {
-    calls.push([method, params]);
-    // AgentPaneRequest+Decoding.swift: Preview takes only a local page (URL.isAgentPanePreview).
-    if (method === "pane.action" && !/^http:\/\/(localhost|127\.0\.0\.1)[:/]/.test(String(params.url)))
-      throw new NativeError({ code: "transport.unsupported", userMessage: "unsupported" });
-    // file.open takes only a file under the chat's folders (AgentPaneFileOpen.resolve).
-    if (method === "file.open" && !String(params.path).startsWith("/project/"))
-      throw new NativeError({ code: "transport.path_outside_roots", userMessage: "outside" });
-    return {};
-  };
-  setChipHost(native);
-  const agent = "cmux://agent/claude/9b2f4c1e-5d7a-4e3b-8c6f-1a2b3c4d5e6f";
-  const sources = [
-    {
-      label: "manaflow-ai/cmux #66144",
-      kind: "pullRequest" as const,
-      url: "https://github.com/manaflow-ai/cmux/pull/66144",
-    },
-    { label: "/tmp/chief-17327/accent.png", kind: "file" as const },
-    {
-      label: "github.com/manaflow-ai/cmux/blob/main/README.md",
-      kind: "url" as const,
-      url: "https://github.com/manaflow-ai/cmux/blob/main/README.md",
-    },
-    { label: "127.0.0.1:17320", kind: "url" as const, url: "http://127.0.0.1:17320" },
-    { label: "src/app.ts", kind: "file" as const },
-    { label: agent, kind: "url" as const, url: agent },
-  ];
-  try {
-    await act(async () => {
-      root = createRoot(container);
-      root.render(
-        <SessionInfo
-          summary={{ sessionId: "chat", cwd: "/project" }}
-          made={{ outputs: [], pullRequests: [], scheduled: [], sources }}
-          onOpenUrl={(url) =>
-            void openSessionInfoUrl(url, (page) =>
-              native("pane.action", { id: "preview", url: page, mode: "open" }),
-            ).catch(() => undefined)
-          }
-          onOpenSourceFile={(path) => openSourceFile(path, native)}
-        />,
-      );
-    });
-    // Show 2 more opens the rest.
-    await click(container.querySelector<HTMLButtonElement>(".acpmux-session-info-sources-fold")!);
-    const rows = container.querySelectorAll<HTMLElement>("ul[data-section=sources] .acpmux-session-info-source__link");
-    expect(rows).toHaveLength(sources.length);
-    const opened: unknown[][][] = [];
-    const prevented: boolean[] = [];
-    for (const row of rows) {
-      let defaultPrevented = false;
-      const watch = (event: Event) => (defaultPrevented = event.defaultPrevented);
-      container.ownerDocument.addEventListener("click", watch);
-      await click(row);
-      container.ownerDocument.removeEventListener("click", watch);
-      await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-      opened.push(calls.splice(0));
-      prevented.push(defaultPrevented);
-    }
-    expect(opened).toEqual([
-      [["browser.openIn", { url: sources[0]!.url, browserId: "cmux" }]],
-      [
-        ["file.open", { path: "/tmp/chief-17327/accent.png", where: "tab" }],
-        ["link.openPath", { path: "/tmp/chief-17327/accent.png" }],
-      ],
-      [["browser.openIn", { url: sources[2]!.url, browserId: "cmux" }]],
-      [["pane.action", { id: "preview", url: "http://127.0.0.1:17320", mode: "open" }]],
-      [["file.open", { path: "/project/src/app.ts", where: "tab" }]],
-      // The app link: no page call; its anchor's own click goes to the App, which opens it.
-      [],
-    ]);
-    expect(prevented).toEqual([true, false, true, true, false, false]);
-    expect(rows[5]!.getAttribute("href")).toBe(agent);
-    expect(container.querySelector('[role="alert"]')).toBeNull();
-  } finally {
-    setChipHost(undefined);
-  }
-});
-
-test("a local page the App will not preview opens in a cmux tab; anything else opens nothing", async () => {
-  const calls: unknown[][] = [];
-  setChipHost(async (method, params) => void calls.push([method, params]));
-  try {
-    await openSessionInfoUrl("http://localhost:5173/", () => Promise.reject(new Error("refused")));
-    await openSessionInfoUrl("file:///etc/passwd", () => Promise.resolve());
-    await openSessionInfoUrl("https://user:secret@example.com/", () => Promise.resolve());
-    expect(calls).toEqual([["browser.openIn", { url: "http://localhost:5173/", browserId: "cmux" }]]);
-  } finally {
-    setChipHost(undefined);
-  }
-});
-
-test("Sources lists a cmux app link the chat named, and no other cmux… text", () => {
-  const agent = "cmux://agent/claude/9b2f4c1e-5d7a-4e3b-8c6f-1a2b3c4d5e6f";
-  const summary = sessionSummary(
-    chat([assistant(`Reviewed in [the reviewer](${agent}). See cmux://nowhere and cmux-nightly://settings.`, 1)]).rows,
-  );
-  expect(summary.sources).toEqual([{ url: agent, label: agent, kind: "url" }]);
 });
 
 test("Session Info starts right under the header: no row for a machine and folder label", () => {
@@ -511,12 +394,8 @@ test("Session Info opens with a first chat: its environment, its context on one 
   // click unfolds its breakdown, never the composer's card (Lucas, 2026-11-06).
   const context = section(container, "context")!;
   expect(head(context).getAttribute("aria-expanded")).toBe("false");
-  // Its head is its title alone; unfolded, the share and tokens sit on a line above the bar (#53132;
-  // Lucas, 2026-11-23: "move the tokens and percentage to the context bar").
-  expect(meta(context)).toBeUndefined();
-  await click(head(context));
-  expect(context.querySelector(".acpmux-session-info-context__tokens")?.textContent).toBe("48K / 200K");
-  expect(context.querySelector<HTMLElement>(".acpmux-session-info-context__bar > span")?.style.width).toBe("24%");
+  expect(meta(context)).toBe("48K / 200K");
+  expect(context.querySelector<HTMLElement>(".acpmux-session-info-meter > span")?.style.width).toBe("24%");
 
   // Usage and Connectors with nothing to list: one plain line each, None.
   expect(meta(section(container, "usage"))).toBe(translate("sessionInfo.none"));
@@ -1382,7 +1261,6 @@ const subagent = (index: number, state: string): Subagent => ({
 
 /// The Subagents lines in order: each one's name and its state. The lean line (AgentLine `lean`) shows
 /// the state word only when it waits, failed or stopped; else the word is for screen readers.
-/// A running started chat is its spinner, no word (#56223; Leo, 2026-11-23: "\"running\" doesn't need text").
 const lines = (element: Element) =>
   [...element.querySelectorAll<HTMLButtonElement>("button.acpmux-agent-line__button")].map((line) => [
     line.querySelector(".acpmux-summary-agent__name")?.textContent,
@@ -1511,8 +1389,8 @@ test("the chats the agent started are listed under Subagents, counted with them,
   expect(lines(subagents)).toEqual([
     ["Rename the settings keys", "Waiting"],
     ["Agent 0", "Running"],
-    ["Port the history page", ""],
-    ["Migrate the settings store", ""],
+    ["Port the history page", "Running"],
+    ["Migrate the settings store", "Running"],
   ]);
   await click(subagents.querySelectorAll<HTMLButtonElement>("button.acpmux-agent-line__button")[2]!);
   expect(opened).toEqual(["c5"]);
@@ -1555,7 +1433,7 @@ test("with only started chats Subagents is still drawn, and the running line's c
   expect(panel(container)).not.toBeNull();
   const subagents = section(container, "subagents")!;
   expect(sessionInfoState().sections.subagents).toBe(true);
-  expect(lines(subagents)).toEqual([["Migrate the settings store", ""]]);
+  expect(lines(subagents)).toEqual([["Migrate the settings store", "Running"]]);
   expect(endedRow(subagents)!.textContent).toBe("1 done");
   await click(subagents.querySelector<HTMLButtonElement>("button.acpmux-agent-line__button")!);
   expect(opened).toEqual(["c1"]);
@@ -1619,7 +1497,7 @@ test("a Cloud VM chat's children, as its machine's daemon lists them with the ch
   expect(meta(subagents)).toBe("1 · 1 done");
   await click(endedRow(subagents)!);
   expect(lines(subagents)).toEqual([
-    ["Run the e2e suite", ""],
+    ["Run the e2e suite", "Running"],
     ["Draft the release notes", "Done"],
   ]);
   await click(subagents.querySelector<HTMLButtonElement>("button.acpmux-agent-line__button")!);

@@ -48,7 +48,7 @@ impl Hub {
         turn_id: &str,
         back: bool,
     ) {
-        let from = session.read_meta(|m| m.harness.clone());
+        let from = session.meta().harness;
         let mut msg = json!({"from": from, "to": to, "reason": reason, "turnId": turn_id});
         if back {
             msg.set("back", json!(true));
@@ -199,6 +199,6 @@ pub(super) fn say_fallback(e: &mut RpcError) {
     );
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "fallback_start_tests.rs"]
 mod tests;

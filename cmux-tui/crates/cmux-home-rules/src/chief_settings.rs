@@ -10,7 +10,6 @@
 //!   files (`HomeChiefFiles.swift`: engine.json, the offered report, the CodeRouter route).
 //! - [`chief_names`]: renames being saved (`HomeChiefNames.swift`), rename failures
 //!   (`HomeChiefRenameFailure.swift`) and the chief conversation's name (`HomeChiefName.swift`).
-//! - [`connections`]: the Connections section's rows and visibility (`HomeChiefConnectionsSection.swift`).
 //! - [`picture`]: the picture crop (`HomeChiefPictureCrop.swift`), the registry's media types
 //!   (`HomeChiefAvatars.swift`, `ChiefAvatarPicture.swift`) and the picture file rules (`HomeChiefFiles.swift`).
 //! - [`computer`]: the computer section's and control bar's decisions (`HomeChiefComputerSection.swift`,
@@ -19,11 +18,8 @@
 //! Every text a person reads comes from the request's optional `strings` ([`Strings`]): the app passes
 //! its localized words, and a request without them reads in English.
 
-pub mod card;
 pub mod chief_names;
 pub mod computer;
-pub mod computer_lease;
-pub mod connections;
 pub mod engine;
 pub mod model_menu;
 pub mod names;
@@ -78,7 +74,6 @@ pub const OPS: &[&str] = &[
     "pictureExtension",
     "pictureFileName",
     "namesPicture",
-    "avatarShown",
     "pathKey",
     "squareCrop",
     "squaredCacheName",
@@ -87,35 +82,6 @@ pub const OPS: &[&str] = &[
     "computerSection",
     "computerNote",
     "computerPoll",
-    // computer lease
-    "computerLeaseCurrent",
-    "computerLeasePerform",
-    "computerLeaseRun",
-    "computerLeaseNotHeld",
-    "computerLeaseInUse",
-    "computerLeaseInput",
-    "computerLeaseApply",
-    "computerMachineKey",
-    "computerTrimmedReason",
-    "computerMachineName",
-    "computerMachineGone",
-    "computerAttached",
-    "computerMachineStatus",
-    "computerAgentActs",
-    // connections
-    "connectionsView",
-    // card and profile
-    "keepsHarness",
-    "harnessPick",
-    "modelPick",
-    "popupItems",
-    "modelMenuSelected",
-    "computerItems",
-    "nameCommit",
-    "primaryRow",
-    "profileGate",
-    "gateNote",
-    "profileControl",
 ];
 
 /// Runs `chief_settings.NAME`.
@@ -138,16 +104,12 @@ pub fn call(name: &str, request: &Value) -> Result<Value, OpError> {
         | "titleMigration"
         | "selectChief" => chief_names::call(name, request),
         "cropStep" | "cropRender" | "registryMediaType" | "pictureExtension"
-        | "pictureFileName" | "namesPicture" | "avatarShown" | "pathKey" | "squareCrop"
-        | "squaredCacheName" => picture::call(name, request),
+        | "pictureFileName" | "namesPicture" | "pathKey" | "squareCrop" | "squaredCacheName" => {
+            picture::call(name, request)
+        }
         "controlLine" | "computerSection" | "computerNote" | "computerPoll" => {
             computer::call(name, request)
         }
-        "connectionsView" => connections::call(name, request),
-        name if computer_lease::OPS.contains(&name) => computer_lease::call(name, request),
-        "keepsHarness" | "harnessPick" | "modelPick" | "popupItems" | "modelMenuSelected"
-        | "computerItems" | "nameCommit" | "primaryRow" | "profileGate" | "gateNote"
-        | "profileControl" => card::call(name, request),
         _ => Err(OpError::Unknown),
     }
 }

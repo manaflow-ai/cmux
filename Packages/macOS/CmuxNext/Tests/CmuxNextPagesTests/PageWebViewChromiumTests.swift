@@ -478,34 +478,9 @@ extension PageWebViewChromiumTests {
         let page = try #require(hosting.made.first)
         #expect(view.router.userGestureEvent?() == nil)
         let uptime = ProcessInfo.processInfo.systemUptime
-        page.onEvent?(.userInput(uptime, press: true))
+        page.onEvent?(.userInput(uptime))
         #expect(view.lastUserEventUptime == uptime)
         #expect(view.router.userGestureEvent?() == uptime)
-        view.close()
-    }
-
-    /// #66860: App health times a page's input and reloads a page that has not answered it with a
-    /// beat in 10 s; the page's own listener answers only key downs and pointer downs it receives.
-    /// A release, a drag or a key the host kept is still the person's gesture, but timed as input it
-    /// went unanswered on a resting page, and agent chats and Settings reloaded (blank for a moment)
-    /// while the person used them.
-    @Test func onlyAPressThePageReceivesIsTimedAsItsInput() async throws {
-        defer { try? FileManager.default.removeItem(at: root) }
-        let hosting = FakeChromiumHosting()
-        let view = try makeView(hosting)
-        view.chromiumClock = PageTestClock.never
-        await view.chromiumStart?.value
-        let page = try #require(hosting.made.first)
-        let feed = RecordingHealthFeed()
-        view.healthFeed = feed
-        let uptime = ProcessInfo.processInfo.systemUptime
-        page.onEvent?(.userInput(uptime, press: false))
-        #expect(view.lastUserEventUptime == uptime, "a release is still the person's gesture")
-        #expect(feed.inputs == 0, "a release reaches no listener of the page: health must not wait for its answer")
-        page.onEvent?(.userInput(uptime + 1, press: true))
-        #expect(feed.inputs == 1, "a press the page receives is timed")
-        page.onEvent?(.filesChosen([]))
-        #expect(feed.inputs == 1, "a file chooser's choice is no press")
         view.close()
     }
 
@@ -637,14 +612,12 @@ private final class RecordingHealthFeed: PageHealthFeed {
     private(set) var visibilityChanges = 0
     func pageBeat(_ page: PageWebView, handled: UInt64, resting: Bool) {}
     var takesRestBeats: Bool { true }
-    private(set) var inputs = 0
-    func pageInput(_ page: PageWebView) { inputs += 1 }
+    func pageInput(_ page: PageWebView) {}
     func pageVisibilityChanged(_ page: PageWebView) { visibilityChanges += 1 }
     func pageNavigationStarted(_ page: PageWebView) {}
     func pageLoaded(_ page: PageWebView) {}
     func pageLoadFailed(_ page: PageWebView) {}
     func pageCrashed(_ page: PageWebView) {}
-    func pageBusy(_ page: PageWebView) {}
     func pageRenderer(_ page: PageWebView, unresponsive: Bool) {}
     func pageClosed(_ page: PageWebView) {}
 }

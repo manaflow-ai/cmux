@@ -60,30 +60,12 @@ const NOTHING: [string, (id: string) => AcpmuxRow][] = [
   ["an empty step", emptyStep],
 ];
 
-// A failed turn keeps its time's line, "Failed after 19s", holding nothing (`foldEmpty`: no chevron,
-// no toggle), so its card never stands alone under the prompt (Leo, 2026-11-29: "these failed things
-// probably still need some kind of worked for otherwise the empty thing is weird").
-const FAILED = new Set(["failed", "error"]);
 for (const status of STATUSES)
-  for (const [name, step] of [...NOTHING, ["nothing at all", undefined] as const])
-    test(`a ${status} turn of only ${name} draws ${FAILED.has(status) ? "a Failed after over nothing" : "no Worked for"}`, () => {
+  for (const [name, step] of NOTHING)
+    test(`a ${status} turn of only ${name} draws no Worked for`, () => {
       at = 0;
-      const drawn = folds([prompt(), ...(step ? [step("step")] : []), summary(status)]);
-      if (!FAILED.has(status)) {
-        expect(drawn).toEqual([]);
-        return;
-      }
-      expect(drawn).toHaveLength(1);
-      expect(drawn[0]).toMatchObject({ id: "worked-prompt", foldEmpty: true, durationMs: 19_000, status });
+      expect(folds([prompt(), step("step"), summary(status)])).toEqual([]);
     });
-
-for (const family of ["codex", "claude"])
-  test(`a failed ${family} turn with nothing to fold draws its line right under the prompt`, () => {
-    at = 0;
-    const view = turnView([prompt(), summary("failed")], new Set(), { agentFamily: family });
-    const kinds = view.map((entry) => entry.kind).filter((kind) => kind !== "date");
-    expect(kinds).toEqual(["user", WORKED, "turnSummary"]);
-  });
 
 for (const status of STATUSES)
   test(`a ${status} turn whose work draws keeps its Worked for`, () => {
@@ -99,9 +81,7 @@ for (const arm of [undefined, "split", "in-order", "nested", "nested-open", "hea
       if (arm)
         (globalThis as { cmuxExperiments?: Record<string, string> }).cmuxExperiments = { "turn-fold-steered": arm };
       const empty = [prompt(), omittedThought("t1"), reply("r1"), steer(), quietThought("t2"), summary(status)];
-      // A failed one keeps its time's one line over nothing (no chevron), never a fold per stretch.
-      if (FAILED.has(status)) expect(folds(empty).map((fold) => fold.foldEmpty)).toEqual([true]);
-      else expect(folds(empty)).toEqual([]);
+      expect(folds(empty)).toEqual([]);
       // Work on one side of the steer still folds; nothing the other side folds alone.
       at = 0;
       const half = [prompt(), run("run"), reply("r1"), steer(), omittedThought("t2"), summary(status)];

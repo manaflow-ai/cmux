@@ -73,11 +73,6 @@ pub struct Rect {
 }
 
 impl Rect {
-    /// Whether `p` is inside (the top and left edges in, the others out).
-    pub fn contains(&self, p: Point) -> bool {
-        p.x >= self.x && p.x < self.x + self.width && p.y >= self.y && p.y < self.y + self.height
-    }
-
     pub fn intersects(&self, other: &Rect) -> bool {
         self.x < other.x + other.width
             && other.x < self.x + self.width
@@ -569,23 +564,6 @@ pub trait Desktop: Send + Sync {
     fn pointer(&self) -> Option<Point> {
         None
     }
-    /// Whether the person's pointer is over a part of `window` they can see:
-    /// inside its frame with no other app's window in front of it there
-    /// (pointer input goes to the window under the pointer, so a window
-    /// covered at the pointer cannot meet theirs). The default reads
-    /// [`Self::pointer`] and takes [`Self::list_windows`] as front to back;
-    /// unknown says over.
-    fn pointer_over(&self, window: &Window) -> bool {
-        let Some(p) = self.pointer() else { return false };
-        if !window.frame.contains(p) {
-            return false;
-        }
-        let Ok(windows) = self.list_windows() else { return true };
-        windows
-            .iter()
-            .find(|w| w.on_screen && !w.minimized && w.frame.contains(p))
-            .is_none_or(|w| w.pid == window.pid)
-    }
     /// The name the person knows the app of `window` by, when known. The
     /// default looks it up in [`Self::list_apps`].
     fn app_name(&self, window: &Window) -> Option<String> {
@@ -740,13 +718,6 @@ pub trait Desktop: Send + Sync {
     /// (`list_displays`, crate::displays).
     fn displays(&self) -> DResult<Vec<crate::displays::Display>> {
         Err(DesktopError::Unsupported("this desktop does not list displays".into()))
-    }
-
-    /// Show Window (the person's ask, from the cmux menu bar): raises the
-    /// window within its app, without activating the app (the cmux app does
-    /// that). The window's process.
-    fn raise_window(&self, _window_id: &str) -> DResult<u32> {
-        Err(DesktopError::Unsupported("this desktop cannot raise a window".into()))
     }
 }
 

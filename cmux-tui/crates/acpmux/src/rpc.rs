@@ -289,13 +289,6 @@ impl Message {
         match serde_json::to_writer(&mut out, &self.line()) {
             Ok(()) => {
                 out.buf.push(b'\n');
-                // The buffer grew by doubling, so a big line holds up to twice its length, and the
-                // outbound queue counts its length while it waits for a slow reader: 100 stalled
-                // readers of a big chat held their 1 MB pages in 2 MiB blocks (the bigchat duress
-                // leg's heap profile). Give the slack back before it is queued.
-                if out.buf.capacity() - out.buf.len() > out.buf.len() / 8 {
-                    out.buf.shrink_to_fit();
-                }
                 // serde_json writes UTF-8 only; a failure here would be a serde_json bug.
                 String::from_utf8(out.buf).ok()
             }
@@ -489,11 +482,6 @@ pub mod method {
     /// Client-side only: the reader puts this on the notification stream
     /// when the daemon closes the socket, so stream consumers notice.
     pub const MUX_DISCONNECTED: &str = "_acpmux/disconnected";
-    /// `{sessionId, lastSeq, peer?}`: the chat's journal on its machine now ends at `lastSeq`,
-    /// below records this daemon relayed before (a Cloud machine back from a hard stop lost what
-    /// it had not synced yet, `store/durability.rs`). A client drops its records above `lastSeq`
-    /// and reads the chat from there: the new records reuse those seqs (`peer.rs` `replay_chat`).
-    pub const MUX_REWOUND: &str = "_acpmux/rewound";
     pub const MUX_PRESETS: &str = "_acpmux/presets";
     /// Read or update the effective prompt context for a session.
     pub const MUX_CONTEXT: &str = "_acpmux/context";
@@ -644,8 +632,6 @@ pub mod method {
     /// Metadata-only paths for a session's config and state files; local Unix socket only.
     pub const MUX_SESSION_FILES: &str = "_acpmux/session_files";
     pub const MUX_EVENTS: &str = "_acpmux/events";
-    /// A chat's newest agent replies, from its O(1) slot (`hub/reply_slot.rs`).
-    pub const MUX_LAST_REPLIES: &str = "_acpmux/last_replies";
     /// One GitHub action for an agent on a machine the person added, run by the Mac that lends it
     /// its `gh` login; never a credential (`github_broker.rs`).
     pub const MUX_GITHUB_ACTION: &str = "_acpmux/github_action";
@@ -1172,10 +1158,6 @@ pub mod method {
     /// The same poller's cached GET of any repository path (`pr_poller::Poller::get`):
     /// `{path, freshSecs?}` -> `{data, poller}`.
     pub const MUX_GITHUB_READ: &str = "_acpmux/github/read";
-    /// One `gh` write run for a caller on this daemon's local socket with the caller's own token,
-    /// metered against GitHub's secondary write limits (`server/github_write.rs`):
-    /// `{args, env, cwd?}` -> `{exitCode, stdout, stderr, class}`.
-    pub const MUX_GITHUB_WRITE: &str = "_acpmux/github/write";
     /// Worktree cleanup (`server/worktrees.rs`).
     pub const MUX_WORKTREE_REPORT: &str = "_acpmux/worktree/report";
     pub const MUX_WORKTREE_CLEAN: &str = "_acpmux/worktree/clean";
@@ -1253,10 +1235,6 @@ pub mod method {
     /// One session circuit to a listed machine, opened and closed: `{daemonId}` -> `{ok}` or the
     /// refusal (`reason`). What New Workspace asks first: the far machine asks its person once.
     pub const MUX_MACHINE_ROUTE_PROBE: &str = "_acpmux/machine_route_probe";
-    /// Round trips through the hub carrier's echo service to one of the person's other machines
-    /// (`server/machine_routes.rs`): `{machine, count?}` -> `{machine, daemonId, openMs,
-    /// roundTripsMs, p50Ms, p95Ms, p99Ms, paths}`. Local socket only.
-    pub const MUX_MACHINE_ECHO: &str = "_acpmux/machine_echo";
     /// Signing in enrolls this machine (`server/machine_enroll.rs`): `{accessToken, hub?, userId?,
     /// buildTag?}` -> `{outcome, relay?}`. Local socket only.
     pub const MUX_MACHINE_ENROLL: &str = "_acpmux/machine_enroll";
@@ -1390,10 +1368,68 @@ pub mod method {
     pub const MUX_PROCESS_UPDATE: &str = "_acpmux/process_update";
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "rpc_bounded_tests.rs"]
-mod bounded_tests;
+#[cfg(test)]
+mod bounded_tests {
+    use super::*;
 
-#[cfg(all(test, acpmux_tests_rest))]
-#[path = "rpc_line_tests.rs"]
-mod line_tests;
+    /// A reply too large for one frame goes as the error reply for its id; a request or a
+    /// notification that large is its sender's to fail. Neither goes out whole.
+    #[test]
+    fn a_message_too_large_for_one_frame_never_goes_out_whole() {
+        let big = json!({"text": "x".repeat(MAX_MESSAGE_BYTES)});
+        let reply = Message::ok(json!(7), big.clone()).bounded_line().unwrap();
+        assert!(reply.len() < 1024, "{} bytes", reply.len());
+        let Message::Response { id, error: Some(e), .. } = Message::parse(&reply).unwrap() else {
+            panic!("not an error reply: {reply}");
+        };
+        assert_eq!(id, json!(7));
+        assert_eq!(e.data.unwrap()["reason"], "message.too_large");
+        assert!(Message::request(8, "session/prompt", big.clone()).bounded_line().is_err());
+        assert!(Message::notification("_acpmux/event", big).bounded_line().is_err());
+        let small = Message::ok(json!(9), json!({"ok": true}));
+        assert_eq!(small.bounded_line().unwrap(), small.to_line());
+    }
+
+    /// `line_within` is `to_line` up to its cap, byte for byte, and nothing past it: a line one
+    /// byte over is refused, and one of a frame and more is refused without being written whole.
+    #[test]
+    fn a_line_is_written_only_up_to_its_cap() {
+        let reply = Message::ok(json!(1), json!({"text": "x".repeat(1000), "n": [1, 2, 3]}));
+        let line = reply.to_line();
+        assert_eq!(reply.line_within(line.len()).as_deref(), Some(line.as_str()));
+        assert_eq!(reply.line_within(line.len() - 1), None);
+        let big = Message::ok(json!(2), json!({"text": "x".repeat(2 * MAX_MESSAGE_BYTES)}));
+        assert_eq!(big.line_within(MAX_MESSAGE_BYTES), None);
+        let refused = big.bounded_line().unwrap();
+        assert!(refused.contains("message.too_large"), "{refused}");
+        assert!(refused.len() < 1024, "{} bytes", refused.len());
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    use super::*;
+    use serde_json::json;
+
+    /// `to_line` writes from borrowed fields the bytes `to_value` wrote, keys in
+    /// the same order, so readers that compare lines byte for byte
+    /// (`server/list_reply.rs`) see no change.
+    #[test]
+    fn a_line_is_the_bytes_of_the_value() {
+        let error =
+            RpcError { code: -32000, message: "no".into(), data: Some(json!({"b": 1, "a": 2})) };
+        for message in [
+            Message::request(1, "session/prompt", json!({"z": 1, "a": [1, 2]})),
+            Message::notification("_acpmux/event", json!({"kind": "x"})),
+            Message::Request { id: json!(5), method: "session/cancel".into(), params: None },
+            Message::Notification { method: "_acpmux/ping".into(), params: None },
+            Message::Response { id: json!(6), result: None, error: None },
+            Message::ok(json!("id"), json!({"ok": true})),
+            Message::ok(json!(2), Value::Null),
+            Message::err(json!(3), error),
+            Message::err(json!(4), RpcError::new(-1, "bare")),
+        ] {
+            assert_eq!(message.to_line(), format!("{}\n", message.to_value()), "{message:?}");
+        }
+    }
+}

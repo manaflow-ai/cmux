@@ -52,10 +52,10 @@ pub(super) fn try_handle(
         return None;
     }
     let id = object.remove("id");
-    if !mux.control_clients().is_unix(client) || mux.is_remote_client(client) {
+    if !mux.control_clients.is_unix(client) || mux.is_remote_client(client) {
         return Some(refuse(writer, id, "not_trusted", "mobile chat relay is local only"));
     }
-    let Some(socket) = mux.control_clients().agent_sessions.socket() else {
+    let Some(socket) = mux.control_clients.agent_sessions.socket() else {
         return Some(refuse(writer, id, "unavailable", "acpmux is unavailable"));
     };
     let params = Value::Object(object);

@@ -37,43 +37,6 @@ use crate::codex_cloud_auth::{Inputs, PLACEHOLDER_KEY};
 /// Persisted in the session env by the owner start RPC, separate from a profile's team preference.
 pub(crate) const REQUIRED_TEAM: &str = "ACPMUX_CLAUDE_TEAM_REQUIRED";
 
-/// The session env key naming a start's explicit Claude auth choice (`own` or `team`).
-pub(crate) const AUTH: &str = "CMUX_CLAUDE_AUTH";
-
-/// The session env a start's explicit Claude auth choice asks (`claudeMachineLogin` or
-/// `claudeTeamRoute` in its `_meta.acpmux`), checked as `session/new` checks it. One reader for
-/// `session/new` and `_acpmux/prewarm`, so a Cloud chat's warmed agent keys as its start does.
-pub(crate) fn requested_env(
-    meta: Option<&Value>,
-    credential: bool,
-) -> Result<BTreeMap<String, String>, crate::rpc::RpcError> {
-    use crate::rpc::RpcError;
-    let flag = |k: &str| meta.and_then(|m| m.get(k)) == Some(&Value::Bool(true));
-    let (own, team) = (flag("claudeMachineLogin"), flag("claudeTeamRoute"));
-    if (own || team) && credential {
-        return Err(RpcError::invalid_params(
-            "an explicit Claude auth choice cannot carry a delivered credential",
-        ));
-    }
-    if own && team {
-        return Err(RpcError::invalid_params("conflicting Claude auth choices"));
-    }
-    let mut env = BTreeMap::new();
-    if own {
-        env.insert(AUTH.to_owned(), "own".to_owned());
-    } else if team {
-        env.insert(AUTH.to_owned(), "team".to_owned());
-        env.insert(REQUIRED_TEAM.to_owned(), "1".to_owned());
-    }
-    Ok(env)
-}
-
-/// Whether a session env holds nothing beyond an explicit Claude auth choice
-/// ([`requested_env`]): such a start can take a pooled agent warmed with the same choice.
-pub(crate) fn only_auth_choice(env: &BTreeMap<String, String>) -> bool {
-    env.keys().all(|k| k == AUTH || k == REQUIRED_TEAM)
-}
-
 /// The model-plane pair to add to a Claude launch in team mode, or None (own mode, a pair already
 /// set, or not an owner Cloud image). `env` is the launch's effective env (`inputs.var` reads the
 /// same), `cwd` its project for project settings, and `resolves` answers whether the team
@@ -102,19 +65,18 @@ where
 
 /// An explicit Cloud start uses the image's team plane even if the profile carries a personal key.
 /// Managed settings can outrank our settings flag, so refuse if they control provider selection.
-/// A refusal names its gate (`claude.team.*`), which the start's error carries as `gate`: every
-/// gate here once refused with the same `route.unavailable` and a failed probe could not say
-/// which (production probe, 2026-11-29 00:52Z).
 pub(crate) async fn required_team_pair<F, Fut>(
     inputs: &Inputs<'_>,
     resolves: F,
-) -> Result<[(String, String); 2], &'static str>
+) -> Option<[(String, String); 2]>
 where
     F: FnOnce(String) -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file() {
-        return Err("claude.team.no_agent_auth");
+    if !inputs.root.join("etc/cmux/agent-auth.sh").is_file()
+        || managed_provider_override(inputs.root)
+    {
+        return None;
     }
     let path = inputs.root.join("etc/cmux/model-plane.env");
     let owner = inputs.owner_cloud_image();
@@ -129,18 +91,10 @@ where
     // kept only the OpenAI pair hides the image's origin from `model_plane_var`, and every
     // explicit Cloud start refused with no route (production probe, 2026-11-28 07:45Z on).
     let origin = if owner { inputs.team_origin() } else { var("CMUX_CODEROUTER_URL") }
-        .filter(|origin| origin.starts_with("https://"))
-        .ok_or(if owner { "claude.team.no_owner_origin" } else { "claude.team.no_origin" })?;
-    // A cmux Cloud image installs its edge route as managed settings (cmux-vm bake.ts
-    // `agentModelRouteFiles`) wherever the edge resolves: that is this very team route, not a
-    // provider that outranks it. Refusing it refused every explicit Cloud start on a gateway
-    // team's machine (production replies probe, 2026-11-29 00:52Z, image a41b4e66).
-    if managed_provider_override(inputs.root) && !managed_is_team_route(inputs.root, &origin) {
-        return Err("claude.team.managed_override");
-    }
+        .filter(|origin| origin.starts_with("https://"))?;
     let base = var("ANTHROPIC_BASE_URL").unwrap_or_else(|| origin.clone());
     let key = var("ANTHROPIC_API_KEY").unwrap_or_else(|| PLACEHOLDER_KEY.to_owned());
-    cloud_pair(origin, base, key, resolves).await.ok_or("claude.team.host_unresolved")
+    cloud_pair(origin, base, key, resolves).await
 }
 
 async fn cloud_pair<F, Fut>(
@@ -240,33 +194,6 @@ fn saved_sign_in(
         .is_some_and(|s| HELPERS.iter().any(|h| s.get(*h).is_some_and(|v| v.as_str() != Some(""))));
     let found = crate::claude_auth::find_in(&env, cwd);
     flag_helper || found.signed_in() || found.endpoint.is_some()
-}
-
-/// Whether a Claude session started on this machine from another one fails at create with
-/// `joined_model_plane::remote_no_sign_in` (`hub/spawn.rs` `claude_remote_joined`): a joined
-/// machine (`joined`) that is no owner Cloud image and not macOS (its keychain sign-in is never
-/// read), with no sign-in of its own in this daemon's env (`var`) or `home`. Host health publishes
-/// it (`signIn.claude.remote`), so the automatic pick leaves the host out of a Claude start
-/// (`placement::claude_signin_refusal`). `root`: the folder `etc/cmux` is read under.
-pub(crate) fn remote_sign_in_missing(
-    root: &Path,
-    home: &Path,
-    var: &(dyn Fn(&str) -> Option<String> + Sync),
-    joined: bool,
-) -> bool {
-    if cfg!(target_os = "macos") || !joined || crate::codex_cloud_auth::owner_cloud_image_at(root) {
-        return false;
-    }
-    let inputs = Inputs { root, home, var, broker: false };
-    let env = BTreeMap::from([("HOME".to_owned(), home.to_string_lossy().into_owned())]);
-    remote_joined_without_sign_in(&inputs, &env, None, home)
-}
-
-/// [`remote_sign_in_missing`] for this machine now: a few stats and the join record's read.
-pub(crate) fn remote_sign_in_missing_here() -> bool {
-    let home = dirs::home_dir().unwrap_or_default();
-    let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
-    remote_sign_in_missing(Path::new("/"), &home, &var, crate::joined_model_plane::now().is_some())
 }
 
 /// Whether a remote-origin Claude launch (created over the WebSocket listener: a peer's
@@ -434,42 +361,6 @@ pub(crate) fn managed_provider_override(root: &Path) -> bool {
     managed_credential(&root.join(MANAGED_SETTINGS))
 }
 
-/// Whether the managed settings route Claude to the team `origin` only: their
-/// `ANTHROPIC_BASE_URL` is on the origin's host, any key is the edge placeholder (as a value or
-/// the image's `printf` helper), and they set no other credential, header, provider switch or
-/// helper. The image's own managed route is exactly that; anything else outranks team mode.
-pub(crate) fn managed_is_team_route(root: &Path, origin: &str) -> bool {
-    let Ok(text) = std::fs::read_to_string(root.join(MANAGED_SETTINGS)) else { return false };
-    let Ok(Value::Object(settings)) = serde_json::from_str::<Value>(&text) else { return false };
-    let host = |url: &str| {
-        url.strip_prefix("https://")
-            .and_then(|rest| rest.split(['/', '?', '#']).next())
-            .filter(|h| !h.is_empty() && !h.contains('@'))
-            .map(str::to_ascii_lowercase)
-    };
-    let Some(team_host) = host(origin) else { return false };
-    let env = settings.get("env").and_then(Value::as_object);
-    let set = |k: &str| {
-        env.and_then(|e| e.get(k)).is_some_and(|v| {
-            !matches!(v, Value::Null) && v.as_str().is_none_or(|s| !s.trim().is_empty())
-        })
-    };
-    let base_ok = env
-        .and_then(|e| e.get("ANTHROPIC_BASE_URL"))
-        .and_then(Value::as_str)
-        .and_then(|b| host(b.trim()))
-        .is_some_and(|h| h == team_host);
-    let key_ok = env
-        .and_then(|e| e.get("ANTHROPIC_API_KEY"))
-        .is_none_or(|v| v.as_str() == Some(PLACEHOLDER_KEY));
-    let placeholder_helper = format!("printf %s '{PLACEHOLDER_KEY}'");
-    let helpers_ok = HELPERS.iter().all(|h| match settings.get(*h) {
-        None => true,
-        Some(v) => *h == "apiKeyHelper" && v.as_str() == Some(placeholder_helper.as_str()),
-    });
-    base_ok && key_ok && helpers_ok && !TEAM_CLEARS.iter().any(|k| set(k))
-}
-
 /// Keep the endpoint credential's launch independent of file and profile settings.
 pub(crate) fn isolate_endpoint_settings(argv: &mut Vec<String>) {
     let Some((program, args)) = argv.split_first() else { return };
@@ -573,38 +464,13 @@ pub(crate) const TEAM_MARKER: &str = "ACPMUX_CLAUDE_TEAM_PLANE";
 /// `x-cmux-surface-id`; `agent-config.sh` sets them in every cmux terminal), never a person's own.
 pub(crate) const HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
 
-/// The lines of a `ANTHROPIC_CUSTOM_HEADERS` value team mode keeps, one per line: the `x-cmux-*`
-/// usage attribution and the call's priority line, which names no person and carries no
-/// credential. fleet-only-ok: every gateway call of every user already carries the priority line
-/// (`via_gateway`, kept by the 2026-11-26 cut); team mode is a gateway call that dropped it, so a
-/// person's Cloud chat queued as background work: held 60 s, answered 503, retried
-/// (cloud-journey-prod run 46297436549: first text 117 s, model request out at +107.8 s).
+/// The `x-cmux-*` lines of a `ANTHROPIC_CUSTOM_HEADERS` value, one per line.
 pub(crate) fn cmux_headers(value: &str) -> String {
     value
         .lines()
-        .filter(|l| {
-            let l = l.trim_start().to_ascii_lowercase();
-            // fleet-only-ok: the gateway priority line every user's gateway call already sends.
-            l.starts_with("x-cmux-") || l.starts_with("x-subrouter-priority:")
-        })
+        .filter(|l| l.trim_start().to_ascii_lowercase().starts_with("x-cmux-"))
         .collect::<Vec<_>>()
         .join("\n")
-}
-
-/// fleet-only-ok: same all-user gateway priority line as [`cmux_headers`].
-/// `kept` with the priority line the hub decided at spawn ([`crate::subrouter_priority::ENV`]
-/// in the profile env) in place of any it had. The launch adds that line to
-/// `ANTHROPIC_CUSTOM_HEADERS` only after this (`agent/command.rs`), and team mode's `--settings`
-/// env outranks the process env, so it never reached a team-mode call.
-fn with_spawn_priority(kept: String, env: &BTreeMap<String, String>) -> String {
-    let get = |k: &str| match k {
-        HEADERS => Some(kept.clone()),
-        // The team endpoint is a gateway: the header always goes.
-        "ANTHROPIC_BASE_URL" => Some("https://team-gateway.invalid".to_owned()),
-        _ => env.get(k).cloned(),
-    };
-    // fleet-only-ok: the all-user gateway priority line (see cmux_headers).
-    crate::subrouter_priority::custom_headers(get, true).unwrap_or(kept)
 }
 
 /// The team pair of a profile env [`apply_team`] marked, or None.
@@ -765,7 +631,7 @@ pub(crate) fn apply_team(
     remote: bool,
 ) {
     env.insert(TEAM_MARKER.to_owned(), "1".to_owned());
-    let kept = with_spawn_priority(cmux_headers(headers), env);
+    let kept = cmux_headers(headers);
     if !remote && let Some((program, args)) = argv.split_first() {
         let mut rest = settings_args(args).0;
         let at = rest.iter().position(|arg| arg == "--").unwrap_or(rest.len());
@@ -815,12 +681,9 @@ pub(crate) fn drop_plane_pair(
             continue;
         }
         let theirs = effective.get(key).filter(|v| !v.is_empty());
-        // The plane's value, or (a base URL) any URL on the plane's host, as a gateway-mode
-        // prime may write it with a path or a trailing slash.
         let plane_value = |v: &String| {
             v == planed
                 || (key == "ANTHROPIC_API_KEY" && v == crate::cloud_model_plane::PLACEHOLDER)
-                || (key == "ANTHROPIC_BASE_URL" && crate::cloud_model_plane::same_host(v, planed))
         };
         if theirs.is_none_or(plane_value) {
             unset.push(key.to_owned());
@@ -831,6 +694,6 @@ pub(crate) fn drop_plane_pair(
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "claude_cloud_auth_tests.rs"]
 mod tests;

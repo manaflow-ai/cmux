@@ -114,19 +114,6 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let request: Request = read(request)?;
             json!({"holds": rules::holds_connect(&request.machine, request.origin, request.app_link)})
         }
-        b"cloud_machine_saved_chat_next" => {
-            let reads: cmux_cloud_machine::saved_chat::Reads = read(request)?;
-            json!(cmux_cloud_machine::saved_chat::next(&reads))
-        }
-        b"cloud_machine_resume_dial" => {
-            #[derive(Deserialize)]
-            struct Request {
-                machine: Machine,
-                waiting: bool,
-            }
-            let request: Request = read(request)?;
-            json!(rules::resume_dial(&request.machine, request.waiting))
-        }
         b"cloud_machine_kept_for_pin" => {
             #[derive(Deserialize)]
             struct Request {

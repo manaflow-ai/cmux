@@ -695,10 +695,10 @@ async fn serve_token(
 
 /// Whether `token` has the shape of a GitHub App installation token (`ghs_`), the only kind a
 /// `token` answer may carry.
-/// The rule is cmux-host's (`cloud::github::installation_token`, cmux#66109: GitHub's newer tokens
-/// are ~390 bytes with `-` and `.`).
 pub fn installation_token(token: &str) -> bool {
-    cmux_host::cloud::github::installation_token(token)
+    token.starts_with("ghs_")
+        && token.len() <= 255
+        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
 }
 
 /// `e` says which login it ran with, whatever data it had (none, for a `gh` that failed to
@@ -712,6 +712,6 @@ fn with_source(mut e: RpcError, source: Option<&str>) -> RpcError {
     e
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "github_broker_tests.rs"]
 mod tests;

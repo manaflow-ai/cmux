@@ -11,13 +11,6 @@ use super::*;
 use cmux_json::JsonSet as _;
 use std::sync::atomic::Ordering;
 
-#[path = "queue_after_compaction.rs"]
-mod queue_after_compaction;
-#[path = "queue_closing.rs"]
-mod queue_closing;
-use queue_closing::refuses_closing;
-pub(super) use queue_closing::{closing, closing_error, is_lane_report, refuses_closing_run};
-
 /// The speculative queue count while a prompt waits for the turn lock. If its
 /// admission deadline drops that wait, no queue entry exists to retire the count.
 struct TurnLockWait<'a>(Option<&'a std::sync::atomic::AtomicU64>);
@@ -337,10 +330,7 @@ impl Hub {
                     .map_err(|_| Err(super::auto_resume::retry_turn::busy()))?,
                 None => self.config.read().await,
             };
-            (
-                QueueLimits::of(&cfg),
-                super::person_hold::hold_ms(&cfg, &session.read_meta(|m| m.name.clone())),
-            )
+            (QueueLimits::of(&cfg), super::person_hold::hold_ms(&cfg, &session.meta().name))
         };
         // Claimed under the queue lock, as `restore_queue` takes them: a turn of agent messages
         // joins only a restored prompt its task claimed (`digest.rs` `take_joined`).
@@ -438,8 +428,9 @@ impl Hub {
                         // A cold chat's batch (`cold_wake.rs`): the message waits for it, a burst
                         // window past its deadline, so the inbox's notice at the deadline leads
                         // the turn and takes it (`take_joined`).
-                        // A time watch's wake does not wait for it: the chat set that time.
-                        let wait = self.cold_batch_wait(session, p.provenance, now_ms());
+                        let wait = self
+                            .cold_batch_due(session, &session.meta(), now_ms())
+                            .map_or(0, |due| due.saturating_sub(now_ms()));
                         let until = tokio::time::Instant::now()
                             + std::time::Duration::from_millis(
                                 wait + super::digest::AGENT_GATHER_MS,
@@ -468,7 +459,7 @@ impl Hub {
                     })?;
                     let mut accepted = json!({"sessionId": session.id, "promptId": p.prompt_id, "turnId": turn_id, "queued": true, "state": "queued", "position": position});
                     if awaiting_owner {
-                        crate::author::mark_awaiting(&mut accepted, p.provenance);
+                        accepted.set("awaitingOwner", json!(true));
                     }
                     accept(accepted);
                     // A small model reads each of the person's prompts that holds or joins a
@@ -859,7 +850,7 @@ impl Hub {
             return Some(moving_error(session));
         }
         // A watched chat takes no prompt until it is taken over (`watch.rs`).
-        if session.read_meta(|m| m.watching.clone()).is_some() {
+        if session.meta().watching.is_some() {
             return Some(super::watch::read_only());
         }
         // A chat handing its conversation to a terminal takes no new prompt: the terminal
@@ -967,8 +958,6 @@ impl Hub {
             session.queued.fetch_sub(1, Ordering::SeqCst);
             return Err(super::prompt_admission::restore_deadline());
         }
-        // Read before the queue's lock, as every other reader of the turn takes it.
-        let behind_compact = queue_after_compaction::after_compaction(session, p);
         let mut queue = session.queue.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         // Check and insert under one lock: simultaneous prompts cannot all reserve the last
         // held slot. Rejection precedes superseding and logging, so it has no queue side effects.
@@ -1027,7 +1016,6 @@ impl Hub {
         let position = at as u64 + 1;
         // Its place is known once it has one: the `queued` record names it.
         queued.set("position", json!(position));
-        queue_after_compaction::mark(&mut queued, behind_compact, position);
         let mut message_opts = PromptOptions::default();
         super::message_events::restore_message_options(&mut message_opts, p.provenance);
         queue.insert(
@@ -1672,23 +1660,6 @@ impl Hub {
         }
     }
 
-    /// [`Self::resume_queues`] for one chat that came or woke here (a move's finish, an auto
-    /// move's activate): its queue goes on, and the agent pairs' drains. Constant in the
-    /// daemon's chats once the queues were resumed: the whole pass inside a move's freeze took
-    /// 174 ms at p95 on the super-highway ring (2026-11-29 08:10Z window), on lane VMs holding
-    /// hundreds of chats. Before that it is the whole pass, as it always was.
-    pub(super) fn resume_queue_of(self: &Arc<Self>, session: &Arc<Session>) {
-        if !self.queues_resumed.load(Ordering::SeqCst) {
-            self.resume_queues();
-            return;
-        }
-        self.resume_agent_pair_drains();
-        let loaded = session.log_load.lock().unwrap_or_else(|e| e.into_inner());
-        if *loaded {
-            self.resume_restored(std::slice::from_ref(session));
-        }
-    }
-
     /// Runs `sessions`' restored prompts not started yet (each once: its `resume` mark). A chat
     /// in a privacy-protected folder that no client shows waits for the person instead
     /// (`protected_hold.rs`).
@@ -1724,8 +1695,6 @@ impl Hub {
             }
             // Agent messages a failed turn held before the restart go in again by themselves.
             self.retry_held_agent_messages(session);
-            // Subagents a restart cut off from their retry wait get their next attempt planned.
-            self.rearm_subagent_retries(session);
             self.start_restored(session);
         }
     }
@@ -1817,6 +1786,32 @@ impl Hub {
             }
         }
     }
+}
+
+/// Whether the prompt is one a closing session refuses: a lane's report.
+fn refuses_closing(p: &Slot<'_>) -> bool {
+    is_lane_report(p.provenance)
+}
+
+pub(super) fn is_lane_report(provenance: Option<&Value>) -> bool {
+    provenance.and_then(|v| v.get("kind")).and_then(Value::as_str)
+        == Some(super::lane_reports::KIND)
+}
+
+/// Whether a dequeued prompt with `provenance` is a lane's report to `session`, closing now.
+pub(super) fn refuses_closing_run(session: &Session, provenance: Option<&Value>) -> bool {
+    is_lane_report(provenance) && closing(session)
+}
+
+/// Whether `session`'s close has begun (`kill` marks it before anything else) or it is closed.
+pub(super) fn closing(session: &Session) -> bool {
+    session.closing.load(Ordering::SeqCst) || session.status() == SessionStatus::Closed
+}
+
+/// The refusal of a lane's report to a session whose close has begun.
+pub(super) fn closing_error() -> RpcError {
+    RpcError::invalid_params("the session is closing or closed: it takes no prompt")
+        .with_data(json!({"reason": "session.closing", "closing": true}))
 }
 
 /// What a queue restore that ended quiet carries into the next one (`Hub::restore_queue_after`,

@@ -12,14 +12,6 @@ pub const RENEW_MS: u64 = 10_000;
 /// takeover p50/p95 unchanged.
 pub const RENEW_RETRY_MS: u64 = 3_000;
 
-/// The longest a failed import waits before it is tried again. The first retry is at the next
-/// tick, as before; each failure after it doubles the wait from [`RENEW_MS`] up to this. An
-/// import that can never finish (a base commit the remote does not have, a deleted branch, a
-/// session that cannot start after a good clone) cost a mirror fetch or a whole clone of the
-/// repository every [`RENEW_MS`], per chat: 360 an hour, 16 with this. Local to this machine;
-/// the store does not know it.
-pub const IMPORT_RETRY_MAX_MS: u64 = 5 * 60_000;
-
 /// A renewal answered later than this after it was sent counts as slow (see
 /// [`RENEW_RETRY_MS`]).
 pub const RENEW_SLOW_MS: u64 = 2_000;

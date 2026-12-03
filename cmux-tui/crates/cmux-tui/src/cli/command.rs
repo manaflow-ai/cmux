@@ -45,9 +45,7 @@ mod server_ensure;
 mod settings;
 #[cfg(test)]
 pub(super) use settings::KEY_ALIASES;
-pub(super) use settings::{
-    SettingsList, clamp_value, human_rows as settings_human_rows, resolve_alias,
-};
+pub(super) use settings::{SettingsList, human_rows as settings_human_rows, resolve_alias};
 mod sidebar_doc;
 mod state;
 mod terminal;
@@ -354,13 +352,13 @@ fn restart_action(flags: &mut Flags) -> Result<super::lifecycle::ServerAction, U
 /// `server premigrate-registry --max-seconds <n>`: at most a day, 10 minutes
 /// by default (the app's update handoff waits for it; a partial fold still
 /// shortens the next start, and the next run resumes it).
-fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<Duration>, UsageError> {
+fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<std::time::Duration>, UsageError> {
     const DEFAULT_SECONDS: u64 = 600;
     const MAX_SECONDS: u64 = 86_400;
     match flags.take("max-seconds") {
-        None => Ok(Some(Duration::from_secs(DEFAULT_SECONDS))),
+        None => Ok(Some(std::time::Duration::from_secs(DEFAULT_SECONDS))),
         Some(value) => match value.parse::<u64>() {
-            Ok(seconds @ 1..=MAX_SECONDS) => Ok(Some(Duration::from_secs(seconds))),
+            Ok(seconds @ 1..=MAX_SECONDS) => Ok(Some(std::time::Duration::from_secs(seconds))),
             _ => Err(UsageError::new(
                 crate::localization::catalog().local_server.registry_premigrate_max_seconds_invalid,
             )),
@@ -368,12 +366,14 @@ fn premigrate_max_duration(flags: &mut Flags) -> Result<Option<Duration>, UsageE
     }
 }
 
-fn restore_wait(flags: &mut Flags) -> Result<Duration, UsageError> {
+fn restore_wait(flags: &mut Flags) -> Result<std::time::Duration, UsageError> {
     const MAX_RESTORE_WAIT_SECONDS: u64 = 3600;
     match flags.take("restore-wait-seconds") {
         None => Ok(crate::local_owner::RESTORE_DEADLINE),
         Some(value) => match value.parse::<u64>() {
-            Ok(seconds @ 1..=MAX_RESTORE_WAIT_SECONDS) => Ok(Duration::from_secs(seconds)),
+            Ok(seconds @ 1..=MAX_RESTORE_WAIT_SECONDS) => {
+                Ok(std::time::Duration::from_secs(seconds))
+            }
             _ => Err(UsageError::new(
                 crate::localization::catalog().local_server.stop_restore_wait_invalid,
             )),

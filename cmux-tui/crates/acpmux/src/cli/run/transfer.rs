@@ -40,7 +40,7 @@ pub(super) async fn run(
     let watch = json!({"socket": socket});
     let running = (interrupt, after_turn);
     // A folder `--cwd` names is whatever it is there, never the chat's own.
-    let there = cwd.map(|cwd| There { cwd, same_folder: false, offer: Default::default() });
+    let there = cwd.map(|cwd| There { cwd, same_folder: false });
     let reach = (
         Some(Reach::Socket { path: std::path::absolute(crate::config::socket_path())? }),
         Some(Reach::Socket { path: socket.clone() }),
@@ -70,10 +70,6 @@ pub(super) struct Begun {
     pub(super) history_after: Option<u64>,
     /// When the source answered the begin: the freeze runs from `frozenMs` before it.
     pub(super) begun_at: std::time::Instant,
-    /// What each begin [`begin_move_live`] asked again after answered, in order
-    /// (`tool_in_flight`, `compacting`): the move receipt names them, so a turn that ended while
-    /// the move waited reads apart from one the move lost.
-    pub(super) waits: Vec<&'static str>,
 }
 
 /// A prefix of the chat staged on the target before the freeze (`hub/transfer_precopy.rs`).
@@ -164,13 +160,11 @@ pub(super) async fn begin_move_live(
     let mut staged = staged;
     let until = std::time::Instant::now() + wait;
     let mut said = false;
-    let mut waits = Vec::new();
     loop {
         let late = std::time::Instant::now() >= until;
         match begin_with(src, id, watch.clone(), (late, !late, false), staged, None).await {
             Err(e) if staged.is_some() && refused_as(&e, "transfer.diverged") => staged = None,
             Err(e) if !late && waits_for_turn(&e) => {
-                waits.push(wait_reason(&e));
                 if !said {
                     eprintln!(
                         "acpmux: {id}: its turn runs a tool call; the move takes the turn along once \
@@ -181,17 +175,8 @@ pub(super) async fn begin_move_live(
                 }
                 tokio::time::sleep(TOOL_POLL).await;
             }
-            other => return other.map(|begun| Begun { waits, ..begun }),
+            other => return other,
         }
-    }
-}
-
-/// Which wait [`waits_for_turn`] read in `e`, as the move receipt names it.
-fn wait_reason(e: &anyhow::Error) -> &'static str {
-    if format!("{e:#}").contains(&format!("transfer.{}", crate::hub::TOOL_IN_FLIGHT)) {
-        "tool_in_flight"
-    } else {
-        "compacting"
     }
 }
 
@@ -245,16 +230,7 @@ async fn begin_with(
     let staged = staged.filter(|_| begin.get("prefix").is_some());
     let stage_id = staged.map(|s| s.stage_id.clone());
     let history_after = staged.filter(|s| s.history_later).map(|s| s.after_seq);
-    Ok(Begun {
-        begin,
-        transfer_id,
-        epoch,
-        stage_id,
-        as_harness: None,
-        history_after,
-        begun_at,
-        waits: Vec::new(),
-    })
+    Ok(Begun { begin, transfer_id, epoch, stage_id, as_harness: None, history_after, begun_at })
 }
 
 /// Gives the chat back on the source: the move did not happen.
@@ -273,9 +249,6 @@ pub(super) async fn abort_move(src: &mut MoveEnd<'_>, id: &str, begun: &Begun) {
 pub(super) struct There {
     pub cwd: String,
     pub same_folder: bool,
-    /// Values the person offers the target as the chat's secrets (`session move --send-env`,
-    /// `session_move_secret_offer.rs`); its `Debug` names them only.
-    pub offer: crate::chat_secrets::Offered,
 }
 
 /// Moves the chat `id` from `src` to `dst`, both clients of the daemons' local sockets, and
@@ -367,7 +340,7 @@ pub(super) async fn precopy(
     }
     let zstd = live::lists(dst_init, target_caps, TRANSFER_LIVE);
     let resume = zstd && live::lists(&status, "/capabilities", TRANSFER_LIVE);
-    let mut pager = Pager::new(id, live.clone(), zstd, dst.reach());
+    let mut pager = Pager::new(id, live.clone(), zstd);
     // The copy `dst` still holds from the chat's last move, if any: the source prepares only
     // what came after it. A base either side refuses falls back to a full prefix.
     let base = dst.request("_acpmux/transfer_base", json!({"sessionId": id})).await.ok();
@@ -768,7 +741,7 @@ async fn copy(
     let id = field(begin, "sessionId").as_str().unwrap_or_default();
     let zstd =
         live::lists(dst_init, "/_meta/acpmux/capabilities", crate::capabilities::TRANSFER_LIVE);
-    let mut pager = Pager::new(id, Live::default(), zstd, dst.reach());
+    let mut pager = Pager::new(id, Live::default(), zstd);
     pager.begin_round("freeze", begin);
     let transfer_id = field(begin, "transferId");
     let paged =
@@ -777,15 +750,8 @@ async fn copy(
     paged?;
     let mut finish =
         json!({"receiveId": receive_id, "from": {"sessionId": begin["sessionId"]}, "epoch": epoch});
-    if let Some(There { cwd, same_folder, offer }) = cwd {
+    if let Some(There { cwd, same_folder }) = cwd {
         finish.set("cwd", json!(cwd));
-        // Only in the finish: never the manifest, a log or the answer (`hub/transfer_in.rs`).
-        if let Some(values) = offer.to_finish() {
-            finish.set(crate::chat_secrets::MOVE_FIELD, values);
-            // The names, for the target to check again against its own start env: it sets only
-            // those it lacks (`Hub::offers_lacking`), as for a move over the hub.
-            finish.set("envAsk", json!({"names": offer.names().collect::<Vec<_>>()}));
-        }
         // The target rebinds the chat's namespace manifest only to its own folder
         // (`hub/transfer_in.rs`); absent, as from an older client, it records one anew.
         if same_folder {

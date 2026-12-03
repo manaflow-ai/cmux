@@ -325,6 +325,6 @@ impl Controls {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "controls_tests.rs"]
 mod tests;

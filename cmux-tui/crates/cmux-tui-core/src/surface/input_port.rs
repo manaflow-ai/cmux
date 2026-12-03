@@ -645,11 +645,11 @@ fn run_writer(shared: &PortShared, terminal: &Weak<PtyTerminalRuntime>) {
         }
         // A frame with no waiter that is not a viewer size is the person's key (`InputPort::enqueue`, only for
         // `InputReply::Accepted`): from then on this writer runs at user-interactive QoS, as the connection threads
-        // that carried the key do (server/input_qos.rs, thread_qos.rs; DESIGN 2.6.1). Under full CPU a default-QoS writer waited for
+        // that carried the key do (server/input_qos.rs; DESIGN 2.6.1). Under full CPU a default-QoS writer waited for
         // a CPU between the key's acceptance and its write to the host. A port only automation writes to keeps the
         // default QoS. Once per thread; a writer that exits idle starts again at the default.
         if frame.waiter.is_none() && !frame.control {
-            crate::thread_qos::raise_this_thread();
+            crate::server::raise_input_thread_qos();
         }
         #[cfg(test)]
         {
@@ -661,7 +661,7 @@ fn run_writer(shared: &PortShared, terminal: &Weak<PtyTerminalRuntime>) {
             #[cfg(target_os = "macos")]
             {
                 shared.state.lock().unwrap_or_else(PoisonError::into_inner).writer_qos =
-                    Some(crate::thread_qos::current_thread_qos());
+                    Some(crate::server::current_input_thread_qos());
             }
             let lost = std::mem::take(
                 &mut shared.state.lock().unwrap_or_else(PoisonError::into_inner).panic_after_take,

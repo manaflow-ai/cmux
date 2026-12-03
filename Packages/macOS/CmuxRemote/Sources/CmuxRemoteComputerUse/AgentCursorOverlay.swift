@@ -474,30 +474,30 @@ private final class SessionCursor {
         tailEdge.shadowOffset = CGSize(width: 0, height: -1)
         tailEdge.shadowPath = AgentCursorTail.edgeOutline(rest)
         tailEdge.actions = ["path": NSNull(), "shadowPath": NSNull()]
-        shadow.fillColor = NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor
-        shadow.shadowColor = NSColor(srgbRed: 0, green: 0.05, blue: 0.2, alpha: 1).cgColor
-        shadow.shadowOpacity = 0.45
-        shadow.shadowRadius = 1.5
-        shadow.shadowOffset = CGSize(width: 0, height: -0.5)
+        shadow.fillColor = NSColor.black.withAlphaComponent(0.001).cgColor
+        shadow.shadowColor = NSColor.black.cgColor
+        shadow.shadowOpacity = 0.32
+        shadow.shadowRadius = 3
+        shadow.shadowOffset = CGSize(width: 0, height: -1.5)
         shadow.shadowPath = path
-        // cmux NEXT Computer Use cursor: the rounded blue kite of computerUseTile.png
-        // (matching cmux-computer-use's macOS overlay.rs: no white rim, no tail, no lavender halo).
-        rim.isHidden = true
+        // The classic cmux cursor: the Sky kite with a white outline drawn outside the
+        // brand gradient (classic's AgentCursorPointerView, `paint-order: stroke`).
+        rim.strokeColor = NSColor.white.cgColor
+        rim.lineWidth = 2.4
         pointer.fillColor = NSColor.clear.cgColor
         pointer.strokeColor = nil
         pointer.lineWidth = 0
         brandMask.path = path
         brandFill.frame = CGRect(origin: .zero, size: Self.pointerSize)
-        brandFill.colors = [NSColor(srgbRed: 0x62 / 255, green: 0xD8 / 255, blue: 0xFB / 255, alpha: 1).cgColor,
-                            NSColor(srgbRed: 0x26 / 255, green: 0x91 / 255, blue: 0xFC / 255, alpha: 1).cgColor,
-                            NSColor(srgbRed: 0x30 / 255, green: 0x60 / 255, blue: 0xF6 / 255, alpha: 1).cgColor]
-        brandFill.locations = [0, 0.45, 1]
-        let gradStart = Self.kitePoint(x: 38.4, y: 45.9)
-        let gradEnd = Self.kitePoint(x: 115.0, y: 145.0)
-        brandFill.startPoint = CGPoint(x: gradStart.x / Self.pointerSize.width, y: gradStart.y / Self.pointerSize.height)
-        brandFill.endPoint = CGPoint(x: gradEnd.x / Self.pointerSize.width, y: gradEnd.y / Self.pointerSize.height)
+        // Codex's fill: a muted lavender, a little lighter at the tip, slightly see-through.
+        brandFill.colors = [NSColor(srgbRed: 0x9A / 255, green: 0x9C / 255, blue: 0xD6 / 255, alpha: 0.92).cgColor,
+                            NSColor(srgbRed: 0x82 / 255, green: 0x84 / 255, blue: 0xC4 / 255, alpha: 0.92).cgColor,
+                            NSColor(srgbRed: 0x74 / 255, green: 0x74 / 255, blue: 0xB8 / 255, alpha: 0.92).cgColor]
+        brandFill.locations = [0, 0.59, 1]
+        brandFill.startPoint = CGPoint(x: Self.tipPoint.x / Self.pointerSize.width, y: Self.tipPoint.y / Self.pointerSize.height)
+        brandFill.endPoint = CGPoint(x: 1, y: 0)
         brandFill.mask = brandMask
-        // The logo kite has no stem: no tail.
+        // The kite has no stem: no tail.
         tailEdge.isHidden = true
         tail.isHidden = true
         // A soft light along the pointer's top edge: a gradient masked to the pointer's shape.
@@ -537,7 +537,34 @@ private final class SessionCursor {
         chipLayer.shadowRadius = 4
         chipLayer.shadowOffset = CGSize(width: 0, height: -1)
 
-        glow.isHidden = true
+        let halo = max(Self.pointerSize.width, Self.pointerSize.height) * 4
+        glow.type = .radial
+        glow.colors = [NSColor(srgbRed: 0x8E / 255, green: 0x86 / 255, blue: 0xF0 / 255, alpha: 0.42).cgColor,
+                       NSColor(srgbRed: 0x8E / 255, green: 0x86 / 255, blue: 0xF0 / 255, alpha: 0).cgColor]
+        glow.startPoint = CGPoint(x: 0.5, y: 0.5)
+        glow.endPoint = CGPoint(x: 1, y: 1)
+        glow.bounds = CGRect(x: 0, y: 0, width: halo, height: halo)
+        glow.position = CGPoint(x: Self.pointerSize.width / 2, y: Self.pointerSize.height / 2)
+        glow.allowsHitTesting = false
+        figure.addSublayer(glow)
+        // motion: allow an idle breathe (glow scale and opacity, a slight tilt of the kite), like Codex's.
+        let breathe = CABasicAnimation(keyPath: "transform.scale")
+        breathe.fromValue = 0.92
+        breathe.toValue = 1.06
+        breathe.duration = 1.4
+        breathe.autoreverses = true
+        breathe.repeatCount = .infinity
+        breathe.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        glow.add(breathe, forKey: "breathe")
+        let tilt = CABasicAnimation(keyPath: "transform.rotation.z")
+        tilt.fromValue = -0.05
+        tilt.toValue = 0.05
+        tilt.duration = 1.8
+        tilt.autoreverses = true
+        tilt.repeatCount = .infinity
+        tilt.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        pointer.add(tilt, forKey: "wiggle")
+        rim.add(tilt, forKey: "wiggle")
         figure.addSublayer(tailEdge)
         figure.addSublayer(tail)
         figure.addSublayer(shadow)
@@ -558,33 +585,24 @@ private final class SessionCursor {
         text.truncationMode = .end
     }
 
-    /// A point of `computerUseTile.png`'s 192-pixel grid (y down) in `pointerSize` (y up),
-    /// matching `cmux-computer-use`'s macOS `overlay.rs` (`KITE_APEX`, `KITE_SCALE = 0.15`).
-    static func kitePoint(x: CGFloat, y: CGFloat) -> CGPoint {
-        let scale: CGFloat = 0.15
-        return CGPoint(x: tipPoint.x + (x - 38.4) * scale, y: tipPoint.y - (y - 45.9) * scale)
-    }
-
-    /// The cursor's pointer: cmux NEXT Computer Use's logo without its midnight tile
-    /// (`computerUseTile.png`, matching `cmux-computer-use/src/platform/macos/overlay.rs`).
-    /// Its rounded tip lands on `tipPoint`.
+    /// The cursor's pointer: classic cmux's Sky kite (AgentCursorPointerView on main), its tip
+    /// at (2.5, 26) of the design grid (y up). The kite's own units are y down, tip near (0.6, 0.6).
     static func pointerPath() -> CGPath {
-        let scale: CGFloat = 0.15
-        let corners: [(x: CGFloat, y: CGFloat, radius: CGFloat)] = [
-            (21.0, 28.0, 16.0), (168.0, 91.0, 8.0), (112.0, 124.0, 6.0), (84.5, 190.0, 15.0),
-        ]
+        let s: CGFloat = 1.75
+        func g(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: 2.5 + (x - 0.6) * s, y: 26 - (y - 0.6) * s) }
         let path = CGMutablePath()
-        let first = corners[0], last = corners[corners.count - 1]
-        path.move(to: kitePoint(x: (last.x + first.x) / 2, y: (last.y + first.y) / 2))
-        for i in corners.indices {
-            let corner = corners[i]
-            let next = corners[(i + 1) % corners.count]
-            path.addArc(tangent1End: kitePoint(x: corner.x, y: corner.y),
-                        tangent2End: kitePoint(x: next.x, y: next.y),
-                        radius: corner.radius * scale)
-        }
+        path.move(to: g(0.68, 1.83))
+        path.addLine(to: g(3.63, 9.78))
+        path.addQuadCurve(to: g(5.3, 9.66), control: g(4.67, 12.59))
+        path.addLine(to: g(5.44, 9.01))
+        path.addQuadCurve(to: g(9.01, 5.44), control: g(6.08, 6.08))
+        path.addLine(to: g(9.66, 5.3))
+        path.addQuadCurve(to: g(9.78, 3.63), control: g(12.59, 4.67))
+        path.addLine(to: g(1.83, 0.68))
+        path.addQuadCurve(to: g(0.68, 1.83), control: g(0, 0))
         path.closeSubpath()
-        return path
+        var grid = CGAffineTransform(scaleX: k, y: k)
+        return path.copy(using: &grid) ?? path
     }
 
     /// How the tail lies when it is drawn still (no animation, and the offscreen stills).

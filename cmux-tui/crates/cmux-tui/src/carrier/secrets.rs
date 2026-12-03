@@ -118,103 +118,17 @@ enum Op {
         token: Option<Zeroizing<String>>,
     },
     UseGithubLogin {},
-    /// The lifecycle's carry, forget or nothing (`github_login_carry`).
-    SyncGithubLogin {
-        setting: super::github_login_sync::Setting,
-        #[serde(default)]
-        pinned_login: Option<String>,
-        #[serde(default)]
-        shared: bool,
-    },
 }
 
 /// The host `use-github-login` writes.
 const GITHUB_HOST: &str = "github.com";
 /// How long `gh` may take to answer its token or its login.
-pub(super) const GH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
-
-/// Why a gh run gave no output.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum GhFailed {
-    /// gh could not be started: none on this Mac.
-    Missing,
-    /// gh did not exit within [`GH_WAIT`], or its output could not be read.
-    NoAnswer,
-}
+const GH_WAIT: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// One gh run for github.com with only gh's own login: every token variable
-/// removed, no prompt. Whether it exited 0, and its stdout (at most 64 KiB).
-pub(super) fn gh_output(args: &[&str]) -> Result<(bool, Zeroizing<String>), GhFailed> {
-    gh_output_as(args, None)
-}
-
-/// Resolve the `gh` binary: `CMUX_GH` when set, else `gh` on `PATH`, else standard
-/// install locations that macOS `.app` bundles launched from Finder/Dock lack on `PATH`.
-pub(super) fn resolve_gh() -> std::ffi::OsString {
-    resolve_gh_with(
-        std::env::var_os("CMUX_GH"),
-        std::env::var_os("PATH"),
-        std::env::var_os("HOME"),
-        is_executable_file,
-    )
-}
-
-fn is_executable_file(path: &std::path::Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path)
-            .is_ok_and(|meta| meta.is_file() && (meta.permissions().mode() & 0o111 != 0))
-    }
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-pub(super) fn resolve_gh_with(
-    override_gh: Option<std::ffi::OsString>,
-    path_env: Option<std::ffi::OsString>,
-    home: Option<std::ffi::OsString>,
-    exists: impl Fn(&std::path::Path) -> bool,
-) -> std::ffi::OsString {
-    if let Some(gh) = override_gh.filter(|v| !v.is_empty()) {
-        return gh;
-    }
-    if let Some(path_env) = path_env {
-        for dir in std::env::split_paths(&path_env) {
-            if dir.as_os_str().is_empty() {
-                continue;
-            }
-            let candidate = dir.join("gh");
-            if exists(&candidate) {
-                return candidate.into_os_string();
-            }
-        }
-    }
-    let mut fallbacks = vec![
-        std::path::PathBuf::from("/opt/homebrew/bin/gh"),
-        std::path::PathBuf::from("/usr/local/bin/gh"),
-    ];
-    if let Some(home) = home.filter(|h| !h.is_empty()) {
-        fallbacks.push(std::path::PathBuf::from(home).join(".local/bin/gh"));
-    }
-    fallbacks.push(std::path::PathBuf::from("/usr/bin/gh"));
-    for candidate in fallbacks {
-        if exists(&candidate) {
-            return candidate.into_os_string();
-        }
-    }
-    std::ffi::OsString::from("gh")
-}
-
-/// [`gh_output`], with `token` as gh's only credential when given (so a check
-/// reads the very token it was handed, not gh's active account's).
-pub(super) fn gh_output_as(
-    args: &[&str],
-    token: Option<&str>,
-) -> Result<(bool, Zeroizing<String>), GhFailed> {
-    let gh = resolve_gh();
+/// removed, no prompt. Its stdout's first line, when it exits 0 in time.
+fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
+    let gh = std::env::var_os("CMUX_GH").filter(|v| !v.is_empty()).unwrap_or_else(|| "gh".into());
     let mut child = cmux_process::Command::new(gh)
         .args(args)
         .env_remove("GH_TOKEN")
@@ -224,29 +138,18 @@ pub(super) fn gh_output_as(
         .env_remove("GH_HOST")
         .env("GH_PROMPT_DISABLED", "1")
         .env("GH_NO_UPDATE_NOTIFIER", "1")
-        .envs(token.map(|token| ("GH_TOKEN", token)))
         .stdin(cmux_process::Stdio::null())
         .stdout(cmux_process::Stdio::piped())
         .stderr(cmux_process::Stdio::null())
         .spawn()
-        .map_err(|_| GhFailed::Missing)?;
+        .ok()?;
     // The Child is owned here: a drop past the wait ends gh with it.
-    let success = match child.wait_timeout(GH_WAIT) {
-        Ok(Some(status)) => status.success(),
-        _ => return Err(GhFailed::NoAnswer),
-    };
-    let mut out = Zeroizing::new(String::new());
-    let stdout = child.stdout.take().ok_or(GhFailed::NoAnswer)?;
-    stdout.take(64 * 1024).read_to_string(&mut out).map_err(|_| GhFailed::NoAnswer)?;
-    Ok((success, out))
-}
-
-/// [`gh_output`]'s first line, when gh exits 0 in time.
-fn gh_line(args: &[&str]) -> Option<Zeroizing<String>> {
-    let (success, out) = gh_output(args).ok()?;
-    if !success {
-        return None;
+    match child.wait_timeout(GH_WAIT) {
+        Ok(Some(status)) if status.success() => {}
+        _ => return None,
     }
+    let mut out = Zeroizing::new(String::new());
+    child.stdout.take()?.take(64 * 1024).read_to_string(&mut out).ok()?;
     let line = out.lines().next().unwrap_or_default().trim();
     (!line.is_empty()).then(|| Zeroizing::new(line.to_owned()))
 }
@@ -268,7 +171,7 @@ fn own_github_login() -> Option<(Zeroizing<String>, Option<String>)> {
     clippy::indexing_slicing,
     reason = "positions come from the value's own length or search, so they are in range"
 )]
-pub(super) fn is_github_login(login: &str) -> bool {
+fn is_github_login(login: &str) -> bool {
     let bytes = login.as_bytes();
     !bytes.is_empty()
         && bytes.len() <= 39
@@ -365,30 +268,7 @@ fn ready(
             let (token, login) = own_login().ok_or_else(|| failure("no_gh_login", None, false))?;
             Ok(Ready::GitHost { host: GITHUB_HOST.to_owned(), token: Some(token), login })
         }
-        // Resolved in `run` with the machine id (`github_login_carry`).
-        Op::SyncGithubLogin { .. } => Err(failure("bad_request", None, false)),
     }
-}
-
-/// What `sync-github-login` records once the machine answers.
-struct Sync {
-    step: super::github_login_sync::Step,
-    carried: Option<super::github_login_sync::Record>,
-}
-
-/// `op` ready to seal for `machine`, with the lifecycle's step for
-/// `sync-github-login`, or the line to print with no dial.
-fn ready_for(machine: &str, op: Op) -> Result<(Ready, Option<Sync>), Value> {
-    let Op::SyncGithubLogin { setting, pinned_login, shared } = op else {
-        return ready(op, own_github_login).map(|ready| (ready, None));
-    };
-    let prepared = super::github_login_carry::prepare_here(machine, setting, pinned_login, shared)?;
-    let ready = Ready::GitHost {
-        host: GITHUB_HOST.to_owned(),
-        token: prepared.token,
-        login: prepared.login,
-    };
-    Ok((ready, Some(Sync { step: prepared.step, carried: prepared.carried })))
 }
 
 /// Seal `op` to `daemon_key` for `machine`.
@@ -440,8 +320,8 @@ pub(super) fn run(args: &[String]) -> i32 {
         Ok(request) => request,
         Err(line) => return print(&line),
     };
-    let (op, sync) = match ready_for(&args.machine, request.op) {
-        Ok(ready) => ready,
+    let op = match ready(request.op, own_github_login) {
+        Ok(op) => op,
         Err(line) => return print(&line),
     };
     let dial_failed = |failure: &Failure| {
@@ -471,7 +351,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         return print(&failure("transport", None, true));
     };
     let machine = args.machine.clone();
-    let sync_machine = args.machine.clone();
     let line = runtime.block_on(async move {
         let plan = client::DialPlan {
             machine: machine.clone(),
@@ -501,13 +380,6 @@ pub(super) fn run(args: &[String]) -> i32 {
         exchange(dialed, &machine, op, plan.deadline).await
     });
     runtime.shutdown_timeout(super::STDIO_SHUTDOWN_TIMEOUT);
-    let line = match sync {
-        Some(Sync { step, carried }) => {
-            let dir = super::github_login_carry::records_dir();
-            super::github_login_carry::finish(dir.as_deref(), &sync_machine, &step, carried, line)
-        }
-        None => line,
-    };
     print(&line)
 }
 

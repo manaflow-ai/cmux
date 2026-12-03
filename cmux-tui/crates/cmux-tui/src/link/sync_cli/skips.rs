@@ -50,9 +50,6 @@ pub(super) enum Why {
     Reserved,
     /// A pull's merge with conflict markers, kept on this Mac.
     ConflictMerge,
-    /// A linked worktree's `.git` file inside a folder copied outside git: it names a folder of
-    /// this Mac.
-    NestedRepository,
 }
 
 impl Why {
@@ -73,7 +70,6 @@ impl Why {
             Self::Heavy => "heavy",
             Self::Ignored => "ignored",
             Self::Reserved | Self::ConflictMerge => "reserved",
-            Self::NestedRepository => "repository",
         }
     }
 
@@ -98,9 +94,6 @@ impl Why {
             Self::Ignored => "ignored (by .gitignore; stays on this Mac)",
             Self::Reserved => "the name of the sync record",
             Self::ConflictMerge => "a sync conflict's merge, kept on this Mac",
-            Self::NestedRepository => {
-                "a linked worktree's .git file (it names a folder on this Mac)"
-            }
         }
     }
 }

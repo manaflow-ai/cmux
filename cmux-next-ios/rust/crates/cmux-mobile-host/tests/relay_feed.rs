@@ -13,9 +13,7 @@ use std::time::Instant;
 use cmux_mobile_host::catch_up::answer_args;
 use cmux_mobile_host::config::{AcpmuxTarget, ServiceConfig};
 use cmux_mobile_host::pairing::{DeviceTrust, MacIdentity, Pairing, TrustedDevice};
-use cmux_mobile_host::relay_feed::{
-    CHAT_LIST, Feed, FeedTiming, URL_ENV, WORKSPACES, cache_base_url_in, chat_surface, enabled_in,
-};
+use cmux_mobile_host::relay_feed::{CHAT_LIST, Feed, FeedTiming, WORKSPACES, chat_surface, enabled_in};
 use cmux_mobile_host::relay_publish::{RelayPublishConfig, RelayPublisher, Viewer, viewers};
 use cmux_mobile_host::seal::hex;
 use cmux_mobile_host::services::Peer;
@@ -243,19 +241,6 @@ async fn the_phone_reads_the_macs_chats_from_the_relay_after_the_mac_is_gone() {
         hits_before,
         "the phone only reads"
     );
-}
-
-#[test]
-fn cache_url_overrides_the_account_api_only_when_usable() {
-    let api = "https://mobile-api.cmux.dev";
-    let with = |value: &'static str| move |name: &str| (name == URL_ENV).then(|| value.to_owned());
-    assert_eq!(cache_base_url_in(api, |_| None), api, "unset: the account API");
-    assert_eq!(cache_base_url_in(api, with("https://cache-lax.cmux.dev/")), "https://cache-lax.cmux.dev");
-    assert_eq!(cache_base_url_in(api, with("http://127.0.0.1:8787")), "http://127.0.0.1:8787");
-    assert_eq!(cache_base_url_in(api, with("http://cache.example")), api, "plain http off loopback");
-    assert_eq!(cache_base_url_in(api, with("http://127.0.0.1.evil.example")), api);
-    assert_eq!(cache_base_url_in(api, with("  ")), api);
-    assert_eq!(cache_base_url_in(api, with("https://")), api);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

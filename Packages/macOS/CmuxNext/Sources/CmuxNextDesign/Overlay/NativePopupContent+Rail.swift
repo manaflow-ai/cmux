@@ -112,7 +112,10 @@ extension NativePopupContent {
         return bottom + inset
     }
 
-    private func rowHeight(_ row: NativePopupRow, view: NSView) -> CGFloat { Self.height(of: row, view: view) }
+    private func rowHeight(_ row: NativePopupRow, view: NSView) -> CGFloat {
+        (view as? NativePopupSliderView)?.preferredHeight
+            ?? (row.kind == .separator ? 9 : row.kind == .textField ? 32 : row.caption != nil ? 44 : PopupStyle.standard.rowHeight)
+    }
 }
 
 /// The wrapping strip's flipped document: its rows run top down.

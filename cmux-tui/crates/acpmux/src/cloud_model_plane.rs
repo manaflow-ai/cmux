@@ -164,14 +164,6 @@ fn origin_host(url: &str) -> &str {
     url.trim_start_matches("https://").split(['/', '?', '#']).next().unwrap_or("")
 }
 
-/// Whether two `https://` URLs name the same non-empty host (and port), whatever their paths.
-pub fn same_host(a: &str, b: &str) -> bool {
-    a.starts_with("https://")
-        && b.starts_with("https://")
-        && !origin_host(a).is_empty()
-        && origin_host(a).eq_ignore_ascii_case(origin_host(b))
-}
-
 /// How long one spawn waits for the resolver before it starts without the route.
 const RESOLVE_WAIT: Duration = Duration::from_secs(5);
 /// How long "it resolves" is reused, so a burst of spawns asks the resolver once.
@@ -367,80 +359,6 @@ pub fn route_arrives() -> bool {
     arrives_within(&hosts, wait, resolves, std::thread::sleep, || began.elapsed())
 }
 
-/// Whether an explicit Claude team start's origin `host` resolves, waiting for it on a young
-/// machine as a failed turn does ([`route_arrives`]): the same machine-wide wait, fresh lookups.
-/// A single lookup refused the start of a machine made a moment ago, before the provider's edge
-/// rule for it came, and the start deleted the machine (`claude.team.host_unresolved`: production
-/// replies probe runs 46263726369 and 46318143325, 2026-11-29, `chat-78b7d832b08e45d9`), while the
-/// team and primed rows' older machines resolved the same origin in the same run.
-pub async fn start_host_resolves(host: String) -> bool {
-    tokio::task::spawn_blocking(move || {
-        let began = Instant::now();
-        let since = *missing_since().get_or_insert(began);
-        let wait = wait_left(Some(since), began, route_wait_for(machine_uptime()));
-        arrives_within(&[host], wait, lookup_now, std::thread::sleep, || began.elapsed())
-    })
-    .await
-    .unwrap_or(false)
-}
-
-/// Claude's half of the route: the pair an own-mode Claude must never get from it.
-pub const CLAUDE_PAIR: [&str; 2] = ["ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY"];
-
-/// The image's route as its file names it, whether or not its host resolves yet; nothing off a
-/// Cloud VM. For dropping the route, never for filling it: a young machine's edge name can start
-/// resolving between a spawn's drop and its fill (each asks [`machine_plane`] on its own, and a
-/// "no" is reused for [`NO_REUSE`] only), so a drop that read the resolved route kept nothing
-/// while the fill a moment later added the pair (cloud-journey-prod run 46220269847).
-pub fn image_plane() -> BTreeMap<String, String> {
-    if !crate::cloud_host::is_cloud_vm() {
-        return BTreeMap::new();
-    }
-    read_at(Path::new(PLANE_FILE), true).unwrap_or_default()
-}
-
-/// Whether Claude signs in on its own on this owner Cloud machine: `CMUX_CLAUDE_AUTH=own` in the
-/// daemon's env, or `cr use`'s recorded choice `own` (also what a claim with the team's gateway
-/// mode off records) with no `CMUX_CLAUDE_AUTH=team` pin.
-pub fn claude_chose_own() -> bool {
-    let root = Path::new("/");
-    if !crate::cloud_host::is_cloud_vm() || !crate::codex_cloud_auth::owner_cloud_image_at(root) {
-        return false;
-    }
-    let pin = std::env::var("CMUX_CLAUDE_AUTH").ok();
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).or_else(dirs::home_dir);
-    let recorded = home.and_then(|home| {
-        std::fs::read_to_string(home.join(crate::codex_cloud_auth::CHOICE_DIR).join("claude")).ok()
-    });
-    chooses_own(pin.as_deref(), recorded.as_deref())
-}
-
-/// [`claude_chose_own`]'s rule, pure: `pin` is `CMUX_CLAUDE_AUTH`, `recorded` the choice file.
-pub fn chooses_own(pin: Option<&str>, recorded: Option<&str>) -> bool {
-    match pin.map(str::trim) {
-        Some("own") => true,
-        Some("team") => false,
-        _ => recorded.and_then(|text| text.lines().next()).is_some_and(|line| line.trim() == "own"),
-    }
-}
-
-/// The part of `plane` every fill may add: all of it, less [`CLAUDE_PAIR`] when Claude chose own
-/// (`claude_own`). Every harness command acpmux builds goes through a fill (chats, the session
-/// pool's warm starts, the model list's `claude -p --input-format stream-json` probe, health
-/// probes, sign-in checks), so an own-mode Claude started on any of those paths kept the pair a
-/// spare readied in gateway mode resolves, and answered from the team's route instead of its
-/// own sign-in or endpoint (cloud-journey-prod run 46220269847: the stub chat's Claude carried
-/// `coderouter.cmux.internal` while its settings named the stub). Team mode never needed the fill:
-/// `claude_cloud_auth::team_pair` sets the pair on the launch itself.
-pub fn for_fill(mut plane: BTreeMap<String, String>, claude_own: bool) -> BTreeMap<String, String> {
-    if claude_own {
-        for key in CLAUDE_PAIR {
-            plane.remove(key);
-        }
-    }
-    plane
-}
-
 /// The `plane` variables for each name `present` says the child does not have yet.
 pub fn missing(
     plane: &BTreeMap<String, String>,
@@ -460,7 +378,7 @@ fn has(cmd: &std::process::Command, inherits: bool, key: &str) -> bool {
 
 /// Adds the machine's route to a harness command. `inherits`: the command was not `env_clear`ed.
 pub fn fill_std(cmd: &mut std::process::Command, inherits: bool) {
-    let plane = for_fill(machine_plane(), claude_chose_own());
+    let plane = machine_plane();
     if plane.is_empty() {
         return;
     }
@@ -470,7 +388,7 @@ pub fn fill_std(cmd: &mut std::process::Command, inherits: bool) {
 
 /// Same, for tokio's process builder.
 pub fn fill_tokio(cmd: &mut tokio::process::Command, inherits: bool) {
-    let plane = for_fill(machine_plane(), claude_chose_own());
+    let plane = machine_plane();
     if plane.is_empty() {
         return;
     }
@@ -480,12 +398,12 @@ pub fn fill_tokio(cmd: &mut tokio::process::Command, inherits: bool) {
 
 /// Adds the machine's route to an environment computed without spawning (sign-in checks).
 pub fn fill_map(env: &mut BTreeMap<String, String>) {
-    let plane = for_fill(machine_plane(), claude_chose_own());
-    for (key, value) in missing(&plane, |key| env.get(key).is_some_and(|v| !v.is_empty())) {
+    for (key, value) in missing(&machine_plane(), |key| env.get(key).is_some_and(|v| !v.is_empty()))
+    {
         env.insert(key, value);
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cloud_model_plane_tests.rs"]
 mod tests;

@@ -367,14 +367,11 @@ class Plan(unittest.TestCase):
         _, pins, _ = run([(0, "ok")], leased={"w1"})
         self.assertEqual(pins, ["w2"])
         # Any other failure is the PR's result, not a reason to move.
-        out, pins, _ = run([(1, "step 0123456789abcdef running\ntest failed: K1")])
+        out, pins, _ = run([(1, "test failed: K1")])
         self.assertEqual((pins, out["result"]), (["w1"], "fail"))
-        # A step the controller never took (no step id) did not run: `error`, still no move (cmux#65607).
-        out, pins, _ = run([(1, "controller HTTP 503")])
-        self.assertEqual((pins, out["result"]), (["w1"], "error"))
         # --pin-strict never falls back off its worker.
         out, pins, _ = run([(1, refusal)], strict=True, leased={"w1"})
-        self.assertEqual((pins, out["result"]), (["w1"], "error"))
+        self.assertEqual((pins, out["result"]), (["w1"], "fail"))
 
     def test_leased_hosts_reads_the_active_leases(self):
         done = mock.Mock(returncode=0, stdout=json.dumps(
@@ -574,14 +571,14 @@ class Plan(unittest.TestCase):
         body = pr.render(rec)
         merges = {1: "m1", 2: "m2"}
         saved = (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-                 ios_verify.fetch_read)
+                 ios_verify.fetch)
         try:
             ios_verify.nightly_sha = lambda: "n" * 40
             ios_verify.search_prs = lambda repo, q: [{"number": 1}, {"number": 2}]
             ios_verify.gh_json = lambda *a: ({"merge_commit_sha": merges[int(a[1].rsplit("/", 1)[1])]}
                                              if "/pulls/" in a[1] else [comment(body, login="x")])
             ios_verify.in_nightly = lambda sha, n: sha == "m2"
-            ios_verify.fetch_read = lambda step, into, timeout=None: ([pathlib.Path("a.png")], None)
+            ios_verify.fetch = lambda step, into: [pathlib.Path("a.png")]
             meta, shots = ios_verify.baseline("o/r", "feat-cmux-next", pathlib.Path("/nonexistent"))
             self.assertEqual((meta["pr"], meta["source"]), (2, "nightly"))
             ios_verify.in_nightly = lambda sha, n: False
@@ -589,7 +586,7 @@ class Plan(unittest.TestCase):
             self.assertEqual((meta["pr"], meta["source"]), (1, "merged"))
         finally:
             (ios_verify.nightly_sha, ios_verify.search_prs, ios_verify.gh_json, ios_verify.in_nightly,
-             ios_verify.fetch_read) = saved
+             ios_verify.fetch) = saved
 
 
 class VisualDiff(unittest.TestCase):
@@ -660,7 +657,7 @@ class VisualDiff(unittest.TestCase):
             views = [{"headRefOid": HEAD, "body": "outdated"},
                      {"headRefOid": HEAD, "body": old}]
             calls = []
-            def run(*args, **kw):
+            def run(*args):
                 calls.append(args)
                 if args[2] == "comment":
                     return self.URL + "\n"
@@ -790,7 +787,7 @@ class SimStepRoutingTest(unittest.TestCase):
     def test_run_step_asks_for_the_xcode_label(self):
         seen = {}
 
-        def fake_stream(cmd, tag, env=None):
+        def fake_stream(cmd, tag):
             seen["cmd"] = cmd
             return 0, "step: abcdef123456"
 

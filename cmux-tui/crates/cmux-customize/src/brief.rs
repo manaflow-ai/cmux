@@ -57,9 +57,7 @@ Where things are:\n\
 - {views}: {views_dir}/ (place a section with `cmux apps place 'local/customize#cmux.section/1'`; \
 a New Tab view (`cmux.newtab/1`, over the composer) shows only once picked: `cmux settings set tabs.newTabApp local/customize`, \
 and only on the web New Tab page, so `tabs.nativeNewTabPage` must be false)\n\
-- {styles}: {config}/agent-pane/theme.css, and the agent pane's layout in {config}/agent-pane/layout.json \
-(one plain JSON object, no comments; `quickActions` lists the chat header's buttons in order, like \
-[\"terminal\", {{\"id\": \"browser\", \"mode\": \"open\"}}])\n\
+- {styles}: {config}/agent-pane/theme.css\n\
 - {automations}: make and change them with `cmux automation create|update …` (`cmux automation --help`)\n\
 \n\
 The keys most asks need ({surfaces}). A feature on or off is a toggle key: find it with \

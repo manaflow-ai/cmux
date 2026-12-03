@@ -25,9 +25,7 @@ impl Hub {
                 "route {route_id} does not serve the {family} harness"
             )));
         }
-        found
-            .check_local_harness(Some(profile))
-            .map_err(|e| gated_route_error(&e, "route.new.local_harness"))
+        found.check_local_harness(Some(profile)).map_err(|e| route_error(&e))
     }
 
     /// The route env of a spawn, applied over `env`: the session's chat
@@ -99,26 +97,21 @@ impl Hub {
             routes::find(dir.as_deref(), &id)
         }
         .map_err(|e| {
-            gated_route_error(&routes::RouteError::NotFound(format!(
+            route_error(&routes::RouteError::NotFound(format!(
                 "{e}: this {scope}'s route is gone; put its file back in ~/.config/{next}/routes \
                  or pick another account in the chat's Account menu",
                 next = cmux_config::NEXT_DIR
-            )), "route.spawn.gone")
+            )))
         })?;
         if !route.serves(&family) {
             if matches!(scope, "chat" | "profile") {
-                return Err(gated_route_error(
-                    &routes::RouteError::BadParams(format!(
-                        "route {id} does not serve the {family} harness"
-                    )),
-                    "route.spawn.other_family",
-                ));
+                return Err(route_error(&routes::RouteError::BadParams(format!(
+                    "route {id} does not serve the {family} harness"
+                ))));
             }
             return Ok(None);
         }
-        route
-            .check_local_harness(Some(profile))
-            .map_err(|e| gated_route_error(&e, "route.spawn.local_harness"))?;
+        route.check_local_harness(Some(profile)).map_err(|e| route_error(&e))?;
         let home = route.file.account_home.clone().map(PathBuf::from);
         let name = route.name();
         let moved = route.clone();
@@ -127,7 +120,7 @@ impl Hub {
         let route_env = tokio::task::spawn_blocking(move || routes::env_for(&route, &fam, &state))
             .await
             .map_err(|e| RpcError::internal(e.to_string()))?
-            .map_err(|e| gated_route_error(&e, "route.spawn.env"))?;
+            .map_err(|e| route_error(&e))?;
         routes::apply(env, &route_env);
         let chatgpt = moved.file.kind == routes::RouteKind::ChatgptPlan;
         if chatgpt {
@@ -921,41 +914,12 @@ pub(crate) fn route_error(e: &routes::RouteError) -> RpcError {
         other => RpcError::invalid_params(other.message().to_owned()),
     };
     match e.reason() {
-        // A route refusal names its check, as `spawn::claude_route_unavailable` does: a start
-        // whose new machine is deleted next leaves nothing else that says which check fired
-        // (production probe 2026-11-29 10:00Z refused with no gate on an image with #66356).
-        Some(reason) => base.with_data(match route_gate(e) {
-            Some(gate) => json!({"reason": reason, "gate": gate}),
-            None => json!({"reason": reason}),
-        }),
+        Some(reason) => base.with_data(json!({"reason": reason})),
         None => base,
     }
 }
 
-/// [`route_error`] that also names the check that refused (`data.gate`, a code of lowercase
-/// letters, `.` and `_`), as `spawn::claude_route_unavailable` does: a spawn's route refusal
-/// reaches the app as `agent_session.route_unavailable` whatever its `route.*` reason, and
-/// without a gate it could not say which check refused (production start matrix, run
-/// 46249053113, 2026-11-29: "Claude's model route isn't available" with no gate).
-pub(crate) fn gated_route_error(e: &routes::RouteError, gate: &'static str) -> RpcError {
-    let error = route_error(e);
-    match e.reason() {
-        Some(reason) => error.with_data(json!({"reason": reason, "gate": gate})),
-        None => error,
-    }
-}
-
-/// The check behind a `route.*` refusal (a code of lowercase, `.` and `_`, as the start passes on).
-fn route_gate(e: &routes::RouteError) -> Option<&'static str> {
-    match e {
-        routes::RouteError::Unavailable(_) => Some("route.binding.unavailable"),
-        routes::RouteError::NotFound(_) => Some("route.binding.not_found"),
-        routes::RouteError::BadParams(_) => Some("route.binding.invalid"),
-        _ => None,
-    }
-}
-
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "route_switch_route_failure_tests.rs"]
 mod route_failure_tests;
 
@@ -965,13 +929,12 @@ fn subscription_error(reason: &'static str) -> RpcError {
 
 fn connection_error(reason: &str, provider: &str) -> RpcError {
     let message = match reason {
-        // retry-prompt-ok: only the person can sign in again
         "reauth_required" | "signed_out" => format!("Reconnect {provider} in Settings > Models."),
         "keychain_locked" => format!("Unlock your Mac's keychain to use {provider}."),
         "keychain_other_build" => {
             crate::subscription_store::Error::KeychainOtherBuild.message().into()
         }
-        "network" => format!("{provider} is offline."),
+        "network" => format!("{provider} is offline. Try again when you are connected."),
         _ => format!("{provider} is temporarily unavailable."),
     };
     RpcError::invalid_params(message).with_data(json!({"reason": reason}))

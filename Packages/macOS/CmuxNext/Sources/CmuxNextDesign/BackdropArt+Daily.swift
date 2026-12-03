@@ -1,5 +1,4 @@
 public import Foundation
-import CmuxNextDesignTokens
 
 /// Shuffle Daily (cx-t2x.5): `appearance.background: "daily"` shows one work a local day.
 extension BackdropArt {
@@ -34,8 +33,8 @@ extension BackdropArt {
         return calendar.date(byAdding: .day, value: 1, to: start) ?? date.addingTimeInterval(86_400)
     }
 
-    /// The first of a fixed list of primes coprime to `count`: `wallpaper.dailyStride` in cmux-design-core.
     nonisolated static func dailyStride(count: Int) -> Int {
-        DesignCore.value("wallpaper.dailyStride", ["count": count], as: Int.self, else: 1)
+        func gcd(_ a: Int, _ b: Int) -> Int { b == 0 ? a : gcd(b, a % b) }
+        return [97, 89, 83, 79, 73, 71, 67, 61, 59, 53].first { gcd($0, count) == 1 } ?? 1
     }
 }

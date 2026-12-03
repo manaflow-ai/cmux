@@ -50,8 +50,6 @@ type Entry = {
   first: number;
   window: readonly (AcpmuxRow | undefined)[];
   element: ReactElement;
-  /// The row object its content was given (`drawnRow`).
-  drawn: AcpmuxRow;
 };
 
 const sameList = (a: readonly unknown[], b: readonly unknown[]) =>
@@ -113,29 +111,12 @@ export class RowFrameCache {
     return entry.element;
   }
 
-  /// The row object the content of `key`'s last element was given. A frame drawn again for its place
-  /// alone (a short chat with older history to load sits at the view's foot, so each row a send adds
-  /// moves every row's `top`: VirtualTranscript `footFill`) gives its content this object while the
-  /// new one is its field-for-field clone (virtualTranscriptModel.ts `isRowClone`), so the content's
-  /// memo holds.
-  drawnRow(key: string): AcpmuxRow | undefined {
-    return this.entries.get(key)?.drawn;
-  }
-
-  /// Keeps `element`, drawn from `scratch` and `rows[first..last]`, for `key`; `drawn`: the row its
-  /// content was given.
-  put(
-    key: string,
-    rows: readonly AcpmuxRow[],
-    first: number,
-    last: number,
-    element: ReactElement,
-    drawn: AcpmuxRow,
-  ): ReactElement {
+  /// Keeps `element`, drawn from `scratch` and `rows[first..last]`, for `key`.
+  put(key: string, rows: readonly AcpmuxRow[], first: number, last: number, element: ReactElement): ReactElement {
     this.derived += 1;
     const window: (AcpmuxRow | undefined)[] = [];
     for (let at = first; at <= last; at += 1) window.push(rows[at]);
-    this.kept.set(key, { inputs: { ...this.scratch }, first, window, element, drawn });
+    this.kept.set(key, { inputs: { ...this.scratch }, first, window, element });
     return element;
   }
 

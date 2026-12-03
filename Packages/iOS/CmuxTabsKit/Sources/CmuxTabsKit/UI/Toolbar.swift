@@ -10,15 +10,14 @@ struct ToolbarLayout {
     var right: CGRect
 
     static func make(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat = 0, safeBottom: CGFloat, keyboard: CGFloat,
-                     bar: ChromeState.Bar, editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool = false,
-                     backExtra: CGFloat? = nil) -> ToolbarLayout {
+                     bar: ChromeState.Bar, editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool = false) -> ToolbarLayout {
         if m.barEdge == .top {
             return makeTop(metrics: m, size: size, safeTop: safeTop, bar: bar, editing: editing, splitBack: splitBack,
-                           labelWidth: labelWidth, noBack: noBack, backExtra: backExtra)
+                           labelWidth: labelWidth, noBack: noBack)
         }
         let w = size.width
         let bottom = size.height - max(safeBottom, 20)
-        let backW = m.control + (backExtra ?? (splitBack ? m.forwardExtra : 0))
+        let backW = m.control + (splitBack ? m.forwardExtra : 0)
         let barY = bottom - m.control
         let back = CGRect(x: m.sideInset, y: barY, width: backW, height: m.control)
         let tabs = CGRect(x: w - m.sideInset - m.control, y: barY, width: m.control, height: m.control)
@@ -53,10 +52,10 @@ struct ToolbarLayout {
     /// Editing keeps the field in the bar's row (Safari's top address bar); collapsed, the
     /// pill sits just under the status bar.
     private static func makeTop(metrics m: TabsKitTheme.Metrics, size: CGSize, safeTop: CGFloat, bar: ChromeState.Bar,
-                                editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool, backExtra: CGFloat?) -> ToolbarLayout {
+                                editing: Bool, splitBack: Bool, labelWidth: CGFloat, noBack: Bool) -> ToolbarLayout {
         let w = size.width
         let inset = m.topSideInset
-        let backW = m.control + (backExtra ?? (splitBack ? m.forwardExtra : 0))
+        let backW = m.control + (splitBack ? m.forwardExtra : 0)
         let barY = topBarY(metrics: m, safeTop: safeTop)
         let back = CGRect(x: inset, y: barY, width: backW, height: m.control)
         let tabs = CGRect(x: w - inset - m.control, y: barY, width: m.control, height: m.control)
@@ -120,14 +119,7 @@ struct TabsToolbar: View {
     var onHistoryItem: (TabsKitHistoryItem) -> Void
     var onBack: () -> Void
     var onForward: () -> Void
-    /// Where page history lives (`TabsKitHistoryStyle`); the Thumb Dock ships.
-    var historyStyle: TabsKitHistoryStyle = .shipped
-    /// Top-left Back under a style whose Back leaves the tab.
-    var onLeave: () -> Void = {}
-    /// The page's own back step (the style's page controls).
-    var onPageBack: () -> Void = {}
     var onReload: () -> Void
-    var titleAction: TabsKitMenuItem? = nil
     var onMenu: () -> Void
     var onTabs: () -> Void
     var onBeginEditing: () -> Void
@@ -160,17 +152,7 @@ struct TabsToolbar: View {
 
     private var collapsed: Bool { chrome.bar == .collapsed && !chrome.editing }
     private var historyState: BackForwardState { BackForwardState(tab: tab, sidesVisible: chrome.sidesVisible, editing: chrome.editing) }
-    private var splitBack: Bool { historyStyle == .today && historyState.forwardShown }
-    private var pageControls: PageHistoryControls { PageHistoryControls(style: historyStyle, tab: tab, editing: chrome.editing) }
-    /// The ← → capsule's width beside Back (`split`), gap included.
-    private static let splitGap: CGFloat = 6
-    private var backExtra: CGFloat? {
-        guard historyStyle != .today else { return nil }
-        return pageControls.splitCapsule ? Self.splitGap + 2 * theme.metrics.forwardExtra : 0
-    }
-    /// The ‹ › inside the address capsule (`address`), each this wide.
-    private static let addressChevron: CGFloat = 34
-    private var addressInset: CGFloat { pageControls.inAddress && titleOnly == nil && !isPlaceholder ? Self.addressChevron : 0 }
+    private var splitBack: Bool { historyState.forwardShown }
     private var address: TabsKitAddress { tab?.address ?? .placeholder(Self.defaultPlaceholder) }
     private var features: TabsKitTabFeatures { tab?.features ?? [.addressEditing] }
     private var isPlaceholder: Bool { if case .placeholder = address { true } else { false } }
@@ -185,7 +167,7 @@ struct TabsToolbar: View {
         let m = theme.metrics
         let layout = ToolbarLayout.make(metrics: m, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                                         editing: chrome.editing, splitBack: splitBack, labelWidth: labelWidth,
-                                        noBack: !features.contains(.history), backExtra: backExtra)
+                                        noBack: !features.contains(.history))
         let sideOpacity: Double = chrome.sidesVisible && !chrome.editing ? 1 : 0
         // Separate glass shapes (no container): a container renders its
         // shapes together and ignores per-shape opacity, which the side
@@ -201,7 +183,7 @@ struct TabsToolbar: View {
                 .position(x: row.midX, y: row.midY)
                 .allowsHitTesting(!collapsed)
                 .accessibilityHidden(true)
-            backSlot(layout.back)
+            backButton(layout.back)
                 .scaleEffect(collapsed ? 0.8 : 1)
                 .opacity(features.contains(.history) ? sideOpacity : 0)
                 .position(x: layout.back.midX, y: layout.back.midY)
@@ -215,10 +197,6 @@ struct TabsToolbar: View {
                 .position(x: layout.right.midX, y: layout.right.midY)
                 .allowsHitTesting(chrome.editing || sideOpacity > 0)
                 .accessibilityHidden(!chrome.editing && sideOpacity == 0)
-            if pageControls.dock {
-                dock()
-                    .transition(.opacity.combined(with: .scale(scale: 0.85, anchor: .bottomLeading)))
-            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         .background(alignment: .topLeading) {
@@ -228,152 +206,12 @@ struct TabsToolbar: View {
         }
         // Back <-> back | forward and the enabled tint morph with the toolbar spring.
         .animation(theme.motion.resolve(theme.motion.expandTap), value: splitBack)
-        .animation(theme.motion.resolve(theme.motion.expandTap), value: pageControls)
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: tab?.navigation.canGoBack == true)
         .onChange(of: loading, initial: true) { _, loading in updateProgress(loading: loading) }
         .onChange(of: tab?.navigation.progress ?? 1) { _, _ in updateProgress(loading: loading) }
     }
 
     // MARK: Back / forward
-
-    /// The top-left slot for the current history style.
-    @ViewBuilder private func backSlot(_ r: CGRect) -> some View {
-        switch historyStyle {
-        case .today: backButton(r)
-        case .split: splitStyleBack(r)
-        case .hold: holdBack(r)
-        case .address, .dock: exitCircle(CGRect(origin: r.origin, size: CGSize(width: theme.metrics.control, height: r.height)))
-                .frame(width: r.width, height: r.height, alignment: .leading)
-        }
-    }
-
-    /// Back that only leaves the tab: one 48 pt glass circle.
-    @ViewBuilder private func exitCircle(_ r: CGRect) -> some View {
-        Button(action: onLeave) {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
-                .foregroundStyle(theme.colors.label)
-                .frame(width: r.width, height: r.height)
-                .contentShape(.circle)
-        }
-        .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
-        .frame(width: r.width, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .accessibilityLabel("Back")
-        .accessibilityHint("Leaves the tab")
-    }
-
-    /// `split`: the exit circle, and beside it a ← → capsule while the page has history.
-    @ViewBuilder private func splitStyleBack(_ r: CGRect) -> some View {
-        let control = theme.metrics.control
-        let pc = pageControls
-        HStack(spacing: Self.splitGap) {
-            exitCircle(CGRect(x: 0, y: 0, width: control, height: r.height))
-            if pc.splitCapsule {
-                pageArrows(height: r.height, each: theme.metrics.forwardExtra, back: "arrow.left", forward: "arrow.right", size: 16)
-                    .glassEffect(.regular.interactive(), in: .capsule)
-                    .transition(.opacity.combined(with: .offset(x: -24)).combined(with: .scale(scale: 0.8, anchor: .leading)))
-            }
-        }
-        .frame(width: r.width, height: r.height, alignment: .leading)
-    }
-
-    /// `hold`: tap leaves; press and hold lists the page's history, both ways.
-    @ViewBuilder private func holdBack(_ r: CGRect) -> some View {
-        let control = theme.metrics.control
-        Menu {
-            if let history {
-                let forward = history(.forward)
-                if !forward.isEmpty {
-                    Section("Forward") {
-                        ForEach(forward.reversed()) { item in historyButton(item) }
-                    }
-                }
-                let back = history(.back)
-                Section(back.isEmpty ? "No earlier pages" : "Back") {
-                    ForEach(back) { item in historyButton(item) }
-                }
-            }
-            Section {
-                Button(action: onLeave) { Label("Leave Tab", systemImage: "chevron.left") }
-            }
-        } label: {
-            Image(systemName: "chevron.left").font(.system(size: 19, weight: .medium))
-                .foregroundStyle(theme.colors.label)
-                .frame(width: control, height: r.height)
-                .contentShape(.circle)
-                .overlay(alignment: .topTrailing) {
-                    if pageControls.holdDot {
-                        Circle().fill(theme.colors.label)
-                            .frame(width: 6, height: 6)
-                            .padding(9)
-                            .transition(.scale.combined(with: .opacity))
-                    }
-                }
-        } primaryAction: {
-            onLeave()
-        }
-        .menuStyle(.button)
-        .menuIndicator(.hidden)
-        .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
-        .frame(width: control, height: r.height)
-        .glassEffect(.regular.interactive(), in: .circle)
-        .frame(width: r.width, height: r.height, alignment: .leading)
-        .accessibilityLabel("Back")
-        .accessibilityHint(pageControls.holdDot ? "Leaves the tab. Touch and hold for the page's history." : "Leaves the tab")
-    }
-
-    @ViewBuilder private func historyButton(_ item: TabsKitHistoryItem) -> some View {
-        Button { onHistoryItem(item) } label: {
-            Text(item.title)
-            if !item.subtitle.isEmpty { Text(item.subtitle) }
-        }
-    }
-
-    /// The page's back and forward as two halves of one shape (each `each` wide), with
-    /// long-press history menus when the source has them.
-    @ViewBuilder private func pageArrows(height: CGFloat, each: CGFloat, back: String, forward: String, size: CGFloat) -> some View {
-        let pc = pageControls
-        HStack(spacing: 0) {
-            historyControl(.back, action: onPageBack) {
-                Image(systemName: back).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
-            .disabled(!pc.backEnabled)
-            .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
-            .accessibilityLabel("Page Back")
-            historyControl(.forward, action: onForward) {
-                Image(systemName: forward).font(.system(size: size, weight: .semibold))
-                    .frame(width: each, height: height).contentShape(.rect)
-            }
-            .disabled(!pc.forwardEnabled)
-            .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
-            .accessibilityLabel("Page Forward")
-        }
-        .buttonStyle(.plain)
-        .opacity(chrome.menuOpen ? 0.3 : 1)
-        .frame(width: 2 * each, height: height)
-        .clipShape(.capsule)
-        .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: pc)
-    }
-
-    /// `dock`: a floating ‹ › capsule at the page's bottom-left corner, in thumb reach.
-    @ViewBuilder private func dock() -> some View {
-        let m = theme.metrics
-        let h: CGFloat = 44
-        let w: CGFloat = 2 * 46
-        let x = m.sideInset + w / 2
-        let y = size.height - max(safeBottom, 16) - max(0, keyboard) - 12 - h / 2
-        pageArrows(height: h, each: 46, back: "chevron.left", forward: "chevron.right", size: 18)
-            .glassEffect(.regular.interactive(), in: .capsule)
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-            .opacity(collapsed ? 0.0 : 1)
-            .allowsHitTesting(!collapsed)
-            .position(x: x, y: y)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Page history")
-    }
 
     /// One glass capsule whose width animates between the 48 pt back circle
     /// and the back | forward capsule; the forward glyph slides and fades
@@ -493,54 +331,8 @@ struct TabsToolbar: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .accessibilityLabel("Page Menu")
 
-            if addressInset > 0 {
-                // `address`: ‹ beside the page menu, › beside reload.
-                let pc = pageControls
-                HStack(spacing: 0) {
-                    Spacer(minLength: 0).frame(width: m.control - 6)
-                    Button(action: unlessSwiped(onPageBack)) {
-                        Image(systemName: "chevron.backward").font(.system(size: 15, weight: .semibold))
-                            .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
-                    }
-                    .disabled(!pc.backEnabled)
-                    .foregroundStyle(pc.backEnabled ? theme.colors.label : theme.colors.glyphDisabled)
-                    .accessibilityLabel("Page Back")
-                    Spacer(minLength: 0)
-                    Button(action: unlessSwiped(onForward)) {
-                        Image(systemName: "chevron.forward").font(.system(size: 15, weight: .semibold))
-                            .frame(width: Self.addressChevron, height: m.control).contentShape(.rect)
-                    }
-                    .disabled(!pc.forwardEnabled)
-                    .foregroundStyle(pc.forwardEnabled ? theme.colors.label : theme.colors.glyphDisabled)
-                    .accessibilityLabel("Page Forward")
-                    Spacer(minLength: 0).frame(width: 44 - 6)
-                }
-                .buttonStyle(.plain)
-                .opacity(glyphOpacity)
-                .allowsHitTesting(!collapsed && !chrome.editing)
-                .accessibilityHidden(collapsed || chrome.editing)
-            }
-
             if let t = titleOnly {
                 titleLabel(t, r)
-                if let action = titleAction {
-                    Button(action: unlessSwiped(action.action)) {
-                        Image(systemName: action.systemImage)
-                            .font(.system(size: 17, weight: .medium))
-                            .foregroundStyle(theme.colors.label)
-                            .frame(width: 44, height: m.control)
-                            .contentShape(.rect)
-                    }
-                    .buttonStyle(GlassContentButtonStyle())
-                    .disabled(!action.isEnabled)
-                    .opacity(collapsed ? 0 : 1)
-                    .allowsHitTesting(!collapsed && !chrome.editing)
-                    .accessibilityHidden(collapsed || chrome.editing)
-                    .accessibilityLabel(action.title)
-                    .accessibilityAddTraits(action.isSelected ? .isSelected : [])
-                    .accessibilityIdentifier(action.id)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                }
             } else if !chrome.editing {
                 label(r)
             } else {
@@ -561,9 +353,7 @@ struct TabsToolbar: View {
                 }
             }
 
-            // Trailing reload / stop. Left out under a title action: hidden,
-            // it still sat over that action's slot and took its hit point.
-            if titleOnly == nil || titleAction == nil {
+            // Trailing reload / stop.
             Button(action: unlessSwiped(onReload)) {
                 ZStack {
                     if loading {
@@ -586,7 +376,6 @@ struct TabsToolbar: View {
             .frame(maxWidth: .infinity, alignment: .trailing)
             // retry-prompt-ok: the browser's own Reload control, used on purpose
             .accessibilityLabel(loading ? "Stop" : "Reload")
-            }
         }
         .frame(width: r.width, height: r.height)
         .overlay(alignment: .bottomLeading) {
@@ -673,7 +462,7 @@ struct TabsToolbar: View {
     @ViewBuilder private func label(_ r: CGRect) -> some View {
         let m = theme.metrics
         // A placeholder has no menu glyph, so it may use the leading slot.
-        let maxW = max(40, r.width - (isPlaceholder ? m.control + 24 : 2 * m.control + 8) - 2 * addressInset)
+        let maxW = max(40, r.width - (isPlaceholder ? m.control + 24 : 2 * m.control + 8))
         // Collapsed, the label is drawn at 17 pt and scaled down: its unscaled
         // width is the measured one, capped by the pill.
         // One point over the measured width, so rounding never adds an ellipsis to a label that fits.
@@ -701,7 +490,7 @@ struct TabsToolbar: View {
             .scaleEffect(collapsed ? m.collapsedScale : 1)
             // Expanded, the label owns only the middle; the 48 pt slots at
             // either end belong to the menu and reload buttons.
-            .frame(width: collapsed ? r.width : max(0, r.width - (isPlaceholder ? m.control : 2 * m.control) - 2 * addressInset), height: r.height)
+            .frame(width: collapsed ? r.width : max(0, r.width - (isPlaceholder ? m.control : 2 * m.control)), height: r.height)
             .contentShape(.rect)
         }
         .buttonStyle(GlassContentButtonStyle())

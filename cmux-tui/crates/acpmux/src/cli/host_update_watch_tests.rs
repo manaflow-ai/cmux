@@ -123,46 +123,15 @@ fn not_newer_follows_the_install_steps_downgrade_rule() {
 #[test]
 fn a_downloaded_build_is_judged_by_its_stamp_and_an_absent_one_is_not() {
     let dir = tempfile::tempdir().unwrap();
+    let installed = stamped(200);
     let at = |sha: &str| dir.path().join(sha);
     std::fs::create_dir_all(at(OLD)).unwrap();
     std::fs::write(at(OLD).join(format!("acpmux-{TARGET}")), stamped(100)).unwrap();
     std::fs::create_dir_all(at(NEW)).unwrap();
     std::fs::write(at(NEW).join(format!("acpmux-{TARGET}")), stamped(300)).unwrap();
-    let mut reads = Reads::default();
-    assert!(reads.not_newer(dir.path(), OLD, TARGET, Some(200)));
-    assert!(!reads.not_newer(dir.path(), NEW, TARGET, Some(200)));
-    assert!(!reads.not_newer(dir.path(), R2, TARGET, Some(200)), "not downloaded yet");
-}
-
-/// A fleet lane VM, 2026-11-29 05:43Z: the daemon's heap sampler showed two ~170 MB
-/// allocations in 45 s, the downloaded build read whole, beside the 90 MB installed binary
-/// read and hashed, every 30 s pass. A file that did not change is read once.
-#[test]
-fn an_unchanged_binary_is_read_once_across_passes() {
-    let dir = tempfile::tempdir().unwrap();
-    let bin = dir.path().join("acpmux");
-    std::fs::write(&bin, stamped(200)).unwrap();
-    std::fs::create_dir_all(dir.path().join(OLD)).unwrap();
-    std::fs::write(dir.path().join(OLD).join(format!("acpmux-{TARGET}")), stamped(100)).unwrap();
-    let mut reads = Reads::default();
-    for _ in 0..10 {
-        let ours = reads.installed(&bin).expect("installed");
-        assert_eq!(ours.sha256, crate::sha256::sha256_hex(&stamped(200)));
-        assert_eq!(ours.commit_time, Some(200));
-        assert!(reads.not_newer(dir.path(), OLD, TARGET, ours.commit_time));
-    }
-    assert_eq!(reads.reads, 2, "one read of each file in ten passes");
-
-    // An install renames a new build over the path: read again.
-    let next = dir.path().join(".acpmux.part");
-    std::fs::write(&next, stamped(50)).unwrap();
-    std::fs::rename(&next, &bin).unwrap();
-    let ours = reads.installed(&bin).expect("installed");
-    assert_eq!(ours.commit_time, Some(50));
-    assert!(!reads.not_newer(dir.path(), OLD, TARGET, ours.commit_time), "now the build is newer");
-    assert_eq!(reads.reads, 3, "the downloaded build did not change");
-    std::fs::remove_file(&bin).unwrap();
-    assert!(reads.installed(&bin).is_none(), "no installed binary");
+    assert!(not_newer_cached(dir.path(), OLD, TARGET, &installed));
+    assert!(!not_newer_cached(dir.path(), NEW, TARGET, &installed));
+    assert!(!not_newer_cached(dir.path(), R2, TARGET, &installed), "not downloaded yet");
 }
 
 #[tokio::test(start_paused = true)]

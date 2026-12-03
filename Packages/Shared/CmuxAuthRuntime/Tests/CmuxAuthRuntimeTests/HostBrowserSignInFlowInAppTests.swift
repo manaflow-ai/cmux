@@ -60,37 +60,4 @@ private final class TabRecorder { var urls: [URL] = [] }
         #expect(await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState)))
         #expect(await attempt.value)
     }
-
-    /// A second Sign In while the first page waits shows the page again, in the same attempt; reusing it
-    /// silently left every later Sign In a no-op (onboarding probe `gui.np_sign_in.no_effect`).
-    @Test func aSecondSignInShowsTheWaitingPageAgainInTheSameAttempt() async {
-        let user = CMUXAuthUser(id: "u1", primaryEmail: "a@b.com", displayName: "A")
-        let harness = HostBrowserSignInFlowHarness(user: user)
-        let tabs = TabRecorder()
-        let open: @MainActor (URL) -> Bool = { tabs.urls.append($0); return true }
-
-        let first = harness.flow.beginSignIn(openingWith: open)
-        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
-        #expect(tabs.urls.count == 1)
-
-        _ = harness.flow.beginSignIn(openingWith: open)
-        #expect(tabs.urls.count == 2)
-        let callbackState = state(of: tabs.urls.last)
-        #expect(callbackState == state(of: tabs.urls.first))
-        #expect(await harness.flow.handleCallbackURL(harness.callbackURL(state: callbackState)))
-        #expect(await first.value)
-    }
-
-    /// The same for the default browser: a second Sign In opens the waiting page there again.
-    @Test func aSecondDefaultBrowserSignInOpensThePageAgain() async {
-        let harness = HostBrowserSignInFlowHarness(user: CMUXAuthUser(id: "u1", primaryEmail: nil, displayName: nil))
-
-        _ = harness.flow.beginSignIn(inDefaultBrowser: true)
-        await harness.waitForCondition { harness.flow.signInIsSlow || !harness.flow.isSigningIn }
-        #expect(harness.openedURLs.count == 1)
-
-        _ = harness.flow.beginSignIn(inDefaultBrowser: true)
-        #expect(harness.openedURLs.count == 2)
-        harness.flow.cancelSignIn()
-    }
 }

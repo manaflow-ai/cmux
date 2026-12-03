@@ -102,27 +102,6 @@ class Changed(Case):
         self.assertIsNone(guard_delta.changed(["tests/rule.py"], repo.root, repo.base))
         self.assertIsNone(guard_delta.changed(["tests/"], repo.root, repo.base))
 
-    def test_the_base_run_takes_the_heads_paths(self):
-        # new_red_only.sh runs the guard again in the base's tree with CMUX_GUARDS_HEAD_SHA: there the work tree is
-        # the base, so the paths come from the base's diff to the head, and a rule change scans everything there too.
-        repo = self.repo({A: swift("api.cmux.dev"), "tests/rule.py": "x = 1\n"})
-        repo.write({A: swift("api.cmux.dev", "new.cmux.dev")})
-        only_code = repo.commit()
-        repo.write({"tests/rule.py": "x = 2\n"})
-        with_rule = repo.commit()
-        repo.git("checkout", "-q", repo.base)
-        old = os.environ.pop("CMUX_GUARDS_HEAD_SHA", None)
-        try:
-            self.assertEqual(guard_delta.changed(["tests/rule.py"], repo.root, repo.base), [])
-            os.environ["CMUX_GUARDS_HEAD_SHA"] = only_code
-            self.assertEqual(guard_delta.changed(["tests/rule.py"], repo.root, repo.base), [A])
-            os.environ["CMUX_GUARDS_HEAD_SHA"] = with_rule
-            self.assertIsNone(guard_delta.changed(["tests/rule.py"], repo.root, repo.base))
-        finally:
-            os.environ.pop("CMUX_GUARDS_HEAD_SHA", None)
-            if old is not None:
-                os.environ["CMUX_GUARDS_HEAD_SHA"] = old
-
     def test_an_uncommitted_edit_and_a_deleted_file_count(self):
         repo = self.repo({A: swift("api.cmux.dev"), B: swift("push.cmux.dev")})
         (repo.root / A).write_text(swift("other.cmux.dev"))  # not staged

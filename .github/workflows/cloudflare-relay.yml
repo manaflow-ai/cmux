@@ -64,13 +64,6 @@ on:
       - .github/actions/setup-cmux-tui-rust/**
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
-      # Scripts and actions its steps run (as on push).
-      - .github/actions/cache-restore/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/check-edge-hashes.sh
-      - scripts/ci/fetch_branch_history.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
   push:
     branches:
       - main
@@ -87,13 +80,6 @@ on:
       - .github/actions/runner-cargo-home/**
       - .github/workflows/cloudflare-relay.yml
       - scripts/cmux-next/cloud-journey*
-      # Scripts and actions its steps run: a fix to one re-runs this workflow on the base.
-      - .github/actions/cache-restore/action.yml
-      - .github/actions/zig-global-cache/action.yml
-      - scripts/ci/check-edge-hashes.sh
-      - scripts/ci/fetch_branch_history.sh
-      - scripts/ci/toolchain-r2.sh
-      - scripts/ci/warnings_policy.py
   workflow_dispatch:
     inputs:
       action:
@@ -126,8 +112,8 @@ env:
   # Warnings never fail a pull request's compile (Leo, 2026-11-19); pushes, dispatches, nightly and release
   # keep them errors. scripts/ci/warnings_policy.py.
   CI_WARNINGS: ${{ github.event_name == 'pull_request' && 'soft' || 'deny' }}
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
   # The Workers cmux-platform's CLOUD_CARRIER_RELAY_HOST names, on the account's workers.dev subdomain.
   RELAY_STAGING: cmux-remote-relay-staging
   RELAY_PRODUCTION: cmux-remote-relay-production
@@ -137,8 +123,7 @@ jobs:
   cloudflare-relay:
     name: Cloudflare Durable Object relay
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.action != 'rollback') && (github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
-    # Why: docs/ci/cmux-next-workflow-notes/2026-11-29-lane-host-heavy.md (cmux-has-netem keeps it on a pool VM, off lane-host runners)
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-fleet-linux-x64","cmux-has-netem"]') }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # owned-pool-unfit: the Rust toolchain and Worker builder install exited 101 twice on cmux-linux hosts (#48644); stays on its old pool until it fits
     timeout-minutes: 30
     permissions:
       contents: read
@@ -151,16 +136,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Restore pinned Node from the CI cache bucket
-        working-directory: .  # the pins sit at the workspace root, not the job default
+      - name: Restore pinned Node 22.23.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version-22)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version-22
+          node-version: "22.23.4"
 
       - name: Cache the npm cache
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -186,7 +170,6 @@ jobs:
       - name: Install pinned Rust toolchain and Worker builder
         run: |
           rustup target add wasm32-unknown-unknown
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
 
       - name: Install pinned npm dependencies
@@ -195,7 +178,6 @@ jobs:
       - name: Test and lint relay
         run: |
           python3 tests/validate_wrangler_config.py
-          source "$GITHUB_WORKSPACE/scripts/ci/cargo-mem-env.sh"
           cargo test --locked
           python3 "$GITHUB_WORKSPACE/scripts/ci/warnings_policy.py" run -- cargo clippy --locked --all-targets -- -D warnings
 
@@ -226,7 +208,7 @@ jobs:
           name: cmux-cloudflare-relay-edge-hashes-${{ github.sha }}
           path: ${{ runner.temp }}/edge-hashes
           if-no-files-found: error
-          retention-days: 3  # retention-class: report
+          retention-days: 90
 
       # The built Worker under `wrangler dev`, driven over its wire by tests/relay_do_behavior.mjs: the
       # Router and both Durable Objects as the runtime runs them, which `cargo test` cannot reach. Without
@@ -378,33 +360,19 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
         working-directory: ${{ github.workspace }}
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
-      - name: Restore pinned Node from the CI cache bucket
-        working-directory: .  # the pins sit at the workspace root, not the job default
+      - name: Restore pinned Node 22.23.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version-22
+          node-version: "22.23.4"
 
       - name: Cache the npm cache
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -439,8 +407,6 @@ jobs:
         if: needs.plan.outputs.mode != 'version'
         run: |
           rustup target add wasm32-unknown-unknown
-          # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
-          source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
@@ -484,11 +450,8 @@ jobs:
             # circuits (CMUX_RELAY_VIEWER_CIRCUITS, RFD 0163 pick 6; wrangler.toml and production keep it off), so the
             # staging journey crosses them before any production deploy and the far-viewer measure has a relay to hit.
             # Repo variable RELAY_STAGING_VIEWER_CIRCUITS=0 turns it off on the next staging deploy, no PR needed.
-            # CMUX_RELAY_DIAG: staging answers GET /diag/v1/far-viewer (src/diag.rs), the probe an outside
-            # vantage (Globalping) measures circuit placement with; production never sets it.
             npx --no-install wrangler deploy --config wrangler.toml --name "$WORKER" \
               --var "CMUX_SOURCE_REVISION:$SHA" --var "CMUX_RELAY_VIEWER_CIRCUITS:$VIEWER_CIRCUITS" \
-              --var "CMUX_RELAY_DIAG:1" \
               --message "cmux $SHA (run $GITHUB_RUN_ID)"
           fi
       - name: Health and /version check; roll back on red
@@ -625,7 +588,7 @@ jobs:
         with:
           name: relay-journey-cmux
           path: ${{ runner.temp }}/journey-cmux/cmux-tui
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           if-no-files-found: error
 
   # The staging Cloud journey (scripts/cmux-next/cloud-journey-ci.sh, as backend.yml's
@@ -741,7 +704,7 @@ jobs:
         with:
           name: relay-journey-production-baseline
           path: ${{ runner.temp }}/cloud-journey
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           if-no-files-found: warn
 
   deploy-production:
@@ -806,33 +769,19 @@ jobs:
           sparse-checkout: |
             scripts/cmux-next/release
             scripts/ci
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
       # feat-cmux-next's commits (no blobs) for the ancestry check: one branch, not checkout's fetch-depth 0
       # of every branch and tag, which stalled under 1000 B/s on 2026-11-23.
       - name: Fetch the release rails' feat-cmux-next history
         working-directory: ${{ github.workspace }}
         run: .relay-tools/scripts/ci/fetch_branch_history.sh feat-cmux-next .relay-tools
-      - name: Restore pinned Node from the CI cache bucket
-        working-directory: .  # the pins sit at the workspace root, not the job default
+      - name: Restore pinned Node 22.23.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version-22
+          node-version: "22.23.4"
 
       - name: Cache the npm cache
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
@@ -867,8 +816,6 @@ jobs:
         if: needs.plan.outputs.mode != 'version'
         run: |
           rustup target add wasm32-unknown-unknown
-          # The release rails' copy: the relay commit being deployed can predate scripts/ci/cargo-mem-env.sh.
-          source "$GITHUB_WORKSPACE/.relay-tools/scripts/ci/cargo-mem-env.sh"
           cargo install --locked worker-build@0.8.5
       - name: Install pinned npm dependencies
         run: npm ci --no-audit --no-fund
@@ -1020,28 +967,14 @@ jobs:
           sparse-checkout: |
             cmux-tui/relays/cloudflare-do
             scripts/ci/api_call_log
-      # The sparse checkout above names only the relay: read the pins (.node-version*) of this
-      # workflow's own commit, so setup-node never fails before the rollback runs.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: |
-            /.node-version*
-            /.gitmodules
-          sparse-checkout-cone-mode: false
-
-      - name: Restore pinned Node from the CI cache bucket
-        working-directory: .  # the pins sit at the workspace root, not the job default
+      - name: Restore pinned Node 22.23.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version-22
+          node-version: "22.23.4"
 
       - name: Cache the npm cache
         if: ${{ (github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}

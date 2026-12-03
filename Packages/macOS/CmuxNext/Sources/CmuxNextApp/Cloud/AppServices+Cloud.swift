@@ -89,7 +89,7 @@ extension AppServices {
                     chief: { [weak self] in if let owner = self?.home.chief { IPhoneHostService.ChiefPlacement(session: owner.home.session, socket: await owner.socketPath()) } else { nil } },
                     surfaceHosts: phoneSurfaceHosts(),
                     cloudLinks: MobileCloudLinksReader(auth: cloud.auth, identity: cloud.installIdentity,
-                        sessions: { [weak self] in self.map { Array($0.machines.cloud) } ?? [] },
+                        sessions: { [weak self] in self?.machines.cloud ?? [] },
                         machine: { ($0.machineID, $0.machine) }, link: { $0.appLink },
                         current: { [weak self] in self?.machines.session($0.machineID) === $0 },
                         paid: { [weak self] in self?.machines.cloudLimits?.paysForCloud ?? false }).read,
@@ -264,7 +264,7 @@ extension AppServices {
         let supportsLogin: @MainActor @Sendable () -> Bool = { daemon.liveIdentity?.supports(capability) == true }
         return SettingsCloudClaudeMachineLink(
             candidate: .init(record: session.machine, status: session.effectiveStatus,
-                             linked: daemon.isLive, supportsLogin: supportsLogin()),
+                             linked: daemon.liveIdentity != nil, supportsLogin: supportsLogin()),
             ownerLink: CloudMachineLinks(appLink: session.appLink).ownerLink,
             endpoint: AgentTabRemoteHost.endpoint(on: daemon), linkHeld: { session.linkHeld() }, supportsLogin: supportsLogin,
             connect: { [weak self] check in

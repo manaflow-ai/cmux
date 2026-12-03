@@ -78,7 +78,6 @@ pub(super) fn parse(
         ("set", [key, value]) => {
             let value =
                 serde_json::from_str(value).unwrap_or_else(|_| Value::String(value.clone()));
-            let value = clamp_value(resolve_alias(key), value)?;
             let mut params = key_params(key);
             params.insert("value".into(), value);
             request(ResourceOperation::SettingsSet, &selectors, flags, params)
@@ -138,21 +137,6 @@ pub(in crate::cli) const KEY_ALIASES: &[(&str, &str)] = &[("on", "chat.on")];
 /// The key `path` names: its key when it is an alias, else `path` itself.
 pub(in crate::cli) fn resolve_alias(path: &str) -> &str {
     KEY_ALIASES.iter().find(|(alias, _)| *alias == path).map_or(path, |(_, key)| *key)
-}
-
-/// A value the CLI fits into its key's range before sending, saying so on stderr: only
-/// `autocloud.localShare` (1 to 99 percent, `acpmux::placement::local_share::clamp`), which the
-/// settings owner would refuse out of range. Not a number is a usage error naming the range.
-pub(in crate::cli) fn clamp_value(key: &str, value: Value) -> Result<Value, UsageError> {
-    use acpmux::placement::local_share;
-    if key != local_share::KEY {
-        return Ok(value);
-    }
-    let clamped = local_share::clamp(&value).map_err(UsageError::new)?;
-    if let Some(note) = &clamped.note {
-        eprintln!("{note}");
-    }
-    Ok(Value::from(clamped.percent))
 }
 
 /// The request's `key`: a CLI alias (`on`) is its schema key, as the app's parser reads it.

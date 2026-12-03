@@ -7,7 +7,7 @@ package import Foundation
 /// (`cmux_layout_reducer_json`, ops `feed_push_<op>`). The phones answer the same ops through
 /// cmux-mobile-ffi's `feed_push_json`, so both sides hash and sign one definition. Nil when Rust
 /// does not answer; the callers then refuse (an allow needs a match).
-package nonisolated struct FeedPushRules {
+package struct FeedPushRules {
     /// One `cmux_layout_reducer_json` call: the op and its request JSON in, the reply JSON out.
     private let call: (String, Data) -> Data?
 

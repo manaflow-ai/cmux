@@ -49,8 +49,8 @@ import Testing
     @Test func theLineStaysOnTheBlockThroughTheRetriesUntilADialWorks() {
         var machine = LinkMachine(transport: .wireGuard)
         _ = machine.handle(.target(LinkMachine.Target(macID: "m", name: "Studio", isOnline: true)))
-        // A dial on its own says only that it reconnects.
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Reconnecting…")
+        // A dial on its own says nothing.
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
         let block = NetworkBlock(json: #"{"udp":"blocked","turn":"no_allocation","relay":"timeout"}"#)
         // A dial that found no path: the block, then its failure (a quiet retry).
         _ = machine.handle(.networkBlocked(generation: machine.generation, block))
@@ -69,7 +69,7 @@ import Testing
         // Another network: the dial works, and the block is gone.
         _ = machine.handle(.dialSucceeded(generation: machine.generation, path: .httpsRelay))
         #expect(machine.networkBlock == nil)
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Connected")
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
         #expect(machine.phase.diagnosticLine(macName: "Studio") == "Connected · WireGuard relay (cmux, HTTPS)")
     }
 
@@ -86,7 +86,7 @@ import Testing
         // The quiet retry fails with a plain timeout: no networkBlocked before it.
         _ = machine.handle(.dialFailed(generation: machine.generation, reason: LinkError.timeoutReason))
         #expect(machine.networkBlock == nil)
-        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == "Reconnecting…")
+        #expect(machine.phase.statusLine(macName: "Studio", block: machine.networkBlock) == nil)
     }
 
     @Test func anotherMacOrTransportForgetsTheBlock() {

@@ -1,17 +1,14 @@
 //! Disk-space policy for projection writes and lower-layer caching.
 
 use std::fs;
-#[cfg_attr(not(target_os = "linux"), allow(unused_imports))]
 use std::os::unix::ffi::OsStrExt as _;
 
 use super::Overlay;
 use super::errno::ENOSPC;
 
 /// The cache leaves free 1/`CACHE_RESERVE_PART` of the disk it is on, at most
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const CACHE_RESERVE_PART: u64 = 10;
 /// Room reserved for the agent's own writes.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 const CACHE_RESERVE_MAX: u64 = 2 * 1024 * 1024 * 1024;
 
 impl Overlay {

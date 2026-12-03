@@ -240,6 +240,6 @@ where
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "perf_trace_tests.rs"]
 mod tests;

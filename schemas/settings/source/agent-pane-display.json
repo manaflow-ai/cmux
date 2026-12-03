@@ -1845,57 +1845,6 @@
           ]
         },
         {
-          "key": "agentPane.display.liveLineTokens",
-          "name": "liveLineTokens",
-          "note": "The running turn's tokens after the live line's time (conversation/Thinking.tsx, conversation/liveLineTokens.ts). The count is direct.ts `turnTokens`, the output acpmux's per-call usage reports (claude_stdio/prompt_cache.rs). Off is the default line, which left tokens out since cmux#42247; One count is \"47.4K out\", the reference desktop app's live line (parity: hq docs/findings/2026-11-27-look-app-parity.md C2); Out and in is \"↓ 47.4K out ↑ 2.7M in\". Leo, 2026-11-27: \"and likewise i hope y'all looked at allll the featuresets and animations and whatnot of those apps to go...\"",
-          "title": {
-            "key": "settings.agentPane.display.liveLineTokens",
-            "text": "Tokens on the Working Line"
-          },
-          "help": {
-            "key": "settings.agentPane.display.liveLineTokens.help",
-            "text": "Show how many tokens a running turn has written so far, after its time."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "off",
-              "title": {
-                "key": "settings.choice.agentChatLiveLineTokensOff",
-                "text": "Off"
-              }
-            },
-            {
-              "value": "total",
-              "title": {
-                "key": "settings.choice.agentChatLiveLineTokensTotal",
-                "text": "One count"
-              }
-            },
-            {
-              "value": "split",
-              "title": {
-                "key": "settings.choice.agentChatLiveLineTokensSplit",
-                "text": "Out and in"
-              }
-            }
-          ],
-          "default": "off",
-          "keywords": [
-            "agent",
-            "chat",
-            "acp",
-            "display",
-            "status",
-            "working",
-            "live",
-            "tokens",
-            "usage",
-            "count",
-            "output"
-          ]
-        },
-        {
           "key": "agentPane.display.statusVerbs.custom",
           "name": "statusVerbsCustom",
           "title": {
@@ -2083,38 +2032,6 @@
             "width",
             "animation",
             "claude"
-          ]
-        },
-        {
-          "key": "agentPane.display.thinking.shimmerSteps",
-          "name": "thinkingShimmerSteps",
-          "note": "Default off: 0 keeps today's eased continuous band. A look sets it to step the band in that many even jumps a pass, as its reference app does.",
-          "title": {
-            "key": "settings.agentPane.display.thinking.shimmerSteps",
-            "text": "Shimmer Steps"
-          },
-          "help": {
-            "key": "settings.agentPane.display.thinking.shimmerSteps.help",
-            "text": "Moves the continuous shimmer in this many even steps a pass. 0 glides it smoothly."
-          },
-          "kind": "number",
-          "range": {
-            "min": 0,
-            "max": 120,
-            "step": 1,
-            "unit": "count",
-            "placeholder": 0
-          },
-          "default": 0,
-          "keywords": [
-            "agent",
-            "chat",
-            "acp",
-            "display",
-            "thinking",
-            "shimmer",
-            "steps",
-            "animation"
           ]
         },
         {
@@ -2404,77 +2321,6 @@
             "harness",
             "codex",
             "claude"
-          ]
-        },
-        {
-          "key": "agentPane.display.modelMenu.searchField",
-          "note": "When the compact model menu (Model Picker Style menu, webviews QuickModelMenu.tsx searchField) shows its search field. always, the default: on top from the moment it opens. typed: only once a key is typed, so the menu opens as a plain model list with a check on the current one (customize-app-profiles, the codex-app reference's model menu). long: when the list holds more than 8 models, or once typed. Typing filters in place either way. A look sets it.",
-          "title": {
-            "key": "settings.agentPane.display.modelMenu.searchField",
-            "text": "Model Menu Search Field"
-          },
-          "help": {
-            "key": "settings.agentPane.display.modelMenu.searchField.help",
-            "text": "When the compact model menu shows its search field. Typing a model's name filters the list whichever you pick."
-          },
-          "kind": "choice",
-          "choices": [
-            {
-              "value": "always",
-              "title": {
-                "key": "settings.choice.always",
-                "text": "Always"
-              }
-            },
-            {
-              "value": "typed",
-              "title": {
-                "key": "settings.choice.typed",
-                "text": "When Typing"
-              }
-            },
-            {
-              "value": "long",
-              "title": {
-                "key": "settings.choice.long",
-                "text": "Long Lists"
-              }
-            }
-          ],
-          "default": "always",
-          "keywords": [
-            "agent",
-            "chat",
-            "model",
-            "picker",
-            "menu",
-            "search",
-            "filter",
-            "codex"
-          ]
-        },
-        {
-          "key": "agentPane.display.modelMenu.accountRow",
-          "note": "Whether the compact model menu (webviews QuickModelMenu.tsx, ComposerPickers.tsx quickAccount) draws its Account row, which switches the chat's account route. On, the default. Off: the menu lists models, Effort and Fast mode only, as the codex-app reference's model menu does; accounts stay in the sidebar's account menu and Settings > Accounts. A look turns it off.",
-          "title": {
-            "key": "settings.agentPane.display.modelMenu.accountRow",
-            "text": "Account Row in Model Menu"
-          },
-          "help": {
-            "key": "settings.agentPane.display.modelMenu.accountRow.help",
-            "text": "The compact model menu offers the chat's account. Off, switch accounts from the sidebar's account menu or Settings."
-          },
-          "kind": "toggle",
-          "default": true,
-          "keywords": [
-            "agent",
-            "chat",
-            "model",
-            "picker",
-            "menu",
-            "account",
-            "route",
-            "codex"
           ]
         },
         {

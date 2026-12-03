@@ -538,7 +538,7 @@ impl Hub {
         // A stop_session close:true of an ancestor that ran while this start
         // was in flight did not see the child: close it now, not orphaned
         // (and its worktree, dropped unkept, is removed).
-        if parent.read_meta(|m| m.status) == SessionStatus::Closed {
+        if parent.meta().status == SessionStatus::Closed {
             let why =
                 crate::close_why::CloseWhy::by("daemon", "its parent closed while it started");
             let _ = self.kill_why(&child, false, why).await;
@@ -1012,10 +1012,7 @@ impl Hub {
         let target = self.resolve(key)?;
         let tm = target.meta();
         let own_parent = parent_ok
-            && caller
-                .read_meta(|m| m.subsession.clone())
-                .as_ref()
-                .is_some_and(|l| l.started_by == target.id);
+            && caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id);
         if own_parent || self.subsession_is_ancestor(&caller.id, &tm) {
             return Ok(target);
         }
@@ -1043,18 +1040,14 @@ impl Hub {
     ) -> Result<Arc<Session>, RpcError> {
         let target = self.subsession_target(caller, key, parent_ok)?;
         // A child writing to its own parent: the parent's own link is not this caller's business.
-        if caller
-            .read_meta(|m| m.subsession.clone())
-            .as_ref()
-            .is_some_and(|l| l.started_by == target.id)
-        {
+        if caller.meta().subsession.as_ref().is_some_and(|l| l.started_by == target.id) {
             return Ok(target);
         }
-        let mut link = target.read_meta(|m| m.subsession.clone());
+        let mut link = target.meta().subsession.clone();
         for _ in 0..=catalog().max_depth.max {
             let Some(l) = link else { break };
             if l.offered {
-                let name = target.read_meta(|m| m.name.clone());
+                let name = target.meta().name.clone();
                 return Err(refused(
                     "subsessions.person_started",
                     format!(
@@ -1121,7 +1114,7 @@ impl Hub {
         for s in order.iter().rev() {
             // A family prompt still queued would take a run slot later and open it again.
             self.withdraw_family_prompts(s, "closed");
-            if s.read_meta(|m| m.status) != SessionStatus::Closed {
+            if s.meta().status != SessionStatus::Closed {
                 let mut why = why.clone();
                 if s.id != target.id {
                     why.reason = Some(format!(
@@ -1211,7 +1204,7 @@ impl Hub {
     /// Secrets are masked (`secret_scan`) before the text is cut at
     /// `MAX_REPLY_CHARS`, so a cut never leaves a secret's head unmasked.
     pub fn last_reply(&self, s: &Session) -> Option<String> {
-        let last = s.read_meta(|m| m.last_seq);
+        let last = s.meta().last_seq;
         self.reply_between(s, last.saturating_sub(4000), last)
     }
 
@@ -1219,7 +1212,7 @@ impl Hub {
     /// reviewer response to the verdict parser, so it is masked but never
     /// truncated.
     pub(crate) fn last_reply_unbounded(&self, s: &Session) -> Option<String> {
-        let last = s.read_meta(|m| m.last_seq);
+        let last = s.meta().last_seq;
         // Read backwards in pages until this turn's start. A turn can emit more
         // than 4,000 update records, so the summary path's fixed tail is not
         // sufficient for a race verdict.
@@ -1276,7 +1269,7 @@ impl Hub {
 /// Extract and mask one turn's agent reply. `max_chars` is only applied to the
 /// normal session summary path; race callers pass `None` so a reviewer result
 /// remains valid JSON even when it is longer than the summary cap.
-pub(super) fn masked_reply(
+fn masked_reply(
     events: &[crate::store::EventRecord],
     upto: u64,
     max_chars: Option<usize>,
@@ -1330,6 +1323,6 @@ fn text_block(text: &str) -> Vec<Value> {
     vec![json!({"type": "text", "text": text})]
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "subsessions_reply_tests.rs"]
 mod reply_tests;

@@ -203,14 +203,14 @@ async fn rotated_subscription_survives_and_retries_a_failed_write() {
     let held = path.with_extension("stale.json");
     *fake.block_refresh_write.lock().unwrap() = Some(path.clone());
     let margin = super::LOCAL_MARGIN;
-    assert_eq!(service.grant(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
-    assert_eq!(service.grant(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
+    assert_eq!(service.token(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
+    assert_eq!(service.token(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
     std::fs::remove_dir(&path).unwrap();
     std::fs::rename(held, path).unwrap();
     assert_eq!(provider.read(&places.home, id).unwrap().unwrap().refresh_token, "fixture-stale");
-    assert_eq!(service.grant(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
+    assert_eq!(service.token(provider, &places.home, id, margin).await.unwrap().0, "fixture-fresh");
     assert_eq!(provider.read(&places.home, id).unwrap().unwrap().refresh_token, "fixture-rotated");
-    assert_eq!(service.grant(provider, &places.home, id, 3600).await.unwrap().0, "fixture-newest");
+    assert_eq!(service.token(provider, &places.home, id, 3600).await.unwrap().0, "fixture-newest");
     let calls = fake.calls.lock().unwrap();
     assert_eq!(calls.len(), 2);
     assert!(calls[0].contains("refresh_token=fixture-stale"));
@@ -247,7 +247,7 @@ async fn subscription_device_success_refresh_and_remove() {
                 .mode();
             assert_eq!(mode & 0o077, 0);
         }
-        let (access, expiry, _) = service.grant(provider, &places.home, &id, 300).await.unwrap();
+        let (access, expiry) = service.token(provider, &places.home, &id, 300).await.unwrap();
         if provider == Provider::Grok {
             assert_eq!(begun.url, "https://accounts.x.ai/oauth2/device");
             assert_eq!(access, "fixture-next");
@@ -436,7 +436,7 @@ async fn copilot_refusal_does_not_erase_a_newer_sign_in() {
     );
     assert!(!Provider::Copilot.signed_in(home.path(), id));
     assert!(matches!(
-        Service::default().grant(Provider::Copilot, home.path(), id, 0).await,
+        Service::default().token(Provider::Copilot, home.path(), id, 0).await,
         Err("signed_out")
     ));
 }

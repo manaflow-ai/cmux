@@ -156,7 +156,7 @@ fn detector_wake_streams_guard_each_client_transport_is_in_the_sdk_and_the_catal
     let mut reader = None;
     for transport in TRANSPORTS {
         let (writer, outbound) = captured_writer();
-        let client = mux.control_clients().register(transport, writer.clone());
+        let client = mux.control_clients.register(transport, writer.clone());
         if reader.is_none() {
             reader = Some((client, writer, outbound));
         }

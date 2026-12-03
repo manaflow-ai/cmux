@@ -2,7 +2,8 @@
 """Live check of splits that open the New Tab page (cmuxterm-hq#1829, cx-jfo7) on a running tagged cmux-next build.
 
 A person's Split Right or Down (Cmd-D) from a browser tab, the New Tab page, an agent chat or Home's
-Chief pane (cmux#36300: NEXT is GUI-first) opens the New Tab page in the new pane. A
+Chief pane (cmux#36300: NEXT is GUI-first) opens the New Tab page in the new pane, with an Open Tabs
+list of the workspace's tabs; picking one moves that tab into the new pane in the page's place. A
 terminal's split keeps the terminal. The user's default decides: with `tabs.newTabTemplate` set to
 Terminal, a person's split opens a terminal instead. Launch the app on a scratch config file
 (`--args --config-file PATH`): the script sets that key and restores it.
@@ -10,7 +11,8 @@ Terminal, a person's split opens a terminal instead. Launch the app on a scratch
 The script attaches to an app already running (a capture slot's `capture-host launch`, or a
 tagged build) through its debug socket. It opens workspaces and tabs with `action.run`, presses
 Cmd-D and Cmd-T as a person does (`debug.key`), counts panes and their tabs (`debug.tab_drag`
-`strips`), and asks whether the focused tab is the New Tab page (`debug.new_tab` `field`). It never
+`strips`), asks whether the focused tab is the New Tab page and reads its Open Tabs rows
+(`debug.new_tab` `field`), and clicks a row (`debug.new_tab` `open_tab`). It never
 launches or quits the app.
 
 Usage: split-new-tab-page-e2e.py --socket /tmp/cmux-debug-<tag>[-capslot<N>].sock [--out DIR]
@@ -129,17 +131,30 @@ def checks():
     row("Cmd-D on a terminal splits to a terminal", "two panes; the new one is not the New Tab page",
         f"panes {len(after)}; New Tab page {shown}", len(after) == 2 and shown is None)
 
-    # A browser tab's split opens the New Tab page in the new pane.
+    # A browser tab's split opens the New Tab page, listing the workspace's tabs.
     fresh_workspace()
+    terminal = labels(strips()[0])[0]
     print("openBrowser:", action("openBrowser", focus=True), flush=True)
     wait(lambda: len(labels(strips()[0])) == 2, 15)
     settle("the browser tab's title", read=lambda: labels(strips()[0]))
+    source = labels(strips()[0])
     after = split()
     shown = wait(page, 10)
-    row("Cmd-D on a browser tab opens the New Tab page in the new pane",
-        "two panes; the focused tab is the New Tab page",
+    listed = (shown or {}).get("open_tabs") or []
+    row("Cmd-D on a browser tab opens the New Tab page in the new pane, with Open Tabs",
+        f"two panes; the focused tab is the New Tab page listing {source}",
         f"panes {[labels(s) for s in after]}; New Tab page {shown}",
-        len(after) == 2 and shown is not None)
+        len(after) == 2 and shown is not None and len(listed) >= 2)
+
+    # Picking an Open Tabs row moves that tab into the page's pane, in the page's place.
+    index = next((i for i, title in enumerate(listed) if title and (title in terminal or terminal in title)), 0)
+    print("open_tab:", rpc("debug.new_tab", {"action": "open_tab", "index": index}), flush=True)
+    moved = wait(lambda: (lambda s: s if len(s) == 2 and all(len(labels(x)) == 1 for x in s) and page() is None else None)(strips()), 10)
+    final = [labels(s) for s in strips()]
+    row("Open Tabs moves the picked tab into the new pane and closes the page",
+        "two panes of one tab each; the moved terminal shown; no New Tab page",
+        f"picked {listed[index] if index < len(listed) else None}; panes {final}; New Tab page {page()}",
+        bool(moved) and shown is not None)
 
     # The New Tab page's own split opens another New Tab page.
     fresh_workspace()
@@ -150,7 +165,7 @@ def checks():
     row("Cmd-D on the New Tab page opens the New Tab page in the new pane",
         "Cmd-T showed the page; two panes; the new one is the New Tab page",
         f"Cmd-T page {opened is not None}; panes {[labels(s) for s in after]}; New Tab page {shown}",
-        opened is not None and len(after) == 2 and shown is not None)
+        opened is not None and len(after) == 2 and shown is not None and bool(shown.get("open_tabs")))
     rpc("debug.window_snapshot", {"path": os.path.join(opts.out, "split-new-tab-page.png")})
 
     # An agent chat's split opens the New Tab page too (in the chat dock's strip: the dock never splits).

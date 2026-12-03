@@ -171,12 +171,9 @@ def target(name: str, folder: Path, out: Path) -> None:
     repeat_contract_ready = count is not None and discovered <= intended
     if count is not None and not discovered <= intended:
         errors.append("repeat artifacts outside requested count")
-    # A latency-only target (its `caps` verb; iphone-sim) runs no window or OCR repeats, so the requested
-    # count is not owed by it: looping over it named "window N: no numbers" and "ocr N: no result" for
-    # every repeat, set ok false, and the run exited 5 with its latency measured (screen-stream-eval run
-    # 46254661443: key 86.5 ms p50, n 200, judged "no successful measured target").
+    reps = sorted(discovered | intended)
+    # A latency-only target (its `caps` verb; iphone-sim) runs no window or OCR repeats.
     latency_only = (folder / "latency-only").exists()
-    reps = [] if latency_only else sorted(discovered | intended)
     per_rep, ocrs, extras = [], [], []
     video_requested = (folder / "video-requested.json").exists()
     if video_requested and not repeat_contract_ready:

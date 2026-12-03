@@ -14,7 +14,7 @@
  *   bun scripts/cmux-next/zero-to-going.ts --documented                    # the counted steps only, no network
  *   bun scripts/cmux-next/zero-to-going.ts --backend staging --out DIR      # counted, and the Cloud part timed
  *   bun scripts/cmux-next/zero-to-going.ts --backend staging --model real   # the person's Claude login on the machine
- *   bun scripts/cmux-next/zero-to-going.ts --backend staging --model stub   # a made-up Claude login, the model stub answers
+ *   bun scripts/cmux-next/zero-to-going.ts --backend staging --model stub   # the Cloud part alone, by hand, never the headline
  *   bun scripts/cmux-next/zero-to-going.ts --backend staging --cleanup-tag zg-…  # a workflow's always() step
  *
  * A step is one of the kinds vm-hassle.ts counts: a command (typed by the person, or by the agent or Chief working
@@ -40,35 +40,26 @@
  *   real  the person who signs in to Claude on the machine: the login goes as the agent's launch credential, the
  *         transfer cloud-journey-prod.yml uses (CLAUDE_CODE_OAUTH_TOKEN, a `claude setup-token` login). It also
  *         writes the model tokens the two turns used, by model, from Claude Code's transcripts on the machine.
- *   stub  the person who signs in to Claude on the machine, answered by the Cloud journey's model stub on the machine
- *         (tests/fixtures/model-stub/model_stub.py): a made-up `claude setup-token` login goes as the agent's launch
- *         credential, the same transfer as real, and the stub's log must show every chat turn carrying it (SHA-256
- *         match, judgeStubCredentials); a miss fails the run. The workflow's second path (Leo, 2026-11-30: "honestly
- *         can't we just simulate the response tho"): no model latency, and its rows say "stubbed model".
+ *   stub  the Cloud journey's model stub on the machine: the Cloud part without model latency. By hand only; its
+ *         rows say "stubbed model" and are never the headline.
  *
  * Output: lines on stdout, and with --out DIR, zero-to-going.json ({meta, rows, steps, levels}) and summary.md (the
  * table and each level's steps). The machine this run made is deleted at the end, pass, fail or SIGTERM, by its
  * id; --cleanup-tag TAG deletes what a killed run with that tag left (machines named `zero to going auto TAG`).
  */
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   Api,
-  CREDENTIAL_PROCESSES_PROGRAM,
   type Exec,
-  GUEST_AGENT_AUTH_DIR,
   JOURNEY_STUB_SCRIPT,
   MODEL_STUB_PY,
   STACK,
-  STUB_BYPASS_PROGRAM,
-  claudeStubSettingsProgram,
-  credentialSeen,
   directExec,
   failedTurnWhy,
   http,
-  judgeStubCredentials,
   launchCredentialStartProgram,
   listAllMachines,
   passwordSignIn,
@@ -77,9 +68,6 @@ import {
   runPreclaimChat,
   scrub,
   sleep,
-  stubRouteVerdict,
-  stubSettingsKeepDetail,
-  stubSettingsKeepProgram,
   validLogin,
   waitMachine,
   waitRunning,
@@ -360,10 +348,6 @@ type Ctx = {
   login: string;
   nonce: string;
   session: string;
-  /** --model stub: the stub's port on the machine, once it listens. */
-  stubPort?: string;
-  /** --model stub: why the made-up login was not proven to reach the agent (the stub's log by SHA-256); fails the run. */
-  credentialError?: string;
 };
 
 /** A timed route's answer: what it saw, and harness-only time (the stub's own start) left out of its ms. */
@@ -400,10 +384,7 @@ async function startStub(ctx: Ctx): Promise<string> {
       `for i in $(seq 50); do [ -s ${shq(ready)} ] && break; sleep 0.2; done; ` +
       `port=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' ${shq(ready)} 2>/dev/null); ` +
       `[ -n "$port" ] && curl -fsS -m 2 "http://127.0.0.1:$port/__stub/info" | grep -q ${shq(ctx.nonce)} || { echo stub-down; tail -5 ${shq(STUB_LOG)}.out; exit 1; }; ` +
-      // The Cloud journey's own settings program: the stub's base URL, its stamp (so a later writer that replaces the
-      // file is named), and the machine's Claude login marked its own. No placeholder key: the made-up login is the
-      // launch credential, and a settings.json key would outrank it (#67634).
-      `echo "@@port $port"; python3 - "$port" ${shq(GUEST_AGENT_AUTH_DIR)} <<'PY'\n${claudeStubSettingsProgram(false)}\nPY`,
+      `echo "@@port $port"; python3 - "$port" <<'PY'\nimport json, pathlib, sys\np = pathlib.Path('/home/cmux/.claude/settings.json')\np.parent.mkdir(parents=True, exist_ok=True)\nc = json.loads(p.read_text()) if p.exists() else {}\nc.setdefault('env', {})['ANTHROPIC_BASE_URL'] = 'http://127.0.0.1:' + sys.argv[1]\np.write_text(json.dumps(c))\nprint('stub-ready')\nPY`,
     60_000,
   );
   if (!r.stdout.includes("stub-ready")) throw new Error(`model stub: exit ${r.code} ${r.stdout.slice(-200)} ${r.stderr.slice(-200)}`);
@@ -419,13 +400,7 @@ async function awaitReply(ctx: Ctx): Promise<string> {
     const wait = /@@wait (\d+)/.exec(r.stdout)?.[1];
     last = r.stdout.replace(/@@wait \d+\n?/, "").trim();
     if (wait === "0" && last) return last;
-    if (wait && wait !== "0" && wait !== "3") {
-      const why = await failedTurnWhy(ctx.exec!, ctx.session, last);
-      if (ctx.model !== "stub") throw new Error(`acp wait exit ${wait}: ${why}`);
-      // A stub turn that errored: which route Claude took, and whether its process held the launch credential.
-      const facts = await ctx.exec!(STUB_BYPASS_PROGRAM).then((x) => x.stdout.trim().replace(/\n/g, "; ").slice(0, 1100), () => "");
-      throw new Error(`acp wait exit ${wait}: ${why}; ${stubRouteVerdict(facts, true)}; ${facts || "route facts unread"}`);
-    }
+    if (wait && wait !== "0" && wait !== "3") throw new Error(`acp wait exit ${wait}: ${await failedTurnWhy(ctx.exec!, ctx.session, last)}`);
   }
   throw new Error(`no reply within ${REPLY_BUDGET_MS / 1000} s; last: ${last.slice(-200)}`);
 }
@@ -440,32 +415,6 @@ function checkStubReply(ctx: Ctx, last: string, tool: boolean): void {
   if (ctx.model !== "stub") return;
   const want = tool ? `Stub reply ${ctx.nonce}. The tool printed ${ctx.nonce}-tool` : `Stub reply ${ctx.nonce}.`;
   if (!last.includes(want)) throw new Error(`the reply does not carry the stub's nonce: ${last.slice(-200)}`);
-}
-
-/**
- * With the stub, the proof that the person's Claude login reaches the agent: every chat turn the stub logged carries the
- * made-up login the start passed as its launch credential (the stub logs each request's credential SHA-256, never the
- * value), judged by the Cloud journey's own rule. Returns the detail; a miss is recorded on ctx and fails the run.
- */
-async function checkStubCredential(ctx: Ctx): Promise<string> {
-  if (ctx.model !== "stub") return "";
-  const r = await ctx.exec!(`cat ${shq(STUB_LOG)} 2>/dev/null`, 30_000);
-  const rows = r.stdout.split("\n").filter(Boolean).flatMap((l) => {
-    try {
-      return [JSON.parse(l)];
-    } catch {
-      return [];
-    }
-  });
-  const turns = rows.filter((x: any) => x.method === "POST" && String(x.path).startsWith("/v1/messages"));
-  const want = createHash("sha256").update(ctx.login).digest("hex");
-  const judged = judgeStubCredentials(turns, want, true);
-  if (judged.error) {
-    const procs = (await ctx.exec!(CREDENTIAL_PROCESSES_PROGRAM).catch(() => null))?.stdout.replace(/\n/g, "; ").slice(0, 900) ?? "unread";
-    ctx.credentialError = `${judged.error} (the login did not reach Claude): ${credentialSeen(turns, want)} (processes: ${procs})`;
-    throw new Error(ctx.credentialError);
-  }
-  return `; ${judged.detail}`;
 }
 
 /**
@@ -497,7 +446,6 @@ async function chatOp(ctx: Ctx): Promise<OpResult> {
   if (ctx.model === "stub") {
     const s0 = Date.now();
     const port = await startStub(ctx);
-    ctx.stubPort = port;
     harnessMs = Date.now() - s0;
     stubNote = `; the stub's start (${harnessMs} ms, 127.0.0.1:${port}) is harness time, left out`;
   }
@@ -507,14 +455,6 @@ async function chatOp(ctx: Ctx): Promise<OpResult> {
     const recovery = recoverySteps();
     if (chat.replyMs === null) throw new Error(`refused: ${chat.replyNotJudged}. To recover: ${recovery.length} more steps, ${recovery.filter((s) => s.by === "person").length} by the person. Before it: running ${runningMs} ms, first exec ${execMs} ms, agent start ${chat.chatMs} ms`);
     return { detail: `${ctx.machine}: running ${runningMs} ms, first exec ${execMs} ms, agent start ${chat.chatMs} ms, first reply ${chat.replyMs} ms after the send (${MODEL_LABEL.none})` };
-  }
-  if (ctx.model === "stub" && ctx.stubPort) {
-    // Incident hosted#1677: a daemon restart can rewrite settings.json between the stub's start and the agent's.
-    const k0 = Date.now();
-    const kept = stubSettingsKeepDetail((await ctx.exec(stubSettingsKeepProgram(ctx.stubPort, false), 60_000)).stdout, ctx.stubPort);
-    harnessMs += Date.now() - k0;
-    if (!kept.ok) throw new Error(kept.detail);
-    if (!kept.detail.startsWith("settings.json still")) stubNote += `; ${kept.detail}`;
   }
   const a0 = Date.now();
   // A machine can answer its first exec before its agent daemon listens: that start says so and is asked again,
@@ -534,9 +474,8 @@ async function chatOp(ctx: Ctx): Promise<OpResult> {
   const last = await awaitReply(ctx);
   checkStubReply(ctx, last, true);
   const replyMs = Date.now() - s1;
-  const cred = await checkStubCredential(ctx);
   return {
-    detail: `${ctx.machine}: running ${runningMs} ms, first exec ${execMs} ms, agent start ${agentMs} ms, first reply ${replyMs} ms after the send (${MODEL_LABEL[ctx.model]})${stubNote}${cred}: ${last.slice(0, 100)}`,
+    detail: `${ctx.machine}: running ${runningMs} ms, first exec ${execMs} ms, agent start ${agentMs} ms, first reply ${replyMs} ms after the send (${MODEL_LABEL[ctx.model]})${stubNote}: ${last.slice(0, 100)}`,
     harnessMs,
   };
 }
@@ -565,9 +504,7 @@ async function sendOp(ctx: Ctx): Promise<OpResult> {
   }
   const last = await awaitReply(ctx);
   checkStubReply(ctx, last, false);
-  const ms = Date.now() - t0;
-  const cred = await checkStubCredential(ctx);
-  return { detail: `reply ${ms} ms after the send (${MODEL_LABEL[ctx.model]})${cred}: ${last.slice(0, 100)}` };
+  return { detail: `reply ${Date.now() - t0} ms after the send (${MODEL_LABEL[ctx.model]}): ${last.slice(0, 100)}` };
 }
 
 async function cleanupMachine(ctx: Ctx, log: (s: string) => void): Promise<string[]> {
@@ -708,13 +645,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
   }
   const md = write(outDir, timings, meta);
   console.log(md);
-  // A measurement, not a gate: a failed route is in the table. Two things fail the run: a machine left behind, and on
-  // the stub the made-up login not proven to reach the agent, or no reply to judge it by.
-  if (model === "stub") {
-    const proven = !ctx.credentialError && timings.some((t) => t.ops === "chat" && t.status === "pass");
-    if (!proven) console.log(`FAIL: the made-up Claude login was not proven to reach the agent: ${ctx.credentialError ?? "no first reply from the stub to judge"}`);
-    if (!proven) return 1;
-  }
+  // A measurement, not a gate: a failed route is in the table; only a machine left behind fails the run.
   return failedCleanup.length ? 1 : 0;
 }
 

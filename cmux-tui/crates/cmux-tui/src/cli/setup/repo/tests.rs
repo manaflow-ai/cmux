@@ -13,9 +13,9 @@ use serde_json::{Value, json};
 
 use super::super::super::OutputMode;
 use super::{
-    Apps, Checkout, Failure, Request, bounded_output, card_text, fetch_from, gallery, git, inert,
-    install_as, install_link, order, parse, preview, reload, remove, set_on, stepped, swap,
-    undo_redo, update, variant,
+    Apps, Checkout, Failure, Request, card_text, fetch_from, gallery, inert, install_as,
+    install_link, order, parse, preview, reload, remove, set_on, stepped, swap, undo_redo, update,
+    variant,
 };
 
 /// Installs `text` under its own id, as `cmux setup install TEXT` does.
@@ -652,12 +652,11 @@ fn an_empty_machine_gets_every_look_and_no_stack() {
     assert_eq!(
         looks[0],
         json!({
-            "id": "manaflow-ai/codex-profile",
-            "name": "Codex",
-            "tagline": "Like Codex.",
-            "repo": "github.com/manaflow-ai/cmux/examples/looks/codex/profile@feat-cmux-next",
-            "tags": ["chat", "sidebar", "new-tab"],
-            "traits": ["Light", "Round corners"],
+            "id": "manaflow-ai/studio-look",
+            "name": "Studio",
+            "tagline": "Dark and compact, made for long agent chats.",
+            "repo": "github.com/manaflow-ai/cmux-studio-look",
+            "tags": ["chat", "dark", "sidebar"],
             "installed": null,
         })
     );
@@ -711,26 +710,27 @@ fn a_preview_is_fetched_once_kept_a_day_and_falls_back_file_by_file() {
         Ok(url.ends_with("screenshots/chat.png").then(|| PNG.to_vec()))
     };
     let now = 1_000_000;
-    let first = preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut get, now).unwrap();
+    let first =
+        preview(&customize, "manaflow-ai/studio-look", Scheme::Dark, &mut get, now).unwrap();
     assert_eq!(first["path"], "screenshots/chat.png");
     assert_eq!(first["cached"], json!(false));
     assert_eq!(first["scheme"], "dark");
-    assert_eq!(first["id"], "manaflow-ai/paper-look");
+    assert_eq!(first["id"], "manaflow-ai/studio-look");
     assert_eq!(first["dataUrl"], "data:image/png;base64,iVBORw0KGgppbWFnZQ==");
     assert_eq!(
         *asked.borrow(),
         [
-            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/preview/golden-dark.png",
-            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/preview/golden-light.png",
-            "https://raw.githubusercontent.com/manaflow-ai/cmux-paper-look/HEAD/screenshots/chat.png",
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-studio-look/HEAD/preview/golden-dark.png",
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-studio-look/HEAD/preview/golden-light.png",
+            "https://raw.githubusercontent.com/manaflow-ai/cmux-studio-look/HEAD/screenshots/chat.png",
         ]
     );
-    assert!(root.path().join("state/looks/previews/manaflow-ai-paper-look/dark.png").is_file());
+    assert!(root.path().join("state/looks/previews/manaflow-ai-studio-look/dark.png").is_file());
     // By its repo too, from the cache, without a request.
     asked.borrow_mut().clear();
     let again = preview(
         &customize,
-        "https://github.com/manaflow-ai/cmux-paper-look",
+        "https://github.com/manaflow-ai/cmux-studio-look",
         Scheme::Dark,
         &mut get,
         now + 1000,
@@ -742,7 +742,7 @@ fn a_preview_is_fetched_once_kept_a_day_and_falls_back_file_by_file() {
     );
     assert!(asked.borrow().is_empty());
     // A day on, it is fetched again.
-    preview(&customize, "manaflow-ai/paper-look", Scheme::Dark, &mut get, now + 86_400_000)
+    preview(&customize, "manaflow-ai/studio-look", Scheme::Dark, &mut get, now + 86_400_000)
         .unwrap();
     assert_eq!(asked.borrow().len(), 3);
 }
@@ -759,7 +759,7 @@ fn a_repo_with_no_preview_is_refused_and_that_is_kept_too() {
     };
     for _ in 0..2 {
         let Err(failure) =
-            preview(&customize, "manaflow-ai/paper-look", Scheme::Light, &mut get, 5)
+            preview(&customize, "manaflow-ai/studio-look", Scheme::Light, &mut get, 5)
         else {
             panic!()
         };
@@ -852,45 +852,6 @@ fn a_setup_in_a_folder_of_a_big_repo_fetches_only_that_folder() {
     )
     .unwrap();
     assert!(whole.dir.join("app/big.bin").is_file());
-}
-
-/// The keychain dialog on a fleet Mac (walk 46308249129, cmux10s) sat over the looks flow while
-/// its install never wrote `appearance.themeFile`: a git that waits must end, and say why.
-#[cfg(unix)]
-#[test]
-fn a_command_past_its_bound_ends_and_says_so() {
-    let started = std::time::Instant::now();
-    let mut command = cmux_process::Command::new("sh");
-    // The child it starts (as git starts git-remote-https) holds the pipes too.
-    command.args(["-c", "sleep 30 & sleep 30"]);
-    let answer = bounded_output(&mut command, std::time::Duration::from_millis(300));
-    assert_eq!(answer, Err("did not finish within 0 s".to_owned()));
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
-
-    let mut quick = cmux_process::Command::new("sh");
-    quick.args(["-c", "echo out; echo err >&2"]);
-    assert_eq!(bounded_output(&mut quick, std::time::Duration::from_secs(10)), Ok("out".into()));
-    let mut failing = cmux_process::Command::new("sh");
-    failing.args(["-c", "echo out; echo why >&2; exit 3"]);
-    assert_eq!(bounded_output(&mut failing, std::time::Duration::from_secs(10)), Err("why".into()));
-}
-
-/// A setup's git reads none of the person's git config: no credential helper (a keychain), no
-/// URL rewrite, nothing handed down in the environment.
-#[test]
-fn a_setup_fetch_reads_no_git_config_of_the_computer() {
-    let root = tempfile::tempdir().unwrap();
-    sh_git(root.path(), &["init", "-q"]);
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-    let listed = git(root.path(), &[], &["config", "--list", "--show-scope"], deadline).unwrap();
-    let outside: Vec<&str> = listed
-        .lines()
-        .filter(|line| !line.starts_with("local\t") && !line.starts_with("command\t"))
-        .collect();
-    assert!(outside.is_empty(), "config from outside the setup: {outside:?}");
-    let helpers: Vec<&str> =
-        listed.lines().filter(|line| line.contains("credential.helper=")).collect();
-    assert_eq!(helpers, ["command\tcredential.helper="], "{listed}");
 }
 
 /// A world whose looks are folders on this computer: a fetch is a bug.

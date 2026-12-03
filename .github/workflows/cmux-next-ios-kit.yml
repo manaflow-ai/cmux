@@ -52,8 +52,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
+  # Temporary REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh, fetched at a fixed commit when the checkout has no copy).
+  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; if [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; } && [ "$(date -u +%Y%m%d%H)" -lt 2026112300 ]; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/27647ffd3ae838c63be28ca3e5883dcd68c34518/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
 
 jobs:
   # Pick an idle owned Mac with an iOS simulator, then fall back to Blacksmith
@@ -62,7 +62,7 @@ jobs:
   runner:
     if: ${{ (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') }}
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-fleet-linux-x64' }} # frozen-label: credentialed job, frozen to today's label
     timeout-minutes: 5
     permissions:
       contents: read
@@ -96,8 +96,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           # Queue, job and capacity-snapshot reads use this App's quota.
           permission-actions: read
@@ -109,8 +109,8 @@ jobs:
         timeout-minutes: 1
         uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
         with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID || vars.GLAEDA_ROUTE_APP_ID }}
-          private-key: ${{ vars.CMUX_BOT_APP_ID != '' && secrets.CMUX_BOT_APP_KEY || secrets.GLAEDA_ROUTE_APP_KEY }}
+          app-id: ${{ vars.GLAEDA_ROUTE_APP_ID }}
+          private-key: ${{ secrets.GLAEDA_ROUTE_APP_KEY }}
           permission-administration: read
           permission-actions: read
       - name: Pick the macOS pool
@@ -123,7 +123,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
           ROUTE_TOKEN: ${{ steps.route-token.outputs.token || steps.route-token-repo.outputs.token }}
           FORK_PULL_REQUEST: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository }}
-          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
+          RUNNER_VARIABLE: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || vars.MACOS_RUNNER_TESTS || vars.MACOS_RUNNER_IOS }}
           IOS_OWNED: ${{ vars.CI_IOS_OWNED }}
           POOL_OWNED: ${{ vars.CI_PR_POOL_OWNED }}
           OWNED_SLOTS: ${{ vars.CI_OWNED_POOL_SLOTS }}
@@ -154,7 +154,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-${{ steps.pool.outputs.label }}
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
       - name: Upload the simulator capacity marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -162,7 +162,7 @@ jobs:
         with:
           name: macos-pool-persistent-${{ github.run_id }}-${{ github.run_attempt }}-1-glaeda-ios-sim
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
       - name: Upload the owned-pool watch marker
         if: steps.marker.outputs.path != ''
         continue-on-error: true
@@ -170,7 +170,7 @@ jobs:
         with:
           name: owned-pool-watch
           path: ${{ steps.marker.outputs.path }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
 
       # Same-tree reuse: a pass of kit-tests on this exact merge tree and workflow file (a re-push of the same
       # tree, a reopen, a re-run) is not run again; the Mac is never taken. The key is the merge commit's tree,
@@ -215,7 +215,7 @@ jobs:
       lint_result: ${{ steps.scan.outcome }}
     permissions:
       contents: read
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-4vcpu-ubuntu-2404' || 'cmux-linux' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -307,7 +307,7 @@ jobs:
         with:
           name: cmux-next-ios-link-ffi-xcframework
           path: cmux-next-ios/CmuxMobileKit/Frameworks/CmuxMobileLinkFFI.xcframework
-          retention-days: 3  # retention-class: report
+          retention-days: 1
           if-no-files-found: error
 
   # The kit's iOS simulator test build (what kit-tests' sim-pack step builds on a Mac) on the build fleet, from a
@@ -364,16 +364,14 @@ jobs:
           # Not kit-sim-products-*: that is the build the pool runs, which kit-tests uploads.
           name: kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.build.outputs.out }}
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           compression-level: 0
           if-no-files-found: error
 
       # Shadow only: the same pool suite as the Mac's products get (kit-sim-pool, the in-job submit), on these
       # products. Advisory: it never fails the run.
-      # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first. Off the tailnet it
-      # submits by OIDC to the controller's public route (reach=public, scripts/ci/ios_sim_public.py), except on a
-      # pull request: the token's commit is then the merge commit, not the head these products were built from. On a
-      # no it is left out with a notice (it is advisory; kit-sim-pool covers the run the pool judges).
+      # cmux-linux is also served by GCP pool runners off the tailnet: the shadow run asks first and, on a no, is left
+      # out with a notice (it is advisory; kit-sim-pool's owned-Mac submit covers the run the pool judges).
       - name: Does this runner reach the controller
         id: reach
         if: steps.upload.outcome == 'success' && (vars.CMUX_IOS_KIT_SIM_FLEET || 'shadow') == 'shadow'
@@ -383,12 +381,11 @@ jobs:
 
       - name: Fleet pool run on the fleet's build (shadow)
         id: pool
-        if: steps.reach.outputs.reach == 'yes' || (steps.reach.outputs.reach == 'public' && github.event_name != 'pull_request')
+        if: steps.reach.outputs.reach == 'yes'
         continue-on-error: true
         timeout-minutes: 50
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          REACH: ${{ steps.reach.outputs.reach }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           PRODUCTS: ${{ github.run_id }}/kit-sim-fleet-products-${{ github.run_id }}-${{ github.run_attempt }}
           LABEL: fleet pool on the build fleet's build (shadow)
@@ -403,12 +400,11 @@ jobs:
     # "if 80% of code doesn't have a way of having a proper pr in the hour, then our fucking codebase is not good enough").
     # Also skipped before it takes a Mac when it already passed on this tree (the runner job's same-tree decision).
     if: ${{ !cancelled() && needs.runner.result == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') && !fromJSON(needs.runner.outputs.same_tree || '{}')['kit-tests'].reuse }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-6vcpu-macos-26' || fromJSON(github.run_attempt > 1 && contains(fromJSON('["github-actions[bot]","cmux-bot[bot]"]'), github.triggering_actor) && needs.runner.outputs.retry_runs_on || needs.runner.outputs.runs_on) }}
     timeout-minutes: 60
     permissions:
       contents: read
       actions: read  # the fleet-built xcframework: this run's jobs and artifacts
-      id-token: write  # sim-supply off the tailnet asks the controller's public route (scripts/ci/ios_sim_public.py)
     outputs:
       # kit-sim-pool reads this through needs, with no jobs API poll (its poll 403ed every minute, run 45826673120).
       sim_uploaded: ${{ steps.sim-products.outputs.ready == 'true' }}
@@ -640,7 +636,7 @@ jobs:
         with:
           name: kit-sim-products-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/kit-sim-products
-          retention-days: 1  # retention-class: handoff
+          retention-days: 1
           compression-level: 0
 
       # The build the pool runs: the build fleet's artifact on a hit, else the Mac's upload above.
@@ -684,7 +680,19 @@ jobs:
           [[ -n "$CONTROLLER" ]] || { echo "no CMUX_FLEET_CONTROLLER variable"; exit 1; }
           client="$RUNNER_TEMP/fleet-client"
           mkdir -p "$client" "$RUNNER_TEMP/sim-linux"
-          python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$client" "$CONTROLLER"
+          curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$client/manifest.json"
+          python3 - "$client" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
           # The test targets the pool run leaves out: the ones skipped everywhere, and with "on" the bundles that stay
           # on the Mac (scripts/ci/ios_sim_bundles.py). Exit 3: every bundle stays on the Mac, so nothing is submitted.
           skip_file="$RUNNER_TEMP/sim-linux/skips"
@@ -803,7 +811,7 @@ jobs:
           name: kit-sim-linux-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sim-linux/result.tgz
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       - name: Fleet pool verdict
         if: ${{ !cancelled() && (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.sim-linux.outputs.verdict == 'fail' }}
@@ -874,10 +882,21 @@ jobs:
           # A red macOS test step skips the simulator test step above, and with it the
           # simulator choice: the bench then picks its own, so its numbers never go missing.
           if [[ -z "$UDID" ]]; then
-            UDID="$(python3 -I ../../scripts/ci/ios_sim_udid.py)"
+            UDID="$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          found = sorted(
+              (runtime, device["udid"])
+              for runtime, items in devices.items()
+              if ".SimRuntime.iOS-26" in runtime
+              for device in items
+              if device["name"].startswith("iPhone")
+          )
+          print(found[-1][1] if found else "")
+          ')"
           fi
           if [[ -z "$UDID" ]]; then
-            echo "::error::no available iPhone simulator on this runner" >&2
+            echo "::error::no available iOS 26 iPhone simulator on this runner" >&2
             exit 1
           fi
           # The build/test split (scripts/ci/ios-kit-sim-mac-test.sh): with the pool build's products in this
@@ -885,7 +904,7 @@ jobs:
           # target graph (197 s of the step on base run 46148625284). Without them (no pool build, or it failed on a
           # neighbour's compile error) the bench builds only its own target, as CMUX_MOBILE_KIT_TEST_TARGETS says.
           derived="${CMUX_DERIVED_DATA_SLOT:-$RUNNER_TEMP/dd-ios-sim}"
-          action="test"
+          action=test
           if [[ "$KIT_SIM_PREBUILT" == success ]] && compgen -G "$derived/Build/Products/*.xctestrun" >/dev/null; then
             action=test-without-building
           fi
@@ -947,7 +966,7 @@ jobs:
           name: instant-perf-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/instant-perf/*.jsonl
           if-no-files-found: warn
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       # A sampled audit of a same-tree hit ran in full and went red: the receipt it contradicts is named.
       - name: Same-tree audit
@@ -975,11 +994,8 @@ jobs:
   # controller (a tailnet peer), and reports the pool's verdict and seconds next to the Mac simulator step's.
   # Advisory in "shadow". `cmux-linux` is also served by GCP pool runners (cmux-runner-pool-s1a-*) that are not on the
   # tailnet: there the submit timed out after 3 x 30 s and read "the controller did not answer" (run 45912028627). So
-  # the job asks first (`kit_sim_fleet.sh reach`, 2 x 5 s). Off the tailnet this runner submits by OIDC to the
-  # controller's public route (reach=public: https://gh-events.cmux.com/github/ios-sim, audience cmux-ios-sim,
-  # scripts/ci/ios_sim_public.py), so no Mac is held to submit. Only a runner with neither route (reach=no) hands the
-  # submit to kit-sim-pool-mac, the fallback (cmuxterm-hq docs/handbook/unreachable-from-here-read-as-down.md).
-  # Leo, 2026-11-28: "aren't they on yet? They need to be on, and they need to be serving all of these things."
+  # the job asks first (`kit_sim_fleet.sh reach`, 2 x 5 s), and on a no kit-sim-pool-mac submits from an owned Mac,
+  # which is on the tailnet (cmuxterm-hq docs/handbook/unreachable-from-here-read-as-down.md).
   kit-sim-pool:
     needs: [runner, kit-tests]
     name: CmuxMobileKit iOS simulator tests (fleet pool)
@@ -988,7 +1004,6 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      id-token: write  # off the tailnet the public route reads the repository, commit and run from this job's OIDC token
     outputs:
       reach: ${{ steps.reach.outputs.reach }}
       products: ${{ steps.wait.outputs.products }}
@@ -1020,11 +1035,10 @@ jobs:
 
       - name: Fleet pool run
         id: pool
-        if: ${{ steps.reach.outputs.reach == 'yes' || steps.reach.outputs.reach == 'public' }}
+        if: ${{ steps.reach.outputs.reach == 'yes' }}
         timeout-minutes: 50
         env:
           CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
-          REACH: ${{ steps.reach.outputs.reach }}
           HEAD_SHA: ${{ github.sha }}
           PRODUCTS: ${{ steps.wait.outputs.products }}
           LABEL: fleet pool
@@ -1040,7 +1054,7 @@ jobs:
           name: kit-sim-linux-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sim-linux/result.tgz
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       - name: Fleet pool verdict
         if: ${{ (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.pool.outputs.verdict == 'fail' }}
@@ -1048,8 +1062,7 @@ jobs:
           echo "::error title=iOS simulator tests::the fleet pool ran the simulator tests and some failed (Fleet pool run step)"
           exit 1
 
-  # kit-sim-pool's submit from an owned Mac, the fallback: only when its runner reached neither the controller nor its
-  # public route (reach=no; a public route that answers submits from kit-sim-pool's own runner). The owned Macs
+  # kit-sim-pool's submit from an owned Mac, only when its runner had no route to the controller. The owned Macs
   # (cmux-mac, not vars.CI_OVERFLOW_MAC: its overflow is a Blacksmith Mac, also off the tailnet) are tailnet peers, as
   # kit-tests' in-job submit already relies on. The job only submits and waits on the pool; it builds nothing.
   kit-sim-pool-mac:
@@ -1086,7 +1099,7 @@ jobs:
           name: kit-sim-linux-result-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/sim-linux/result.tgz
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 3
 
       - name: Fleet pool verdict
         if: ${{ (vars.CMUX_IOS_SIM_LINUX || 'shadow') == 'on' && steps.pool.outputs.verdict == 'fail' }}

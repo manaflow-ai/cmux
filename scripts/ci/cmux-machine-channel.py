@@ -107,9 +107,7 @@ way, every step held on an `update-failed` in either ring. The inventory may cou
 
 `first-pct` is the fast-head rule: the channel moves on every merge, so a new commit starts at the share its
 predecessor reached (never under --first) when the predecessor's inventory shows machines on it and no
-`update-failed`, else at --first; the same commit keeps its own share. With the internal ring on, only the internal
-share inherits (and not from a one-ring file); the customer share of a new commit starts at --first
-(--internal-ring), so customers wait for each build's internal 100%. .github/workflows/cmux-machine-channel.yml
+`update-failed`, else at --first; the same commit keeps its own share. .github/workflows/cmux-machine-channel.yml
 asks it only when vars.CLOUD_MACHINE_FIRST_PCT is set (unset: no rollout field, every machine, as before), and
 .github/workflows/cloud-machine-rollout-step.yml runs `step` on a schedule behind the same variable.
 
@@ -538,14 +536,6 @@ def any_ring_failed(inventory):
                if isinstance(c, dict) and is_count(c.get("update_failed")))
 
 
-def turns_lost(inventory):
-    """The turns the commit's swaps cut (cmux-platform census rollout `turns_lost`, from each machine's updater
-    `swapped.turns_lost`); 0 when the inventory names none (a census from before the field). A graceful update cuts
-    none, so any is held like an update-failed: the build does not widen past the machines it already cut."""
-    value = inventory.get("turns_lost")
-    return value if is_count(value) else 0
-
-
 def hold(reason):
     print(f"cmux-machine-channel: step holds: {reason}", file=sys.stderr)
     return HOLD
@@ -577,8 +567,6 @@ def step(args):
         return hold(f"the inventory's counts are not counts: {counts}")
     if counts["update_failed"]:
         return hold(f"{counts['update_failed']} update-failed on {current['commit'][:12]} at {pct}%")
-    if turns_lost(inventory):
-        return hold(f"{turns_lost(inventory)} turns lost to the update to {current['commit'][:12]} at {pct}%")
     if counts["updated"] < args.min_updated:
         return hold(f"{counts['updated']} of the {args.min_updated} machines needed run {current['commit'][:12]} at {pct}%")
     now = int(args.now if args.now is not None else time.time())
@@ -613,9 +601,6 @@ def step_rings(args, current, customer, internal):
     failed = max(totals["update_failed"], any_ring_failed(inventory))
     if failed:
         return hold(f"{failed} update-failed on {commit} at {internal}% internal, {customer}% customer")
-    if turns_lost(inventory):
-        return hold(f"{turns_lost(inventory)} turns lost to the update to {commit} at {internal}% internal, "
-                    f"{customer}% customer")
     # The customer ring leaves 0 on the internal ring's evidence; past 0 it gates on its own machines.
     gate = "internal" if ring == "internal" or customer == 0 else "customer"
     updated = ring_counts(inventory, gate)["updated"]
@@ -675,18 +660,10 @@ def first_pct(args):
                 counts = [ring["updated"], max(counts[1], any_ring_failed(inventory))]
             if current.get("commit") == args.commit:
                 pct, why = reached, "this build's own share"
-            elif args.ring == "customer" and args.internal_ring:
-                # Internal-first: customers take a build only after the internal ring reached 100% on it (step).
-                why = "with the internal ring, customers wait for each build's internal 100%"
-            elif args.ring == "internal" and internal_pct(current) is None:
-                # A one-ring file's share is no evidence for the internal ring: it starts at its first share.
-                why = f"{str(current.get('commit'))[:12]} has no internal ring"
             elif inventory.get("commit") != current.get("commit") or not counted:
                 why = f"no inventory of {str(current.get('commit'))[:12]}"
             elif counts[1]:
                 why = f"{counts[1]} update-failed on {current['commit'][:12]}"
-            elif turns_lost(inventory):
-                why = f"{turns_lost(inventory)} turns lost to the update to {current['commit'][:12]}"
             elif counts[0] < args.min_updated:
                 why = f"{counts[0]} of the {args.min_updated} machines needed run {current['commit'][:12]}"
             else:
@@ -773,8 +750,6 @@ def main(argv):
     fp.add_argument("--current", help="the channel's current signed file; missing starts at --first")
     fp.add_argument("--inventory", help="the version inventory of the current file's commit")
     fp.add_argument("--min-updated", type=int, default=1)
-    fp.add_argument("--internal-ring", action="store_true",
-                    help="--ring customer with the internal ring on: a new build starts at --first, never inherited")
     fp.add_argument("--ring", choices=("customer", "internal"), default="customer",
                     help="the ring whose share to inherit (internal: rollout.rings.internal.pct)")
     a = sub.add_parser("alias", help="the release.json payload of a commit that shares a published tree")

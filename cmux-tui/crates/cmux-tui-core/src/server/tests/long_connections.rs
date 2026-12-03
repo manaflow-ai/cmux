@@ -192,11 +192,11 @@ fn at_the_bound_a_loopback_open_names_the_long_limit_and_not_its_own() {
     let _long = fill_long_lane(&connections);
     let permit = claim_terminal_connection_from(&connections, 1).expect("a short slot");
     let (writer, outbound) = writer_of(&permit);
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let target = loopback_forward::classify_target("127.0.0.1").unwrap();
-    assert!(mux.control_clients().loopback.reserve_for_test(client, 1));
+    assert!(mux.control_clients.loopback.reserve_for_test(client, 1));
     loopback_forward::open_for_test(&mux, client, 1, port, target, &writer);
 
     let refused = pop_json(&outbound);
@@ -207,7 +207,7 @@ fn at_the_bound_a_loopback_open_names_the_long_limit_and_not_its_own() {
         refused["error"].as_str().is_some_and(|text| text.contains("limit 256")),
         "the refusal does not name the limit of the long connections: {refused}"
     );
-    assert_eq!(mux.control_clients().loopback.open_streams_for_test(), 0);
+    assert_eq!(mux.control_clients.loopback.open_streams_for_test(), 0);
     assert!(!permit.lease().is_long());
     assert_eq!(held(&connections), (1, LONG));
     assert!(disconnect_client(&mux, client, false));
@@ -306,7 +306,7 @@ fn at_the_bound_a_wait_and_an_event_stream_get_an_error_and_the_connection_goes_
     let connections = mux.connection_stats().clone();
     let permit = claim_terminal_connection_from(&connections, 1).expect("a short slot");
     let (writer, outbound) = writer_of(&permit);
-    let client = mux.control_clients().register(ClientTransport::Unix, writer.clone());
+    let client = mux.control_clients.register(ClientTransport::Unix, writer.clone());
     let scheduler =
         Arc::new(ConnectionSurfaceScheduler::new(mux.surface_operation_admission.clone()));
     let send = |id: &str, operation: &str, params: Value, idempotency_key: Option<&str>| {
@@ -380,7 +380,7 @@ fn at_the_bound_a_wait_and_an_event_stream_get_an_error_and_the_connection_goes_
         "the refusal does not name the limit: {refused}"
     );
     assert_eq!(
-        mux.control_clients().resource_wait_admission.active(),
+        mux.control_clients.resource_wait_admission.active(),
         0,
         "a wait refused at the bound took a wait worker"
     );

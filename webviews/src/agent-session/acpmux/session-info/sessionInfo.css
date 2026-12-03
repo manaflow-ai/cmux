@@ -171,11 +171,6 @@
   :is(.acpmux-thread, .acpmux-permission, .acpmux-composer, .acpmux-host-error, .acpmux-switch-notice) {
   padding-right: var(--cv-inset-end);
 }
-/* With `cmux.acpmux.rowInsetPx` the thread already ends at the column's end inset (conversation.css,
-   `.acpmux-spacer[data-row-inset-px] > .acpmux-thread`), so its padding stays 0. */
-.acpmux-shell[data-session-info-chat-placement="push"] > .acpmux-main .acpmux-spacer[data-row-inset-px] > .acpmux-thread {
-  padding-right: 0;
-}
 .acpmux-shell[data-session-info-chat-placement="push"]
   > .acpmux-main
   :is(
@@ -503,7 +498,7 @@
   display: contents;
 }
 .acpmux-session-info__body[data-layout="rules"] .acpmux-session-info-section {
-  padding: var(--ds-space-fixed-1) 0;
+  padding: 4px 0;
 }
 .acpmux-session-info__body[data-layout="rules"] > .acpmux-session-info-group .acpmux-session-info-section:not([data-section="environment"]) {
   border-top: var(--cmux-hairline, 0.5px) solid var(--agent-border);
@@ -649,7 +644,7 @@
   border-top-right-radius: var(--acpmux-session-info-card-radius);
 }
 .acpmux-session-info__body[data-layout="groups"] .acpmux-session-info-slot[data-run-start] {
-  margin-top: var(--ds-space-fixed-2);
+  margin-top: 8px;
 }
 .acpmux-session-info__body[data-layout="groups"] .acpmux-session-info-slot:last-child,
 .acpmux-session-info__body[data-layout="groups"] .acpmux-session-info-slot[data-run-end] {
@@ -1332,7 +1327,7 @@ button.acpmux-session-info-port:hover,
 .acpmux-session-info-breakdown__row {
   display: flex;
   justify-content: space-between;
-  gap: var(--ds-space-fixed-3);
+  gap: 12px;
 }
 /* Servers and Background tasks. */
 .acpmux-session-info-task,
@@ -1616,17 +1611,17 @@ button.acpmux-session-info-port:focus-visible {
 }
 .acpmux-session-info-scope[data-variant="crumb"] {
   height: 24px;
-  padding: 0 var(--ds-space-fixed-1);
+  padding: 0 4px;
 }
 .acpmux-session-info-scope__parent {
   flex: 0 1 auto;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   max-width: 50%;
   height: 22px;
-  padding: 0 var(--ds-space-fixed-1);
+  padding: 0 4px;
   border: 0;
   border-radius: var(--acpmux-session-info-row-radius);
   background: none;
@@ -1762,18 +1757,18 @@ button.acpmux-session-info-scope__parent:focus-visible {
 .acpmux-cloud-repository-popover {
   min-width: 260px;
   max-width: min(360px, calc(100vw - 32px));
-  padding: var(--ds-space-fixed-2);
+  padding: 8px;
 }
 .acpmux-cloud-repository-picker {
   display: grid;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-width: min(var(--acpmux-cloud-repository-width, 0px), 344px, calc(100vw - 48px));
 }
 .acpmux-cloud-repository-search {
   width: 100%;
   box-sizing: border-box;
   min-height: 28px;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 1px solid color-mix(in srgb, var(--agent-text) 18%, transparent);
   border-radius: 6px;
   color: var(--agent-text);
@@ -1797,9 +1792,9 @@ button.acpmux-session-info-scope__parent:focus-visible {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: var(--ds-space-fixed-2);
+  gap: 8px;
   min-height: 28px;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 0;
   border-radius: 5px;
   color: var(--agent-text);
@@ -1827,7 +1822,7 @@ button.acpmux-session-info-scope__parent:focus-visible {
 .acpmux-cloud-repository-progress,
 .acpmux-cloud-repository-empty,
 .acpmux-cloud-repository-error {
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   color: color-mix(in srgb, var(--agent-text) 65%, transparent);
   font-size: var(--text-detail);
 }
@@ -1836,7 +1831,7 @@ button.acpmux-session-info-scope__parent:focus-visible {
 }
 .acpmux-cloud-repository-connect {
   display: block;
-  padding: var(--ds-space-fixed-1) var(--ds-space-fixed-2);
+  padding: 4px 8px;
   border: 0;
   background: none;
   color: var(--accent-color);

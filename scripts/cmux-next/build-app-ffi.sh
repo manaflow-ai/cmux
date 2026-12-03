@@ -21,7 +21,7 @@
 # libraries rustc names for it, and -dead_strip. dsymutil keeps the symbol
 # names in the xcframework's dSYM before the library is stripped of them.
 #
-# Usage: build-app-ffi.sh [--list-exports | --list-headers]
+# Usage: build-app-ffi.sh [--list-exports]
 # Environment:
 #   CMUX_APP_FFI_ARCHS  macOS architectures, arm64 and/or x86_64 (default: host)
 #   CMUX_APP_FFI_OUT    output directory (default: cmux-tui/target/cmux-app-ffi)
@@ -86,11 +86,6 @@ list_exports() {
 }
 if [[ "${1:-}" == --list-exports ]]; then
   list_exports
-  exit
-fi
-# HEADER:MODULE per line, for the Linux parity check's header comparison.
-if [[ "${1:-}" == --list-headers ]]; then
-  printf '%s\n' "${headers_in[@]}"
   exit
 fi
 

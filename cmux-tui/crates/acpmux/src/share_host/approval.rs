@@ -84,11 +84,7 @@ impl TargetHub for cmux_hub_host::hub::Hub {
     }
 
     fn devices(&self) -> Result<Value, String> {
-        // Off the socket thread: a timeout or a cut-off answer is read again (`hub_read`).
-        super::hub_read::retry("device list", super::hub_read::BACKGROUND, || {
-            self.call("GET", "/v1/devices", None)
-        })
-        .map_err(|e| e.to_string())
+        self.call("GET", "/v1/devices", None).map_err(|e| e.to_string())
     }
 
     fn share_on(&self) -> Result<(), String> {
@@ -277,6 +273,6 @@ pub(crate) fn now_secs() -> u64 {
     cmux_hub_host::hub::now_ms() / 1000
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "approval_tests.rs"]
 mod tests;

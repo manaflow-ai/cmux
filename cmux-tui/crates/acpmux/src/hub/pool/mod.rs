@@ -116,14 +116,6 @@ pub(crate) struct PoolState {
     starting: StdMutex<HashMap<String, HostRecord>>,
     /// Keys whose session alone is over the RSS cap: never started again.
     oversize: StdMutex<std::collections::HashSet<PoolKey>>,
-    /// `session/new` claims waiting on a warming entry, by its key (`pool_claim`'s
-    /// `Take::Warming`). A pooled Claude Code a person's start already waits on skips its warm
-    /// call (`start.rs` `warm_claude`), and one under way stops being waited on when a claim
-    /// arrives (`claim_arrived`): the start would otherwise pay the warm call's API round trip,
-    /// up to `WARM_BOUND`, on top of the agent boot (run 46309451110: a warm `session_new` of
-    /// 7532 ms against 1.7 to 3.7 s cold).
-    claim_waits: StdMutex<HashMap<PoolKey, usize>>,
-    claim_arrived: Notify,
     /// The harness shapes `pool-spares.json` holds, read once on first use (`spare.rs`).
     spares: StdMutex<Option<Vec<spare::Remembered>>>,
     /// Held across a write of `pool-spares.json`, so the newest list is the one written.
@@ -160,8 +152,6 @@ impl PoolState {
             rss: StdMutex::new(Arc::new(tree_rss_bytes)),
             starting: StdMutex::new(HashMap::new()),
             oversize: StdMutex::new(Default::default()),
-            claim_waits: StdMutex::new(HashMap::new()),
-            claim_arrived: Notify::new(),
             spares: StdMutex::new(None),
             spare_file: StdMutex::new(()),
             spare_restart: StdMutex::new(Vec::new()),
@@ -264,9 +254,6 @@ pub struct PrewarmRequest {
     pub cwd: Option<PathBuf>,
     /// Answer once the hinted entry is ready or failed (tests, benchmarks).
     pub wait: bool,
-    /// Skip `pool.debounce_ms` and start warming immediately (committed Cloud chat prewarms
-    /// where `agent-session-start` follows within milliseconds and would otherwise miss the pool).
-    pub immediate: bool,
     /// Take the hint back instead (the person cleared a new chat's prompt or
     /// closed it unsent): the entry ends unless another role wants it.
     pub release: bool,
@@ -285,17 +272,12 @@ pub struct PrewarmRequest {
 /// The parts of a coming `session/new` a hint names beyond its harness and folder: the model it
 /// pins (`_meta.acpmux.model`), its workspace (`_meta.acpmux.workspaceId`) and the owner's Cloud
 /// credential (`_meta.acpmux.credentials`, this machine's own socket only). Hints carrying
-/// API keys or Claude tokens are declined unless the credential names its owner's connection
-/// binding, which a withdrawal reaches (`pool_withdraw_bindings`); endpoint credentials always
-/// are. Other credentialed entries only live as long as the hint.
+/// API keys or Claude setup tokens are declined. Other credentialed entries only live as long as the hint.
 #[derive(Debug, Clone, Default)]
 pub struct PrewarmShape {
     pub model: Option<String>,
     pub workspace_id: Option<String>,
     pub credential: Option<crate::agent_credentials::AgentCredential>,
-    /// Its explicit Claude auth choice as session env (`claude_cloud_auth::requested_env`): a
-    /// Cloud chat's start names one, so a hint without it warmed an agent that start never took.
-    pub claude_auth: std::collections::BTreeMap<String, String>,
 }
 
 /// A pool lock. A panic while one was held leaves plain data behind, so a
@@ -368,7 +350,7 @@ fn tool_servers(
     names.join(",")
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "suggestions_tests.rs"]
 mod suggestions_tests;
 
@@ -388,14 +370,14 @@ pub(super) fn started_on(
     (model, set(current_effort(draft)))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "key_tests.rs"]
 mod key_tests;
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "model_tests.rs"]
 mod model_tests;
 
-#[cfg(all(test, acpmux_tests_hub, unix))]
+#[cfg(all(test, unix))]
 mod prewarm_tests;
 
 /// The pool's one-reaper claim (`PoolState::reaper`), held by the running reaper task. Dropping
@@ -541,8 +523,6 @@ impl Hub {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         key_env(&spawn.env).hash(&mut h);
         credentials.hash(&mut h);
-        // The start's Claude auth choice keys it even where the spawn env drops it (a team route).
-        draft.session_env.get(crate::claude_cloud_auth::AUTH).hash(&mut h);
         // Codex's answer for the person's own `cmux` entry, asked once for this spec, off the
         // runtime.
         let answer = crate::agent_tools::CodexAnswer::default();
@@ -578,7 +558,6 @@ impl Hub {
             ),
             model,
             effort,
-            binding: credential.and_then(|c| c.connection()).map(str::to_owned),
         };
         Ok(PoolSpec { key, spawn, draft: draft.clone(), answer })
     }
@@ -665,7 +644,6 @@ impl Hub {
             draft.cmux_context = Some(crate::context_inventory::snapshot_session(&draft, &cfg));
         }
         draft.workspace_id = shape.workspace_id.clone();
-        draft.session_env = shape.claude_auth.clone();
         // The pool is the person's (an agent's create warms nothing, `lifecycle.rs`; a pooled
         // Claude Code starts for the person, `start.rs`): an entry starts as a person's chat
         // would, so its agent asks sr2 for the person's reserve (`sr2_priority::mark`) like the
@@ -690,16 +668,11 @@ impl Hub {
         if req.release {
             return Ok(self.pool_release(req).await);
         }
-        // Cloud opt-out and Disconnect reach bound sessions and, by the key's `binding`, the
-        // entries warmed for them (`pool_withdraw_bindings`). A key or token with no binding has
-        // nothing for a withdrawal to reach, and an endpoint credential is checked at launch:
-        // both stay out of the pool, as Gemini and Grok credentials do.
+        // Cloud opt-out and Disconnect reach bound sessions. Keep these hints out of the pool.
         if req.shape.credential.as_ref().is_some_and(|credential| {
-            let secret =
-                credential.key_provider().is_some() || credential.uses_claude_subscription_token();
             matches!(credential.family(), CredentialFamily::Gemini | CredentialFamily::Grok)
-                || credential.check_launch_destination().is_err()
-                || (secret && credential.connection().is_none())
+                || credential.key_provider().is_some()
+                || credential.uses_claude_subscription_token()
         }) {
             return Ok(json!({"accepted": false}));
         }
@@ -714,10 +687,7 @@ impl Hub {
         // No folder named, no pooled agent: never the home folder or `/` by
         // default (LAUNCH-NO-TCC-PROMPTS).
         let Some(cwd) = req.cwd.clone().or_else(|| {
-            self.sessions()
-                .into_iter()
-                .find(|s| !s.read_meta(|m| m.remote_origin))
-                .map(|s| s.read_meta(|m| m.cwd.clone()))
+            self.sessions().into_iter().find(|s| !s.meta().remote_origin).map(|s| s.meta().cwd)
         }) else {
             return Ok(json!({"accepted": false, "reason": "no folder to prewarm in"}));
         };
@@ -725,11 +695,7 @@ impl Hub {
             return Ok(json!({"accepted": false, "reason": reason}));
         }
         let generation = self.pool.hint_gen.fetch_add(1, Ordering::SeqCst) + 1;
-        let debounce = if req.immediate {
-            Duration::ZERO
-        } else {
-            Duration::from_millis(self.config.read().await.pool.debounce_ms)
-        };
+        let debounce = Duration::from_millis(self.config.read().await.pool.debounce_ms);
         let hub = self.clone();
         let PrewarmRequest { harness, preset, wait, trust_gate, trust_web, shape, .. } = req;
         let task = tokio::spawn(async move {
@@ -1013,8 +979,6 @@ impl Hub {
     /// which the new session takes; None starts cold.
     /// `asked`: the answer the claim's spec asked for the person's own `cmux` entry, with its
     /// launch, whether or not a spare was found, so the session's first start reuses it.
-    /// `missed`: on None, which way the claim missed ([`claim_miss`]), so a cold start's
-    /// `startPoolWhy` says why it paid the agent boot (a Cloud start's row, goal M3 4 s p95).
     pub(super) async fn pool_claim(
         &self,
         meta: &SessionMeta,
@@ -1022,7 +986,6 @@ impl Hub {
         defaults_env: &std::collections::BTreeMap<String, String>,
         credential: Option<&crate::agent_credentials::AgentCredential>,
         asked: &mut Option<crate::agent_tools::AskedFor>,
-        missed: &mut Option<String>,
     ) -> Option<String> {
         // MDM's off as this claim begins: its one read, first, before any await or pool lock
         // (reviews 76 and 122), kept with the entry it claims (`Pooled::claimed_under`, review 121
@@ -1033,7 +996,6 @@ impl Hub {
         self.claim_blip_seam().await;
         // REMOTE-FLOOR v3: a remote-origin chain is never served.
         if meta.remote_origin || !self.pool_enabled().await {
-            *missed = Some("pool_off".into());
             return None;
         }
         // A preset with a start mode or an approval starts cold: the approval
@@ -1045,13 +1007,9 @@ impl Hub {
         if let Some(name) = &meta.preset
             && self.config.read().await.presets.get(name).is_some_and(approved)
         {
-            *missed = Some("preset_approval".into());
             return None;
         }
-        let Ok(spec) = self.pool_spec_for(meta, profile, defaults_env, credential).await else {
-            *missed = Some("no_spec".into());
-            return None;
-        };
+        let spec = self.pool_spec_for(meta, profile, defaults_env, credential).await.ok()?;
         if spec.answer.get().is_some() {
             *asked = Some(crate::agent_tools::AskedFor {
                 cwd: spec.draft.cwd.clone(),
@@ -1063,9 +1021,7 @@ impl Hub {
         loop {
             // A credentialed start (cmux#45953) never ends another key's entry: only one
             // warmed with its own credential is its, and the folder's spare stays.
-            // A Claude auth choice is the same: its entry is the hint's, never the plain spare.
-            let plain = credential.is_none() && meta.session_env.is_empty();
-            let took = lock(&self.pool.pool).take_or_keep(&spec.key, plain);
+            let took = lock(&self.pool.pool).take_or_keep(&spec.key, credential.is_none());
             match took {
                 Take::Ready(mut p) => {
                     #[cfg(debug_assertions)]
@@ -1088,7 +1044,6 @@ impl Hub {
                             "a pooled agent host is no longer live; it ends and the session starts on a fresh host"
                         );
                         self.pool_discard(vec![p]);
-                        *missed = Some("host_not_live".into());
                         return None;
                     }
                     // A delivery or revocation since its key was made (also
@@ -1097,14 +1052,12 @@ impl Hub {
                     if p.key.machine != crate::vault::machine_stamp() {
                         tracing::info!(harness = %spec.key.harness, "pooled session discarded: the machine's delivered secrets changed");
                         self.pool_discard(vec![p]);
-                        *missed = Some("secrets_changed".into());
                         return None;
                     }
                     // `stop_pool` may have drained the pool and the claims
                     // while the entry was out of both.
                     if self.pool.stopping.load(Ordering::SeqCst) {
                         self.pool_discard(vec![p]);
-                        *missed = Some("pool_stopping".into());
                         return None;
                     }
                     #[cfg(unix)]
@@ -1127,41 +1080,21 @@ impl Hub {
                 }
                 Take::Discard(old, fields) => {
                     tracing::info!(harness = %spec.key.harness, differing = %fields.join(","), "pooled session discarded: its key changed");
-                    *missed = Some(claim_miss_key_changed(&fields));
                     self.pool_discard(old.into_iter().collect());
                     return None;
                 }
-                Take::Miss => {
-                    *missed = Some("no_entry".into());
-                    return None;
-                }
+                Take::Miss => return None,
                 Take::Warming(mut settled) => {
                     // A live warming start is still the session the caller
                     // asked for. Wait for its process to settle; a failed or
                     // exited start notifies this watcher and the next pass
-                    // falls back to a cold start. While it waits, the entry's
-                    // warm call is not waited on (`claim_waits`).
-                    let _waiting = self.pool_claim_waiting(&spec.key);
+                    // falls back to a cold start.
                     if settled.changed().await.is_err() {
-                        *missed = Some("warming_ended".into());
                         return None;
                     }
                 }
             }
         }
-    }
-
-    /// Count a claim waiting on `key`'s warming entry until the guard drops, and wake a warm
-    /// call under way for it (`start.rs` `warm_claude`).
-    fn pool_claim_waiting(&self, key: &PoolKey) -> ClaimWaiting<'_> {
-        *lock(&self.pool.claim_waits).entry(key.clone()).or_insert(0) += 1;
-        self.pool.claim_arrived.notify_waiters();
-        ClaimWaiting { hub: self, key: key.clone() }
-    }
-
-    /// Whether a `session/new` claim waits on `key`'s warming entry now.
-    pub(super) fn pool_claim_waits(&self, key: &PoolKey) -> bool {
-        lock(&self.pool.claim_waits).get(key).is_some_and(|n| *n > 0)
     }
 
     /// The name the claimed pooled session for `id` was started with.
@@ -1246,7 +1179,7 @@ impl Hub {
         // As in `start_hosted`: the session's old host is gone, so a host this build could not
         // speak to no longer counts, cleared before the pooled record goes live so no off push in
         // between ends the pooled agent for it (#26337).
-        session.floor.new_host_here();
+        session.floor.unjudged_host.store(false, Ordering::SeqCst);
         if let Err(e) = agent_host::promote(&pool_dir(), &agent_host::hosts_dir(), &p.record) {
             self.scope.spawn_named("end-pooled", end_pooled(p));
             return Err(e);
@@ -1259,7 +1192,7 @@ impl Hub {
             "hostPid": p.record.host_pid,
             "hostBuild": p.record.host_build.clone()
         });
-        if session.read_meta(|m| m.remote_origin) {
+        if session.meta().remote_origin {
             started.set("remoteEnvPolicy", crate::agent::REMOTE_ENV_POLICY_ID.into());
         }
         self.append(session, "mux", "host_started", started);
@@ -1373,26 +1306,6 @@ impl Hub {
                 Err(e) => tracing::debug!("last-used harness not poolable: {}", e.message),
             }
         });
-    }
-
-    /// The owner withdrew these connection bindings (`agent/credentials.update`): every entry
-    /// warmed with one ends, ready or warming, and so does one a `session/new` claimed but has
-    /// not taken. A hint still in its debounce is superseded, so it never starts with a binding
-    /// withdrawn meanwhile (another pending hint only starts cold).
-    pub(crate) fn pool_withdraw_bindings(&self, bindings: &std::collections::BTreeSet<&str>) {
-        if bindings.is_empty() {
-            return;
-        }
-        let bound = |key: &PoolKey| key.binding.as_deref().is_some_and(|b| bindings.contains(b));
-        self.pool.hint_gen.fetch_add(1, Ordering::SeqCst);
-        let mut ended = lock(&self.pool.pool).remove_keys(bound);
-        {
-            let mut claimed = lock(&self.pool.claimed);
-            let ids: Vec<String> =
-                claimed.iter().filter(|(_, p)| bound(&p.key)).map(|(id, _)| id.clone()).collect();
-            ended.extend(ids.iter().filter_map(|id| claimed.remove(id)));
-        }
-        self.pool_discard(ended);
     }
 
     /// Config reload: every entry ends; none started under the old catalog
@@ -1647,48 +1560,32 @@ async fn end_pooled_host_only(record: &HostRecord) {
     agent_host::remove_artifacts(&dir, record);
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
-#[path = "reaper_claim_tests.rs"]
-mod reaper_claim_tests;
+#[cfg(test)]
+mod reaper_claim_tests {
+    use super::*;
 
-/// A key-changed miss as `startPoolWhy` reads it: `key_changed` then each differing
-/// [`PoolKey`] field in snake_case (`key_changed,machine,tool_servers`), within the 200 bytes
-/// cmux-tui-core's start note takes.
-pub(crate) fn claim_miss_key_changed(fields: &[&str]) -> String {
-    let mut out = String::from("key_changed");
-    for f in fields {
-        let mut snake = String::new();
-        for c in f.chars() {
-            if c.is_ascii_uppercase() {
-                snake.push('_');
-                snake.push(c.to_ascii_lowercase());
-            } else if c.is_ascii_lowercase() {
-                snake.push(c);
-            }
-        }
-        if out.len() + 1 + snake.len() > 200 {
-            break;
-        }
-        out.push(',');
-        out.push_str(&snake);
+    /// Before: a reaper that panicked left the flag set, so no reaper ever ran again and idle
+    /// pooled harnesses were never ended. After: the claim clears it as the task unwinds.
+    #[tokio::test]
+    async fn a_reaper_that_panics_gives_its_claim_back() {
+        let flag: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(true)));
+        let died = tokio::spawn(async move {
+            let _claim = ReaperClaim { flag, held: true };
+            panic!("reaper died");
+        })
+        .await;
+        assert!(died.is_err());
+        assert!(!flag.load(Ordering::SeqCst), "a dead reaper still holds the pool's claim");
     }
-    out
-}
 
-/// A claim counted in `claim_waits` until it stops waiting (`Hub::pool_claim_waiting`).
-struct ClaimWaiting<'a> {
-    hub: &'a Hub,
-    key: PoolKey,
-}
-
-impl Drop for ClaimWaiting<'_> {
-    fn drop(&mut self) {
-        let mut waits = lock(&self.hub.pool.claim_waits);
-        if let Some(n) = waits.get_mut(&self.key) {
-            *n = n.saturating_sub(1);
-            if *n == 0 {
-                waits.remove(&self.key);
-            }
-        }
+    /// A reaper that released its claim on the normal exit never clears a successor's.
+    #[test]
+    fn a_released_claim_leaves_a_successors_claim_alone() {
+        let flag = AtomicBool::new(true);
+        let mut claim = ReaperClaim { flag: &flag, held: true };
+        claim.release();
+        flag.store(true, Ordering::SeqCst);
+        drop(claim);
+        assert!(flag.load(Ordering::SeqCst));
     }
 }

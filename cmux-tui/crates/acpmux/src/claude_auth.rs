@@ -34,9 +34,6 @@ const PROVIDER_KEYS: [(&str, &str); 3] = [
 ];
 const BASE_URL: &str = "ANTHROPIC_BASE_URL";
 /// The spawn-env keys remembered per agent (values of token keys are not).
-/// Claude's custom headers, where a joined launch carries the machine credential's placeholder.
-const JOINED_HEADERS: &str = "ANTHROPIC_CUSTOM_HEADERS";
-
 const REMEMBERED: [&str; 5] = [
     "CLAUDE_CONFIG_DIR",
     "HOME",
@@ -306,10 +303,6 @@ pub(crate) struct Spawned {
     /// Plain Claude Code (family `claude`): its sign-in failures are explained ([`explain`]).
     /// A launcher family (`claude-sr2`) brings its own sign-in; it is kept for `/status` only.
     pub explains: bool,
-    /// The launch carried the joined machine's credential placeholder
-    /// ([`crate::joined_model_plane::routes`]), read from the raw spawn env: the header that
-    /// carries it is not among the keys kept in `env`.
-    pub joined: bool,
 }
 
 static SPAWNED: Mutex<Option<HashMap<String, Spawned>>> = Mutex::new(None);
@@ -332,33 +325,20 @@ pub fn remember(
             kept.insert(k.clone(), v.clone());
         } else if TOKEN_KEYS.iter().any(|(t, _)| t == k) && !v.is_empty() {
             kept.insert(k.clone(), "set".to_owned());
-        } else if k == JOINED_HEADERS
-            && crate::joined_model_plane::routes(&BTreeMap::from([(k.clone(), v.clone())]))
-        {
-            // Only that the launch holds the machine credential's placeholder ([`joined_route`]),
-            // never the headers' values: other custom headers may carry a secret.
-            kept.insert(k.clone(), crate::joined_model_plane::header_value());
         }
     }
-    let joined = crate::joined_model_plane::routes(&env.iter().cloned().collect());
     let found = find(&kept);
     if explains && !found.signed_in() {
         tracing::info!(session = session_id, home = %found.home.display(), "Claude agent starts with no sign-in in its env, settings or credentials file (a keychain sign-in is not checked)");
     }
     let mut map = SPAWNED.lock().unwrap_or_else(|e| e.into_inner());
     map.get_or_insert_with(HashMap::new)
-        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains, joined });
+        .insert(session_id.to_owned(), Spawned { env: kept, routed, route, explains });
 }
 
 /// What [`remember`] kept for `session_id`'s agent.
 pub(crate) fn spawned(session_id: &str) -> Option<Spawned> {
     SPAWNED.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.get(session_id).cloned()
-}
-
-/// Whether `session_id`'s Claude reaches its model through the hub on this joined machine
-/// ([`crate::joined_model_plane::routes`]).
-pub(crate) fn joined_route(session_id: &str) -> bool {
-    spawned(session_id).is_some_and(|s| s.joined)
 }
 
 /// The session now runs another harness: its Claude spawn env no longer applies.
@@ -595,9 +575,6 @@ fn compose(
     let api_key = agent.env_keys.iter().any(|k| k == "ANTHROPIC_API_KEY");
     // Each fix names `claude auth login`, never `claude /login`: the REPL asks to trust the
     // folder before it signs in, and on a fresh home that dialog stops a scripted sign-in.
-    // A sign-in fix leads with the click: every app chat shows Sign in beside this text (the
-    // Chief's card, the agent chat's Sign in again), which runs that command in a terminal tab, so
-    // a person who never used a terminal is not sent to one (P0 walk 2026-11-26, defect 2).
     let fix = if routed && api_key {
         "Replace the credential in the selected model route, or select another route, then start a new chat."
             .to_owned()
@@ -610,7 +587,7 @@ fn compose(
             rc_file(shell)
         )
     } else if agent.signed_in() {
-        "Click Sign in (or run `claude auth login` in a terminal), or check that key, then send the message again."
+        "Run `claude auth login` in a terminal, or check that key, then send the message again."
             .to_owned()
     } else if terminal.signed_in() && agent.home != terminal.home {
         format!(
@@ -636,7 +613,7 @@ fn compose(
         )
     } else {
         format!(
-            "Click Sign in (or run `claude auth login` in a terminal), or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
+            "Run `claude auth login` in a terminal, or set ANTHROPIC_API_KEY (or ANTHROPIC_BASE_URL with ANTHROPIC_AUTH_TOKEN) in {} and open a new terminal, then send the message again.",
             rc_file(shell)
         )
     };
@@ -646,6 +623,6 @@ fn compose(
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "claude_auth_tests.rs"]
 mod tests;

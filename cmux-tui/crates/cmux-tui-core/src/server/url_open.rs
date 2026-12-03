@@ -144,7 +144,7 @@ pub(super) fn handle(
     cmd: Command,
     writer: &MessageWriter,
 ) -> anyhow::Result<Value> {
-    let opens = &mux.control_clients().url_opens;
+    let opens = &mux.control_clients.url_opens;
     match cmd {
         Command::UrlOpenSubscribe { terminal_ids } => {
             opens.subscribe(client, terminal_ids, writer.clone())?;
@@ -176,10 +176,10 @@ pub(super) fn start(
     writer: &MessageWriter,
 ) -> bool {
     let terminal_id = TerminalPublicId::parse(terminal.clone()).ok();
-    let valid = mux.control_clients().is_unix(client)
+    let valid = mux.control_clients.is_unix(client)
         && validate_url(&url)
         && terminal_id.as_ref().and_then(|id| mux.resource_surface_for_terminal(id)).is_some();
-    let pending = valid.then(|| mux.control_clients().url_opens.prepare(&terminal, &url)).flatten();
+    let pending = valid.then(|| mux.control_clients.url_opens.prepare(&terminal, &url)).flatten();
     let Some((request_id, receiver)) = pending else {
         return respond(writer, id, false);
     };
@@ -192,11 +192,11 @@ pub(super) fn start(
         .stack_size(WAIT_STACK_BYTES)
         .spawn(move || {
             let opened = receiver.recv_timeout(DEADLINE).unwrap_or(false);
-            worker_mux.control_clients().url_opens.cancel(&request_id);
+            worker_mux.control_clients.url_opens.cancel(&request_id);
             respond(&worker_writer, worker_id, opened);
         });
     if spawned.is_err() {
-        mux.control_clients().url_opens.cancel(&cleanup_id);
+        mux.control_clients.url_opens.cancel(&cleanup_id);
         return respond(writer, id, false);
     }
     true

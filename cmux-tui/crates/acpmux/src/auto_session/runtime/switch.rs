@@ -247,6 +247,6 @@ impl<C: AutoCloud + 'static> Loop<C> {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "switch_tests.rs"]
 mod tests;

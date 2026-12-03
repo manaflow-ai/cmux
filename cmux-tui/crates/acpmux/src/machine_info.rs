@@ -147,6 +147,6 @@ pub(crate) fn render(state: State) -> Value {
     })
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_info_tests.rs"]
 mod tests;

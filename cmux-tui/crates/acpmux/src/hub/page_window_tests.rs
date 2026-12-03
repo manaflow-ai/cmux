@@ -147,7 +147,7 @@ async fn a_first_page_reads_a_window_of_the_peers_rows() {
     }
     let most = 20 + super::WINDOW_ROOM;
     for open_only in [false, true] {
-        let window = hub.window(None, most, open_only, super::page_replies::Reach::ALL);
+        let window = hub.window(None, most, open_only);
         assert_eq!(window.list.rows().len(), most, "the window holds the page and its room");
         assert!(!window.all);
         let first = window.list.rows().first().map(|r| r.session_id().to_owned());
@@ -283,8 +283,7 @@ async fn a_byte_page_of_a_big_list_reads_a_window() {
             rows.insert(key, row);
         }
     }
-    let (rows, complete) =
-        hub.keyed_window(None, super::BYTE_WINDOW, super::page_replies::Reach::ALL);
+    let (rows, complete) = hub.keyed_window(None, super::BYTE_WINDOW, false);
     assert!(!complete);
     assert!(rows.len() <= super::BYTE_WINDOW, "the window, not every row");
     let pages = whole_pages(&hub, 64 << 10, false, true);

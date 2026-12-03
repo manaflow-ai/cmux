@@ -18,10 +18,12 @@
 //! in memory only.
 
 use std::path::Path;
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
 
 use super::state_file::{self, now_ms, read_trusted, save};
 use super::{MAX_CALLS, MAX_RECEIVES, MAX_SETTLED, Moved, is_plain_id, lock};
-use crate::agent_transfer_state::AskableReceive;
 use crate::mux::Mux;
 
 /// The askable receives file in the session state directory.
@@ -29,6 +31,14 @@ pub(super) const ASKABLE_FILE: &str = "agent-transfer-receives.json";
 /// Receives remembered (the oldest goes first): every live and settled one,
 /// and the calls that may be making more.
 const MAX_ASKABLE: usize = MAX_RECEIVES + MAX_SETTLED + MAX_CALLS;
+
+#[derive(Clone, Serialize, Deserialize)]
+struct AskableReceive {
+    receive: String,
+    transfer: String,
+    session: String,
+    at_ms: u64,
+}
 
 impl AskableReceive {
     fn well_formed(&self) -> bool {
@@ -38,6 +48,12 @@ impl AskableReceive {
     fn fresh(&self, now: u64) -> bool {
         state_file::fresh(self.at_ms, now)
     }
+}
+
+/// The askable receives, read from the file on first use (`None` until then).
+#[derive(Default)]
+pub(super) struct Askable {
+    receives: Mutex<Option<Vec<AskableReceive>>>,
 }
 
 /// The file's fresh, well formed records, oldest first; none when it is

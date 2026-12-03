@@ -58,7 +58,7 @@ public struct WorkspaceFirstFrame {
 
     /// Runs `body` once every unpainted page painted and every drawn one drew at the size it shows at.
     ///
-    /// Lays `root` out now only for pages that drew before (chats, terminals): they note their new size as they lay out. Pages that never
+    /// Lays `root` out now only for chats that drew before: they note their new size as they lay out. Pages that never
     /// painted paint after the window's own layout pass (`WindowRootView.show` sized the workspace, which marks it), so
     /// a workspace replaced before that pass (the next of fifty quick Cmd-Ns hands its hold off) is never laid out, and
     /// a burst of presses costs what one does (cmux#44329). It is not marked again here: a hidden view keeps the mark,
@@ -72,8 +72,6 @@ public struct WorkspaceFirstFrame {
         let drawn = DrawnPages(in: root)
         UnpaintedPages(in: root).whenPainted(one)
         drawn.whenRedrawn(one)
-        guard !drawn.pages.isEmpty else { return }
-        root.layoutSubtreeIfNeeded()
-        drawn.layoutDone() // a terminal whose size went with that layout waits for its frame; one at its size answers
+        if !drawn.pages.isEmpty { root.layoutSubtreeIfNeeded() }
     }
 }

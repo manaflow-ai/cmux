@@ -77,7 +77,7 @@ fn reader(mux: &Mux, client: u64) -> bool {
     if mux.is_remote_client(client) || mux.conversation_principal(client) != LOCAL_USER {
         return false;
     }
-    match mux.control_clients().transport_of(client) {
+    match mux.control_clients.transport_of(client) {
         Some(ClientTransport::Unix) => true,
         Some(ClientTransport::WebSocket) => {
             super::chief_registry_resource::person_page(mux, client)
@@ -476,10 +476,10 @@ fn plan(raw: &Value) -> Value {
     if total == 0 {
         return Value::Null;
     }
-    let source = list
-        .get_nonempty_str("source")
-        .filter(|source| matches!(*source, "agent" | "chief"))
-        .unwrap_or("harness");
+    let source = match list.get_nonempty_str("source") {
+        Some(source @ ("agent" | "chief")) => source,
+        _ => "harness",
+    };
     json!({"source": source, "done": done.min(total), "total": total,
         "current": list.get_nonempty_str("current"), "next": list.get_nonempty_str("next"),
         "updatedAt": list.get("updatedAt")})
@@ -495,9 +495,7 @@ fn chief_plans(sessions: &[&Value], children: &HashSet<String>) -> Vec<Value> {
             let plan = plan(s);
             (!plan.is_null()).then(|| {
                 let mut row = agent(s);
-                if let Some(fields) = row.as_object_mut() {
-                    fields.insert("plan".into(), plan);
-                }
+                row["plan"] = plan;
                 row
             })
         })

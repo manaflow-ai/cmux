@@ -109,12 +109,9 @@ fn setup(scratch: &Path) -> PathBuf {
 /// A stand-in `ssh` for the tunnel a peer opens (`ssh ... -W 127.0.0.1:PORT -- HOST`): it carries
 /// stdio to that port on this host, as ssh does to the remote's, and exits when either side ends.
 fn stand_in_ssh(dir: &Path) {
-    let script = format!(
-        r#"#!/usr/bin/env python3
+    let script = r#"#!/usr/bin/env python3
 import os, socket, sys, threading
 args = sys.argv[1:]
-{master}
-stand_in_master(args, lambda port: (("127.0.0.1", port), 0))
 if "-W" not in args:
     sys.exit(255)
 host, port = args[args.index("-W") + 1].rsplit(":", 1)
@@ -140,9 +137,7 @@ while True:
         break
     os.write(1, b)
 sys.exit(0)
-"#,
-        master = include_str!("support/stand_in_master.py"),
-    );
+"#;
     let path = dir.join("ssh");
     std::fs::write(&path, script).unwrap();
     use std::os::unix::fs::PermissionsExt;

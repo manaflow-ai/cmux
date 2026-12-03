@@ -47,9 +47,6 @@ use super::*;
 use cmux_json::JsonSet as _;
 use futures::future::BoxFuture;
 
-#[path = "transfer_inline.rs"]
-mod transfer_inline;
-
 /// The file in a move's directory naming the target daemon of a hub move.
 pub(super) const TO_HUB: &str = "to-hub";
 /// The page a pull asks for: its base64 fits a circuit frame ([`MAX_FRAME`]) with room.
@@ -102,20 +99,6 @@ pub(super) fn pull_error(what: &str, message: impl std::fmt::Display) -> RpcErro
 pub(super) fn refused(why: &str) -> RpcError {
     pull_error("refused", format!("the target refused the move: {why}"))
         .with_data(json!({"refused": true, "detail": why}))
-}
-
-/// The hub listed no `daemon` for the whole of [`crate::mesh_retry::UNLISTED_RIDE`], and holds
-/// nothing of its `op`: refused, so the client gives the chat back at once.
-pub(super) fn unlisted_refusal(daemon: &str, op: &str, e: &crate::mesh::HubError) -> RpcError {
-    pull_error(
-        "hub",
-        format!(
-            "the hub has not listed {daemon} for {}s, so it never took the {op}: {}",
-            crate::mesh_retry::UNLISTED_RIDE.as_secs(),
-            e.message
-        ),
-    )
-    .with_data(json!({"refused": true, "code": e.code, "reason": "transfer.hub_unlisted"}))
 }
 
 /// No answer from `daemon` to its `op`: the move stays frozen, its watch ends it.
@@ -337,8 +320,7 @@ impl Hub {
             landed |= e.kind == "transferred_in" && *field(&e.msg, "transferId") == transfer_id;
             !landed
         });
-        landed
-            .then(|| json!({"sessionId": session.id, "cwd": session.read_meta(|m| m.cwd.clone())}))
+        landed.then(|| json!({"sessionId": session.id, "cwd": session.meta().cwd}))
     }
 
     /// The guard of a hub move landing here: this daemon's `webRoots`, and the home folder too
@@ -420,11 +402,6 @@ impl Hub {
                 && named("sessionId") == session_id
                 && !transfer_id.to_ascii_lowercase().starts_with("in-")
         };
-        // The target's own share of the source's `answerMs`: from here to its answer, and each
-        // step before the pages (`targetMs`, `guardMs`, `folderMs`, `envMs`, `receiveMs`), so a
-        // slow freeze names the step or, as `answerMs - targetMs`, the hub carrying op `move`
-        // (super-highway, 2026-11-30: answerMs 7034 and 13898 against pagesMs + finishMs < 400).
-        let target_started = std::time::Instant::now();
         let other_move = || RpcError::invalid_params("move: the manifest names another move");
         let ids = json!({"transferId": transfer_id, "sessionId": session_id});
         let named = match (inline, pull) {
@@ -450,12 +427,8 @@ impl Hub {
             return Ok(answer(moved));
         }
         // Built here, from this daemon's own config: the message names no rule.
-        let step = std::time::Instant::now();
         let guard = self.hub_move_guard().await?;
-        let guard_ms = step.elapsed().as_millis() as u64;
-        let step = std::time::Instant::now();
         let cwd = self.pull_folder(&guard, body.get("folder")).await?;
-        let folder_ms = step.elapsed().as_millis() as u64;
         // The freeze's split, in the answer: the circuit's open (relay and handshake; none for
         // a parked one), the pages (one round trip each) and the import.
         let mut dialed: Box<dyn PageSource>;
@@ -471,11 +444,9 @@ impl Hub {
             }
         };
         let paging = std::time::Instant::now();
-        // The small files the source sent in the body answer their reads here: no round trip.
-        let mut pages = transfer_inline::Ahead::new(pages, transfer_id, body);
         let manifest = match (inline, pull) {
             (Some(manifest), _) => manifest.clone(),
-            (None, Some(pull)) => pull_manifest(&mut pages, pull).await?,
+            (None, Some(pull)) => pull_manifest(&mut *pages, pull).await?,
             (None, None) => return Err(other_move()),
         };
         if !names_this_move(&manifest) {
@@ -483,12 +454,6 @@ impl Hub {
         }
         let manifest = &manifest;
         let epoch = manifest.get("epoch").and_then(Value::as_u64).unwrap_or(0);
-        // The recorded env a start here would lack (RFD 0181 B7, `transfer_env_ask.rs`): said in
-        // the answer, never a refusal.
-        let step = std::time::Instant::now();
-        let env_lacking = self.env_lacking_for_move(body, manifest).await;
-        let env_ms = step.elapsed().as_millis() as u64;
-        let receiving = std::time::Instant::now();
         // Op `move` comes only from this person's own daemons (`sameUser`,
         // `mesh_relay_config.rs`), so the chat keeps the origin it had there: their own chat
         // stays theirs, and its local prompts here are owner prompts.
@@ -498,30 +463,19 @@ impl Hub {
                 Some(guard),
             )
             .await?;
-        let receive_ms = receiving.elapsed().as_millis() as u64;
         let receive_id = received.get("receiveId").cloned().unwrap_or(Value::Null);
         let (page_count, page_bytes) =
-            self.pull_files(&mut pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
+            self.pull_files(&mut *pages, manifest, transfer_id, &receive_id, Some(epoch)).await?;
         let mut from = json!({"sessionId": session_id, "via": "hub", "daemonId": source});
         if let Some(host) = source_host.filter(|h| !h.is_empty()) {
             from.set("host", json!(host));
         }
         let pages_ms = paging.elapsed().as_millis() as u64;
-        let (page_reads, inline_pages) = (pages.reads, pages.inline);
         let mut finish = json!({"receiveId": receive_id, "from": from, "epoch": epoch, "cwd": cwd});
         // The source's folder plan: the chat's own folder here, so its manifest rebinds to it.
         if body.get("sameFolder") == Some(&Value::Bool(true)) {
             finish.set("sameFolder", json!(true));
         }
-        // Values the source holds for names a start here lacks (`session move --send-env`,
-        // `transfer_secrets.rs`), asked over the circuit, never the hub: in the in-process finish
-        // only, whose `envAsk` it checks again.
-        let offered = self.pull_offers(&mut pages, transfer_id, body, &env_lacking).await;
-        if let Some(values) = offered.to_finish() {
-            finish.set(crate::chat_secrets::MOVE_FIELD, values);
-            finish.set("envAsk", body.get("envAsk").cloned().unwrap_or(Value::Null));
-        }
-        drop(offered);
         let finishing = std::time::Instant::now();
         let moved = self.transfer_finish(&finish).await?;
         let finish_ms = finishing.elapsed().as_millis() as u64;
@@ -541,28 +495,17 @@ impl Hub {
         };
         let listed_ms = listing.elapsed().as_millis() as u64;
         let finish_steps = moved.get("finishSteps").cloned();
-        let secrets_set = moved.get(super::transfer_secrets::SET_FIELD).cloned();
         let mut moved =
             json!({"sessionId": moved.get("sessionId").cloned().unwrap_or(json!(session_id))});
         moved.set("cwd", json!(cwd));
-        if let Some(set) = secrets_set {
-            moved.set(super::transfer_secrets::SET_FIELD, set);
-        }
-        if !env_lacking.is_empty() {
-            moved.set("envLacking", json!(env_lacking));
-        }
         if pending {
             moved.set("listPending", json!(true));
         }
         moved.set(
             "timings",
             json!({"dialMs": dial_ms, "pages": page_count, "pageBytes": page_bytes,
-                   "pageReads": page_reads, "inlinePages": inline_pages,
                    "pagesMs": pages_ms, "finishMs": finish_ms, "via": via,
                    "listedMs": listed.then_some(listed_ms),
-                   "guardMs": guard_ms, "folderMs": folder_ms, "envMs": env_ms,
-                   "receiveMs": receive_ms,
-                   "targetMs": target_started.elapsed().as_millis() as u64,
                    "finishSteps": finish_steps}),
         );
         Ok(answer(moved))
@@ -623,9 +566,7 @@ impl Hub {
             return Err(RpcError::invalid_params("listed needs a transfer id and a daemon id"));
         }
         let body = json!({"version": 1, "listed": transfer_id});
-        // A new key each ask, as `ask_hub_forget`: a repeat must reach the target again, not
-        // read the first ask's expired receipt.
-        let key = format!("listed-{transfer_id}-{}", uuid::Uuid::now_v7());
+        let key = format!("listed-{transfer_id}");
         let op = crate::mesh_relay_config::MOVE_OP;
         let wait = MOVED_LISTED_WAIT + ANSWER_WAIT;
         match self.hub_control(daemon, op, body, key, wait).await? {
@@ -702,8 +643,7 @@ impl Hub {
 
     /// A page request of the `TransferSource` circuit from the machine whose Noise-proven hub
     /// key is `from`: served only for a move whose `to-hub` names that machine, and only
-    /// `read`, `renew`, `manifest` (a pulled manifest, [`pull_manifest`]) and `secrets` (values
-    /// its person offered, `transfer_secrets.rs`).
+    /// `read`, `renew` and `manifest` (a pulled manifest, [`pull_manifest`]).
     pub async fn transfer_source_page(
         self: &Arc<Self>,
         from: &str,
@@ -724,8 +664,6 @@ impl Hub {
                 self.transfer_request(&format!("_acpmux/transfer_{m}"), params).await
             }
             "manifest" => manifest_page(&dir, params),
-            // The values this move's person offered, for names the target says it lacks.
-            "secrets" => super::transfer_secrets::serve(transfer_id, params),
             _ => Err(RpcError::method_not_found(m)),
         }
     }
@@ -761,17 +699,9 @@ impl Hub {
         // idempotency key, so a send the hub took before a lost answer is one message.
         let started = tokio::time::Instant::now();
         let deadline = started + wait;
-        // So is a hub that briefly lists no `daemon` (a late heartbeat): it was resolved before
-        // this. Still unlisted past that, and provably never queued, the control is refused here,
-        // so the caller ends the move now instead of leaving the chat frozen for its lease.
-        let mut receipt =
-            match crate::mesh_retry::ride_out_listing(deadline, || mesh.send(&message)).await {
-                Ok(receipt) => receipt,
-                Err(u) if u.nothing_held && crate::mesh_retry::unlisted(&u.error) => {
-                    return Err(unlisted_refusal(daemon, op, &u.error));
-                }
-                Err(u) => return Err(hub_error(u.error)),
-            };
+        let mut receipt = crate::mesh_retry::ride_out(true, deadline, || mesh.send(&message))
+            .await
+            .map_err(hub_error)?;
         loop {
             match receipt.state.as_str() {
                 "delivered" => return Ok(Ok(receipt.result)),
@@ -807,12 +737,7 @@ impl Hub {
     ) -> super::transfer_watch::TargetSays {
         use super::transfer_watch::TargetSays;
         let body = json!({"version": 1, "transferId": transfer_id, "sessionId": session_id});
-        // A new key each ask: the hub answers a key it saw with that first message's receipt, so
-        // one forget that expired (the target offline, the hub down) read "expired" at every
-        // later lease and the chat stayed frozen for good (the 2026-11-29 ring: one move
-        // undecided 2 h, every later move refused "being moved already", every send lost). The
-        // target's forget is idempotent (a mark and a scan), so asking again is safe.
-        let key = format!("forget-{transfer_id}-{}", uuid::Uuid::now_v7());
+        let key = format!("forget-{transfer_id}");
         let op = crate::mesh_relay_config::MOVE_FORGET_OP;
         match self.hub_control(daemon, op, body, key, FORGET_WAIT).await {
             Ok(Ok(Some(result))) => serde_json::from_str::<Value>(&result)
@@ -831,9 +756,8 @@ impl Hub {
     ///   remote source daemon to run its own hub move, and waits for its move JSON row. `DAEMON`
     ///   is the source's hub-stamped id, so this local request never trusts a host or session
     ///   field as authority;
-    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?, envAsk?,
-    ///   sameFolder?}`:
-    ///   sends op `move` for that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
+    /// - `{sessionId, transferId, epoch, manifest, folder, host?, branch?, commit?}`: sends op `move` for
+    ///   that move, begun with `to.hub`, to the daemon it names, and waits for its answer:
     ///   `{moved: {sessionId, cwd, ...}}`. A refusal is an error with `data.refused`; no answer in
     ///   time is one with `data.unknown` (the move stays frozen; its watch ends it).
     pub(super) async fn transfer_hub(self: &Arc<Self>, params: &Value) -> Result<Value, RpcError> {
@@ -872,57 +796,18 @@ impl Hub {
                 body.set(key, json!(v));
             }
         }
-        // The recorded env names the target answers about (`transfer_env_ask.rs`).
-        if let Some(ask) = params.get("envAsk").filter(|a| a.is_object()) {
-            body.set("envAsk", ask.clone());
-        }
         if params.get("listAfter") == Some(&Value::Bool(true)) {
             body.set("listAfter", json!(true));
         }
-        // The CLI's folder plan made the folder there the chat's own (`session_move_plan.rs`
-        // `same_folder`): the target rebinds its namespace manifest to it (`transfer_in.rs`).
-        // Dropped here, a hub move always recorded anew, so its env ask named nothing.
-        if params.get("sameFolder") == Some(&Value::Bool(true)) {
-            body.set("sameFolder", json!(true));
-        }
-        // Values the person's CLI offers for the move (`session move --send-env`): held here
-        // for the move only, named in the body and given to the target over the circuit once it
-        // names them lacking (`transfer_secrets.rs`); no value goes in the body.
-        let offer = crate::chat_secrets::Offered::from_finish(
-            crate::chat_secrets::move_offers_on(),
-            params,
-        )
-        .map_err(|refused| pull_error("secrets", refused))?;
-        if !offer.0.is_empty() {
-            body.set(
-                super::transfer_secrets::OFFERS_FIELD,
-                json!(offer.names().collect::<Vec<_>>()),
-            );
-        }
-        let _held = super::transfer_secrets::hold(transfer_id, offer);
         super::transfer_watch::note_activity(&dir, None);
         // A pre-copied move whose target parked its stage's circuit goes over that circuit, its
-        // manifest inline up to a frame (`transfer_park.rs`), and its small files with it
-        // (`transfer_inline.rs`: no page round trip in the freeze); else over the hub.
+        // manifest inline up to a frame (`transfer_park.rs`); else over the hub.
         if let Some(stage_id) = params.get("stageId").and_then(Value::as_str)
             && body.to_string().len() <= MAX_FRAME / 2
+            && let Some(answered) =
+                self.move_over_circuit(&daemon, stage_id, body.clone(), MOVE_WAIT).await
         {
-            let mut ahead = body.clone();
-            let budget = transfer_inline::INLINE_PAGES_BUDGET;
-            // Read only for a parked circuit: a move the hub carries pulls its pages.
-            let parked = self.has_parked_move(stage_id);
-            let pages = parked.then(|| self.inline_pages(transfer_id, &body["manifest"], budget));
-            if let Some(pages) = pages.filter(|p| !p.is_empty()) {
-                ahead.set("pages", Value::Array(pages));
-            }
-            if ahead.to_string().len() > MAX_FRAME / 2 {
-                ahead = body.clone();
-            }
-            if let Some(answered) =
-                self.move_over_circuit(&daemon, stage_id, ahead, MOVE_WAIT).await
-            {
-                return answered;
-            }
+            return answered;
         }
         // A manifest past one hub message goes by reference: the target pulls it.
         let inline_bytes = body.to_string().len();
@@ -995,70 +880,24 @@ impl Hub {
 
     #[cfg(feature = "hub-carrier")]
     async fn resolve_hub_machine(&self, name: &str) -> Result<Value, RpcError> {
-        // An unread list waits for its read while a mesh relay runs here, asking for a heartbeat
-        // (a book read follows each one the hub takes), however long ago this daemon started: a
-        // first read that took past 20 s after a restart (one read alone may take 20 s,
-        // `BOOK_READ_BUDGET`) refused every later move at once until a read landed (a drain,
-        // 2026-11-30 10:52Z: 33 moves "has not read the team hub's machine list"). With no
-        // relay past its first seconds the list is never read, so a local PARENT/CHILD key
-        // (`session_move_hub::holder`) is answered at once.
-        let relay = self.mesh_beat.lock().unwrap_or_else(|e| e.into_inner()).upgrade();
-        let machines = match relay {
-            Some(beat) => {
-                let read = self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT);
-                tokio::pin!(read);
-                // The beat is a nudge; only the read answers.
-                tokio::select! {
-                    biased;
-                    m = &mut read => m,
-                    () = beat.now(FIRST_BOOK_READ_WAIT) => read.await,
-                }
-            }
-            // A just-started daemon whose relay is not up yet still waits for it, the rest of
-            // the window since it started.
-            None => {
-                let age =
-                    std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
-                self.mesh_book_machines_once_read(FIRST_BOOK_READ_WAIT.saturating_sub(age)).await
-            }
-        };
-        let Some(mut machines) = machines else {
+        // Only a just-started daemon waits: later, an unread list is a relay that is off, and a
+        // local PARENT/CHILD key (`session_move_hub::holder`) must not wait on it.
+        let age = std::time::Duration::from_millis(now_ms().saturating_sub(self.started_at));
+        let wait = FIRST_BOOK_READ_WAIT.saturating_sub(age);
+        let Some(machines) = self.mesh_book_machines_once_read(wait).await else {
             return Err(RpcError::not_found(format!(
                 "{name}: this daemon has not read the team hub's machine list since it started \
-                 (is the mesh relay on? a move waits up to {} s for the first read)",
+                 (is the mesh relay on? a just-started daemon waits up to {} s for its first read)",
                 FIRST_BOOK_READ_WAIT.as_secs()
             )));
         };
-        // A name the list lacks while the hub is failing (a 503 `mesh.unavailable`, no answer) is
-        // not a name the hub does not list: the list is the last one read, and the machine may be
-        // in the next. Look again a few times, within `HUB_RETRY_WAITS` in all (a move's round
-        // trip is 5 s); the last-known list answers a hit at any try.
-        let mut tries = HUB_RETRY_WAITS.iter();
-        loop {
-            let found = machines
-                .into_iter()
-                .find(|(key, host)| key == name || host.eq_ignore_ascii_case(name));
-            if let Some((key, host)) = found {
-                return Ok(json!({"daemonId": key, "host": host}));
-            }
-            let Some(why) = self.mesh_hub_failure() else {
-                return Err(RpcError::not_found(format!(
-                    "{name} is not one of your machines the team hub lists"
-                )));
-            };
-            let Some(pause) = tries.next() else {
-                return Err(RpcError::new(
-                    -32000,
-                    format!(
-                        "{HUB_UNAVAILABLE}: {name} is not in the last machine list read, and the \
-                         hub could not be asked again ({why}); this is not a verdict that {name} \
-                         is unknown, run the move again"
-                    ),
-                )
-                .with_data(json!({"reason": "hub_unavailable", "retryable": true})));
-            };
-            tokio::time::sleep(*pause).await;
-            machines = self.mesh_book_machines();
+        let found =
+            machines.into_iter().find(|(key, host)| key == name || host.eq_ignore_ascii_case(name));
+        match found {
+            Some((key, host)) => Ok(json!({"daemonId": key, "host": host})),
+            None => Err(RpcError::not_found(format!(
+                "{name} is not one of your machines the team hub lists"
+            ))),
         }
     }
 
@@ -1068,26 +907,16 @@ impl Hub {
     }
 }
 
-/// How long `resolve` waits for the first read of the hub book while a mesh relay runs: a
-/// heartbeat, then a read of at most 20 s (`server/mesh_relay.rs` `BOOK_READ_BUDGET`), with room.
+/// How long `resolve` waits for a just-started daemon's first read of the hub book: its first
+/// heartbeat, then a read of at most 5 s (`server/mesh_relay.rs`).
 #[cfg(feature = "hub-carrier")]
-pub(crate) const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
-
-/// What `resolve` says when the hub is failing and the machine is not in the last list read.
-/// `session move` words its error from it, not as "the hub does not list it".
-pub(crate) const HUB_UNAVAILABLE: &str = "the team hub is unavailable";
-
-/// The waits between `resolve`'s looks at the list while the hub fails: 3 looks over 2 s.
-#[cfg(feature = "hub-carrier")]
-const HUB_RETRY_WAITS: [std::time::Duration; 2] =
-    // timeout: pauses between list reads while the hub fails, not a deadline; after them `resolve` answers the hub is unavailable.
-    [std::time::Duration::from_millis(500), std::time::Duration::from_millis(1500)];
+const FIRST_BOOK_READ_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
 /// `v[k]` without the indexing lint: Null when absent.
 fn field<'a>(v: &'a Value, k: &str) -> &'a Value {
     v.get(k).unwrap_or(&Value::Null)
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "transfer_pull_tests.rs"]
 mod tests;

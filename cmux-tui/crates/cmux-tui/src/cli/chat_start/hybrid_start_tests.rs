@@ -40,9 +40,6 @@ fn a_plain_cloud_start_is_the_hybrid_ones_and_every_cloud_only_option_is_not() {
         &["--timings"],
         &["--attach", "f.txt"],
         &["--allow-large"],
-        &["--account", "team:t1"],
-        &["--make-room"],
-        &["--no-focus"],
     ] {
         let mut list = vec!["--on", "vm:new"];
         list.extend_from_slice(extra);
@@ -56,9 +53,8 @@ fn a_plain_cloud_start_is_the_hybrid_ones_and_every_cloud_only_option_is_not() {
 fn a_named_cloud_start_is_hybrid_and_its_chat_here_carries_the_name() {
     let named = start(&["--on", "vm:new", "--name", "triage", "--prompt", "hi"]);
     assert_eq!(takes(&named, &Machine::New, false).as_deref(), Some("new"));
-    // Off, the Cloud start names the Cloud chat with it (#67401).
-    let cloud = cloud_words(&named, &Machine::New).unwrap();
-    assert!(cloud.windows(2).any(|pair| pair == ["--chat-name", "triage"]), "{cloud:?}");
+    // Off, the Cloud start still refuses the name, as it did.
+    assert!(cloud_words(&named, &Machine::New).is_err());
     // On, the chat here is started with it.
     let here = here_words(&[], &here_of(&named, "/fresh")).unwrap();
     let at = here.iter().position(|word| word == "--name").expect("--name");

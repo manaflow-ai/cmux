@@ -227,6 +227,6 @@ impl From<Recipient> for crate::mesh::Target {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "mesh_control_tests.rs"]
 mod tests;

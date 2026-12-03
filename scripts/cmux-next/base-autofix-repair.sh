@@ -4,7 +4,7 @@
 # commit and never sees the push token.
 #
 # The workflow's Changed areas step decides the repairs (GRAPH, STRINGS, SDK, CAPABILITIES, SHORTCUTS, APPHOST,
-# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, PHONEAPI, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
+# ACTIONS, SETTINGS, RATCHETS, CLOUD, LOCKS, ACPMUXIR, IOSFFI, FMT, CLIPPY: true or false); the Mac job hands on its verdicts
 # (EXPORTS_VERIFIED, SETTINGS_VERIFIED) and its exports (EXPORTS_DIR, when it made any); the
 # webviews-fmt job hands on WEBVIEWS_PATCH. The CI target graph is dumped from REPO's own manifest
 # in the pinned Swift 6.2 Linux container (ci-target-graph.py).
@@ -41,29 +41,11 @@ again="${CMUX_BASE_AUTOFIX_AGAIN:-}"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 
-swift_image=docker.io/library/swift@sha256:eccc7a97f9b9881d9659e2e788081fd7675f86d39793b51200bfb178398b3784
-# A pull can fail partway through unpacking a layer on the runner's containerd ("failed to Lchown
-# .../usr/lib/liblldb.so.17.0.0 ... no such file or directory"): base autofix run 46298440468 failed
-# that way in both its CI target graph and autofix jobs, on two runners, with nothing wrong in the
-# base. A later pull unpacks the layer again, so the image is pulled first, at most
-# CMUX_BASE_AUTOFIX_PULL_TRIES times (default 3), each bounded at CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S
-# seconds (default 300), before the run that needs it.
-pull_swift_image() {
-  local tries="${CMUX_BASE_AUTOFIX_PULL_TRIES:-3}" timeout_s="${CMUX_BASE_AUTOFIX_PULL_TIMEOUT_S:-300}" try
-  for ((try = 1; try <= tries; try++)); do
-    docker image inspect "$swift_image" >/dev/null 2>&1 && return 0
-    timeout "$timeout_s" docker pull -q "$swift_image" >/dev/null && return 0
-    echo "::warning::docker pull of the Swift 6.2 image failed (try $try of $tries)" >&2
-    ((try < tries)) && sleep $((try * 10))
-  done
-  echo "::error::could not pull the Swift 6.2 image after $tries tries: the CI target graph needs it" >&2
-  return 1
-}
-
 swift_dump() { # dump-package needs the Swift 6.2 tools. The checkout is mounted read-only at its
   # own path: the manifest's local package dependencies resolve outside the package directory.
-  pull_swift_image
-  docker run --rm -v "$1:$1:ro" -w "$1/Packages/macOS/CmuxNext" "$swift_image" swift package dump-package
+  docker run --rm -v "$1:$1:ro" -w "$1/Packages/macOS/CmuxNext" \
+    docker.io/library/swift@sha256:eccc7a97f9b9881d9659e2e788081fd7675f86d39793b51200bfb178398b3784 \
+    swift package dump-package
 }
 
 args=(--app-host-committed-exports)
@@ -103,18 +85,10 @@ fi
 [[ "${CLOUD:-}" == true ]] && args+=(--cloud-clients)
 [[ "${LOCKS:-}" == true ]] && args+=(--locks)
 [[ "${ACPMUXIR:-}" == true ]] && args+=(--acpmux-ir)
-[[ "${PHONEAPI:-}" == true ]] && args+=(--phone-api)
 [[ "${IOSFFI:-}" == true ]] && args+=(--ios-ffi)
 [[ "${FMT:-}" == true ]] || args+=(--no-fmt)
 if [[ "${CLIPPY:-}" == true && -n "${CLIPPY_CHANGED:-}" && -s "$CLIPPY_CHANGED" ]]; then
-  # 15 of the job's 65 minutes (autofix-clippy.sh, CMUX_AUTOFIX_CLIPPY_BUDGET_S): a cold whole-workspace pass
-  # outran the job (run 46278765736), and the repairs after it took 33 cold (run 46267761313: the acpmux protocol
-  # bless 18), so 1 + 15 + 33 stays inside the 57 minutes the last round's push needs. Past it clippy is left and
-  # the other repairs still land; the next run's diff is narrow.
-  CMUX_AUTOFIX_CLIPPY_BUDGET_S="${CMUX_AUTOFIX_CLIPPY_BUDGET_S:-900}" \
   "${CMUX_BASE_AUTOFIX_CLIPPY:-$here/autofix-clippy.sh}" --affected "$repo" <"$CLIPPY_CHANGED" \
     || echo "left: cargo clippy --fix failed (see the job log)"
 fi
-# Each later cargo step gets 15 minutes too (base-autofix.sh cargo_step): run 46301641807's cold acpmux bless took 32.
-CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S="${CMUX_BASE_AUTOFIX_CARGO_STEP_BUDGET_S:-900}" \
-  "$autofix" ${args[@]+"${args[@]}"} "$repo"
+"$autofix" ${args[@]+"${args[@]}"} "$repo"

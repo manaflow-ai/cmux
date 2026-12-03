@@ -110,8 +110,6 @@ public struct RootView: View {
     private let options: ShellLaunchOptions
 
     public init(auth: CmuxMobileAuthModel, store: AppStore, options: ShellLaunchOptions = ShellLaunchOptions()) {
-        // Settings → Transport's Tailscale row asks the link core whether this iPhone is on a tailnet.
-        TailscaleStatus.probe = { TailscaleOnly.isConnected() }
         _auth = State(initialValue: auth)
         // Live auth: teams, Macs and workspaces come only from Stack and the
         // Mac (the sample data stays only for mock mode).
@@ -882,11 +880,8 @@ private struct WorkspaceDataObserver: ViewModifier {
     let shell: ShellModel
 
     func body(content: Content) -> some View {
-        // Keyed on the store's revision and the active space's Macs, never on the workspaces
-        // themselves: comparing every workspace (twice, filtered once more for the active
-        // space) ran on each Mac update while the person scrolled any tab.
         content
-            .onChange(of: ActiveWorkspacesKey(store: shell.store)) { _, _ in
+            .onChange(of: shell.store.activeWorkspaces) { _, _ in
                 shell.continueRestore()
             }
             .onChange(of: shell.store.macData) { _, _ in
@@ -897,27 +892,13 @@ private struct WorkspaceDataObserver: ViewModifier {
             .onChange(of: shell.live?.workspaces.tree?.surfaces ?? [:]) { _, _ in
                 shell.terminalTabs.liveDataChanged()
             }
-            .onChange(of: shell.store.workspacesRevision) { _, _ in
+            .onChange(of: shell.store.workspaces) { _, _ in
                 // A terminal page shown before the tree arrived (a launch
                 // restore) attaches now (design/terminal R1-0).
                 shell.terminalTabs.liveDataChanged()
                 // A tapped notification waits for its Mac's tree (a cold launch), then opens.
                 if let route = NotificationRouter.shared.pending, shell.open(route) { NotificationRouter.shared.opened() }
             }
-    }
-}
-
-/// What the active space's workspaces depend on, in a few integers and ids: the store's
-/// revision (any workspace changed), the active space and its Macs.
-private struct ActiveWorkspacesKey: Equatable {
-    var revision: Int
-    var teamID: String
-    var macIDs: [String]
-
-    @MainActor init(store: AppStore) {
-        revision = store.workspacesRevision
-        teamID = store.activeTeamID
-        macIDs = store.activeTeam?.macs.map(\.id) ?? []
     }
 }
 
@@ -982,13 +963,7 @@ extension ShellView {
 
 extension CmuxMobileModel.TransportKind {
     /// The link layer's transport for the Settings choice.
-    var link: CmuxMobileTransport.TransportKind {
-        switch self {
-        case .webrtc: .webRTC
-        case .wireguard: .wireGuard
-        case .tailscale: .tailnet
-        }
-    }
+    var link: CmuxMobileTransport.TransportKind { self == .webrtc ? .webRTC : .wireGuard }
 }
 
 /// The live Chief call over the signed-in shell: the full-screen call, the

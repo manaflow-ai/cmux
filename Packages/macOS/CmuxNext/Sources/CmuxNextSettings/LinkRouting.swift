@@ -70,13 +70,12 @@ public nonisolated struct LinkRouting: Sendable, Hashable {
     /// on a click) asks for the target the setting does not pick: a link the rules send out
     /// opens in cmux, and one they keep in cmux opens in the default browser. `explicit` is a
     /// click that picked a cmux browser profile (the toggle does not apply, the rules do).
-    ///
-    /// Rust decides (cmux-config `app_ops/link_rules.rs`, `link_rules.target`).
     public func target(for url: URL, otherTarget: Bool = false, explicit: Bool = false) -> Target {
-        var request = linkRequest(url, explicit: explicit)
-        request["otherTarget"] = .bool(otherTarget)
-        let reply = SettingsRust.answer("link_rules.target", .object(request))
-        return reply["target"]?.stringValue.flatMap(Target.init(rawValue:)) ?? .system
+        let scheme = url.scheme?.lowercased()
+        guard browserEnabled, scheme == "http" || scheme == "https" else { return .system }
+        let cmux = opensInCmux(url, explicit: explicit)
+        guard otherTarget else { return cmux ? .cmuxBrowser : .system }
+        return cmux || Self.normalizedHost(url.host ?? "") == nil ? .system : .cmuxBrowser
     }
 
     /// Whether one of the classic external-URL `rules` matches `url` (Rust `link_rules.external_matches`).
@@ -89,9 +88,24 @@ public nonisolated struct LinkRouting: Sendable, Hashable {
     /// goes to the default browser: the cmux browser is off, an external rule matches, the host is
     /// unusable, or, for a link that is not a sign-in page kept in cmux (``keepsSignInPageInCmux(_:)``),
     /// the setting is off (unless `explicit`, a click that picked a cmux browser profile) or the
-    /// host list is set and misses the host (Rust `link_rules.opens_in_cmux`).
+    /// host list is set and misses the host.
     public func opensInCmux(_ url: URL, explicit: Bool = false) -> Bool {
-        SettingsRust.answer("link_rules.opens_in_cmux", .object(linkRequest(url, explicit: explicit)))["opensInCmux"]?.boolValue ?? false
+        guard browserEnabled else { return false }
+        if !externalRules.isEmpty, Self.externalRulesMatch(externalRules, url) {
+            return false
+        }
+        guard let host = Self.normalizedHost(url.host ?? "") else { return false }
+        if keepsSignInPageInCmux(url) { return true }
+        guard opensInCmuxBrowser || explicit else { return false }
+        guard !embeddedHosts.isEmpty else { return true }
+        return embeddedHosts.contains { raw in
+            let pattern = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if pattern.hasPrefix("*.") {
+                guard let suffix = Self.normalizedHost(String(pattern.dropFirst(2))) else { return false }
+                return host == suffix || host.hasSuffix(".\(suffix)")
+            }
+            return Self.normalizedHost(pattern) == host
+        }
     }
 
     /// Whether `url` is a ``SignInPage`` that ``signInPagesInCmux`` keeps in a cmux browser tab
@@ -100,32 +114,70 @@ public nonisolated struct LinkRouting: Sendable, Hashable {
         browserEnabled && signInPagesInCmux && SignInPage(url: url) != nil
     }
 
-    /// The setting as Rust's `routing` member.
-    var jsonValue: JSONValue {
-        ["opensInCmuxBrowser": .bool(opensInCmuxBrowser), "embeddedHosts": .array(embeddedHosts.map(JSONValue.string)),
-         "externalRules": .array(externalRules.map(JSONValue.string)), "browserEnabled": .bool(browserEnabled),
-         "signInPagesInCmux": .bool(signInPagesInCmux), "pullRequestsInGitHubPage": .bool(pullRequestsInGitHubPage)]
-    }
-
-    private func linkRequest(_ url: URL, explicit: Bool) -> [String: JSONValue] {
-        ["routing": jsonValue, "url": .string(url.absoluteString), "scheme": url.scheme.map(JSONValue.string) ?? .null,
-         "host": url.host.map(JSONValue.string) ?? .null, "signInPage": .bool(SignInPage(url: url) != nil), "explicit": .bool(explicit)]
-    }
-
-    /// Reads `browser.*` (Rust `link_rules.routing`).
-    static func parse(_ root: JSONValue) -> (LinkRouting, [SettingsDiagnostic]) {
-        let reply = SettingsRust.answer("link_rules.routing", ["root": root.keeping([["browser"]])])
-        let diagnostics = (reply["problems"]?.arrayValue ?? []).compactMap { item -> SettingsDiagnostic? in
-            guard let path = item["path"]?.stringValue, let message = item["message"]?.stringValue else { return nil }
-            return SettingsDiagnostic(kind: .invalidValue, path: path, message: message)
+    /// Classic's host normalizer (`RemoteLoopbackProxyAlias.normalizeHost`):
+    /// lowercase, no scheme, path, port, brackets or outer dots, IDN as punycode.
+    static func normalizedHost(_ raw: String) -> String? {
+        var value = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !value.isEmpty else { return nil }
+        if let parsed = URL(string: value)?.host { return trimmedHost(parsed) }
+        if let scheme = value.range(of: "://") { value = String(value[scheme.upperBound...]) }
+        if let slash = value.firstIndex(where: { $0 == "/" || $0 == "?" || $0 == "#" }) { value = String(value[..<slash]) }
+        if value.hasPrefix("[") {
+            if let closing = value.firstIndex(of: "]") {
+                value = String(value[value.index(after: value.startIndex)..<closing])
+            } else {
+                value.removeFirst()
+            }
+        } else if let colon = value.lastIndex(of: ":"), value[value.index(after: colon)...].allSatisfy(\.isNumber),
+                  value.filter({ $0 == ":" }).count == 1 {
+            value = String(value[..<colon])
         }
-        guard let routing = reply["routing"] else { return (fallback, diagnostics) }
-        let strings = { (key: String) in routing[key]?.arrayValue?.compactMap(\.stringValue) ?? [] }
-        let setting = LinkRouting(opensInCmuxBrowser: routing["opensInCmuxBrowser"]?.boolValue ?? openDefault,
-                                  embeddedHosts: strings("embeddedHosts"), externalRules: strings("externalRules"),
-                                  browserEnabled: routing["browserEnabled"]?.boolValue ?? enabledDefault,
-                                  signInPagesInCmux: routing["signInPagesInCmux"]?.boolValue ?? signInPagesDefault,
-                                  pullRequestsInGitHubPage: routing["pullRequestsInGitHubPage"]?.boolValue ?? pullRequestsInGitHubPageDefault)
+        return trimmedHost(value)
+    }
+
+    private static func trimmedHost(_ raw: String) -> String? {
+        let trimmed = raw.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        guard !trimmed.isEmpty else { return nil }
+        return URL(string: "https://\(trimmed)")?.host ?? trimmed
+    }
+
+    static func parse(_ root: JSONValue) -> (LinkRouting, [SettingsDiagnostic]) {
+        var setting = fallback
+        var diagnostics: [SettingsDiagnostic] = []
+        guard case .object(let browser)? = root["browser"] else { return (setting, diagnostics) }
+        if let value = browser[enabledPath[1]] {
+            if let flag = value.boolValue {
+                setting.browserEnabled = flag
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: enabledPath.joined(separator: "."), message: "expected true or false"))
+            }
+        }
+        for (path, field) in [(signInPagesPath, \LinkRouting.signInPagesInCmux), (pullRequestsInGitHubPagePath, \.pullRequestsInGitHubPage)] {
+            guard let value = browser[path[1]] else { continue }
+            if let flag = value.boolValue {
+                setting[keyPath: field] = flag
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path.joined(separator: "."), message: "expected true or false"))
+            }
+        }
+        // The new key wins; classic's is read only without it.
+        let path = browser[openPath[1]] != nil ? openPath : legacyOpenPath
+        if let value = browser[path[1]] {
+            if let flag = value.boolValue {
+                setting.opensInCmuxBrowser = flag
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path.joined(separator: "."), message: "expected true or false"))
+            }
+        }
+        for (path, field) in [(hostsPath, \LinkRouting.embeddedHosts), (rulesPath, \.externalRules)] {
+            guard let value = browser[path[1]] else { continue }
+            // An array, as the Settings rows accept; classic's line text is only in its preferences.
+            if case .array = value, let lines = lines(value) {
+                setting[keyPath: field] = lines
+            } else {
+                diagnostics.append(SettingsDiagnostic(kind: .invalidValue, path: path.joined(separator: "."), message: "expected an array of strings"))
+            }
+        }
         return (setting, diagnostics)
     }
 

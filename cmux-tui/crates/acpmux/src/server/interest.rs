@@ -349,6 +349,6 @@ impl Interest {
     }
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "interest_tests.rs"]
 mod tests;

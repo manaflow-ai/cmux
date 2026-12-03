@@ -51,16 +51,6 @@ fn a_capacity_continuation_being_decided_waits_with_no_time_yet() {
 }
 
 #[test]
-fn a_route_account_needing_reauth_is_no_capacity_wait() {
-    // Leo, 2026-11-30: "you are \"waiting for capacity\" FOR FUCKING NOTHING". scw-1 2026-12-01:
-    // the 503 below, scheduled as capacity, drew "Waiting for capacity" for weeks.
-    let e = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required; recorded at 2026-11-14T23:16:37Z";
-    assert!(of(Some(&failed(e)), Some(&retry(RetryReason::Capacity)), false, None).is_none());
-    assert!(of(Some(&failed(e)), Some(&retry(RetryReason::Transport)), false, None).is_none());
-    assert!(of(Some(&failed(e)), None, true, None).is_none());
-}
-
-#[test]
 fn other_causes_and_strands_are_no_capacity_wait() {
     // Nothing continues it: a failed turn, drawn as one.
     assert!(of(Some(&failed(OVERLOAD)), None, false, None).is_none());

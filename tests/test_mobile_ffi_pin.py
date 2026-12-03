@@ -109,38 +109,20 @@ class Workflow(unittest.TestCase):
         build = yaml.safe_load(WORKFLOW.read_text())["jobs"]
         self.assertIn("check-mobile-ffi-pin.sh", json.dumps(build["rust"]["steps"]))
         self.assertIn("refs/heads/feat-cmux-next", build["release"]["if"])
-        # Called in the same run, never dispatched: `gh workflow run` spends the
-        # shared Actions installation REST budget (HTTP 403, run 46205839614).
-        self.assertEqual(build["release"]["uses"], "./.github/workflows/cmux-mobile-ffi-release.yml")
-        self.assertEqual(sorted(build["release"]["with"]), ["checksum", "run_id", "source"])
-        self.assertNotIn("gh workflow run", json.dumps(build))
-        # The wildcard-push build workflow hands the release the base pin's push
-        # identity and the FFI release App credentials by name only: the caller
-        # has no environment, so its value is empty, and GitHub gives a called
-        # job its own ffi-release value only for a name the caller passed (not
-        # passed, it was "" and the publish failed: runs 46247187514, 46298962770).
-        self.assertNotIn("environment", build["release"])
-        self.assertEqual(
-            build["release"]["secrets"],
-            {name: "${{ secrets.%s }}" % name for name in (
-                "CMUX_PR_AUTOFIX_APP_ID", "CMUX_PR_AUTOFIX_APP_KEY",
-                "CMUX_FFI_RELEASE_APP_ID", "CMUX_FFI_RELEASE_APP_KEY")},
-        )
-        others = {name: job for name, job in build.items() if name != "release"}
-        self.assertNotIn("secrets.", json.dumps(others), "no other build job reads a secret")
-        self.assertNotIn("CMUX_FFI_RELEASE_APP", json.dumps(others))
+        self.assertIn("cmux-mobile-ffi-release.yml", json.dumps(build["release"]["steps"]))
+        self.assertNotIn("secrets.", WORKFLOW.read_text(), "the wildcard-push build workflow reads no secrets")
         release = yaml.safe_load(RELEASE_WORKFLOW.read_text())
         on = release.get("on", release.get(True))
-        self.assertEqual(sorted(on), ["push", "workflow_call", "workflow_dispatch"])
-        # The push of the file itself only registers it for a manual dispatch;
-        # both jobs need inputs.source (asserted below), so a push runs nothing.
-        self.assertEqual(on["push"]["paths"], [".github/workflows/cmux-mobile-ffi-release.yml"])
-        self.assertEqual(sorted(on["workflow_call"]["inputs"]), ["checksum", "run_id", "source"])
+        # Dispatch, plus a push of this file alone so GitHub registers it (a
+        # dispatch-only workflow off main stays unregistered and 404s); no job
+        # runs on that push.
+        self.assertEqual(sorted(on), ["push", "workflow_dispatch"])
+        self.assertEqual(on["push"], {"branches": ["feat-cmux-next"], "paths": [".github/workflows/cmux-mobile-ffi-release.yml"]})
         self.assertEqual(sorted(on["workflow_dispatch"]["inputs"]), ["checksum", "run_id", "source"])
         jobs = release["jobs"]
         for name in ("publish", "repin"):
             self.assertEqual(jobs[name].get("environment"), "ffi-release", name)
-            self.assertIn("inputs.source != ''", jobs[name]["if"], name)
+            self.assertIn("github.event_name == 'workflow_dispatch'", jobs[name]["if"], name)
             self.assertIn("github.ref == 'refs/heads/feat-cmux-next'", jobs[name]["if"], name)
         self.assertIn("publish-mobile-ffi-repin.sh", json.dumps(jobs["repin"]["steps"]))
 
@@ -253,76 +235,6 @@ class Repin(unittest.TestCase):
         out = run(["bash", "scripts/cmux-next/check-mobile-ffi-pin.sh", "--verify-release"], cwd=self.work, env=env).stdout
         self.assertIn("committed bindings", out)
 
-
-
-FAKE_GH = r"""#!/usr/bin/env bash
-# A release store in $STATE: create answers HTTP 504 yet makes the release with
-# only the archive, as a GitHub 5xx can; view, upload and download act on it.
-set -u
-rel="$STATE/release"
-echo "$*" >> "$STATE/calls"
-case "$1 $2" in
-  "release view")
-    [[ -d "$rel" ]] || { echo "release not found" >&2; exit 1; }
-    if [[ " $* " == *" --json assets "* ]]; then ls "$rel"; fi
-    exit 0 ;;
-  "release create")
-    mkdir -p "$rel"; cp "$4" "$rel/"
-    echo "HTTP 504: We couldn't respond to your request in time." >&2; exit 1 ;;
-  "release upload")
-    shift 3
-    for f in "$@"; do [[ "$f" == --clobber ]] && exit 9; cp "$f" "$rel/"; done ;;
-  "release download")
-    cp "$rel/CmuxMobileFFIFFI.xcframework.zip" "${@: -1}/" ;;
-esac
-"""
-
-
-class PublishStepIsIdempotent(unittest.TestCase):
-    """A create that answers 504 but half-makes the release is finished by
-    uploading only the missing assets, never by overwriting (forum 1671)."""
-
-    def test_half_made_release_gets_its_missing_assets(self):
-        steps = yaml.safe_load(RELEASE_WORKFLOW.read_text())["jobs"]["publish"]["steps"]
-        script = next(s["run"] for s in steps if s.get("name") == "Create the release (never overwrite)")
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp = Path(tmp)
-            assets = tmp / "artifact/xcframework"
-            assets.mkdir(parents=True)
-            source = "a" * 40
-            (assets / "CmuxMobileFFIFFI.xcframework.zip").write_bytes(b"zip")
-            (assets / "CmuxMobileFFI.swift").write_text("swift")
-            (assets / "SOURCE_SHA").write_text(source + "\n")
-            checksum = hashlib.sha256(b"zip").hexdigest()
-            sums = f"{checksum}  CmuxMobileFFIFFI.xcframework.zip\n"
-            sums += f"{hashlib.sha256(b'swift').hexdigest()}  CmuxMobileFFI.swift\n"
-            (assets / "SHA256SUMS").write_text(sums)
-            bin_dir = tmp / "bin"
-            bin_dir.mkdir()
-            for name, body in (("gh", FAKE_GH), ("sleep", "#!/bin/sh\nexit 0\n")):
-                (bin_dir / name).write_text(body)
-                (bin_dir / name).chmod(0o755)
-            state = tmp / "state"
-            state.mkdir()
-            env = {
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "STATE": str(state),
-                "RUNNER_TEMP": str(tmp),
-                "TAG": f"cmux-mobile-ffi-{source}",
-                "SOURCE": source,
-                "CHECKSUM": checksum,
-                "HAND_PUBLISH": "by hand",
-                "GH_REPO": "o/r",
-            }
-            result = subprocess.run(["bash", "-c", script], env=env, capture_output=True, text=True)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(
-                sorted(p.name for p in (state / "release").iterdir()),
-                ["CmuxMobileFFI.swift", "CmuxMobileFFIFFI.xcframework.zip", "SHA256SUMS", "SOURCE_SHA"],
-            )
-            calls = (state / "calls").read_text()
-            self.assertEqual(calls.count("release create"), 1, calls)
-            self.assertNotIn("--clobber", calls)
 
 if __name__ == "__main__":
     try:

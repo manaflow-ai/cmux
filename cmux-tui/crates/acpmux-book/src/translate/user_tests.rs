@@ -460,8 +460,6 @@ fn incoming_names_the_sender_the_record_proves() {
     // The hub's own: its message, its inbox notice, its bookkeeping.
     let (row, _) = said_by(r#"{"kind":"turn_cap"}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
-    let (row, _) = said_by(r#"{"kind":"surge_digest","digestId":"d","promptIds":["a"]}"#, "");
-    assert_eq!(row["incoming"], r#"{"kind":"message","sender":{"name":"acpmux"}}"#);
     let (row, _) = said_by(r#"{"kind":"inbox_notice"}"#, "");
     assert_eq!(row["incoming"], r#"{"kind":"inbox"}"#);
     let (row, _) = said_by(r#"{"kind":"auto_resume"}"#, "");

@@ -108,12 +108,6 @@ fn only_the_daemons_own_turns_and_permission_prompts_make_it_busy() {
         {"name": "long-idle", "status": "ready", "turn": null, "createdAt": 1, "updatedAt": 1},
     ]});
     assert_eq!(busy_sessions(&older.to_string(), None), Some(vec!["just-made".into()]));
-    // A chat being moved is busy: a restart would cut its transfer.
-    let moving = json!({"sessions": [
-        {"name": "moving", "status": "idle", "turn": null, "starting": false, "moving": true},
-        {"name": "staying", "status": "idle", "turn": null, "starting": false, "moving": false},
-    ]});
-    assert_eq!(busy_sessions(&moving.to_string(), None), Some(vec!["moving".into()]));
     assert_eq!(busy_sessions(r#"{"sessions": []}"#, None), Some(vec![]));
     assert_eq!(busy_sessions("", None), None, "unreadable is not idle");
     assert_eq!(
@@ -625,28 +619,6 @@ fn an_update_pushes_the_targets_binary_and_restarts_the_unit() {
     assert_eq!(peer.read(".local/bin/acpmux.prev"), fake_acpmux(OLD, Some(OLD)));
     assert!(peer.take_calls().contains(&"systemctl --user restart acpmux.service".to_owned()));
     assert!(peer.exists("agents"));
-}
-
-/// A pushed update leaves its caller on the host (`update_caller.rs`): the record the daemon's
-/// swap reads, and the restart's row in the host's restart ledger file, name the tool and builds.
-#[test]
-#[cfg(unix)]
-fn a_pushed_update_names_its_caller_on_the_host() {
-    let peer = FakePeer::new("caller");
-    peer.offer(NEW, Some(NEW));
-    assert_eq!(peer.update(true).outcome, Outcome::Updated);
-    let record = peer.read(".acpmux/update.caller");
-    let now = std::time::SystemTime::now();
-    let caller = crate::update_caller::read(&peer.home.join(".acpmux"), now).expect(&record);
-    assert_eq!(caller.tool, "host update");
-    assert!(caller.builds().contains(OLD) && caller.builds().contains(NEW), "{record}");
-    let ledger = peer.read(".local/state/acpmux-restarts.jsonl");
-    assert!(ledger.starts_with("{\"t\": "), "{ledger}");
-    let row: Value = serde_json::from_str(ledger.lines().last().unwrap()).unwrap();
-    assert_eq!(row["slot"], "fake");
-    assert_eq!(row["step"], "host update restart");
-    assert_eq!(row["who"], caller.who().as_str());
-    assert_eq!(row["why"], caller.builds().as_str());
 }
 
 /// A host set up before the unit stopped giving up (huge-blue's

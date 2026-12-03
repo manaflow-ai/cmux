@@ -1,13 +1,6 @@
 // The New Tab chip before a pick (cx-e2aa decision, chief 2026-10-09): it names the shown agent's
 // default model from the model catalog, never a bare "Model" or "Default".
 import { useMemo } from "react";
-import {
-  cloudPickShown,
-  isCloudPickerActive,
-  localPickForCloud,
-  resolveCloudPick,
-  useCloudAgentPicked,
-} from "../cloudAgentPick";
 import { isDefaultChoice } from "../defaultChoice";
 import { defaultModel } from "../harnessSwitch";
 import { type LastPick, lastPick } from "../lastPick";
@@ -113,84 +106,16 @@ export function newTabChipSnapshot(snapshot: AcpmuxSnapshot, catalog: PickerCata
   return { ...snapshot, catalog: sessionCatalog, summary: { ...summary, model, confirmedModel: model } };
 }
 
-export type NewTabChipPick = {
-  /// Whether Cloud's own picker is active (Cloud or Auto before the first turn).
-  onCloud: boolean;
-  /// The agent the model chip currently names (Cloud's pick on Cloud/Auto, else This Mac's).
-  harness: string | undefined;
-  /// The model ID the model chip currently names (undefined when only "default").
-  model: string | undefined;
-  /// Human-readable model name for the Ask row detail, when the catalog lists it.
-  modelName: string | undefined;
-  /// Human-readable agent name from the catalog (acpmux or bundled model catalog), if known.
-  catalogAgentName: string | undefined;
-  /// Agent family from the catalog, if known.
-  family: string | undefined;
-};
-
-/// The agent and model the New Tab chip currently draws, staying in sync with `ComposerChips`
-/// across This Mac, Cloud, and Auto (cloudAgentPick.ts).
-export function useNewTabChipPick(snapshot: AcpmuxSnapshot): NewTabChipPick {
-  const { catalog, user, provisional } = useModelCatalogState();
-  const picked = useCloudAgentPicked();
-  const onCloud = isCloudPickerActive(snapshot);
-  const thisMac = useMemo(() => localPickForCloud(snapshot), [snapshot]);
-  const cloudAgent = onCloud ? cloudPickShown(thisMac, undefined, picked).harness : undefined;
-  const sessionHarness = onCloud ? cloudAgent : snapshot.summary?.harness;
-  const picker = useMemo(
-    () =>
-      buildPickerCatalog({
-        catalog,
-        user,
-        acpmux: snapshot.catalog,
-        session: { harness: sessionHarness },
-        provisional,
-      }),
-    [catalog, user, snapshot.catalog, sessionHarness, provisional],
-  );
-  if (onCloud) {
-    const cloud = resolveCloudPick(thisMac, picker.harnesses, picked);
-    const harness = cloud.harness;
-    const model = cloud.model && !isDefaultChoice({ id: cloud.model }) ? cloud.model : undefined;
-    const acpmuxEntry = snapshot.catalog.find((entry) => entry.id === harness);
-    const pickerEntry = picker.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness);
-    const modelName = model
-      ? (acpmuxEntry?.models.find((option) => option.id === model)?.name ??
-        pickerEntry?.models.find((option) => option.id === model)?.name)
-      : undefined;
-    return {
-      onCloud: true,
-      harness,
-      model,
-      modelName,
-      catalogAgentName: acpmuxEntry?.name ?? pickerEntry?.name,
-      family: acpmuxEntry?.family ?? pickerEntry?.family,
-    };
-  }
-  const harness = snapshot.summary?.harness;
-  const resolved = newTabChipSnapshot(snapshot, picker).summary?.model;
-  const model = resolved && !isDefaultChoice({ id: resolved }) ? resolved : undefined;
-  const acpmuxEntry = harness ? snapshot.catalog.find((entry) => entry.id === harness) : undefined;
-  const pickerEntry = harness
-    ? picker.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === harness)
-    : undefined;
-  const modelName =
-    acpmuxEntry?.models.find((option) => option.id === snapshot.summary?.model)?.name ??
-    (model ? acpmuxEntry?.models.find((option) => option.id === model)?.name : undefined) ??
-    (model ? pickerEntry?.models.find((option) => option.id === model)?.name : undefined);
-  return {
-    onCloud: false,
-    harness,
-    model,
-    modelName,
-    catalogAgentName: acpmuxEntry?.name,
-    family: acpmuxEntry?.family,
-  };
-}
-
 /// The model the New Tab chip names for `snapshot` (newTabChipSnapshot over the model catalog), the
 /// one Return asks the agent on: else the chat started on the agent's own default, which can be
 /// another model than the chip promised (cx-sljrg). Undefined when the chip names only "default".
 export function useNewTabChipModel(snapshot: AcpmuxSnapshot): string | undefined {
-  return useNewTabChipPick(snapshot).model;
+  const { catalog, user, provisional } = useModelCatalogState();
+  const harness = snapshot.summary?.harness;
+  const picker = useMemo(
+    () => buildPickerCatalog({ catalog, user, acpmux: snapshot.catalog, session: { harness }, provisional }),
+    [catalog, user, snapshot.catalog, harness, provisional],
+  );
+  const model = newTabChipSnapshot(snapshot, picker).summary?.model;
+  return model && !isDefaultChoice({ id: model }) ? model : undefined;
 }

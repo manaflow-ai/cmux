@@ -1,10 +1,9 @@
 import { useLayoutEffect, useRef } from "react";
 import { RESUME_NOTE_DELAY_MS, useAfterDelay, useLinkDownSaid } from "./afterDelay";
-import type { ChatUnavailable, OfflineWhy } from "./chatUnavailable";
+import type { ChatUnavailable } from "./chatUnavailable";
 import { WaitSpinner } from "./conversation/WaitSpinner";
 import { relativeTime } from "./conversation/relativeTime";
 import { currentLanguage, useT } from "./i18n";
-import { offlineWhyWordsKey } from "./composerStatusModel";
 import { shortSession } from "./chatUnavailableStateModel";
 import { useAutoRetry } from "./autoRetry";
 
@@ -147,10 +146,7 @@ export function ChatUnavailableState({
     // A machine down past the bound says it is offline, with Reconnect: never a "Reconnecting…" that
     // leaves the person in limbo (Leo, 2026-11-24: "making the user think they're constsntly suspended
     // in a state of connection limbo").
-    // A machine down for a reason acpmux named says that reason, not a bare Offline (Leo,
-    // 2026-11-28: "surface concrete failure reasons instead of a blank screen"); the words are the
-    // status dot's own (composer_status.rs `machine_link_item`), so the two never disagree.
-    title = offlineTitle(t, unavailable.why, unavailable.machine);
+    title = t("machineLink.offline");
     detail =
       unavailable.lastSeen !== undefined
         ? t("unavailable.offline.lastSeen", {
@@ -190,7 +186,6 @@ export function ChatUnavailableState({
       <div
         className="acpmux-link-missing acpmux-unavailable-line"
         data-unavailable={unavailable.reason}
-        data-why={unavailable.reason === "offline" ? unavailable.why : undefined}
         role={unavailable.reason === "offline" || unavailable.reason === "paused" ? "status" : "alert"}
         data-enter="top"
       >
@@ -212,7 +207,6 @@ export function ChatUnavailableState({
     <div
       className="acpmux-empty acpmux-unavailable"
       data-unavailable={unavailable.reason}
-      data-why={unavailable.reason === "offline" ? unavailable.why : undefined}
       // A paused machine is a calm state, never an alert (a resume is one click or one send away).
       role={unavailable.reason === "offline" || unavailable.reason === "paused" ? "status" : "alert"}
       data-enter="fade"
@@ -270,14 +264,6 @@ export function ChatUnavailableState({
       </div>
     </div>
   );
-}
-
-/// The offline state's title: the concrete reason acpmux named for the machine (`why`), else Offline.
-function offlineTitle(t: ReturnType<typeof useT>, why: OfflineWhy | undefined, machine: string | undefined): string {
-  if (why === "localNetwork") return t("machineLink.localNetwork");
-  if (why === undefined || !machine) return t("machineLink.offline");
-  const subject = { subject: machine };
-  return t(offlineWhyWordsKey(why), subject);
 }
 
 /// The loading layout's empty area. While it is up it marks the pane (`.acpmux-main[data-connecting]`),

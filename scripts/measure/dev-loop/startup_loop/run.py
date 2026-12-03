@@ -307,79 +307,6 @@ def remap_link(argv, tmp, k):
 WARM_BUILD_S = 4800  # the untimed warm build from a cold slot (see Loop.reload's warm call)
 
 
-# A compiler or tool diagnostic: `path:line[:col]: error: ...`, a bare `error: ...` (xcodebuild, ld, codesign), or the
-# `- error:` annotation under the source excerpt Swift 6's diagnostic style prints. Not a line that merely contains the
-# word: step f6cc915354acb0e912b044bf's r4 ("exited 65") reported "3 error line(s)" that were source excerpts
-# (`35 |     static func newWorkspaceFailed(_ name: String, _ error: Error)`) and hid the real failure.
-DIAGNOSTIC = re.compile(r"^(?:\S[^|]*?:\d+(?::\d+)?:\s*)?(?:fatal error|error):\s|^\|?\s*`-\s*error:\s")
-FAILED_COMMAND = re.compile(r"^(?:Command \S+ failed|\*\* BUILD FAILED \*\*)")
-
-
-def failure_lines(text, limit=1500):
-    """A failed reload.sh's diagnostics, from its output and the xcodebuild log it names (`==> log: PATH`): `error:`
-    lines (DIAGNOSTIC), xcodebuild's failed commands, then the output's tail. Step 2e5202168283826e8d6f9ade kept only
-    the tail, xcodebuild's list of the failed target's files, and lost the error itself."""
-    logs = re.findall(r"^==> log: (\S.*?)\s*$", text, re.M)
-    build_log = ""
-    if logs and os.path.exists(logs[-1]):
-        build_log = open(logs[-1], errors="replace").read()
-    seen, errors, failed = set(), [], []
-    lines = (build_log + "\n" + text).splitlines()
-    for i, raw in enumerate(lines):
-        line = raw.strip()
-        if line in seen:
-            continue
-        if DIAGNOSTIC.search(line):
-            seen.add(line)
-            errors.append(line)
-        elif FAILED_COMMAND.search(line) or line == "The following build commands failed:":
-            seen.add(line)
-            failed.append(line)
-            if line == "The following build commands failed:":
-                failed += [l.strip() for l in lines[i + 1:i + 6] if l.strip()]
-    tail = text.strip()[-400:]
-    parts = []
-    if errors:
-        parts.append("%d error line(s): %s" % (len(errors), " | ".join(errors[:12])))
-    if failed:
-        parts.append("failed: " + " | ".join(failed[:8]))
-    if not parts:
-        return text[-limit:]
-    if not errors:  # failed commands alone: the output's tail says what the command printed
-        parts.append("tail: " + tail)
-    return " || ".join(parts)[:limit * 2]
-
-
-def uncovered_by_process(procs, spans, t0, t1, root_pid, top=8):
-    """ms of [t0, t1] no compile/link/sign/quit span covers, each moment to the newest live process under root_pid
-    (reload.sh), by executable name: where a round's unattributed build time goes (cargo, node, xcodebuild's own
-    planning, a script phase). Moments with none of them live are `(none)`. Sampled at 10 ms, so shorter processes
-    fold into their parent."""
-    parents = dict((r["pid"], r["ppid"]) for r in procs)
-
-    def under(pid):
-        for _ in range(64):
-            if pid == root_pid:
-                return True
-            pid = parents.get(pid)
-            if pid is None:
-                return False
-        return False
-    mine = [r for r in procs if r["pid"] != root_pid and under(r["pid"])]
-    ends = lambda r: r["end"] if r["end"] is not None else t1
-    points = sorted(set([t0, t1] + [min(max(t, t0), t1) for _, a, b in spans for t in (a, b)]
-                        + [min(max(t, t0), t1) for r in mine for t in (r["start"], ends(r))]))
-    total = {}
-    for a, b in zip(points, points[1:]):
-        mid = (a + b) / 2
-        if any(s <= mid < e for _, s, e in spans):
-            continue
-        live = [r for r in mine if r["start"] <= mid < ends(r)]
-        name = (os.path.basename(max(live, key=lambda r: r["start"])["path"]) or "?") if live else "(none)"
-        total[name] = total.get(name, 0.0) + (b - a)
-    return dict(sorted(((k, round(v, 1)) for k, v in total.items()), key=lambda kv: -kv[1])[:top])
-
-
 def timed(argv, cwd=None, timeout=600):
     t = time.monotonic()
     p = subprocess.run(argv, cwd=cwd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=timeout)
@@ -403,14 +330,8 @@ class Loop:
         self.started = now_ms()
         self.watch = Watcher()
         self.launches = []  # Popen of every launch-ready this run started
-        # console-session.sh runs the app as the console user, who may not be this runner's user. mkdtemp's 0700 dir and a
-        # home the app cannot write left it binding no socket: step 73f0f7a4's seed got "control socket never answered"
-        # (Errno 2, no socket file). launch-ready.sh opens both to 0777 for the same reason.
         self.sock_dir = tempfile.mkdtemp(prefix="dlc.", dir="/tmp")
-        os.chmod(self.sock_dir, 0o777)
         self.home = os.path.join(self.out, "home")
-        os.makedirs(self.home, exist_ok=True)
-        os.chmod(self.home, 0o777)
         os.makedirs(os.path.join(self.out, "logs"), exist_ok=True)
         self.app = None
 
@@ -443,7 +364,7 @@ class Loop:
         t1 = now_ms()
         text = open(logpath, errors="replace").read()
         if rc != 0:
-            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, failure_lines(text)))
+            raise RuntimeError("reload.sh %s exited %d: %s" % (label, rc, text[-1500:]))
         m = re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", text, re.M)  # reload.sh: the path on the next line
         if not m:
             raise RuntimeError("reload.sh %s printed no App path" % label)
@@ -544,11 +465,9 @@ class Loop:
         if os.path.exists(sock):
             os.unlink(sock)
         p, outp, _, pid = self.launch("prime", 40)
-        # In the app's session too, as launch-ready.sh runs its seed: the socket is the console user's.
-        seed = subprocess.run(["scripts/ci/frame-pacing/console-session.sh", "/usr/bin/python3", "-I",
-                               os.path.join(self.repo, "scripts/measure/launch-ready-seed.py"), sock, "--windows", "1",
+        seed = subprocess.run(["/usr/bin/python3", "-I", "scripts/measure/launch-ready-seed.py", sock, "--windows", "1",
                                "--workspaces", "1", "--front", "tab", "--stay"], cwd=self.repo, capture_output=True,
-                              text=True, timeout=180, env=dict(os.environ, GITHUB_WORKSPACE=self.repo))
+                              text=True, timeout=180)
         with open(os.path.join(self.out, "logs", "seed.out"), "w") as f:
             f.write(seed.stdout + seed.stderr)
         # The terminal tab the seed left in front, read while the priming app still runs: every quit leaves it in front
@@ -589,14 +508,10 @@ class Loop:
     @staticmethod
     def terminal_tabs(top, workspace):
         """The terminal tabs in snapshot.get's topology: those of the workspace whose key or id is WORKSPACE first,
-        then the rest (tab ids, in order). A terminal tab is `kind` "terminal" (ControlTopologyMapper.tab; its `page` is
-        null, set only for store page tabs), as graceful-swap-fleet.py and snappy-bench.py read it. 2026-11-29 steps
-        ddd764d90218285b1de77de4 and 6c9bd8912ee55f7425ec399e: matching `page == "terminal"` found none in a restored
-        session, so floor1 failed "no terminal tab restored" whenever the relaunch renamed the seeded tab."""
+        then the rest (tab ids, in order)."""
         def tabs(node):
             if isinstance(node, dict):
-                if (str(node.get("id", "")).startswith("tab_") and node.get("kind") == "terminal"
-                        and not node.get("page") and not node.get("dead")):
+                if str(node.get("id", "")).startswith("tab_") and node.get("page") == "terminal":
                     yield node["id"]
                 for value in node.values():
                     yield from tabs(value)
@@ -607,13 +522,6 @@ class Loop:
         for ws in top.get("workspaces") or []:
             (ours if workspace and workspace in (ws.get("key"), ws.get("id")) else rest).extend(tabs(ws))
         return ours + rest
-
-    @staticmethod
-    def tab_census(ws):
-        """A workspace's tabs as snapshot.get shows them (screens > panes > tabs): id, kind, page, dead, for a failure."""
-        return {"key": ws.get("key"), "tabs": [{k: t.get(k) for k in ("id", "kind", "page", "dead")}
-                                               for screen in ws.get("screens") or [] for pane in screen.get("panes") or []
-                                               for t in pane.get("tabs") or []]}
 
     def seeder(self):
         """launch-ready-seed.py's Seed on this app's control socket, for its front() and action()."""
@@ -643,25 +551,9 @@ class Loop:
         drift = {"launch": label, "front": front}
         if self.front_tab not in tabs:
             if not tabs:
-                # 2026-11-30 steps b849d03055316459f904fd61 and e380f783 (after #69587): floor1 restored the seeded
-                # workspace with only its conversation tab; the terminal the seed opened with newSurface in the priming
-                # launch was not in the restored session. Open one again (untimed, before the quit's clock), counted
-                # in front_drift as "opened", so the next launch restores a terminal for the probe's key.
-                census = [self.tab_census(w) for w in top.get("workspaces") or []]
-                seed.action("newSurface")
-                end = time.time() + FRONT_WAIT_S
-                while time.time() < end and not seed.front_is_terminal():  # bounded wait for the app's own tab
-                    time.sleep(0.1)
-                front = seed.front()
-                if not seed.front_is_terminal():
-                    raise RuntimeError("launch %s: no terminal tab restored to keep in front, and newSurface opened none "
-                                       "in %d s (front %s; workspaces %s)" % (label, FRONT_WAIT_S, json.dumps(front),
-                                                                             json.dumps(census)[:900]))
-                drift["opened"] = {"from": self.front_tab, "to": front.get("tab"), "restored": census}
-                self.front_tab, self.front_workspace = front.get("tab"), front.get("workspace") or self.front_workspace
-                self.front_drift.append(drift)
-                log(label, "no terminal tab restored; opened one", json.dumps(drift)[:600])
-                return
+                raise RuntimeError("launch %s: no terminal tab restored to keep in front (front %s; workspaces %s)" % (
+                    label, json.dumps(front), json.dumps([{"key": w.get("key"), "panes": w.get("panes")}
+                                                          for w in top.get("workspaces") or []])[:600]))
             drift["retargeted"] = {"from": self.front_tab, "to": tabs[0]}
             self.front_tab = tabs[0]
             if front.get("tab") == self.front_tab and not front.get("home"):
@@ -688,19 +580,6 @@ class Loop:
             raise RuntimeError("launch %s: app %d ended by itself" % (label, pid))
         self.hold_front(label)
         return p, outp, pid
-
-    def settle_session(self):
-        """One untimed launch after the priming one, quit with the same SIGTERM as the floors: hold_front puts (or opens) a
-        terminal tab in front before that quit, so floor1 starts from a session a quit-and-relaunch has kept, not only
-        from the seed's. 2026-11-30 steps b849d030 and e380f783: the seed's terminal was not restored at floor1."""
-        p, outp, pid = self.idle_instance("settle")
-        os.kill(pid, signal.SIGTERM)
-        if wait_exit(pid, 60) is None:
-            raise RuntimeError("settle: app %d did not quit in 60 s" % pid)
-        try:
-            p.wait(timeout=90)
-        except subprocess.TimeoutExpired:
-            p.terminate()
 
     def run_floors_launch(self, n):
         """quit, launch and ready floors: n no-change launches; each is quit idle with one SIGTERM, as reload's quit."""
@@ -745,16 +624,15 @@ class Loop:
                 raise RuntimeError("round %s: no quit waiter under reload.sh at the old app's exit" % label)
             spans = classify(procs) + [("quit", span[0], span[1])]
             build = sweep(spans, t0, r1)
-            gaps = uncovered_by_process(procs, spans, r0, r1, reload_pid)
             p, outp, request, pid = self.launch(label, 3600)
             pending = {"label": label, "t0": t0, "reload": [r0, r1], "build": build, "request": request,
-                       "build_log": build_log, "procs": len(procs), "gaps": gaps}
+                       "build_log": build_log, "procs": len(procs)}
             time.sleep(IDLE_S)
             if not alive(pid):
                 raise RuntimeError("round %s: relaunched app %d ended by itself" % (label, pid))
             self.hold_front(label)
             old_p, old_out, old_pid = p, outp, pid
-            log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()), "uncovered", gaps)
+            log(label, "reload", round(r1 - r0), dict((c, round(v)) for c, v in build.items()))
         os.kill(old_pid, signal.SIGTERM)
         if wait_exit(old_pid, 60) is None:
             raise RuntimeError("last relaunched app %d did not quit in 60 s" % old_pid)
@@ -781,7 +659,7 @@ class Loop:
             "finished_launching_ms": row.get("finished_launching"), "first_window_frame_committed_ms":
                 (row.get("marks") or {}).get("first_window_frame_committed"),
             "terminal_input_accepted_ms": (row.get("marks") or {}).get("terminal_input_accepted"),
-            "processes_sampled": pending["procs"], "reload_uncovered_by_process_ms": pending["gaps"]}})
+            "processes_sampled": pending["procs"]}})
         log(label, "end_to_end", round(e2e), stages)
 
     def run_floors_build(self, n):
@@ -862,7 +740,6 @@ def main():
     try:
         loop = Loop(args)
         loop.prepare()
-        loop.settle_session()
         loop.run_floors_launch(args.rounds)
         loop.run_rounds(args.rounds)
         loop.restore()
@@ -887,10 +764,6 @@ def main():
         doc["summary_p50_ms"] = {"end_to_end": p50([r["end_to_end_ms"] for r in doc["rounds"]]),
                                  "stages": dict((s, p50([r["stages_ms"][s] for r in doc["rounds"]])) for s in STAGES + ["unattributed"]),
                                  "floors": dict((s, p50(v)) for s, v in doc["floors_ms"].items())}
-        names = set(k for r in doc["rounds"] for k in r["detail"].get("reload_uncovered_by_process_ms", {}))
-        doc["summary_p50_ms"]["reload_uncovered_by_process"] = dict(sorted(
-            ((k, p50([r["detail"].get("reload_uncovered_by_process_ms", {}).get(k, 0.0) for r in doc["rounds"]])) for k in names),
-            key=lambda kv: -kv[1]))
     with open(os.path.join(args.out, "startup_loop.json"), "w") as f:
         json.dump(doc, f, indent=1)
     print(json.dumps(doc.get("summary_p50_ms", {})))
@@ -966,18 +839,6 @@ def self_test():
     assert quit_span(procs, 10, 78, 45) == (50, 78)
     assert quit_span(procs, 10, 78, 60) is None
     assert classify(procs) == [("sign", 31, 45)]
-    got = uncovered_by_process(procs, [("sign", 31, 45)], 0, 100, 10)
-    assert got == {"python3": 55.0, "(none)": 31.0}, got
-    excerpt = ("/r/Sources/A.swift:35:10: error: cannot find 'x' in scope\n"
-               "35 |     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {\n"
-               "   |          `- error: cannot find 'x' in scope\n"
-               "120 | private nonisolated func controlError(_ error: Error) -> ControlError {\n"
-               "error: unable to spawn process\n")
-    got = failure_lines(excerpt)
-    assert got.startswith("3 error line(s): /r/Sources/A.swift:35:10: error: cannot find") and "controlError" not in got \
-        and "newWorkspaceFailed" not in got and "error: unable to spawn process" in got, got
-    got = failure_lines("note\n** BUILD FAILED **\n\nThe following build commands failed:\n\tCodeSign /x/cmux.app\n(1 failure)\n")
-    assert got.startswith("failed: ** BUILD FAILED ** | The following build commands failed: | CodeSign /x/cmux.app"), got
     app_out = "==> reload succeeded in 9s\n\nApp path:\n  /d/Build/Products/Debug/cmux DEV dlc-startup.app\n"
     assert re.findall(r"^App path:[ \t]*\n[ \t]*(\S.*\.app)[ \t]*$", app_out, re.M) == ["/d/Build/Products/Debug/cmux DEV dlc-startup.app"]
     print("self-test ok")

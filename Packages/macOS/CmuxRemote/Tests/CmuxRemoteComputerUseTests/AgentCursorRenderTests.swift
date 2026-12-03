@@ -178,9 +178,7 @@ import UniformTypeIdentifiers
     static func bluePixels(_ image: CGImage) -> Int {
         let p = pixels(image)
         var n = 0
-        // Matches both the cmux NEXT Computer Use logo gradient (#62D8FB -> #2691FC -> #3060F6)
-        // and the cmux blue spotlight rings (#0A84FF), while excluding gray/white backdrops and alerts.
-        for i in stride(from: 0, to: p.count, by: 4) where p[i + 3] > 200 && p[i + 2] > 0xE0 && Int(p[i + 2]) > Int(p[i]) + 90 {
+        for i in stride(from: 0, to: p.count, by: 4) where abs(Int(p[i]) - 0x0A) < 24 && abs(Int(p[i + 1]) - 0x84) < 24 && p[i + 2] > 0xE0 {
             n += 1
         }
         return n

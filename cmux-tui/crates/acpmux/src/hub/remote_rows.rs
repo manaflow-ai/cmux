@@ -640,6 +640,6 @@ impl Names {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "remote_rows_tests.rs"]
 mod tests;

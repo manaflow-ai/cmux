@@ -157,76 +157,6 @@ impl Hub {
         ended
     }
 
-    /// Before an automatic retry of a turn cut by a refused connection (`ECONNREFUSED`,
-    /// [`super::turn_errors::is_refused_connection`]): the agent may hold a proxy port that
-    /// moved under the same CA, which [`Self::proxy_stale`] cannot see, so every attempt in that
-    /// process fails the same way. On the attempts [`refused_restart_due`] names, the agent ends
-    /// first (same gates as [`Self::end_stale_proxy_before_retry`]) and the retry starts a fresh
-    /// one on the same conversation. A real outage restarts only every third attempt.
-    /// Whether it ended the agent.
-    pub(super) async fn end_refused_before_retry(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        cut_turn: &str,
-        error: &str,
-        attempt: usize,
-        fired_gen: u64,
-    ) -> bool {
-        if !refused_restart_due(error, attempt) {
-            return false;
-        }
-        self.end_refused_agent(
-            session,
-            cut_turn,
-            serde_json::json!({"attempt": attempt}),
-            fired_gen,
-        )
-        .await
-    }
-
-    /// The person's Retry of a turn cut by a refused connection: the agent that refused is
-    /// likely dead or holds a moved proxy port, so it ends first every time (a click is its own
-    /// bound) and the resend starts a fresh one on the same conversation, as
-    /// [`Self::end_refused_before_retry`] does on its attempts. Whether it ended the agent.
-    pub(super) async fn end_refused_before_manual_retry(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        cut_turn: &str,
-        error: &str,
-        fired_gen: u64,
-    ) -> bool {
-        if !super::turn_errors::is_refused_connection(error) {
-            return false;
-        }
-        self.end_refused_agent(session, cut_turn, serde_json::json!({"manual": true}), fired_gen)
-            .await
-    }
-
-    /// Ends the live agent before a refused retry resends (`end_quiet_stale`'s gates), or marks
-    /// it to restart when quiet when it cannot end now; logs `auto_resume_refused_restart` with
-    /// `why` (the attempt, or `manual`).
-    async fn end_refused_agent(
-        self: &Arc<Self>,
-        session: &Arc<Session>,
-        cut_turn: &str,
-        why: serde_json::Value,
-        fired_gen: u64,
-    ) -> bool {
-        if session.child.lock().await.is_none() {
-            return false;
-        }
-        let ended = self.end_quiet_stale(session, "refused-retry", Some(fired_gen)).await;
-        if !ended {
-            self.respawn_when_quiet_required(session);
-        }
-        let mut msg = serde_json::json!({"turnId": cut_turn, "ended": ended});
-        if let (Some(m), Some(w)) = (msg.as_object_mut(), why.as_object()) {
-            m.extend(w.clone());
-        }
-        self.append(session, "mux", "auto_resume_refused_restart", msg);
-        ended
-    }
-
     /// A route, credential or gateway change marks a live harness to restart when quiet. An
     /// automatic continuation is the one prompt that must not run on the old environment, so it
     /// may hibernate that marked harness immediately before firing. The continuation itself is
@@ -306,7 +236,7 @@ impl Hub {
         eligible: &impl Fn() -> bool,
     ) -> Option<(u64, bool)> {
         let seen = session.last_active.load(Ordering::SeqCst);
-        let census = self.idle_census(child.pid, sidecars, false).await;
+        let census = self.idle_census(child.pid, sidecars).await;
         if !matches!(census, super::idle_census::Census::Clear) {
             self.note_refusal(session, &census);
             return None;
@@ -482,15 +412,6 @@ fn launched_file(_pid: u32) -> Option<FileId> {
     None
 }
 
-/// Whether attempt `attempt` of a chain cut by `error` restarts its agent first: a refused
-/// connection on attempt 2 (the first retry already failed in this process), then every third
-/// attempt (5, 8, 11, ...), so a gateway that is really down does not churn a process per try.
-pub(super) fn refused_restart_due(error: &str, attempt: usize) -> bool {
-    attempt >= 2
-        && (attempt - 2).is_multiple_of(3)
-        && super::turn_errors::is_refused_connection(error)
-}
-
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "stale_host_respawn_tests.rs"]
 mod tests;

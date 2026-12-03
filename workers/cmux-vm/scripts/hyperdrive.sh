@@ -9,8 +9,6 @@
 #                                  Worker role's) and starts a new one; the config itself is unchanged
 #   hyperdrive.sh limit   <name>   sets only origin_connection_limit (PATCH, no origin check, so it works
 #                                  while the database is full); ensure runs it before its PUT
-#   hyperdrive.sh cap     <name>   limit, then restart, only when the config's limit is not the target already:
-#                                  migrate-production runs it first on every deploy (no restart when unchanged)
 #
 # ensure sets origin_connection_limit, the most connections Hyperdrive opens to the database. Unset, Cloudflare's
 # paid default is 60, and the staging branch has max_connections 25 (3 reserved): on 2026-11-09 the Worker's pool
@@ -155,30 +153,8 @@ case "$command" in
     [ -n "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ] || { echo "::error::no origin_connection_limit for $config_name" >&2; exit 1; }
     patch_limit "$id"
     ;;
-  cap)
-    # The deploy path's own way to apply a pool cap. migrate-production runs before deploy-production and
-    # needs a free slot, so a pool that holds every slot (53300) stopped the very deploy that would cap it:
-    # run 46202349281 (cmux#65722, 2026-11-28) failed in migrate with 53300 and the cap never applied.
-    # PATCH and restart reach only the Cloudflare API, never the database, so this works while it is full.
-    id="$(find_id)"
-    [ -n "$id" ] || { echo "::error::Hyperdrive config $config_name does not exist" >&2; exit 1; }
-    [ -n "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ] || { echo "Hyperdrive config $config_name: no target limit; unchanged"; exit 0; }
-    code="$(call GET "$api/$id")"
-    [ "$code" = 200 ] || fail "reading Hyperdrive config $config_name" "$code"
-    current="$(jq -r '.result.origin_connection_limit // "default"' "$work/body")"
-    if [ "$current" = "$HYPERDRIVE_ORIGIN_CONNECTION_LIMIT" ]; then
-      echo "Hyperdrive config $config_name: origin_connection_limit already $current; no restart"
-      exit 0
-    fi
-    echo "Hyperdrive config $config_name: origin_connection_limit $current, target $HYPERDRIVE_ORIGIN_CONNECTION_LIMIT"
-    patch_limit "$id"
-    # A lower limit takes effect for new connections; the restart drops the ones the old pool holds.
-    code="$(call POST "$api/$id/restart")"
-    [ "$code" = 200 ] || fail "restarting Hyperdrive config $config_name" "$code"
-    echo "Hyperdrive config $config_name: pool restarted to apply the cap"
-    ;;
   *)
-    echo "usage: hyperdrive.sh resolve|ensure|show|restart|limit|cap <cmux-vm-preview|cmux-vm-staging|cmux-vm-production>" >&2
+    echo "usage: hyperdrive.sh resolve|ensure|show|restart|limit <cmux-vm-preview|cmux-vm-staging|cmux-vm-production>" >&2
     exit 2
     ;;
 esac

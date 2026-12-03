@@ -12,6 +12,12 @@ extension HomeRules {
     }
 }
 
+/// A conversation participant as the `chief_brain` rules read it (`id`, and `kind`'s raw value).
+nonisolated struct ChiefBrainParticipant: Codable, Sendable, Equatable {
+    var id: String
+    var kind: String?
+}
+
 /// A `chief_brain` `{"pid": …}` reply.
 nonisolated struct ChiefBrainPidReply: Decodable {
     var pid: Int32?

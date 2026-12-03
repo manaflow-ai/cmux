@@ -7,8 +7,7 @@
 // reply a card shows copies from its top-right corner (CardCopy.tsx).
 import type { ReactNode } from "react";
 import { useContext, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { type Translate, usePaneLanguage, useT } from "../i18n";
-import { intl } from "../../../ui/intl";
+import { type Translate, useT } from "../i18n";
 import type { AcpmuxActivity } from "../model";
 import { AgentCard } from "../subagents/AgentCard";
 import { DisclosureRow } from "../subagents/DisclosureRow";
@@ -74,7 +73,6 @@ export function SubsessionCallCard({
 
 function StartedGroup({ entries }: { entries: readonly StartedGroupEntry[] }) {
   const t = useT();
-  const language = usePaneLanguage();
   const names = entries.map(
     ({ call }) => call.name ?? (call.sessionId ? shortId(call.sessionId) : t("subsession.startingBare")),
   );
@@ -109,10 +107,7 @@ function StartedGroup({ entries }: { entries: readonly StartedGroupEntry[] }) {
           size={16}
         />
       }
-      label={t("subsession.startedGroup", {
-        n: entries.length,
-        names: intl.ListFormat(language, { type: "conjunction" }).format(names),
-      })}
+      label={t("subsession.startedGroup", { n: entries.length, names: names.join(", ") })}
       status={status || undefined}
     >
       {entries.map(({ call, tool }, index) => (

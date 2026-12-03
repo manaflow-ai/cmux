@@ -12,15 +12,12 @@ name: iOS App Store subscription records
 # prices, availability, submissions, deletions, or a subscription the file
 # does not list (the retired trial included).
 #
-# It runs from main: the job holds the App Store Connect key, so it runs in the
-# release environment, which serves only main and rc/**. The `ref` input picks
-# feat-cmux-next's records.json and images:
+# Dispatch it from main: the job holds the App Store Connect key, so it runs in
+# the release environment, which serves only main and rc/**. The `ref` input
+# still picks feat-cmux-next's records.json and images:
 #   gh workflow run ios-asc-subscription-records.yml -R manaflow-ai/cmux --ref main -f mode=plan
 # A dispatch from feat-cmux-next was refused by the environment before any step
-# ran, with no log (run 46112492801), and stayed a red on feat-cmux-next. So a
-# dispatch from any other ref is forwarded: `route` dispatches the same mode
-# and ref from main, links that run, and passes; `records` runs only on main
-# and rc/**.
+# ran, with no log (run 46112492801); the ref check below says so in words.
 
 on:
   workflow_dispatch:
@@ -42,51 +39,30 @@ concurrency:
   group: ios-asc-subscription-records
   cancel-in-progress: false
 
-env:
-  # REST budget attribution: one gh-call line per GitHub API call (scripts/ci/api_call_log/env.sh; the job's own commit when the checkout has no copy; repository variable API_CALL_LOG=off loads nothing).
-  BASH_ENV: '$({ w="${GITHUB_WORKSPACE:-/nonexistent}/scripts/ci/api_call_log/env.sh"; t="${RUNNER_TEMP:-/nonexistent}/api-call-log-src"; o="${{ vars.API_CALL_LOG }}"; if [ "$o" != off ] && [ -f "$w" ]; then echo "$w"; elif [ -n "${RUNNER_TEMP:-}" ]; then if [ "$o" != off ] && [ ! -f "$t/env.sh" ] && [ ! -e "$t.tried" ] && [ -n "${GITHUB_SHA:-}" ] && { [ "${RUNNER_OS:-}" = Linux ] || [ "${RUNNER_OS:-}" = macOS ]; }; then : > "$t.tried"; mkdir -p "$t.part" && for x in env.sh gh sitecustomize.py isolated.py; do curl -fsSL --max-time 5 -o "$t.part/$x" "https://raw.githubusercontent.com/manaflow-ai/cmux/$GITHUB_SHA/scripts/ci/api_call_log/$x" || break; done; [ -s "$t.part/isolated.py" ] && mv "$t.part" "$t"; fi; if [ -f "$t/env.sh" ]; then echo "$t/env.sh"; else echo unset BASH_ENV > "$t.off.sh" && echo "$t.off.sh"; fi; fi; } 2>/dev/null)'
-
 jobs:
-  route:
-    name: Run from a ref the release environment serves
+  ref-check:
+    name: Dispatched from a ref the release environment serves
     if: github.repository == 'manaflow-ai/cmux'
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    outputs:
-      here: ${{ steps.route.outputs.here }}
+    timeout-minutes: 2
     steps:
-      - name: main or rc/** runs here; anything else is dispatched from main
-        id: route
+      - name: main or rc/**
         env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
           REF: ${{ github.ref }}
-          MODE: ${{ inputs.mode }}
-          RECORDS_REF: ${{ inputs.ref }}
         run: |
-          set -euo pipefail
           case "$REF" in
-            refs/heads/main|refs/heads/rc/*)
-              echo "dispatched from $REF: runs here"
-              echo "here=true" >> "$GITHUB_OUTPUT"
-              exit 0 ;;
+            refs/heads/main|refs/heads/rc/*) echo "dispatched from $REF" ;;
+            *) echo "::error::dispatched from $REF; the release environment (App Store Connect key) serves only main and rc/**. Dispatch with --ref main (the ref input still picks feat-cmux-next's records)"; exit 1 ;;
           esac
-          echo "here=false" >> "$GITHUB_OUTPUT"
-          gh workflow run ios-asc-subscription-records.yml --ref main -f mode="$MODE" -f ref="$RECORDS_REF"
-          msg="dispatched from $REF, which the release environment (App Store Connect key) does not serve: forwarded to main, mode $MODE, records from $RECORDS_REF. Its run: https://github.com/$GH_REPO/actions/workflows/ios-asc-subscription-records.yml?query=branch%3Amain"
-          echo "::notice::$msg"
-          echo "$msg" >> "$GITHUB_STEP_SUMMARY"
 
   records:
-    needs: route
+    needs: ref-check
     name: Subscription records (${{ inputs.mode }})
-    if: github.repository == 'manaflow-ai/cmux' && needs.route.outputs.here == 'true'
+    if: github.repository == 'manaflow-ai/cmux'
     environment: release
     # It holds the App Store Connect key, so it takes an ephemeral Linux
     # machine, as the readiness workflow's key-holding job does.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds the App Store Connect key
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && 'cmux-gcp-nightly-jit-x64' || 'blacksmith-4vcpu-ubuntu-2404' }} # ephemeral-required: holds the App Store Connect key
     timeout-minutes: 15
     env:
       ASC_APP_ID: ${{ vars.IOS_APPSTORE_APP_ID }}
@@ -128,4 +104,4 @@ jobs:
           name: subscription-records-${{ inputs.mode }}
           path: out/subscription-records.*
           if-no-files-found: ignore
-          retention-days: 3  # retention-class: report
+          retention-days: 14

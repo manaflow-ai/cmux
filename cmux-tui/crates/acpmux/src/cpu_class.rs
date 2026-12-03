@@ -948,6 +948,6 @@ mod imp {
     }
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "cpu_class_tests.rs"]
 mod tests;

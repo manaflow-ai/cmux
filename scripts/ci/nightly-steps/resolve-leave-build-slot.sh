@@ -66,21 +66,12 @@ minutes_since() { python3 -c 'import datetime as d,sys; print(int((d.datetime.no
 minutes_between() { python3 -c 'import datetime as d,sys; t=lambda v: d.datetime.fromisoformat(v.replace("Z","+00:00")); print(int((t(sys.argv[2])-t(sys.argv[1])).total_seconds()//60))' "$1" "$2" 2>/dev/null; }
 stale=""
 if [[ -n "${IN_SLOT:-}" ]]; then
-  # The wait at the slot: from this run's resolve job's end (nightly-next-one queued then) to nightly-next-one's
-  # start (the group admitted it and a runner took it). A retry's age was already counted before the slot; here only
-  # the slot wait counts, so a run admitted at once builds at once. Not up to now: the job's own runner set-up and
-  # checkout are not a wait behind another build. Retry 46215755555 of b9665b95 (2026-11-29) was admitted at once at
-  # 02:33:47 on cmux15, spent 9.6 min in "Set up runner", read "waited 10 min at the slot" at 02:44 and left the free
-  # Mac; with its own retry counted as building, main's tick promoted nothing and no build started until 02:55.
-  # With no start time in the answer (an older reading), it counts to now as before.
-  if slot="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
-      --jq '[(.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at), (.jobs[] | select(.name == "nightly-next-one" and .started_at != null) | .started_at)] | join(" ")' 2>/dev/null)"; then
-    read -r ended admitted _ <<<"$slot" || true
-    waited=""
-    if [[ -n "${admitted:-}" ]]; then waited="$(minutes_between "$ended" "$admitted" || true)"; else waited="$(minutes_since "${ended:-}" || true)"; fi
-    if [[ "$waited" =~ ^-?[0-9]+$ ]] && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
-      stale="a run that waited $waited min at nightly-next-one's push slot"
-    fi
+  # The wait at the slot: since this run's resolve job ended (nightly-next-one queued then). A retry's age was
+  # already counted before the slot; here only the slot wait counts, so a run admitted at once builds at once.
+  if ended="$(gh_bounded api "repos/$REPOSITORY/actions/runs/${GITHUB_RUN_ID:-0}/attempts/${GITHUB_RUN_ATTEMPT:-1}/jobs?per_page=100" \
+      --jq '.jobs[] | select(.name == "resolve-nightly-cmux-tui-client") | .completed_at' 2>/dev/null)" \
+    && waited="$(minutes_since "$ended")" && (( waited >= ${YIELD_STALE_MINUTES:-5} )); then
+    stale="a run that waited $waited min at nightly-next-one's push slot"
   fi
 elif [[ -n "${LOOP_RETRY:-}" ]]; then
   stale="a loop retry of $TIP_SHA"

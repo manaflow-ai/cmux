@@ -39,7 +39,6 @@ _process_gone_spec.loader.exec_module(process_gone)
 
 
 SOURCE = Path(__file__).resolve().parents[1]
-CLASSIC_IDS_TSV_MAX_ROWS = 477  # RFD 0212: frozen at the split; it may only fall
 INSTALLER = "scripts/install-git-hooks.sh"
 GATE = "scripts/cmux-next/prepush-gate.py"
 
@@ -2694,22 +2693,6 @@ pub fn reset(snapshot: &Snapshot) {
         self.assertEqual(result.returncode, 0, output)
         self.assertNotIn("now has 0 process-scan line(s)", output)
 
-    def test_a_classic_ids_row_added_for_an_untouched_script_puts_the_script_in_the_trees(self):
-        # #62254: the state-roots scanner reads scripts/cmux-next too, but ratchet_row_files kept only CHANGED_SCOPES
-        # rows, so a row added for an untouched script left it out of both trees and read as "no longer has".
-        spec = importlib.util.spec_from_file_location("prepush_gate_row_scopes", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
-        script = "scripts/cmux-next/harness/daemon.py"
-        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
-        self.commit("base: a harness naming a Classic folder, no row")
-        self.write("scripts/cmux-next/classic-ids-baseline.tsv", f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
-        self.commit("adds its row")
-
-        files = gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD")
-
-        self.assertIn(script, files)
-
     def test_each_ratchet_baseline_shape_takes_only_lower_rows(self):
         spec = importlib.util.spec_from_file_location("prepush_gate_ratchet_rows", SOURCE / GATE)
         gate = importlib.util.module_from_spec(spec)
@@ -2730,49 +2713,6 @@ pub fn reset(snapshot: &Snapshot) {
             "raw-flock-baseline.tsv", "spawn-owner-baseline.tsv", "app-id-special-cases-baseline.tsv",
             "swift-type-scale-baseline.tsv", "focus-routes-baseline.tsv", "visible-only-baseline.tsv",
             "keychain-no-prompt-baseline.tsv", "classic-ids-baseline.tsv"})
-
-    def test_classic_ids_entry_files_are_rows_of_the_baseline(self):
-        # RFD 0212: a row lives in classic-ids-baseline.d/<path, / as %2F>.tsv. The installed copy's entry files fold
-        # into its baseline file before the lowering, and REV's entry files are REV's rows: a row moved from the frozen
-        # file into its entry file is the same row, and a deleted entry file deletes its rows.
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entries", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
-        name = "classic-ids-baseline.tsv"
-        self.write(f"scripts/cmux-next/{name}", "# header\n")
-        self.write("scripts/cmux-next/classic-ids-baseline.d/a.rs.tsv", "a.rs\t.config/cmux\t1\tmove\tx\n")
-        self.commit("pushed: a.rs's row in its entry file, b.rs's entry file deleted")
-        installed = self.root / "installed"
-        (installed / "classic-ids-baseline.d").mkdir(parents=True)
-        (installed / name).write_text("# header\na.rs\t.config/cmux\t1\tmove\tx\n")
-        (installed / "classic-ids-baseline.d" / "b.rs.tsv").write_text("b.rs\tjoin(\"cmux\")\t1\tmove\tx\n")
-
-        taken = gate.lower_ratchet_baselines(self.repo, "HEAD", installed)
-
-        self.assertEqual((installed / name).read_text(), "# header\na.rs\t.config/cmux\t1\tmove\tx\n")
-        self.assertFalse((installed / "classic-ids-baseline.d").exists())
-        self.assertEqual(taken, [f'{name}: b.rs join("cmux") 1 -> 0 (row deleted)'])
-
-    def test_a_classic_ids_entry_file_added_for_an_untouched_script_puts_it_in_the_trees(self):
-        spec = importlib.util.spec_from_file_location("prepush_gate_classic_entry_scopes", SOURCE / GATE)
-        gate = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gate)
-        script = "scripts/cmux-next/harness/daemon.py"
-        self.write(script, 'p = os.path.join(home, "cmux", "harnesses")\n')
-        self.commit("base: a harness naming a Classic folder, no row")
-        self.write("scripts/cmux-next/classic-ids-baseline.d/scripts%2Fcmux-next%2Fharness%2Fdaemon.py.tsv",
-                   f'{script}\tjoin(home, "cmux")\t1\tkeep\tharness\n')
-        self.commit("adds its entry file")
-
-        self.assertIn(script, gate.ratchet_row_files(self.repo, "HEAD~1", "HEAD"))
-
-    def test_the_frozen_classic_ids_baseline_never_grows(self):
-        # RFD 0212: every push that added a Classic read edited this one file (24 of the replay's PRs conflicted on
-        # it). A new row goes in its own file under classic-ids-baseline.d/; the frozen file only shrinks.
-        rows = [line for line in (SOURCE / "scripts/cmux-next/classic-ids-baseline.tsv").read_text().splitlines()
-                if line.strip() and not line.startswith("#")]
-        self.assertLessEqual(len(rows), CLASSIC_IDS_TSV_MAX_ROWS, "a new classic-ids row goes in its own file: "
-                             "scripts/cmux-next/classic-ids-baseline.d/<its path, / as %2F>.tsv")
 
     def test_classic_ids_baseline_takes_a_deleted_row(self):
         # A push that moves a Classic cache root and deletes its classic-ids row was refused as "no longer has ...:

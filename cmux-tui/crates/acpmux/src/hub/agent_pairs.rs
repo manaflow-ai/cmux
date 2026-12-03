@@ -643,9 +643,9 @@ impl Hub {
                 Hold::Tripped(trip)
             }
         };
-        let sender_name = sender.read_meta(|m| m.name.clone());
+        let sender_name = sender.meta().name;
         if let Hold::Tripped(trip) = hold {
-            let receiver_name = session.read_meta(|m| m.name.clone());
+            let receiver_name = session.meta().name;
             let note = |peer: &str, peer_name: &str| {
                 json!({"peer": peer, "peerName": peer_name, "reason": trip.reason(),
                        "count": trip.count(), "promptId": prompt_id,
@@ -1130,14 +1130,11 @@ impl Hub {
                                "resume": method::MUX_AGENT_PAIR_RESUME})
                     };
                     let sender = self.resolve(&h.from).ok();
-                    let sender_name = sender
-                        .as_ref()
-                        .map(|s| s.read_meta(|m| m.name.clone()))
-                        .unwrap_or_default();
+                    let sender_name = sender.as_ref().map(|s| s.meta().name).unwrap_or_default();
                     self.append(&session, "mux", "agent_pair_paused", note(&h.from, &sender_name));
                     self.mark_unread(&session);
                     if let Some(sender) = sender {
-                        let receiver_name = session.read_meta(|m| m.name.clone());
+                        let receiver_name = session.meta().name;
                         self.append(
                             &sender,
                             "mux",
@@ -1167,6 +1164,6 @@ impl Hub {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "agent_pairs_tests.rs"]
 mod tests;

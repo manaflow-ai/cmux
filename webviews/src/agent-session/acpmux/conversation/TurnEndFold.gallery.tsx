@@ -199,14 +199,12 @@ function TurnEndFoldGallery({
   lead,
   steered = false,
   cross,
-  pace,
 }: {
   variant: Variant;
   long?: boolean;
   lead?: ExitLeadLook;
   steered?: boolean;
   cross?: TurnEndCross;
-  pace?: number;
 }) {
   const turnSteps = long ? STEPS + THIRD.length : STEPS;
   const [steps, setSteps] = useState(0);
@@ -237,7 +235,7 @@ function TurnEndFoldGallery({
       timers.current.push(window.setTimeout(() => setSteps(step), (step - done) * 140));
     if (variant === "live") return;
     timers.current.push(window.setTimeout(() => setEnded(true), (played + 2) * 140));
-    // The fold plays on its pace (120 ms on the house settle, a long move too); the line reads done once it has.
+    // The fold plays on the house settle (180 ms, a long move too); the line reads done once it has.
     timers.current.push(window.setTimeout(() => setState("folded"), (played + 2) * 140 + 800));
   };
   return (
@@ -246,7 +244,6 @@ function TurnEndFoldGallery({
       data-turn-end-fold={variant === "live" ? undefined : variant}
       data-exit-lead={lead}
       data-turn-end-cross={cross}
-      data-turn-end-pace={pace}
       style={{ height: "100%" }}
     >
       <div className="acpmux-main" data-dock="float">
@@ -290,7 +287,6 @@ export default componentEntry<{
   lead?: ExitLeadLook;
   steered?: boolean;
   cross?: TurnEndCross;
-  pace?: number;
 }>({
   id: "agent-pane.turn-end-fold",
   title: "Turn end fold",
@@ -358,13 +354,5 @@ export default componentEntry<{
     "steer-quick": { props: { variant: "fade", steered: true, cross: "quick" }, play: runToFold },
     "steer-even": { props: { variant: "fade", steered: true, cross: "even" }, play: runToFold },
     "steer-eased": { props: { variant: "fade", steered: true, cross: "eased" }, play: runToFold },
-    // The fold's pace (turnEndFold.ts `TURN_END_PACE_MS`, 120 shipped): 180 was the settle's before.
-    "pace-140": { props: { variant: "fade", pace: 140 }, play: runToFold },
-    "pace-160": { props: { variant: "fade", pace: 160 }, play: runToFold },
-    "pace-180": { props: { variant: "fade", pace: 180 }, play: runToFold },
-    "pace-140-long": { props: { variant: "fade", long: true, pace: 140 }, play: runToFold },
-    "pace-160-long": { props: { variant: "fade", long: true, pace: 160 }, play: runToFold },
-    "pace-180-long": { props: { variant: "fade", long: true, pace: 180 }, play: runToFold },
-    "pace-180-steer": { props: { variant: "fade", steered: true, cross: "quick", pace: 180 }, play: runToFold },
   },
 });

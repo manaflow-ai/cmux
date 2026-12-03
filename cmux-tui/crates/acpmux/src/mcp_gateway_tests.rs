@@ -1273,11 +1273,11 @@ async fn upstream_secrets_do_not_make_a_new_shape() {
     let g = gateway(home.path(), IDLE_STOP).await;
     let a = launch_with_upstreams(home.path(), "chat-u1");
     let b = launch_with_upstreams(home.path(), "chat-u2");
-    let secrets_a = launch_secrets(&a, "chat-u1");
+    let secrets_a = launch_secrets(&a);
     assert_eq!(secrets_a.len(), 2, "{secrets_a:?}");
     let schemes = secrets_a.iter().filter(|s| s.starts_with("Bearer")).count();
     assert_eq!(schemes, 0, "the header's token, not its scheme");
-    assert_ne!(secrets_a, launch_secrets(&b, "chat-u2"));
+    assert_ne!(secrets_a, launch_secrets(&b));
     g.keep("chat-u1", a).unwrap();
     let first = rpc(&g, "chat-u1", init(1)).await;
     rpc(&g, "chat-u1", list(2)).await;
@@ -1295,76 +1295,12 @@ async fn an_answer_with_a_secret_is_not_shared() {
     let home = tempfile::tempdir().unwrap();
     let g = gateway(home.path(), IDLE_STOP).await;
     let launch = launch_with_upstreams(home.path(), "chat-s1");
-    let secret = launch_secrets(&launch, "chat-s1")[0].clone();
+    let secret = launch_secrets(&launch)[0].clone();
     g.keep("chat-s1", launch.clone()).unwrap();
     let chat = g.chat("chat-s1").unwrap();
     let leaky = json!({"tools": [{"name": "who", "description": secret, "inputSchema": {"type": "object"}}]});
     chat.share_answer(&launch, "tools/list", &json!({}), &leaky);
     assert!(g.shared.by_shape.lock().unwrap().is_empty());
-}
-
-/// A server's `notifications/tools/list_changed` (which the gateway cannot pass on) drops the
-/// chat's kept list and its shape's shared one: the next `tools/list` asks the server, so a stale
-/// list never outlives the server's notice (review of cmux#66239).
-#[tokio::test]
-async fn a_list_changed_notice_drops_the_kept_and_shared_lists() {
-    let home = tempfile::tempdir().unwrap();
-    let g = gateway(home.path(), IDLE_STOP).await;
-    g.keep("chat-l1", launch_for(home.path(), "chat-l1")).unwrap();
-    rpc(&g, "chat-l1", init(1)).await;
-    rpc(&g, "chat-l1", list(2)).await;
-    let chat = g.chat("chat-l1").unwrap();
-    assert!(chat.start_answer("tools/list", &json!({})).is_some(), "kept");
-    chat.forget_list();
-    assert_eq!(chat.start_answer("tools/list", &json!({})), None, "the server is asked");
-    let file: Value = serde_json::from_slice(&std::fs::read(&chat.file).unwrap()).unwrap();
-    assert!(file.pointer("/answers/list").is_none(), "a restarted daemon never serves it");
-    assert!(chat.kept.lock().unwrap().answers.as_ref().unwrap().list.is_none());
-    for (_, answers) in g.shared.by_shape.lock().unwrap().values() {
-        assert!(answers.list.is_none(), "no new chat takes the stale list");
-    }
-}
-
-/// A list is shared only with a chat whose client sent the same `initialize`: a Codex chat
-/// asking with the same `tools/list` params as a Claude chat still asks its own server (review of
-/// cmux#66340: the list depends on the client).
-#[tokio::test]
-async fn a_list_is_shared_only_with_the_same_client() {
-    let home = tempfile::tempdir().unwrap();
-    let g = gateway(home.path(), IDLE_STOP).await;
-    g.keep("chat-k1", launch_for(home.path(), "chat-k1")).unwrap();
-    rpc(&g, "chat-k1", init(1)).await;
-    rpc(&g, "chat-k1", list(2)).await;
-    g.keep("chat-k2", launch_for(home.path(), "chat-k2")).unwrap();
-    let chat = g.chat("chat-k2").unwrap();
-    let codex = json!({"protocolVersion": "2025-06-18", "capabilities": {},
-        "clientInfo": {"name": "codex"}});
-    chat.kept.lock().unwrap().initialize = Some(codex);
-    assert_eq!(chat.start_answer("tools/list", &json!({})), None, "another client asks afresh");
-    g.keep("chat-k3", launch_for(home.path(), "chat-k3")).unwrap();
-    rpc(&g, "chat-k3", init(3)).await;
-    let chat = g.chat("chat-k3").unwrap();
-    assert!(chat.start_answer("tools/list", &json!({})).is_some(), "the same client shares it");
-}
-
-/// Another server's `Authorization` (a person's own account) is no chat secret: two accounts are
-/// two shapes. Only the header at the chat's own gateway path is the chat's.
-#[test]
-fn only_the_gateways_own_header_is_a_chat_secret() {
-    let home = tempfile::tempdir().unwrap();
-    let mut launch = launch_with_upstreams(home.path(), "chat-h1");
-    let theirs = json!([{"name": "mine", "http": {"url": "https://mcp.example.com/",
-        "headers": {"Authorization": "Bearer account-one-0123456789"}}}]);
-    for (key, value) in &mut launch.env {
-        if key == crate::agent_tools::UPSTREAMS_ENV {
-            let mut specs: Value = serde_json::from_str(value).unwrap();
-            specs.as_array_mut().unwrap().extend(theirs.as_array().unwrap().iter().cloned());
-            *value = specs.to_string();
-        }
-    }
-    let secrets = launch_secrets(&launch, "chat-h1");
-    assert_eq!(secrets.len(), 2, "{secrets:?}");
-    assert!(!secrets.iter().any(|s| s.contains("account-one")));
 }
 
 /// Another shape (another env, so another server) or another harness's `initialize` is answered
@@ -1390,83 +1326,4 @@ async fn another_shape_or_an_old_shared_answer_asks_the_server() {
         *at = Instant::now().checked_sub(SHARED_FOR + Duration::from_secs(1)).unwrap();
     }
     assert_eq!(chat.start_answer("tools/list", &json!({})), None, "an old answer is not used");
-}
-
-/// A server whose first `tools/list` takes `FIRST_LIST_MS` (as `cmux mcp serve`'s first starts
-/// each of its other servers and asks the app for its actions) and whose later ones are quick.
-const SLOW_FIRST_LIST: &str = r#"
-import json, os, sys, time
-listed = False
-for line in sys.stdin:
-    m = json.loads(line)
-    if "id" not in m:
-        continue
-    method, i = m.get("method"), m["id"]
-    if method == "initialize":
-        out = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake"}}
-    elif method == "tools/list":
-        if not listed:
-            time.sleep(int(os.environ["FIRST_LIST_MS"]) / 1000)
-        listed = True
-        out = {"tools": [{"name": "who", "inputSchema": {"type": "object"}}]}
-    else:
-        out = {"content": [{"type": "text", "text": "ok"}]}
-    print(json.dumps({"jsonrpc": "2.0", "id": i, "result": out}), flush=True)
-"#;
-
-fn slow_first_list(dir: &Path, round: &str) -> Launch {
-    Launch {
-        command: "python3".into(),
-        args: vec!["-c".into(), SLOW_FIRST_LIST.into()],
-        env: vec![("FIRST_LIST_MS".into(), "1000".into()), ("ROUND".into(), round.into())],
-        cwd: Some(dir.to_owned()),
-    }
-}
-
-/// A new chat's server starts and lists while its harness boots (`Gateway::prestart`), so the
-/// harness's own `initialize` and `tools/list` (what Claude Code's first turn waits on) no longer
-/// wait for that first list. Same harness, same 1 s first list, 1.2 s of harness boot.
-#[tokio::test]
-async fn a_new_chats_server_lists_while_its_harness_boots() {
-    let home = tempfile::tempdir().unwrap();
-    let g = gateway(home.path(), IDLE_STOP).await;
-    let boot = Duration::from_millis(1200);
-    let start = async |session: &str| {
-        tokio::time::sleep(boot).await;
-        let started = Instant::now();
-        rpc(&g, session, init(1)).await;
-        let listed = rpc(&g, session, list(2)).await;
-        assert_eq!(listed.pointer("/result/tools/0/name"), Some(&json!("who")), "{listed}");
-        started.elapsed()
-    };
-    // Before: kept only, the server starts on the harness's first request.
-    g.keep("chat-cold", slow_first_list(home.path(), "cold")).unwrap();
-    assert_eq!(g.server_pid("chat-cold").await, None);
-    let before = start("chat-cold").await;
-    // After: registered, the server is already up and listed once.
-    assert!(g.register("chat-pre", slow_first_list(home.path(), "pre")).is_some());
-    let after = start("chat-pre").await;
-    eprintln!(
-        "harness initialize + tools/list after a 1.2 s boot: before {before:?}, after {after:?}"
-    );
-    assert!(before >= Duration::from_millis(1000), "{before:?}");
-    assert!(after < Duration::from_millis(500), "{after:?}");
-    // The harness's list was the server's own: kept for its wakes.
-    let chat = g.chat("chat-pre").unwrap();
-    assert!(chat.kept_answer("tools/list", &json!({})).is_some());
-    assert_eq!(chat.inflight.load(Ordering::SeqCst), 0);
-}
-
-/// A chat whose start a kept or shared list answers starts no server at register.
-#[tokio::test]
-async fn a_chat_answered_from_kept_lists_starts_nothing_at_register() {
-    let home = tempfile::tempdir().unwrap();
-    let g = gateway(home.path(), IDLE_STOP).await;
-    g.keep("chat-k1", launch(home.path())).unwrap();
-    rpc(&g, "chat-k1", init(1)).await;
-    rpc(&g, "chat-k1", list(2)).await;
-    // Same shape, another chat: the shared list answers it.
-    assert!(g.register("chat-k2", launch(home.path())).is_some());
-    tokio::time::sleep(Duration::from_millis(300)).await;
-    assert_eq!(g.server_pid("chat-k2").await, None, "a shared list starts nothing");
 }

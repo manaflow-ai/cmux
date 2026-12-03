@@ -155,10 +155,6 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     public var relativeTimes = false
     /// Age labels this pass made, shared by its rows (a label per row was most of a 10k group's layout).
     var ages = AgeTextCache()
-    /// Each row's base content, kept by the model across passes (``RowContentCache``); a fresh one when none is handed in.
-    var rowContents = RowContentCache()
-    /// The replies of the `sidebar_list_rules` folds, kept by the model across passes (``RustReplyCache``).
-    var listRules = RustReplyCache<ListRule, ListReply>()
     /// The workspace list is hidden (`sidebar.showProjects` off): no rows.
     public var hidesWorkspaces = false
     /// `sidebar.groupBy`. Group by Folder: the only machine's loose rows sit under a header per
@@ -182,17 +178,12 @@ public nonisolated struct SidebarLayoutOptions: Hashable, Sendable {
     /// Settled chats (`sidebar.settleFinished`, `SidebarSettlePlanner`): these rows fold into a "Settled (N)" row at the
     /// end of their list, before the Done row. Empty (the setting off, the default) draws every row in place.
     public var settled: Set<WorkspaceID> = []
-    /// Archived workspaces fold into an "Archived (N)" row at the end of their list, after the Done row (Lawrence
-    /// 18470, gallery pick V2). Off (the default since ``sinksArchived``), they draw dimmed.
-    public var foldsArchived = false
+    /// Archived workspaces fold into an "Archived (N)" row at the end of their list, after the Done row; on by default
+    /// (Lawrence 18470, gallery pick V2). Off, they draw dimmed in place.
+    public var foldsArchived = true
     /// Archived workspaces, links and wholly archived groups leave the sidebar for Settings > Sidebar > Archived
-    /// workspaces (`SidebarLayout+ArchiveSection`, cmux#51635). Off by default since ``sinksArchived``: Settings keeps
-    /// its list either way. On, it wins over ``foldsArchived`` and ``sinksArchived``.
-    public var archiveSection = false
-    /// Archived workspaces stay in their group (or their section's loose rows), draw dimmed and move to the end of it,
-    /// in their manual order (`sinkingArchived`): the look before cmux#51635, restored by Aziz's ask of 2026-11-28. On
-    /// by default. The selected one sinks too, so a click moves no row; a filter lists every row in place.
-    public var sinksArchived = true
+    /// workspaces (`SidebarLayout+ArchiveSection`, cmux#51635); on by default. Off, ``foldsArchived`` applies.
+    public var archiveSection = true
     /// The "Done (N)" and "Archived (N)" rows the person opened (by ``SidebarDoneFoldID/kind``): their workspaces list
     /// below them.
     public var openDoneFolds: Set<SidebarDoneFoldID> = []
@@ -251,12 +242,6 @@ nonisolated extension SidebarLayoutOptions {
     }
 
     private func baseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
-        let key = RowContentCache.Key(workspace: ws, machine: machine, asTabs: workspacesAsTabs, preferences: workspaceRow,
-                                      expanded: expanded, now: now, relative: relativeTimes)
-        return rowContents.content(key) { makeBaseRowContent(ws, machine: machine) }
-    }
-
-    private func makeBaseRowContent(_ ws: SidebarWorkspace, machine: String?) -> WorkspaceRowContent {
         // Workspaces as tabs: one line at any density; attention states (the needs-you mark) still show.
         if workspacesAsTabs {
             var content = WorkspaceRowContent(ws, preferences: Self.tabRow, now: now, ages: ages, relative: relativeTimes)

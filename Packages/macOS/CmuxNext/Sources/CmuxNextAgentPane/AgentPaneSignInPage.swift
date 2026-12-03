@@ -21,8 +21,6 @@ public struct AgentPaneSignInPage {
     ]
     private static let hosts = claudeHosts.union([
         "auth.openai.com",
-        // Google OAuth for Gemini CLI and Antigravity (`agy acp --login`).
-        "accounts.google.com",
         // The Grok CLI device flow (`grok login --device-auth`).
         "accounts.x.ai",
         "auth.x.ai",
@@ -62,20 +60,11 @@ public struct AgentPaneSignInPage {
     public static func callbackPort(_ url: URL) -> UInt16? { Self().claudeCallbackPort(url) }
 
     public func claudeCallbackPort(_ url: URL) -> UInt16? {
-        guard allowed(url, forClaude: true) || (allowed(url) && url.host?.lowercased() == "accounts.google.com"),
-              let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
+        guard allowed(url, forClaude: true), let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems else { return nil }
         let redirects = items.filter { $0.name == "redirect_uri" }
         guard redirects.count == 1, let redirect = redirects[0].value,
-              redirect.hasPrefix("http://localhost:") else { return nil }
-        let rest = redirect.dropFirst("http://localhost:".count)
-        let digits: Substring
-        if rest.hasSuffix("/callback") {
-            digits = rest.dropLast("/callback".count)
-        } else if rest.hasSuffix("/oauth2callback") {
-            digits = rest.dropLast("/oauth2callback".count)
-        } else {
-            return nil
-        }
+              redirect.hasPrefix("http://localhost:"), redirect.hasSuffix("/callback") else { return nil }
+        let digits = redirect.dropFirst("http://localhost:".count).dropLast("/callback".count)
         guard let port = UInt16(digits), port > 0, String(port) == digits else { return nil }
         return port
     }

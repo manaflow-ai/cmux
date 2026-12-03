@@ -19,7 +19,7 @@
      (tailGlide.ts, followChase.ts arrivalStepMs): one step, so all of it rests together, within
      120 ms of the event (Leo 2026-11-09: "thinking, tool calls, etc... cannot lag nor can they take
      long"; row-arrival-settle.test.ts). */
-  --agent-motion-arrive: var(--cmux-motion-arrive, var(--cmux-motion-quick, 80ms)); /* motion-allow: a look's own arrive step, falling back to the scale */
+  --agent-motion-arrive: var(--cmux-motion-arrive, var(--cmux-motion-quick, 80ms));
   --agent-motion-out: var(--cmux-motion-quick, 80ms);
   /* The native move spring's timed equivalent (MotionSpring.move: visibly at rest by 180 ms). */
   --agent-motion-move: var(--cmux-motion-standard, 180ms);
@@ -34,13 +34,6 @@
      a part of the page that caps them below (SEND-SLIM) without reading its own value. */
   --agent-motion-send-root: var(--agent-motion-send);
   --agent-motion-send-fade-root: var(--agent-motion-send-fade);
-  /* The fade and move tokens as the root holds them (the host's, after ui.animationSpeed, Reduce
-     Motion and animations off), for the transcript's scroll thumb: the chat's MINIMAL-MOTION below
-     zeroes the chat's own, and under it the thumb went from full to none in one frame as the pointer
-     left its bar and as a scroll up through loading history stopped (Leo's NIGHTLY, 2026-11-20).
-     A thumb's fade moves nothing; it is the reader's own input answered. */
-  --agent-motion-in-root: var(--agent-motion-in);
-  --agent-motion-move-root: var(--agent-motion-move);
   --agent-ease-send: var(--cmux-ease-send, cubic-bezier(0.16, 1, 0.3, 1));
   /* SEND-RISE: the clock and curve the thread rises on into a sent prompt's room (followChase.ts
      `sendRiseMs`). Unset unless the send pop is on (below): the readers then fall back to the node's
@@ -98,18 +91,8 @@
   --agent-motion-send: 0ms !important;
   --agent-motion-send-fade: 0ms !important;
   --agent-motion-send-rise: 0ms !important;
-  /* A look's streamed-text fade and send-slot morph (cmux.agentPane.style/1) go to 0 with the host's. */
+  /* A look's streamed-text fade (cmux.agentPane.style/1) goes to 0 with the host's. */
   --cmux-motion-stream: 0ms !important;
-  --cmux-motion-morph: 0ms !important;
-}
-/* Off or reduced motion keeps cmux's send-slot morph, whatever a look sets (the guaranteed-invalid
-   value, so the reads above fall back to the host's move step and ease-out). */
-:root[data-agent-motion="off"],
-:root[data-agent-motion="reduced"],
-:root[data-cmux-motion="off"],
-:root[data-cmux-motion="reduced"] {
-  --cmux-motion-morph: initial;
-  --cmux-ease-morph: initial;
 }
 [data-chat-motion="minimal"] .acpmux-scroll[data-send-entrance] {
   --agent-motion-send: 0ms !important;
@@ -525,6 +508,7 @@
 :where(button).acpmux-plan:active,
 .acpmux-steer:active,
 .acpmux-mic:active,
+.acpmux-fast:active,
 .acpmux-location-button:active {
   transition-duration: 0s;
 }
@@ -596,10 +580,8 @@
 }
 @media (prefers-reduced-motion: no-preference) {
   :root:not([data-agent-motion="off"]) .acpmux-send > .acpmux-send-layer {
-    /* A look may time the glyph turn itself (--cmux-motion-morph, --cmux-ease-morph,
-       cmux.agentPane.style/1); unset, the move step on the host's ease-out. */
-    animation-duration: var(--cmux-motion-morph, var(--agent-motion-move, 180ms)); /* motion-allow: a look's own morph step, falling back to the scale */
-    animation-timing-function: var(--cmux-ease-morph, var(--agent-ease-out));
+    animation-duration: var(--agent-motion-move, 180ms);
+    animation-timing-function: var(--agent-ease-out);
     animation-fill-mode: both;
   }
   :root:not([data-agent-motion="off"]) .acpmux-send-layer[data-send-morph="scale"][data-send-layer="in"] {
@@ -775,7 +757,8 @@ button.acpmux-send:disabled:not(.acpmux-cancel):not(.acpmux-send-ready) {
   .acpmux-send {
     transition: background-color var(--agent-motion-hover) var(--agent-ease-out);
   }
-  .acpmux-mic {
+  .acpmux-mic,
+  .acpmux-fast {
     transition:
       background-color var(--agent-motion-hover) var(--agent-ease-out),
       color var(--agent-motion-hover) var(--agent-ease-out);
@@ -1098,7 +1081,7 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
    look (modelPicker.css). */
 .acpmux-queued-action.acpmux-queued-steer {
   width: auto;
-  gap: var(--ds-space-fixed-1);
+  gap: 4px;
   padding: 0 6px 0 4px;
   font: inherit;
   font-size: var(--text-detail);
@@ -1133,16 +1116,6 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
 .acpmux-queued-detail {
   display: block;
   color: var(--acpmux-composer-dim);
-}
-/* A queued answer to an ask (ComposerQueue.tsx QueuedPromptWords): the question it answers, muted
-   after the answer on the row's one line and cut with it; opened, on its own line under it. */
-.acpmux-queued-quote {
-  margin-left: 8px;
-  color: var(--acpmux-composer-dim);
-}
-.acpmux-queued-text[data-open] .acpmux-queued-quote {
-  display: block;
-  margin-left: 0;
 }
 /* The prompts the pane holds for the folder's trust answer (ComposerQueue.tsx, trustHeld.ts) follow
    one note, drawn as the paused note is but muted: it waits on the trust question above, not on an
@@ -1342,8 +1315,8 @@ body .nt-popover.nt-popover-focused.nt-popover-focused {
   bottom: 4px;
   display: flex;
   align-items: center;
-  gap: var(--ds-space-fixed-1);
-  padding: 0 var(--ds-space-fixed-1);
+  gap: 4px;
+  padding: 0 4px;
   font-size: var(--text-caption);
   letter-spacing: var(--text-caption--letter-spacing);
   /* As tall as its glyph, so on a 36 px tile the chip sits under the poster's middle, which the

@@ -15,7 +15,6 @@ pub mod holder;
 pub mod link;
 pub mod pty;
 pub mod ring;
-pub mod suspend;
 pub mod wire;
 
 use std::io::{self, BufRead, Write};

@@ -265,35 +265,3 @@ fn a_capacity_error_that_asks_for_another_model_moves_one_version_back() {
     let opus = claude.models.iter().find(|m| m.id.contains("opus")).unwrap().id.clone();
     assert_eq!(asked_fallback(&claude, &opus), capacity_fallback(&claude, &opus));
 }
-
-/// Antigravity (`agy acp` 1.5.2) names its effort option `thinking_level`, category
-/// `thought_level`, beside variant ids with no level suffix. Leo, 2026-11-30: "and then i
-/// cant pick any reasoning levels".
-fn agy_options() -> Vec<serde_json::Value> {
-    vec![
-        serde_json::json!({"id": "model", "type": "select", "category": "model",
-            "currentValue": "gemini-pro-agent",
-            "options": [{"value": "gemini-pro-agent", "name": "Gemini 3.1 Pro"},
-                        {"value": "gemini-flash-agent", "name": "Gemini 3 Flash"}]}),
-        serde_json::json!({"id": "thinking_level", "type": "select", "category": "thought_level",
-            "currentValue": "high",
-            "options": [{"value": "low", "name": "Low"}, {"value": "high", "name": "High"}]}),
-    ]
-}
-
-#[test]
-fn antigravity_thinking_level_is_the_effort_option() {
-    assert_eq!(effort_option_id(&agy_options()).as_deref(), Some("thinking_level"));
-    assert_eq!(
-        option_efforts(&agy_options()),
-        Some(("gemini-pro-agent".to_owned(), vec!["low".to_owned(), "high".to_owned()]))
-    );
-}
-
-#[test]
-fn a_category_only_effort_option_is_found() {
-    let opts = vec![serde_json::json!({"id": "depth", "category": "thought_level", "options": []})];
-    assert_eq!(effort_option_id(&opts).as_deref(), Some("depth"));
-    let none = vec![serde_json::json!({"id": "mode", "category": "mode"})];
-    assert_eq!(effort_option_id(&none), None);
-}

@@ -4,6 +4,7 @@ import { decodeJwt } from "jose"
 import type { Principal, ReduceContext } from "@cmux/ownership"
 import { describe, expect, it, vi } from "vitest"
 import { teamVmDomain } from "../src/domains/team-vm.ts"
+import { FreestyleDriver } from "../src/providers/freestyle/team-vm.ts"
 import { bindMessage, checkProof, commitCommand, enrollCommand, NONCE_TTL_MS, parseProof, TeamVmBinds } from "../src/team-vm-bind.ts"
 import type { FakeGuestMode } from "../src/team-vm-fake-guest.ts"
 import { post, sessionToken } from "./cloud-bind-support.ts"
@@ -116,35 +117,6 @@ describe("TeamVmDO binds its VM through the provider exec", { timeout: 60_000 },
     for (const [path, name] of [["/v1/read", "install.list"], ["/v1/read", "team.directory"], ["/v1/ops", "team_vm.ensure_awake"], ["/v1/ops", "user.ensure"]] as const) {
       const r = path === "/v1/read" ? await post(path, t.token!, { op: name, params: {} }) : await op(t.token!, name, { reason: "x" })
       expect(r.status, `${name}: ${JSON.stringify(r.body)}`).toBe(403)
-    }
-  })
-
-  it("team_vm.journal.read answers only the team's bound install, and only from its own team's journal", async () => {
-    const bound = async () => {
-      const o = await owner()
-      const { guest } = await o.stub.fakeGuest((await wake(o.session)).vm)
-      const install = guest!.committed!.install!
-      return { ...o, token: (await vmToken(guest!, o.user, install)).token! }
-    }
-    const a = await bound()
-    const b = await bound()
-    const text = `journal-secret-${crypto.randomUUID()}`
-    const bytes = new TextEncoder().encode(text)
-    const sha = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes)), (x) => x.toString(16).padStart(2, "0")).join("")
-    const appended = await op(a.token, "team_vm.journal.append", { stream: "tasks", epoch: 1, first_seq: 1, last_seq: 1, bytes: btoa(text), sha256: sha })
-    expect(appended.body.ok, JSON.stringify(appended.body)).toBe(true)
-    const read = (token: string) => post("/v1/read", token, { op: "team_vm.journal.read", params: { stream: "tasks", from_seq: 1 } })
-    // The writer reads its entry back.
-    expect(JSON.stringify((await read(a.token)).body)).toContain(btoa(text))
-    // Another team's bound install reads its own (empty) journal: the token's team picks the record.
-    const other = await read(b.token)
-    expect(other.body, JSON.stringify(other.body)).toMatchObject({ value: { entries: [], high_water: 0 } })
-    expect(JSON.stringify(other.body)).not.toContain(btoa(text))
-    // The team's owner (a member session, not the VM's install) is refused.
-    for (const session of [a.session, b.session]) {
-      const r = await read(session)
-      expect(r.status, JSON.stringify(r.body)).toBe(403)
-      expect(JSON.stringify(r.body)).not.toContain(btoa(text))
     }
   })
 

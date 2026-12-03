@@ -402,30 +402,30 @@ fn cursor_agent_launcher(path: &str) -> bool {
         .unwrap_or(false)
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_uniichat_tests.rs"]
 mod uniichat_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_chief_tests.rs"]
 mod chief_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_acpx_codex_tests.rs"]
 mod acpx_codex_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_muse_tests.rs"]
 mod muse_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_hermes_tests.rs"]
 mod hermes_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_antigravity_tests.rs"]
 mod antigravity_tests;
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "discover_discoverable_tests.rs"]
 mod discoverable_tests;

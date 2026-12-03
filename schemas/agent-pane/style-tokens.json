@@ -135,13 +135,6 @@
       "about": "Duration, 0 to 600 ms (ms or s). Unset: the host's fade-in (120 ms at normal speed): how long a streamed reply's newest words fade in. Off, reduced or minimal motion keeps cmux's value."
     },
     {
-      "name": "--cmux-motion-morph",
-      "kind": "duration",
-      "alsoScopedIn": ["webviews/src/agent-session/acpmux/composerStates.css"],
-      "owner": "webviews/src/agent-session/acpmux/composerStates.css",
-      "about": "Duration, 0 to 600 ms (ms or s). Unset: the move step (180 ms, after ui.animationSpeed): the composer's send slot turning its glyph (Send to Stop when a turn starts, and back). Its box never moves. Off, reduced or minimal motion keeps cmux's value."
-    },
-    {
       "name": "--cmux-motion-send",
       "kind": "duration",
       "owner": "webviews/src/pages/shared/desktop.css",
@@ -170,12 +163,6 @@
       "kind": "easing",
       "owner": "webviews/src/pages/shared/desktop.css",
       "about": "Easing: cubic-bezier(x1, y1, x2, y2) with x1 and x2 within 0 to 1, linear or linear(...). Unset: the host's ease-out: the curve a streamed reply's newest words fade in on. Off or reduced motion keeps cmux's value."
-    },
-    {
-      "name": "--cmux-ease-morph",
-      "kind": "easing",
-      "owner": "webviews/src/agent-session/acpmux/composerStates.css",
-      "about": "Easing: cubic-bezier(x1, y1, x2, y2) with x1 and x2 within 0 to 1, linear or linear(...). Unset: the host's ease-out: the curve the send slot's glyph turns on. Off or reduced motion keeps cmux's value."
     },
     {
       "name": "--cmux-ease-send",

@@ -217,25 +217,8 @@ impl Hub {
             .sorted
             .iter()
             .take_while(|((Reverse(at), _), _)| *at >= cutoff)
-            // An evicted chat is read from its stored metadata ([`Self::evicted_rows_since`]).
+            // An evicted chat did nothing for its idle period: its usage is in its stored row.
             .filter_map(|(_, row)| row.live().cloned())
-            .collect()
-    }
-
-    /// This daemon's evicted rows placed by an `updatedAt` at or after `cutoff`, newest first:
-    /// the head of the order, as [`Self::own_rows_since`] reads it. The usage pass reads their
-    /// chats too (`usage_view.rs`): a chat that left memory before any pass read it had no
-    /// `usageStats` in its row for good.
-    pub(super) fn evicted_rows_since(&self, cutoff: u64) -> Vec<Arc<super::evict::Evicted>> {
-        let order = self.patched_order();
-        order
-            .sorted
-            .iter()
-            .take_while(|((Reverse(at), _), _)| *at >= cutoff)
-            .filter_map(|(_, row)| match row {
-                OrderRow::Evicted(row) => Some(row.clone()),
-                OrderRow::Own(_) => None,
-            })
             .collect()
     }
 

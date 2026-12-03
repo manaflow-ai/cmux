@@ -23,13 +23,8 @@ fn clipboard_probe_matches_the_echo_prefix_and_its_echo_never_echoes_again() {
     assert_eq!(echo, format!("ack:{a}"));
     assert!(!echo.starts_with("cmux-vs-clip-"));
     // One whole part: the host's ClipboardSync joins it without offset and total.
-    let wire = serde_json::to_value(Control::Clipboard {
-        seq: 1,
-        text: a,
-        offset: None,
-        total: None,
-        kind: None,
-    })
-    .unwrap();
+    let wire =
+        serde_json::to_value(Control::Clipboard { seq: 1, text: a, offset: None, total: None })
+            .unwrap();
     assert!(wire.get("offset").is_none() && wire.get("total").is_none());
 }

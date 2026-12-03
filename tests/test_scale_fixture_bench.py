@@ -53,27 +53,6 @@ class Verdict(unittest.TestCase):
         flows["switch"] = {"max_gap_ms": 0, "max_ms": 300}
         self.assertEqual(bench.verdict(report(flows=flows))[:2], ("fail", 1))
 
-    def test_budget_scales_with_measured_host_contention(self):
-        # Under a reservation on a shared Mac the budget is 250 ms x contention: 400 ms at 2x passes, 400 ms idle fails.
-        flows = report()["flows"]
-        flows["switch"] = {"max_gap_ms": 400, "max_ms": 0, "contention": 2.0}
-        self.assertEqual(bench.verdict(report(flows=flows))[:2], ("pass", 0))
-        flows["switch"] = {"max_gap_ms": 400, "max_ms": 0, "contention": 1.0}
-        self.assertEqual(bench.verdict(report(flows=flows))[:2], ("fail", 1))
-
-    def test_contention_is_capped_so_a_beach_ball_still_fails(self):
-        flows = report()["flows"]
-        flows["flush"] = {"max_gap_ms": 2400, "max_ms": 0, "contention": 50.0}
-        name, code, reasons = bench.verdict(report(flows=flows))
-        self.assertEqual((name, code), ("fail", 1))
-        self.assertIn("x host contention 3.0", reasons[0])
-
-    def test_contention_factor_is_the_clamped_median(self):
-        self.assertEqual(bench.contention_factor([]), 1.0)
-        self.assertEqual(bench.contention_factor([0.5, 0.9]), 1.0)
-        self.assertEqual(bench.contention_factor([1.0, 2.0, 9.0]), 2.0)
-        self.assertGreater(bench.spin_ratio(0.005), 0.9)  # wall over CPU time: ~1 idle, clock granularity aside
-
     def test_blind_when_probe_unseen(self):
         name, code, _ = bench.verdict(report(probe={"seen_ms": 0}))
         self.assertEqual((name, code), ("blind", 2))
@@ -161,7 +140,7 @@ class GateStep(unittest.TestCase):
                        GITHUB_STEP_SUMMARY=str(summary), GITHUB_RUN_ID="1", GITHUB_RUN_ATTEMPT="1",
                        SHA="a" * 40, WORKSPACES="1100", GITHUB_REPOSITORY="manaflow-ai/cmux",
                        DETACH="1", REPORT_CHECK="cmux-next scale fixture (fleet)", CONTROLLER="",
-                       LOCAL_CLIENT_ONLY="0", BUILD_FIRST="1", ARGS_FILE=str(Path(d, "args")))
+                       LOCAL_CLIENT_ONLY="0", ARGS_FILE=str(Path(d, "args")))
             env.update(extra)
             r = subprocess.run(["bash", "-e", "-c", script], env=env, capture_output=True, text=True)
             return r, summary.read_text() if summary.exists() else ""
@@ -206,78 +185,6 @@ class GateStep(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("--detach", sent)
         self.assertIn("still queued after 30 min", summary)
-
-    def sent_args(self, client_body, **extra):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            args = Path(d, "args")
-            r, _ = self.run_step(client_body, ARGS_FILE=str(args), **extra)
-            return r, args.read_text()
-
-    BUILDING_FIRST = DETACHING.replace("--detach\"", "--detach --build-first\"", 1)
-
-    def test_builds_first_when_the_client_can(self):
-        # 11-29: a step held a display Mac 3,351 s, ~2,900 s of it compiling the app.
-        r, sent = self.sent_args(self.BUILDING_FIRST)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("--build-first", sent)
-
-    def test_older_client_runs_one_step(self):
-        r, sent = self.sent_args(self.DETACHING)
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertNotIn("--build-first", sent)
-
-    def test_build_first_off(self):
-        r, sent = self.sent_args(self.BUILDING_FIRST, BUILD_FIRST="0")
-        self.assertNotIn("--build-first", sent)
-
-
-class Supersede(unittest.TestCase):
-    """A newer head (or a close) cancels the PR's queued older-head steps; 11-29: 156 of 306 queued exclusive steps."""
-
-    def client(self, d):
-        log = Path(d, "cancels")
-        rows = [{"id": "a" * 24, "step_key": "scale-fixture-pr7-" + "b" * 40 + "-1-1"},
-                {"id": "c" * 24, "step_key": "scale-fixture-" + "e" * 40 + "-5-1"},
-                {"id": "d" * 24, "step_key": "scale-fixture-pr8-" + "b" * 40 + "-1-1"},
-                {"id": "f" * 24, "step_key": "scale-fixture-pr7-" + "a" * 40 + "-2-1"}]
-        body = ('if [ "$1" = history ]; then echo \'%s\'; exit 0; fi\n'
-                'if [ "$1" = cancel ]; then echo "$2" >> "%s"; exit 0; fi\n' % (json.dumps(rows), log)) + GateStep.DETACHING
-        return body, log
-
-    def test_push_cancels_older_heads_of_this_pr_only(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            body, log = self.client(d)
-            r, summary = GateStep().run_step(body, PR_NUMBER="7", EVENT_BEFORE="e" * 40, PR_ACTION="synchronize",
-                                             ARGS_FILE=str(Path(d, "args")))
-            cancelled = log.read_text().split() if log.exists() else []
-            sent = Path(d, "args").read_text()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(sorted(cancelled), ["a" * 24, "c" * 24])  # not pr8's, not this head's
-        self.assertIn("cancelled 2 queued step(s)", summary)
-        self.assertIn("--key scale-fixture-pr7-" + "a" * 40, sent)
-
-    def test_close_cancels_every_queued_step_and_submits_nothing(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as d:
-            body, log = self.client(d)
-            r, summary = GateStep().run_step(body, PR_NUMBER="7", PR_ACTION="closed", ARGS_FILE=str(Path(d, "args")))
-            cancelled = log.read_text().split()
-            submitted = Path(d, "args").exists()
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual(sorted(cancelled), ["a" * 24, "f" * 24])
-        self.assertFalse(submitted)
-        self.assertIn("PR closed", summary)
-
-    def test_off_switch_and_dispatch_cancel_nothing(self):
-        import tempfile
-        for extra in ({"PR_NUMBER": "7", "SUPERSEDE": "0"}, {"PR_NUMBER": ""}):
-            with tempfile.TemporaryDirectory() as d:
-                body, log = self.client(d)
-                r, _ = GateStep().run_step(body, ARGS_FILE=str(Path(d, "args")), **extra)
-                self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-                self.assertFalse(log.exists(), extra)
 
 
 if __name__ == "__main__":

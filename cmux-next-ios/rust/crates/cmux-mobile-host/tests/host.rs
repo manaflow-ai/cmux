@@ -482,19 +482,7 @@ async fn exercise_services(fixture: &Fixture, kind: TransportKind) {
     exercise_services_with(fixture, kind, &options()).await;
 }
 
-/// The whole services walk is bounded: on 2026-11-30 (iOS reliability matrix run 46435639587)
-/// `services_over_webrtc` sat on one of these awaits for 31 min until the protocol-cells job hit
-/// its 45-min timeout, which cancelled every later cell and turned the matrix report red with no
-/// failing assertion. A stalled step now fails this test alone, in bounded time.
-const SERVICES_BOUND: Duration = Duration::from_secs(120);
-
 async fn exercise_services_with(fixture: &Fixture, kind: TransportKind, options: &DialOptions) {
-    tokio::time::timeout(SERVICES_BOUND, exercise_services_unbounded(fixture, kind, options))
-        .await
-        .unwrap_or_else(|_| panic!("services over {kind:?} did not finish within {SERVICES_BOUND:?}"));
-}
-
-async fn exercise_services_unbounded(fixture: &Fixture, kind: TransportKind, options: &DialOptions) {
     let connected = connect_with(fixture, kind, options).await.expect("dial");
     let link = &connected.link;
 
@@ -518,7 +506,6 @@ async fn exercise_services_unbounded(fixture: &Fixture, kind: TransportKind, opt
             "removal-v1",
             "file-preview-v1",
             "localhost-forward-v1",
-            "localhost-hosts-v1",
             "cloud-directory-v1",
             "cloud-acpmux-v1",
             "needs-you-v1",

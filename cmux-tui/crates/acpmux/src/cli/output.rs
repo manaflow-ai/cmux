@@ -1288,14 +1288,6 @@ async fn collect_once(
         }
         Err(e) => return Err(agent_error(&e, id, produced).into()),
     };
-    // A chat only the mesh hub reaches ran the prompt on its own machine: wait for that turn
-    // there and read its reply (`hub_reply.rs`), never `no_turn`.
-    if !prompt.resend
-        && steered.turn().is_none()
-        && let Some(sent) = crate::cli::hub_reply::mesh_prompt(&result)
-    {
-        return crate::cli::hub_reply::wait(&client, id, &result, &sent, deadline).await;
-    }
     let mut reply = t
         .items
         .iter()
@@ -1493,7 +1485,7 @@ fn reply_of_turn(events: &[Value], turn: &str) -> Option<String> {
 /// The last `count` assistant replies of a session, oldest first (`cli/last_reply.rs`).
 pub(crate) use super::last_reply::last_replies;
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod no_turn_tests {
     use super::ran_no_turn;
     use serde_json::json;
@@ -1512,7 +1504,7 @@ mod no_turn_tests {
     }
 }
 
-#[cfg(all(test, acpmux_tests_cli))]
+#[cfg(test)]
 mod prompt_tests {
     use super::*;
     use crate::config::{Config, HarnessProfile, PermissionPolicy, StoreMode};
@@ -1703,7 +1695,7 @@ mod prompt_tests {
         assert!(!got.reply.contains("tick"), "the turn before's words: {:?}", got.reply);
         assert_eq!(got.reply, "", "its own turn said nothing");
         let session = hub.resolve(&id).unwrap();
-        assert_eq!(session.read_meta(|m| m.turn_count), 2);
+        assert_eq!(session.meta().turn_count, 2);
         drop(dir);
     }
 
@@ -1744,7 +1736,7 @@ mod prompt_tests {
         })
         .await
         .unwrap();
-        assert_eq!(after.last().unwrap()["seq"], session.read_meta(|m| m.last_seq));
+        assert_eq!(after.last().unwrap()["seq"], session.meta().last_seq);
         assert!(after.len() > 13, "{} events", after.len());
         drop(dir);
     }
@@ -1801,7 +1793,6 @@ mod prompt_tests {
     }
 }
 
-#[cfg(acpmux_tests_cli)]
 #[test]
 fn daemon_error_text_is_not_a_transport_restart() {
     let wire =
@@ -1821,7 +1812,6 @@ fn daemon_error_text_is_not_a_transport_restart() {
 
 /// Chaos fault `daemon-restart-session-new`: a prompt the daemon answered with its shutdown
 /// refusal is a daemon restart (`daemon_closed`, retryable), never a final `agent_error`.
-#[cfg(acpmux_tests_cli)]
 #[test]
 fn a_restarting_daemons_answer_is_a_restart_not_an_agent_error() {
     let mut e = crate::rpc::RpcError::internal(crate::hub::SHUTTING_DOWN);
@@ -1840,7 +1830,6 @@ fn a_restarting_daemons_answer_is_a_restart_not_an_agent_error() {
 
 /// A create the shutting-down daemon refused before making anything is sent again to the next
 /// daemon (an unnamed `new` too); one it may have made is not.
-#[cfg(acpmux_tests_cli)]
 #[test]
 fn a_create_refused_before_anything_was_made_is_sent_again() {
     let mut before = crate::hub::shutting_down_before_create();
@@ -1858,7 +1847,6 @@ fn a_create_refused_before_anything_was_made_is_sent_again() {
 /// Cloud chaos fault `token-rejected` (run 42346668793): the turn failed typed `auth.signed_out`
 /// with its recovery, and the CLI's `agent_error` dropped both, so the chat error carried no
 /// kind up the relay (`error_kind`), only the text.
-#[cfg(acpmux_tests_cli)]
 #[test]
 fn an_agent_error_keeps_the_daemons_typed_kind_and_recovery() {
     let mut typed = crate::rpc::RpcError::internal(

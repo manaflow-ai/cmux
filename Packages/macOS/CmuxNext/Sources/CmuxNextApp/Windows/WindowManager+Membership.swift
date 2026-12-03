@@ -6,7 +6,6 @@ import CmuxNextCompat
 import CmuxNextDaemon
 import CmuxNextDesign
 import CmuxNextLayout
-import CmuxNextTabs
 import Observation
 
 // Window membership transitions. Every change goes through `transition`,

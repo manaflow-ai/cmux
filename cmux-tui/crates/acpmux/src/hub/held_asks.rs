@@ -100,6 +100,6 @@ impl Held {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "held_asks_tests.rs"]
 mod tests;

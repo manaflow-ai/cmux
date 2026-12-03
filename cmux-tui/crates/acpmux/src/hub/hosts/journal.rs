@@ -70,22 +70,17 @@ impl Hub {
     /// a host started read the whole log once per read (three for a local chat: 1.48x the 1M
     /// chat's restart peak RSS at 1G, against 1.12x for the next restart, which resumed).
     pub(super) fn save_checkpoint_now(&self, session: &Session, incarnation: &str) {
-        if session.read_meta(|m| m.fork_seq).is_some() {
+        if session.meta().fork_seq.is_some() {
             return;
         }
         self.catch_up(session);
         let settled = self.settled_seq(session);
         // With the process table, so the adoption that resumes it reads no copy of it either.
-        let (checkpoint, read) = self.fold_checkpoint_reading(session, incarnation, settled);
-        if let Some(checkpoint) = checkpoint {
+        if let Some(checkpoint) = self.fold_checkpoint(session, incarnation, settled) {
             let _ = self.save_adoption_checkpoint(session, checkpoint);
         }
-        // A fold of a long stretch freed what it read; its pages go back once, not kept for
-        // reuse. A turn-end save resumes the last checkpoint and reads a minute of records: it
-        // trimmed every arena under each arena's lock all the same, as the chat's sends ran. A
-        // 100M chat's send p95 read 1.38x the 1M chat's (median of three ladders) while a 1G
-        // chat's, whose bigger checkpoint spaces its saves past the sends, read 1.0x.
-        if read > crate::hub::processes::FOLD_WINDOW {
+        // A long log's fold freed what it read; its pages go back once, not kept for reuse.
+        if settled > crate::hub::processes::FOLD_WINDOW {
             crate::heap_return::return_freed();
         }
     }
@@ -117,7 +112,7 @@ impl Hub {
         // A log this short folds whole in milliseconds.
         const FROM_RECORDS: u64 = 10_000;
         static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
-        if session.read_meta(|m| m.fork_seq).is_some()
+        if session.meta().fork_seq.is_some()
             || session.seq.load(Ordering::SeqCst) < FROM_RECORDS
             || Self::host_record_live(&session.id)
         {
@@ -375,7 +370,7 @@ impl Hub {
         // Beside them, while saving a checkpoint, the folds of an incarnation not started yet,
         // which the next host's first adoption resumes from (`checkpoint.rs` `unstarted`).
         let unstarted_too = resume && settled.is_some() && incarnation != UNSTARTED;
-        let ((from, next), folds, mut unstarted) = match resumed {
+        let ((from, next), mut folds, mut unstarted) = match resumed {
             Some(c) => {
                 let unstarted = c.unstarted.filter(|_| unstarted_too);
                 // Saved before this fold kept them: read from the start.
@@ -390,66 +385,33 @@ impl Hub {
         // The last record a checkpoint may hold.
         let bound = settled.map(|settled| settled.min(turn_bound));
         let mut folded = from.saturating_sub(1);
-        // Where the line of `folded` is, when the scan read it in place.
-        let mut folded_at = None;
         let mut kept: Option<(u64, Option<crate::store::LinePos>, Folds, Option<Folds>)> = None;
-        // Past the bound only the work fold, which `finish` takes, steps on: the other folds (and
-        // the unstarted ones) are the checkpoint's, kept as they were at the bound. Copied whole
-        // there, the folds and the unstarted folds beside them held four subagent trees at once:
-        // the background fold's peak in a 1 GB god chat (`stress::god_chat`, dhat).
-        let mut folds = Some(folds);
-        let mut past: Option<WorkFold> = None;
-        let mut visit = |head: &RecordHead<'_>, at: Option<crate::store::LinePos>| {
+        let scanned = self.store.scan_heads_from(&session.id, from, next, &mut |head, at| {
             if let Some(bound) = bound
                 && kept.is_none()
                 && head.seq > bound
-                && let Some(whole) = folds.take()
             {
-                past = Some(whole.work.clone());
-                kept = Some((folded, at, whole, unstarted.take()));
+                kept = Some((folded, at, folds.clone(), unstarted.clone()));
             }
-            if let Some(whole) = folds.as_mut() {
-                whole.step(head, incarnation, &inputs, reads, last_turn);
-                if let Some(unstarted) = unstarted.as_mut() {
-                    unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
-                }
-            } else if let Some(work) = past.as_mut() {
-                work.step(head, incarnation, &inputs, reads, last_turn);
+            folds.step(head, incarnation, &inputs, reads, last_turn);
+            if let Some(unstarted) = unstarted.as_mut() {
+                unstarted.step(head, UNSTARTED, &inputs, reads, last_turn);
             }
-            if head.seq >= folded {
-                (folded, folded_at) = (head.seq, at);
-            }
+            folded = folded.max(head.seq);
             true
-        };
-        // A host not started yet, from the log's start (no checkpoint yet: a daemon's first load
-        // of a long chat, `checkpoint_after_load`): no record is its own, so a fold steps only
-        // its starts, turns, permissions and subagents (`open_work_reads`, `seed_step`), and
-        // every record of the open last turn. The rest is passed as it is, so the closed
-        // segments are read from their kind copies, which hold those. Read whole, the first
-        // start of a 1 GB god chat read 1.08 GB more in the background (`stress::god_chat`).
-        let scanned = if resume && incarnation == UNSTARTED && from == 0 {
-            let raw_from = if last_turn_starts { last_turn } else { u64::MAX };
-            self.store.scan_adoption_heads(&session.id, raw_from, &mut visit)
-        } else {
-            self.store.scan_heads_from(&session.id, from, next, &mut visit)
-        };
+        });
         // Kept at the end (the usual adoption: no record past the settled one): the folds move
         // into the checkpoint and only the work fold, which `finish` takes, is copied. The
-        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak. It names
-        // its own last line, so the next fold starts past it (`scan_heads_from`).
-        let work_fold = match folds {
-            Some(whole) if bound.is_some() => {
-                let work_fold = whole.work.clone();
-                kept = Some((folded, folded_at, whole, unstarted));
-                work_fold
-            }
-            Some(whole) => whole.work,
-            // Taken at the bound: the work fold stepped on alone.
-            None => past.unwrap_or_default(),
+        // whole copy (the subagent tree is MBs in a long chat) was the restart's peak.
+        let work_fold = if bound.is_some() && kept.is_none() {
+            let work_fold = folds.work.clone();
+            kept = Some((folded, None, folds, unstarted));
+            work_fold
+        } else {
+            folds.work
         };
         let (mut work, host_seq_at) = work_fold.finish(scanned.is_err());
         work.processes = resumed_processes;
-        work.read_from = from;
         // A line cut short showed it: the whole records decide, as before.
         if let Some(seq) = host_seq_at
             && !self.logs_host_seq(session, seq, work.last_host_seq)
@@ -460,14 +422,9 @@ impl Hub {
         let checkpoint = kept
             .filter(|(seq, ..)| *seq > 0 && *seq >= from && scanned.is_ok())
             .and_then(|(seq, next, folds, unstarted)| {
-                // An unstarted fold's own checkpoint is its own unstarted one too: marked so, not
-                // copied (the save left the copy out anyway).
-                if incarnation == UNSTARTED {
-                    return Some(
-                        Checkpoint::new(seq, next, incarnation, inputs, folds, None, stamp?)
-                            .unstarted_is_folds(),
-                    );
-                }
+                // An unstarted fold's own checkpoint is its own unstarted one too.
+                let unstarted =
+                    if incarnation == UNSTARTED { Some(folds.clone()) } else { unstarted };
                 Some(Checkpoint::new(seq, next, incarnation, inputs, folds, unstarted, stamp?))
             });
         (work, checkpoint)
@@ -484,21 +441,9 @@ impl Hub {
         incarnation: &str,
         settled: u64,
     ) -> Option<Checkpoint> {
-        self.fold_checkpoint_reading(session, incarnation, settled).0
-    }
-
-    /// [`Self::fold_checkpoint`] and how many records the fold read: past the checkpoint it
-    /// resumed, only those since.
-    pub(super) fn fold_checkpoint_reading(
-        &self,
-        session: &Session,
-        incarnation: &str,
-        settled: u64,
-    ) -> (Option<Checkpoint>, u64) {
         let (mut work, checkpoint) =
             self.fold_open_work(session, incarnation, Fold::Resume { settled: Some(settled) });
-        let read = settled.saturating_add(1).saturating_sub(work.read_from);
-        (self.keep_processes(session, &mut work, checkpoint), read)
+        self.keep_processes(session, &mut work, checkpoint)
     }
 
     /// The checkpoint of an incarnation not started yet through `settled`.
@@ -872,7 +817,7 @@ impl WorkFold {
             ("in", "tool_call" | "tool_call_update" | "plan")
                 if current && work.turn.is_some() && !subagents_own =>
             {
-                work.doing.note(e.msg.pointer("/params/update").unwrap_or(&Value::Null), e.at);
+                work.doing.note(&e.msg["params"]["update"], e.at);
             }
             ("in", "compaction") if current && work.turn.is_some() && !subagents_own => {
                 match e.msg.pointer("/params/update/state").and_then(Value::as_str) {
@@ -991,7 +936,7 @@ impl WorkFold {
             ("in", kind)
                 if current && e.msg.get("id").is_some() && e.msg.get("method").is_some() =>
             {
-                let id = e.msg.get("id").cloned().unwrap_or_default();
+                let id = e.msg["id"].clone();
                 self.open_request_ids.insert(id.to_string());
                 let params = e.msg.get("params").cloned();
                 self.requests.push((id, kind.to_owned(), params, e.host_seq));

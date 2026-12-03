@@ -17,12 +17,6 @@
 //! start it (another type than stdio, a `${VAR}` the harness expands, a name a managed policy
 //! decides, a disabled one) is left to the harness, and so is every server of a chat whose
 //! daemon has no pool.
-//!
-//! With the tool hub on (`mcp_pool::hub`, setting `agents.mcpServers.hub` or `ACPMUX_MCP_HUB=1`)
-//! the entry is an HTTP one at the daemon's gateway instead of a shim, so a chat holds no
-//! process per server, and every server shares unless the share setting names fewer. Servers
-//! in `agents.mcpServers.perCall` run each call in a process of their own with the chat's env
-//! and folder; those in `agents.mcpServers.anyFolder` share one server across folders.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -46,7 +40,7 @@ pub enum Share {
 }
 
 impl Share {
-    pub(crate) fn takes(&self, name: &str) -> bool {
+    fn takes(&self, name: &str) -> bool {
         match self {
             Share::None => false,
             Share::All => true,
@@ -71,38 +65,20 @@ impl Share {
 
     /// The profile's env, else the daemon's, else the settings `text`.
     pub fn of(env: &BTreeMap<String, String>, settings: Option<&str>) -> Self {
-        Share::named(env, settings, SHARE_ENV, SHARE_SETTING).unwrap_or(Share::None)
-    }
-
-    /// Which servers share for a chat: [`Share::of`], or every one under the tool hub when
-    /// neither the env nor the setting names any.
-    pub fn for_chat(env: &BTreeMap<String, String>, settings: Option<&str>, hub: bool) -> Self {
-        let named = Share::named(env, settings, SHARE_ENV, SHARE_SETTING);
-        named.unwrap_or(if hub { Share::All } else { Share::None })
-    }
-
-    /// The list `env_name` (profile env, then the daemon's) or `setting` names; `None` when
-    /// neither is set.
-    pub fn named(
-        env: &BTreeMap<String, String>,
-        settings: Option<&str>,
-        env_name: &str,
-        setting: &str,
-    ) -> Option<Self> {
-        if let Some(v) = env.get(env_name).cloned().or_else(|| std::env::var(env_name).ok()) {
-            return Some(Share::from_list(&v));
+        if let Some(v) = env.get(SHARE_ENV).cloned().or_else(|| std::env::var(SHARE_ENV).ok()) {
+            return Share::from_list(&v);
         }
         let value = settings
             .and_then(crate::user_settings::document)
-            .and_then(|doc| crate::user_settings::value(&doc, setting))?;
-        Some(match value {
-            Value::Bool(true) => Share::All,
-            Value::String(s) => Share::from_list(&s),
-            Value::Array(names) => {
+            .and_then(|doc| crate::user_settings::value(&doc, SHARE_SETTING));
+        match value {
+            Some(Value::Bool(true)) => Share::All,
+            Some(Value::String(s)) => Share::from_list(&s),
+            Some(Value::Array(names)) => {
                 Share::Names(names.iter().filter_map(Value::as_str).map(str::to_owned).collect())
             }
             _ => Share::None,
-        })
+        }
     }
 }
 
@@ -142,81 +118,21 @@ fn spec_of(
     })
 }
 
-/// How a chat reaches its shared servers: the tool hub's gateway (`Some`), or a shim each.
-struct Route {
-    /// The gateway and the chat's session, under the tool hub.
-    hub: Option<(std::sync::Arc<crate::mcp_gateway::Gateway>, String)>,
-    per_call: Share,
-    any_folder: Share,
-}
-
-impl Route {
-    fn of(env: &BTreeMap<String, String>, settings: Option<&str>, session: &str) -> (Share, Self) {
-        use crate::mcp_pool::hub;
-        let gateway = crate::mcp_gateway::active().filter(|_| hub::on(env, settings));
-        let share = Share::for_chat(env, settings, gateway.is_some());
-        let named = |env_name, setting| {
-            Share::named(env, settings, env_name, setting).unwrap_or(Share::None)
-        };
-        let route = Route {
-            per_call: named(hub::PER_CALL_ENV, hub::PER_CALL_SETTING),
-            any_folder: named(hub::ANY_FOLDER_ENV, hub::ANY_FOLDER_SETTING),
-            hub: gateway.map(|g| (g, session.to_owned())),
-        };
-        (share, route)
-    }
-
-    /// Server `name`'s launch for the pool: a per-call or any-folder one is keyed without the
-    /// chat's folder, so every folder's chat shares it.
-    fn spec(&self, name: &str, spec: &Spec) -> Spec {
-        let mut spec = spec.clone();
-        if self.hub.is_some() && (self.per_call.takes(name) || self.any_folder.takes(name)) {
-            spec.cwd = None;
-        }
-        spec
-    }
-
-    /// The hub's URL and Authorization for server `name` of launch `spec`, its spec kept and the
-    /// chat seated; `None` without the hub or when the spec cannot be kept.
-    fn http(
-        &self,
-        home: &Path,
-        name: &str,
-        spec: &Spec,
-        env: &BTreeMap<String, String>,
-    ) -> Option<crate::mcp_gateway::Endpoint> {
-        let (gateway, session) = self.hub.as_ref()?;
-        let pooled = self.spec(name, spec);
-        let key = crate::mcp_pool::keep(home, &pooled)?;
-        let per_call = self.per_call.takes(name).then(|| (env.clone(), spec.cwd.clone()));
-        crate::mcp_pool::hub::seat(session, &key, per_call);
-        Some(gateway.pool_endpoint(session, &key))
-    }
-}
-
-/// The `--mcp-config` entries for a Claude Code chat `session` in `cwd` with profile env `env`:
-/// each shared server of the person's, under its own name, as an `acpmux mcp-shim` entry, or an
-/// HTTP entry at the tool hub. `taken`: names the chat's config already holds (cmux's own
-/// servers), never replaced.
+/// The `--mcp-config` entries for a Claude Code chat in `cwd` with profile env `env`: each shared
+/// server of the person's, under its own name, as an `acpmux mcp-shim` entry. `taken`: names the
+/// chat's config already holds (cmux's own servers), never replaced.
 pub fn claude(
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
     home: &Path,
-    session: &str,
 ) -> Map<String, Value> {
-    let settings = crate::user_settings::text();
-    let (share, route) = Route::of(env, settings.as_deref(), session);
+    let share = Share::of(env, crate::user_settings::text().as_deref());
     if share == Share::None || !crate::mcp_pool::listening() {
         return Map::new();
     }
     let claude = project_mcp::Claude::of(env, cwd);
-    claude_with(&claude, &share, env, cwd, taken, |name, spec| {
-        if route.hub.is_some() {
-            let at = route.http(home, name, spec, env)?;
-            let headers = json!({"Authorization": at.authorization});
-            return Some(json!({"type": "http", "url": at.url, "headers": headers}));
-        }
+    claude_with(&claude, &share, env, cwd, taken, |spec| {
         crate::mcp_pool::register(home, spec).map(
             |(program, args)| json!({"type": "stdio", "command": program, "args": args, "env": {}}),
         )
@@ -230,7 +146,7 @@ pub fn claude_with(
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
-    entry: impl Fn(&str, &Spec) -> Option<Value>,
+    entry: impl Fn(&Spec) -> Option<Value>,
 ) -> Map<String, Value> {
     let mut out = Map::new();
     if claude.managed_mcp.exists() {
@@ -290,25 +206,23 @@ pub fn claude_with(
         else {
             continue;
         };
-        if let Some(e) = entry(&name, &spec) {
+        if let Some(e) = entry(&spec) {
             out.insert(name, e);
         }
     }
     out
 }
 
-/// The ACP `mcpServers` entries for a Codex chat `session` in `cwd`: each shared enabled stdio
-/// server of the person's `config.toml`, under its own name, as an `acpmux mcp-shim` entry, or
-/// an HTTP entry at the tool hub. `taken`: the names the chat's servers already hold.
+/// The ACP `mcpServers` entries for a Codex chat in `cwd`: each shared enabled stdio server of
+/// the person's `config.toml`, under its own name, as an `acpmux mcp-shim` entry. `taken`: the
+/// names the chat's servers already hold.
 pub fn codex(
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
     home: &Path,
-    session: &str,
 ) -> Vec<Value> {
-    let settings = crate::user_settings::text();
-    let (share, route) = Route::of(env, settings.as_deref(), session);
+    let share = Share::of(env, crate::user_settings::text().as_deref());
     if share == Share::None || !crate::mcp_pool::listening() {
         return Vec::new();
     }
@@ -316,27 +230,20 @@ pub fn codex(
         return Vec::new();
     };
     let Ok(text) = std::fs::read_to_string(dir.join("config.toml")) else { return Vec::new() };
-    codex_with(&text, &share, env, cwd, taken, |name, spec| {
-        if route.hub.is_some() {
-            let at = route.http(home, name, spec, env)?;
-            let headers = json!([{"name": "Authorization", "value": at.authorization}]);
-            return Some(json!({"type": "http", "name": name, "url": at.url, "headers": headers}));
-        }
-        crate::mcp_pool::register(home, spec).map(|(program, args)| {
-            let command = program.to_string_lossy().into_owned();
-            json!({"name": name, "command": command, "args": args, "env": []})
-        })
+    codex_with(&text, &share, env, cwd, taken, |spec| {
+        crate::mcp_pool::register(home, spec)
+            .map(|(program, args)| (program.to_string_lossy().into_owned(), args))
     })
 }
 
-/// [`codex`] over config `text`; `entry` gives each server's ACP entry from its name and spec.
+/// [`codex`] over config `text`; `entry` gives each spec's `(command, args)`.
 pub fn codex_with(
     text: &str,
     share: &Share,
     env: &BTreeMap<String, String>,
     cwd: &Path,
     taken: &BTreeSet<String>,
-    entry: impl Fn(&str, &Spec) -> Option<Value>,
+    entry: impl Fn(&Spec) -> Option<(String, Vec<String>)>,
 ) -> Vec<Value> {
     let Ok(table) = text.parse::<toml::Table>() else { return Vec::new() };
     let Some(servers) = table.get("mcp_servers").and_then(toml::Value::as_table) else {
@@ -380,13 +287,13 @@ pub fn codex_with(
         }
         let folder = server.get("cwd").and_then(toml::Value::as_str).map(Path::new).unwrap_or(cwd);
         let Some(spec) = spec_of(command, &args, Some(&server_env), folder, env) else { continue };
-        if let Some(e) = entry(name, &spec) {
-            out.push(e);
+        if let Some((command, args)) = entry(&spec) {
+            out.push(json!({"name": name, "command": command, "args": args, "env": []}));
         }
     }
     out
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "shared_servers_tests.rs"]
 mod tests;

@@ -32,56 +32,31 @@ log_dir="${RUNNER_TEMP:-$(mktemp -d)}"
 # the cores. Unbounded, every core ran a test-profile rustc (the acpmux and cmux-tui-core lib tests) in a 14 GiB pool
 # slot and the kernel SIGKILLed them (cmux-tui artifacts run 46151055767, job 140997699588). An explicit
 # CARGO_BUILD_JOBS wins; no cap and plenty of memory keeps every core.
-# The memory reads take the same test hooks as cargo-groups.sh (CARGO_GROUPS_PROC_CGROUP, CARGO_GROUPS_CGROUP_ROOT,
-# CARGO_GROUPS_MEMINFO), so scripts/ci/tests can stand a fake cgroup and /proc/meminfo in.
-cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-budget=""
-cg_root="${CARGO_GROUPS_CGROUP_ROOT:-/sys/fs/cgroup}"
-rel=$(awk -F: '$1 == "0" { print $3; exit }' "${CARGO_GROUPS_PROC_CGROUP:-/proc/self/cgroup}" 2>/dev/null || true)
-p="$cg_root${rel%/}"
-while [[ -n "$rel" ]]; do
-  v=$(cat "$p/memory.max" 2>/dev/null || true)
-  if [[ "$v" =~ ^[0-9]+$ ]] && { [[ -z "$budget" ]] || ((v / 1073741824 < budget)); }; then budget=$((v / 1073741824)); fi
-  [[ "$p" == "$cg_root" ]] && break
-  p="${p%/*}"; [[ "$p" == "$cg_root"* ]] || break
-done
-avail=$(awk '$1 == "MemAvailable:" { print int($2 / 1048576); exit }' "${CARGO_GROUPS_MEMINFO:-/proc/meminfo}" 2>/dev/null || true)
-if [[ -n "$avail" ]] && { [[ -z "$budget" ]] || ((avail < budget)); }; then budget=$avail; fi
+if [[ -z "${CARGO_BUILD_JOBS:-}" ]]; then
+  cores=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
+  budget=""
+  rel=$(awk -F: '$1 == "0" { print $3; exit }' /proc/self/cgroup 2>/dev/null || true)
+  p="/sys/fs/cgroup${rel%/}"
+  while [[ -n "$rel" ]]; do
+    v=$(cat "$p/memory.max" 2>/dev/null || true)
+    if [[ "$v" =~ ^[0-9]+$ ]] && { [[ -z "$budget" ]] || ((v / 1073741824 < budget)); }; then budget=$((v / 1073741824)); fi
+    [[ "$p" == /sys/fs/cgroup ]] && break
+    p="${p%/*}"; [[ "$p" == /sys/fs/cgroup* ]] || break
+  done
+  avail=$(awk '$1 == "MemAvailable:" { print int($2 / 1048576); exit }' /proc/meminfo 2>/dev/null || true)
+  if [[ -n "$avail" ]] && { [[ -z "$budget" ]] || ((avail < budget)); }; then budget=$avail; fi
+  if [[ -n "$budget" ]]; then
+    jobs=$((budget / ${CARGO_GROUPS_GIB_PER_GROUP:-4})); ((jobs >= 1)) || jobs=1; ((jobs <= cores)) || jobs=$cores
+    export CARGO_BUILD_JOBS=$jobs
+    echo "cmux_next tests: ${budget} GiB of memory holds CARGO_BUILD_JOBS=$jobs of $cores cores"
+  fi
+fi
 # GIANTS_ONE_AT_A_TIME (scripts/ci/cargo-groups.sh, cargo-giant-lock.sh): the acpmux lib, the acpmux lib test and
 # cmux-tui-core each hold about CARGO_GROUPS_GIANT_GIB (16) GiB in one rustc, so where the budget holds fewer than
 # two (a 31 GiB nightly VM) they compile one at a time and the other crates keep the jobs. Sized by memory alone,
 # two at once take an uncapped VM down (cmux-tui-artifacts run 46173391786 attempt 2, job 141099663884).
 giant_gib=${CARGO_GROUPS_GIANT_GIB:-16}
-giant_lock=""
-if [[ -n "$budget" && -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && ((budget < 2 * giant_gib)) && command -v flock >/dev/null; then
-  giant_lock=1
-fi
-# Bound cargo's parallel rustc by memory, the rule scripts/ci/cargo-groups.sh uses: one job per
-# CARGO_GROUPS_GIB_PER_GROUP (4) GiB of the lesser of the cgroup's memory.max and MemAvailable, at least 1, at most
-# the cores. Unbounded, every core ran a test-profile rustc (the acpmux and cmux-tui-core lib tests) in a 14 GiB pool
-# slot and the kernel SIGKILLed them (cmux-tui artifacts run 46151055767, job 140997699588). An explicit
-# CARGO_BUILD_JOBS wins; no cap and plenty of memory keeps every core.
-# GIANT_RESERVE, as cargo-groups.sh keeps it: with the giants one at a time, one job is the giant's and holds
-# giant_gib by itself, and only the rest of the budget is sized at 4 GiB a job. Sized from the whole budget, a
-# 28 GiB nightly JIT VM (8 cores) ran 7 jobs, the acpmux lib test rustc beside six others, and the kernel SIGKILLed
-# it 40 min in (peak 25.0 GiB; cmux-tui-artifacts run 46240504017, job 141276173202, 2026-11-29); attempt 2 began at
-# minute 57 and the step's 65-minute limit cut it, so no tree got its daemon-tests marker and the channel stayed.
-if [[ -z "${CARGO_BUILD_JOBS:-}" && -n "$budget" ]]; then
-  per=${CARGO_GROUPS_GIB_PER_GROUP:-4}
-  if [[ -n "$giant_lock" ]] && ((budget >= giant_gib)); then
-    jobs=$((1 + (budget - giant_gib) / per))
-  else
-    jobs=$((budget / per))
-  fi
-  ((jobs >= 1)) || jobs=1; ((jobs <= cores)) || jobs=$cores
-  export CARGO_BUILD_JOBS=$jobs
-  if [[ -n "$giant_lock" ]]; then
-    echo "cmux_next tests: ${budget} GiB of memory holds CARGO_BUILD_JOBS=$jobs of $cores cores (one giant's ${giant_gib} GiB kept aside)"
-  else
-    echo "cmux_next tests: ${budget} GiB of memory holds CARGO_BUILD_JOBS=$jobs of $cores cores"
-  fi
-fi
-if [[ -n "$giant_lock" ]]; then
+if [[ -n "${budget:-}" && -z "${CARGO_GROUPS_NO_GIANT_LOCK:-}" ]] && ((budget < 2 * giant_gib)) && command -v flock >/dev/null; then
   export CARGO_GROUPS_GIANTS="${CARGO_GROUPS_GIANTS:-acpmux cmux_tui_core}"
   export CARGO_GROUPS_GIANT_LOCK="$log_dir/cmux-next-tests-giant.lock"
   export CARGO_GROUPS_INNER_WRAPPER="${RUSTC_WRAPPER:-}"
@@ -96,14 +71,6 @@ log="$log_dir/cmux-next-tests.txt"
 # every other member. Falls back to --workspace.
 read -r -a members <<<"$(../scripts/ci/cmux-next-daemon-test-packages.sh)"
 echo "cmux_next_ test members: ${members[*]}"
-# Only the acpmux lib test shards that hold a cmux_next_ test (crates/acpmux/build.rs `test_shards`):
-# the lib test rustc compiled all ~305k lines of the crate's test modules with the lib and peaked
-# past a 16 GiB machine; the cmux_next_ tests sit in one shard. Prints nothing when it cannot place a
-# test, and then every shard compiles. A caller's ACPMUX_TEST_SHARD wins.
-if [[ -z "${ACPMUX_TEST_SHARD:-}" ]]; then
-  ACPMUX_TEST_SHARD="$(python3 ../scripts/ci/acpmux-test-shards.py cmux_next_ || true)"
-fi
-if [[ -n "$ACPMUX_TEST_SHARD" ]]; then export ACPMUX_TEST_SHARD; echo "acpmux lib test shards: $ACPMUX_TEST_SHARD"; else unset ACPMUX_TEST_SHARD; fi
 # One job per 6 GiB of a memory-capped runner (scripts/ci/cargo-mem-jobs.sh; -j4 in 14 GiB was still SIGKILLed): a `cmux-linux` pool slot shows 8
 # threads under memory.max 14 GiB, and the test compile at -j8 had the kernel SIGKILL the cmux-tui-core, acpmux
 # and cmux-tui rustc on all three attempts (job 140997699588, run 46151055767, 2026-11-28), so no tree got its

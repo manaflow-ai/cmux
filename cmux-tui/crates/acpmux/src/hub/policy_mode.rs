@@ -436,9 +436,7 @@ impl Hub {
         // All at once: one agent that never answers its mode change holds no other chat back.
         let follows = sessions
             .iter()
-            .filter(|s| {
-                s.read_meta(|m| m.permission_policy.clone()).is_none() && s.moving().is_none()
-            })
+            .filter(|s| s.meta().permission_policy.is_none() && s.moving().is_none())
             .map(|s| self.follow_policy(s));
         futures::future::join_all(follows).await;
     }
@@ -905,6 +903,6 @@ fn full_access_ended() -> RpcError {
     .with_data(json!({"reason": "full_access_ended"}))
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "policy_mode_tests.rs"]
 mod tests;

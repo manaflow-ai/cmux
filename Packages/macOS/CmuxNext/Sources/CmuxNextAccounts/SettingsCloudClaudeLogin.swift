@@ -1,21 +1,14 @@
 package import CmuxNextCloud
 package import CmuxNextDaemon
 package import CmuxNextPages
-import CmuxNextCompat
-import CmuxNextWakeups
 import Foundation
-import Observation
 
 /// Selects and prepares the owner's Cloud machine for the Settings sign-in.
 @MainActor
 package struct SettingsCloudClaudeLogin {
     private let host: SettingsCloudClaudeLoginHost
-    private let candidates: SettingsCloudClaudeCandidates
 
-    package init(host: SettingsCloudClaudeLoginHost) {
-        self.host = host
-        candidates = SettingsCloudClaudeCandidates(ids: host.machineIDs, candidate: { host.machine($0)?.candidate })
-    }
+    package init(host: SettingsCloudClaudeLoginHost) { self.host = host }
 
     package struct Candidate {
         let record: CloudMachine
@@ -88,7 +81,7 @@ package struct SettingsCloudClaudeLogin {
             try Task.checkCancellation()
             guard host.account() == account else { throw CancellationError() }
         }
-        let choose = { choice(preferred: preferred, requirePreferred: preferred != nil, environment: environment, name: name, fresh: true) }
+        let choose = { choice(preferred: preferred, requirePreferred: preferred != nil, environment: environment, name: name) }
         do {
             try check()
             if name != nil || !host.hasLoadedMachines() || [.create, .unavailable].contains(choose()) {
@@ -133,16 +126,9 @@ package struct SettingsCloudClaudeLogin {
         PageError(code: "cmux.models.machine_start_failed", message: "Cloud machine start failed")
     }
 
-    /// The pick over the kept candidates (``SettingsCloudClaudeCandidates``). A Settings pass reads them as kept, so it
-    /// observes one revision and no machine; `fresh` (the sign-in's own prepare, outside a pass) rebuilds what changed first.
-    private func choice(preferred: String? = nil, requirePreferred: Bool = false, environment: String? = nil, name: String? = nil,
-                        fresh: Bool = false) -> MachineChoice {
-        let owner = host.caller(), personal = host.personal()
-        let key = [owner, personal ? "personal" : "team", preferred, requirePreferred ? "required" : nil, environment, name]
-        return candidates.pick(key, fresh: fresh) {
-            Self.pickMachine($0, owner: owner, personal: personal, preferred: preferred, requirePreferred: requirePreferred,
-                             environment: environment, name: name)
-        }
+    private func choice(preferred: String? = nil, requirePreferred: Bool = false, environment: String? = nil, name: String? = nil) -> MachineChoice {
+        Self.pickMachine(host.machineIDs().compactMap { host.machine($0)?.candidate },
+                         owner: host.caller(), personal: host.personal(), preferred: preferred, requirePreferred: requirePreferred, environment: environment, name: name)
     }
 
     private func machine(_ session: SettingsCloudClaudeMachineLink, account: [String?]) -> SettingsModels.CloudClaudeMachine {
@@ -178,81 +164,5 @@ package struct SettingsCloudClaudeLogin {
             guard !Task.isCancelled, scope(), current() else { return false }
             return await session.openCallback(url, owner, { scope() && current() })
         })
-    }
-}
-
-/// The Settings sign-in pick's candidates, one per listed Cloud machine, kept between passes. A machine's entry is
-/// rebuilt only when what it read changes (its record, status or daemon link), and the list only when the listed
-/// machines change. The pick used to build every listed machine's link on every Settings pass and register all their
-/// properties with the pass's observation (`SettingsCloudClaudeLogin.choice`, 10.7 ms/s of the NIGHTLY's main thread
-/// at 176 machines on 2026-11-29; Leo's sidebar lists 649). A pass now reads ``revision`` and, while it is unchanged,
-/// the last pick for the same inputs.
-@Observable @MainActor
-final class SettingsCloudClaudeCandidates {
-    typealias Candidate = SettingsCloudClaudeLogin.Candidate
-    typealias Choice = SettingsCloudClaudeLogin.MachineChoice
-
-    /// Moves when a kept entry or the list changed; a Settings pass observes it instead of every machine.
-    private(set) var revision = 0
-    /// Entries built since the start (tests: an unchanged pass builds none, a change builds one).
-    @ObservationIgnored private(set) var builds = 0
-    @ObservationIgnored private var kept: [String: Candidate] = [:]
-    @ObservationIgnored private var listed: Set<String> = []
-    @ObservationIgnored private var stale: Set<String> = []
-    @ObservationIgnored private var listStale = true
-    @ObservationIgnored private var scheduled = false
-    @ObservationIgnored private var memo: (revision: Int, key: [String?], choice: Choice)?
-    @ObservationIgnored private let listTracking = SingleArmedTracking()
-    @ObservationIgnored private var entryTracking: [String: SingleArmedTracking] = [:]
-    @ObservationIgnored private let ids: @MainActor () -> Set<String>
-    @ObservationIgnored private let candidate: @MainActor (String) -> Candidate?
-
-    init(ids: @escaping @MainActor () -> Set<String>, candidate: @escaping @MainActor (String) -> Candidate?) {
-        self.ids = ids
-        self.candidate = candidate
-    }
-
-    /// The pick for `key` over the kept candidates, computed once per revision and key. Outside `fresh`, what changed
-    /// is rebuilt in the next main-actor turn (then ``revision`` moves and the pass runs again), so a pass never
-    /// registers the machines' own properties with its observation.
-    func pick(_ key: [String?], fresh: Bool, _ compute: ([Candidate]) -> Choice) -> Choice {
-        if fresh { refresh() } else { scheduleIfStale() }
-        let now = revision
-        if let memo, memo.revision == now, memo.key == key { return memo.choice }
-        let choice = compute(Array(kept.values))
-        memo = (now, key, choice)
-        return choice
-    }
-
-    /// Rebuilds the list and the entries that changed, each under its own observation, and moves ``revision`` when any did.
-    func refresh() {
-        scheduled = false
-        var changed = false
-        if listStale {
-            listStale = false
-            let now = listTracking.track(shape: []) { ids() } onChange: { [weak self] in MainDelivery().later { self?.listChanged() } }
-            for id in listed.subtracting(now) { kept[id] = nil; entryTracking[id] = nil; stale.remove(id); changed = true }
-            stale.formUnion(now.subtracting(listed))
-            listed = now
-        }
-        for id in stale where listed.contains(id) {
-            builds += 1
-            let tracking = entryTracking[id] ?? SingleArmedTracking()
-            entryTracking[id] = tracking
-            kept[id] = tracking.track(shape: []) { candidate(id) } onChange: { [weak self] in MainDelivery().later { self?.entryChanged(id) } }
-            changed = true
-        }
-        stale = []
-        if changed { revision += 1 }
-    }
-
-    private func listChanged() { listStale = true; scheduleIfStale() }
-    private func entryChanged(_ id: String) { stale.insert(id); scheduleIfStale() }
-
-    private func scheduleIfStale() {
-        guard !scheduled, listStale || !stale.isEmpty else { return }
-        scheduled = true
-        // One main-queue turn per batch of changes: it rebuilds what changed and ends.
-        MainDelivery().later { [weak self] in self?.refresh() }
     }
 }

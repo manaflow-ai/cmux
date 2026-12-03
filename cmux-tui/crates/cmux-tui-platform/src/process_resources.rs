@@ -199,29 +199,6 @@ pub fn sample_process(pid: u32) -> Option<ProcessSample> {
     imp::sample_process(pid)
 }
 
-/// What a process did besides CPU and memory, cumulative since it started (macOS `proc_pid_rusage`): its wakeups
-/// (package idle exits plus interrupt wakeups: timers, polling, run-loop sources and watchers waking it) and the
-/// bytes it wrote to disk (store writes, logs, caches). `cmux app perf doctor` reads it twice and reports the
-/// per-second rates per process. `None` when the process is gone or on a platform that does not count these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ProcessActivity {
-    pub wakeups: u64,
-    pub disk_written_bytes: u64,
-}
-
-/// [`ProcessActivity`] of one process, reading only that process.
-pub fn process_activity(pid: u32) -> Option<ProcessActivity> {
-    #[cfg(target_os = "macos")]
-    {
-        imp::activity(pid)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        let _ = pid;
-        None
-    }
-}
-
 /// The parent of one process, reading only that process: `None` when the
 /// process is gone, or on a platform where this reads no process. The
 /// daemon's accept loop asks it for the leader of a client's process
@@ -585,24 +562,6 @@ mod imp {
         let name = name.trim_end_matches('\0');
         (!name.is_empty()).then(|| name.to_string())
     }
-
-    /// `ri_diskio_byteswritten`: the tenth `uint64_t` after `ri_phys_footprint`.
-    const DISKIO_BYTES_WRITTEN: usize = 9;
-
-    pub(super) fn activity(pid: u32) -> Option<super::ProcessActivity> {
-        let raw_pid = c_int::try_from(pid).ok()?;
-        let mut usage = std::mem::MaybeUninit::<RusageInfoV4>::zeroed();
-        // SAFETY: `usage` is a writable buffer of sizeof(rusage_info_v4) bytes, the size the V4 flavor writes.
-        if unsafe { proc_pid_rusage(raw_pid, RUSAGE_INFO_V4, usage.as_mut_ptr().cast()) } != 0 {
-            return None;
-        }
-        // SAFETY: zero-initialized and then filled by the kernel; every field is a plain integer.
-        let usage = unsafe { usage.assume_init() };
-        Some(super::ProcessActivity {
-            wakeups: usage.pkg_idle_wkups.saturating_add(usage.interrupt_wkups),
-            disk_written_bytes: usage.rest[DISKIO_BYTES_WRITTEN],
-        })
-    }
 }
 
 /// Windows: ToolHelp for the tree, and usage only of processes this daemon
@@ -728,15 +687,3 @@ pub const fn reads_process_trees() -> bool {
 
 #[cfg(test)]
 mod stat_line_tests;
-
-#[cfg(all(test, target_os = "macos"))]
-mod activity_tests {
-    use super::process_activity;
-
-    #[test]
-    fn this_process_has_activity_and_a_gone_pid_has_none() {
-        // A fresh process may have no wakeups yet; it has a reading.
-        assert!(process_activity(std::process::id()).is_some());
-        assert!(process_activity(u32::MAX).is_none());
-    }
-}

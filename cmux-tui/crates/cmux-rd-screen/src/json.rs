@@ -13,9 +13,6 @@
 //!   delivery ([`crate::cursor_shape`]).
 //! - `screen_quality_encoding`: a preset's frame rate and sender encoding
 //!   ([`crate::quality`]).
-//! - `screen_stream_<op>`: the screen stream's wire, paste, source, session
-//!   and quality rules, every op of [`crate::stream::ops::call`] with its
-//!   request and answer JSON.
 
 use std::fmt;
 
@@ -80,27 +77,7 @@ fn ticket_error(error: ticket::TicketError) -> Value {
     json!({ "error": error.to_string() })
 }
 
-/// The prefix of the stream ops ([`crate::stream::ops::call`]): `screen_stream_<op>`.
-pub const STREAM_OPERATION_PREFIX: &str = "screen_stream_";
-
-/// One stream op: the request must be a JSON object, the answer is the op's.
-fn stream(operation: &str, op: &str, request: &[u8]) -> Result<Value, JsonError> {
-    let request: Value = read(request)?;
-    if !request.is_object() {
-        return Err(JsonError::Invalid("the request is not a JSON object".to_owned()));
-    }
-    crate::stream::ops::call(op, &request).map_err(|e| match e {
-        crate::stream::ops::OpError::Unknown => JsonError::UnknownOperation(operation.to_owned()),
-        crate::stream::ops::OpError::Invalid => {
-            JsonError::Invalid(format!("not the request {operation} takes"))
-        }
-    })
-}
-
 pub fn respond(operation: &str, request: &[u8]) -> Result<Value, JsonError> {
-    if let Some(op) = operation.strip_prefix(STREAM_OPERATION_PREFIX) {
-        return stream(operation, op, request);
-    }
     let answer = match operation {
         // The ticket, the socket URL with it, and whether the first hello says the peer is there.
         "screen_ticket_open" => {

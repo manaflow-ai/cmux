@@ -43,7 +43,7 @@ fn native_stamp_binds_role_and_request_owner_cannot_elevate_it() {
         assert_eq!(
             entry
                 .mux
-                .control_clients()
+                .control_clients
                 .state
                 .lock()
                 .unwrap()
@@ -85,7 +85,7 @@ fn legacy_entry_and_local_connections_keep_the_existing_host_gate() {
     let legacy = *remote_clients(&entry.mux).first().unwrap();
     let outbound = Arc::new(BoundedOutbound::default());
     let writer = MessageWriter::new(QueuedSink { outbound, control: None });
-    let local = entry.mux.control_clients().register(ClientTransport::Unix, writer);
+    let local = entry.mux.control_clients.register(ClientTransport::Unix, writer);
     for client in [local, legacy] {
         entry.mux.set_agent_start_host(Arc::new(|| AgentStartHost::Allowed));
         assert_eq!(entry.mux.agent_host_gate(client, None), Ok(()));

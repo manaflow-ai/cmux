@@ -437,39 +437,3 @@ async fn status_cost_beside_closed_rows() {
         }
     }
 }
-
-/// A resolve of this daemon's own chat (`acpmux last`, `send`: `{sessionId, row: true}`) reads
-/// the row the list holds, not the whole detail: on a lane, 60-130 KB a read (2026-11-29).
-#[tokio::test]
-async fn a_resolve_of_an_own_chat_reads_its_row_not_the_detail() {
-    let hub = memory_hub();
-    let id = crate::god_fixture::chat_id(7);
-    let mut meta = crate::god_fixture::session_meta(
-        &id,
-        "chat-7",
-        "/work",
-        &crate::god_fixture::agent_session_id(7),
-        400,
-        1_791_540_000_000,
-    );
-    // What a Claude chat's detail carries and its row does not: its slash commands.
-    let commands: Vec<Value> = (0..300)
-        .map(|n| json!({"name": format!("skill-{n}"), "description": "x".repeat(200)}))
-        .collect();
-    meta["availableCommands"] = Value::Array(commands);
-    hub.insert_test_session(serde_json::from_value(meta).unwrap());
-    let (detail, detail_bytes) = call(&hub, method::MUX_INFO, json!({"sessionId": id})).await;
-    assert!(detail.unwrap().get("availableCommands").is_some());
-    let (row, row_bytes) =
-        call(&hub, method::MUX_INFO, json!({"sessionId": "chat-7", "row": true})).await;
-    let row = row.unwrap();
-    let (list, _) = call(&hub, method::MUX_SESSIONS, json!({})).await;
-    let mut listed = listed_by_key(&list.unwrap())[&id].clone();
-    listed["row"] = json!(true);
-    assert_eq!(row, listed, "the reply is the list's row, marked");
-    assert_eq!(crate::session_identity::routed_id(&row).unwrap(), id);
-    eprintln!(
-        "info reply bytes for a resolve: before {detail_bytes} (the detail), after {row_bytes} (the row)"
-    );
-    assert!(row_bytes * 20 < detail_bytes, "row {row_bytes} B vs detail {detail_bytes} B");
-}

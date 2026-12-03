@@ -108,7 +108,6 @@ pub(crate) mod sizing_fast_path;
 use client_sizing_state::AppliedClientSize;
 use client_sizing_state::ClientResizeRequest;
 pub(crate) use client_sizing_state::ClientSizeRollback;
-pub(crate) use client_sizing_state::ClientSizeUpdate;
 pub(crate) use client_sizing_state::ClientSizingIdentity;
 use client_sizing_state::ClientSizingRollbackToken;
 use client_sizing_state::ClientSizingState;
@@ -920,37 +919,19 @@ pub struct Mux {
     /// Called after `request_daemon_shutdown`, so the owner loop that waits
     /// for it blocks instead of polling the flag.
     daemon_shutdown_waker: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
-    /// The daemon's connection table behind its port (clients_port.rs). `server` reads the table itself
-    /// with `Mux::control_clients()`.
-    pub(crate) clients: Arc<dyn crate::clients_port::ClientsPort>,
-    /// The daemon's app supervisor slot (`app-screens-v1` checks installs). The connection table holds a
-    /// clone: a connection that leaves ends its app calls.
-    pub(crate) apps: Arc<crate::apps::AppsSlot>,
-    /// The local Tasks owner link of the routed `tasks` namespace (tasks_link.rs).
-    pub(crate) tasks: crate::tasks_link::TasksLink,
-    /// Script sessions by connection (`script-*`, crate::scripts). The connection table holds a clone.
-    pub(crate) scripts: Arc<crate::scripts::ScriptsSlot>,
-    pub(crate) browser_host: crate::browser_host::BrowserHostSupervisor,
-    pub(crate) remote_host: crate::remote_host::RemoteHostSupervisor,
-    /// Agent tickets and the agent share's auto-off (remote_host/agent_share.rs).
-    pub(crate) remote_agents: Arc<crate::remote_host::agent_share::AgentShare>,
-    /// The Linux and Windows Computer Use worker (computer_use_host.rs).
-    pub(crate) computer_use: crate::computer_use_host::ComputerUseHost,
-    /// R-DAEMON-STATE stage S1 (`CMUX_TUI_RDS_INPUT`), shared with the connection table: the line and key
-    /// paths read published facts and routes instead of taking the registry and session locks.
-    pub(crate) input_lane: Arc<crate::rds_switch::InputLaneSwitch>,
+    pub(crate) control_clients: crate::server::ClientRegistry,
     /// One whole-tree `list-workspaces` build for concurrent readers.
-    pub(crate) tree_reply_flight: crate::tree_reply_flight::TreeReplyFlight,
+    pub(crate) tree_reply_flight: crate::server::tree_reply_flight::TreeReplyFlight,
     /// The ring of changed workspace ids for `list-workspaces {since}`
-    /// (workspace_delta.rs; the request side is server/list_workspaces_delta.rs).
-    pub(crate) workspace_delta: crate::workspace_delta::WorkspaceDelta,
+    /// (server/list_workspaces_delta.rs).
+    pub(crate) workspace_delta: crate::server::list_workspaces_delta::WorkspaceDelta,
     /// Guarded chat moves (`agent-transfer-v1`, server/agent_transfer.rs).
     #[cfg(unix)]
-    pub(crate) agent_transfers: crate::agent_transfer_state::AgentTransfers,
+    pub(crate) agent_transfers: crate::server::agent_transfer::AgentTransfers,
     /// A Cloud machine's agents' requests for files of the person's Mac
     /// (`access-request-v1`, server/agent_transfer/access_requests.rs).
     #[cfg(unix)]
-    pub(crate) access_requests: crate::access_request_store::AccessRequests,
+    pub(crate) access_requests: crate::server::agent_transfer::access_requests::AccessRequests,
     /// VM activity facts for `subscribe-activity` (server/activity.rs).
     pub(crate) activity: crate::server::activity::ActivityStream,
     idle_close: Mutex<idle_close::IdleCloseTracker>,
@@ -970,7 +951,7 @@ pub struct Mux {
     /// The launch snapshot file while its writer runs (`launch-snapshot-v1`).
     launch_snapshot_path: Mutex<Option<std::path::PathBuf>>,
     /// Immediate-write requests to that writer (`flush-launch-snapshot`).
-    launch_snapshot_flush: Mutex<Option<Arc<crate::launch_snapshot_flush::LaunchSnapshotFlush>>>,
+    launch_snapshot_flush: Mutex<Option<Arc<crate::server::LaunchSnapshotFlush>>>,
     /// The settings owner (the settings file), started on first use or at
     /// daemon start (mux/settings.rs).
     settings: settings::SettingsSlot,
@@ -988,8 +969,7 @@ pub struct Mux {
     pub(crate) shell_runs: crate::shell_runs::ShellRuns,
     /// The history module's session state: journal folds and revision.
     pub(crate) history: crate::history_ops::HistoryHost,
-    pub(crate) surface_operation_admission:
-        Arc<crate::worker_admission::ServerSurfaceOperationAdmission>,
+    pub(crate) surface_operation_admission: Arc<crate::server::ServerSurfaceOperationAdmission>,
     pairing: PairingBroker,
     #[cfg(test)]
     test_surface_runtime: bool,
@@ -1091,7 +1071,7 @@ impl Mux {
     pub(crate) fn published_routes(
         &self,
     ) -> anyhow::Result<Arc<crate::route_table::RouteSnapshot>> {
-        if self.input_lane.on() {
+        if self.control_clients.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return Ok(arc_swap::Guard::into_inner(routes));
@@ -1106,7 +1086,7 @@ impl Mux {
     pub fn surface(&self, id: SurfaceId) -> Option<Arc<Surface>> {
         // The last finished change's routes, no lock (R-DAEMON-STATE S1); loaded before the poison check (poison
         // never clears), and a poisoned state takes the old read, which fails as it does.
-        if self.input_lane.on() {
+        if self.control_clients.input_lane.on() {
             let routes = self.state.routes();
             if !self.state.is_poisoned() {
                 return routes.surface(id);
@@ -1140,7 +1120,7 @@ impl Mux {
     #[cfg(test)]
     pub(crate) fn set_input_lane_for_test(&self, on: bool) {
         self.state.set_route_publishing_for_test(on);
-        self.clients.set_input_lane_for_test(on);
+        self.control_clients.set_input_lane_for_test(on);
         self.remote_relay().peers.set_publishing_for_test(on);
         self.surface_operation_admission.set_lock_free_for_test(on);
         self.client_sizing.set_publishing_for_test(on);

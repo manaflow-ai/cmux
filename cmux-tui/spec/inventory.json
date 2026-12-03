@@ -645,7 +645,6 @@
     "local-admin": [
       "server-stats",
       "process-census",
-      "live-auto",
       "subscribe-activity",
       "set-terminal-command-history",
       "list-terminal-commands",
@@ -689,7 +688,6 @@
       "cloud-requests-list",
       "cloud-selfhost-info",
       "cloud-environment",
-      "vault-env",
       "cloud-conversation-snapshot",
       "cloud-conversation-history",
       "cloud-conversation-thread",
@@ -2317,19 +2315,13 @@
         "restore_workspace",
         "purge_workspace",
         "invoke_action",
-        "close_machine",
-        "lane_vm_create",
-        "lane_vm_suspend",
-        "lane_vm_resume",
-        "lane_vm_move",
-        "lane_vm_delete"
+        "close_machine"
       ],
       "events": [
         "snapshot_changed",
         "connection_closed",
         "notice",
-        "connection_progress",
-        "lane_vm_move_progress"
+        "connection_progress"
       ]
     },
     "machine_agent_v1": {

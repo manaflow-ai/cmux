@@ -396,10 +396,9 @@ public final class SidebarSessionTreeFeed {
 /// for the sidebar's session tree: read with the chat header's reader (two gh calls at a time, never
 /// prompting), at most once every five minutes per folder or URL: when the tree passes again (a
 /// lane or a workspace changed), and once every five minutes on its own while the tree shows
-/// open pull requests (an idle session's CI can still fail). Every stale folder goes in one batched
-/// read (`read(folders:)`: local git finds its branch, then two GraphQL calls per 50 folders), and
-/// every stale github.com URL in one batched GraphQL read (`read(urls:)`), never one call per folder
-/// or pull request; a failed read keeps the last answers. The
+/// open pull requests (an idle session's CI can still fail). A folder is one `gh pr view` there; every stale github.com URL
+/// goes in one batched GraphQL read (`read(urls:)`), never one call per pull request; a failed read
+/// keeps the last answers. The
 /// chat header's chip shares those two calls, so the sidebar asks seldom and never stalls it.
 @MainActor @Observable
 final class SidebarPullRequestStore {
@@ -444,32 +443,42 @@ final class SidebarPullRequestStore {
             !asking.contains(key) && !isSettled(key) && (!onlyInFlight || inFlight(key)) && asked[key].map { ContinuousClock.now - $0 >= wait(key) } ?? true
         }
         let urls = stale.filter { $0.hasPrefix("https://") }.sorted()
-        let folders = stale.subtracting(urls).sorted()
-        // Folders all go stale together every five minutes: one batched read for them, never one
-        // `gh pr view` each (40 lanes were a 40-call burst on the user's GitHub login each recheck).
-        if !folders.isEmpty { ask(folders, fetch: { reader, keys in await reader.read(folders: keys) }) }
-        if !urls.isEmpty { ask(urls, fetch: { reader, keys in await reader.read(urls: keys) }) }
+        for folder in stale.subtracting(urls).sorted() { ask(folder) }
+        if !urls.isEmpty { ask(urls: urls) }
     }
 
-    private func ask(_ keys: [String],
-                     fetch: @escaping @Sendable (AgentChatPullRequestReader, [String]) async -> [String: AgentPanePullRequest?]) {
-        asking.formUnion(keys)
-        for key in keys { asked[key] = .now }
+    private func ask(_ folder: String) {
+        asking.insert(folder)
+        asked[folder] = .now
         let reader = reader
-        // task-owner: one batched gh read for every stale folder or URL; the answers land in `answers`.
+        // task-owner: one gh read per stale folder; its answer lands in `answers`.
         Task { [weak self] in
-            let read = await fetch(reader, keys)
+            let answer = await reader.read(in: folder)
             guard let self else { return }
-            asking.subtract(keys)
-            // A folder or URL whose read failed keeps its last answer and waits longer; one GitHub has
-            // no pull request for clears.
-            for key in keys {
-                guard let answer = read[key] else {
-                    failures[key, default: 0] += 1
+            asking.remove(folder)
+            if answers[folder] != answer { answers[folder] = answer }
+            scheduleRecheck()
+        }
+    }
+
+    private func ask(urls: [String]) {
+        asking.formUnion(urls)
+        for url in urls { asked[url] = .now }
+        let reader = reader
+        // task-owner: one batched gh read for every stale URL; the answers land in `answers`.
+        Task { [weak self] in
+            let read = await reader.read(urls: urls)
+            guard let self else { return }
+            asking.subtract(urls)
+            // A URL whose read failed keeps its last answer and waits longer; one GitHub has no pull
+            // request for clears.
+            for url in urls {
+                guard let answer = read[url] else {
+                    failures[url, default: 0] += 1
                     continue
                 }
-                failures[key] = nil
-                if answers[key] != answer { answers[key] = answer }
+                failures[url] = nil
+                if answers[url] != answer { answers[url] = answer }
             }
             scheduleRecheck()
         }

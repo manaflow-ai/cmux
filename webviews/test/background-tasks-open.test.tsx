@@ -249,16 +249,14 @@ describe("the Background tasks panel", () => {
     expect(panelSections([GROUPS[0]!]).map((section) => section.id)).toEqual(["running"]);
   });
 
-  test("renders the headings, an agent's task counts, durations and Failed", async () => {
+  test("renders the headings, an agent's N tasks fold, durations and Failed", async () => {
     const view = await panel();
     try {
       const heads = [...view.host.querySelectorAll(".acpmux-bg__section-head")].map((node) => node.textContent);
-      // Each heading is its word and its count (Lucas, 2026-11-28).
-      expect(heads).toEqual(["Running1", "Finished2"]);
+      // Running is its mark and count, no word (Leo, 2026-11-23: ""running" doesn't need text").
+      expect(heads).toEqual(["1", "Finished2"]);
       const live = view.host.querySelector('[data-group="agent:live"]')!;
-      // One row per agent (Lucas, 2026-11-28): no task counts on it; its tasks are in its transcript.
-      expect(live.querySelector(".acpmux-bg__row")?.textContent).not.toContain("tasks");
-      expect(live.querySelector(".acpmux-bg__kids")).toBeNull();
+      expect(live.querySelector(".acpmux-bg__fold")?.textContent).toBe("3 tasks, 1 failed");
       // A heading folds its agents: Finished starts folded, as Claude Desktop's panel opens.
       expect(
         view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head')?.getAttribute("aria-expanded"),
@@ -267,9 +265,9 @@ describe("the Background tasks panel", () => {
       await view.click(view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head'));
       expect(view.host.querySelector('[data-group="agent:review"]')).not.toBeNull();
       const review = view.host.querySelector('[data-group="agent:review"]')!;
-      expect(review.querySelector(".acpmux-bg__row .acpmux-bg__time")?.textContent).toBe("50s");
+      expect(review.querySelector(".acpmux-bg__agent .acpmux-bg__time")?.textContent).toBe("50s");
       const broken = view.host.querySelector('[data-group="agent:broken"]')!;
-      const state = broken.querySelector(".acpmux-bg__row .acpmux-bg__time");
+      const state = broken.querySelector(".acpmux-bg__agent .acpmux-bg__time");
       expect(state?.textContent).toBe("Failed");
       expect(state?.classList.contains("acpmux-bg__failed")).toBe(true);
     } finally {
@@ -277,28 +275,26 @@ describe("the Background tasks panel", () => {
     }
   });
 
-  test("an agent's row opens its transcript, and Back returns to the list as it was", async () => {
+  test("an agent's row and each of its tasks open that agent's transcript, and Back returns", async () => {
     const view = await panel();
     try {
       // A finished agent, from the Finished heading (folded at first).
       await view.click(view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head'));
-      await view.click(view.host.querySelector('[data-group="agent:review"] .acpmux-bg__row-open'));
+      await view.click(view.host.querySelector('[data-group="agent:review"] .acpmux-bg__name'));
       expect(view.title()).toBe("Review asks sort change");
       expect(view.listHidden()).toBe(true);
       expect(view.transcript()).toContain("the review agent's reply");
       await view.click(view.back());
       expect(view.title()).toBe("Background tasks");
       expect(view.listHidden()).toBe(false);
-      // A running agent: its own transcript.
-      await view.click(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__row-open'));
+      // A running agent's task: its own agent's transcript.
+      await view.click(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__task .acpmux-bg__task-open'));
       expect(view.title()).toBe("Link or route the unrouted asks");
       expect(view.transcript()).toContain("the live agent's reply");
       await view.click(view.back());
       expect(view.listHidden()).toBe(false);
-      // The list is as it was: Finished still open.
-      expect(
-        view.host.querySelector('[data-section="finished"] .acpmux-bg__section-head')?.getAttribute("aria-expanded"),
-      ).toBe("true");
+      // The list is as it was: the running agent's tasks still open.
+      expect(view.host.querySelector('[data-group="agent:live"] .acpmux-bg__tasks')).not.toBeNull();
     } finally {
       await view.done();
     }

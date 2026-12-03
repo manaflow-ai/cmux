@@ -114,7 +114,7 @@ const running = (
   processes: readonly SessionInfoProcess[],
   transcript: readonly SummaryBackgroundTask[],
   listed: boolean,
-) => backgroundCommands(processes, transcript, listed, 1_000).filter((command) => command.state === "running");
+) => backgroundCommands(processes, transcript, listed).filter((command) => command.state === "running");
 
 const section = (container: HTMLElement, id: string) =>
   container.querySelector<HTMLElement>(`section.acpmux-session-info-section[data-section="${id}"]`);

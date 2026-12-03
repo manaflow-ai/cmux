@@ -1,5 +1,5 @@
 //! The listener: `CONNECT` only. Intercepted hosts get the header rewrite;
-//! every other host a blind tunnel (never the held hub, [`Hold`]).
+//! every other host a blind tunnel.
 
 use std::collections::HashMap;
 use std::convert::Infallible;
@@ -164,19 +164,9 @@ async fn connect(
     let Some((host, port)) = target(&req) else {
         return Ok(status(StatusCode::BAD_REQUEST, "invalid CONNECT target\n"));
     };
-    // A held host (the joined hub) is always intercepted, even when the policy does not serve
-    // its credential just now (a daemon restart before the flag is back, a credential that does
-    // not read): its model requests then wait for the fill and are answered 503 with
-    // `Retry-After` when it never comes (`vault.egress_unfilled`). A blind tunnel there carried
-    // the placeholder on every request for the connection's life, each answered 503 "sent the
-    // call without its machine credential" (fs-agent-lane-10, 2026-11-29: 23 503s in 4
-    // sessions, retried every 5-6 min for 40 min, after one daemon restart).
-    let held = dns_name(&host) && config.holds(&host, port);
-    let served = dns_name(&host) && (config.policy)().intercepts(&host, port);
-    if held && !served {
-        tracing::warn!(host = %host, port, code = "vault.egress_hub_not_served", "vault egress: hub CONNECT intercepted before its credential is served");
-    }
-    let intercept = served || held;
+    let intercept = dns_name(&host) && (config.policy)().intercepts(&host, port);
+    // A held host unreachable now is still accepted: its requests wait for it ([`Hold`]).
+    let held = intercept && config.holds(&host, port);
     let upstream = match open(&config.resolver, &host, port, intercept).await {
         Ok(stream) => Some(stream),
         Err(Refused::Denied) => {
@@ -485,53 +475,46 @@ async fn forward(
             "Host does not match the CONNECT target\n",
         ));
     }
-    let held =
-        config.hold.as_ref().filter(|h| h.wants(req.method(), req.uri().path(), &host, port));
-    // A held request keeps its placeholders, so a retry after a hub 401 puts in the credential
-    // as it is then (a rotated or re-read machine key; `hold.rs`, `Fresh`).
-    let placeholders = held.is_some().then(|| req.headers().clone());
-    let mut used = match fill(req.headers_mut(), &(config.policy)(), &host, port) {
-        Ok(used) => used,
-        Err(answer) => return Ok(*answer),
-    };
-    // A held model request toward the hub whose machine credential this daemon could not read
-    // just now (a heartbeat rewriting it, a fingerprint read that failed once) would go out with
-    // its placeholder, and the hub answers that 401: the agent counts it as a refused sign-in
-    // and acpmux ends the turn signed out (lane VMs 2026-11-29 02:08Z). It is waited out:
-    // re-read (the policy's own cache is short), and still unfilled it is answered 503, which
-    // the agent retries, never sent.
-    if let Some(hold) = held
-        && unfilled(req.headers())
-    {
-        let deadline = tokio::time::Instant::now() + hold.timings.unfilled_wait;
-        while unfilled(req.headers()) && tokio::time::Instant::now() < deadline {
-            tokio::time::sleep(hold.timings.unfilled_step).await;
-            match fill(req.headers_mut(), &(config.policy)(), &host, port) {
-                Ok(more) => {
-                    for n in more {
-                        if !used.contains(&n) {
-                            used.push(n);
-                        }
-                    }
+    let policy = (config.policy)();
+    let mut used: Vec<String> = Vec::new();
+    let mut rewritten = Vec::new();
+    for (name, value) in req.headers().iter() {
+        if name == header::HOST {
+            continue;
+        }
+        let Ok(text) = value.to_str() else { continue };
+        if let Some((new, names)) = policy.substitute_header(text, &host, port) {
+            let Ok(mut new) = HeaderValue::from_str(&new) else {
+                return Ok(status(
+                    StatusCode::BAD_GATEWAY,
+                    "a vault value is not a valid header value\n",
+                ));
+            };
+            new.set_sensitive(true);
+            rewritten.push((name.clone(), value.clone(), new));
+            for n in names {
+                if !used.contains(&n) {
+                    used.push(n);
                 }
-                Err(answer) => return Ok(*answer),
             }
         }
-        if unfilled(req.headers()) {
-            tracing::warn!(host = %host, port, "vault.egress_unfilled");
-            let mut answer = status(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "the machine credential is not readable yet\n",
-            );
-            answer.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("2"));
-            return Ok(answer);
+    }
+    drop(policy);
+    // Headers can repeat: replace each rewritten value in place.
+    for (name, old, new) in rewritten {
+        if let header::Entry::Occupied(mut entry) = req.headers_mut().entry(&name) {
+            for value in entry.iter_mut() {
+                if *value == old {
+                    *value = new.clone();
+                }
+            }
         }
-        tracing::info!(host = %host, port, "vault.egress_refilled");
     }
     for secret in &used {
         tracing::info!(secret = %secret, host = %host, port, "vault.egress_substituted");
     }
-    if let Some(hold) = held
+    if let Some(hold) = config.hold.as_ref()
+        && hold.wants(req.method(), req.uri().path(), &host, port)
         && let Some(length) = req
             .headers()
             .get(header::CONTENT_LENGTH)
@@ -545,19 +528,9 @@ async fn forward(
             return Ok(status(StatusCode::BAD_REQUEST, "request body failed\n"));
         };
         let (head, answer) = oneshot::channel();
-        let fresh: Option<crate::hold::Fresh> = placeholders.map(|placeholders| {
-            let (config, host) = (config.clone(), host.clone());
-            Box::new(move || {
-                let mut headers = placeholders.clone();
-                fill(&mut headers, &(config.policy)(), &host, port)
-                    .ok()
-                    .filter(|_| !unfilled(&headers))
-                    .map(|_| headers)
-            }) as crate::hold::Fresh
-        });
         scope.spawn_until_cancelled(
             "vault-egress hold",
-            crate::hold::run(upstream, parts, body, timings, head, host, fresh),
+            crate::hold::run(upstream, parts, body, timings, head, host),
         );
         return Ok(answer
             .await
@@ -569,60 +542,6 @@ async fn forward(
         Err(Gone::Closed) => Ok(status(StatusCode::BAD_GATEWAY, "upstream closed\n")),
         Err(Gone::Failed) => Ok(status(StatusCode::BAD_GATEWAY, "upstream request failed\n")),
     }
-}
-
-/// `headers`' placeholders filled from `policy` for `host:port`, in place; the names it used.
-/// Err: the answer when a value is not a valid header value.
-// The Err is the response sent back as is; boxing it only moves the allocation (clippy 1.95).
-#[allow(clippy::result_large_err)]
-fn fill(
-    headers: &mut http::HeaderMap,
-    policy: &Policy,
-    host: &str,
-    port: u16,
-) -> Result<Vec<String>, Box<Response<Body>>> {
-    let mut used: Vec<String> = Vec::new();
-    let mut rewritten = Vec::new();
-    for (name, value) in headers.iter() {
-        if name == header::HOST {
-            continue;
-        }
-        let Ok(text) = value.to_str() else { continue };
-        if let Some((new, names)) = policy.substitute_header(text, host, port) {
-            let Ok(mut new) = HeaderValue::from_str(&new) else {
-                return Err(Box::new(status(
-                    StatusCode::BAD_GATEWAY,
-                    "a vault value is not a valid header value\n",
-                )));
-            };
-            new.set_sensitive(true);
-            rewritten.push((name.clone(), value.clone(), new));
-            for n in names {
-                if !used.contains(&n) {
-                    used.push(n);
-                }
-            }
-        }
-    }
-    // Headers can repeat: replace each rewritten value in place.
-    for (name, old, new) in rewritten {
-        if let header::Entry::Occupied(mut entry) = headers.entry(&name) {
-            for value in entry.iter_mut() {
-                if *value == old {
-                    *value = new.clone();
-                }
-            }
-        }
-    }
-    Ok(used)
-}
-
-/// Whether a header still holds a vault placeholder (`cmux-secret://`) after the fill.
-fn unfilled(headers: &http::HeaderMap) -> bool {
-    headers.iter().any(|(name, value)| {
-        name != header::HOST
-            && value.to_str().is_ok_and(|v| v.contains(crate::substitute::PLACEHOLDER_PREFIX))
-    })
 }
 
 #[cfg(test)]

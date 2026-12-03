@@ -44,8 +44,8 @@ const ids = (rendered: Rendered) =>
 test("Cloud models sits alongside Cloud Environments and Cloud Workspaces", async () => {
   const rendered = await render({ ...mockModels.macLogins, organization: mockModels.empty.organization });
   expect(card(rendered).querySelector("h3")?.textContent).toBe("Cloud models");
-  expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key"]);
-  expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(4);
+  expect(ids(rendered)).toEqual(["chatgpt", "claude-token"]);
+  expect(card(rendered).querySelectorAll(".models-rows > .row")).toHaveLength(3);
   expect(rendered.container.querySelector("[data-models-catalog]")).toBeNull();
   expect(rendered.container.querySelector('[data-card="cloudEnvironments"]')).not.toBeNull();
   expect(rendered.container.textContent).toContain("Cloud Workspaces");
@@ -114,8 +114,7 @@ test.each([
 test.each([
   ["claude", "claude"],
   ["codex", "chatgpt"],
-  ["gemini", "gemini"],
-  ["antigravity", "antigravity"],
+  ["gemini", "google"],
   ["grok", "xai"],
   ["grok-build", "xai"],
 ])("picker Connect for %s opens and focuses %s in Cloud models", async (family, provider) => {
@@ -143,7 +142,7 @@ test("an old API-key focus still opens Add a connection and honors a named provi
   expect(document.activeElement?.getAttribute("role")).toBe("combobox");
   await act(async () => rendered.history.push("/settings/cloud?focus=cloud.apiKey&provider=gemini&open=legacy"));
   expect(rendered.history.location.pathname).toBe("/settings/cloud");
-  expect(panel()?.dataset.modelsDialog).toBe("gemini");
+  expect(panel()?.dataset.modelsDialog).toBe("google");
 });
 
 test("a Cloud picker request opens after the loading rows settle", async () => {
@@ -741,39 +740,24 @@ test.each(["The provider refused the key (HTTP 401).", "the endpoint was not rea
   },
 );
 
-test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and custom endpoints", async () => {
+test("Cloud Connect only offers providers that a guest can launch", async () => {
   const rendered = await render(mockModels.empty);
   await click(card(rendered).querySelector("button[data-models-add]")!);
   const choices = () =>
     [...document.querySelectorAll<HTMLElement>("[data-models-choice]")].map((row) => row.dataset.modelsChoice);
-  const all = choices();
-  for (const id of [
+  expect(choices().sort((a, b) => (a ?? "").localeCompare(b ?? ""))).toEqual([
     "anthropic",
-    "antigravity",
     "chatgpt",
     "claude",
-    "copilot",
-    "deepseek",
-    "gemini",
     "google",
-    "grok",
-    "kimi-code",
     "openai",
-    "openrouter",
     "vertex-express",
     "xai",
-  ]) {
-    expect(all).toContain(id);
-  }
-  expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
+  ]);
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
-  for (const [query, expected] of [
-    ["OpenRouter", "openrouter"],
-    ["DeepSeek", "deepseek"],
-    ["SuperGrok", "grok"],
-  ] as const) {
-    await changeValue(search, query);
-    expect(choices()).toContain(expected);
+  for (const provider of ["OpenRouter", "DeepSeek", "Custom"]) {
+    await changeValue(search, provider);
+    expect(choices()).toEqual([]);
   }
 });
 
@@ -910,7 +894,7 @@ test("refreshing Cloud Models after in-place key replacement closes the open con
   });
 });
 
-test("saved OpenRouter and endpoint rows appear in Cloud models and Models", async () => {
+test("saved OpenRouter and endpoint rows stay local even with stale Cloud readiness", async () => {
   const models = structuredClone(mockModels.macLogins);
   const router = models.personal.connections.find((row) => row.id === "openrouter-key")!;
   router.servesCloud = true;
@@ -924,7 +908,7 @@ test("saved OpenRouter and endpoint rows appear in Cloud models and Models", asy
     launchHarness: "opencode",
   });
   const rendered = await render(models);
-  expect(ids(rendered)).toEqual(["chatgpt", "claude-token", "openrouter-key", "deepseek"]);
+  expect(ids(rendered)).toEqual(["chatgpt", "claude-token"]);
   await act(async () => rendered.history.push("/settings/models"));
   for (const id of ["openrouter-key", "deepseek"]) {
     expect(rendered.container.querySelector(`[data-card="models"] [data-connection="${id}"]`)).not.toBeNull();
@@ -971,7 +955,7 @@ test("Cloud models shows an offline machine after its readiness deadline and cle
   expect(row.textContent).not.toContain("Cloud machine offline");
 });
 
-test("subscription plans (SuperGrok, Copilot, Kimi Code) appear in Cloud models and Models", async () => {
+test("local-only plans stay in Models when a stale list advertises them for Cloud", async () => {
   const models = structuredClone(mockModels.empty);
   for (const [kind, provider, family, label] of [
     ["grok-plan", "grok", "grok", "SuperGrok"],
@@ -994,7 +978,7 @@ test("subscription plans (SuperGrok, Copilot, Kimi Code) appear in Cloud models 
     });
   }
   const rendered = await render(models);
-  expect(ids(rendered)).toEqual(["grok-plan", "copilot-plan", "kimi-plan"]);
+  expect(ids(rendered)).toEqual([]);
   await act(async () => rendered.history.push("/settings/models"));
   for (const kind of ["grok-plan", "copilot-plan", "kimi-plan"]) {
     expect(rendered.container.querySelector(`[data-card="models"] [data-connection="${kind}"]`)).not.toBeNull();
@@ -1015,9 +999,11 @@ test.each(["claude", "chatgpt", "openai"])("an explicit Models add focus opens %
   expect(panel()?.dataset.modelsDialog).toBe(provider);
 });
 
-test.each(["deepseek", "openrouter"])("Cloud Add links open the Cloud %s form", async (provider) => {
+test.each(["endpoint", "deepseek", "openrouter"])("Cloud Add links do not open the local %s form", async (provider) => {
   const rendered = await render(mockModels.empty, `/settings/cloud?focus=cloudModels.add.${provider}`);
-  expect(panel()?.dataset.modelsDialog).toBe(provider);
+  expect(panel()).toBeNull();
+  expect(card(rendered).querySelector("[data-cloud-coming-soon]")).not.toBeNull();
+  expect(rendered.provider.modelRuns).toEqual([]);
 });
 
 test("a named Cloud connection link opens its provider dialog", async () => {

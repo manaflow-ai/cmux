@@ -69,7 +69,7 @@
 //!   a transcript; its store root joins the index (recorded roots file).
 //! - `_acpmux/chat_settings {enabled, discovery, roots, managedRoots,
 //!   permissionMode?, permissionModeManaged?, allowFullAccess?,
-//!   allowFullAccessManaged?, promptSuggestions?, promptSuggestionsManaged?, lockdown?}`:
+//!   allowFullAccessManaged?, promptSuggestions?, promptSuggestionsManaged?}`:
 //!   the app's effective cmux.json `agents.chats.*` values (`chats/settings.rs`)
 //!   and its effective `agents.defaultPermissionMode`, `sessions.allowFullAccess`
 //!   and `agents.promptSuggestions`, each with whether MDM or the team policy
@@ -234,10 +234,6 @@ pub(super) async fn route(
     if let Some(reply) = super::github_prs::dispatch(conn, m, &params).await {
         return reply;
     }
-    // A local caller's GitHub write with its own token (`github_write.rs`).
-    if let Some(reply) = super::github_write::dispatch(hub, conn, m, &params).await {
-        return reply;
-    }
     if let Some(reply) = heap(|| super::surgery::dispatch(hub, conn, m, &params)).await {
         return reply;
     }
@@ -281,10 +277,7 @@ pub(super) async fn route(
         }
         // A move's finish may carry the owner's login for the chat's agent (`transfer_in.rs`),
         // taken as `session/new` takes one: never from an agent's own connection.
-        // So may values its person offers as the chat's secrets there (`chat_secrets.rs`).
-        if params.get(crate::agent_credentials::FIELD).is_some()
-            || params.get(crate::chat_secrets::MOVE_FIELD).is_some()
-        {
+        if params.get(crate::agent_credentials::FIELD).is_some() {
             crate::agent_credentials::admit(true, conn.caller())?;
         }
         let reply = heap(|| hub.transfer_request(m, &params)).await;
@@ -621,10 +614,6 @@ pub(super) async fn route(
                 .then(|| params.get("allowFullAccess") == Some(&Value::Bool(true)));
             hub.apply_full_access_push(forced).await;
             hub.apply_prompt_suggestions_push(prompt_suggestions_forced(&params)?).await;
-            hub.apply_lockdown_push(
-                crate::lockdown::from_params(&params).map_err(RpcError::invalid_params)?,
-            )
-            .await;
             hub.set_session_recap(settings.session_recap);
             hub.set_terminal_chat_writable(settings.terminal_chat_writable).await;
             let hub = hub.clone();
@@ -830,6 +819,34 @@ fn terminal_unverified() -> RpcError {
     .with_data(json!({"reason": "watch.terminal_unverified"}))
 }
 
-#[cfg(all(test, acpmux_tests_server))]
-#[path = "chats_prompt_suggestions_push_tests.rs"]
-mod prompt_suggestions_push_tests;
+#[cfg(test)]
+mod prompt_suggestions_push_tests {
+    use super::prompt_suggestions_forced;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_managed_push_forces_and_a_non_boolean_is_off() {
+        let forced = |p| prompt_suggestions_forced(&p).unwrap();
+        assert_eq!(forced(json!({})), None, "an older app sends neither key");
+        assert_eq!(
+            forced(json!({"promptSuggestions": false})),
+            None,
+            "not managed: the file decides"
+        );
+        assert_eq!(forced(json!({"promptSuggestionsManaged": null})), None);
+        assert_eq!(
+            forced(json!({"promptSuggestions": false, "promptSuggestionsManaged": true})),
+            Some(false)
+        );
+        assert_eq!(
+            forced(json!({"promptSuggestions": true, "promptSuggestionsManaged": true})),
+            Some(true)
+        );
+        assert_eq!(
+            forced(json!({"promptSuggestions": "true", "promptSuggestionsManaged": true})),
+            Some(false)
+        );
+        assert_eq!(forced(json!({"promptSuggestionsManaged": true})), Some(false));
+        assert!(prompt_suggestions_forced(&json!({"promptSuggestionsManaged": "yes"})).is_err());
+    }
+}

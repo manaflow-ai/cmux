@@ -108,7 +108,7 @@ pub(super) fn recover_message_events_after(
     // A fork copies historical `user_message` records before its `forked` marker. Those records
     // describe the parent's delivery and must never recreate a sender-side copy in the child.
     // Stay conservative if a crash left no marker: skip the inherited prefix entirely.
-    let mut inherited = session.read_meta(|m| m.fork_seq).is_some();
+    let mut inherited = session.meta().fork_seq.is_some();
     let scanned = hub.store.scan_kinds_after(
         &session.id,
         after,
@@ -465,6 +465,6 @@ impl Drop for ProjectionRepairGuard {
     }
 }
 
-#[cfg(all(test, acpmux_tests_hub))]
+#[cfg(test)]
 #[path = "message_events_message_recovery_tests.rs"]
 mod message_recovery_tests;

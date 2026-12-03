@@ -1,7 +1,7 @@
 package import CmuxNextActions
 package import CmuxNextCloud
 import CmuxNextCloudStart
-package import Foundation
+import Foundation
 
 /// The named or automatic destination and the agent a Cloud session should open.
 package struct CloudStartSessionRequest: Equatable {
@@ -13,9 +13,6 @@ package struct CloudStartSessionRequest: Equatable {
     package var cwd: String?
     package var fromFolder: String?
     package var model: String?
-    /// The machines ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` found signed in to Claude: ``launchReadiness(setup:machine:)``
-    /// takes a yes from it instead of asking the machine again (each ask is a round trip on its link). Not part of the run's identity.
-    package var claudeSignedIn: Set<String> = []
 
     package init(machineID: String? = nil, name: String? = nil, agent: String, cwd: String? = nil,
                  fromFolder: String? = nil, model: String? = nil) {
@@ -49,24 +46,11 @@ package struct CloudStartSessionRequest: Equatable {
     @MainActor package func preflight(setup: CloudSetup, scheme: String, refreshNamed: @MainActor () async throws -> Void = Self.skipNamedRefresh,
                                      heldRefusal: (String) -> String? = { _ in nil }) async throws -> Self {
         if agent == "claude", machineID == nil, name != nil { try await refreshNamed() }
-        let (initialChoice, initialRefusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
-        let signedIn: [String]
-        let choice: CloudSetup.Choice
-        let refusal: CloudSetup.Refusal?
-        if agent == "claude", initialRefusal != nil {
-            signedIn = await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil)
-            (choice, refusal) = signedIn.isEmpty
-                ? (initialChoice, initialRefusal)
-                : await setup.launchReadiness(harness: agent, model: model, readyClaude: true)
-        } else {
-            signedIn = []
-            (choice, refusal) = (initialChoice, initialRefusal)
-        }
-        let ready = signedIn.first
+        let ready = agent == "claude" ? await setup.readyClaudeMachines(machine: machineID, name: machineID == nil ? name : nil).first : nil
+        let (choice, refusal) = await setup.launchReadiness(harness: agent, model: model, readyClaude: ready != nil)
         let named = agent == "claude" ? setup.claudeMachine(named: destinationName) : nil
         let candidate = machineID ?? ready ?? named
         var request = self
-        request.claudeSignedIn = Set(signedIn)
         if machineID == nil, name == nil, choice == .claudeMachineLogin { request.machineID = ready }
         if let id = request.machineID ?? (name == nil && refusal != nil ? candidate : nil),
            let held = heldRefusal(id) { throw Refusal(message: held) }
@@ -102,40 +86,9 @@ package struct CloudStartSessionRequest: Equatable {
         return find(destinationName)
     }
 
-    package typealias Readiness = (choice: CloudSetup.Choice, refusal: CloudSetup.Refusal?)
-
-    /// ``launchReadiness(setup:machine:)`` read once: the answer of `ahead` (the same read, begun beside the connect) when there is one.
-    @MainActor package func launchReadiness(setup: CloudSetup, machine: String, ahead: Task<Readiness, Never>?) async -> Readiness {
-        guard let ahead else { return await launchReadiness(setup: setup, machine: machine) }
-        return await withTaskCancellationHandler(operation: { await ahead.value }, onCancel: { ahead.cancel() })
-    }
-
-    /// The folder's size check (`start-chat-preflight`, a CLI spawn that reads the folder), begun now so it runs beside
-    /// the setup checks; nil without a `--from-folder` or a CLI. ``sizeRefusal(_:)`` takes its answer.
-    package func sizing(cli: URL?) -> CloudStartPreflight? {
-        fromFolder.flatMap { local in cli.map { CloudStartPreflight(root: local, cli: CloudMoveCLI(binary: $0)) } }
-    }
-
-    /// The size check's refusal (past the copy's limits, or past the largest machine), before any machine; nil when it passed.
-    package func sizeRefusal(_ sizing: CloudStartPreflight?) async -> String? {
-        guard let sizing else { return nil }
-        do { _ = try await CloudStartPreflight.answer(sizing, root: sizing.root, cli: sizing.cli).size(folder: CloudMoveCLI.shownFolder(sizing.root)) } catch {
-            return (error as? CloudMoveCLI.StartChatPreflightRefusal)?.message
-        }
-        return nil
-    }
-
-    @MainActor package func launchReadiness(setup: CloudSetup, machine: String) async -> Readiness {
-        let initial = await setup.launchReadiness(harness: agent, model: model, readyClaude: false)
-        guard agent == "claude", initial.refusal != nil else { return initial }
-        var ready = claudeSignedIn.contains(machine)
-        if !ready { ready = await setup.readyClaudeMachines(machine: machine).contains(machine) }
-        return ready ? await setup.launchReadiness(harness: agent, model: model, readyClaude: true) : initial
-    }
-
-    /// The run as asked: what ``preflight(setup:scheme:refreshNamed:heldRefusal:)`` read on the way (``claudeSignedIn``) is no part of it.
-    package static func == (lhs: Self, rhs: Self) -> Bool {
-        (lhs.machineID, lhs.name, lhs.agent, lhs.cwd, lhs.fromFolder, lhs.model) == (rhs.machineID, rhs.name, rhs.agent, rhs.cwd, rhs.fromFolder, rhs.model)
+    @MainActor package func launchReadiness(setup: CloudSetup, machine: String) async -> (choice: CloudSetup.Choice, refusal: CloudSetup.Refusal?) {
+        let ready = agent == "claude" ? await setup.readyClaudeMachines(machine: machine).contains(machine) : false
+        return await setup.launchReadiness(harness: agent, model: model, readyClaude: ready)
     }
 
     package func setupRequired(_ refused: CloudSetup.Refusal, scheme: String, machine: String?) -> String {

@@ -15,6 +15,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io::{self, Read as _};
+use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -44,10 +45,10 @@ impl Stat {
     fn of(meta: &fs::Metadata) -> Self {
         Self {
             size: meta.len(),
-            mtime_ns: plat::mtime_ns(meta),
-            ctime_ns: plat::ctime_ns(meta),
-            ino: plat::ino(meta),
-            mode: plat::mode(meta),
+            mtime_ns: i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec()),
+            ctime_ns: i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec()),
+            ino: meta.ino(),
+            mode: meta.mode(),
         }
     }
 }
@@ -436,7 +437,7 @@ impl Replica {
             return Now::Unknown(format!("read failed: {}", first_line(&e.to_string())));
         }
         self.hashed += 1;
-        let exec = plat::mode(&meta) & 0o111 != 0;
+        let exec = meta.mode() & 0o111 != 0;
         let hex = hex(&h.finalize());
         Now::Present(Entry { stat, hash: if exec { format!("{hex}+x") } else { hex } })
     }
@@ -460,7 +461,7 @@ impl Replica {
         } else {
             return Ok(None);
         };
-        let hash = hash_of(&bytes, meta.file_type().is_symlink(), plat::mode(&meta) & 0o111 != 0);
+        let hash = hash_of(&bytes, meta.file_type().is_symlink(), meta.mode() & 0o111 != 0);
         // The bytes read are the truth; a write racing the read shows up as a new watcher event.
         self.index.insert(rel.to_owned(), Entry { stat: Stat::of(&meta), hash: hash.clone() });
         Ok(Some((hash, bytes)))
@@ -495,11 +496,11 @@ impl Replica {
         let is_link = hash.starts_with("l:");
         if is_link {
             let target = std::ffi::OsStr::from_bytes_lossless(bytes);
-            plat::symlink(target, &tmp)?;
+            std::os::unix::fs::symlink(target, &tmp)?;
         } else {
             fs::write(&tmp, bytes)?;
             let mode = if hash.ends_with("+x") { 0o755 } else { 0o644 };
-            plat::set_mode(&tmp, mode)?;
+            fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
         }
         let now = match self.sync_index(rel) {
             Now::Present(e) => Some(e.hash),
@@ -606,87 +607,7 @@ trait FromBytesLossless {
 
 impl FromBytesLossless for std::ffi::OsStr {
     fn from_bytes_lossless(bytes: &[u8]) -> &std::ffi::OsStr {
-        plat::os_str(bytes)
-    }
-}
-
-/// The Unix file facts the replica reads (stat, exec bit, symlinks, raw path bytes), with a
-/// Windows stand-in so the crate still builds there (cmux-tui-windows-check): Windows has no
-/// exec bit or inode in std, so a change shows by size and mtime, and a symlink lands as a file
-/// holding its target.
-mod plat {
-    use std::fs;
-    use std::io;
-    use std::path::Path;
-
-    #[cfg(unix)]
-    pub fn mtime_ns(meta: &fs::Metadata) -> i128 {
-        use std::os::unix::fs::MetadataExt as _;
-        i128::from(meta.mtime()) * 1_000_000_000 + i128::from(meta.mtime_nsec())
-    }
-    #[cfg(unix)]
-    pub fn ctime_ns(meta: &fs::Metadata) -> i128 {
-        use std::os::unix::fs::MetadataExt as _;
-        i128::from(meta.ctime()) * 1_000_000_000 + i128::from(meta.ctime_nsec())
-    }
-    #[cfg(unix)]
-    pub fn ino(meta: &fs::Metadata) -> u64 {
-        use std::os::unix::fs::MetadataExt as _;
-        meta.ino()
-    }
-    #[cfg(unix)]
-    pub fn mode(meta: &fs::Metadata) -> u32 {
-        use std::os::unix::fs::MetadataExt as _;
-        meta.mode()
-    }
-    #[cfg(unix)]
-    pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
-        use std::os::unix::fs::PermissionsExt as _;
-        fs::set_permissions(path, fs::Permissions::from_mode(mode))
-    }
-    #[cfg(unix)]
-    pub fn symlink(target: &std::ffi::OsStr, link: &Path) -> io::Result<()> {
-        std::os::unix::fs::symlink(target, link)
-    }
-    #[cfg(unix)]
-    pub fn os_str(bytes: &[u8]) -> &std::ffi::OsStr {
         use std::os::unix::ffi::OsStrExt as _;
         std::ffi::OsStr::from_bytes(bytes)
-    }
-
-    #[cfg(not(unix))]
-    fn nanos(at: io::Result<std::time::SystemTime>) -> i128 {
-        at.ok()
-            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-            .map_or(0, |d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX))
-    }
-    #[cfg(not(unix))]
-    pub fn mtime_ns(meta: &fs::Metadata) -> i128 {
-        nanos(meta.modified())
-    }
-    #[cfg(not(unix))]
-    pub fn ctime_ns(meta: &fs::Metadata) -> i128 {
-        nanos(meta.created())
-    }
-    #[cfg(not(unix))]
-    pub fn ino(_meta: &fs::Metadata) -> u64 {
-        0
-    }
-    #[cfg(not(unix))]
-    pub fn mode(meta: &fs::Metadata) -> u32 {
-        if meta.permissions().readonly() { 0o444 } else { 0o644 }
-    }
-    #[cfg(not(unix))]
-    pub fn set_mode(_path: &Path, _mode: u32) -> io::Result<()> {
-        Ok(())
-    }
-    #[cfg(not(unix))]
-    pub fn symlink(target: &std::ffi::OsStr, link: &Path) -> io::Result<()> {
-        fs::write(link, target.as_encoded_bytes())
-    }
-    #[cfg(not(unix))]
-    pub fn os_str(bytes: &[u8]) -> &std::ffi::OsStr {
-        // Bytes that are not UTF-8 (a Unix-side symlink target) come through as empty.
-        std::str::from_utf8(bytes).map_or_else(|_| std::ffi::OsStr::new(""), std::ffi::OsStr::new)
     }
 }

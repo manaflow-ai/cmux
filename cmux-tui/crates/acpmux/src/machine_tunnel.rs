@@ -496,6 +496,6 @@ fn refusal(reason: &'static str, message: &str) -> RpcError {
     RpcError::new(-32000, message).with_data(json!({"reason": reason}))
 }
 
-#[cfg(all(test, acpmux_tests_rest))]
+#[cfg(test)]
 #[path = "machine_tunnel_tests.rs"]
 mod tests;

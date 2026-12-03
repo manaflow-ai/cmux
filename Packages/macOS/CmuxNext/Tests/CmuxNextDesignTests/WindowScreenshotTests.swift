@@ -1,5 +1,4 @@
 import AppKit
-import CmuxNextCompat
 @testable import CmuxNextDesign
 import Metal
 import QuartzCore

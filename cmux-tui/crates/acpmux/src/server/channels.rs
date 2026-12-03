@@ -288,7 +288,7 @@ async fn open(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Value,
         return Ok(json!({"channelId": id, "service": service}));
     };
     let Some(link) = hub.peer_by_name(name) else {
-        return Err(refused("peer_unknown", unknown_peer(hub, name)));
+        return Err(refused("peer_unknown", format!("no peer named {name}")));
     };
     if !link.connected.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(refused("peer_unreachable", format!("{name} is not connected")));
@@ -309,22 +309,6 @@ async fn open(hub: &Arc<Hub>, conn: &Arc<Conn>, params: &Value) -> Result<Value,
         return Err(refused("peer_unreachable", e.message));
     }
     Ok(json!({"channelId": id, "service": service, "peer": name}))
-}
-
-/// Why `name` has no channel: a machine `machine ls` lists via the hub is no peer link, and
-/// channels ride only peer links. Said so, with the hub's own read of it, instead of "no peer"
-/// for a machine the list shows connected.
-fn unknown_peer(hub: &Hub, name: &str) -> String {
-    #[cfg(feature = "hub-carrier")]
-    if hub.mesh_book_machines().iter().any(|(key, host)| host == name || key == name) {
-        return format!(
-            "{name} is reached through the hub, and channels ride only a direct peer link \
-             (`acpmux machine add`); `acpmux machine echo {name}` times the hub path"
-        );
-    }
-    #[cfg(not(feature = "hub-carrier"))]
-    let _ = hub;
-    format!("no peer named {name}")
 }
 
 /// How many frames a connection may have waiting before its reader waits for room.
@@ -530,6 +514,6 @@ pub(crate) fn counts(hub: &Hub) -> (usize, usize) {
     (table.open.len(), table.listeners.len())
 }
 
-#[cfg(all(test, acpmux_tests_server))]
+#[cfg(test)]
 #[path = "channels_tests.rs"]
 mod tests;
