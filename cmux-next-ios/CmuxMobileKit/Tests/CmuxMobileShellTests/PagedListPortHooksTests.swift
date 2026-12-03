@@ -98,13 +98,15 @@ struct PagedListFocusTests {
     /// dropped becomes the reader (the list never reports a row twice).
     @Test func aFocusHoldRunsOutWithoutAnotherReport() async {
         let model = await windowed(1000)
-        model.focusHold = 0.05
+        model.focusHold = 0.5
         #expect(model.focus(on: 700))
         await drain(model)
         model.reading(680)
-        let deadline = Date().addingTimeInterval(3)
+        #expect(model.readingID == 700, "the report moved the reader during the hold")
+        // Nothing more is reported: the hold's own timer ends it.
+        let deadline = Date().addingTimeInterval(5)
         while model.readingID != 680, Date() < deadline {
-            RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            try? await Task.sleep(for: .milliseconds(20))
             await drain(model)
         }
         #expect(model.readingID == 680)
