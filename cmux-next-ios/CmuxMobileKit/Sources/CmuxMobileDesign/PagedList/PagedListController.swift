@@ -211,15 +211,6 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
-    /// The offset an update that edits the rows ends at, from the one UIKit proposes: set only while
-    /// the list applies such an update (``PagedListController``, rows that come or go out of view), so
-    /// the update's own pass keeps the reader and no second pass puts them back.
-    var updateOffset: ((CGPoint) -> CGPoint)?
-
-    override func targetContentOffset(forProposedContentOffset proposed: CGPoint) -> CGPoint {
-        let target = super.targetContentOffset(forProposedContentOffset: proposed)
-        return updateOffset?(target) ?? target
-    }
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
@@ -1322,9 +1313,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A few rows (``membershipEditLimit``) came or went, every one of them out of view: above the
     /// reader's top edge or below the viewport, as a busy Mac's row from a page not read yet moves to
     /// the top while the person reads further down. The shown snapshot is edited (those rows inserted
-    /// or deleted, nothing rebuilt), and the update itself keeps the reader: the layout's target offset
-    /// for the update (``PagedListLayout/updateOffset``) puts the row being read where it was, inside
-    /// the pass that lays the rows out, so no second pass and no restore. A full snapshot, its diff,
+    /// or deleted, nothing rebuilt), and the update itself keeps the reader: its own offset
+    /// puts the row being read where it was, set before the pass that lays the rows out,
+    /// so no second pass and no restore. A full snapshot, its diff,
     /// a pass at the old offset and the restore after cost 11.6 ms an update under the rig's scroll
     /// (ws-500-live8). Returns false, changing nothing, for anything else (rows on screen, a move, new
     /// sections, an edge, rows the list follows to its newest end): the full path takes those.
@@ -1366,20 +1357,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         beginApply()
         updating = true
         placing = true
-        // The update's own offset: the row being read where it was on screen, in the pass that lays
-        // the rows out (UIKit asks the layout for it as the update ends).
-        let readAfter = plan.readAfter
+        // The update's own offset, set before the pass that lays the rows out: the row being read where
+        // it was on screen, from the layout's frame for it after the edit (the rows that came or went
+        // are all above it or below the viewport). UIKit does not ask the layout's target offset for a
+        // snapshot applied without animation (kit units at 44d6b2a6: every such update missed).
         let readOffset = plan.readOffset
-        layout.updateOffset = { [weak layout = self.layout] proposed in
-            guard let rect = layout?.layoutAttributesForItem(at: readAfter)?.frame else { return proposed }
-            return CGPoint(x: proposed.x, y: rect.minY - readOffset)
-        }
         dataSource.apply(plan.snapshot, animatingDifferences: false)
-        layout.updateOffset = nil
+        querying += 1
+        let placed = layout.layoutAttributesForItem(at: plan.readAfter)?.frame.minY
+        querying -= 1
+        if let placed, abs(placed - readOffset - collectionView.contentOffset.y) > 0.01 {
+            collectionView.contentOffset.y = placed - readOffset
+        }
         if !changedHeads.isEmpty { redrawHeads(Set(changedHeads)) }
         redrawStaleCells()
         collectionView.layoutIfNeeded()
-        // UIKit did not ask, or a row sized in the pass: put the row back, and count it (a restore).
+        // A row sized in the pass: put the row back, and count it (a restore).
         querying += 1
         let miss = dataSource.indexPath(for: plan.reading.id)
             .flatMap { collectionView.layoutAttributesForItem(at: $0)?.frame }
@@ -2173,7 +2166,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // Only the reader's: not UIKit's own move for a keyboard, an inset, a frame or a content
             // size that changed since the last pass, nor one inside the list's slide, arrival, seek or
             // owed corrections (#73462's `isReadersMoveAtRest`, the same predicate).
-            if isReadersMoveAtRest(delta), !arriving { personMoves = true }
+            if isReadersMoveAtRest(delta), !arriving {
+                personMoves = true
+                // The place kept is where the reader moved the list now: the next pass takes it again,
+                // not puts the old one back (that undid each step of a scroll from code once the list
+                // stopped following; #73462's `placeStale`).
+                kept = nil
+            }
             note("n", delta)
         }
         pullToRefresh?.scrolled()
