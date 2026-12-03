@@ -121,7 +121,7 @@ import UIKit
 
         let (listed, listedContinuation) = AsyncStream<Void>.makeStream()
         defer { listedContinuation.finish() }
-        let line = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line"), holdSnapshotRequest: 1,
+        let line = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "line"), holdSnapshotRequests: [1],
                                        onSnapshotHeld: { listedContinuation.yield(()) })
         defer { line.finish() }
         let binding = Task { await sync.bind(line, macID: mac, owner: MockMacLink()) }
@@ -208,7 +208,7 @@ import UIKit
 
         let (listed, listedContinuation) = AsyncStream<Void>.makeStream()
         defer { listedContinuation.finish() }
-        let second = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "second"), holdSnapshotRequest: 1,
+        let second = ReplayDaemonChannel(snapshotBody: ReplayDaemonChannel.snapshot(title: "second"), holdSnapshotRequests: [1],
                                          onSnapshotHeld: { listedContinuation.yield(()) })
         defer { second.finish() }
         let binding = Task { await sync.bind(second, macID: mac, owner: MockMacLink()) }

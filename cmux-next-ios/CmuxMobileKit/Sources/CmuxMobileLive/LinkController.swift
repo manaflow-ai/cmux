@@ -239,7 +239,9 @@ public final class LinkController {
             events.media(media)
         }
         if case .waiting(_, _, let reason, _) = machine.phase { lastFailure = reason }
-        if machine.phase.isConnected { lastFailure = nil }
+        // Connected, closed (idle) or the Mac offline: a failure from before is not this Mac's state
+        // now (Connect your Mac would say "Can't reach" for a Mac that came back).
+        if machine.phase.isConnected || machine.phase == .idle || machine.phase == .macOffline { lastFailure = nil }
         for effect in effects { run(effect) }
         if wasBackgrounded != machine.isBackgrounded, phase.isConnected {
             probeTask?.cancel()

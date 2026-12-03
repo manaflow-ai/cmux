@@ -31,8 +31,14 @@ export function revealOffset(
   return Math.min(max, Math.max(0, next));
 }
 
-/** Scrolls the strip so `link` shows (a narrow pane only). */
+/** The narrow pane's layout, where the list is a strip (layout.css). */
+export const NARROW_STRIP = "(max-width: 600px)";
+
+/** Scrolls the strip so `link` shows (a narrow pane only). A wide pane reads no layout: asking the
+ * strip whether it overflows laid out the whole page at once, a search's last key among them. */
 export function revealInStrip(node: HTMLElement, link: HTMLElement): void {
+  const view = node.ownerDocument.defaultView;
+  if (view?.matchMedia && !view.matchMedia(NARROW_STRIP).matches) return;
   if (!stripOverflows(node)) return;
   const box = node.getBoundingClientRect();
   const own = link.getBoundingClientRect();
