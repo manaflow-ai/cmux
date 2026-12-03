@@ -258,7 +258,7 @@ jobs:
         timeout-minutes: 5
         run: |
           set -euo pipefail
-          npm install --prefix "$RUNNER_TEMP/recovery-claude" --no-fund --no-audit @anthropic-ai/claude-code@2.1.284
+          npm install --prefix "$RUNNER_TEMP/recovery-claude" --no-fund --no-audit @anthropic-ai/claude-code@2.1.335
           echo "$RUNNER_TEMP/recovery-claude/node_modules/.bin" >> "$GITHUB_PATH"
 
       - name: Verify and unpack the published app
