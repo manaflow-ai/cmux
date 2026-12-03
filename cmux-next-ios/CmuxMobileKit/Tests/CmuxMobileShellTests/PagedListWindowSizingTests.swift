@@ -170,13 +170,15 @@ import UIKit
         let broughtMeasured = (unsized.controller.measuredIDs ?? []).filter { $0 >= 150 }
         let expected = (150 ..< 160).map { unsized.height(of: $0) }
         unsized.close()
-        try #require(measuredInside > 0 && !broughtMeasured.isEmpty, "the move's update measured none of the rows it brought: nothing to size ahead")
+        #expect(measuredInside > 0 && !broughtMeasured.isEmpty,
+                "the move's update measured none of the rows it brought (\(measuredInside) measured inside): nothing to size ahead")
 
         let host = Host(rows: 0 ..< 150, long: long, textSize: textSize)
         defer { host.close() }
         host.scroll(toTopOf: 145)
         let sizedBefore = host.controller.premeasures
-        try #require(host.premeasure(150 ..< 200) == true, "sizing the rows ahead never finished")
+        let sized = host.premeasure(150 ..< 200)
+        #expect(sized == true, "sizing the rows ahead answered \(String(describing: sized))")
         #expect(host.controller.premeasures - sizedBefore == 50, "sized \(host.controller.premeasures - sizedBefore) of 50 rows ahead")
         host.controller.measuredIDs = []
         host.show(50 ..< 200)

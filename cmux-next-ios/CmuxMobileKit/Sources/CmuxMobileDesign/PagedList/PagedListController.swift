@@ -950,13 +950,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizing.sized = { [weak self] attributes, height in self?.rowSized(attributes, height) }
         if probe?.cost != nil { sizing.timed = { [weak self] ms in self?.cost("chrome.measure", ms) } }
         if let input {
-            // Only the first fit after it is drawn: a later one is the view resizing itself (an
-            // image that loaded, state of its own), which is measured, as before.
-            var drawn = true
+            // Every fit while the id holds: an update's layout fits the header again (Home measured
+            // 18 ms in each window move), and with an id its height is the id's, width's and text
+            // size's (``PagedList/pagedHeader(id:_:)``: what changes it goes in the id).
             sizing.knownHeight = { [weak self] width, size in
-                guard drawn else { return nil }
-                drawn = false
-                return self?.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)]
+                self?.chromeHeights[ChromeKey(id: id, input: input, width: width, textSize: size)]
             }
         }
         sizing.measured = { [weak self] width, height, size in
@@ -1010,7 +1008,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         sizingDone = nil
         guard cachesHeights, !usesListCells, !rows.isEmpty else {
             stopSizing()
-            DispatchQueue.main.async { MainActor.assumeIsolated { done(false) } }
+            // The run loop's next turn (also in a nested run of it, where the main queue waits).
+            RunLoop.main.perform { MainActor.assumeIsolated { done(false) } }
             return
         }
         sizingQueue = rows

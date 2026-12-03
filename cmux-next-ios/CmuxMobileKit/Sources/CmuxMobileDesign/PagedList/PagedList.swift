@@ -289,7 +289,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// A header (``pagedHeader(_:)``) that draws only what `id` says (its input: the values it shows,
     /// or a version that changes with them): an update with the same `id`, a window move or a
     /// page landing, neither draws it again nor measures it again at the same width and text size.
-    /// Its height is kept per `id`. Give it everything the header reads, or a change of it shows late.
+    /// Its height is kept per `id`, width and text size, and used for every fit: everything the
+    /// header reads goes in `id`, its height's inputs too (a view that resizes itself, an image
+    /// that loads, keeps the height it had for that id).
     public func pagedHeader(id: some Hashable, @ViewBuilder _ header: @escaping () -> some View) -> Self {
         var copy = self
         copy.listHeader = { AnyView(header()) }
