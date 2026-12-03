@@ -31,6 +31,8 @@ import UIKit
         var list: PagedListCollectionView { controller.collectionView }
         var a = (0 ..< 20).map { Row(id: $0) }
         var b = (20 ..< 220).map { Row(id: $0) }
+        /// The newer edge: `.more` shows its spinner on top, as a window that left the newest rows does.
+        var newer: PagedListEdge = .end
 
         init() {
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -38,7 +40,8 @@ import UIKit
             window.rootViewController = root
             let holder = UIView(frame: CGRect(x: 0, y: 200, width: 402, height: 420))
             root.view.addSubview(holder)
-            controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(EmptyView()) })
+            // A paging edge as tall as a spinner row (one shows only when a test sets ``newer``).
+            controller = PagedListController(direction: .down, row: { RowView(row: $0) }, edgeView: { _, _ in AnyView(Color.clear.frame(height: 44)) })
             controller.animatesNewest = false
             controller.collectionView.frame = holder.bounds
             holder.addSubview(controller.collectionView)
@@ -58,7 +61,7 @@ import UIKit
         }
 
         func show() {
-            controller.update(sections: [PagedListSection("a", items: a, header: "A"), PagedListSection("b", items: b, header: "B")], edge: .end)
+            controller.update(sections: [PagedListSection("a", items: a, header: "A"), PagedListSection("b", items: b, header: "B")], edge: .end, newerEdge: newer)
         }
 
         func indexPath(of id: Int) -> IndexPath? {
@@ -242,7 +245,7 @@ import UIKit
 
     /// A row that comes into view, more rows than the edit takes, or a row that leaves one section for
     /// another take the full path: the snapshot rebuilt and the reader restored from its anchor.
-    @Test func aRowInViewOrManyRowsTakeTheFullPath() throws {
+    @Test func aRowInViewTakesTheFullPathHoweverManyRowsMove() throws {
         let host = Host()
         host.show()
         host.settle()
@@ -255,9 +258,11 @@ import UIKit
         host.settle()
         #expect(host.controller.fullApplies == full + 1)
         full = host.controller.fullApplies
-        // More than the edit's limit, out of view.
-        let many = PagedListController<Row, RowView>.membershipEditLimit + 1
-        host.b.insert(contentsOf: (0 ..< many).map { Row(id: 4000 + $0) }, at: 0)
+        // A window-sized move whose rows include one on screen: 60 rows above the reader leave with
+        // the row just under it.
+        let onScreen = try #require(host.b.firstIndex { $0.id == 102 })
+        host.b.remove(at: onScreen)
+        host.b.removeAll { (30 ..< 90).contains($0.id) }
         host.show()
         host.settle()
         #expect(host.controller.fullApplies == full + 1)
@@ -273,6 +278,80 @@ import UIKit
         #expect(host.rows(inSection: "a").last == moved.id)
         let after = try #require(host.top(100))
         #expect(abs(after - before) <= 0.5, "the row being read moved \(after - before) pt")
+    }
+
+    /// A windowed model's move at rest: 70 rows above the reader leave and 100 arrive below the
+    /// viewport in one update (the window's trim and its read-ahead). Every one is out of view, so
+    /// the update is an edit of the shown snapshot, however many rows: no full rebuild, no restore,
+    /// and the row being read stays within 0.5 pt.
+    @Test func aWindowSizedMoveOutOfViewIsAnEdit() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.place(100)
+        let before = try #require(host.top(100))
+        let full = host.controller.fullApplies
+        let edits = host.controller.membershipApplies
+        let restores = host.controller.restores
+        let measures = host.controller.rowMeasures
+        host.b.removeAll { (20 ..< 90).contains($0.id) }
+        host.b += (0 ..< 100).map { Row(id: 5000 + $0) }
+        let start = CACurrentMediaTime()
+        host.show()
+        let ms = (CACurrentMediaTime() - start) * 1000
+        let measuredInEdit = host.controller.rowMeasures - measures
+        // What the edit of 170 rows cost on the main thread, and how many rows its pass measured
+        // (the rows read back below the viewport are not laid out until they near it).
+        print("PLEDIT k=170 ms=\(String(format: "%.2f", ms)) measured=\(measuredInEdit) cells=\(host.list.visibleCells.count)")
+        let after = try #require(host.top(100))
+        host.settle()
+        let settled = try #require(host.top(100))
+        #expect(measuredInEdit <= 4, "the edit's pass measured \(measuredInEdit) rows (\(String(format: "%.2f", ms)) ms)")
+        #expect(host.controller.fullApplies == full, "the move took the full path")
+        #expect(host.controller.membershipApplies == edits + 1)
+        #expect(host.controller.restores == restores, "the move needed a restore after its pass")
+        #expect(abs(after - before) <= 0.5, "row 100 moved \(after - before) pt with the move")
+        #expect(abs(settled - before) <= 0.5, "row 100 moved \(settled - before) pt after the move")
+        #expect(host.rows(inSection: "b").first == 90)
+        #expect(host.rows(inSection: "b").suffix(100) == Array(5000 ..< 5100))
+    }
+
+    /// The same move as the window leaves the newest rows: the newer edge's spinner section appears
+    /// on top in the same update, out of view with the rows that leave. The edit takes it and the
+    /// reader stays within 0.5 pt. A spinner that leaves while on screen takes the full path.
+    @Test func aMoveWhoseSpinnerAppearsOutOfViewIsAnEdit() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.place(100)
+        let before = try #require(host.top(100))
+        let full = host.controller.fullApplies
+        let edits = host.controller.membershipApplies
+        host.a.removeAll { $0.id < 15 }
+        host.b.removeAll { (20 ..< 90).contains($0.id) }
+        host.b += (0 ..< 100).map { Row(id: 5000 + $0) }
+        host.newer = .more
+        host.show()
+        let after = try #require(host.top(100))
+        host.settle()
+        let settled = try #require(host.top(100))
+        #expect(host.controller.fullApplies == full, "the move with its spinner took the full path")
+        #expect(host.controller.membershipApplies == edits + 1)
+        let spinnerShown = (0 ..< host.list.numberOfSections).contains { host.list.dataSourceSectionKey($0) == .newerEdge }
+        #expect(spinnerShown, "the spinner's section is not shown")
+        #expect(abs(after - before) <= 0.5, "row 100 moved \(after - before) pt with the move")
+        #expect(abs(settled - before) <= 0.5, "row 100 moved \(settled - before) pt after the move")
+
+        // At the top, the spinner on screen: it leaving is the reader's to see.
+        host.list.contentOffset.y = -host.list.adjustedContentInset.top
+        host.settle()
+        let atTop = host.controller.fullApplies
+        host.newer = .end
+        host.show()
+        host.settle()
+        #expect(host.controller.fullApplies == atTop + 1, "a spinner that left on screen took the edit")
+        let spinnerLeft = !(0 ..< host.list.numberOfSections).contains { host.list.dataSourceSectionKey($0) == .newerEdge }
+        #expect(spinnerLeft, "the spinner's section is still shown")
     }
 }
 #endif
