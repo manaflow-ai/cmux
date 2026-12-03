@@ -220,6 +220,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     private var pendingShowsNewest = true
     /// A commit is applying its snapshot (``commit``).
     private var committing = false
+    /// When the last commit began: until a moment after, UIKit may put the update's offset back.
+    private var committedAt: CFTimeInterval = 0
     /// What the edge requests decided, newest last (DEBUG; tests print it when a page or return is missing).
     private(set) var edgeLog: [String] = []
     #if DEBUG
@@ -810,8 +812,15 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         guard let dataSource, let collectionView else { return }
         // The rows shown while the snapshot goes in (before the reader's row is put back) are not
         // where the reader is: no page is asked for from them (`requestEdgePages`).
+        let wasCommitting = committing
         committing = true
-        defer { committing = false }
+        committedAt = CACurrentMediaTime()
+        defer {
+            committing = wasCommitting
+            // Once this update is over and the list rests, the edges are checked from where the reader
+            // is (a request skipped meanwhile, or rows this commit brought on screen, ask then).
+            if store.olderOnDisk > 0 || store.newerOnDisk > 0 { watchForRest() }
+        }
         lastWalk = nil
         walkLaidOut = nil
         #if DEBUG
@@ -2358,10 +2367,14 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             #endif
             return
         }
-        // The rows on screen are where the reader is only at rest: a non-animated update puts its
-        // starting offset back a turn later (``restoreAfterUpdate``), and the rows shown meanwhile
-        // asked for a newer page or a second slide the reader never reached (fleet run, review 13).
-        guard !isMoving(view) else {
+        // A non-animated update puts its starting offset back a turn later (``restoreAfterUpdate``):
+        // the rows shown meanwhile asked for a newer page or a second slide the reader never reached
+        // (fleet run at be275280).
+        // A finger or a fling moves the list: the reader is where the rows are. Motion the list or UIKit
+        // made (the put-back, a restore) and the moment after a commit wait for rest.
+        let now = CACurrentMediaTime()
+        let userMoves = view.isTracking || view.isDecelerating
+        guard userMoves || (now - committedAt >= Self.restQuiet && now - lastMotion >= Self.restQuiet) else {
             watchForRest()
             return
         }
