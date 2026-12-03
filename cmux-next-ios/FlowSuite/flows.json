@@ -66,6 +66,16 @@
       ]
     },
     {
+      "id": "terminals-after-mac-reregisters",
+      "title": "A workspace opens from the Mac answering now, not an old registration of the same machine, so its terminal tabs name that Mac and attach",
+      "source": ["regression:26"],
+      "kit": ["CmuxMobileModelTests/ReregisteredMacWorkspaceTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/AppStore.swift"
+      ]
+    },
+    {
       "id": "terminal-key-row-layout",
       "title": "The terminal key row shows keyboard up or down, sits above the composer and over the keyboard, never over terminal text",
       "source": ["regression:2"],
@@ -370,6 +380,37 @@
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowLayout.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift"
+      ]
+    },
+    {
+      "id": "new-workspace-toolbar-enables",
+      "title": "The Workspaces New Workspace toolbar button enables once daemon setup answers, after channel loss and rebind, and when a live link brings an offline Mac online",
+      "source": ["pr:71601"],
+      "kit": ["CmuxMobileLiveTests/NewWorkspaceToolbarButtonTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspacesList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/WorkspaceSync.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/LiveWorkspaceCreation.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLive/MultiMacWorkspaceBackend.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/WorkspaceCreation.swift"
+      ]
+    },
+    {
+      "id": "chat-links-open",
+      "title": "Tapping web, cmux://, and file links in agent chats opens them via UIApplication.shared.open, CmuxLinkOpener, or file preview",
+      "source": ["issue:69228"],
+      "kit": ["CmuxMobileAgentChatTests/ChatLinkRouterTests"],
+      "ui": [],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatLinkRouter.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatRowView.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatTranscriptList.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeRowCell.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatNativeLayout.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ParityViews.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/SubagentTranscriptHost.swift"
       ]
     },
     {
