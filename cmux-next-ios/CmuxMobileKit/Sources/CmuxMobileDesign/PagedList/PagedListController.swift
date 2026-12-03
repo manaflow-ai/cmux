@@ -223,6 +223,35 @@ final class PagedListLayout: UICollectionViewCompositionalLayout {
     /// Each correction as it is made, with the row or section header it is for (the frame-shift
     /// measure tells it from a scroll).
     var corrected: ((CGFloat, UICollectionViewLayoutAttributes) -> Void)?
+    /// Counts every invalidation that can move a row: a self-sizing, an update, a size change, a whole
+    /// relayout. A scroll's own invalidation (the bounds moved, same size) moves none. While it holds,
+    /// the rows' frames are the ones the list last read, so the controller reads the row being read and
+    /// the reader's place again only when it changes or the reader moved past a row (I8-9).
+    private(set) var generation = 0
+    /// The context the layout made for a bounds change of the same size (a scroll step).
+    private var scrollContext: UICollectionViewLayoutInvalidationContext?
+
+    /// A change the controller makes that the layout may not see as one (a snapshot, a text size).
+    func noteChange() {
+        generation &+= 1
+    }
+
+    override func invalidationContext(forBoundsChange newBounds: CGRect) -> UICollectionViewLayoutInvalidationContext {
+        let context = super.invalidationContext(forBoundsChange: newBounds)
+        scrollContext = collectionView.map { $0.bounds.size == newBounds.size } == true ? context : nil
+        return context
+    }
+
+    override func invalidateLayout(with context: UICollectionViewLayoutInvalidationContext) {
+        if context !== scrollContext { generation &+= 1 }
+        scrollContext = nil
+        super.invalidateLayout(with: context)
+    }
+
+    override func invalidateLayout() {
+        generation &+= 1
+        super.invalidateLayout()
+    }
 
     override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
                                       withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
@@ -622,12 +651,17 @@ public final class PagedListCollectionView: UICollectionView {
     /// Inside the layer's layout, which runs `layoutSubviews` and then UIKit's own work after it.
     private(set) var layingLayer = 0
 
+    /// The bounds the visible cells were last laid out for (the end of UIKit's own pass): the visible
+    /// items are those of these bounds until the next pass.
+    private(set) var laidBounds: CGRect?
+
     public override func layoutSubviews() {
         reconcileOffset()
         laying += 1
         defer { laying -= 1 }
         willLayout?()
         super.layoutSubviews()
+        laidBounds = bounds
         didLayout?()
         if defersOnLayout { deferredOnLayout = true } else { onLayout?() }
     }
@@ -1082,13 +1116,36 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// reader saw): the first row whose top is in view (``firstReadable()``), or an `.up` list's lowest
     /// row at its newest end. An update keeps it still first
     /// (``PagedListAnchorPick/candidates(count:reading:straddles:)``).
-    private var passReading: CellID?
+    private(set) var passReading: CellID?
     /// How that pass read it: by its bottom (an `.up` list at its newest end) or by its top. An anchor
     /// taken the other way does not start from it: an `.up` list that reached its newest end after the
     /// pass (a fling's last step) keeps its lowest row's bottom, as Messages does, not the top row's
     /// bottom, which would drop the newest row under the composer by a row that grew (review r2 of
     /// #71347, M2).
     private var passReadingFromBottom = false
+    /// What the last full reading of the row being read found (I8-9): while the rows keep their frames
+    /// (the layout's ``PagedListLayout/generation``), the same row stays the first readable for every
+    /// reader's top edge above `low` and at most `high` (content y), so a pass of a scroll that moves
+    /// the reader within a row reads nothing; the next row to cross the top edge reads it again.
+    private struct ReadingBand {
+        var generation: Int
+        var id: CellID
+        var low: CGFloat
+        var high: CGFloat
+        /// The row's frame: its top stays among the visible items, its bottom below the top edge.
+        var minY: CGFloat
+        var maxY: CGFloat
+    }
+    private var readingBand: ReadingBand?
+    /// Where `kept` stands for (set with it in a layout pass): the generation, the list's bounds, its
+    /// top inset (the reader's top edge, ``readerTop``), its origin in the window, and the row being
+    /// read. A pass at rest that finds them all the same has nothing to put back and no new place to
+    /// take.
+    private var keptAt: (generation: Int, bounds: CGRect, insetTop: CGFloat, originY: CGFloat, reading: CellID?)?
+    /// Full readings of the row being read (``takePassReading()``) and places captured from the layout
+    /// (``takePlace()``): tests count the reading a pass does (I8-9).
+    private(set) var passReadings = 0
+    private(set) var placeCaptures = 0
     /// In UIKit's own work after a layout pass, inside the layer's layout: the layout's corrections
     /// and the offset's moves (``didLayoutLayer()``).
     private var layerCorrected: CGFloat = 0
@@ -1745,6 +1802,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // UIKit's move of the offset inside the apply (it keeps the old first row) is not the reader
         // leaving the top: the indicator's away state waits for the pin below.
         pinningTop = pinsTop
+        // The rows change: what the passes read of them before is read again (I8-9).
+        layout.noteChange()
         if engine == nil || rowsChanged || !reconfigure.isEmpty || !reload.isEmpty {
             // No diff animation: a page lands out of view, or under a reader who stays put; rows that
             // arrive at the newest end slide in on the list's spring below.
@@ -2288,9 +2347,25 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             kept = nil
             return
         }
+        // Nothing moved since the place was taken (the rows kept their frames, the list its bounds, its
+        // top inset and its place in the window): there is nothing to put back and the place is the same
+        // (I8-9).
+        if kept != nil, let at = keptAt, isFreshPass, at.generation == layoutGeneration, at.reading == passReading,
+           at.bounds == collectionView.bounds, at.insetTop == collectionView.adjustedContentInset.top,
+           at.originY == originY { return }
         if let kept { restore(kept) }
         takePlace()
     }
+
+    /// The list's origin (content y 0) in the window: it moves with the scroll and with the list.
+    private var originY: CGFloat { collectionView.convert(CGPoint.zero, to: nil).y }
+
+    /// A layout pass whose visible cells are laid out for the bounds as they are now.
+    private var isFreshPass: Bool { collectionView.laying > 0 && collectionView.laidBounds == collectionView.bounds }
+
+    /// The layout's count of the changes that can move a row (``PagedListLayout/generation``). nil for
+    /// a layout that does not count them: every pass then reads in full.
+    private var layoutGeneration: Int? { layout.generation }
 
     /// Remembers where the reader is now.
     private func takePlace() {
@@ -2298,7 +2373,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // can carry the row the last pass read past the top edge) or inside a pass (before the pass's
         // own reading) would keep a row the restore no longer reads.
         takePassReading()
-        kept = followsNewest ? nil : captureAnchor()
+        let generation = layoutGeneration
+        kept = nil
+        if !followsNewest {
+            placeCaptures += 1
+            kept = captureAnchor()
+        }
+        keptAt = nil
+        if kept != nil, isFreshPass, let generation, layoutGeneration == generation {
+            keptAt = (generation: generation, bounds: collectionView.bounds, insetTop: collectionView.adjustedContentInset.top,
+                      originY: originY, reading: passReading)
+        }
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
             report(id)
@@ -2566,12 +2651,60 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// Notes the row being read as this pass leaves the list (``passReading``): the row the frame-shift
     /// measure follows, so the restore keeps the row the measure reads.
     private func takePassReading() {
-        guard loaded else { return }
+        guard loaded, !readingHolds() else { return }
+        passReadings += 1
         querying += 1
-        let reference = referenceRow()
-        passReading = reference?.id
-        passReadingFromBottom = reference?.bottom ?? false
-        querying -= 1
+        defer { querying -= 1 }
+        readingBand = nil
+        guard direction == .down || !followsNewest else {
+            let reference = referenceRow()
+            passReading = reference?.id
+            passReadingFromBottom = reference?.bottom ?? false
+            return
+        }
+        // ``referenceRow()``'s own reading for every list but an `.up` one at its newest end.
+        let generation = layoutGeneration
+        let scan = firstReadableScan()
+        passReading = scan.row?.id
+        passReadingFromBottom = false
+        guard isFreshPass, let generation, layoutGeneration == generation, let found = scan.found,
+              let low = readingLow(before: found.indexPath) else { return }
+        readingBand = ReadingBand(generation: generation, id: found.id, low: low, high: found.frame.minY + 0.5,
+                                  minY: found.frame.minY, maxY: found.frame.maxY)
+    }
+
+    /// The last full reading still holds (``ReadingBand``): no row moved since, the reader's top edge
+    /// is still past the row before the one read and not past that row's top, and that row is still
+    /// among the visible items, which this pass laid out for the bounds as they are.
+    private func readingHolds() -> Bool {
+        guard let band = readingBand, band.generation == layoutGeneration, passReading == band.id, !passReadingFromBottom,
+              direction == .down || !followsNewest, isFreshPass else { return false }
+        let top = readerTop
+        return top > band.low && top <= band.high && top < band.maxY - 0.5
+            && band.minY < collectionView.bounds.maxY - 1
+    }
+
+    /// The reader's top edge (content y) past which every row before the item at `indexPath` is above
+    /// the reader or cut by the top edge, as ``firstReadable()`` skips them: past the top of the row
+    /// right before it, by the same half point (its bottom, for a row under a point tall). Rows stack in
+    /// list order, so the rows before that one end above its top. -infinity when no row is before it;
+    /// nil when that row has no frame.
+    private func readingLow(before indexPath: IndexPath) -> CGFloat? {
+        var section = indexPath.section
+        var item = indexPath.item - 1
+        while section >= 0 {
+            while item >= 0 {
+                let path = IndexPath(item: item, section: section)
+                if case .row? = dataSource.itemIdentifier(for: path) {
+                    guard let frame = collectionView.layoutAttributesForItem(at: path)?.frame else { return nil }
+                    return min(frame.minY + 0.5, frame.maxY - 0.5)
+                }
+                item -= 1
+            }
+            section -= 1
+            if section >= 0 { item = collectionView.numberOfItems(inSection: section) - 1 }
+        }
+        return -.infinity
     }
 
     /// The text size changed: every row and header sizes again from the new size's table (measured
@@ -2700,10 +2833,18 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// inserted under it as shifts (stress run 46535783801: 22 of 22 cases, 19-148 pt). The stack's
     /// dc56421d, same rule.
     private func firstReadable() -> (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)? {
+        firstReadableScan().row
+    }
+
+    /// ``firstReadable()``, with the row whose top is in view that it read (nil when it read the cut
+    /// row): its index path and frame, for ``takePassReading()``'s band.
+    private func firstReadableScan() -> (row: (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)?,
+                                         found: (id: CellID, indexPath: IndexPath, frame: CGRect)?) {
         let top = readerTop
         let starts = sectionStarts()
         var cut: (CellID, Int, CGFloat)?
         var found: (CellID, Int, CGFloat)?
+        var foundAt: (id: CellID, indexPath: IndexPath, frame: CGRect)?
         for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
             guard let attributes = collectionView.layoutAttributesForItem(at: indexPath),
                   attributes.frame.maxY > top + 0.5,
@@ -2713,11 +2854,13 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 continue
             }
             if let first = found {
-                return (first.0, id, flat(indexPath, starts) - first.1, false, first.2)
+                return ((first.0, id, flat(indexPath, starts) - first.1, false, first.2), foundAt)
             }
             found = (id, flat(indexPath, starts), windowY(attributes))
+            foundAt = (id, indexPath, attributes.frame)
         }
-        return (found ?? cut).map { ($0.0, nil, nil, false, $0.2) }
+        let row: (id: CellID, next: CellID?, gap: Int?, bottom: Bool, windowY: CGFloat)? = (found ?? cut).map { ($0.0, nil, nil, false, $0.2) }
+        return (row, foundAt)
     }
 
     // MARK: Reading ahead
