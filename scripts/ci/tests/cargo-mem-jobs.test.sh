@@ -60,4 +60,22 @@ check "daemon unknown" "$(CARGO_GROUPS_PROC_CGROUP="$tmp/none" CARGO_GROUPS_MEMI
   bash "$script" --gib-per-job 16 --max 2 2>/dev/null)" 2
 check "daemon caller" "$(CARGO_BUILD_JOBS=3 bash "$script" --gib-per-job 16 --max 2 2>/dev/null)" 3
 
+# 7. --cpu-quota (the cmux-next CI guard group's workers): also at most one job per CPU of the tightest cgroup cpu.max
+#    on the path, rounded up; off by default. An elastic slot sees its host's 96 threads under a few CPUs and ran 96
+#    guard workers (job 143866347887).
+echo $((8 * 1073741824)) > "$tmp/cg/ci.slice/r2.service/memory.max"
+echo "400000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "quota 4 CPUs" "$(bash "$script" --gib-per-job 1 --cpu-quota --max 96 2>/dev/null)" 4
+check "quota flag off" "$(bash "$script" --gib-per-job 1 --max 96 2>/dev/null)" 8
+check "quota without --max" "$(bash "$script" --gib-per-job 1 --cpu-quota 2>/dev/null)" 4
+echo "720000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"
+check "quota rounds up" "$(bash "$script" --gib-per-job 1 --cpu-quota --max 96 2>/dev/null)" 8
+echo "300000 100000" > "$tmp/cg/ci.slice/cpu.max"
+check "tightest quota on the path" "$(bash "$script" --gib-per-job 1 --cpu-quota --max 96 2>/dev/null)" 3
+echo "max 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"; echo "max 100000" > "$tmp/cg/ci.slice/cpu.max"
+check "quota max" "$(bash "$script" --gib-per-job 1 --cpu-quota --max 96 2>/dev/null)" 8
+echo "200000 100000" > "$tmp/cg/ci.slice/r2.service/cpu.max"; echo max > "$tmp/cg/ci.slice/r2.service/memory.max"
+check "quota, no memory figure" "$(CARGO_GROUPS_MEMINFO="$tmp/none" bash "$script" --gib-per-job 1 --cpu-quota --max 96 \
+  2>/dev/null)" 2
+
 echo PASS
