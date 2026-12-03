@@ -558,21 +558,32 @@ struct PagedListModelGuardTests {
         await model.loadFirst()
         await drain(model)
         #expect(asked.count == 1)
+        // Off the head first (a move within the head's window shifts nothing ahead): 50...199,
+        // and 200...249 read ahead and handed over.
         model.reading(130)
+        answers.last?(true)
+        await drain(model)
+        #expect(model.windowMoves == 1 && model.items.first?.id == 50)
+        #expect(asked.count == 2 && asked.last?.first == 200, "the next rows ahead were not handed over")
+        // Due again (index 130), 19 rows from the end: it waits.
+        model.reading(180)
         let moves = model.windowMoves
-        #expect(moves == 0, "the move did not wait")
-        // Rows in the window move to the top while the sizing runs: the rows ahead shift each time.
-        for id in [10, 20, 30] {
+        #expect(moves == 1, "the move did not wait")
+        // Rows in the window move to the top while the sizing runs: each shifts the rows ahead by one.
+        for id in [60, 70, 80] {
             model.receive([.move(id, after: nil)])
             await drain(model)
         }
-        #expect(asked.count == 1, "the sizing was asked again \(asked.count - 1) times while it ran")
+        #expect(asked.count == 2, "the sizing was asked again \(asked.count - 2) times while it ran")
+        #expect(model.windowMoves == moves, "the move went before the sizing answered")
         answers.last?(true)
         await drain(model)
         // 47 of the 50 ahead were sized; the 3 that shifted in are asked for, and the move goes.
-        #expect(asked.count == 2, "the rest were not asked for")
+        #expect(asked.count == 3, "the rest were not asked for")
+        #expect(asked.last?.count == 50, "asked \(asked.last?.count ?? 0) rows (the list skips the ones it sized)")
         #expect(model.windowMoves == moves + 1, "the move still waits with 3 rows unsized")
-        #expect(model.preparedMoves == 1)
+        #expect(model.preparedMoves == 2)
+        #expect(model.valuesInMemory <= 200)
     }
 
     /// A list attached after the rows read ahead landed (a source with its first page on hand
