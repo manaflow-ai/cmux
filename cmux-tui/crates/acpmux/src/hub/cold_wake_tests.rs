@@ -218,6 +218,7 @@ fn queued(prompt_id: &str, agent: Option<&str>) -> super::super::queue::QueuedPr
         resume: false,
         steer: false,
         steer_on_start: false,
+        agent_steer: false,
         held: false,
         awaiting_owner: false,
         revision: 0,
@@ -328,6 +329,7 @@ async fn task_and_offer_results_name_their_sender_and_join_the_window() {
             admitted: false,
             after_turn: false,
             steer_on_start: false,
+            agent_steer: false,
             answer_due: None,
         };
         super::super::digest::gathers(&session, &s)
