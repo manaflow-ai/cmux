@@ -12,11 +12,17 @@
 #
 #   cmux-ci run --class light --os macos --display --sign-in agent \
 #     --script scripts/measure/cloud-move-latency.sh --ref <sha> \
-#     [--arg=runs=N] [--arg=backend=staging|prod|default] [--arg=build=VERSION | --arg=dmg=URL | --arg=build-at=SHA] \
+#     [--arg=runs=N] [--arg=backend=staging|prod|default] [--arg=machine=own|reuse] \
+#     [--arg=build=VERSION | --arg=dmg=URL | --arg=build-at=SHA] \
 #     --artifact .build/cloud-move-latency/report.tgz --timeout 3600
 #   runs=N          round trips (L->C then C->L), default 10
 #   backend=NAME    the copy's Cloud backend (CMUX_NEXT_CLOUD_BACKEND, read by the app, its CLI and prepare alike):
-#                   staging (default: the agent session is the dev Stack project's), prod, or default (the copy's own)
+#                   staging, prod, or default (the copy's own). Unset: the step's sign-in session decides, since the
+#                   copy can only use a session of its backend's Stack project: the dev project's is staging (cmux-ci's
+#                   default --sign-in agent), the production project's (CMUX_SIGNIN_STACK_PROJECT=9790718f-..., as
+#                   chat-move-nightly-readback.yml signs in) is prod
+#   machine=own     a machine of this run's own (`cmux cloud new-machine`), deleted at the end (default);
+#                   reuse: the account's one machine (refused unless it has exactly one)
 #   build=VERSION   a NIGHTLY build number (CFBundleVersion): its DMG on files-next.cmux.com
 #   dmg=URL         any NIGHTLY DMG (default: the newest in the NEXT feed)
 #   build-at=SHA    no NIGHTLY: build the app at commit SHA (scripts/measure/app-at-commit.sh, that commit's
@@ -28,7 +34,7 @@ cd "$(dirname "$0")/../.." || exit 3
 root="$PWD"
 out="$root/.build/cloud-move-latency"
 rm -rf "$out" && mkdir -p "$out"
-dmg="" build="" build_at="" runs=10 backend=staging
+dmg="" build="" build_at="" runs=10 backend="" machine=own
 for arg in "$@"; do
   case "$arg" in
     dmg=https://*) dmg="${arg#dmg=}" ;;
@@ -36,14 +42,23 @@ for arg in "$@"; do
     build-at=*) build_at="${arg#build-at=}" ;;
     runs=*) runs="${arg#runs=}" ;;
     backend=*) backend="${arg#backend=}" ;;
+    machine=own|machine=reuse) machine="${arg#machine=}" ;;
     *) echo "unknown argument: $arg" >&2; exit 2 ;;
   esac
 done
+[[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CML FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
+if [[ -z "$backend" ]]; then
+  project="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("project",""))' "$CMUX_CI_SIGNIN_FILE" 2>/dev/null)"
+  case "$project" in
+    454ecd03-1db2-4050-845e-4ce5b0cd9895) backend=staging ;;
+    9790718f-14cd-4f7e-824d-eaf527a82b82) backend=prod ;;
+    *) backend=default ;;
+  esac
+fi
 [[ "$runs" =~ ^[0-9]+$ && "$runs" -ge 1 && "$runs" -le 30 ]] || { echo "runs=N takes 1..30" >&2; exit 2; }
 case "$backend" in staging|prod) export CMUX_NEXT_CLOUD_BACKEND="$backend" ;; default) unset CMUX_NEXT_CLOUD_BACKEND ;;
   *) echo "backend= takes staging, prod or default" >&2; exit 2 ;; esac
 [[ -z "$build_at" || "$build_at" =~ ^[0-9a-f]{40}$ ]] || { echo "build-at= takes a 40-character commit sha" >&2; exit 2; }
-[[ -n "${CMUX_CI_SIGNIN_FILE:-}" ]] || { echo "CML FAIL rig: no CMUX_CI_SIGNIN_FILE (send the step with --sign-in agent)"; exit 3; }
 echo "CML host macOS $(sw_vers -productVersion) backend ${CMUX_NEXT_CLOUD_BACKEND:-default} runs $runs"
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/cloud-move-latency.XXXXXX")"
@@ -112,7 +127,7 @@ if [[ "$ready" == 2 ]]; then
   echo "CML FAIL rig: the copy's CLI dials a daemon the copy did not start: $(tail -n 1 "$out/agents-ready.log")" | tee "$out/run.log"
   status=3
 else
-  python3 scripts/measure/cloud-move-latency.py --app "$app" --folder "$folder" --out "$out" --runs "$runs" \
+  python3 scripts/measure/cloud-move-latency.py --app "$app" --folder "$folder" --out "$out" --runs "$runs" --machine "$machine" \
     --control-socket "$("$side" socket "$name")" 2>&1 | tee "$out/run.log"
   status=${PIPESTATUS[0]}
 fi

@@ -275,6 +275,7 @@ def main() -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--control-socket", default="")
     ap.add_argument("--runs", type=int, default=10)
+    ap.add_argument("--machine", choices=["own", "reuse"], default="own")
     ap.add_argument("--deadline-s", type=int, default=3000, help="stop starting new rounds after this many seconds")
     args = ap.parse_args()
     out = Path(args.out)
@@ -331,19 +332,39 @@ def main() -> int:
         return finish(receipt, out, 1)
     receipt["session"] = session
     print(f"CML chat {session} started here in {receipt['start']['ms']} ms", flush=True)
-    # Where it goes: the account's one machine (`--to cloud`), else the first by id; none: the app makes one.
-    rows, listed = machines(cli, env)
+    # Where it goes: a machine of this run's own (`cmux cloud new-machine`), named, moved to by its id and deleted at
+    # the end, so no other run's machine is touched; --machine reuse takes the account's one machine instead.
+    rows, _ = machines(cli, env)
     ids = sorted(r.get("machine_id") or r.get("id") for r in rows if (r.get("machine_id") or r.get("id")))
-    receipt["machines_before"] = ids
-    target = "cloud" if len(ids) <= 1 else ids[0]
+    receipt["machines_before"] = len(ids)
     made = None
-    if not ids:
-        # No machine: the first move is the app's own reuse-or-create (CloudMove.swift), which the row says.
-        print("CML the account has no Cloud machine: the first Move to Cloud makes one (deleted at the end)", flush=True)
-        receipt["machine_choice"] = "created"
-    else:
+    if args.machine == "reuse":
+        if len(ids) != 1:
+            print(f"CML FAIL rig: machine=reuse needs exactly one machine on the account (it has {len(ids)})")
+            return finish(receipt, out, 3)
+        target = ids[0]
         receipt["machine_choice"] = "reused"
-    print(f"CML target {target} (account machines: {len(ids)})", flush=True)
+    else:
+        t0 = time.monotonic()
+        code, so, se = run(cli, env, ["cloud", "new-machine", "--name", f"move-latency-{os.getpid()}", "--json"], 900)
+        (out / "new-machine.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
+        said = body_of(parsed(so))
+        made = said.get("machine_id") or said.get("id")
+        receipt["new_machine"] = {"exit": code, "ms": round((time.monotonic() - t0) * 1000), "machine": made}
+        if not made:
+            err = error_of(so) or error_of(se)
+            print(f"CML FAIL new-machine: exit {code}: {(err.get('message') or se or so)[-300:]}")
+            return finish(receipt, out, 1)
+        target = made
+        receipt["machine_choice"] = "own"
+        # The app's machine list must hold it before `cmux move --to ID` can name it.
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            rows, _ = machines(cli, env)
+            if any((r.get("machine_id") or r.get("id")) == made for r in rows):
+                break
+            time.sleep(2)
+    print(f"CML target machine {target} ({receipt['machine_choice']}; {len(ids)} on the account before)", flush=True)
     failed = 0
     try:
         for n in range(1, args.runs + 1):
@@ -351,16 +372,8 @@ def main() -> int:
                 print(f"CML stop: deadline {args.deadline_s} s reached before round {n}", flush=True)
                 break
             for to in (target, "here"):
-                if not ids and to != "here" and n == 1:
-                    row = first_create(cli, env, sock, session, out, n)
-                else:
-                    row = one_move(cli, env, sock, session, to, out, f"{n:02d}-{'c' if to != 'here' else 'l'}",
-                                   made or (ids[0] if ids else None))
+                row = one_move(cli, env, sock, session, to, out, f"{n:02d}-{'c' if to != 'here' else 'l'}", target)
                 row["round"] = n
-                if row.get("direction") == "to_cloud" and row.get("machine") and not ids and made is None:
-                    made = row["machine"]
-                    receipt["machine_made"] = made
-                    target = made
                 receipt["runs"].append(row)
                 (out / "runs" / f"{n:02d}-{row['direction']}.json").write_text(json.dumps(row, indent=2) + "\n")
                 label = "L->C" if row["direction"] == "to_cloud" else "C->L"
@@ -382,67 +395,15 @@ def main() -> int:
         if chat_machine(cli, env, session):
             run(cli, env, ["move", session, "--to", "here", "--json"], 900)
         if made:
-            code, so, se = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--confirm", "--json"], 300)
+            code, so, se = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--yes", "--json"], 300)
+            if code != 0:
+                code, so, se = run(cli, env, ["cloud", "kill-machine", "--target", f"machine:{made}", "--confirm",
+                                              "--json"], 300)
             receipt["machine_deleted"] = code == 0
             print(f"CML machine {made} delete exit {code}", flush=True)
     receipt["summary"] = summarize(receipt["runs"], receipt, out)
     good = sum(1 for r in receipt["runs"] if r.get("ok"))
     return finish(receipt, out, 0 if failed == 0 and good else 1)
-
-
-def first_create(cli: str, env: dict, sock: str, session: str, out: Path, n: int) -> dict:
-    """With no machine, `cmux cloud move --target tab:TAB --wait` (the app's reuse-or-create), timed like one_move."""
-    top = socket_call(sock, "snapshot.get", {}, timeout=30) or {}
-    tab = None
-    for chat_session, tab_id in _tabs(top):
-        if chat_session == session:
-            tab = tab_id
-    if not tab:
-        return {"direction": "to_cloud", "ok": False, "step": "move", "why": "no chat tab shows the session"}
-    row = one_move_words(cli, env, sock, session, ["cloud", "move", "--target", f"tab:{tab}", "--wait", "--json"],
-                         out, f"{n:02d}-c")
-    return row
-
-
-def one_move_words(cli, env, sock, session, words, out, tag) -> dict:
-    t0 = time.monotonic()
-    code, so, se = run(cli, env, words, MOVE_S)
-    (out / f"move-{tag}.json").write_text(f"exit {code}\n{so}\n--- stderr\n{se[-4000:]}\n")
-    machine = None
-    while time.monotonic() - t0 < MOVE_S and not machine:
-        machine = chat_machine(cli, env, session)
-        if not machine:
-            time.sleep(2)
-    if not machine:
-        return {"direction": "to_cloud", "ok": False, "step": "move", "why": f"exit {code}: {(se or so)[-400:]}"}
-    # Same row shape: re-use one_move's tail by a no-op `--to MACHINE` is wrong (it would refuse already_cloud), so
-    # time the send here.
-    move_ms = round((time.monotonic() - t0) * 1000)
-    view = move_view(sock, session) or {}
-    steps = {s["step"]: s["ms"] for s in view.get("steps") or [] if isinstance(s, dict) and isinstance(s.get("ms"), int)}
-    said = turn(cli, env, session, f"vm:{machine}", out, tag)
-    to_send = move_ms
-    row = {"direction": "to_cloud", "target": "new", "session": session, "machine": machine, "move_exit": code,
-           "move_ms": move_ms, "steps_ms": steps, "turn": said, "move_to_send_ms": to_send, "cold_machine": True}
-    if not said.get("ok") or not isinstance(said.get("first_output_ms"), int):
-        row.update(ok=False, step="first-reply", why=said.get("why"))
-        return row
-    phases = {k: steps.get(k) for k in STEPS}
-    phases.update(cli_tail=max(0, move_ms - sum(steps.values())) if steps else None, send_gap=0,
-                  first_reply=said["first_output_ms"])
-    row.update(total_ms=to_send + said["first_output_ms"], phases_ms=phases, ok=True)
-    return row
-
-
-def _tabs(node):
-    if isinstance(node, dict):
-        if node.get("kind") == "conversation" and isinstance(node.get("agent_session"), str) and isinstance(node.get("id"), str):
-            yield node["agent_session"], node["id"]
-        for v in node.values():
-            yield from _tabs(v)
-    elif isinstance(node, list):
-        for v in node:
-            yield from _tabs(v)
 
 
 def finish(receipt: dict, out: Path, code: int) -> int:
