@@ -804,6 +804,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// reorders that slid at the top (tests).
     private(set) var heldAwayUpdates = 0
     private(set) var heldReorders = 0
+    /// Updates whose new rows all land above the reader, held with the order while the list moved (tests).
+    private(set) var heldArrivalsAbove = 0
     private(set) var restedReorders = 0
     private(set) var slidReorders = 0
     /// A scroll the screen asked for (``PagedListControl``), while it runs.
@@ -1317,6 +1319,16 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // it, the row being read stays put.
             slides = isAtRestAtTop && !UIAccessibility.isReduceMotionEnabled
             if slides { slidReorders += 1 }
+        } else if holdsReorders, loaded, isMoving, !followsNewest, arrivesOnlyAboveReader(given) {
+            // Rows that arrive above the reader while the list moves (a busy Mac's row from a page not
+            // read yet moving to the top) wait with the order, as a reorder does, and land when the
+            // list rests; the rows shown take their values in place. WorkspacesListController held every
+            // such move until rest (it held every row, so each was a reorder to it).
+            heldReorder = Pending(sections: given, edge: newEdge, newerEdge: newNewerEdge)
+            heldArrivalsAbove += 1
+            watchForRest()
+            apply(sections: shownSections(withValuesOf: given), edge: newEdge, newerEdge: newNewerEdge, slides: false)
+            return
         }
         // Not a pure reorder of the rows shown: rows arrived or left (they apply at once, with the
         // order they come in, as WorkspacesListController did), or the order is the shown one again
@@ -2745,6 +2757,44 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         let next = given.map { ($0.id, $0.items.count) }
         return !shown.elementsEqual(next) { $0.0 == $1.0 && $0.1 == $1.1 }
+    }
+
+    /// `given` has the sections shown, in their order, and rows the list does not show, every one before
+    /// the row being read (above the reader's top edge, out of view); rows it no longer has are out of
+    /// view too. Held while the list moves, it lands at rest like a reorder.
+    private func arrivesOnlyAboveReader(_ given: [PagedListSection<Item>]) -> Bool {
+        let shownSections = shape.compactMap { part -> String? in
+            if case .rows(let id, _, _) = part.key { id } else { nil }
+        }
+        guard given.map(\.id) == shownSections else { return false }
+        var position: [Item.ID: Int] = [:]
+        var arrivals: [Item.ID] = []
+        for section in given {
+            for item in section.items where position[item.id] == nil {
+                position[item.id] = position.count
+                if items[item.id] == nil { arrivals.append(item.id) }
+            }
+        }
+        guard !arrivals.isEmpty else { return false }
+        querying += 1
+        defer { querying -= 1 }
+        let top = readerTop
+        let bottom = collectionView.contentOffset.y + collectionView.bounds.height
+        // The row being read: the first one on screen under the reader's top edge that stays.
+        var reading: Int?
+        for indexPath in collectionView.indexPathsForVisibleItems.sorted() {
+            guard case .row(let id)? = dataSource.itemIdentifier(for: indexPath), let at = position[id],
+                  let rect = collectionView.layoutAttributesForItem(at: indexPath)?.frame, rect.maxY > top + 0.5 else { continue }
+            reading = at
+            break
+        }
+        guard let reading, arrivals.allSatisfy({ (position[$0] ?? reading) < reading }) else { return false }
+        for id in order where position[id] == nil {
+            guard let indexPath = dataSource.indexPath(for: .row(id)),
+                  let rect = collectionView.layoutAttributesForItem(at: indexPath)?.frame,
+                  rect.maxY <= top + 0.5 || rect.minY >= bottom else { return false }
+        }
+        return true
     }
 
     /// The sections as shown, with `given`'s values for their rows and their headers: what a held
