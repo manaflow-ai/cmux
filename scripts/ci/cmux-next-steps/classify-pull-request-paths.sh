@@ -82,6 +82,39 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo "error: tip_swift_suite runs on refs/heads/feat-cmux-next, got $GITHUB_REF" >&2
     exit 1
   }
+  # main's dispatcher names the suites whose test files changed since the last tip verdict (tip_priority_suites).
+  # They run first, as a pull request's changed suites do (swift-test's SWIFT_PRIORITY_FILTER), so a new test runs
+  # in the first minutes even when the broad pass spills its later shards. The filter takes each name as a whole
+  # part of a test's ID (`Target.Suite/test()`, as `swift test list` prints it), whichever file of the suite holds
+  # the test. At most 40 names (the router's MAX_PRIORITY_SUITES: a longer regex stalls swift-testing's filter);
+  # anything else is no priority pass, never a refusal.
+  priority="" kept="" cut=0
+  names_re='^[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*){0,39}$'
+  if [[ "${TIP_PRIORITY_SUITES:-}" =~ $names_re ]]; then
+    IFS=, read -ra names <<< "$TIP_PRIORITY_SUITES"
+    for name in "${names[@]}"; do
+      # The broad pass (swift-test-package-tests.sh) skips these, and the swift-test job runs them after it in
+      # steps of their own (cmux-next.yml's "Run CloudBringBack cases in fresh processes", "Run the commit-boundary
+      # audit in its own process", "Run CLI parity tests" and "Run state-resource regressions";
+      # swift-test-fleet-step.sh on the fleet route), never in one process with other suites
+      # (swift-test-cloud-bring-back.sh runs each CloudBringBack case in a fresh one). The dispatcher leaves them
+      # out, and the control target's suites, by path.
+      case "$name" in
+        BranchStateResourcesTests | CLISurfaceParityTests | CloudBringBackTests | CommitBoundaryAppKitTests) continue ;;
+      esac
+      # The fleet step takes an env value of at most 1024 bytes (cmux-ci's ciStepMaxEnvValue); the filter's
+      # brackets add 10. A suite left out still runs in the broad pass.
+      candidate="${kept:+$kept|}$name"
+      if (( ${#candidate} + 10 > 1024 )); then cut=$((cut + 1)); continue; fi
+      kept="$candidate"
+    done
+    [[ -z "$kept" ]] || priority="[./](${kept})[./]"
+    (( cut == 0 )) ||
+      echo "::warning title=tip_priority_suites cut::$cut suite(s) left out to keep the filter within 1024 bytes; they run in the broad pass"
+  elif [[ -n "${TIP_PRIORITY_SUITES:-}" ]]; then
+    shown="${TIP_PRIORITY_SUITES:0:200}"
+    echo "::warning title=tip_priority_suites ignored::not up to 40 comma-separated suite names: ${shown//[^A-Za-z0-9_,]/?}"
+  fi
   {
     echo 'native=false'
     echo 'swift_canary=false'
@@ -94,7 +127,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo 'daemon=false'
     echo 'full=false'
     echo 'swift_filter='
-    echo 'swift_priority_filter='
+    echo "swift_priority_filter=$priority"
     echo 'swift_targets=all'
   } >> "$GITHUB_OUTPUT"
   {
@@ -105,6 +138,7 @@ elif [[ "$EVENT_NAME" == workflow_dispatch && "$TIP_SWIFT_SUITE" == true ]]; the
     echo '| swift | true (every target) |'
     echo
     echo '- scheduled tip Swift suite: every CmuxNext Swift target on the feat-cmux-next tip.'
+    [[ -z "$priority" ]] || echo "- first, the suites changed since the last tip verdict: ${kept//|/, }"
   } >> "$GITHUB_STEP_SUMMARY"
 elif [[ "$EVENT_NAME" == workflow_dispatch && "$BASE_TIER" == true ]]; then
   # cmux-next-base-tier-kick.yml, at most once every 15 minutes: the base Mac tier a
