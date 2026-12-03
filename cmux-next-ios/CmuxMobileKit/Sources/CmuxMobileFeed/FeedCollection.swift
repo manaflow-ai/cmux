@@ -2267,6 +2267,11 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
            indexPath.row >= tableView.numberOfRows(inSection: indexPath.section) - Self.loadOlderLead {
             store.loadOlder()
         }
+        // Near the top while newer events wait on disk (the reader went deep, MEM-CAP): they come
+        // back above the reader, whose row stays put (the apply keeps the anchor off the top).
+        if indexPath.section != 0, store.newerOnDisk > 0, indexPath.row < Self.loadOlderLead {
+            store.loadNewer()
+        }
         #if DEBUG
         if FeedCellTiming.enabled { FeedCellTiming.logger.notice("FEEDCELL willDisplay \(indexPath.row, privacy: .public) y=\(Int(tableView.contentOffset.y), privacy: .public)") }
         #endif
@@ -2279,7 +2284,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
         if !restoringOffset { lastMotion = CACurrentMediaTime() }
-        // Back at the top: what scrolling brought back from disk goes back there.
+        // Back at the top: what scrolling brought back from disk goes back there, and with newer
+        // events on disk the Feed shows its newest again (`FeedStore.restoreWindow`).
         if syncAtTop(), !scrollView.isTracking { store.restoreWindow() }
         #if DEBUG
         // A jump moves only toward the top: a step away from it is something else moving the list.
