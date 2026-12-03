@@ -1258,7 +1258,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         }
         // Nothing moved since the place was taken (the rows kept their frames, the list its bounds and
         // its place in the window): there is nothing to put back and the place is the same (I8-9).
-        if kept != nil, let at = keptAt, isFreshPass, at.generation == layout.generation, at.reading == passReading,
+        if kept != nil, let at = keptAt, isFreshPass, at.generation == layoutGeneration, at.reading == passReading,
            at.bounds == collectionView.bounds, at.originY == originY { return }
         if let kept { restore(kept) }
         takePlace()
@@ -1270,17 +1270,21 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// A layout pass whose visible cells are laid out for the bounds as they are now.
     private var isFreshPass: Bool { collectionView.laying > 0 && collectionView.laidBounds == collectionView.bounds }
 
+    /// The layout's count of the changes that can move a row (``PagedListLayout/generation``). nil for
+    /// a layout that does not count them: every pass then reads in full.
+    private var layoutGeneration: Int? { layout.generation }
+
     /// Remembers where the reader is now.
     private func takePlace() {
         // The row being read as the list is now: a place taken at the end of a scroll (its last step
         // can carry the row the last pass read past the top edge) or inside a pass (before the pass's
         // own reading) would keep a row the restore no longer reads.
         takePassReading()
-        let generation = layout.generation
+        let generation = layoutGeneration
         kept = followsNewest ? nil : placeNow()
         keptAt = nil
-        if kept != nil, isFreshPass, layout.generation == generation {
-            keptAt = (generation: layout.generation, bounds: collectionView.bounds, originY: originY, reading: passReading)
+        if kept != nil, isFreshPass, let generation, layoutGeneration == generation {
+            keptAt = (generation: generation, bounds: collectionView.bounds, originY: originY, reading: passReading)
         }
         if case .row(let id)? = kept?.id {
             probe?.readingID = AnyHashable(id)
@@ -1297,7 +1301,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private func placeNow() -> Anchor? {
         let fresh = isFreshPass
         let origin = originY
-        if fresh, let taken = placeTaken, taken.generation == layout.generation, !passReadingFromBottom,
+        if fresh, let taken = placeTaken, taken.generation == layoutGeneration, !passReadingFromBottom,
            taken.reading == passReading {
             var anchor = taken.anchor
             let moved = origin - taken.originY
@@ -1305,10 +1309,10 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return anchor
         }
         placeCaptures += 1
-        let generation = layout.generation
+        let generation = layoutGeneration
         let anchor = captureAnchor()
         placeTaken = nil
-        if fresh, layout.generation == generation, let anchor, let reading = anchor.reading, !anchor.fromBottom {
+        if fresh, let generation, layoutGeneration == generation, let anchor, let reading = anchor.reading, !anchor.fromBottom {
             placeTaken = PlaceTaken(anchor: anchor, generation: generation, originY: origin, reading: anchor.rows[reading].id)
         }
         return anchor
@@ -1555,11 +1559,11 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             return
         }
         // ``referenceRow()``'s own reading for every list but an `.up` one at its newest end.
-        let generation = layout.generation
+        let generation = layoutGeneration
         let scan = firstReadableScan()
         passReading = scan.row?.id
         passReadingFromBottom = false
-        guard isFreshPass, let found = scan.found, layout.generation == generation,
+        guard isFreshPass, let generation, layoutGeneration == generation, let found = scan.found,
               let low = readingLow(before: found.indexPath) else { return }
         readingBand = ReadingBand(generation: generation, id: found.id, low: low, high: found.frame.minY + 0.5,
                                   minY: found.frame.minY, maxY: found.frame.maxY)
@@ -1569,7 +1573,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// is still past the row before the one read and not past that row's top, and that row is still
     /// among the visible items, which this pass laid out for the bounds as they are.
     private func readingHolds() -> Bool {
-        guard let band = readingBand, band.generation == layout.generation, passReading == band.id, !passReadingFromBottom,
+        guard let band = readingBand, band.generation == layoutGeneration, passReading == band.id, !passReadingFromBottom,
               direction == .down || !followsNewest, isFreshPass else { return false }
         let top = readerTop
         return top > band.low && top <= band.high && top < band.maxY - 0.5
