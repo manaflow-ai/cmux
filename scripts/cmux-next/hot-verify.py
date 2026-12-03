@@ -2011,50 +2011,22 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
-    named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                           capture_output=True, text=True, timeout=120).stdout.split()
-    extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
-    # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    # Every time: a moved tree takes today's patterns, not the ones it was made or last moved under, then widens
+    # to the bundles' inputs and what the dev server reads.
+    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
+    widen_sparse(tree)
     return tree
 
 
 # Besides the bundles' inputs, what webviews/dev-server and vite.config.ts read at start: the markdown viewer's
 # shell (plugins.ts), the gallery's fixtures and themes (galleryHost.ts), the looks, and the Swift design tunables.
-DEV_SERVER_READS = ["schemas", "Resources/markdown-viewer", "Resources/cmux-themes", "Resources/ghostty/themes",
-                    "examples", "Packages/macOS/CmuxNext/Sources/CmuxNextDesign"]
+DEV_SERVER_READS = ("schemas", "Resources/markdown-viewer", "Resources/cmux-themes", "Resources/ghostty/themes",
+                    "examples", "Packages/macOS/CmuxNext/Sources/CmuxNextDesign")
 
 
 def widen_sparse(tree: Path) -> None:
-    """A sparse checkout (wt's default) gets the files its webviews read (web-bundle-key.py --inputs: the string
-    catalogs, release-notes highlights, schemas), so its dev server's install and string tables find them: from
-    a wt checkout with only /scripts/ and /webviews/, `cmux app try .` stopped at bun's postinstall
-    (gen-strings.mjs: ENOENT release-notes/next/highlights, 2026-11-22). Adding is all it does; nothing leaves."""
-    if git(tree, "config", "--bool", "core.sparseCheckout", check=False).strip() != "true":
-        return
-    done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                          capture_output=True, text=True, timeout=120)
-    if done.returncode != 0:
-        raise LookError(f"web-bundle-key.py --inputs: {why_exited(done)}")
-    cone = git(tree, "config", "--bool", "core.sparseCheckoutCone", check=False).strip() == "true"
-    patterns = []
-    for name in [*done.stdout.split(), *DEV_SERVER_READS]:
-        name = name.removeprefix(":(glob)").strip("/")
-        if cone:  # cone mode takes directories only: the part before the first wildcard, else the file's folder
-            glob = re.search(r"[*?\[]", name)
-            name = name[:glob.start()].rstrip("/") if glob else (name if (tree / name).is_dir() else str(Path(name).parent))
-            if name in ("", "."):
-                continue
-        entry = name if cone else f"/{name}"
-        if name and entry not in patterns:
-            patterns.append(entry)
-    if not patterns:
-        return
-    listed = set(git(tree, "sparse-checkout", "list", check=False).split())
-    missing = [p for p in patterns if p not in listed]
-    if missing:
-        log(f"sparse checkout: adding the files its web UI reads ({len(missing)} paths: {' '.join(missing[:4])}...)")
-        git(tree, "sparse-checkout", "add", *missing)
+    """Add both the shipped bundle inputs and the extra files the dev server reads."""
+    hot().widen_web_sparse(tree, DEV_SERVER_READS)
 
 
 def clean_tree_identity(tree: Path) -> str | None:
@@ -2666,6 +2638,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
     prepared = None
     step_env = None
     page_log = None
+    steps_ok = False
 
     def copy_of(app: Path):
         """A fresh side copy of APP, launched: its pid, control socket and repaint watch."""
@@ -2782,9 +2755,17 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
             receipt["steps"] = (run_kit_steps(kit, steps, pid, sock, side.app(), out,
                                               env=step_env, prepared=prepared) if kit is not None
                                 else run_steps(steps, pid, sock, side.app(), out, shoot))
+            steps_ok = len(receipt["steps"]) == len(steps)
+            if not steps_ok:
+                receipt["errors"].append(f"recorded {len(receipt['steps'])} of {len(steps)} steps")
+            for index, result in enumerate(receipt["steps"], 1):
+                if not result.get("ok"):
+                    steps_ok = False
+                    receipt["errors"].append(f"step {index} ({result.get('name') or result.get('kind')}): failed")
         if video is not None:
             video = stop_video(video, receipt, side, phases)
     except (RuntimeError, OSError, ValueError, subprocess.SubprocessError) as error:
+        steps_ok = False
         receipt["errors"].append(f"{type(error).__name__}: {str(error)[:error_chars(error)]}")
     finally:
         if video is not None and video.running:
@@ -2811,7 +2792,7 @@ def look(args, repo, planned, side, the_app, out, receipt, phases, began, built:
         else:
             log(f"watching: {side.name} keeps running; hot-verify.py stop --side {side.name} ends it")
     looked = all((out / "after" / f"{mode}.png").is_file() for mode in ("light", "dark")) and "applied" in receipt
-    return finish(out, receipt, phases, began, EXIT_LOOKED if looked else EXIT_FAILED)
+    return finish(out, receipt, phases, began, EXIT_LOOKED if looked and steps_ok else EXIT_FAILED)
 
 
 def resolve_tree(planned: dict, source: str) -> Path | None:

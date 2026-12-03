@@ -2188,6 +2188,41 @@ class WidenSparseTest(unittest.TestCase):
                 hv.widen_sparse(root)
             self.assertFalse(any("web-bundle-key.py" in " ".join(map(str, c.args[0])) for c in ran.call_args_list))
 
+    def test_web_checkout_and_key_follow_imports_across_excluded_trees(self):
+        with tempfile.TemporaryDirectory() as d:
+            scratch = Path(d)
+            root = scratch / "repo"
+            key = HERE.parent / "web-bundle-key.py"
+            files = {
+                "scripts/cmux-next/web-bundle-key.py": key.read_text(),
+                "webviews/src/entry.ts": (
+                    'import "../../web/services/upstreamError";\n'
+                    'import.meta.glob("../../web/fixtures/*.json");\n'
+                ),
+                "web/services/upstreamError.ts": 'import "../../cmux-tui/crates/nested/message";\n',
+                "cmux-tui/crates/nested/message/index.ts": 'export const message = "ready";\n',
+                "web/fixtures/capture.json": "{}\n",
+                "web/fixtures/ignore.txt": "unused\n",
+                "ghostty/themes/theme.txt": "unused\n",
+            }
+            env = {**git_fixture_env.fixture_env(), "CMUX_WEB_BUN_VERSION": "1.3.0"}
+            git_fixture_env.init_repo(root, "-q")
+            for name, contents in files.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(contents)
+            with unittest.mock.patch.dict(os.environ, env, clear=True):
+                hv.git(root, "add", "-A")
+                hv.git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+                head = hv.git(root, "rev-parse", "HEAD")
+                tree = hv.web_checkout(root, head, scratch)
+                for path in ("web/services/upstreamError.ts", "cmux-tui/crates/nested/message/index.ts",
+                             "web/fixtures/capture.json"):
+                    self.assertTrue((tree / path).is_file(), path)
+                self.assertFalse((tree / "web/fixtures/ignore.txt").exists())
+                self.assertFalse((tree / "ghostty/themes/theme.txt").exists())
+                full_key = subprocess.check_output([sys.executable, str(key), str(root), "--source"], text=True).strip()
+                self.assertEqual(hv.hot()._web_key(root, head), full_key)
+
 
 class BrowserEngineTest(unittest.TestCase):
     """The copy starts on WebKit unless the steps file says chromium: a Chromium-default NEXT nightly turns
@@ -2548,6 +2583,50 @@ class LookKitErrorTest(unittest.TestCase):
             self.assertEqual(code, hv.EXIT_FAILED)
             written = json.loads((out / "receipt.json").read_text())
         self.assertIn("RuntimeError: window 7; CuaDriver: daemon is not running", written["errors"])
+
+    def test_failed_assertion_keeps_after_shots_and_returns_failure(self):
+        def shoot(_pid, path):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"shot")
+
+        steps = [{"chat": {}}, {"shot": "transcript"}]
+        for assertion_ok in (False, True):
+            with self.subTest(assertion_ok=assertion_ok), tempfile.TemporaryDirectory() as tmp:
+                out = Path(tmp) / "out"
+                side = unittest.mock.Mock()
+                side.exists.return_value = False
+                side.env.return_value = {"CMUX_NEXT_CONFIG_FILE": "/nonexistent/config.json"}
+                side.run.return_value = "copy: pid 123"
+                side.stop.return_value = []
+                receipt = {"errors": [], "app": {}}
+                args = unittest.mock.Mock(kit="kit", state="steps.json", watch=False, no_video=True,
+                                          no_page_log=True, source="sha:x")
+                results = [{"name": "Read reply", "ok": assertion_ok}, {"name": "transcript", "ok": True}]
+                patches = {
+                    "load_kit": unittest.mock.Mock(__file__="/kit/nightly_steps.py"),
+                    "load_steps": steps,
+                    "steps_engine": "webkit",
+                    "prepare_kit_home": ({}, unittest.mock.Mock(notes={})),
+                    "kit_launch_args": [],
+                    "Shooter": shoot,
+                    "Repaint": unittest.mock.Mock(),
+                    "copy_socket": "/tmp/look-test.sock",
+                    "apply_web": {"how": "dev server"},
+                    "commit_time": None,
+                    "run_kit_steps": results,
+                }
+                with contextlib.ExitStack() as stack:
+                    for name, value in patches.items():
+                        stack.enter_context(unittest.mock.patch.object(hv, name, return_value=value))
+                    for name in ("rules_for", "set_browser_engine", "set_theme", "until"):
+                        stack.enter_context(unittest.mock.patch.object(hv, name))
+                    code = hv.look(args, None, {"layers": ["web"], "head": "x"}, side,
+                                   Path(tmp) / "app", out, receipt, hv.hot().Phases(), 0.0)
+                self.assertEqual(code, hv.EXIT_LOOKED if assertion_ok else hv.EXIT_FAILED)
+                self.assertTrue((out / "after" / "light.png").is_file())
+                self.assertTrue((out / "after" / "dark.png").is_file())
+                self.assertEqual(json.loads((out / "receipt.json").read_text())["steps"], results)
+                self.assertEqual(receipt["errors"], [] if assertion_ok else ["step 1 (Read reply): failed"])
 
 
 

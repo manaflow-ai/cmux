@@ -1859,6 +1859,40 @@ def _restart_acpmux(app: Path, homes: list[str], before: dict[str, int] | None,
 # ---------------------------------------------------------------- web: the app's overlay
 
 
+def widen_web_sparse(tree: Path, extra: tuple[str, ...] = ()) -> None:
+    """Add the head's web inputs to a sparse checkout, following imports as their files appear."""
+    if git(tree, "config", "--bool", "core.sparseCheckout", check=False) != "true":
+        return
+    cone = git(tree, "config", "--bool", "core.sparseCheckoutCone", check=False) == "true"
+    seen = set()
+    while True:
+        done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
+                              capture_output=True, text=True, timeout=120)
+        if done.returncode != 0:
+            raise RuntimeError(f"web-bundle-key.py --inputs exited {done.returncode}: {done.stderr.strip()[:300]}")
+        inputs = list(dict.fromkeys([*done.stdout.splitlines(), *extra]))
+        # An unresolved extensionless import is printed as its bare target. Find the suffixed candidates in
+        # the index, then scan again once the resolver can read them and discover their imports.
+        suffixes = [f":(glob){path}.*" for path in inputs
+                    if not path.startswith(":") and not (tree / path).exists()]
+        listed = git(tree, "ls-files", "-t", "-z", "--", *inputs, *suffixes)
+        missing = [entry[2:] for entry in listed.split("\0") if entry.startswith("S ")]
+        if not missing:
+            return
+        if any(path in seen for path in missing):
+            raise RuntimeError(f"web inputs still outside the sparse checkout: {', '.join(missing[:4])}")
+        seen.update(missing)
+        if cone:
+            patterns = sorted({Path(path).parent.as_posix() for path in missing})
+        else:
+            patterns = ["/" + re.sub(r"([\\*?\[\] ])", r"\\\1", path) for path in missing]
+        log(f"sparse checkout: adding {len(missing)} web inputs ({', '.join(missing[:4])})")
+        added = subprocess.run(["git", "-C", str(tree), "sparse-checkout", "add", "--stdin"],
+                               input="\n".join(patterns) + "\n", capture_output=True, text=True, timeout=120)
+        if added.returncode != 0:
+            raise RuntimeError(f"git sparse-checkout add exited {added.returncode}: {added.stderr.strip()[:300]}")
+
+
 def web_key(repo: Path, sha: str) -> str:
     """SHA's web source key, from a temporary sparse checkout of SHA (web-bundle-key.py reads files)."""
     with PHASES("key"):
@@ -1872,11 +1906,7 @@ def _web_key(repo: Path, sha: str) -> str:
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), sha)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE)
         git(tree, "checkout", "-q", sha)
-        # The inputs the key names outside those folders (web/data, a cmux-tui binding) come back.
-        named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                               capture_output=True, text=True, check=True).stdout.split()
-        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_KEY_SPARSE,
-            *[f"/{p.rstrip('/')}" for p in named if not p.startswith(":")])
+        widen_web_sparse(tree)
         done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--source"],
                               capture_output=True, text=True)
         key = done.stdout.strip()
