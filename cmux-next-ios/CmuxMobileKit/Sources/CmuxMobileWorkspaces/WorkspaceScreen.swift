@@ -389,6 +389,9 @@ struct WorkspaceGridHeader: View {
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
+            // A navigation title's size: past xLarge the title would outgrow the 48 pt control row
+            // and push Back off the row New, Done and More sit on (VoiceOver still reads it whole).
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
             .frame(maxWidth: 220)
             // Clear of the trailing group on both sides, so it stays centered: Back is 48 pt, New and Done 104.
             .padding(.horizontal, placement == .top ? 2 * metrics.overviewTopControl + 8 + 8 : 0)
@@ -408,6 +411,8 @@ struct WorkspaceGridHeader: View {
                 Spacer()
             }
         }
+        // One control row tall, like TabsKit's top row, so Back stays level with its trailing controls.
+        .frame(height: metrics.overviewTopControl)
         .padding(.horizontal, 20)
         .padding(.top, 4)
     }

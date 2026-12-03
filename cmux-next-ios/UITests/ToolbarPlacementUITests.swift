@@ -104,7 +104,8 @@ final class ToolbarPlacementUITests: XCTestCase {
         // The terminal, from its card.
         let zsh = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'zsh'")).firstMatch
         if zsh.waitForExistence(timeout: 5) {
-            zsh.tap()
+            // Its card's lower half: the card's top can sit under the header at the largest text size.
+            zsh.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.75)).tap()
             pause(1.5)
             shot(app, "\(p)-5-terminal")
             if let field = composer(app) {
@@ -213,9 +214,12 @@ final class ToolbarPlacementUITests: XCTestCase {
         let count = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9]+ Tabs?'")).allElementsBoundByIndex
             .filter { $0.frame.minY > screen.height * 0.75 }
         XCTAssertEqual(count.isEmpty, top, "\(label): the bottom bar's count only at the bottom")
-        if top, let done {
-            let back = app.buttons["Workspaces"].firstMatch
-            if back.exists { XCTAssertEqual(back.frame.midY, done.frame.midY, accuracy: 1, "\(label): Back and Done share the row") }
+        // Back stays on the row with the trailing controls at every text size (the header once grew past it at AX5).
+        let back = app.buttons["Workspaces"].firstMatch, more = app.buttons["tabs.overview.more"]
+        if top, let done, back.exists {
+            XCTAssertEqual(back.frame.midY, done.frame.midY, accuracy: 1, "\(label): Back and Done share the row")
+        } else if !top, back.exists, more.exists {
+            XCTAssertEqual(back.frame.midY, more.frame.midY, accuracy: 1, "\(label): Back and More share the row")
         }
     }
 
@@ -232,7 +236,9 @@ final class ToolbarPlacementUITests: XCTestCase {
 
     @MainActor
     private func composer(_ app: XCUIApplication) -> XCUIElement? {
-        let ids = ["chat.composer.field", "conversation.composer.text", "terminal.composer.field"]
+        // The chat's collapsed Reply bar opens its field and keyboard; the terminal raises its keyboard from the key row.
+        let ids = ["agentChat.composer.collapsed", "chat.composer.field", "conversation.composer.text",
+                   "terminal.key.keyboard", "terminal.keyboardToggle"]
         let field = app.descendants(matching: .any).matching(NSPredicate(format: "identifier IN %@", ids))
             .allElementsBoundByIndex.first { $0.exists && $0.isHittable }
         if field == nil { print("CMUX_TOOLBAR_PLACEMENT no composer field") }
