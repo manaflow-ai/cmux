@@ -51,7 +51,10 @@ def _regex(pattern: str) -> re.Pattern[str]:
     body = pattern.strip("/") if anchored else pattern.rstrip("/")
     out, i = [], 0
     while i < len(body):
-        if body.startswith("**/", i):
+        if body[i] == "\\" and i + 1 < len(body):  # `\!`, `\ `, `\*`: the next character as itself
+            out.append(re.escape(body[i + 1]))
+            i += 2
+        elif body.startswith("**/", i):
             out.append("(?:[^/]*/)*")  # zero or more directories
             i += 3
         elif body.startswith("/**", i) and i + 3 == len(body):

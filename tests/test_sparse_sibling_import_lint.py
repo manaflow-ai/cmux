@@ -89,6 +89,12 @@ class LintTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("lists scripts/ci/tick.py, which imports github_refusal", out)
 
+    def test_backslash_escapes_match_as_git_does(self):
+        self.assertTrue(lint.covered("scripts/ci/!x.py", ["/scripts/ci/\\!x.py"]))
+        self.assertTrue(lint.covered("scripts/ci/a b.py", ["/scripts/ci/a\\ b.py"]))
+        self.assertTrue(lint.covered("scripts/ci/*.py", ["/scripts/ci/\\*.py"]))
+        self.assertFalse(lint.covered("scripts/ci/tick.py", ["/scripts/ci/\\*.py"]))
+
     def test_a_sibling_of_a_sibling_counts(self):
         scripts = {"tick.py": "import a\n", "a.py": "import b\n", "b.py": ""}
         code, out = self.check("scripts/ci/tick.py\nscripts/ci/a.py", scripts)
