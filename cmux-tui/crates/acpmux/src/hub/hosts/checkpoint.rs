@@ -49,7 +49,7 @@ const VERSION: u32 = 5;
 
 /// The most a chat's turn-end checkpoint writes on average, bytes a second. A checkpoint is the
 /// whole fold state written whole (`write_atomic`), tens of MB for a long chat, and a turn-end
-/// save ran every minute whatever its size: cosmic-gray, 2026-11-28, `~/.acpmux/sessions/*/
+/// save ran every minute whatever its size: host-carbon, 2026-11-28, `~/.acpmux/sessions/*/
 /// adoption-checkpoint.json` of 25 MB, 14 MB and 1.5 MB were each rewritten every minute, which
 /// with the app's other whole-file writes was ~108 GB a day on Leo's SSD. The gap between a
 /// chat's saves is now at least its last checkpoint's size over this (25 MB: about 6.5 min, 4 GB

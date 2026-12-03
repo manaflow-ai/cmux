@@ -15,7 +15,7 @@ fn records_read_and_write_the_hubs_field_names() {
     let message: InMessage = serde_json::from_value(json!({
         "messageId": "msg_0123", "kind": "prompt", "op": null, "mode": "now",
         "to": {"sessionId": null, "name": "dep-land"},
-        "from": {"daemonId": "inst_1", "user": "u_1", "host": "gcp-codex-lane-3",
+        "from": {"daemonId": "inst_1", "user": "u_1", "host": "box-codex-lane-3",
                  "name": "lane-a", "sessionId": null},
         "body": "hi", "attempt": 2, "createdAt": 1, "leasedUntil": 2,
     }))

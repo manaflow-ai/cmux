@@ -363,7 +363,7 @@ fn a_cli_started_brain_gets_the_harness_environment_an_app_started_one_gets() {
     assert!(!names.contains(&"NOT_FOR_THE_BRAIN"), "only the allowlist passes");
 }
 
-/// cosmic-gray 2026-10-14 (cg-steward): `cmux chief shutdown` timed out after
+/// host-carbon 2026-10-14 (cg-steward): `cmux chief shutdown` timed out after
 /// 40 s and left the session daemon running, so the Chief kept its old code
 /// across an upgrade. The app restarts a brain that exits, so the home lock
 /// never came free: the CLI waited for the lock, gave up, and never stopped

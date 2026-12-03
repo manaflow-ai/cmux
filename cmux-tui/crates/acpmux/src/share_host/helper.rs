@@ -229,7 +229,7 @@ fn keep(home: &Path, resolved: &Resolved) {
 /// What the last share resolved, as `share-host status` shows it, with the join's install and
 /// the grants the helper read itself (`permissions`). With no reading kept yet, the helper reads
 /// them once per process before the first status answers (a fresh NIGHTLY whose helper is granted
-/// read as "cmux app ... off" until a share ran it: hq run 45924035242 on cmux21).
+/// read as "cmux app ... off" until a share ran it: hq run 45924035242 on mac-21).
 pub(crate) fn status_json(home: &Path) -> Value {
     read_grants_once(home, || {
         #[cfg(target_os = "macos")]

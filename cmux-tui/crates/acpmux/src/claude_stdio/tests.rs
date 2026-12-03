@@ -177,7 +177,7 @@ async fn text_chunks_carry_their_message_id() {
 /// `/clear`) answers in one synthetic line and a result with no turn and no
 /// API time, which is also what a resumed process's startup noise looks like.
 /// That result ends the prompt; before, the chat stayed running with Stop doing
-/// nothing (cosmic-gray, 2026-10-14). Lines as Claude Code 2.1.299 prints them.
+/// nothing (host-carbon, 2026-10-14). Lines as Claude Code 2.1.299 prints them.
 #[tokio::test]
 async fn a_late_result_for_a_stopped_prompt_ends_only_that_prompt() {
     let t = Translator::new("acp-1".into(), "default", "haiku", "default");

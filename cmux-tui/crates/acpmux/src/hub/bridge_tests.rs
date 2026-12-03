@@ -648,10 +648,10 @@ fn an_agents_message_tells_the_app_how_to_answer_and_the_persons_goes_as_typed()
     assert_eq!(with_reply_hint("hi", None, None, None, false, false, true), "hi");
     assert_eq!(with_reply_hint("hi", Some("  "), None, None, false, true, true), "hi");
     let hinted =
-        with_reply_hint("hi", Some("cosmic-gray/claude-sr2-coord"), None, None, false, false, true);
+        with_reply_hint("hi", Some("host-carbon/claude-sr2-coord"), None, None, false, false, true);
     assert!(
         hinted.starts_with(
-            "From another agent (cosmic-gray/claude-sr2-coord), not the person:\nhi\n\n"
+            "From another agent (host-carbon/claude-sr2-coord), not the person:\nhi\n\n"
         ),
         "{hinted}"
     );
@@ -660,7 +660,7 @@ fn an_agents_message_tells_the_app_how_to_answer_and_the_persons_goes_as_typed()
     assert!(named.starts_with("From another agent (desktop-zoe, claude), not the person:\nhi"));
     let claimed = with_reply_hint("hi", Some("bot"), None, None, true, false, true);
     assert!(claimed.starts_with("From a program that calls itself bot, not the person:\nhi"));
-    assert!(hinted.contains("`acpmux send 'cosmic-gray/claude-sr2-coord' '<your reply>'`"));
+    assert!(hinted.contains("`acpmux send 'host-carbon/claude-sr2-coord' '<your reply>'`"));
     let quoted = with_reply_hint("hi", Some("it's"), None, None, false, false, true);
     assert!(quoted.contains(r"`acpmux send 'it'\''s' "), "{quoted}");
 }
@@ -715,8 +715,8 @@ fn a_sender_with_no_inbox_gets_no_answer_command() {
         claude,
         "From another agent (merge-audit), not the person. merge-audit has no inbox acpmux can deliver to, so nothing reads a reply: act on it yourself, or tell whoever coordinates you:\nhi"
     );
-    let other = with_reply_hint("hi", Some("lane-vm-2"), None, None, false, false, false);
-    assert!(other.starts_with("From another agent (lane-vm-2), not the person:\nhi\n\n"));
+    let other = with_reply_hint("hi", Some("work-vm-2"), None, None, false, false, false);
+    assert!(other.starts_with("From another agent (work-vm-2), not the person:\nhi\n\n"));
     assert!(other.ends_with(
         "so nothing reads a reply: act on it yourself, or tell whoever coordinates you.]"
     ));
@@ -749,8 +749,8 @@ async fn only_a_deliverable_sender_is_routable() {
     session.meta.lock().unwrap().name = "work-f5".into();
     assert!(hub.reply_routable("work-f5"));
     assert!(hub.reply_routable("vm-1/lane"));
-    assert!(hub.reply_routable("cosmic-gray/claude-sr2-coord"));
-    assert!(!hub.reply_routable("lane-vm-2"));
+    assert!(hub.reply_routable("host-carbon/claude-sr2-coord"));
+    assert!(!hub.reply_routable("work-vm-2"));
     assert!(!hub.reply_routable("merge-audit"));
     assert!(!hub.reply_routable("vm-1/"));
     assert!(!hub.reply_routable("  "));

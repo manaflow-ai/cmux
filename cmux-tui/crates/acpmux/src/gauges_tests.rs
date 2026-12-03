@@ -189,7 +189,7 @@ fn runtime_spawn_blocker(block: Duration) {
 }
 
 /// A busy Mac wakes every timer late (35-68 ms on a 10-160 ms sleep during a build on
-/// cmux-lawrence, 2026-11-24): read as a block, that kept the canary at 100 wakes a second in
+/// host-teammate, 2026-11-24): read as a block, that kept the canary at 100 wakes a second in
 /// every daemon exactly when CPU was scarce. On an overloaded host a late wake with idle
 /// workers is the host's, not this daemon's: it keeps the canary backed off. Busy workers
 /// (a real block shows there) still snap it back, overloaded or not.
@@ -230,9 +230,9 @@ fn host_overload_reads_the_load_average_against_the_cores() {
 }
 
 /// macOS wakes a tokio sleep late with no work at all: on a 12-worker runtime, a 10 ms sleep came
-/// back 3.7 ms late (p50) and sleeps of 10-160 ms up to 6.7 ms late (cmux-lawrence, 2026-11-24). Read
+/// back 3.7 ms late (p50) and sleeps of 10-160 ms up to 6.7 ms late (host-teammate, 2026-11-24). Read
 /// as a block, every 10 ms wake reset the quiet span, so the canary never backed off and each
-/// acpmux daemon woke about 150 times a second at idle (cmux20-bench, step 7289b85b).
+/// acpmux daemon woke about 150 times a second at idle (mac-20-bench, step 7289b85b).
 #[test]
 fn the_canary_backs_off_through_macos_timer_slack() {
     let ms = Duration::from_millis;

@@ -1,4 +1,4 @@
-//! An orphaned `server ensure` owner (a killed probe's, as on aws-m4pro-5)
+//! An orphaned `server ensure` owner (a killed probe's, as on mac-m4pro-5)
 //! must not spin. Its clients going away mid-request leaves it idle; on
 //! macOS, its executable's volume being force-removed ends it at once
 //! (headless.rs `fatal_faults_end_the_owner`) instead of leaving its threads
@@ -182,7 +182,7 @@ fn orphaned_owner_stays_idle_after_its_clients_go_away() {
     assert!(used <= SPIN_LIMIT, "the owner used {used:?} of CPU in 5 s after its clients left");
 }
 
-/// The probe's case on aws-m4pro-5: `server ensure` started the owner
+/// The probe's case on mac-m4pro-5: `server ensure` started the owner
 /// (passing it the readiness pipe, `--owner-ready-fd`) and exited, the
 /// harness that ran it died without stopping it (no `--exit-with-pid`), and
 /// the harness's temporary root, which held the owner's socket and state

@@ -63,7 +63,7 @@ fn no_cap_is_never_over() {
 
 #[test]
 fn excess_moves_longest_idle_first_bounded_per_pass() {
-    // gcp-agent-lane-8: 21 live against a cap of 6.
+    // box-agent-lane-8: 21 live against a cap of 6.
     let rows: Vec<Value> = (0..21).map(|i| idle(&format!("s{i}"), 10 + i)).collect();
     let p = plan(&rows, true, Some(6), vec![target("b", 10.0)], &on(), NOW);
     assert_eq!(p.excess, 15);
@@ -145,7 +145,7 @@ fn filler_and_peers_neither_count_nor_move() {
     let mut filler = idle("f", 60);
     filler["tags"] = json!({"filler": "true"});
     let mut peer = idle("p", 60);
-    peer["peer"] = json!("gcp-agent-lane-2");
+    peer["peer"] = json!("box-agent-lane-2");
     rows.extend([filler, peer]);
     let p = plan(&rows, true, Some(6), vec![target("b", 10.0)], &on(), NOW);
     assert_eq!((p.live, p.excess), (6, 0));
@@ -167,13 +167,13 @@ fn moves_spread_over_targets_and_spill_past_their_room() {
 fn targets_skip_here_refused_full_and_local() {
     let verdict = json!({"hosts": [
         {"name": "here", "local": true, "room": 9.0},
-        {"name": "gcp-agent-lane-8", "room": 9.0},
+        {"name": "box-agent-lane-8", "room": 9.0},
         {"name": "full", "room": 0.5},
         {"name": "refused", "room": 5.0, "refused": "disk"},
         {"name": "small", "room": 1.0},
         {"name": "big", "room": 4.0},
     ]});
-    let t = targets(&verdict, None, "gcp-agent-lane-8");
+    let t = targets(&verdict, None, "box-agent-lane-8");
     let names: Vec<&str> = t.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(names, ["big", "small"]);
 }
@@ -194,17 +194,17 @@ fn conf_is_off_unless_the_registry_says_on() {
 #[test]
 fn receipt_round_trips_to_its_undo() {
     let d = Done {
-        source: "gcp-agent-lane-8".into(),
+        source: "box-agent-lane-8".into(),
         session_id: "s1".into(),
         name: "fix-x".into(),
-        target: "gcp-agent-lane-3".into(),
-        there: Some(("gcp-agent-lane-3".into(), "s9".into())),
+        target: "box-agent-lane-3".into(),
+        there: Some(("box-agent-lane-3".into(), "s9".into())),
         unavailable_ms: 4200,
         ..Done::default()
     };
     let r = receipt("rb-1-0", NOW, &d, "over cap");
     assert_eq!(r["kind"], "move");
-    assert_eq!(undo_of(&r).unwrap(), ("gcp-agent-lane-3".into(), "s9".into()));
+    assert_eq!(undo_of(&r).unwrap(), ("box-agent-lane-3".into(), "s9".into()));
     let failed = receipt("rb-1-1", NOW, &Done { error: Some("x".into()), there: None, ..d }, "");
     assert!(undo_of(&failed).is_err());
     assert!(failed["undo"].is_null());
@@ -235,13 +235,13 @@ fn moved_to_reads_session_moves_json() {
 #[test]
 fn the_switch_is_on_per_host_when_hosts_are_listed() {
     let reg = json!({"lane_overflow": {"rebalance": {"enabled": true,
-        "hosts": ["gcp-agent-lane-8", "fs-agent-lane-27"]}}});
+        "hosts": ["box-agent-lane-8", "fs-agent-lane-27"]}}});
     let c = conf(Some(&reg));
-    assert!(c.on_for("gcp-agent-lane-8") && c.on_for("fs-agent-lane-27"));
-    assert!(!c.on_for("gcp-agent-lane-13"));
+    assert!(c.on_for("box-agent-lane-8") && c.on_for("fs-agent-lane-27"));
+    assert!(!c.on_for("box-agent-lane-13"));
     assert!(on().on_for("anything"), "no hosts list: every host");
-    let off = json!({"lane_overflow": {"rebalance": {"hosts": ["gcp-agent-lane-8"]}}});
-    assert!(!conf(Some(&off)).on_for("gcp-agent-lane-8"), "a listed host still needs enabled");
+    let off = json!({"lane_overflow": {"rebalance": {"hosts": ["box-agent-lane-8"]}}});
+    assert!(!conf(Some(&off)).on_for("box-agent-lane-8"), "a listed host still needs enabled");
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn a_session_asleep_past_awake_secs_stays_until_it_wakes() {
 
 #[test]
 fn a_peer_info_becomes_a_row_with_work_below_read() {
-    let quiet_info = json!({"sessionId": "p1", "status": "ready", "peer": "gcp-agent-lane-13",
+    let quiet_info = json!({"sessionId": "p1", "status": "ready", "peer": "box-agent-lane-13",
         "queued": 0, "pendingPermissions": 0, "turn": null, "updatedAt": NOW - 20 * MIN,
         "backgroundsWork": true, "commandsRunning": 0, "subagentsRunning": 0,
         "subagentsWorkingSince": null, "bgTasksRunning": 0});

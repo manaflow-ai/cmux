@@ -1,6 +1,6 @@
 //! A message to another machine's session acks within a second (`hub/outbox.rs`).
 //!
-//! On 2026-10-21 `acpmux send --no-wait huge-blue/<lane>` from cosmic-gray took 60-120 s and hit
+//! On 2026-10-21 `acpmux send --no-wait host-hill/<lane>` from host-carbon took 60-120 s and hit
 //! `timeout 60` (rc 124) while still delivering. The send waited for `_acpmux/prompt_accepted`,
 //! but a peer's acceptance was dropped on the way back (`hub/peers.rs`), and the forwarded
 //! `session/prompt` answers only when the target's turn (or a steer's step) ends.
@@ -224,7 +224,7 @@ async fn a_busy_peer_session_acks_a_forwarded_prompt_within_a_second() {
     let (a, _b, _id) = busy_peer("relay", "lane").await;
     let mut ca = C::new(a).await;
     let started = Instant::now();
-    ca.send(method::SESSION_PROMPT, prompt("b/lane", "from cosmic-gray", "p-relay")).await;
+    ca.send(method::SESSION_PROMPT, prompt("b/lane", "from host-carbon", "p-relay")).await;
     let accepted =
         ca.notified(method::MUX_PROMPT_ACCEPTED, ACK, |p| p["promptId"] == "p-relay").await;
     assert!(
@@ -800,7 +800,7 @@ async fn a_paused_agent_pair_holds_the_delivery_and_says_so() {
 }
 
 /// A session whose folder was removed (its worktree deleted while it was idle): on 2026-10-21
-/// sends to cmux16's `chief-team` failed with `spawn harness process: No such file or directory`,
+/// sends to mac-16's `chief-team` failed with `spawn harness process: No such file or directory`,
 /// which named neither the folder nor what was missing. The message stays queued, tried again,
 /// says which folder is gone, and is delivered once the folder is back.
 #[tokio::test]
@@ -858,7 +858,7 @@ async fn a_session_whose_folder_is_gone_keeps_the_message_and_names_the_folder()
 /// A session made in another session's temporary folder (an agent's `mktemp -d` probe chat) whose
 /// folder is gone: acpmux never makes such a folder again, so a message to it is refused once,
 /// naming the folder and what to do, instead of being tried again every minute forever (Leo's
-/// cosmic-gray, 2026-11-23: five relayed messages to `first-turn-probe-claude-…`, whose folder in
+/// host-carbon, 2026-11-23: five relayed messages to `first-turn-probe-claude-…`, whose folder in
 /// `/tmp/acpmux-501/t/…` was gone, came back every minute; Leo: "you guys need migration steps and
 /// whatnot for cutting over things").
 // The sessions' temporary folders live under `/tmp/acpmux-<uid>`: unix only.
@@ -913,8 +913,8 @@ async fn a_session_whose_temporary_folder_is_gone_refuses_once_and_says_why() {
 }
 
 /// Coordinators name every lane `HOST/NAME`, the form other machines list it under. On the
-/// lane's own machine that name was `no_session` (on cosmic-gray, `acpmux info
-/// cosmic-gray/deputy-2` while `deputy-2` ran there), so a send from a coordinator on the same
+/// lane's own machine that name was `no_session` (on host-carbon, `acpmux info
+/// host-carbon/deputy-2` while `deputy-2` ran there), so a send from a coordinator on the same
 /// machine failed. This machine's own name in front of a local session's name finds it.
 #[tokio::test]
 async fn this_machines_own_name_in_front_of_a_session_name_finds_the_session() {
@@ -946,7 +946,7 @@ async fn this_machines_own_name_in_front_of_a_session_name_finds_the_session() {
     let longer = format!("{}/own-lanes", acpmux::pairing::machine_name());
     let e = c.call(method::MUX_INFO, json!({"sessionId": longer})).await.unwrap_err();
     assert!(e.contains("no session"), "{e}");
-    // The name in any case: a coordinator writes `Air-Blue` for `air-blue`.
+    // The name in any case: a coordinator writes `Host-Ace` for `host-ace`.
     let upper = format!("{}/own-lane", acpmux::pairing::machine_name().to_uppercase());
     let info = c.call(method::MUX_INFO, json!({"sessionId": upper})).await.unwrap();
     assert_eq!(info["sessionId"], id, "{info}");

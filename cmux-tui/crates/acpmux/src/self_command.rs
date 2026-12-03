@@ -56,7 +56,7 @@ impl SelfCommand {
     /// A command that runs subcommand `words` of this binary. For this
     /// process's own binary on Linux it execs `/proc/self/exe` with argv0
     /// `exe`, so a background-task runner, the router or an MCP server starts
-    /// after an update replaced the file (huge-blue, 2026-11-01: `bg_start`
+    /// after an update replaced the file (host-hill, 2026-11-01: `bg_start`
     /// failed with "start the task's runner: No such file or directory").
     pub fn command<S: AsRef<OsStr>>(&self, words: &[S]) -> std::process::Command {
         let program = self.program();

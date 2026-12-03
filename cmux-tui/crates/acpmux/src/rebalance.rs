@@ -3,8 +3,8 @@
 //! where each goes. Pure, so its tests judge every case without a daemon.
 //!
 //! Leo, 2026-11-24 22:40Z: "well we have infinite gcp/freestyle capabilities. plus our speedup
-//! optimizations. so". That day gcp-agent-lane-13 held 11 live sessions against a cap of 6 and
-//! gcp-agent-lane-8 21 against 6: admission (`hub/admission.rs`) only warns, and a session placed
+//! optimizations. so". That day box-agent-lane-13 held 11 live sessions against a cap of 6 and
+//! box-agent-lane-8 21 against 6: admission (`hub/admission.rs`) only warns, and a session placed
 //! well when it started stays where it started however full its host gets.
 //!
 //! A pass: this host's live sessions (`counts_live`: running, ready or waiting, not filler, a

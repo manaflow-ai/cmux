@@ -49,7 +49,7 @@ use crate::state::conversation_tabs_store::ConversationTabRecord;
 use crate::{Actor, SurfaceId};
 
 /// Sessions per page of the watch's list. 2786 sessions were 14.7 MB in
-/// one reply on cosmic-gray (2026-10-27), near acpmux's largest message.
+/// one reply on host-carbon (2026-10-27), near acpmux's largest message.
 const PAGE_SESSIONS: u64 = 500;
 /// How long a connection stays up after its list before the next reconnect
 /// starts again from the shortest delay.

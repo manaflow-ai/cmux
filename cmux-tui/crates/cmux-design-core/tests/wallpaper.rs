@@ -523,14 +523,14 @@ fn agent_glow_ranks_levels_and_picks_one_machine() {
     assert_eq!((calm.level, calm.machine.as_deref(), calm.opacity), (Level::Calm, None, 0.0));
     assert_eq!(glow::glow(&[agent("my-vm", Level::Calm)]), calm);
     let waiting =
-        glow::glow(&[agent("huge-blue", Level::Working), agent("my-vm", Level::NeedsYou)]);
+        glow::glow(&[agent("host-hill", Level::Working), agent("my-vm", Level::NeedsYou)]);
     assert_eq!(waiting.level, Level::NeedsYou);
     assert_eq!(waiting.machine.as_deref(), Some("my-vm"));
     assert_eq!(waiting.opacity, 1.0);
-    let working = glow::glow(&[agent("huge-blue", Level::Working)]);
-    assert_eq!(working.machine.as_deref(), Some("huge-blue"));
+    let working = glow::glow(&[agent("host-hill", Level::Working)]);
+    assert_eq!(working.machine.as_deref(), Some("host-hill"));
     assert!(working.opacity > 0.0 && working.opacity < 1.0);
-    let both = [agent("huge-blue", Level::NeedsYou), agent("my-vm", Level::NeedsYou)];
+    let both = [agent("host-hill", Level::NeedsYou), agent("my-vm", Level::NeedsYou)];
     let reversed = [both[1].clone(), both[0].clone()];
     assert_eq!(glow::glow(&both), glow::glow(&reversed));
 }

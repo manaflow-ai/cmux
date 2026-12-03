@@ -1,7 +1,7 @@
 //! A session's own temporary folder, its `TMPDIR`.
 //!
 //! Two sessions never share one, so one agent's cleanup cannot take another's
-//! files (huge-blue, 2026-10-21: two lanes picked the same `~/.cache` folder
+//! files (host-hill, 2026-10-21: two lanes picked the same `~/.cache` folder
 //! by name and one's `rm -rf` took the other's live scratch).
 //!
 //! The folder is `/tmp/acpmux-<uid>/t/<daemon>/<session id>`: the private
@@ -39,7 +39,7 @@
 //! it (cmux-next never scans processes, plans/cmux-next/pty-holder.md 4):
 //! the processes acpmux holds end with the session's close, as at a purge. A
 //! reopened session gets a new, empty folder at its
-//! agent's start (`make`). Nothing goes by age (gcp-agent-lane-14,
+//! agent's start (`make`). Nothing goes by age (box-agent-lane-14,
 //! 2026-11-24: 12.4 GiB of test scratch in 106 folders, 104 of them of
 //! sessions acpmux still listed, most of them closed).
 
@@ -118,7 +118,7 @@ pub(crate) fn per_user_base() -> PathBuf {
 /// `/private/tmp/...`). acpmux never makes a folder there again once it is gone: a session's own
 /// is made only at its agent's start, and anything an agent made inside one (a probe session's
 /// `mktemp -d` folder) is that agent's scratch. So a session whose folder is in here and gone
-/// never runs again (Leo's cosmic-gray, 2026-11-23: relayed messages to a probe chat whose
+/// never runs again (Leo's host-carbon, 2026-11-23: relayed messages to a probe chat whose
 /// folder an agent's scratch cleanup removed were tried again every minute, forever).
 ///
 /// With [`BASE_ENV`] set, a folder in the default `/tmp/acpmux-<uid>/t` (made before the base
@@ -248,7 +248,7 @@ pub(super) fn private_child(parent: &Path, name: &str, uid: u32) -> Option<PathB
 /// user's), the one every login shell on the machine has, as its
 /// `XDG_RUNTIME_DIR`; then `systemctl --user` reaches the user's manager
 /// and clients resolve their sockets where a person's shell there does
-/// (gcp-agent-lane-1, 2026-11-17: a daemon started with no runtime dir gave
+/// (box-agent-lane-1, 2026-11-17: a daemon started with no runtime dir gave
 /// every lane the shared `/tmp`, and two lanes' `/tmp/claude-<uid>/body.md`
 /// were one file). With no such dir the agent keeps the shared `TMPDIR`,
 /// and `CLAUDE_CODE_TMPDIR` (Claude Code's own temporary folder, and its
@@ -848,7 +848,7 @@ mod tests {
 
     #[test]
     fn linux_without_a_runtime_dir_gets_the_users_own() {
-        // gcp-agent-lane-1, 2026-11-17: a daemon with no runtime dir gave
+        // box-agent-lane-1, 2026-11-17: a daemon with no runtime dir gave
         // every lane the shared /tmp, so two lanes wrote one body.md.
         let dir = Path::new("/tmp/acpmux-1/t/0/s");
         let runtime = Path::new("/run/user/1");

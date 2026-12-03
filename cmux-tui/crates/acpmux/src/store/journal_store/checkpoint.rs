@@ -672,7 +672,7 @@ fn frozen_reason(why: &str) -> &[u8] {
 }
 
 /// A checkpoint that waited [`SEAL_WAIT`] for the journal to sync while its writer reported no
-/// failure: a slow disk (huge-blue, 2026-11-08: a 10.4 s fdatasync at 35-50% iowait). It is retried
+/// failure: a slow disk (host-hill, 2026-11-08: a 10.4 s fdatasync at 35-50% iowait). It is retried
 /// at the next checkpoint and never counts toward [`CHECKPOINT_FAILURES_TO_STOP`]: a slow disk
 /// makes the daemon slower, never makes it restart.
 #[derive(Debug)]

@@ -1,6 +1,6 @@
 //! A daemon whose home is gone stops. A test harness that made a temporary `ACPMUX_HOME`,
 //! started a daemon there and then removed the folder left that daemon running for days on
-//! deleted files (cosmic-gray, 2026-10-29: two nightly daemons under a removed Python `mkdtemp`
+//! deleted files (host-carbon, 2026-10-29: two nightly daemons under a removed Python `mkdtemp`
 //! home, one 8 days old); nothing could reach it, and a later command that recreated the folder
 //! found its lock free and started a second one. So the daemon watches the folders that hold
 //! its home, socket and lock, and shuts down normally once any of the three is no longer the

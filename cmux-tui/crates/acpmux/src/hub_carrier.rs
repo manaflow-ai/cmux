@@ -124,7 +124,7 @@ pub struct CarrierAnswer {
     /// Register: the keys this machine lets in.
     #[serde(default)]
     pub peers: Vec<String>,
-    /// Connect: the far machine's join name (`cmux16`), when the platform says
+    /// Connect: the far machine's join name (`mac-16`), when the platform says
     /// (cmux-platform#1917). It names machines the carrier lends from another team of the
     /// person, which this team's mesh address book never lists ([`Self::peer_host`] too).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -648,7 +648,7 @@ impl Default for Timings {
             // keepalive keeps it busy, and this lets go of a machine nobody dialed in an hour. At
             // 10 min every 15-minute NOW weft probe pass and every agent's occasional ssh to a
             // peer paid a whole new circuit (0.6 s p50, 0.86 s p95 measured 2026-11-24 from
-            // gcp-agent-lane-13) where a stream on the kept one costs 0.086 s p50: an idle kept
+            // box-agent-lane-13) where a stream on the kept one costs 0.086 s p50: an idle kept
             // circuit is one 30 s ping, so holding it an hour is cheap.
             kept_idle: Duration::from_secs(3600),
             // A relay that restarts is back in about a second (the registration's first retry);

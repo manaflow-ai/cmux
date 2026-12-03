@@ -56,7 +56,7 @@ fn a_running_queued_or_finished_chat_is_neither() {
     assert_eq!(of_row(&json!({})), None);
 }
 
-/// scw-1 2026-12-01 00:05Z, word for word: a route's 503 for an account whose refresh failed weeks ago.
+/// srv-1 2026-12-01 00:05Z, word for word: a route's 503 for an account whose refresh failed weeks ago.
 const ROUTE_SIGNED_OUT: &str = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: Your session has expired. Please log in again.: reauth required; recorded at 2026-11-14T23:16:37Z, url: http://100.89.225.106:31415/v1/responses";
 
 #[test]

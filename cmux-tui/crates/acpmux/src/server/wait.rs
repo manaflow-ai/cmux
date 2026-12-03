@@ -202,7 +202,7 @@ pub(super) async fn wait(
     let _open = OpenWait::new(&hub.open_waits);
     let deadline = timeout.map(|t| tokio::time::Instant::now() + t);
     // Only the chats it waits on: summarizing every chat on every record any chat logs
-    // kept huge-blue's daemon at 6 to 8 cores and 4.5 GB with 13 waits open (2026-10-22).
+    // kept host-hill's daemon at 6 to 8 cores and 4.5 GB with 13 waits open (2026-10-22).
     // Since when each chat's row has said its failed turn's retry is being decided.
     let mut deciding: HashMap<String, tokio::time::Instant> = HashMap::new();
     let mut evaluate = |hub: &Hub| -> (Vec<Value>, Vec<Value>) {

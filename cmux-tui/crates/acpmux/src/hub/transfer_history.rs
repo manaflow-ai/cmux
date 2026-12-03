@@ -660,7 +660,7 @@ impl Hub {
         // stored line is `serde_json`'s of the record, and so the bytes it writes) without
         // parsing its message; only the last line (its digest) and the ones `display_logged` may
         // change are parsed whole. Parsing every line into a `Value` was a whole core on a
-        // loaded host (cosmic-gray, 2026-11-28: the pack-grow thread, 1,079 of 1,846 samples in
+        // loaded host (host-carbon, 2026-11-28: the pack-grow thread, 1,079 of 1,846 samples in
         // `scan_lines` and its allocations).
         loop {
             let (mut seen, mut ended) = (0usize, true);

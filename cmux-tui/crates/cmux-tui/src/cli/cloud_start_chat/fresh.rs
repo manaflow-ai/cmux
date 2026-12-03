@@ -144,7 +144,7 @@ enum Seen {
     /// that hour carried. So it waits for that answer, read again every [`BOOT_EVERY`], within the same cap.
     Deleting,
     /// The list was not read (its read failed, it is not loaded yet, or it omits the machine and reports its own
-    /// last read failed): nothing says the machine is stuck. Production 2026-11-30 (cmux#69837, air-blue NIGHTLY
+    /// last read failed): nothing says the machine is stuck. Production 2026-11-30 (cmux#69837, host-ace NIGHTLY
     /// 0c52d57, 08:03Z to 14:06Z): the owner's Durable Object answered "overloaded", every read at the 90 s bound
     /// came back unread, and each run deleted two machines still provisioning and answered `cloud.machine_stuck`
     /// ("list unread"). It is read again every [`BOOT_EVERY`], within the same cap, like a machine still booting.

@@ -7,7 +7,7 @@ fn c(exe: &str, t: Option<u64>) -> Candidate {
 #[test]
 fn the_own_binary_wins_unless_an_install_is_strictly_newer() {
     let own = c("/Applications/cmux NIGHTLY.app/Contents/Resources/bin/acpmux", Some(200));
-    // The air-blue case: ~/.local/bin holds an older build; the restart keeps its own.
+    // The host-ace case: ~/.local/bin holds an older build; the restart keeps its own.
     let older = [c("/Users/u/.local/bin/acpmux", Some(100))];
     assert_eq!(choose(&own, &older).0, None);
     // A tie keeps the own binary.

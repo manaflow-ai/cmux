@@ -4,7 +4,7 @@
 //! time in between (the hub, the app, a measurement harness) is not time the
 //! handshake could run: nobody has sent the host anything yet.
 //!
-//! Measured 2026-11-19 on a wired LAN (cmux20 host, cmux17 viewer, UDP RTT
+//! Measured 2026-11-19 on a wired LAN (mac-20 host, mac-17 viewer, UDP RTT
 //! 0.7 ms): 4 of 6 connects failed with "the secure handshake timed out
 //! (heard 0)" on the viewer, the 2 others took 5-6 s through the harness's
 //! signaling. The host's link had already given up when the viewer's first

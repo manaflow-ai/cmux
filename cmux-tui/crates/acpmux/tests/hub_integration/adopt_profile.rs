@@ -1,5 +1,5 @@
 //! An adopted Claude Code chat keeps the profile that ran it. Leo, 2026-10-30: "that visibility
-//! into huge-blue guys was (and is?) pretty bad". Four deputies there had been started on the
+//! into host-hill guys was (and is?) pretty bad". Four deputies there had been started on the
 //! `claude-sr2` profile (`sr2 claude2`: compaction capped, accounts rotated) and came back as
 //! plain `claude`, carrying 290-330k of context per call. Every Claude Code profile reads the
 //! one Claude store, but adopt went by the profile's family: it refused a `claude-sr2` adopt
@@ -11,7 +11,7 @@ use acpmux::adopt::HarnessHomes;
 use acpmux::server::{Origin, serve_connection_with};
 
 /// Two Claude Code profiles over one Claude store (`CLAUDE_CONFIG_DIR`, as Claude Code lays it
-/// out): `claude` and `claude-sr2`, a profile of its own family, as huge-blue's is.
+/// out): `claude` and `claude-sr2`, a profile of its own family, as host-hill's is.
 fn two_claude_profiles(config_dir: &std::path::Path, mode: StoreMode) -> Config {
     let fake = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_claude.py");
     let profile = |family: Option<&str>| HarnessProfile {

@@ -189,7 +189,7 @@ async fn a_draft_and_a_name_are_answered_before_their_sync_and_survive_a_kill() 
 /// acknowledged change (a prompt) syncs only its own records. Before, they waited for that change
 /// or the stream sync delay (1 s): after the perf bench's 200 drafts and names, the first prompt's
 /// sync carried 316 records, 1.17 MB, and took 7.3 ms against 2.2-2.5 ms for its own 319 bytes
-/// (job 01189fd6, aws-m4pro-8: `light.op.prompt_accepted` p95 2.0 -> 3.2 ms, max 3.6 -> 7.4 ms).
+/// (job 01189fd6, mac-m4pro-8: `light.op.prompt_accepted` p95 2.0 -> 3.2 ms, max 3.6 -> 7.4 ms).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn kept_changes_are_synced_in_idle_time_before_the_next_acked_change() {
     let home = tempfile::tempdir().unwrap_or_else(|e| panic!("tempdir: {e}"));
@@ -347,7 +347,7 @@ async fn a_change_a_client_waits_for_does_not_wait_out_the_group_window() {
     );
 }
 
-/// huge-blue, 2026-11-08: a saturated disk (35-50% iowait, a 10.4 s fdatasync) made a reply wait
+/// host-hill, 2026-11-08: a saturated disk (35-50% iowait, a 10.4 s fdatasync) made a reply wait
 /// past the stall limit, and the daemon stopped for a restart 8 times in 3 hours; every session
 /// start meanwhile failed with "acpmux is shutting down". A journal that is only slow (each sync
 /// takes ten stall limits, and none fails) must not ask the daemon to stop: the reply waits and

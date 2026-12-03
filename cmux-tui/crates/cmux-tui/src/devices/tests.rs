@@ -101,7 +101,7 @@ fn sources() -> Sources {
         }),
         ssh_hosts: Vec::new(),
         joined: json!([
-            {"kind": "joined", "id": "m_lane3", "name": "lane-vm-3", "state": "online",
+            {"kind": "joined", "id": "m_lane3", "name": "work-vm-3", "state": "online",
              "platform": "linux", "createdAt": "2026-10-29T03:00:00Z"},
             {"kind": "joined", "id": "m_quiet", "name": "quiet-box", "state": "offline"},
             {"kind": "joined", "id": "m_gone", "name": "gone-box", "state": "revoked"}
@@ -331,14 +331,14 @@ fn available_lists_online_network_computers_that_are_not_devices_mine_first() {
     assert_eq!(names, vec!["studio", "build-box"]);
 }
 
-/// hq#11835 row 12: on Leo's air-blue, cmux16 (a peer joined over the mesh, `url: null`) was
+/// hq#11835 row 12: on Leo's host-ace, mac-16 (a peer joined over the mesh, `url: null`) was
 /// "connected" under Devices and again under "Not added yet" with a `cmux device add` line.
 /// A record with no address takes its network node by name: a URL-less peer, a joined
 /// machine and a paired computer each keep their node out of `available` and get its reach.
 #[test]
 fn a_device_with_no_address_takes_its_network_node_by_name() {
     let mut more = nodes();
-    for name in ["mesh-mac", "lane-vm-3", "leo-mbp"] {
+    for name in ["mesh-mac", "work-vm-3", "leo-mbp"] {
         more.push(NetworkNode {
             name: name.into(),
             dns_name: format!("{name}.tail1234.ts.net"),
@@ -357,7 +357,7 @@ fn a_device_with_no_address_takes_its_network_node_by_name() {
     assert_eq!(names, vec!["build-box"], "{:#?}", listing.available);
     for (id, address) in [
         ("peer:mesh-mac", "mesh-mac.tail1234.ts.net"),
-        ("joined:m_lane3", "lane-vm-3.tail1234.ts.net"),
+        ("joined:m_lane3", "work-vm-3.tail1234.ts.net"),
         ("paired:dv_leo", "leo-mbp.tail1234.ts.net"),
     ] {
         let row = device(&listing, id);
@@ -583,7 +583,7 @@ fn the_add_command_quotes_an_alias_a_shell_would_read() {
 fn a_joined_machine_is_a_computer_that_runs_agents_and_its_remove_revokes_it() {
     let listing = listing();
     let lane = device(&listing, "joined:m_lane3");
-    assert_eq!(lane.name, "lane-vm-3");
+    assert_eq!(lane.name, "work-vm-3");
     assert_eq!(lane.kind, Kind::Computer);
     assert_eq!(lane.roles, vec![Role::RunsAgents]);
     assert_eq!(lane.state, State::Connected);
@@ -595,11 +595,11 @@ fn a_joined_machine_is_a_computer_that_runs_agents_and_its_remove_revokes_it() {
         listing.devices.iter().all(|d| d.id != "joined:m_gone"),
         "a revoked machine is not a device"
     );
-    assert_eq!(model::find(&listing, "lane-vm-3").map(|d| d.id.as_str()), Some("joined:m_lane3"));
+    assert_eq!(model::find(&listing, "work-vm-3").map(|d| d.id.as_str()), Some("joined:m_lane3"));
     let steps = removal::plan(lane);
     assert_eq!(steps.len(), 1);
     assert_eq!(steps[0].args, vec!["machine", "revoke", "m_lane3", "--yes", "--json"]);
-    assert!(steps[0].what.contains("lane-vm-3"), "{:?}", steps[0].what);
+    assert!(steps[0].what.contains("work-vm-3"), "{:?}", steps[0].what);
 }
 
 #[test]
@@ -669,7 +669,7 @@ fn removed_joined_machines_leave_the_list_and_revoked_ones_stay() {
     let ids = removed::ids_in(dir.path());
     assert_eq!(ids.len(), 1, "recorded once");
     let rows = vec![
-        json!({"kind": "joined", "id": "m_1", "name": "lane-vm-3", "state": "revoked"}),
+        json!({"kind": "joined", "id": "m_1", "name": "work-vm-3", "state": "revoked"}),
         json!({"kind": "joined", "id": "m_2", "name": "build-box", "state": "revoked"}),
         json!({"kind": "joined", "name": "no id"}),
     ];

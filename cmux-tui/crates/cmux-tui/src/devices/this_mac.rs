@@ -6,7 +6,7 @@
 //! The far machine's join already grants the person's own machines (`controlFrom: sameUser`,
 //! acpmux `cli/cloud_join.rs`). A grant reaches only a machine on the mesh: a Mac that never
 //! joined the hub has no mesh, and `cmux chat --on NAME` answered "mesh enqueue key ...; error
-//! runtime" (Door A timing run, huge-blue/doora-timing, 2026-11-16). So the add makes sure this
+//! runtime" (Door A timing run, host-hill/doora-timing, 2026-11-16). So the add makes sure this
 //! Mac is on the mesh as the same person, with what signing in to the app already does:
 //! `acpmux machine enroll-self` (`cli/cloud_join/enroll.rs`), with the person's access token on
 //! stdin and the person it names. A Mac signing in already enrolled answers `alreadyJoined` and
@@ -194,7 +194,7 @@ const LISTED_EVERY: Duration = Duration::from_millis(1000);
 /// The names the hub's mesh may list the machine `name` by, in the order `cmux chat --on NAME`
 /// tries them (`cli/chat_start/joined.rs` `machine`): the name it joined with, which a current
 /// acpmux heartbeats with, then the host name it reported, which an acpmux released before that
-/// heartbeats with (Door A timing run, huge-blue/doora-timing, 2026-11-16: the VM installs the
+/// heartbeats with (Door A timing run, host-hill/doora-timing, 2026-11-16: the VM installs the
 /// released acpmux, so `doora-vm-1` was on the mesh as `ubuntu` and the add waited out its 20 s).
 pub(crate) fn mesh_names<'a>(name: &'a str, hostname: Option<&'a str>) -> Vec<&'a str> {
     let mut names = vec![name];

@@ -1,5 +1,5 @@
 //! A daemon that accepts and never answers ends a call within the client bound, with the error
-//! naming it (cmux16, 2026-11-29: 515 `acpmux --json ls` behind wedged pid 59317).
+//! naming it (mac-16, 2026-11-29: 515 `acpmux --json ls` behind wedged pid 59317).
 
 use super::*;
 use crate::client::Client;

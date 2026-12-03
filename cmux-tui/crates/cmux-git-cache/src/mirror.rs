@@ -955,7 +955,7 @@ impl Mirrors {
     /// drops the `.keep` it left on them; returns how many tips. `git fetch` writes the whole pack
     /// and its `fetch-pack` keep before it checks connectivity and writes the refs; a fill killed
     /// between the two (`FILL_TIMEOUT`) left a complete pack no ref named, so the next fill had no
-    /// haves and downloaded the whole repository again, beside it. gcp-agent-lane-4, 2026-11-27:
+    /// haves and downloaded the whole repository again, beside it. box-agent-lane-4, 2026-11-27:
     /// manaflow-ai/cmux's first fill wrote its 17.4 GB pack at 21:37, timed out at 21:43 with 0
     /// refs, and the 22:53 fill was writing the same 17 GB again (the lane at 92% used). Run only
     /// under the mirror's lock, where no fetch of the cache runs, so every such keep is stale.
@@ -1076,7 +1076,7 @@ impl Mirrors {
 
     /// Rewrites the mirror's packs as `plan` says, under the mirror's lock (the caller holds it
     /// and the keep lock): no fetch, keep or fill runs beside it, so none of their failures can
-    /// clear the repack's `.tmp-*` pack mid-write. gcp-codex-lane-5, 2026-11-28 13:33: the only
+    /// clear the repack's `.tmp-*` pack mid-write. box-codex-lane-5, 2026-11-28 13:33: the only
     /// repack, spawned beside serving after the first fill, failed "unable to rename temporary
     /// file" and never ran again, and the mirror grew to 73 packs, 20.6 GiB.
     async fn consolidate(dir: &Path, plan: Consolidate) {
@@ -1115,7 +1115,7 @@ impl Mirrors {
 }
 
 /// How a filled mirror's packs are rewritten after a fill. Every fill of a filled mirror adds
-/// one increment pack (gcp-codex-lane-5, 2026-11-28: 72 in 8 hours, 3.5 GiB beside the 17 GiB
+/// one increment pack (box-codex-lane-5, 2026-11-28: 72 in 8 hours, 3.5 GiB beside the 17 GiB
 /// pack), and `gc.auto=0` means git never rolls them up; a whole kept or refetched clone adds
 /// the repository again (fs-agent-lane-20: 77.7 GB for a 17 GiB repository).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1232,7 +1232,7 @@ mod tests {
         assert_eq!(consolidation(&[17 * G]), Consolidate::None);
         // A few increments beside the big pack wait.
         assert_eq!(consolidation(&[17 * G, 50 * M, 8 * M, 115 * M]), Consolidate::None);
-        // gcp-codex-lane-5, 2026-11-28: 72 increments, 3.5 GiB, beside the 17 GiB pack.
+        // box-codex-lane-5, 2026-11-28: 72 increments, 3.5 GiB, beside the 17 GiB pack.
         let mut lane5 = vec![17 * G];
         lane5.extend(std::iter::repeat_n(50 * M, 72));
         assert_eq!(consolidation(&lane5), Consolidate::Geometric);
@@ -1507,7 +1507,7 @@ mod tests {
         names
     }
 
-    /// gcp-agent-lane-4, 2026-11-27: a fill timed out after its fetch wrote the whole pack and
+    /// box-agent-lane-4, 2026-11-27: a fill timed out after its fetch wrote the whole pack and
     /// before it wrote a ref, and the next fill downloaded the whole repository again.
     #[tokio::test]
     async fn a_pack_a_cut_fill_finished_is_named_so_the_next_fill_fetches_only_the_rest() {

@@ -8,7 +8,7 @@
 //! An app update moves the bundle that every running host was started from: nightly-update swaps
 //! `/Applications/cmux NIGHTLY.app` and keeps the old bundle in its backup folder, so each host
 //! (and the MCP servers under its harness) then runs the old file from the backup while the path
-//! it was started as (its argv0) now names the new one. On cosmic-gray (2026-11-04) 46 such
+//! it was started as (its argv0) now names the new one. On host-carbon (2026-11-04) 46 such
 //! processes outlived the update by hours, and a Chief refuses an acpmux peer that runs from
 //! outside the installed app. Leo, on "If an old chat acts oddly, restarting that chat fixes
 //! it": "Surely we can do things gracefully and efficiently/effectively".

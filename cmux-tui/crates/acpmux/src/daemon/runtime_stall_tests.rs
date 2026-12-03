@@ -80,7 +80,7 @@ fn stall_threshold_sits_under_the_waiters_replace() {
     assert!(CHECK_EVERY < STALL);
 }
 
-/// An idle daemon's stall watch wakes it at most about once a second in all (cmux20-bench,
+/// An idle daemon's stall watch wakes it at most about once a second in all (mac-20-bench,
 /// 2026-11-28: the idle acpmux daemon at 11.4 wakeups/s against a 1.0/s budget; this watch's 2/s
 /// beat and 1/s check were 3 of them). The serve loop's tick (`hung_holder::BEAT_EVERY`) is
 /// the runtime's beat once it serves, and the check comes each 2.5 s: a stall is still seen
@@ -130,7 +130,7 @@ fn a_parked_runtimes_rest_is_neither_late_nor_a_stall() {
 }
 
 /// A rest that ends at its bound, every worker still parked, is a runtime that ran every task it
-/// had: the beat is now (cmux20-bench, 2026-11-29: the beat stayed at the last park, so each
+/// had: the beat is now (mac-20-bench, 2026-11-29: the beat stayed at the last park, so each
 /// 30 s rest bound read as a 30 s stall, logged a WARN and ran `sample` on an idle daemon).
 #[test]
 fn a_rest_that_ends_at_its_bound_on_a_parked_runtime_beats() {
@@ -385,7 +385,7 @@ fn the_linux_capture_waits_on_no_home_write_lock() {
     assert!(std::fs::read_to_string(&file).unwrap().contains("tid="));
 }
 
-/// cmux16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
+/// mac-16, 2026-11-29: a daemon wedged on one std mutex ran 22 hours, its stall logged and nothing
 /// ended it. A stall held to the exit's bound is [`Step::Wedged`], with a capture of its own.
 #[test]
 fn a_stall_held_to_the_exit_bound_is_a_wedge() {

@@ -177,7 +177,7 @@ where
 /// (`server/mesh_relay.rs` `heartbeat_every`, 30 s) and a step. The hub lists a daemon only from
 /// its live heartbeat, so a daemon whose beat is late, or whose hub link is reconnecting, is
 /// briefly unknown to it though it is up. Before this the first such answer failed the move at
-/// once: gcp-agent-lane-21's moves to hetzner-2 on 2026-11-30 17:03..17:44Z failed 12 of 48 so
+/// once: box-agent-lane-21's moves to machine-2 on 2026-11-30 17:03..17:44Z failed 12 of 48 so
 /// while the other 35 landed, each leaving its chat frozen for the move's lease.
 pub const UNLISTED_RIDE: Duration = Duration::from_secs(65);
 

@@ -35,7 +35,7 @@
 //! capture's own time is not read as the process not running: all 17 "this whole process did not
 //! run" lines that day came right after a capture that took 5 to 87 s on the slow disk.
 //!
-//! On 2026-11-29 a daemon on cmux16 sat 22 hours at 0% CPU with every worker on one std mutex
+//! On 2026-11-29 a daemon on mac-16 sat 22 hours at 0% CPU with every worker on one std mutex
 //! (a `Session::inbox_load` re-entry), and nothing ended it: Leo, "anyways it mostly just doesnt
 //! load". A recorder alone leaves a wedge running until a person kills it. So a stall still going
 //! at [`STALL_EXIT`] (`ACPMUX_STALL_EXIT_SECS` overrides it, `off` or `0` turns it off) is taken
@@ -46,7 +46,7 @@
 //! bound only logs.
 //!
 //! On 2026-11-28 the daemon's own beat, a task each 500 ms, and this check each second woke an
-//! idle daemon about 3 times a second (cmux20-bench: 11.4 wakeups/s against a 1.0/s budget, with
+//! idle daemon about 3 times a second (mac-20-bench: 11.4 wakeups/s against a 1.0/s budget, with
 //! the home watch's wakes for the beat file). An idle runtime has nothing to stall on: while every
 //! worker is parked the watch thread sleeps until one unparks ([`unparked`]), and it sends a
 //! probe task only when the workers stay awake and none parks for a check (a saturated runtime),
@@ -400,7 +400,7 @@ fn act(runtime: &tokio::runtime::Handle, dir: &Path, step: Step) {
 }
 
 /// Debug builds only: with `ACPMUX_TEST_WEDGE_RUNTIME` set, once the file `test-wedge` appears in
-/// the home every worker blocks on one std mutex no one gives back, as on cmux16 on 2026-11-29
+/// the home every worker blocks on one std mutex no one gives back, as on mac-16 on 2026-11-29
 /// (`tests/runtime_wedge.rs`). Release builds have no seam.
 #[cfg(debug_assertions)]
 fn test_wedge(runtime: &tokio::runtime::Handle) {

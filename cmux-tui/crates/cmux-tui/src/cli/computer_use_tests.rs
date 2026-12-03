@@ -412,15 +412,15 @@ fn request(text: &str) -> Request {
 fn machine_after_the_command_reaches_the_command() {
     // The global option used to swallow these, so the call ran on this machine.
     assert_eq!(
-        request("computer-use status --machine cmux16"),
-        Request::Call { tool: "status".into(), args: json!({}), machine: Some("cmux16".into()) }
+        request("computer-use status --machine mac-16"),
+        Request::Call { tool: "status".into(), args: json!({}), machine: Some("mac-16".into()) }
     );
     assert_eq!(
-        request("computer-use call list_windows --machine air-blue"),
+        request("computer-use call list_windows --machine host-ace"),
         Request::Call {
             tool: "list_windows".into(),
             args: json!({}),
-            machine: Some("air-blue".into())
+            machine: Some("host-ace".into())
         }
     );
     assert_eq!(

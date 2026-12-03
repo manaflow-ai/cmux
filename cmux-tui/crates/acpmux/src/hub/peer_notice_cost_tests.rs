@@ -1,6 +1,6 @@
 #![cfg(acpmux_tests_hub)]
 //! What peer rows cost the daemon as they grow. A Mac linked to 43 peers that list 8,044 rows
-//! sat at 77-105% of a core (cosmic-gray, 2026-11-02): each `_acpmux/resolve` (every lifecycle
+//! sat at 77-105% of a core (host-carbon, 2026-11-02): each `_acpmux/resolve` (every lifecycle
 //! command names its session through it) copied and sorted every row, and each streamed record
 //! of a peer's session (`session/update`, `_acpmux/event`), `session_changed` and ask check walked
 //! every peer's rows to find its own. A notice reads only its own peer's rows, and a resolve

@@ -238,14 +238,14 @@ fn which_tab_an_agent_link_opens() {
 #[test]
 fn a_footer_link_is_the_agent_link_it_names() {
     let link = agent_web(
-        "https://cmux.com/deeplink/agent?harness=claude&session=01a18a35-b23b-7b61-9798-dba14474a974&host=cosmic-gray",
+        "https://cmux.com/deeplink/agent?harness=claude&session=01a18a35-b23b-7b61-9798-dba14474a974&host=host-carbon",
     )
     .unwrap();
     assert_eq!(link.target, agent("claude", "01a18a35-b23b-7b61-9798-dba14474a974"));
-    assert_eq!(link.host_hint.as_deref(), Some("cosmic-gray"));
+    assert_eq!(link.host_hint.as_deref(), Some("host-carbon"));
     assert_eq!(
         link.url("cmux").as_deref(),
-        Some("cmux://agent/claude/01a18a35-b23b-7b61-9798-dba14474a974?host=cosmic-gray")
+        Some("cmux://agent/claude/01a18a35-b23b-7b61-9798-dba14474a974?host=host-carbon")
     );
     for text in [
         "https://www.cmux.com/deeplink/agent/?harness=codex&session=s:1",
@@ -261,7 +261,7 @@ fn a_footer_link_is_the_agent_link_it_names() {
 
 #[test]
 fn a_web_link_with_no_harness_names_its_session_id() {
-    let url = "https://cmux.com/deeplink/agent?session=01a19f86-e54b-78b3-9911-4326190bc1aa&host=cosmic-gray";
+    let url = "https://cmux.com/deeplink/agent?session=01a19f86-e54b-78b3-9911-4326190bc1aa&host=host-carbon";
     assert_eq!(agent_web(url), None);
     assert_eq!(agent_web_session(url).as_deref(), Some("01a19f86-e54b-78b3-9911-4326190bc1aa"));
     assert_eq!(
@@ -638,10 +638,10 @@ fn every_vector_reads_and_writes_back_as_the_schema_says() {
 
 #[test]
 fn a_message_link_names_the_message() {
-    let text = "cmux://agent/claude/e8f63fd9-94e8-4878-bcd4-704659aba1f2?host=cosmic-gray&message=5cf944c9-b816-486a-a3aa-c89b3faea35f";
+    let text = "cmux://agent/claude/e8f63fd9-94e8-4878-bcd4-704659aba1f2?host=host-carbon&message=5cf944c9-b816-486a-a3aa-c89b3faea35f";
     let link = parse(text, "cmux").unwrap();
     assert_eq!(link.target, agent("claude", "e8f63fd9-94e8-4878-bcd4-704659aba1f2"));
-    assert_eq!(link.host_hint.as_deref(), Some("cosmic-gray"));
+    assert_eq!(link.host_hint.as_deref(), Some("host-carbon"));
     assert_eq!(link.message.as_deref(), Some("5cf944c9-b816-486a-a3aa-c89b3faea35f"));
     assert_eq!(link.name_hint, None);
     assert_eq!(link.url("cmux").as_deref(), Some(text));

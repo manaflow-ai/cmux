@@ -5,7 +5,7 @@
 //! the default `KillMode=control-group` (a hand-written unit, a `systemd-run`
 //! one) a daemon restart then sent SIGTERM to every agent host, and a
 //! `MemoryHigh` on the unit throttled the daemon for its agents' memory: on
-//! huge-blue it stopped answering for 37 minutes. So the daemon moves each
+//! host-hill it stopped answering for 37 minutes. So the daemon moves each
 //! host it starts into its own transient scope
 //! `acpmux-agent-host-<pid>-<tag>.scope` in [`HOST_SLICE`] of the same user
 //! manager ([`place`]), within the start budget and before the host gets its

@@ -3,8 +3,8 @@
 //! A master that ends without unlinking its socket (it was killed, the box rebooted, the
 //! network dropped and ServerAlive ended it hard) leaves the file. ssh unlinks a stale socket
 //! only when that same destination is dialed again, so a host the daemon no longer dials keeps
-//! its file indefinitely. cosmic-gray, 2026-11-27: 132 socket files for 48 live masters (Leo,
-//! lw#12615: "cosmic-gray has been bricked since 4am ... every coordinator on it times out").
+//! its file indefinitely. host-carbon, 2026-11-27: 132 socket files for 48 live masters (Leo,
+//! lw#12615: "host-carbon has been bricked since 4am ... every coordinator on it times out").
 //!
 //! [`sweep`] removes only sockets in that directory that refuse a connect, the same test ssh uses
 //! before it unlinks one. A live master accepts, so it is kept. A socket mid-bind has nothing in

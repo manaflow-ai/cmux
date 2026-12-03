@@ -2,7 +2,7 @@
 //! also like the way it just loads in the subagent stuff instantly :(" / "as in i want ours to
 //! load fast too :(").
 //!
-//! A Claude Code transcript can be hundreds of megabytes (one on cosmic-gray was 739 MB). Adopting
+//! A Claude Code transcript can be hundreds of megabytes (one on host-carbon was 739 MB). Adopting
 //! or watching one read its newest 64 MiB and parsed every line of it before the chat showed
 //! anything. A page here reads backwards from an offset in 1 MiB steps and stops once it holds
 //! [`PAGE_TURNS`] prompts, or once it has read [`PAGE_BYTES`] and holds one; it never reads more

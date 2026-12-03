@@ -1,6 +1,6 @@
 //! What each chat's harness spends and holds (`SessionSummary.usageStats`), read
 //! from the harness's own records (Leo, 2026-10-30: "that visibility into
-//! huge-blue guys was (and is?) pretty bad i feel like we can make more
+//! host-hill guys was (and is?) pretty bad i feel like we can make more
 //! improvements to acpmux/cmux-next"): four deputies ran plain Claude Code with
 //! no autocompact cap for hours, at 290-330k tokens of context a call and 67-90
 //! subagents each, and nothing in acpmux showed it.

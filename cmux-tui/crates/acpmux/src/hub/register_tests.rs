@@ -218,11 +218,11 @@ fn a_register_code_is_taken_once_and_only_from_its_own_process() {
 #[test]
 fn an_automatic_code_says_why_it_came_and_where_replies_go() {
     let by = "pid 51151 (`acpmux send coordinator hi`)".to_owned();
-    let send = Why::Send { host: "cosmic-gray".into(), by: by.clone() };
+    let send = Why::Send { host: "host-carbon".into(), by: by.clone() };
     let text = code_text("claude-desktop-03214b87", "c0de", &send);
     assert!(text.contains("its receiver cannot answer you"), "{text}");
     assert!(text.contains("acpmux register claude-desktop-03214b87 --code c0de"), "{text}");
-    assert!(text.contains("replies reach cosmic-gray/claude-desktop-03214b87"), "{text}");
+    assert!(text.contains("replies reach host-carbon/claude-desktop-03214b87"), "{text}");
     assert!(text.contains(&by), "names the process that sent: {text}");
     assert!(text.contains("no other code on its own"), "{text}");
     // A typed `register` a script ran: who asked, what the name does, the one command.

@@ -24,7 +24,7 @@
 //!
 //! A running agent turn does not hold it: Leo's agents are always mid-turn, so
 //! that hold would never let it fire, and the turn runs in the daemon, which
-//! the app relaunch leaves running (Leo, 2026-11-22: "cosmic-gray was supposed
+//! the app relaunch leaves running (Leo, 2026-11-22: "host-carbon was supposed
 //! to auto-update when i was away from the keyboard. like, auto be de facto
 //! able to click the restart button"). The relaunched app reattaches to it.
 //!

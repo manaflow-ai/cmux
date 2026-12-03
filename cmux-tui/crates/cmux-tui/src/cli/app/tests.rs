@@ -681,7 +681,7 @@ fn action_run_maps_flags_to_target_and_arguments() {
 #[test]
 fn both_agent_tab_command_forms_forward_the_peer_host() {
     for words in [
-        vec!["agent", "open-tab", "session-id", "--target", "pane_0123", "--host", "cmux16"],
+        vec!["agent", "open-tab", "session-id", "--target", "pane_0123", "--host", "mac-16"],
         vec![
             "action",
             "run",
@@ -691,12 +691,12 @@ fn both_agent_tab_command_forms_forward_the_peer_host() {
             "--session",
             "session-id",
             "--host",
-            "cmux16",
+            "mac-16",
         ],
     ] {
         let (_, params) = call(parse(&args(&words)).unwrap().unwrap());
         assert_eq!(params["target"], "pane_0123");
-        assert_eq!(params["args"], json!({"session": "session-id", "host": "cmux16"}));
+        assert_eq!(params["args"], json!({"session": "session-id", "host": "mac-16"}));
     }
 }
 

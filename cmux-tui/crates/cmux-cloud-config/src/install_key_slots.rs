@@ -6,7 +6,7 @@
 //! A key is the account (`install-key-<16 hex>`, generation 1) or a later generation of it
 //! (`install-key-<16 hex>.<n>`, n from 2). The newest generation present is the key.
 //!
-//! Why generations (probe cloud-signed-in-after-update-production, cmux24, 2026-11-15T04:06Z
+//! Why generations (probe cloud-signed-in-after-update-production, mac-24, 2026-11-15T04:06Z
 //! and 04:49Z): the blob is a login (file) Keychain item, and there another build of the same
 //! bundle id may read an item but not delete it. Build 4366880343301 read the key build
 //! 4367130096301 made, its owner answered the key was already registered, and the rotation's

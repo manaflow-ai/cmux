@@ -351,8 +351,8 @@ async fn inbox_reader_live_haiku() {
     hub.begin_startup(true);
     hub.finish_startup().await;
     let text = "lane cap status 15:40Z\ngcp-agent-lane-2: 7/8 lanes busy, load 11.2\n\
-                gcp-agent-lane-6: 8/8 busy, queue 3 (oldest 6 min)\nhuge-blue: deploys tail clean\n\
-                No action unless gcp-agent-lane-6's queue passes 10 min.";
+                box-agent-lane-6: 8/8 busy, queue 3 (oldest 6 min)\nhuge-blue: deploys tail clean\n\
+                No action unless box-agent-lane-6's queue passes 10 min.";
     let mut took = Vec::new();
     for _ in 0..8 {
         let prompt = read_prompt(Some("coordinate the fleet's lanes"), "lane-cap-watch", text);

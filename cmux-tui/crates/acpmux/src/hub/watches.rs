@@ -549,7 +549,7 @@ fn watch_of(d: &Delivery) -> Option<&str> {
 //
 // A wake that failed past its day (`Delivery::past_retry_window`) is settled too: the outbox
 // bounced it once, and sent again it fails at once. Queued again on every reconcile, four watch
-// wakes on huge-blue failed and bounced 6,333 times over 16 days (3,146 of the 3,703 failures
+// wakes on host-hill failed and bounced 6,333 times over 16 days (3,146 of the 3,703 failures
 // `acpmux ls` counted in 36 h), each "oldest waiting 1383760 s".
 fn drain(hub: &Arc<Hub>, retry: bool) {
     let pending = hub.watches.inner.lock().unwrap_or_else(|e| e.into_inner()).saved.pending.clone();

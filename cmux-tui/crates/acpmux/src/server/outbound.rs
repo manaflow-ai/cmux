@@ -28,7 +28,7 @@
 //! client reads the list again from its cursor (webviews `resyncAfterLag`, cmux-tui-core
 //! `agent_chat_notices.rs`, `AgentTurnStateFeed`). Every other line keeps its order. Only a
 //! pass that frees at least a quarter of the bound counts, so each pass is paid for by the bytes
-//! queued since the last, and a queue that still does not fit ends as before. On cosmic-gray,
+//! queued since the last, and a queue that still does not fit ends as before. On host-carbon,
 //! 2026-11-22, the app's watchers (`cmux-tui-agent-chat-notices`, `cmux-next-turn-states`) reached
 //! 64 MiB of rows of up to 82 KB each and were cut ten times in six minutes around Leo's chat
 //! pane showing "reconnecting".
@@ -191,7 +191,7 @@ pub(super) enum Row {
 
 /// The bytes every connection's queue may hold together. Each connection alone may hold
 /// [`OUTBOUND_BYTE_BOUND`], so a host with a few hundred readers (agents' CLIs, the app, peers)
-/// could hold tens of GB before any one bound tripped: huge-blue's daemon reached 16.5 GB and
+/// could hold tens of GB before any one bound tripped: host-hill's daemon reached 16.5 GB and
 /// stopped answering (2026-11-20). A connection over [`FAIR_SHARE`] whose reader took nothing for
 /// [`READER_STALL`] ends at its next line, whatever the total, as its own bound would; one under
 /// it is still served, so a cheap read's answer always goes out. Waiting for the total to pass
@@ -212,7 +212,7 @@ pub(super) const FAIR_SHARE: usize = 4 << 20;
 pub(super) const STALLED_SHARE: usize = 256 << 10;
 /// How long a reader over [`FAIR_SHARE`] may take nothing before it is ended.
 /// One that is taking lines is slow, not stuck, and keeps its connection up to its own bound: on
-/// cosmic-gray the cut fell on the app's coordinator chats mid-replay, each cut cost a re-attach of
+/// host-carbon the cut fell on the app's coordinator chats mid-replay, each cut cost a re-attach of
 /// the whole chat (99 s for the largest), and the re-attach queued the same bytes again
 /// (cmuxterm-hq `docs/handbook/gui-chat-loses-its-agent-session.md`).
 pub(super) const READER_STALL: Duration = Duration::from_secs(10);
@@ -698,7 +698,7 @@ impl Outbound {
     /// only its own bound and its list notices' shedding bound what it holds. Its "took nothing
     /// for 10 s" is a slow link, not a reader that never reads: Leo's iPhone, on its first load of
     /// the chat list over a relay, was cut at 18 MB and again at 4 MB and never connected
-    /// (cosmic-gray, 2026-11-30 19:40Z and 19:53Z, "ios not connceting right now"). The stall rule
+    /// (host-carbon, 2026-11-30 19:40Z and 19:53Z, "ios not connceting right now"). The stall rule
     /// is for the hundreds of local readers that never read (duress bigchat leg); network readers
     /// are few.
     pub(super) fn set_network(&self, network: bool) {

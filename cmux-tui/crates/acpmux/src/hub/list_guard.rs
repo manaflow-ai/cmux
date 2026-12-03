@@ -533,7 +533,7 @@ pub(crate) fn bounded<R: PageRow, T: AsRef<str>>(
 /// [`LINE_ROOM`], so the reply line is made in it (`server/list_reply.rs` `reply_line_in`).
 /// A page is megabytes: growing it by doubling, then copying it into its line, left three or
 /// four freed blocks of megabytes per page, which macOS's allocator keeps (270 MB of
-/// "Malloc Large (empty)" after 40 `ls` of 3000 rows, aws-m4pro-2, 2026-11-11).
+/// "Malloc Large (empty)" after 40 `ls` of 3000 rows, mac-m4pro-2, 2026-11-11).
 pub(crate) fn page_text<R: AsRef<str>>(next: Option<String>, rows: &[R]) -> String {
     const CURSOR: &str = "\"nextCursor\":";
     const SESSIONS: &str = "\"sessions\":[";

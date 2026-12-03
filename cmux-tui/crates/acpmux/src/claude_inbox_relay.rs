@@ -9,7 +9,7 @@
 //! (`selfSent`) and runs; when the walk succeeds without finding it (the acpmux daemon, which no
 //! Claude Code session starts), the message is held. When the walk cannot be made, a connection
 //! opened with the session's own token (`CLAUDE_CODE_MESSAGING_TOKEN`, which `acpmux register`
-//! hands over) runs. So the daemon's own deliveries ran or were held by a race: on cosmic-gray,
+//! hands over) runs. So the daemon's own deliveries ran or were held by a race: on host-carbon,
 //! 2026-11-13..21, 6,819 acpmux deliveries arrived `selfSent` and 394 into bypass sessions did
 //! not (33 the walk proved were the daemon's, 361 from one desktop chat with no peer pid).
 //!

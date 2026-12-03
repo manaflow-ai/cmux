@@ -24,7 +24,7 @@ fn the_advert_is_read_only_from_a_running_transport() {
 
 #[test]
 fn an_endpoint_brackets_an_ipv6_host() {
-    assert_eq!(endpoint_of("gcp-agent-lane-7", 51820), "gcp-agent-lane-7:51820");
+    assert_eq!(endpoint_of("box-agent-lane-7", 51820), "box-agent-lane-7:51820");
     assert_eq!(endpoint_of("100.64.0.7", 51820), "100.64.0.7:51820");
     assert_eq!(endpoint_of("fd7a::7", 51820), "[fd7a::7]:51820");
     assert_eq!(endpoint_of("[fd7a::7]", 51820), "[fd7a::7]:51820");

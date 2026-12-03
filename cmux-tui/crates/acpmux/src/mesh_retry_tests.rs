@@ -254,7 +254,7 @@ async fn ride_out_stops_on_a_refusal_or_at_the_deadline() {
     assert!(started.elapsed() <= Duration::from_secs(10));
 }
 
-/// gcp-agent-lane-21 to hetzner-2, 2026-11-30: the hub briefly lists no target between its
+/// box-agent-lane-21 to machine-2, 2026-11-30: the hub briefly lists no target between its
 /// heartbeats. A send to a resolved daemon rides the gap out and lands.
 #[tokio::test(start_paused = true)]
 async fn ride_out_listing_carries_a_send_across_a_missed_heartbeat() {

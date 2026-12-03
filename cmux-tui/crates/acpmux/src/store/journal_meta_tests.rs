@@ -471,7 +471,7 @@ fn the_checkpoint_never_makes_a_folder_removed_outside_the_store_again() {
 
 /// An open that replays many chats flushes the drive's cache a bounded number of times, not a
 /// few times per chat: on macOS each flush (`F_FULLFSYNC`) costs milliseconds, and at 29 ms per
-/// replayed chat (fleet ead05e82, aws-m4pro-5) an open after a kill with 300 active chats took
+/// replayed chat (fleet ead05e82, mac-m4pro-5) an open after a kill with 300 active chats took
 /// 8.8 s, past the daemon's 8 s start budget. Every file is still made durable (the order of the
 /// writes is kept with a barrier sync, and one full flush ends the open).
 #[test]

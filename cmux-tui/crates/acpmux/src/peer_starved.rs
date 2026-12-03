@@ -7,7 +7,7 @@
 //! only, which its loop watched throughout. A link's loop takes the
 //! starved time over the window it was silent ([`Starved::within`]) off that silence before it
 //! judges it against the budget. The loop's own late tick (`peer_runtime_io.rs`) saw only the
-//! tick that ran; a host at load 187 on 15 cores (cosmic-gray, 2026-11-27) starves every tick a
+//! tick that ran; a host at load 187 on 15 cores (host-carbon, 2026-11-27) starves every tick a
 //! little, which sums past a 2 s floor (cmux#54786) and dropped about 6k links in a day, each a
 //! redial and a punch.
 

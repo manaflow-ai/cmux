@@ -2,7 +2,7 @@
 //! (`ssh-joins.json` in acpmux's home): the ssh destination and the far machine's ssh host key.
 //!
 //! A re-add with the same name on the same machine replaces the record an earlier add left (Door A
-//! timing run, huge-blue/doora-timing, 2026-11-16: a failed first add of doora-vm-1 left a second
+//! timing run, host-hill/doora-timing, 2026-11-16: a failed first add of doora-vm-1 left a second
 //! `doora-vm-1`, and `cmux chat --on doora-vm-1` refused "2 joined machines are named doora-vm-1").
 //! The hub's list names a machine by its label and host name, which two VMs share; only this
 //! ledger says which token went to which box. A token is recorded as soon as it is minted, so an

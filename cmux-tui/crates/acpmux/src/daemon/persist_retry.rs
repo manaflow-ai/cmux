@@ -1,6 +1,6 @@
 //! A state write the daemon can serve without: a failure (a full disk, an
 //! I/O error) is logged and the write is tried again in the background,
-//! never an exit. On huge-blue (2026-10-25) a full disk failed the
+//! never an exit. On host-hill (2026-10-25) a full disk failed the
 //! `daemon.pid` write while the daemon loaded (`write .../daemon.tmp-N-0: No
 //! space left on device`); the daemon exited, systemd hit its start limit
 //! and left acpmux down for 33 minutes. Losing one write is acceptable;

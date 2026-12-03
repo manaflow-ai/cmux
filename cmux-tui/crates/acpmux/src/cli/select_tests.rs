@@ -42,15 +42,15 @@ fn tags_match_by_key_or_key_and_value() {
 #[test]
 fn names_match_globs_bare_or_host_qualified_and_ids() {
     let local = json!({"name": "review-27899", "sessionId": "01a1"});
-    let peer = json!({"name": "huge-blue/review-27800-b", "peer": "huge-blue", "sessionId": "01b2",
-                      "qualifiedSessionId": "huge-blue/01b2"});
+    let peer = json!({"name": "host-hill/review-27800-b", "peer": "host-hill", "sessionId": "01b2",
+                      "qualifiedSessionId": "host-hill/01b2"});
     let p = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
     assert!(name_matches(&local, &p(&["review-27*"])));
     assert!(name_matches(&peer, &p(&["review-27*"])), "a bare pattern matches on any host");
-    assert!(name_matches(&peer, &p(&["huge-blue/*"])));
-    assert!(!name_matches(&local, &p(&["huge-blue/*"])));
-    let slashed = json!({"name": "huge-blue/notes", "sessionId": "01c3"});
-    assert!(!name_matches(&slashed, &p(&["huge-blue/*"])), "a local name with a / is not a peer's");
+    assert!(name_matches(&peer, &p(&["host-hill/*"])));
+    assert!(!name_matches(&local, &p(&["host-hill/*"])));
+    let slashed = json!({"name": "host-hill/notes", "sessionId": "01c3"});
+    assert!(!name_matches(&slashed, &p(&["host-hill/*"])), "a local name with a / is not a peer's");
     assert!(name_matches(&slashed, &p(&["01c3"])));
     assert!(name_matches(&local, &p(&["review-2789?"])));
     assert!(!name_matches(&local, &p(&["review"])), "a glob matches the whole name");
@@ -61,7 +61,7 @@ fn names_match_globs_bare_or_host_qualified_and_ids() {
     assert!(name_matches(&wide, &p(&["レビュー-27*"])));
     assert!(!name_matches(&wide, &p(&["レビ"])));
     assert!(name_matches(&local, &p(&["nope", "01a1"])), "an id matches exactly");
-    assert!(name_matches(&peer, &p(&["huge-blue/01b2"])), "a peer's host/id matches");
+    assert!(name_matches(&peer, &p(&["host-hill/01b2"])), "a peer's host/id matches");
     assert!(!name_matches(&peer, &p(&["other/01b2"])));
     assert!(glob("*", ""));
     assert!(glob("a*b*c", "axxbyyc"));

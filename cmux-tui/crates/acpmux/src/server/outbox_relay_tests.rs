@@ -12,7 +12,7 @@ use futures::future::BoxFuture;
 use std::sync::Mutex;
 use std::sync::atomic::Ordering::SeqCst;
 
-/// The id huge-blue's last list gave its session `lane`.
+/// The id host-hill's last list gave its session `lane`.
 const LANE: &str = "0190f2a4-7c1e-7d3a-9f00-0123456789ab";
 
 #[derive(Default)]
@@ -89,7 +89,7 @@ fn receipt(state: &str, to: Target) -> Receipt {
     receipt
 }
 
-/// This daemon with the relay on, and huge-blue a peer that is down after it listed `lane`.
+/// This daemon with the relay on, and host-hill a peer that is down after it listed `lane`.
 fn setup(fake: FakeHub) -> (Arc<Hub>, Arc<FakeHub>) {
     let (hub, fake, _) = setup_peer(fake);
     (hub, fake)
@@ -103,7 +103,7 @@ fn setup_peer(fake: FakeHub) -> (Arc<Hub>, Arc<FakeHub>, Arc<crate::peer::Peer>)
     let hub = Hub::new(config, store);
     let row = json!({"sessionId": LANE, "name": "lane", "status": "idle", "turnCount": 1,
                      "updatedAt": 5});
-    let peer = hub.seed_down_peer("huge-blue", vec![row]);
+    let peer = hub.seed_down_peer("host-hill", vec![row]);
     let fake = Arc::new(fake);
     hub.mesh.set(fake.clone());
     (hub, fake, peer)
@@ -166,7 +166,7 @@ async fn queue(hub: &Arc<Hub>, params: Value) -> String {
 #[tokio::test]
 async fn a_send_to_a_down_peers_session_is_kept_here_and_relayed_by_its_session_id() {
     let (hub, fake) = setup(FakeHub::default());
-    for (n, target) in ["huge-blue/lane", &format!("huge-blue/{LANE}")].into_iter().enumerate() {
+    for (n, target) in ["host-hill/lane", &format!("host-hill/{LANE}")].into_iter().enumerate() {
         let id = queue(&hub, request(target, &format!("prompt-relay-{n}"))).await;
         let d = after_attempt(&hub, &id, 1).await;
         assert_eq!(d.state, State::Delivered, "{d:?}");
@@ -186,26 +186,26 @@ async fn a_send_to_a_down_peers_session_is_kept_here_and_relayed_by_its_session_
     }
     // A key the peer never listed: an id stays an id, a name a name.
     let other = "0190f2a4-7c1e-7d3a-9f00-00000000beef";
-    let id = queue(&hub, request(&format!("huge-blue/{other}"), "prompt-relay-unlisted")).await;
+    let id = queue(&hub, request(&format!("host-hill/{other}"), "prompt-relay-unlisted")).await;
     after_attempt(&hub, &id, 1).await;
     let to = fake.sent.lock().unwrap().last().unwrap().to.clone();
     assert_eq!((to.session_id.as_deref(), to.name.as_deref()), (Some(other), None), "{to:?}");
-    let id = queue(&hub, request("huge-blue/other", "prompt-relay-named")).await;
+    let id = queue(&hub, request("host-hill/other", "prompt-relay-named")).await;
     after_attempt(&hub, &id, 1).await;
     let to = fake.sent.lock().unwrap().last().unwrap().to.clone();
     assert_eq!((to.session_id.as_deref(), to.name.as_deref()), (None, Some("other")), "{to:?}");
-    assert_eq!(to.host.as_deref(), Some("huge-blue"), "{to:?}");
+    assert_eq!(to.host.as_deref(), Some("host-hill"), "{to:?}");
 }
 
 #[tokio::test]
 async fn what_the_relay_cannot_carry_or_the_hub_does_not_take_stays_queued_for_the_peer() {
     let (hub, fake) = setup(FakeHub::default());
     let shot = crate::attach::block("shot.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
-    let mut attached = request("huge-blue/lane", "prompt-keep-attach");
+    let mut attached = request("host-hill/lane", "prompt-keep-attach");
     attached["request"]["prompt"] = json!([{"type": "text", "text": "see this"}, shot]);
-    let mut keyed = request("huge-blue/lane", "prompt-keep-supersede");
+    let mut keyed = request("host-hill/lane", "prompt-keep-supersede");
     keyed["request"]["_meta"]["acpmux"]["supersede"] = json!("status");
-    let mut classed = request("huge-blue/lane", "prompt-keep-class");
+    let mut classed = request("host-hill/lane", "prompt-keep-class");
     classed["request"]["_meta"]["acpmux"]["class"] = json!("block");
     for params in [attached, keyed, classed] {
         let id = queue(&hub, params).await;
@@ -217,7 +217,7 @@ async fn what_the_relay_cannot_carry_or_the_hub_does_not_take_stays_queued_for_t
 
     // A hub that does not take it: kept, and the error says both.
     let (hub, fake) = setup(FakeHub { unknown: true.into(), ..FakeHub::default() });
-    let id = queue(&hub, request("huge-blue/lane", "prompt-keep-unknown")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-keep-unknown")).await;
     let d = after_attempt(&hub, &id, 1).await;
     assert_eq!(d.state, State::Queued, "{d:?}");
     assert!(d.never_sent, "{d:?}");
@@ -234,8 +234,8 @@ async fn a_delivery_that_may_have_reached_the_peer_is_never_relayed() {
         .outbox
         .add(Delivery {
             id: "d-reached".into(),
-            target: "huge-blue/lane".into(),
-            request: request("huge-blue/lane", "prompt-reached")["request"].clone(),
+            target: "host-hill/lane".into(),
+            request: request("host-hill/lane", "prompt-reached")["request"].clone(),
             caller: None,
             unproven_caller: None,
             not_terminal: false,
@@ -268,7 +268,7 @@ async fn a_delivery_that_may_have_reached_the_peer_is_never_relayed() {
 async fn a_relay_post_whose_answer_was_lost_is_tried_again_only_through_the_relay() {
     let fake = FakeHub { lose: 1.into(), ..FakeHub::default() };
     let (hub, fake, peer) = setup_peer(fake);
-    let id = queue(&hub, request("huge-blue/lane", "prompt-lost-answer")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-lost-answer")).await;
     let d = after_attempt(&hub, &id, 1).await;
     assert_eq!(d.state, State::Queued, "{d:?}");
     let posted = d.relay_post.as_ref().and_then(|m| m.to.session_id.as_deref());
@@ -289,7 +289,7 @@ async fn a_hub_that_refuses_the_retry_of_a_lost_post_holds_nothing_and_the_peer_
 {
     let fake = FakeHub { lose: 1.into(), ..FakeHub::default() };
     let (hub, fake) = setup(fake);
-    let id = queue(&hub, request("huge-blue/lane", "prompt-lost-refused")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-lost-refused")).await;
     let d = after_attempt(&hub, &id, 1).await;
     assert_eq!(d.state, State::Queued, "{d:?}");
     // The hub checks the key before the recipient: a refusal of the same key means it kept none.
@@ -306,8 +306,8 @@ fn an_attempt_on_the_peer_link_is_saved_as_maybe_sent_until_the_link_refuses_it(
     let now = crate::store::now_ms();
     let mut d = Delivery {
         id: "d-running".into(),
-        target: "huge-blue/lane".into(),
-        request: request("huge-blue/lane", "prompt-running")["request"].clone(),
+        target: "host-hill/lane".into(),
+        request: request("host-hill/lane", "prompt-running")["request"].clone(),
         caller: None,
         unproven_caller: None,
         not_terminal: false,
@@ -344,10 +344,10 @@ async fn the_pin_of_an_attempt_that_reached_nothing(rules: u8) -> Option<crate::
     hub.replay_rules(rules);
     let row = json!({"sessionId": LANE, "name": "lane", "status": "idle", "turnCount": 1,
                      "updatedAt": 5, "createdAt": 5});
-    hub.seed_down_peer("huge-blue", vec![row]);
+    hub.seed_down_peer("host-hill", vec![row]);
     assert!(hub.mesh.set(Arc::new(FakeHub::default())).is_none(), "no client before");
     let shot = crate::attach::block("shot.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
-    let mut attached = request("huge-blue/lane", "prompt-pin");
+    let mut attached = request("host-hill/lane", "prompt-pin");
     attached["request"]["prompt"] = json!([{"type": "text", "text": "see this"}, shot]);
     let id = queue(&hub, attached).await;
     let d = after_attempt(&hub, &id, 1).await;
@@ -382,7 +382,7 @@ async fn a_send_whose_record_cannot_be_saved_is_refused_and_not_kept() {
     std::fs::create_dir_all(&path).unwrap();
     std::fs::create_dir_all(crate::hub::outbox::journal_path(&path)).unwrap();
     let shot = crate::attach::block("shot.png", b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR");
-    let mut params = request("huge-blue/lane", "prompt-not-saved");
+    let mut params = request("host-hill/lane", "prompt-not-saved");
     params["request"]["prompt"] = json!([{"type": "text", "text": "see this"}, shot]);
     let error = call(&hub, method::MUX_SEND_QUEUE, params).await.unwrap_err();
     assert_eq!(error["data"]["reason"], "outbox.not_saved", "{error}");
@@ -411,7 +411,7 @@ async fn an_outbox_enospc_holds_the_send_and_writes_it_once_there_is_room() {
     *hub.outbox.next_write_error.lock().unwrap() =
         Some(std::io::Error::from_raw_os_error(libc::ENOSPC));
 
-    let held = call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "held-on-full"))
+    let held = call(&hub, method::MUX_SEND_QUEUE, request("host-hill/lane", "held-on-full"))
         .await
         .unwrap();
     assert!(held["deliveryId"].is_string(), "{held}");
@@ -419,7 +419,7 @@ async fn an_outbox_enospc_holds_the_send_and_writes_it_once_there_is_room() {
 
     // The disk has room again: the next send's write carries the held one too.
     let next =
-        call(&hub, method::MUX_SEND_QUEUE, request("huge-blue/lane", "after-room")).await.unwrap();
+        call(&hub, method::MUX_SEND_QUEUE, request("host-hill/lane", "after-room")).await.unwrap();
     assert!(next["deliveryId"].is_string(), "{next}");
     let journal = std::fs::read_to_string(crate::hub::outbox::journal_path(&path)).unwrap();
     assert!(journal.contains("held-on-full") && journal.contains("after-room"), "{journal}");
@@ -448,7 +448,7 @@ async fn another_peers_ready_leaves_a_down_targets_retry_waiting() {
             }
         })
     };
-    let id = queue(&hub, request("huge-blue/lane", "prompt-other-peer-ready")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-other-peer-ready")).await;
     let fired = fired.await.unwrap();
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
@@ -471,7 +471,7 @@ async fn another_peers_ready_leaves_a_down_targets_retry_waiting() {
 #[tokio::test(start_paused = true)]
 async fn another_peers_ready_leaves_an_up_targets_retry_waiting() {
     let (hub, _fake, peer) = setup_peer(FakeHub { unknown: true.into(), ..FakeHub::default() });
-    let id = queue(&hub, request("huge-blue/lane", "prompt-up-other-peer-ready")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-up-other-peer-ready")).await;
     let d = after_attempt(&hub, &id, 1).await;
     assert_eq!(d.state, State::Queued, "{d:?}");
     // Its own peer is up now, its count unchanged: no ready of its own came.
@@ -539,13 +539,13 @@ async fn a_peer_ready_during_an_attempt_ends_the_retry_wait() {
             }
         })
     };
-    let id = queue(&hub, request("huge-blue/lane", "prompt-ready-mid-attempt")).await;
+    let id = queue(&hub, request("host-hill/lane", "prompt-ready-mid-attempt")).await;
     mid.await.unwrap();
     let d = after_attempt(&hub, &id, 1).await;
     assert_eq!(d.state, State::Queued, "{d:?}");
     let fired = tokio::time::Instant::now();
     peer.connected.store(true, std::sync::atomic::Ordering::SeqCst);
-    hub.outbox.note_peer_ready("huge-blue");
+    hub.outbox.note_peer_ready("host-hill");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     loop {
         let changed = hub.outbox.changed.notified();
@@ -574,11 +574,11 @@ async fn twenty_sends_refused_for_one_window_drain_together_when_it_ends() {
     let mut ids = Vec::new();
     for n in 0..20 {
         let id =
-            queue(&hub, request(&format!("huge-blue/drain-{n}"), &format!("p-drain-{n}"))).await;
+            queue(&hub, request(&format!("host-hill/drain-{n}"), &format!("p-drain-{n}"))).await;
         ids.push(id);
     }
     // The same prompt again: the delivery already queued, not a second post.
-    let again = queue(&hub, request("huge-blue/drain-3", "p-drain-3")).await;
+    let again = queue(&hub, request("host-hill/drain-3", "p-drain-3")).await;
     assert_eq!(again, ids[3]);
     let deadline = start + Duration::from_secs(3_600);
     loop {

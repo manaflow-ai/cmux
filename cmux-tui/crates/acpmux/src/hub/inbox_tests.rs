@@ -1113,7 +1113,7 @@ fn relayed_text(nonce: &str, sender: &str, body: &str) -> String {
 #[test]
 fn a_relay_label_is_left_out_of_a_preview_and_nothing_else_is() {
     let text =
-        relayed_text("7f70dca3", "gcp-agent-lane-2/lock-proof-routes", "fm2-r3 status: done\nmore");
+        relayed_text("7f70dca3", "box-agent-lane-2/lock-proof-routes", "fm2-r3 status: done\nmore");
     assert_eq!(relay_body(&text), "fm2-r3 status: done\nmore");
     assert_eq!(preview(&text), "fm2-r3 status: done");
     // No closing line of its own, a closing line for another nonce, or a typed look-alike head
@@ -1134,18 +1134,18 @@ fn a_relay_label_is_left_out_of_a_preview_and_nothing_else_is() {
 #[test]
 fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
     let relay =
-        json!({"by": "lane-gh", "machine": "gcp-agent-lane-2", "session": "lock-proof-routes"});
+        json!({"by": "lane-gh", "machine": "box-agent-lane-2", "session": "lock-proof-routes"});
     let relayed = crate::prompt_provenance::stamp_sender(
         crate::prompt_provenance::stamp_declared(
-            crate::prompt_provenance::named_sender("gcp-agent-lane-2/lock-proof-routes", "target"),
-            Some("gcp-agent-lane-2/lock-proof-routes"),
+            crate::prompt_provenance::named_sender("box-agent-lane-2/lock-proof-routes", "target"),
+            Some("box-agent-lane-2/lock-proof-routes"),
         ),
         Some(&crate::prompt_provenance::BoundSender {
             session_id: None,
             harness: Some("claude".into()),
             relay: Some(crate::prompt_provenance::RelaySender {
                 by: "lane-gh".into(),
-                machine: "gcp-agent-lane-2".into(),
+                machine: "box-agent-lane-2".into(),
                 session: Some("lock-proof-routes".into()),
             }),
             display_name: None,
@@ -1153,7 +1153,7 @@ fn a_relayed_sender_is_named_plainly_and_its_preview_is_the_message() {
     );
     let verified = crate::prompt_provenance::sender_record(Some(&relayed), None, None);
     assert_eq!((&verified["authenticated"], &verified["relay"]), (&json!(true), &relay));
-    let name = "gcp-agent-lane-2/lock-proof-routes";
+    let name = "box-agent-lane-2/lock-proof-routes";
     assert_eq!(display_sender(&verified, name), name);
     assert_eq!(thread_sender(Some(&relayed), name), name);
 
@@ -1353,19 +1353,19 @@ async fn an_opened_thread_names_its_senders_plainly_for_the_transcript() {
 fn a_peers_forward_of_an_unclassified_relay_message_goes_to_the_inbox_and_wakes_no_one() {
     let provenance = json!({
         "kind": "agent_message", "from": "fromAgent",
-        "fromName": "gcp-agent-lane-9/civ2-bench-labels", "fromHarness": "claude",
-        "fromRelay": {"by": "lane-gh", "machine": "gcp-agent-lane-9", "session": "civ2-bench-labels"},
+        "fromName": "box-agent-lane-9/civ2-bench-labels", "fromHarness": "claude",
+        "fromRelay": {"by": "lane-gh", "machine": "box-agent-lane-9", "session": "civ2-bench-labels"},
         "forwardedBy": {"actor": "peer"}, "transport": "peer", "verified": false,
     });
     let text = [
-        json!({"type": "text", "text": "[message 29188b72f511 from gcp-agent-lane-9/civ2-bench-labels (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 29188b72f511]\"]\n\nno merge SHA yet\n\n[end of message 29188b72f511]"}),
+        json!({"type": "text", "text": "[message 29188b72f511 from box-agent-lane-9/civ2-bench-labels (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 29188b72f511]\"]\n\nno merge SHA yet\n\n[end of message 29188b72f511]"}),
     ];
     // `server/requests.rs` gives a peer's forward the inbox as it gives a local send.
     assert!(plain_send(false, false, false, false, false));
     assert!(plain_kind(Some(&provenance)));
     assert_eq!(
         super::super::digest::agent_sender(Some(&provenance), None).as_deref(),
-        Some("gcp-agent-lane-9/civ2-bench-labels")
+        Some("box-agent-lane-9/civ2-bench-labels")
     );
     assert!(takes(true, false, Control::Peer, &text, Some(&provenance)));
     // A relay names no session of this daemon's: it is no chat's parent or delegator.
@@ -1748,13 +1748,13 @@ fn the_coordinator_list_is_the_page_rule_config_by_name_or_host_slash_name() {
     assert!(page_rule::session_names(None).is_empty());
     let rule = crate::config::PageRuleConfig {
         sessions: vec![
-            " cosmic-gray/claude-sr2-coord ".into(),
+            " host-carbon/claude-sr2-coord ".into(),
             "interim-coord-2".into(),
             " ".into(),
         ],
     };
     let names = page_rule::session_names(Some(&rule));
-    assert!(names.contains("cosmic-gray/claude-sr2-coord"));
+    assert!(names.contains("host-carbon/claude-sr2-coord"));
     assert!(names.contains("claude-sr2-coord"));
     assert!(names.contains("interim-coord-2"));
     assert!(!names.contains("claude-sr2-coord-old"));
@@ -1996,7 +1996,7 @@ async fn a_held_result_is_delivered_at_its_deadline_while_the_receivers_wait_han
 // ---- inbox_fold.rs: the fold, the archive, and a thread read at 10k threads ----
 
 fn notice_text(src: &str, level: &str, body: &str) -> String {
-    format!("[notice from {src} on cmux16 \u{b7} {level}] {body}")
+    format!("[notice from {src} on mac-16 \u{b7} {level}] {body}")
 }
 
 /// One `ws-check-coverage` FIRE names eight PRs; it opened a thread per first PR it named.
@@ -2007,16 +2007,16 @@ fn a_notice_of_one_source_and_kind_is_one_thread_whatever_pull_request_it_names(
         notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9423 7ace (62 min), #10349");
     let b = notice_text("ws-check-coverage", "FIRE", "8 open PR head(s): #9898 ca09 (60 min)");
     let warn = notice_text("ws-check-coverage", "WARN", "#9898 slow");
-    let key = |t: &str| thread_key(None, "cmux16/ws-check-coverage", t);
-    assert_eq!(key(&a), "from:cmux16/ws-check-coverage/fire");
+    let key = |t: &str| thread_key(None, "mac-16/ws-check-coverage", t);
+    assert_eq!(key(&a), "from:mac-16/ws-check-coverage/fire");
     assert_eq!(key(&a), key(&b));
     assert_ne!(key(&a), key(&warn), "another kind is another thread");
     // A message that is no notice keeps its pull request thread.
-    assert_eq!(key("merged #27133"), "from:cmux16/ws-check-coverage/pr:27133");
+    assert_eq!(key("merged #27133"), "from:mac-16/ws-check-coverage/pr:27133");
     // A thread journaled before the fold reads as the new one.
     assert_eq!(
-        fold::refolded("from:cmux16/ws-check-coverage/pr:9423".into(), &a),
-        "from:cmux16/ws-check-coverage/fire"
+        fold::refolded("from:mac-16/ws-check-coverage/pr:9423".into(), &a),
+        "from:mac-16/ws-check-coverage/fire"
     );
     assert_eq!(fold::refolded("pr:7".into(), &a), "pr:7");
     assert_eq!(fold::refolded("from:lane-a/pr:7".into(), "plain words #7"), "from:lane-a/pr:7");

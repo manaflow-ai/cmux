@@ -55,7 +55,7 @@ pub const PAGE_HUNG_MS: u64 = 60_000;
 /// [`MAX_REPAIRS`] in [`REPAIR_WINDOW_MS`], then the stall is `failed`. Counted per page, each
 /// restart reloaded the page it was sent for, the next silent page became the one silent longest,
 /// and its "attempt 1" went out 30 s after the last: five renderer kills in two minutes, every chat
-/// blank (cosmic-gray, 2026-11-22 06:43:45Z to 06:45:47Z).
+/// blank (host-carbon, 2026-11-22 06:43:45Z to 06:45:47Z).
 pub const PAGE_SHARED_STALL_MS: u64 = 120_000;
 pub const PAGE_SHARED_STALL_LADDER: &[RepairAction] = &[RepairAction::RestartRenderer];
 /// How often a page waiting on a shared stall looks again (a sibling that beats again leaves it a
@@ -101,7 +101,7 @@ pub const BACKOFF_MS: &[u64] = &[2_000, 10_000, 60_000];
 /// The least wait after a page repair that loads its document again (`reloadPage`,
 /// `restartRenderer`) before the next step: the new document must boot, restore its chat and beat
 /// first. A busy agent chat on a loaded Mac took more than 2 s to load after its reload, so the
-/// ladder killed its renderer mid-load, twice, and the pane stayed blank (cosmic-gray, 2026-11-11
+/// ladder killed its renderer mid-load, twice, and the pane stayed blank (host-carbon, 2026-11-11
 /// 00:21:28Z reload, 00:21:30Z and 00:21:40Z renderer restarts; Leo: "i tried uploading this video
 /// to my nightly app and it just made the screen blank"). The document's `loaded` still ends the
 /// episode at once, and a failed result still makes the next step due at once.
@@ -113,7 +113,7 @@ pub const PAGE_BOOT_MS: u64 = 30_000;
 /// timed, and no repair goes to it. Then it is judged as any page, from its load's start. A
 /// `web-dev.json` change reloaded every chat at once on a Mac at load 133 on 15 cores; their
 /// documents loaded in 44 s and 72 s, and the model, reading the old documents' silence, reloaded
-/// them 8 s in and then restarted their renderer (cosmic-gray, 2026-11-22 06:41:33Z; Leo: "some
+/// them 8 s in and then restarted their renderer (host-carbon, 2026-11-22 06:41:33Z; Leo: "some
 /// sort of situation just now that compLETELY blanked out this agent chat + the update notes").
 /// Longer than [`PAGE_BOOT_MS`]: with 30 s the update notes, still loading once the agent chat beat
 /// again, read as a hung page alone and were reloaded at 44 s. A load that never ends is still

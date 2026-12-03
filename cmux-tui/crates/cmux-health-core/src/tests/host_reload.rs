@@ -3,7 +3,7 @@
 //! a renderer kill every 30 s.
 //!
 //! Leo, 2026-11-22 06:44Z: "also holy fuck idk why there was some sort of situation just now that
-//! compLETELY blanked out this agent chat + the update notes". On cosmic-gray (load 133 on 15
+//! compLETELY blanked out this agent chat + the update notes". On host-carbon (load 133 on 15
 //! cores) a `web-dev.json` change at 06:41:33.121Z reloaded every served page at the same ms; the
 //! documents finished loading only at 06:42:17Z and 06:42:45Z. Health read the loading pages as
 //! hung: `reloadPage` at 06:41:41.5Z (8.4 s into the host's reload) and 06:41:48.6Z, then

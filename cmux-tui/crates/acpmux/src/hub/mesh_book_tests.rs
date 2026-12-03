@@ -294,7 +294,7 @@ async fn a_hub_row_lists_every_key_a_local_row_does() {
     b.model = Some("opus".into());
     b.agent_session_id = Some("agent-b".into());
     b.host_build = Some("build-b".into());
-    b.tags = Some([("succeeds".to_owned(), "gcp-agent-lane-5/old".to_owned())].into());
+    b.tags = Some([("succeeds".to_owned(), "box-agent-lane-5/old".to_owned())].into());
     hub.apply_mesh_book(full, "person-1", Some("d-a"));
 
     let all = hub.all_session_summaries();
@@ -316,7 +316,7 @@ async fn a_hub_row_lists_every_key_a_local_row_does() {
     assert_eq!(rich["agentSessionId"], "agent-b");
     assert_eq!(rich["sessionReceipt"]["agentSessionId"], "agent-b");
     assert_eq!(rich["hostBuild"], "build-b");
-    assert_eq!(rich["tags"], json!({"succeeds": "gcp-agent-lane-5/old"}));
+    assert_eq!(rich["tags"], json!({"succeeds": "box-agent-lane-5/old"}));
     assert_eq!(bare["tags"], Value::Null);
 }
 
@@ -878,7 +878,7 @@ fn an_ssh_peers_hub_heartbeat_is_kept_for_the_offline_verdict() {
 
 #[tokio::test]
 async fn a_heartbeat_lists_past_256_open_chats_when_the_hub_takes_them() {
-    // cherry-chi-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
+    // remote-box-1 and -2 each listed exactly 256 of their open chats in the fleet (2026-11-30).
     let hub = hub();
     for i in 0..300 {
         let meta = serde_json::from_value(json!({

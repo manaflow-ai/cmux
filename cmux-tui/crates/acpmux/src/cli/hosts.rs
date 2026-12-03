@@ -681,7 +681,7 @@ const IN_PLACE: &str = "ACPMUX_IN_PLACE=";
 ///
 /// It never gives up: `Restart=always` with no start limit
 /// (`StartLimitIntervalSec=0`), so a crash loop or a daemon that exits on a
-/// full disk is started again until it stays up. huge-blue (2026-10-25)
+/// full disk is started again until it stays up. host-hill (2026-10-25)
 /// shows why: a full disk failed the daemon five times in a minute, the old
 /// limit (5 in 60 s) left the unit failed, and acpmux stayed down for 33
 /// minutes until someone started it by hand. A start that loses a handover
@@ -702,7 +702,7 @@ const IN_PLACE: &str = "ACPMUX_IN_PLACE=";
 /// `NotifyAccess=main` lets the daemon arm systemd's watchdog itself and ping
 /// it only while it answers its own hello (`daemon/watchdog.rs`): a hung
 /// daemon is ended and started again, which `Restart=always` alone never did
-/// (huge-blue, 2026-11-20: 16.5 GB, no hello answered). The unit sets no
+/// (host-hill, 2026-11-20: 16.5 GB, no hello answered). The unit sets no
 /// `WatchdogSec`, so a binary that never arms it is never ended for silence.
 /// `WatchdogSignal=SIGTERM` ends it as a restart handoff (agents kept), not
 /// with the default SIGABRT's core dump of a large heap; one that does not

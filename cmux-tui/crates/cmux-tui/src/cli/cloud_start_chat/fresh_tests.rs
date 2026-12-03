@@ -738,7 +738,7 @@ fn list_unread(kind: &str) -> Ran {
     }
 }
 
-/// cmux#69837, production 2026-11-30 08:03Z to 14:06Z (air-blue NIGHTLY 0c52d57): the owner object was overloaded,
+/// cmux#69837, production 2026-11-30 08:03Z to 14:06Z (host-ace NIGHTLY 0c52d57): the owner object was overloaded,
 /// the reads at the 90 s bound came back unread, and every run deleted two machines still provisioning and answered
 /// `cloud.machine_stuck` ("list unread"). An unread list is read again, not taken as stuck: the start answers at
 /// 130 s on its one machine.

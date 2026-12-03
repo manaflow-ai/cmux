@@ -420,7 +420,7 @@ async fn records(c: &mut TestClient, id: &str, kind: &str) -> Vec<Value> {
 }
 
 /// A test's own socket path, unlinked when the test ends (each run left one
-/// in `/tmp` before: 101 on gcp-agent-lane-2, 2026-11-12).
+/// in `/tmp` before: 101 on box-agent-lane-2, 2026-11-12).
 struct Socket(std::path::PathBuf);
 
 impl Drop for Socket {

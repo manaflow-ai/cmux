@@ -349,8 +349,8 @@ fn here_names(dest: &str, local: &str, ts: Option<&tailnet::Status>) -> Vec<Stri
 }
 
 /// Whether a peer URL's host is one of `here`. A bare name (no dots) also
-/// matches the first label of one (`ssh://cosmic-gray` for
-/// `cosmic-gray.tail9.ts.net`); a dotted name must match whole, so
+/// matches the first label of one (`ssh://host-carbon` for
+/// `host-carbon.tail9.ts.net`); a dotted name must match whole, so
 /// `ssh://cosmic.other.net` is not `cosmic`.
 fn points_here(url: &str, here: &[String]) -> bool {
     let name = |s: &str| s.parse::<IpAddr>().is_err();

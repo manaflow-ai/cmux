@@ -1448,11 +1448,11 @@ fn a_first_prompt_not_confirmed_in_time_is_not_retryable() {
 /// `acpmux machine add` (no `via`), one down, and a machine only the hub reaches.
 fn laptop_peers() -> Vec<Value> {
     vec![
-        json!({"name": "gcp-agent-lane-3", "carrier": "ssh", "connected": true,
+        json!({"name": "box-agent-lane-3", "carrier": "ssh", "connected": true,
                "state": "connected"}),
-        json!({"name": "cosmic-gray", "carrier": "ssh", "connected": false, "state": "down",
-               "error": "ssh: connect to host cosmic-gray port 22: Operation timed out"}),
-        json!({"name": "gcp-agent-lane-6", "connected": true, "state": "connected",
+        json!({"name": "host-carbon", "carrier": "ssh", "connected": false, "state": "down",
+               "error": "ssh: connect to host host-carbon port 22: Operation timed out"}),
+        json!({"name": "box-agent-lane-6", "connected": true, "state": "connected",
                "via": "hub"}),
     ]
 }
@@ -1477,32 +1477,32 @@ fn on_laptop(on: &str, rows: impl FnOnce() -> Result<Vec<Value>, String>) -> Res
     )
 }
 
-/// hq#11835 row 2: `acpmux machine add gcp-agent-lane-3` made it `connected` in `acpmux machine
-/// ls`, with sessions listed as gcp-agent-lane-3/NAME, but `cmux chat --on gcp-agent-lane-3`
-/// answered `chat_target.unknown_device` ("no connected device has the id gcp-agent-lane-3"):
+/// hq#11835 row 2: `acpmux machine add box-agent-lane-3` made it `connected` in `acpmux machine
+/// ls`, with sessions listed as box-agent-lane-3/NAME, but `cmux chat --on box-agent-lane-3`
+/// answered `chat_target.unknown_device` ("no connected device has the id box-agent-lane-3"):
 /// only a machine joined through the hub was a target. Every machine acpmux reaches is one
 /// now, by its acpmux name in any case, with no sign-in.
 #[test]
 fn a_machine_acpmux_reaches_itself_is_a_chat_target() {
     let unread = || -> Result<Vec<Value>, String> { panic!("read the account's list") };
-    assert_eq!(on_laptop("gcp-agent-lane-3", unread), peer_at("gcp-agent-lane-3"));
-    assert_eq!(on_laptop("GCP-Agent-Lane-3", unread), peer_at("gcp-agent-lane-3"));
+    assert_eq!(on_laptop("box-agent-lane-3", unread), peer_at("box-agent-lane-3"));
+    assert_eq!(on_laptop("BOX-Agent-Lane-3", unread), peer_at("box-agent-lane-3"));
     // Signed out, it still starts: nothing about it is the account's.
     let signed_out = || Err("not signed in".to_owned());
-    assert_eq!(on_laptop("gcp-agent-lane-3", signed_out), peer_at("gcp-agent-lane-3"));
+    assert_eq!(on_laptop("box-agent-lane-3", signed_out), peer_at("box-agent-lane-3"));
     // A peer acpmux cannot reach now is refused as retryable, saying why and what to run.
-    let down = on_laptop("cosmic-gray", unread).unwrap_err();
+    let down = on_laptop("host-carbon", unread).unwrap_err();
     assert_eq!(down["code"], "chat_target.unavailable", "{down}");
     assert_eq!(down["retryable"], true);
     let message = down["message"].as_str().unwrap();
-    assert!(message.contains("acpmux cannot reach cosmic-gray now"), "{message}");
+    assert!(message.contains("acpmux cannot reach host-carbon now"), "{message}");
     assert!(message.contains("Operation timed out"), "{message}");
-    assert!(down["details"]["next"].as_str().unwrap().contains("machine status cosmic-gray"));
+    assert!(down["details"]["next"].as_str().unwrap().contains("machine status host-carbon"));
     // A machine only the hub lists still takes the account's check (unverified signed out).
-    assert_eq!(code(on_laptop("gcp-agent-lane-6", signed_out)), "chat_target.unverified");
+    assert_eq!(code(on_laptop("box-agent-lane-6", signed_out)), "chat_target.unverified");
     // `joined:ID` never names a peer, and a name nothing lists keeps the catalog's refusal.
     assert_eq!(
-        code(on_laptop("joined:gcp-agent-lane-3", signed_out)),
+        code(on_laptop("joined:box-agent-lane-3", signed_out)),
         "chat_target.unknown_device"
     );
     assert_eq!(code(on_laptop("nowhere", || Ok(Vec::new()))), "chat_target.unknown_device");
@@ -1529,15 +1529,15 @@ fn a_machine_acpmux_reaches_itself_is_a_chat_target() {
 /// folder; it answers once the session runs, so no receipt is read.
 #[test]
 fn a_peer_start_is_acpmuxs_new_on_that_machine() {
-    let Ok(Route::Joined(machine)) = peer_at("gcp-agent-lane-3") else { unreachable!() };
-    assert_eq!(machine.placement(), "peer:gcp-agent-lane-3");
+    let Ok(Route::Joined(machine)) = peer_at("box-agent-lane-3") else { unreachable!() };
+    assert_eq!(machine.placement(), "peer:box-agent-lane-3");
     let full = start(&["--on", "x", "--agent", "codex", "--model", "gpt-6", "--cwd", "/w", "go"]);
     assert_eq!(
         joined::start_words(&full, &machine, "n").unwrap(),
         words(&[
             "new",
             "--machine",
-            "gcp-agent-lane-3",
+            "box-agent-lane-3",
             "-n",
             "n",
             "-d",
@@ -1555,8 +1555,8 @@ fn a_peer_start_is_acpmuxs_new_on_that_machine() {
         other => panic!("{other:?} called"),
     };
     let steps = joined::Steps {
-        words: &["new", "--machine", "gcp-agent-lane-3", "-n", "n", "-d", "--json"],
-        target: "gcp-agent-lane-3/n",
+        words: &["new", "--machine", "box-agent-lane-3", "-n", "n", "-d", "--json"],
+        target: "box-agent-lane-3/n",
         prompt: Some("go"),
         receipt: false,
     };
@@ -1569,13 +1569,13 @@ fn a_peer_start_is_acpmuxs_new_on_that_machine() {
     .unwrap();
     let said: Vec<String> = calls.into_inner().into_iter().map(|(words, _)| words).collect();
     assert_eq!(said.len(), 2, "{said:?}");
-    assert!(said[1].starts_with("send gcp-agent-lane-3/n - --no-wait"), "{said:?}");
+    assert!(said[1].starts_with("send box-agent-lane-3/n - --no-wait"), "{said:?}");
     // The answer keeps the record's id and name, not its whole 27 KB.
-    let answer = joined::start_answer(&machine, "gcp-agent-lane-3/n", started, sent);
-    assert_eq!(answer["placement"], "peer:gcp-agent-lane-3");
+    let answer = joined::start_answer(&machine, "box-agent-lane-3/n", started, sent);
+    assert_eq!(answer["placement"], "peer:box-agent-lane-3");
     assert_eq!(answer["remote_session_id"], "s-1");
     assert_eq!(answer["start"], json!({"sessionId": "s-1", "name": "n"}));
-    assert_eq!(answer["next"]["wait"], "cmux chat wait gcp-agent-lane-3/n");
+    assert_eq!(answer["next"]["wait"], "cmux chat wait box-agent-lane-3/n");
 }
 
 /// A fake `cmux acp` for a wait: `acp wait` answers `waits` in turn, `session info` `infos`.
@@ -1716,7 +1716,7 @@ fn a_failing_cmux_acp_keeps_whether_it_may_be_asked_again() {
     assert_eq!(plain["retryable"], json!(false), "{plain}");
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): `cmux device add` printed
+/// Door A timing run (host-hill/doora-timing, 2026-11-16): `cmux device add` printed
 /// `cmux chat --on doora-vm-1 --prompt '…'`, and on a Mac with no cmux session running that
 /// line failed in 0 s with "cannot connect to cmux session": the catalog read had no app to
 /// ask, and that refusal was final. With no session, the joined machine is still found through

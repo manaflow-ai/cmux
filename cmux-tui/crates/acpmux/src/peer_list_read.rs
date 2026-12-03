@@ -62,7 +62,7 @@ impl Peer {
         } else {
             match self.watch_first(watch(false), link, sent.take()).await {
                 // A peer from before #28182 sends a whole list in one message or not at
-                // all (cosmic-gray's NIGHTLY, 16.4 MB without tools, on 2026-10-30): it is
+                // all (host-carbon's NIGHTLY, 16.4 MB without tools, on 2026-10-30): it is
                 // read in pages of a count of rows, which such a peer serves.
                 Err(e) if too_large(&e) => {
                     tracing::warn!(peer = %self.name, "the watch list is too large ({}); reading it in pages", e.message);

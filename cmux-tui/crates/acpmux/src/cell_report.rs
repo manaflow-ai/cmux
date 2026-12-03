@@ -44,7 +44,7 @@ const IN_FLIGHT: [&str; 6] = [
 /// The host a listing row runs on, canonical: its `qualifiedSessionId`'s prefix before `/`,
 /// else its `peer`. This machine's own rows carry the prefix `local` (and no `peer`), so they
 /// count for `own`, the name `acpmux ls --host` takes for them too: counted as `local` they
-/// matched no registry machine, and the host the report runs on read 0 live (hetzner-2,
+/// matched no registry machine, and the host the report runs on read 0 live (machine-2,
 /// 2026-11-29: `cells` said 0 of 24 with 36 live sessions there, so placement packed it blind).
 /// A peer row the relay lists with no qualified id (`via: relay`) counts for its `peer`.
 fn row_host(row: &Value, own: &str) -> Option<String> {

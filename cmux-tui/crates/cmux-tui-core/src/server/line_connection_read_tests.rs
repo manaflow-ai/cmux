@@ -150,8 +150,8 @@ fn measure_the_half_close_miss_rate() {
 /// Rounds per check, chosen so that the old reader (a blocking recv) passes
 /// by chance with probability under 1 in 10,000. Measured at 8ea06419 with 8
 /// workers and both races in turn (`measure_the_half_close_miss_rate`), the
-/// lowest rate was 24 misses in 400,000 rounds (aws-m4pro-6, macOS 26.5.2,
-/// load 22; aws-m4pro-3, macOS 27.0.1: 57 in 400,000). The 95% Poisson
+/// lowest rate was 24 misses in 400,000 rounds (mac-m4pro-6, macOS 26.5.2,
+/// load 22; mac-m4pro-3, macOS 27.0.1: 57 in 400,000). The 95% Poisson
 /// lower bound of 24 events is 15.38, so p >= 15.38 / 400,000 = 3.84e-5.
 /// The old reader passes N rounds with probability (1 - p)^N <= e^(-pN);
 /// e^(-pN) < 1e-4 needs N > ln(10^4) / p = 9.21 / 3.84e-5 = 239,600.

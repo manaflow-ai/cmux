@@ -24,18 +24,18 @@ fn ids(found: &[&Value]) -> Vec<String> {
 fn a_link_finds_its_harness_session_on_the_host_it_names_first() {
     let rows = rows();
     let here = link("https://cmux.com/deeplink/agent?harness=claude&session=a1");
-    assert_eq!(ids(&by_link(&rows, &here, "big-red").unwrap()), ["m1", "m3"]);
+    assert_eq!(ids(&by_link(&rows, &here, "host-bb").unwrap()), ["m1", "m3"]);
     let on_hb = link("https://cmux.com/deeplink/agent?harness=claude&session=a1&host=hb");
-    assert_eq!(ids(&by_link(&rows, &on_hb, "big-red").unwrap()), ["m3", "m1"]);
+    assert_eq!(ids(&by_link(&rows, &on_hb, "host-bb").unwrap()), ["m3", "m1"]);
     // The link's harness must be the session's family, or an older peer's harness.
     let wrong = link("https://cmux.com/deeplink/agent?harness=codex&session=a1");
-    assert!(by_link(&rows, &wrong, "big-red").unwrap().is_empty());
+    assert!(by_link(&rows, &wrong, "host-bb").unwrap().is_empty());
     let old = [
         json!({"sessionId": "o1", "agentSessionId": "a7", "name": "x", "harness": "codex"}),
         json!({"sessionId": "o2", "agentSessionId": "a7", "name": "y", "harness": "claude"}),
     ];
     let claude = link("https://cmux.com/deeplink/agent?harness=claude&session=a7");
-    assert_eq!(ids(&by_link(&old, &claude, "big-red").unwrap()), ["o2"]);
+    assert_eq!(ids(&by_link(&old, &claude, "host-bb").unwrap()), ["o2"]);
 }
 
 /// A peer's connection reads a card's session text masked, as it reads a summary's.
@@ -48,7 +48,7 @@ fn a_card_reads_masked_on_a_peers_connection() {
         "lastMessage": {"role": "agent", "text": format!("used {token}")},
         "lastTurn": {"status": "failed", "errorText": format!("bad {token}")},
     });
-    let reply = json!({"session": card(&summary, Some("big-red")), "matches": [card(&summary, Some("big-red"))]});
+    let reply = json!({"session": card(&summary, Some("host-bb")), "matches": [card(&summary, Some("host-bb"))]});
     let msg = crate::rpc::Message::ok(json!(1), reply);
     let Some(crate::rpc::Message::Response { result: Some(masked), .. }) =
         crate::server::peer_text::masked(&msg)
@@ -88,12 +88,12 @@ fn a_link_to_a_moved_chat_leads_to_where_it_runs_now() {
 #[test]
 fn a_key_finds_by_id_then_host_and_name_then_bare_name() {
     let rows = rows();
-    assert_eq!(ids(&by_key(&rows, "hb/m2", "big-red")), ["m2"]);
-    assert_eq!(ids(&by_key(&rows, "a2", "big-red")), ["m2"]);
-    assert_eq!(ids(&by_key(&rows, "review", "big-red")), ["m1", "m3"]);
-    assert_eq!(ids(&by_key(&rows, "big-red/review", "big-red")), ["m1"]);
-    assert_eq!(ids(&by_key(&rows, "builder", "big-red")), ["m2"]);
-    assert!(by_key(&rows, "nobody", "big-red").is_empty());
+    assert_eq!(ids(&by_key(&rows, "hb/m2", "host-bb")), ["m2"]);
+    assert_eq!(ids(&by_key(&rows, "a2", "host-bb")), ["m2"]);
+    assert_eq!(ids(&by_key(&rows, "review", "host-bb")), ["m1", "m3"]);
+    assert_eq!(ids(&by_key(&rows, "host-bb/review", "host-bb")), ["m1"]);
+    assert_eq!(ids(&by_key(&rows, "builder", "host-bb")), ["m2"]);
+    assert!(by_key(&rows, "nobody", "host-bb").is_empty());
 }
 
 #[test]
@@ -121,15 +121,15 @@ fn locate_prefers_a_closed_exact_name_over_a_live_prefix() {
 #[test]
 fn a_bead_id_finds_the_sessions_that_carry_it() {
     let rows = rows();
-    assert_eq!(ids(&by_key(&rows, "cx-ab1.2", "big-red")), ["m3"]);
-    assert!(by_key(&rows, "cx-ab1", "big-red").is_empty());
+    assert_eq!(ids(&by_key(&rows, "cx-ab1.2", "host-bb")), ["m3"]);
+    assert!(by_key(&rows, "cx-ab1", "host-bb").is_empty());
     // A session named like the bead wins a plain lookup, never a bead-only one.
     let mut named = rows.clone();
     named.push(json!({"sessionId": "m4", "name": "cx-ab1.2", "harness": "claude"}));
-    assert_eq!(ids(&by_key(&named, "cx-ab1.2", "big-red")), ["m4"]);
+    assert_eq!(ids(&by_key(&named, "cx-ab1.2", "host-bb")), ["m4"]);
     assert_eq!(ids(&by_bead(&named, "cx-ab1.2")), ["m3"]);
-    assert_eq!(card(&rows[2], Some("big-red"))["beads"], json!(["cx-ab1.2"]));
-    assert_eq!(card(&rows[0], Some("big-red"))["beads"], json!([]));
+    assert_eq!(card(&rows[2], Some("host-bb"))["beads"], json!(["cx-ab1.2"]));
+    assert_eq!(card(&rows[0], Some("host-bb"))["beads"], json!([]));
 }
 
 /// A sub-session (`PARENT/SHORT`) is found by its short name, here or on a peer, on a `/`
@@ -172,7 +172,7 @@ fn a_host_qualified_short_name_stays_on_its_host_after_its_exact_names() {
 #[test]
 fn a_card_carries_the_sessions_own_link() {
     let rows = rows();
-    let card = card(&rows[2], Some("big-red"));
+    let card = card(&rows[2], Some("host-bb"));
     assert_eq!(card["host"], "hb");
     assert_eq!(
         card["link"],
@@ -183,7 +183,7 @@ fn a_card_carries_the_sessions_own_link() {
 }
 
 fn card_without_agent_id() -> Value {
-    card(&json!({"sessionId": "m9", "name": "new one", "harness": "claude"}), Some("big-red"))
+    card(&json!({"sessionId": "m9", "name": "new one", "harness": "claude"}), Some("host-bb"))
 }
 
 #[test]

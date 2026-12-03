@@ -1,6 +1,6 @@
 //! `acpmux ls` reads a down `ssh://` peer's sessions over ssh: while the peer link to a machine
 //! is reconnecting or offline, its rows here are the last ones the link brought, and a hung far
-//! daemon or a link stuck redialing leaves them stale for as long as it lasts (huge-blue,
+//! daemon or a link stuck redialing leaves them stale for as long as it lasts (host-hill,
 //! 2026-11-20). ssh itself often still works, so each such peer is asked
 //! `acpmux --json ls --machine local` over a plain ssh login, all of them at once, each bounded
 //! by the caller's deadline (`ls_far.rs`), [`LS_DEADLINE`] at most; the rows it answers replace

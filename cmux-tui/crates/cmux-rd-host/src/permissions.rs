@@ -35,7 +35,7 @@ pub(crate) fn listed_as(executable: &std::path::Path) -> String {
         .to_owned()
 }
 
-/// This Mac's short name (`cosmic-gray.local` is `cosmic-gray`), for the words a viewer reads.
+/// This Mac's short name (`host-carbon.local` is `host-carbon`), for the words a viewer reads.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn host_name() -> String {
     let name = kernel_host_name();

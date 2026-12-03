@@ -71,12 +71,12 @@ fn names(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn a_connection_tries_healthy_then_unchecked_then_down_owners_each_in_the_given_order() {
-    let owners = Owners::new(&names(&["cp-1", "cp-2", "huge-blue", "cosmic-gray", "cp-1"]), None);
-    assert_eq!(owners.order(), names(&["cp-1", "cp-2", "huge-blue", "cosmic-gray"]), "no repeat");
+    let owners = Owners::new(&names(&["cp-1", "cp-2", "host-hill", "host-carbon", "cp-1"]), None);
+    assert_eq!(owners.order(), names(&["cp-1", "cp-2", "host-hill", "host-carbon"]), "no repeat");
     owners.note("cp-1", Err("stalled".into()));
-    owners.note("huge-blue", Ok(Duration::from_millis(200)));
-    owners.note("cosmic-gray", Ok(Duration::from_millis(900)));
-    assert_eq!(owners.order(), names(&["huge-blue", "cosmic-gray", "cp-2", "cp-1"]));
+    owners.note("host-hill", Ok(Duration::from_millis(200)));
+    owners.note("host-carbon", Ok(Duration::from_millis(900)));
+    assert_eq!(owners.order(), names(&["host-hill", "host-carbon", "cp-2", "cp-1"]));
     owners.note("cp-1", Ok(Duration::from_millis(220)));
     assert_eq!(owners.order()[0], "cp-1", "a recovered first choice is first again");
 }
@@ -102,12 +102,12 @@ async fn a_call_fails_over_past_owners_that_are_down_and_the_records_say_why() {
     let dir = tempfile::tempdir().unwrap();
     let sock = daemon(
         dir.path(),
-        vec![("cp-1", Broker::Stalled), ("cp-2", Broker::Refused), ("huge-blue", Broker::Good)],
+        vec![("cp-1", Broker::Stalled), ("cp-2", Broker::Refused), ("host-hill", Broker::Good)],
     );
     let file = dir.path().join("broker-owners").join("carrier.sock.json");
-    let owners = Arc::new(Owners::new(&names(&["cp-1", "cp-2", "huge-blue"]), Some(file.clone())));
+    let owners = Arc::new(Owners::new(&names(&["cp-1", "cp-2", "host-hill"]), Some(file.clone())));
     check_all(&owners, &sock).await;
-    assert_eq!(owners.order(), names(&["huge-blue", "cp-1", "cp-2"]));
+    assert_eq!(owners.order(), names(&["host-hill", "cp-1", "cp-2"]));
 
     // A lane-gh call through the forward's socket lands on the healthy owner.
     let listen = dir.path().join("carrier.sock");
@@ -121,16 +121,16 @@ async fn a_call_fails_over_past_owners_that_are_down_and_the_records_say_why() {
     client.get_mut().write_all(b"{\"op\":\"call\",\"tool\":\"get\"}\n").await.unwrap();
     let mut back = String::new();
     client.read_line(&mut back).await.unwrap();
-    assert_eq!(back, "huge-blue:{\"op\":\"call\",\"tool\":\"get\"}\n");
+    assert_eq!(back, "host-hill:{\"op\":\"call\",\"tool\":\"get\"}\n");
 
     // The records are on disk beside the peer state, and seed the next run's verdicts.
     let saved: Vec<OwnerRecord> = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
     let cp1 = saved.iter().find(|r| r.owner == "cp-1").unwrap();
     assert_eq!(cp1.healthy, Some(false));
     assert!(cp1.error.as_deref().unwrap_or("").contains("no ping answer"));
-    let again = Owners::new(&names(&["cp-1", "cp-2", "huge-blue"]), Some(file));
-    assert_eq!(again.order()[0], "huge-blue");
-    assert_eq!(owners.records().iter().find(|r| r.owner == "huge-blue").unwrap().carried, 1);
+    let again = Owners::new(&names(&["cp-1", "cp-2", "host-hill"]), Some(file));
+    assert_eq!(again.order()[0], "host-hill");
+    assert_eq!(owners.records().iter().find(|r| r.owner == "host-hill").unwrap().carried, 1);
 }
 
 #[tokio::test]
@@ -194,14 +194,14 @@ fn the_held_socket_sits_beside_lane_ghs_default() {
 fn lane_gh_carrier_takes_machine_names_or_none() {
     use crate::config::Config;
     let mut config = Config::default();
-    config.set("lane_gh_carrier", "huge-blue, cosmic-gray,huge-blue").unwrap();
-    assert_eq!(config.lane_gh_carrier, Some(names(&["huge-blue", "cosmic-gray"])));
+    config.set("lane_gh_carrier", "host-hill, host-carbon,host-hill").unwrap();
+    assert_eq!(config.lane_gh_carrier, Some(names(&["host-hill", "host-carbon"])));
     let json = serde_json::to_value(&config).unwrap();
-    assert_eq!(json["laneGhCarrier"], json!(["huge-blue", "cosmic-gray"]));
+    assert_eq!(json["laneGhCarrier"], json!(["host-hill", "host-carbon"]));
     for bad in ["/tmp/x.sock", "--socket", "a;b"] {
         assert!(config.set("lane_gh_carrier", bad).is_err(), "{bad}");
     }
-    assert_eq!(config.lane_gh_carrier, Some(names(&["huge-blue", "cosmic-gray"])), "kept");
+    assert_eq!(config.lane_gh_carrier, Some(names(&["host-hill", "host-carbon"])), "kept");
     config.set("lane-gh-carrier", "none").unwrap();
     assert_eq!(config.lane_gh_carrier, None);
     assert!(

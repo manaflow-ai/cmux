@@ -130,10 +130,10 @@ fn stable_scan_keeps_an_unread_chief_when_it_updates_and_cursor_row_leaves() {
 
 fn list() -> Vec<Value> {
     let mut list = vec![
-        json!({"sessionId": "a", "updatedAt": 5, "peer": "huge-blue", "status": "closed"}),
-        json!({"sessionId": "b", "updatedAt": 4, "peer": "huge-blue", "status": "idle"}),
-        json!({"sessionId": "c", "updatedAt": 3, "peer": "huge-blue", "status": "closed"}),
-        json!({"sessionId": "d", "updatedAt": 2, "peer": "cmux16", "status": "closed"}),
+        json!({"sessionId": "a", "updatedAt": 5, "peer": "host-hill", "status": "closed"}),
+        json!({"sessionId": "b", "updatedAt": 4, "peer": "host-hill", "status": "idle"}),
+        json!({"sessionId": "c", "updatedAt": 3, "peer": "host-hill", "status": "closed"}),
+        json!({"sessionId": "d", "updatedAt": 2, "peer": "mac-16", "status": "closed"}),
         json!({"sessionId": "e", "updatedAt": 1, "status": "closed"}),
     ];
     sort_session_summaries(&mut list);
@@ -147,13 +147,13 @@ fn ids(reply: &Value) -> Vec<&str> {
 #[test]
 fn peer_and_status_narrow_the_list_before_it_is_paged() {
     let reply =
-        session_list_reply(list(), &json!({"peer": "huge-blue", "status": "closed", "limit": 1}))
+        session_list_reply(list(), &json!({"peer": "host-hill", "status": "closed", "limit": 1}))
             .unwrap();
     assert_eq!(ids(&reply), ["a"]);
     let next = reply["nextCursor"].as_str().unwrap().to_owned();
     let reply = session_list_reply(
         list(),
-        &json!({"peer": "huge-blue", "status": "closed", "limit": 1, "cursor": next}),
+        &json!({"peer": "host-hill", "status": "closed", "limit": 1, "cursor": next}),
     )
     .unwrap();
     assert_eq!(ids(&reply), ["c"]);
@@ -162,7 +162,7 @@ fn peer_and_status_narrow_the_list_before_it_is_paged() {
 
 #[test]
 fn each_filter_alone_and_none_keeps_the_old_reply() {
-    assert_eq!(ids(&session_list_reply(list(), &json!({"peer": "cmux16"})).unwrap()), ["d"]);
+    assert_eq!(ids(&session_list_reply(list(), &json!({"peer": "mac-16"})).unwrap()), ["d"]);
     assert_eq!(
         ids(&session_list_reply(list(), &json!({"status": "closed"})).unwrap()),
         ["a", "c", "d", "e"]
@@ -195,7 +195,7 @@ fn an_empty_filter_is_none_and_a_non_string_one_is_refused() {
 
 #[test]
 fn a_watch_refuses_filters_its_events_would_not_keep() {
-    assert!(refuse_watch_filters(&json!({"peer": "huge-blue"})).is_err());
+    assert!(refuse_watch_filters(&json!({"peer": "host-hill"})).is_err());
     assert!(refuse_watch_filters(&json!({"status": "closed", "limit": 5})).is_err());
     assert!(refuse_watch_filters(&json!({"limit": 5, "peer": null, "status": ""})).is_ok());
     assert!(refuse_watch_filters(&json!({"localOnly": true})).is_err());
@@ -270,9 +270,9 @@ fn the_mac_and_the_phone_read_one_order() {
         json!({"sessionId": "old", "updatedAt": 1, "status": "closed"}),
         json!({"sessionId": "no-stamp", "status": "idle", "lastTurn": {"endedAt": 99}}),
         json!({"sessionId": "tie-a", "updatedAt": 7, "status": "running"}),
-        json!({"sessionId": "peer-new", "updatedAt": 50, "peer": "huge-blue", "status": "idle"}),
+        json!({"sessionId": "peer-new", "updatedAt": 50, "peer": "host-hill", "status": "idle"}),
         json!({"sessionId": "mid", "updatedAt": 4, "status": "idle"}),
-        json!({"sessionId": "tie-a", "updatedAt": 7, "peer": "cmux16", "status": "idle"}),
+        json!({"sessionId": "tie-a", "updatedAt": 7, "peer": "mac-16", "status": "idle"}),
         json!({"sessionId": "newest", "updatedAt": 9, "status": "idle"}),
     ];
     sort_session_summaries(&mut rows);

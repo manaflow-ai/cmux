@@ -151,7 +151,7 @@ fn an_idle_closed_link_is_not_a_dead_machine() {
     assert_eq!(w.pass([("k", "vm-2", &away)], NOW, GRACE_MS, |_| true, idle).len(), 1);
 }
 
-/// 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not heard
+/// 2026-11-30: host-carbon told lanes on three lane VMs dead ("has not heard
 /// from its machine") while `lane_failover` found them alive by another route. A row that reads
 /// `unreachable` is a dead machine only when every route is silent: the mesh hub's heartbeat
 /// (`answers_elsewhere`) and a peer daemon that still lists the machine's rows alive.
@@ -216,7 +216,7 @@ fn many_machines_down_at_once_are_one_outage_not_many_deaths() {
     assert_eq!(w.outage_began(), None);
 }
 
-/// cosmic-gray 2026-11-28 23:06Z: a daemon that started after one wedged for 14 h loaded
+/// host-carbon 2026-11-28 23:06Z: a daemon that started after one wedged for 14 h loaded
 /// every peer's rows `unreachable` with a `lastSeen` hours old, and its first pass, before
 /// the links were back, told 19 lanes on answering machines dead. A machine is down for a
 /// daemon from when it started; one still down a grace later is told.
@@ -247,7 +247,7 @@ fn a_restart_does_not_read_its_cached_rows_as_dead_machines() {
     );
 }
 
-/// hetzner-2 2026-11-28 02:28Z to 07:57Z: two `disconnected` lanes whose `updatedAt` moved
+/// machine-2 2026-11-28 02:28Z to 07:57Z: two `disconnected` lanes whose `updatedAt` moved
 /// were told to their starter every minute (649 notices). A row that stays dead is one death,
 /// told once and counted once; it lives again and dies again for a second.
 #[test]

@@ -1,7 +1,7 @@
 //! Stop: the agent gets the cancel, and the turn ends even if it never
 //! answers. Claude Code idle after a local slash command takes the interrupt
 //! and writes no result, so acpmux's turn stayed open, Stop did nothing and
-//! the queue waited (cosmic-gray, 2026-10-14). After [`CANCEL_GRACE`] acpmux
+//! the queue waited (host-carbon, 2026-10-14). After [`CANCEL_GRACE`] acpmux
 //! ends the turn itself, as cancelled, and its `turn_result` says
 //! `cancelForced`; the prompt's answer, if it ever comes, finds no turn.
 //!

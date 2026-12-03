@@ -89,7 +89,7 @@ impl Cursor {
 }
 /// The record kinds `collect` reads. A watch's page from a peer asks for these alone: an
 /// unfiltered page carried a 1 MB prompt image the 250 ms read gave up on, and the watch asked
-/// for the same page every few seconds for good (cosmic-gray, 2026-11-10).
+/// for the same page every few seconds for good (host-carbon, 2026-11-10).
 pub const WATCH_KINDS: &[&str] = &[
     "turn_started",
     "agent_message_chunk",

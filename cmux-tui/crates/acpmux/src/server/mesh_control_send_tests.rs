@@ -187,7 +187,7 @@ fn a_running_start_keeps_sends_to_its_name() {
 }
 
 fn named() -> Asked {
-    Asked { host: "cmux23".into(), auto: false }
+    Asked { host: "mac-23".into(), auto: false }
 }
 
 /// The hub's answer to every start on 2026-11-29 05:4x..06:40Z: `503 mesh.unavailable`.
@@ -224,16 +224,16 @@ fn the_four_refusals_of_2026_11_29_name_what_would_take_the_start() {
         assert!(refusal.message.contains("this is the team's hub, not"), "{}", refusal.message);
         assert_eq!(crate::placement::reach::refused_start(&refusal), None, "{picked}");
     }
-    // 06:3xZ and 06:40Z: `machine: cmux23`, listed connected moments before.
+    // 06:3xZ and 06:40Z: `machine: mac-23`, listed connected moments before.
     for _ in 0..2 {
         let refusal = start_error(hub_503(), &named());
         let data = refusal.data.clone().unwrap();
-        assert_eq!(data["asked"], json!({"machine": "cmux23"}));
-        assert_eq!(data["askedAs"], "machine `cmux23`");
+        assert_eq!(data["asked"], json!({"machine": "mac-23"}));
+        assert_eq!(data["askedAs"], "machine `mac-23`");
         assert!(data["matched"].as_str().unwrap().contains("`via: hub`"), "{data}");
         // True: the machine was never asked, and the same start passes once the hub answers.
         assert_eq!(data["retryable"], true);
-        assert!(refusal.message.starts_with("not started on cmux23: the mesh hub failed"));
+        assert!(refusal.message.starts_with("not started on mac-23: the mesh hub failed"));
         assert_eq!(crate::placement::reach::refused_start(&refusal), None);
     }
 }

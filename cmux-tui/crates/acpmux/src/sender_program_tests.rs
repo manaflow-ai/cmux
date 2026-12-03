@@ -141,7 +141,7 @@ fn a_cluster_with_inline_code_names_nothing_and_its_parent_is_read() {
 #[test]
 fn a_carried_host_is_one_plain_label() {
     let program = |host: &str| sanitized(&json!({"name": "t", "host": host}));
-    assert_eq!(program("cosmic-gray.local").unwrap()["host"], "cosmic-gray");
+    assert_eq!(program("host-carbon.local").unwrap()["host"], "host-carbon");
     assert!(program("a b").unwrap().get("host").is_none());
     assert!(program("").unwrap().get("host").is_none());
 }

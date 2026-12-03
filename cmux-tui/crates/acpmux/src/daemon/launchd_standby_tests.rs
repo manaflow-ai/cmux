@@ -26,7 +26,7 @@ fn write_build(path: &std::path::Path, text: &str) {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// cosmic-gray, 2026-11-30: a standby started 11-26 stood by through ten updates, its bundle moved
+/// host-carbon, 2026-11-30: a standby started 11-26 stood by through ten updates, its bundle moved
 /// to `nightly-update/backup/retired/`. An update that moves the bundle away and installs a new one
 /// supersedes the standby's build; until a new build is there, it is not.
 #[cfg(unix)]

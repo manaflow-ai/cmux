@@ -368,7 +368,7 @@ pub(super) fn record_bytes(rec: &EventRecord) -> usize {
 
 /// The most JSON one page holds when the caller names no `maxBytes`, and the most it may
 /// name. A page's records are parsed trees until the reply is written, many times their
-/// JSON: one read of a whole 31 MB log held about 1 GB (huge-blue, 2026-10-21), and a 4 MiB
+/// JSON: one read of a whole 31 MB log held about 1 GB (host-hill, 2026-10-21), and a 4 MiB
 /// page still grew the daemon by 95 MB. A longer read takes more pages through `hasMore`;
 /// the app's pages are 128 and 256 KiB. A page also goes out as one message, under
 /// `rpc::MAX_MESSAGE_BYTES`: 5000 records of a chat with long tool outputs were 32.8 MB.

@@ -680,10 +680,10 @@ pub const CANARY_PERIOD: Duration = Duration::from_millis(10);
 pub const CANARY_IDLE_PERIOD: Duration = Duration::from_secs(4);
 
 /// How late a wake may come with no work before the canary reads it as a block: macOS wakes a tokio
-/// sleep of 10-160 ms up to 6.7 ms late on an idle runtime (3.7 ms p50 at 10 ms; cmux-lawrence,
+/// sleep of 10-160 ms up to 6.7 ms late on an idle runtime (3.7 ms p50 at 10 ms; host-teammate,
 /// 2026-11-24), where Linux is within a millisecond. With 2 ms here every macOS wake was a "block",
 /// the canary never backed off, and each acpmux daemon woke about 150 times a second at idle
-/// (cmux20-bench, step 7289b85b). `gauges.workerLag` still records every wake's real lateness.
+/// (mac-20-bench, step 7289b85b). `gauges.workerLag` still records every wake's real lateness.
 pub const CANARY_TIMER_SLACK: Duration = Duration::from_millis(10);
 
 /// How long the runtime stays quiet before the canary starts to back off.

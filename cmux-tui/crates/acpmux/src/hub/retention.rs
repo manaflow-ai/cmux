@@ -1,6 +1,6 @@
 //! Part of `Hub`; see `hub/mod.rs`. Retention of closed chats' event logs.
 //!
-//! claude-sr2, 2026-10-26: "acpmux has no log retention. On huge-blue, ~/.acpmux-supervised is 15G
+//! claude-sr2, 2026-10-26: "acpmux has no log retention. On host-hill, ~/.acpmux-supervised is 15G
 //! across 686 sessions, and a session's events are deleted only with the session. Add a retention
 //! policy: closed sessions' event logs are compacted or pruned after N days (default about 14),
 //! live and waiting sessions are never touched, the transcript or summary needed to reopen a chat

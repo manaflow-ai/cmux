@@ -16,7 +16,7 @@
 //! names, always a suffix, and the next acknowledged change (a prompt) does not sync a burst of
 //! them in its turn (probe job 01189fd6: 316 records, 1.17 MB, 7.3 ms). Before (journal on,
 //! #37118) each `_acpmux/draft_set` waited for one barrier sync and each `_acpmux/rename` for two (job
-//! b566634d, aws-m4pro-8: p95 2.7 ms and 5.0 ms; with the journal off 6.7 ms and 20.3 ms).
+//! b566634d, mac-m4pro-8: p95 2.7 ms and 5.0 ms; with the journal off 6.7 ms and 20.3 ms).
 
 use super::EventRecord;
 use std::sync::Arc;

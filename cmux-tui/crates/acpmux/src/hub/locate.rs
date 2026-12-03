@@ -6,7 +6,7 @@
 //! lists this daemon already keeps (its own sessions and each peer's mirrored list); it asks no
 //! peer anything. Of the peers' rows it copies only those the query could name (`may_name`):
 //! every lifecycle command (`acpmux send`, `last`, `wait`) resolves its name here, and copying and
-//! sorting all of 8,000 peer rows for each kept a Mac's daemon at a core (cosmic-gray, 2026-11-02).
+//! sorting all of 8,000 peer rows for each kept a Mac's daemon at a core (host-carbon, 2026-11-02).
 
 use super::*;
 

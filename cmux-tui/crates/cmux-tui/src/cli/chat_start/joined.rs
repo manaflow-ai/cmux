@@ -14,7 +14,7 @@
 //! A machine acpmux reaches itself (`acpmux machine add HOST`: an ssh or direct peer, a row of
 //! `cmux acp host ls` with no `via: "hub"`) is a target too, by its acpmux name, with no account
 //! check: the person's own acpmux reaches it, as `acpmux new --machine HOST` would (hq#11835:
-//! `cmux chat --on gcp-agent-lane-3` was refused while `acpmux ls` listed sessions there).
+//! `cmux chat --on box-agent-lane-3` was refused while `acpmux ls` listed sessions there).
 //!
 //! The start on a joined machine is acpmux's mesh control start (`acpmux session start NAME
 //! --machine HOST`), whose receipt is read until the machine answers (the session runs there)

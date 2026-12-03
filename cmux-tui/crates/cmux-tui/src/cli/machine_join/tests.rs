@@ -80,7 +80,7 @@ pub(super) fn mint_answer(expires_at_ms: u64) -> String {
         "joinTokenId": "jt_1",
         "expiresAt": expires_at_ms,
         "teamId": "team_1",
-        "label": "lane-vm-3",
+        "label": "work-vm-3",
     })
     .to_string()
 }
@@ -88,7 +88,7 @@ pub(super) fn mint_answer(expires_at_ms: u64) -> String {
 pub(super) fn entry(join_token_id: &str) -> Value {
     json!({
         "machineId": "m_1",
-        "label": "lane-vm-3",
+        "label": "work-vm-3",
         "role": "member",
         "createdAt": "2026-10-29T03:00:00Z",
         "lastHeartbeat": now_ms(),
@@ -96,7 +96,7 @@ pub(super) fn entry(join_token_id: &str) -> Value {
         "joinTokenId": join_token_id,
         "meshPeerId": "inst_1",
         "platform": "linux",
-        "hostname": "lane-vm-3.internal",
+        "hostname": "work-vm-3.internal",
         "mintedBy": {"kind": "user", "name": "leo@example.com"},
     })
 }
@@ -186,9 +186,9 @@ fn selected_team_uses_the_platform_team_header() {
 fn add_without_a_host_is_ours_and_with_one_is_the_apps_card() {
     assert_eq!(command(&["machine", "add"]).verb, Verb::Add(AddArgs::default()));
     assert_eq!(
-        command(&["machine", "add", "--name", "lane-vm-3", "--ttl", "5m", "--no-wait"]).verb,
+        command(&["machine", "add", "--name", "work-vm-3", "--ttl", "5m", "--no-wait"]).verb,
         Verb::Add(AddArgs {
-            name: Some("lane-vm-3".into()),
+            name: Some("work-vm-3".into()),
             ttl: Some(300),
             wait: Some(false),
             ..AddArgs::default()
@@ -229,9 +229,9 @@ fn add_without_a_host_is_ours_and_with_one_is_the_apps_card() {
         assert!(parsed(&bad).is_some_and(|r| r.is_err()), "{bad:?}");
     }
     assert_eq!(
-        command(&["machine", "revoke", "lane-vm-3", "-y", "--platform", "https://p.example"]),
+        command(&["machine", "revoke", "work-vm-3", "-y", "--platform", "https://p.example"]),
         Command {
-            verb: Verb::Revoke { machine: "lane-vm-3".into(), yes: true },
+            verb: Verb::Revoke { machine: "work-vm-3".into(), yes: true },
             auth: Auth { platform: Some("https://p.example".into()), ..Auth::default() },
         }
     );
@@ -288,7 +288,7 @@ fn the_platform_is_https_and_defaults_to_production() {
 fn add_json_prints_the_env_form_line_and_the_token_only_in_line_and_token() {
     let (origin, requests) = fake(joining(vec![json!([])], far()));
     let ran = run_with(
-        &["machine", "add", "--name", "lane-vm-3", "--ttl", "10m"],
+        &["machine", "add", "--name", "work-vm-3", "--ttl", "10m"],
         &origin,
         OutputMode::Json,
         true,
@@ -302,7 +302,7 @@ fn add_json_prints_the_env_form_line_and_the_token_only_in_line_and_token() {
     assert_eq!(value["token"], TOKEN);
     assert_eq!(value["joinTokenId"], "jt_1");
     assert_eq!(value["teamId"], "team_1");
-    assert_eq!(value["name"], "lane-vm-3");
+    assert_eq!(value["name"], "work-vm-3");
     assert_eq!(value["scriptUrl"], format!("{origin}/v1/machines/join.sh"));
     assert_eq!(
         value["windowsLine"],
@@ -325,7 +325,7 @@ fn add_json_prints_the_env_form_line_and_the_token_only_in_line_and_token() {
     assert!(head.to_ascii_lowercase().contains(&format!("authorization: bearer {CREDENTIAL}")));
     assert_eq!(
         serde_json::from_str::<Value>(body).unwrap(),
-        json!({"label": "lane-vm-3", "ttlSeconds": 600})
+        json!({"label": "work-vm-3", "ttlSeconds": 600})
     );
     assert!(requests.try_recv().is_err(), "no wait, no list read");
 }
@@ -359,7 +359,7 @@ fn add_human_prints_the_line_and_waits_on_a_terminal_until_it_joins() {
     );
     assert!(ran.out.contains("Waiting for it to join…"), "{}", ran.out);
     assert!(
-        ran.out.trim_end().ends_with("lane-vm-3 joined (machine m_1). Screen sharing and control stay off until it allows them."),
+        ran.out.trim_end().ends_with("work-vm-3 joined (machine m_1). Screen sharing and control stay off until it allows them."),
         "{}",
         ran.out
     );
@@ -395,7 +395,7 @@ fn add_jsonl_prints_minted_then_joined_events() {
     assert!(events[0].get("joined").is_none());
     assert_eq!(events[1]["event"], "joined");
     assert_eq!(events[1]["machineId"], "m_1");
-    assert_eq!(events[1]["name"], "lane-vm-3");
+    assert_eq!(events[1]["name"], "work-vm-3");
     no_secret(&events[1].to_string());
     // --json --wait prints one object, with the joined machine.
     let (origin, _requests) = fake(joining(vec![json!([entry("jt_1")])], far()));
@@ -555,19 +555,19 @@ fn listed_platform() -> (String, mpsc::Receiver<String>) {
 #[test]
 fn revoke_by_name_in_every_output_mode() {
     let expected = [
-        (OutputMode::Human, "lane-vm-3 revoked: access ends within 30 seconds.\n".to_owned()),
+        (OutputMode::Human, "work-vm-3 revoked: access ends within 30 seconds.\n".to_owned()),
         (
             OutputMode::Json,
             format!(
                 "{}\n",
-                json!({"machineId": "m_1", "name": "lane-vm-3", "revoked": true, "accessEndsWithin": "30 seconds"})
+                json!({"machineId": "m_1", "name": "work-vm-3", "revoked": true, "accessEndsWithin": "30 seconds"})
             ),
         ),
         (
             OutputMode::JsonLines,
             format!(
                 "{}\n",
-                json!({"machineId": "m_1", "name": "lane-vm-3", "revoked": true, "accessEndsWithin": "30 seconds"})
+                json!({"machineId": "m_1", "name": "work-vm-3", "revoked": true, "accessEndsWithin": "30 seconds"})
             ),
         ),
         (OutputMode::Quiet, String::new()),
@@ -575,7 +575,7 @@ fn revoke_by_name_in_every_output_mode() {
     for (output, printed) in expected {
         let (origin, requests) = listed_platform();
         let ran = run_with(
-            &["machine", "revoke", "lane-vm-3", "--yes"],
+            &["machine", "revoke", "work-vm-3", "--yes"],
             &origin,
             output,
             false,
@@ -596,7 +596,7 @@ fn revoke_without_yes_asks_and_a_no_revokes_nothing() {
     let ran =
         run_with(&["machine", "revoke", "m_1"], &origin, OutputMode::Human, false, false, never());
     assert_eq!(ran.code.unwrap_err().exit, 2);
-    assert_eq!(ran.asked, vec!["Revoke lane-vm-3? It leaves your team's machines."]);
+    assert_eq!(ran.asked, vec!["Revoke work-vm-3? It leaves your team's machines."]);
     assert!(ran.out.is_empty());
     requests.recv().unwrap();
     assert!(requests.try_recv().is_err(), "no revoke was sent");
@@ -623,15 +623,15 @@ fn rotate_never_prints_the_new_credential() {
     for output in [OutputMode::Human, OutputMode::Json, OutputMode::JsonLines, OutputMode::Quiet] {
         let (origin, requests) = listed_platform();
         let ran =
-            run_with(&["machine", "rotate", "lane-vm-3"], &origin, output, false, true, never());
+            run_with(&["machine", "rotate", "work-vm-3"], &origin, output, false, true, never());
         assert_eq!(ran.code, Ok(0), "{output:?}");
         no_secret(&ran.out);
         match output {
-            OutputMode::Human => assert_eq!(ran.out, "lane-vm-3: credential rotated.\n"),
+            OutputMode::Human => assert_eq!(ran.out, "work-vm-3: credential rotated.\n"),
             OutputMode::Quiet => assert!(ran.out.is_empty()),
             _ => assert_eq!(
                 serde_json::from_str::<Value>(ran.out.trim()).unwrap(),
-                json!({"machineId": "m_1", "name": "lane-vm-3", "rotated": true})
+                json!({"machineId": "m_1", "name": "work-vm-3", "rotated": true})
             ),
         }
         requests.recv().unwrap();
@@ -650,10 +650,10 @@ fn a_name_on_two_machines_needs_its_id() {
     let mut other = entry("jt_2");
     other["machineId"] = json!("m_2");
     let entries = vec![entry("jt_1"), other];
-    let failure = find(&entries, "lane-vm-3").unwrap_err();
+    let failure = find(&entries, "work-vm-3").unwrap_err();
     assert_eq!(failure.message, "that name fits 2 machines; use its id: m_1, m_2");
     assert_eq!(find(&entries, "m_2").unwrap().machine_id, "m_2");
-    assert_eq!(find(&entries, "lane-vm-3.internal").unwrap_err().code, "machine.ambiguous");
+    assert_eq!(find(&entries, "work-vm-3.internal").unwrap_err().code, "machine.ambiguous");
 }
 
 #[test]
@@ -684,9 +684,9 @@ fn joined_rows_degrade_when_optional_fields_are_missing() {
     assert_eq!(
         row,
         json!({
-            "kind": "joined", "id": "m_1", "name": "lane-vm-3", "state": "online",
+            "kind": "joined", "id": "m_1", "name": "work-vm-3", "state": "online",
             "lastHeartbeat": full.last_heartbeat, "platform": "linux",
-            "hostname": "lane-vm-3.internal", "meshPeerId": "inst_1",
+            "hostname": "work-vm-3.internal", "meshPeerId": "inst_1",
             "mintedBy": "leo@example.com", "role": "member",
             "createdAt": "2026-10-29T03:00:00Z", "joinTokenId": "jt_1",
         })
@@ -735,10 +735,10 @@ fn list_rows_merge_into_an_array_or_items_and_fail_open() {
 #[test]
 fn acpmuxs_own_machines_join_the_machine_list_once() {
     let peers = vec![
-        json!({"name": "gcp-agent-lane-3", "carrier": "ssh", "connected": true}),
-        json!({"name": "cosmic-gray", "carrier": "ssh", "connected": false}),
+        json!({"name": "box-agent-lane-3", "carrier": "ssh", "connected": true}),
+        json!({"name": "host-carbon", "carrier": "ssh", "connected": false}),
         // Joined too: the joined row lists it.
-        json!({"name": "gcp-agent-lane-6", "carrier": "ssh", "connected": true}),
+        json!({"name": "box-agent-lane-6", "carrier": "ssh", "connected": true}),
         json!({"name": "Box", "carrier": "ssh", "connected": true}),
         json!({"name": "studio", "via": "hub", "connected": true}),
         json!({"name": "\u{1b}[31m", "connected": true}),
@@ -747,18 +747,18 @@ fn acpmuxs_own_machines_join_the_machine_list_once() {
     let listed = json!([
         {"id": "machine_mac", "name": "local", "origin": "local"},
         {"id": "machine_box", "name": "box", "origin": "ssh"},
-        {"kind": "joined", "id": "m_6", "name": "lane six", "hostname": "gcp-agent-lane-6"},
+        {"kind": "joined", "id": "m_6", "name": "lane six", "hostname": "box-agent-lane-6"},
     ]);
     let merged = merge_peer_rows(listed, &peers);
     let added: Vec<&Value> = merged.as_array().unwrap()[3..].iter().collect();
     let names: Vec<&str> = added.iter().map(|row| row["name"].as_str().unwrap()).collect();
-    assert_eq!(names, ["gcp-agent-lane-3", "cosmic-gray", "[31m"]);
+    assert_eq!(names, ["box-agent-lane-3", "host-carbon", "[31m"]);
     assert_eq!(
         *added[0],
-        json!({"kind": "peer", "id": "gcp-agent-lane-3", "name": "gcp-agent-lane-3",
-               "hostname": "gcp-agent-lane-3", "origin": "acpmux", "status": "connected",
+        json!({"kind": "peer", "id": "box-agent-lane-3", "name": "box-agent-lane-3",
+               "hostname": "box-agent-lane-3", "origin": "acpmux", "status": "connected",
                "state": "online", "connectable": true, "carrier": "ssh",
-               "target": "gcp-agent-lane-3"})
+               "target": "box-agent-lane-3"})
     );
     assert_eq!(
         (added[1]["status"].as_str(), added[1]["connectable"].as_bool()),
@@ -766,7 +766,7 @@ fn acpmuxs_own_machines_join_the_machine_list_once() {
     );
     // `{"items": [...]}` too; anything else is left as it was.
     let merged = merge_peer_rows(json!({"items": []}), &peers[..1]);
-    assert_eq!(merged["items"][0]["id"], "gcp-agent-lane-3");
+    assert_eq!(merged["items"][0]["id"], "box-agent-lane-3");
     assert_eq!(merge_peer_rows(json!("x"), &peers), json!("x"));
 }
 
@@ -886,7 +886,7 @@ fn a_list_read_still_running_at_expiry_ends_the_wait_at_expiry() {
 fn quiet_revoke_without_yes_refuses_before_any_call() {
     let (origin, requests) = listed_platform();
     let ran = run_with(
-        &["machine", "revoke", "lane-vm-3"],
+        &["machine", "revoke", "work-vm-3"],
         &origin,
         OutputMode::Quiet,
         false,
@@ -907,7 +907,7 @@ fn expires_at_reads_the_platforms_iso_string_with_milliseconds() {
     assert_eq!(epoch_ms(&json!("not a time")), None);
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): with only `CMUX_PLATFORM_ORIGIN`
+/// Door A timing run (host-hill/doora-timing, 2026-11-16): with only `CMUX_PLATFORM_ORIGIN`
 /// set (the name acpmux reads), acpmux joined the staging hub while this CLI's account read went
 /// to production and got a 401. `CMUX_PLATFORM_ORIGIN` is the name, `CMUX_PLATFORM_URL` its
 /// alias, read the way acpmux reads them.

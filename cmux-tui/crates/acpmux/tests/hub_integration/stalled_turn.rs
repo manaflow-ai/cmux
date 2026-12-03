@@ -39,7 +39,7 @@ async fn start(c: &mut TestClient, id: &str, text: &str, word: &str) {
     .await;
 }
 
-/// huge-blue, 2026-10-25: 72 Codex chats read `running` for a day, each turn waiting on a model
+/// host-hill, 2026-10-25: 72 Codex chats read `running` for a day, each turn waiting on a model
 /// request that never came back. A turn nobody holds ends `stalledTurnEndMs` after its model's last
 /// sign; one a client shows waits until it lets go; 0 turns the check off.
 #[tokio::test]

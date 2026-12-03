@@ -444,8 +444,8 @@ async fn a_mode_and_a_folder_outside_the_roots_are_both_fixed_by_one_suggestion(
 /// The documented rule (acpmux skill §6): `--policy approve-all` at a remote start passes
 /// when the peer serves this daemon as a peer (`servedAs` in `acpmux --json host ls`), and
 /// only then. What `host ls` shows and what the peer decides agree over a real link: a peer
-/// on a build from before #24442 showed `servedAs: peer` and still refused it (cosmic-gray to
-/// gcp-agent-lane-1, 2026-10-25), which `acpmux host update` fixes.
+/// on a build from before #24442 showed `servedAs: peer` and still refused it (host-carbon to
+/// box-agent-lane-1, 2026-10-25), which `acpmux host update` fixes.
 #[tokio::test]
 async fn approve_all_at_a_remote_start_passes_exactly_when_host_ls_shows_served_as_peer() {
     for (tag, as_peer) in [("served-peer", true), ("served-remote", false)] {

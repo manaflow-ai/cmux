@@ -162,7 +162,7 @@ fn entry(token: &str, host: &str, key: &str) -> ledger::Entry {
     ledger::Entry { join_token_id: token.into(), host: host.into(), host_key }
 }
 
-/// Door A timing run (huge-blue/door-a-join-timing, 2026-11-16): a failed first add of the VM left
+/// Door A timing run (host-hill/door-a-join-timing, 2026-11-16): a failed first add of the VM left
 /// a second `doora-vm-1`, and `cmux chat --on doora-vm-1` refused "2 joined machines are named
 /// doora-vm-1". A re-add with the same name of the same machine (the same ssh destination and
 /// ssh host key, from this computer's ledger) revokes the earlier record; a machine of that
@@ -552,7 +552,7 @@ async fn the_real_ssh_runner_closes_stdin_after_the_token_line() {
     assert_eq!(ran.stdout.trim(), "closed");
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): the staging hub answered the mint
+/// Door A timing run (host-hill/doora-timing, 2026-11-16): the staging hub answered the mint
 /// with 404 `machine.not_found`, and the add said "ask your team's owner to let you add
 /// machines", which no owner can do. On `machineJoin.mint` a 404 is the platform's
 /// `MachineNotFound`, "the machine or enabled API surface is absent; check the identifier and
@@ -643,7 +643,7 @@ async fn run_on(ssh: &JoinedVm, hub: &FakeHub) -> Outcome {
     join(&request("gcp-3"), ssh, hub, &mut |_| {}).await
 }
 
-/// Door A live rerun (huge-blue/door-a-join-timing, ultra1, 2026-11-16, at 0ec97f7e): a re-add
+/// Door A live rerun (host-hill/door-a-join-timing, ultra1, 2026-11-16, at 0ec97f7e): a re-add
 /// with the same name, ssh destination and host key a minute after the first. The VM's join said
 /// "already joined; nothing redeemed (CMUX_JOIN_REPLACE=1 swaps the credential)", then the add
 /// waited 60 s for the new token's machine and failed `no_report`. A machine already joined to

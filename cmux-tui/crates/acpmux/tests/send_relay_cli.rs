@@ -340,7 +340,7 @@ fn relay_preserves_explicit_message_class_and_clears_inherited_class() {
     assert_eq!(relayed(&dir).len(), count, "an invalid class never reaches the relay");
 }
 
-/// gcp-agent-lane-3, 2026-11-17: `acpmux ls` listed `huge-blue/rd-peer-flap` from the relay's
+/// box-agent-lane-3, 2026-11-17: `acpmux ls` listed `host-hill/rd-peer-flap` from the relay's
 /// `lsArgv` (`lane-gh sessions`), with no `via`, and `info`/`last` on that `HOST/NAME` or its id
 /// answered no_session: the list showed a row nothing here could reach. A row the relay lists is
 /// reached through the relay: it says so (`via: "relay"`), `info` answers it from the relay's row
@@ -399,7 +399,7 @@ fn a_row_the_relay_lists_is_reached_through_the_relay() {
     assert!(said.contains("send relay") && said.contains("acpmux send"), "{}", text(&last));
 }
 
-/// gcp-agent-lane-5, 2026-11-22 (Leo: "we need it to be able to run blazingly fast under
+/// box-agent-lane-5, 2026-11-22 (Leo: "we need it to be able to run blazingly fast under
 /// duress"): `acpmux ls` ran the relay's `lsArgv` inside its 15 s bound and, with `lane-gh
 /// sessions` stalled, took 15 s and exited 1 blaming machine "local". With a relay listing that
 /// sleeps 30 s, `ls` (text and `--json`) lists this daemon's session, exits 0 and takes under

@@ -59,13 +59,13 @@
 //!
 //! Writes `duress-bench.json` (schema `acpmux.duress-bench.v1`) and `duress-bench.md` to
 //! `$FAST_CHECKS_OUT` (else a scratch folder it prints) and prints the table. No gate yet.
-//! Refuses to run unless `ACPMUX_DURESS=1`, and on any host whose name contains `cosmic-gray`.
+//! Refuses to run unless `ACPMUX_DURESS=1`, and on any host whose name contains `host-carbon`.
 //! Linux and macOS; on macOS the `disk`, `bigchat`, `all`, `host150` and `starved` legs refuse
 //! (they need tmpfs, prlimit or cgroups) and `os` in the report says which. Each leg prints `DURESS-SUMMARY <line>`, and the daemon's own log (kept in the
 //! scratch folder, off the home) is searched for ENOSPC, panics and socket loss
 //! (`daemonLogFindings`; the disk leg also reads `home/daemon.log` a CLI-started daemon wrote).
 //!
-//! How to run it (a fleet Linux host through cmux-ci, never on a lane VM or cosmic-gray), from
+//! How to run it (a fleet Linux host through cmux-ci, never on a lane VM or host-carbon), from
 //! the checkout root; `legs=a,b` after `--nocapture` picks legs for a before/after:
 //!
 //! ```text
@@ -2807,8 +2807,8 @@ fn markdown(report: &Value) -> String {
 #[ignore = "manual: loads the host for minutes; ACPMUX_DURESS=1 on a fleet Linux host or Mac"]
 async fn duress_bench() {
     let host = hostname();
-    if host.to_ascii_lowercase().contains("cosmic-gray") {
-        eprintln!("duress bench: refused on {host}: never load cosmic-gray");
+    if host.to_ascii_lowercase().contains("host-carbon") {
+        eprintln!("duress bench: refused on {host}: never load host-carbon");
         return;
     }
     if std::env::var("ACPMUX_DURESS").as_deref() != Ok("1") {

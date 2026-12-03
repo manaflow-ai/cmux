@@ -2,7 +2,7 @@ use super::*;
 
 fn book() -> Vec<(String, String)> {
     vec![
-        ("a".repeat(44), "gcp-agent-lane-10".to_owned()),
+        ("a".repeat(44), "box-agent-lane-10".to_owned()),
         ("b".repeat(44), "twice".to_owned()),
         ("b".repeat(44), "twice-again".to_owned()),
         ("c".repeat(44), "../etc".to_owned()),
@@ -12,7 +12,7 @@ fn book() -> Vec<(String, String)> {
 #[test]
 fn a_listed_machine_reaches_its_own_socket_beside_the_brokers() {
     let got = admit(Some("/srv/broker/broker.sock"), &book(), &"a".repeat(44)).unwrap();
-    assert_eq!(got, PathBuf::from("/srv/broker/client-gcp-agent-lane-10.sock"));
+    assert_eq!(got, PathBuf::from("/srv/broker/client-box-agent-lane-10.sock"));
 }
 
 #[test]

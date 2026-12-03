@@ -294,7 +294,7 @@ fn a_compaction_a_crash_cut_short_is_done_again_and_still_lists() {
     assert_eq!(store.list().unwrap().len(), 1);
 }
 
-/// huge-blue, 2026-10-27: `--archive ~/archive/...` was refused because `~/archive` is
+/// host-hill, 2026-10-27: `--archive ~/archive/...` was refused because `~/archive` is
 /// group-writable, and the pass archived nothing.
 #[cfg(unix)]
 #[test]

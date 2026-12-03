@@ -1,7 +1,7 @@
 //! A prompt or a wait on a peer's session lasts as long as the peer's turn: the peer's
 //! request deadline (`ACPMUX_PEER_REQUEST_SECS`, 600 s by default) never cuts it short, so
 //! a turn longer than that no longer fails with `peer NAME timed out` while it still runs
-//! (2026-10-21: cosmic-gray's sends to huge-blue lanes). The keepalive still drops a link
+//! (2026-10-21: host-carbon's sends to host-hill lanes). The keepalive still drops a link
 //! that stops answering. Two hubs: B serves WebSocket; A mirrors B as a peer.
 
 #[path = "support/daemon_env.rs"]

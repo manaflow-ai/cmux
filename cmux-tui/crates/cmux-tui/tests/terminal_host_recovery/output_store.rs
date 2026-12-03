@@ -532,7 +532,7 @@ fn idle_terminals_give_back_scrollback_past_the_total_memory_budget() {
 /// the snapshot writer's timer (30 s), so a flood grew the daemon past the
 /// budget for that whole interval: 16 terminals at 1 MB/s with a 1 GB
 /// `scrollback-limit` took the daemon to 2.25 GB against the 256 MiB budget
-/// before the pass cut it back (cmux20, 2026-10-30). The interval here is one
+/// before the pass cut it back (mac-20, 2026-10-30). The interval here is one
 /// hour, so only the growth itself can start the pass.
 #[test]
 fn the_total_memory_budget_holds_while_terminals_print_not_one_interval_later() {

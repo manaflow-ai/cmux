@@ -5,7 +5,7 @@
 //! open, almost every streamed record evicted one: on a fleet Mac a sync takes 5-10 ms (p50), so
 //! the whole daemon wrote one record per sync.
 //!
-//! The bound exists for the open-file limit (cmux16, 2026-10-22: a daemon held one descriptor per
+//! The bound exists for the open-file limit (mac-16, 2026-10-22: a daemon held one descriptor per
 //! chat it had written, 193 of its 256, and every agent start failed with "Too many open files").
 //! So it follows that limit: a sixteenth of the soft limit this process runs under, never fewer
 //! than [`MIN`] (at launchd's 256 that keeps 192 descriptors for everything else, as before) and

@@ -155,7 +155,7 @@ async fn released_under_a_fleet_hold_stays_released() {
 fn allow_adds_and_set_allow_replaces() {
     let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<String>>();
     let was = s(&["api-overload-survive", "*cloud*"]);
-    // `--allow NAME` keeps what was allowed (cosmic-gray 09:04Z: it used to replace the list).
+    // `--allow NAME` keeps what was allowed (host-carbon 09:04Z: it used to replace the list).
     assert_eq!(
         next_allow(&was, None, &s(&["realtime-sync-rfd", "*cloud*"])),
         s(&["api-overload-survive", "*cloud*", "realtime-sync-rfd"])

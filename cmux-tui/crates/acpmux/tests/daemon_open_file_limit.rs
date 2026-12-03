@@ -1,5 +1,5 @@
 //! The daemon raises its soft open-file limit at start. launchd starts it
-//! with a soft RLIMIT_NOFILE of 256; on cmux16 (2026-10-22) a daemon with a few
+//! with a soft RLIMIT_NOFILE of 256; on mac-16 (2026-10-22) a daemon with a few
 //! hundred sessions used all 256 and every agent start failed with "Too many
 //! open files (os error 24)". The agents it starts inherit the raised limit.
 #![cfg(unix)]

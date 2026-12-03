@@ -242,7 +242,7 @@ fn forum_wire_types_map_without_widening() {
         org: None,
         on_behalf_of: Some("bob".to_owned()),
         session: Some("sess-42".to_owned()),
-        host: Some("cmux16".to_owned()),
+        host: Some("mac-16".to_owned()),
     };
     let p = forum::principal(&author, TEAM, Grants::all(), None).unwrap();
     assert_eq!(p.kind, PrincipalKind::Agent);

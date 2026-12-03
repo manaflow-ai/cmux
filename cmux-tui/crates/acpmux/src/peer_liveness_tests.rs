@@ -328,7 +328,7 @@ async fn stall_like_a_loaded_mac(
     }
 }
 
-/// cosmic-gray at load 80 to 100 (2026-11-22): its daemon's link loops waited seconds (for a
+/// host-carbon at load 80 to 100 (2026-11-22): its daemon's link loops waited seconds (for a
 /// thread, for the hub to take a notice), and 493 links in 3 h were dropped for "6 to 19 s
 /// without a frame" while the peer's frames waited unread. The time this loop was stuck is not
 /// the peer's silence: a link to a live peer survives ten 9 s stalls, each after a calm 70 s
@@ -430,7 +430,7 @@ async fn a_request_waits_for_a_peer_whose_round_trip_is_measured_slow() {
 
 /// Duress count, run by hand on any commit (it uses nothing newer than the link loop):
 /// `cargo test -p acpmux duress_link_drops -- --ignored --nocapture`. A live peer, and this
-/// computer stalls 60 times for 3 to 9 s, each after a calm 70 s (load waves on cosmic-gray at
+/// computer stalls 60 times for 3 to 9 s, each after a calm 70 s (load waves on host-carbon at
 /// load 80 to 100, the budget settled back to its start between them): how many times its link
 /// drops and is redialed.
 #[tokio::test(start_paused = true)]

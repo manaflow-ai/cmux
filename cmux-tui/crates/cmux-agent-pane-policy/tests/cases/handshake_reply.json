@@ -198,9 +198,9 @@
       "note": "a refused chat of another machine names it (cx-k21v)",
       "error": null,
       "refusal": true,
-      "machine_name": "cosmic-gray",
+      "machine_name": "host-carbon",
       "details": {
-        "machineName": "cosmic-gray"
+        "machineName": "host-carbon"
       },
       "restart_acpmux": false
     },

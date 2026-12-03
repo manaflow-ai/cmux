@@ -771,7 +771,7 @@ impl Mux {
                 // A held circuit is pinged like a busy one: it exists so the next dial finds it
                 // live, and on the 9 min idle ping a far end that went away was found only by a
                 // dial, which then hedged 0.5 s and opened a fresh circuit (1.5-2 s first byte;
-                // 33 hedges in 3 min on cherry-chi-2, 2026-11-30). A paused far machine still
+                // 33 hedges in 3 min on remote-box-2, 2026-11-30). A paused far machine still
                 // hears nothing (`far_pausing` above).
                 keepalive_tick(
                     self.streams() > 0

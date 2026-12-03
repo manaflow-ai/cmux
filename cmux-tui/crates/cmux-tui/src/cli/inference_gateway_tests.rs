@@ -125,7 +125,7 @@ async fn forwards_a_call_to_the_proxy_and_streams_its_answer_as_frames() {
 /// Claude Code's own session header reaches the proxy, as Codex's `session_id` does: the proxy keeps one chat
 /// on one account with it, so its prompt cache keeps hitting. Without it sr2 keyed every call of the Freestyle
 /// machines behind one team gateway on a hash of the conversation's opening (`fallback:`), which a compaction
-/// changes (sr2 audit, 2026-11-22: 430 of 528 calls from gcp-agent-lane-13 in 90 minutes).
+/// changes (sr2 audit, 2026-11-22: 430 of 528 calls from box-agent-lane-13 in 90 minutes).
 #[tokio::test]
 async fn claude_codes_session_header_reaches_the_proxy() {
     let (base, upstream) =

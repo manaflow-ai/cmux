@@ -1385,7 +1385,7 @@ fn cli_shutdown(daemon: &Daemon, extra: &[&str]) -> std::process::Output {
 }
 
 /// `acpmux daemon shutdown --end-agents` does what its help says: it stops the daemon and every
-/// agent process, hosted agents and their hosts included. On cmux-lawrence (2026-10-06) it reported
+/// agent process, hosted agents and their hosts included. On host-teammate (2026-10-06) it reported
 /// success against the brain's acpmux and left the "rollback-throwaway" session's agent host
 /// running.
 #[tokio::test]

@@ -6,31 +6,31 @@ use serde_json::{Value, json};
 
 #[test]
 fn only_a_host_neither_here_nor_peered_hops() {
-    let peered = |h: &str| h == "cosmic-gray";
-    assert_eq!(hop_host("air-blue/lead", "lane-vm", peered), Some("air-blue"));
-    assert_eq!(hop_host("cosmic-gray/lead", "lane-vm", peered), None);
+    let peered = |h: &str| h == "host-carbon";
+    assert_eq!(hop_host("host-ace/lead", "lane-vm", peered), Some("host-ace"));
+    assert_eq!(hop_host("host-carbon/lead", "lane-vm", peered), None);
     assert_eq!(hop_host("LANE-VM/lead", "lane-vm", peered), None);
     assert_eq!(hop_host("lead", "lane-vm", peered), None);
-    assert_eq!(hop_host("air-blue/", "lane-vm", peered), None);
+    assert_eq!(hop_host("host-ace/", "lane-vm", peered), None);
 }
 
 #[test]
 fn a_refusal_names_the_route_it_tried() {
-    let mut text = "no session lead on air-blue; run `acpmux ls` for its sessions".to_owned();
+    let mut text = "no session lead on host-ace; run `acpmux ls` for its sessions".to_owned();
     let mut data = json!({"reason": "no_session"});
     let tried = vec![
-        json!({"peer": "cosmic-gray", "why": "peers the host, sendHop off"}),
-        json!({"peer": "cmux16", "why": "probe timed out"}),
+        json!({"peer": "host-carbon", "why": "peers the host, sendHop off"}),
+        json!({"peer": "mac-16", "why": "probe timed out"}),
     ];
     note_route(&mut text, &mut data, &tried);
     assert!(
         text.ends_with(
-            "; tried a hop via: cosmic-gray (peers the host, sendHop off), cmux16 (probe timed out)"
+            "; tried a hop via: host-carbon (peers the host, sendHop off), mac-16 (probe timed out)"
         ),
         "{text}"
     );
     assert_eq!(data["reason"], "no_session");
-    assert_eq!(data["hop"]["tried"][1]["peer"], "cmux16");
+    assert_eq!(data["hop"]["tried"][1]["peer"], "mac-16");
 
     let (mut bare, mut data) = ("no session x on y".to_owned(), json!({}));
     note_route(&mut bare, &mut data, &[]);
@@ -58,7 +58,7 @@ fn a_peer_carries_only_when_it_peers_the_host_and_takes_hops() {
 #[test]
 fn a_hop_replaces_the_claimed_sender_with_the_relay_record() {
     let mut request = json!({
-        "sessionId": "air-blue/lead",
+        "sessionId": "host-ace/lead",
         "prompt": [{"type": "text", "text": "hi"}],
         "_meta": {"acpmux": {"fromSessionId": "forged", "fromAgent": "leo", "promptId": "p1"}},
     });
@@ -72,10 +72,10 @@ fn a_hop_replaces_the_claimed_sender_with_the_relay_record() {
     assert_eq!(mux["fromAgent"], "lane-vm/fork-6");
     assert_eq!(mux["promptId"], "p1");
 
-    let mut bare = json!({"sessionId": "air-blue/lead"});
+    let mut bare = json!({"sessionId": "host-ace/lead"});
     stamp_relay(&mut bare, &json!({"machine": "lane-vm"})).unwrap();
     assert_eq!(bare["_meta"]["acpmux"]["fromAgent"], "lane-vm");
 
-    let mut nameless: Value = json!({"sessionId": "air-blue/lead"});
+    let mut nameless: Value = json!({"sessionId": "host-ace/lead"});
     assert!(stamp_relay(&mut nameless, &json!({})).is_err());
 }

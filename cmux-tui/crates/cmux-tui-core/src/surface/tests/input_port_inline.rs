@@ -56,7 +56,7 @@ fn a_key_to_an_idle_port_is_on_the_host_socket_when_its_request_returns() {
 }
 
 /// #35413 s17ga A/B (STATUS 13254): with the lane on, a key's write call (daemon.send.write -> daemon.send.written)
-/// took 0.019-0.020 ms at p50 on cmux21, against 0.005 ms for the old path's write, and the daemon part's p50 was
+/// took 0.019-0.020 ms at p50 on mac-21, against 0.005 ms for the old path's write, and the daemon part's p50 was
 /// worse with ON beyond the OFF rounds' spread. The inline write's room check was a poll(), which on XNU opens a
 /// kernel event queue, registers a knote on the socket and frees both on every call (sys_generic.c poll_nocancel),
 /// under the socket's lock each time. A connection's keys share one queue for their room checks.

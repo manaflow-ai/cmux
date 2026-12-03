@@ -41,7 +41,7 @@ const WARM_WITHIN_MS: u64 = 86_400_000;
 const WARM_EVERY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 30_000 });
 /// The least time between two reads of a chat whose copy the store holds. A read rewrites the
 /// copy's file whole, so a fleet of live chats read each [`WARM_EVERY`] rewrote every copy twice
-/// a minute (cosmic-gray 11-25: 260 rewrites a minute, 3-4 MB/s, from a daemon that wrote
+/// a minute (host-carbon 11-25: 260 rewrites a minute, 3-4 MB/s, from a daemon that wrote
 /// 0.19 MB/s before). The copy paints the chat at once, and the peer's page continues it.
 const WARM_AGAIN: Duration = Duration::from_millis(if cfg!(test) { 2_000 } else { 300_000 });
 /// How long after a peer's first row change its round starts, so a burst of changes (a turn ends,
@@ -223,7 +223,7 @@ pub(super) fn plan(
         planned.insert(mux.to_owned());
         // A chat a bound evicted is not read ahead again: the copies' working set is past what
         // the store keeps, so reading it again only evicted another, every round, each copy
-        // written whole and removed (cosmic-gray 11-25: 141 of 449 copies created in two minutes
+        // written whole and removed (host-carbon 11-25: 141 of 449 copies created in two minutes
         // were ones removed in them). An open of it here (`Hub::capture_peer_page`) keeps it
         // again, and a session recreated since is read as any other.
         if covers.evicted.get(mux) == Some(&generation) {

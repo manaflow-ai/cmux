@@ -1,6 +1,6 @@
 //! A turn a full disk cut off goes on once the disk has room again.
 //!
-//! 2026-11-24 on gcp-agent-lane-13: the root disk filled at 22:48Z and had room again at
+//! 2026-11-24 on box-agent-lane-13: the root disk filled at 22:48Z and had room again at
 //! 22:49Z, but a chat whose turn failed on "No space left on device (os error 28)" stayed failed
 //! until someone prompted it (goal-cloud-carrier-ssh-backup-a sat stranded on `disk.full`). Leo,
 //! the same evening: "do they get stranded!? what do we do ab stops and wakeups". A full disk

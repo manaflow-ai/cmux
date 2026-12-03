@@ -244,8 +244,8 @@ fn the_unreachable_error_names_the_state_age_and_last_error() {
     link.opened(0);
     link.ready(0);
     link.down(1_000, STABLE);
-    let e = unreachable_error("huge-blue", &link, Some("connect timed out"), 40_000);
-    assert!(e.message.contains("huge-blue (reconnecting, last seen 40s ago: connect timed out)"));
+    let e = unreachable_error("host-hill", &link, Some("connect timed out"), 40_000);
+    assert!(e.message.contains("host-hill (reconnecting, last seen 40s ago: connect timed out)"));
     assert!(e.message.contains("acpmux machine ls"));
     let data = e.data.unwrap();
     assert_eq!(data["reason"], "peer_unreachable");
@@ -332,7 +332,7 @@ async fn a_late_answering_peer_gets_more_silence_and_gives_it_back_once_calm() {
     assert_eq!(budget.current(), secs(16));
 }
 
-/// cosmic-gray at load 80 to 100: its pongs came 2 to 5 s late, and a request's probe gave up
+/// host-carbon at load 80 to 100: its pongs came 2 to 5 s late, and a request's probe gave up
 /// after a fixed 2 s. The measured round trip sets the probe's wait and keeps the budget up
 /// while the peer stays late; a fast peer keeps the 2 s probe and the 6 s budget.
 #[tokio::test(start_paused = true)]

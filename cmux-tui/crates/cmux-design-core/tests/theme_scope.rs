@@ -372,10 +372,10 @@ fn accent_and_follows_art_change_only_on_a_new_value() {
 fn the_store_repaints_only_on_a_machine_color_change() {
     let mut store = ThemeStore::default();
     let generation = store.generation;
-    assert!(store.set_machine_colors(MachineColorOverrides::new(&entries(&[("big-red", "cyan")]))));
-    assert_eq!(store.machine_colors, MachineColorOverrides::new(&entries(&[("Big-Red", "cyan")])));
+    assert!(store.set_machine_colors(MachineColorOverrides::new(&entries(&[("host-bb", "cyan")]))));
+    assert_eq!(store.machine_colors, MachineColorOverrides::new(&entries(&[("Host-Bb", "cyan")])));
     assert!(
-        !store.set_machine_colors(MachineColorOverrides::new(&entries(&[("big-red", "cyan")])))
+        !store.set_machine_colors(MachineColorOverrides::new(&entries(&[("host-bb", "cyan")])))
     );
     assert_eq!(store.generation, generation + 1);
 }
@@ -385,9 +385,9 @@ fn the_store_repaints_only_on_a_machine_color_change() {
 /// MachineColorTests.swift:12-17.
 #[test]
 fn machine_colors_match_the_agent_pane_pick() {
-    assert_eq!(presence_color("big-red"), GroupColor::Purple);
-    assert_eq!(presence_color("air-blue"), GroupColor::Pink);
-    assert_eq!(presence_color("cosmic-gray"), GroupColor::Orange);
+    assert_eq!(presence_color("host-bb"), GroupColor::Purple);
+    assert_eq!(presence_color("host-ace"), GroupColor::Pink);
+    assert_eq!(presence_color("host-carbon"), GroupColor::Orange);
 }
 
 /// MachineColorTests.swift:19-23.
@@ -395,8 +395,8 @@ fn machine_colors_match_the_agent_pane_pick() {
 fn machine_names_ignore_case_and_surrounding_space() {
     let tokens = ghostty();
     let none = MachineColorOverrides::default();
-    assert_eq!(machine_key(" Big-Red "), "big-red");
-    assert_eq!(machine_rgb(" Big-Red ", &tokens, &none), machine_rgb("big-red", &tokens, &none));
+    assert_eq!(machine_key(" Host-Bb "), "host-bb");
+    assert_eq!(machine_rgb(" Host-Bb ", &tokens, &none), machine_rgb("host-bb", &tokens, &none));
 }
 
 /// MachineColorTests.swift:25-31.
@@ -404,11 +404,11 @@ fn machine_names_ignore_case_and_surrounding_space() {
 fn a_picked_hex_color_wins() {
     let tokens = ghostty();
     let picked = Rgb::hex(0x12AB34);
-    let overrides = MachineColorOverrides::new(&entries(&[("big-red", "#12AB34")]));
-    assert_eq!(machine_rgb("big-red", &tokens, &overrides).to_hex(), picked.to_hex());
+    let overrides = MachineColorOverrides::new(&entries(&[("host-bb", "#12AB34")]));
+    assert_eq!(machine_rgb("host-bb", &tokens, &overrides).to_hex(), picked.to_hex());
     assert_ne!(
-        machine_rgb("big-red", &tokens, &overrides),
-        machine_rgb("big-red", &tokens, &MachineColorOverrides::default())
+        machine_rgb("host-bb", &tokens, &overrides),
+        machine_rgb("host-bb", &tokens, &MachineColorOverrides::default())
     );
 }
 
@@ -417,20 +417,20 @@ fn a_picked_hex_color_wins() {
 fn a_picked_accent_follows_the_theme() {
     let tokens = ghostty();
     let theme = GroupTheme::from(&tokens);
-    let overrides = MachineColorOverrides::new(&entries(&[("big-red", "cyan")]));
+    let overrides = MachineColorOverrides::new(&entries(&[("host-bb", "cyan")]));
     let cyan =
         theme_rgb(GroupColor::Cyan, &theme).unwrap_or_else(|| swatch_rgb(GroupColor::Cyan, &theme));
-    assert_eq!(machine_rgb("big-red", &tokens, &overrides), cyan);
+    assert_eq!(machine_rgb("host-bb", &tokens, &overrides), cyan);
 }
 
 /// MachineColorTests.swift:40-45.
 #[test]
 fn an_unset_machine_keeps_its_automatic_color() {
     let tokens = ghostty();
-    let overrides = MachineColorOverrides::new(&entries(&[("big-red", "#12ab34")]));
-    let automatic = presence_rgb_of(presence_color("air-blue"), &tokens);
-    assert_eq!(machine_rgb("air-blue", &tokens, &overrides), automatic);
-    assert_eq!(machine_rgb("air-blue", &tokens, &MachineColorOverrides::default()), automatic);
+    let overrides = MachineColorOverrides::new(&entries(&[("host-bb", "#12ab34")]));
+    let automatic = presence_rgb_of(presence_color("host-ace"), &tokens);
+    assert_eq!(machine_rgb("host-ace", &tokens, &overrides), automatic);
+    assert_eq!(machine_rgb("host-ace", &tokens, &MachineColorOverrides::default()), automatic);
 }
 
 /// MachineColorTests.swift:47-52.
@@ -438,10 +438,10 @@ fn an_unset_machine_keeps_its_automatic_color() {
 fn keys_are_normalized_like_the_name() {
     let tokens = ghostty();
     let picked = Rgb::hex(0x12AB34).to_hex();
-    let spaced = MachineColorOverrides::new(&entries(&[("  Big-Red ", "#12ab34")]));
-    assert_eq!(machine_rgb("big-red", &tokens, &spaced).to_hex(), picked);
-    let plain = MachineColorOverrides::new(&entries(&[("big-red", "#12ab34")]));
-    assert_eq!(machine_rgb(" BIG-RED", &tokens, &plain).to_hex(), picked);
+    let spaced = MachineColorOverrides::new(&entries(&[("  Host-Bb ", "#12ab34")]));
+    assert_eq!(machine_rgb("host-bb", &tokens, &spaced).to_hex(), picked);
+    let plain = MachineColorOverrides::new(&entries(&[("host-bb", "#12ab34")]));
+    assert_eq!(machine_rgb(" HOST-BB", &tokens, &plain).to_hex(), picked);
 }
 
 /// MachineColorTests.swift:54-59.
@@ -449,14 +449,14 @@ fn keys_are_normalized_like_the_name() {
 fn a_value_that_is_no_color_is_ignored() {
     let tokens = ghostty();
     let overrides = MachineColorOverrides::new(&entries(&[
-        ("big-red", "crimson"),
-        ("air-blue", "#12345"),
+        ("host-bb", "crimson"),
+        ("host-ace", "#12345"),
         ("", "#12ab34"),
     ]));
     assert!(overrides.picks.is_empty());
     assert_eq!(
-        machine_rgb("big-red", &tokens, &overrides),
-        presence_rgb_of(presence_color("big-red"), &tokens)
+        machine_rgb("host-bb", &tokens, &overrides),
+        presence_rgb_of(presence_color("host-bb"), &tokens)
     );
 }
 
@@ -466,7 +466,7 @@ fn machine_text_reads_on_its_grounds() {
     let tokens = ghostty();
     let none = MachineColorOverrides::default();
     for grounds in [row_grounds(&tokens), card_grounds(&tokens, 0.14, DEFAULT_MINIMUM_OPACITY)] {
-        for name in ["big-red", "air-blue", "cosmic-gray", "cmux16"] {
+        for name in ["host-bb", "host-ace", "host-carbon", "mac-16"] {
             let text = machine_text_rgb(name, &tokens, &none, &grounds);
             for ground in &grounds {
                 assert!(text.contains_contrast(*ground), "{name} on {ground:?}");
@@ -490,7 +490,7 @@ fn the_presence_index_is_fnv1a() {
     assert_eq!(presence_index("", 8), (2_166_136_261u32 % 8) as usize);
     let a = (2_166_136_261u32 ^ 0x61).wrapping_mul(16_777_619);
     assert_eq!(presence_index("a", 8), (a % 8) as usize);
-    assert_eq!(PRESENCE_ORDER[presence_index("big-red", 8)], GroupColor::Purple);
+    assert_eq!(PRESENCE_ORDER[presence_index("host-bb", 8)], GroupColor::Purple);
 }
 
 /// GroupColor+Theme.swift:110-113.
@@ -742,28 +742,28 @@ fn every_theme_op_answers_over_the_c_abi() {
 
     let r = ok(
         "theme.store_step",
-        json!({"action": {"kind": "setMachineColors", "entries": {"big-red": "cyan"}}}),
+        json!({"action": {"kind": "setMachineColors", "entries": {"host-bb": "cyan"}}}),
     );
     assert_eq!(r["changed"], true);
     assert_eq!(r["store"]["generation"], 1);
-    assert_eq!(r["store"]["machineColors"]["big-red"], "cyan");
+    assert_eq!(r["store"]["machineColors"]["host-bb"], "cyan");
     let again = ok(
         "theme.store_step",
-        json!({"store": r["store"], "action": {"kind": "setMachineColors", "entries": {"Big-Red": "cyan"}}}),
+        json!({"store": r["store"], "action": {"kind": "setMachineColors", "entries": {"Host-Bb": "cyan"}}}),
     );
     assert_eq!(again["changed"], false);
-    assert_eq!(again["store"]["machineColors"]["big-red"], "cyan");
+    assert_eq!(again["store"]["machineColors"]["host-bb"], "cyan");
 
     let r = ok(
         "theme.machine_color",
-        json!({"name": " Big-Red ", "machineColors": {"big-red": "#12ab34"},
+        json!({"name": " Host-Bb ", "machineColors": {"host-bb": "#12ab34"},
                                              "grounds": {"kind": "row"}}),
     );
-    assert_eq!(r["key"], "big-red");
+    assert_eq!(r["key"], "host-bb");
     assert!(r["picked"].is_object() && r["text"].is_object());
-    let r = ok("theme.machine_overrides", json!({"entries": {"big-red": "cyan", "x": "nope"}}));
+    let r = ok("theme.machine_overrides", json!({"entries": {"host-bb": "cyan", "x": "nope"}}));
     assert_eq!(r["picks"].as_object().unwrap().len(), 1);
-    let r = ok("theme.agent_presence", json!({"key": "big-red"}));
+    let r = ok("theme.agent_presence", json!({"key": "host-bb"}));
     assert_eq!(r["color"], "purple");
     assert!(ok("theme.group_ink", json!({"fill": {"r": 1, "g": 1, "b": 1}})).is_object());
     let r = ok("theme.agent_tone", json!({"tone": 7}));

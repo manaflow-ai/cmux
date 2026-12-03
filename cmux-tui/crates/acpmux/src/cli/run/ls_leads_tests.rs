@@ -62,9 +62,9 @@ fn closed_archived_and_side_chats_do_not_count() {
 #[test]
 fn a_lane_names_its_leader_on_its_own_machine() {
     let rows = [
-        row("lead", json!({"peer": "huge-blue", "name": "hb-lead"})),
+        row("lead", json!({"peer": "host-hill", "name": "hb-lead"})),
         row("lead", json!({"name": "here"})),
-        row("lane", json!({"peer": "huge-blue", "tags": {TAG: "lead"}})),
+        row("lane", json!({"peer": "host-hill", "tags": {TAG: "lead"}})),
     ];
     assert_eq!(names(&rows), owned(&[("hb-lead", &["lane"])]));
 }

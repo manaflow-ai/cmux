@@ -304,7 +304,7 @@ refused with the close matches. A name typed loosely still finds its one session
 (`src/name_match.rs`): failing an exact name, the same name in another case (`td2-a` for
 `td2-A`), then a unique prefix (here, or on the host `HOST/…` names), then the name without
 case or `-`, `_` and spaces (`td2_a`). `HOST` in `HOST/NAME`, `new --host` and
-`dispatch --host` read a machine the same way (`LANE-VM-2` for `lane-vm-2`, or a unique prefix of it).
+`dispatch --host` read a machine the same way (`WORK-VM-2` for `work-vm-2`, or a unique prefix of it).
 Only the first step that matches counts; several matches there are refused with each one,
 never guessed. Closed sessions count
 only when no live one matches. Several live matches are refused (exit 2,

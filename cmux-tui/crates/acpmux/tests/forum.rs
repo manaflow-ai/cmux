@@ -197,7 +197,7 @@ async fn announcements_supersede_reach_late_sessions_and_record_acks() {
     let b1 = app
         .ok(
             ANNOUNCE,
-            json!({"key": "builds", "body": "Builds run on huge-blue.", "account": "leo"}),
+            json!({"key": "builds", "body": "Builds run on host-hill.", "account": "leo"}),
         )
         .await;
     assert_eq!(b1["post"]["author"]["kind"], "person", "{b1}");
@@ -209,9 +209,9 @@ async fn announcements_supersede_reach_late_sessions_and_record_acks() {
     // marked as a person's instruction.
     assert_eq!(app.replies(&a).await.len(), 1);
     let got = app.prompt(&a, "next").await;
-    assert!(got.contains("Builds run on huge-blue."), "{got}");
+    assert!(got.contains("Builds run on host-hill."), "{got}");
     assert!(got.contains("leo") && got.contains("instruction"), "{got}");
-    assert!(!app.prompt(&a, "again").await.contains("huge-blue"));
+    assert!(!app.prompt(&a, "again").await.contains("host-hill"));
 
     // Superseding: a new post on the key replaces the old one.
     let b2 = app
@@ -228,13 +228,13 @@ async fn announcements_supersede_reach_late_sessions_and_record_acks() {
     assert_eq!(builds.len(), 1, "{rules}");
     assert_eq!(builds[0]["id"], b2_id.as_str(), "{rules}");
     let got = app.prompt(&a, "after").await;
-    assert!(got.contains("the fleet") && !got.contains("huge-blue"), "{got}");
+    assert!(got.contains("the fleet") && !got.contains("host-hill"), "{got}");
 
     // A session started later gets the current rule on its first prompt, never the old one.
     let c = app.new_session().await;
     let got = app.prompt(&c, "first").await;
     assert!(got.contains("Builds run on the fleet."), "{got}");
-    assert!(!got.contains("huge-blue"), "{got}");
+    assert!(!got.contains("host-hill"), "{got}");
 
     // An agent cannot supersede a person's rule: its post is a proposal.
     let mut sa = Client::as_session(&hub, &a).await;
@@ -287,20 +287,20 @@ async fn urgent_rules_are_pushed_and_a_superseded_one_is_never_delivered() {
     let gate = Gate::new();
     gate.hold(&hub, &d).await;
     let u1 = app
-        .ok(ANNOUNCE, json!({"key": "load", "body": "Stop building on cosmic-gray.", "urgent": true, "account": "leo"}))
+        .ok(ANNOUNCE, json!({"key": "load", "body": "Stop building on host-carbon.", "urgent": true, "account": "leo"}))
         .await;
     assert_eq!(u1["pushed"], json!([d.as_str()]), "{u1}");
     // Superseded while it still waits: taken back before it runs.
-    app.ok(ANNOUNCE, json!({"key": "load", "body": "Builds may use cosmic-gray again.", "urgent": true, "account": "leo"}))
+    app.ok(ANNOUNCE, json!({"key": "load", "body": "Builds may use host-carbon again.", "urgent": true, "account": "leo"}))
         .await;
     gate.open().await;
     // Queued behind the pushed rule: when this prompt is answered, the push ran.
     let later = app.prompt(&d, "later").await;
     let all = app.replies(&d).await.join("\n");
-    assert!(all.contains("Builds may use cosmic-gray again."), "{all}");
-    assert!(!all.contains("Stop building on cosmic-gray."), "{all}");
+    assert!(all.contains("Builds may use host-carbon again."), "{all}");
+    assert!(!all.contains("Stop building on host-carbon."), "{all}");
     // Delivered once: the next prompt does not repeat it.
-    assert!(!later.contains("cosmic-gray"), "{later}");
+    assert!(!later.contains("host-carbon"), "{later}");
 }
 
 #[tokio::test]
@@ -418,10 +418,10 @@ async fn a_restored_agent_session_is_told_every_rule_again() {
     let r = app.new_session_with(json!({"harness": "noload"})).await;
     app.ok(
         ANNOUNCE,
-        json!({"key": "hosts", "body": "Mailbox is cmux-lawrence.", "account": "leo"}),
+        json!({"key": "hosts", "body": "Mailbox is host-teammate.", "account": "leo"}),
     )
     .await;
-    assert!(app.prompt(&r, "hello").await.contains("Mailbox is cmux-lawrence."));
+    assert!(app.prompt(&r, "hello").await.contains("Mailbox is host-teammate."));
     // The agent exits; it cannot load its session, so a new one gets the transcript.
     app.ok(
         "session/prompt",
@@ -437,7 +437,7 @@ async fn a_restored_agent_session_is_told_every_rule_again() {
     }
     let got = app.prompt(&r, "back").await;
     assert!(got.contains("<restored_transcript"), "{got}");
-    assert!(got.contains("Mailbox is cmux-lawrence."), "{got}");
+    assert!(got.contains("Mailbox is host-teammate."), "{got}");
 }
 
 #[tokio::test]
@@ -591,7 +591,7 @@ async fn a_restored_agent_session_is_told_a_rule_its_transcript_holds_was_retire
     let r = app.new_session_with(json!({"harness": "noload"})).await;
     app.prompt(&r, "warm up").await;
     let u = app
-        .ok(ANNOUNCE, json!({"key": "hosts", "body": "Mailbox is cmux-lawrence.", "urgent": true, "account": "leo"}))
+        .ok(ANNOUNCE, json!({"key": "hosts", "body": "Mailbox is host-teammate.", "urgent": true, "account": "leo"}))
         .await;
     assert_eq!(u["pushed"], json!([r.as_str()]), "{u}");
     app.prompt(&r, "seen").await;
@@ -609,7 +609,7 @@ async fn a_restored_agent_session_is_told_a_rule_its_transcript_holds_was_retire
     // Retired while no agent runs: the restored transcript still holds the rule.
     app.ok(ANNOUNCE, json!({"key": "hosts", "retire": true, "account": "leo"})).await;
     let got = app.prompt(&r, "back").await;
-    assert!(got.contains("<restored_transcript") && got.contains("Mailbox is cmux-lawrence."));
+    assert!(got.contains("<restored_transcript") && got.contains("Mailbox is host-teammate."));
     assert!(got.contains("[hosts] retired by leo"), "{got}");
 }
 

@@ -407,7 +407,7 @@ fn fleet_names_are_agent_infrastructure() {
         "fs-other-2",
         "fs-long-exercise-name",
         "sr2-probe",
-        "lane-vm-9",
+        "work-vm-9",
         "fleet-probe",
         "FS-Example-1",
         "  sr2-x  ",

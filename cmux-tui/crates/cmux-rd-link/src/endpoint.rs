@@ -374,7 +374,7 @@ impl Endpoint {
         // A host learns every route of a viewer this way (the viewer's
         // candidates come later, through signaling, if at all), so the kind
         // must come from the address: a wired viewer at 172.20.21.17 is a LAN
-        // path, not `direct_wan` (cmux20/cmux17, 2026-11-22).
+        // path, not `direct_wan` (mac-20/mac-17, 2026-11-22).
         if !self.link.is_established()
             && !self.by_route.contains_key(&route)
             && is_handshake(packet)

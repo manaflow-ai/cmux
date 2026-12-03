@@ -1,7 +1,7 @@
 //! A restart of the daemon's systemd unit never ends its agent hosts
 //! (cmuxterm-hq#3763). The daemon runs as a transient user service with the
 //! default `KillMode=control-group`, the unit that ended every agent on
-//! huge-blue; the hosts it starts move into their own scopes (harnesses
+//! host-hill; the hosts it starts move into their own scopes (harnesses
 //! already had theirs, `session_scope.rs`, but a host ends its harness when
 //! it gets SIGTERM), so after
 //! `systemctl --user restart` the same host and harness pids are alive and

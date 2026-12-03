@@ -695,7 +695,7 @@ async fn cpu_class_a_waited_on_turn_is_never_demoted_before_its_first_token() {
 }
 
 /// The sampler's bursts of 10 ms sleeps woke each idle daemon about 12 times a second
-/// (cmux20-bench, 2026-11-27: acpmux-daemon 12.15/s against a 1.0/s budget, with no session at
+/// (mac-20-bench, 2026-11-27: acpmux-daemon 12.15/s against a 1.0/s budget, with no session at
 /// all). Only an opt-in `dynamic` session reads contention, so with none the sampler sleeps.
 #[tokio::test]
 async fn cpu_class_the_pressure_sampler_sleeps_while_no_session_is_dynamic() {

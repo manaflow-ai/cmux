@@ -107,7 +107,7 @@ pub(super) fn install(
 
 /// How often a connection's lines that wait for the journal ask the store whether the journal is
 /// failing (review of #35400, F2). A sync takes milliseconds, a few seconds on a disk under heavy
-/// load, and more than ten on a saturated one (huge-blue, 2026-11-08: 35-50% iowait, a 10.4 s
+/// load, and more than ten on a saturated one (host-hill, 2026-11-08: 35-50% iowait, a 10.4 s
 /// fdatasync). Past each interval the store asks the daemon to stop for a restart only when the
 /// journal's writer is failing (a write or sync returned an error and it retries without end);
 /// while it is merely slow the lines keep waiting: a slow disk makes replies slower, never makes

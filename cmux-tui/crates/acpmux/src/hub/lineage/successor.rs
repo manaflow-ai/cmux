@@ -1,6 +1,6 @@
 //! A session that takes over another's work keeps that session's harness (HQ#5266, item 3).
 //!
-//! Leo, 2026-10-30: "that visibility into huge-blue guys was (and is?) pretty bad". Four
+//! Leo, 2026-10-30: "that visibility into host-hill guys was (and is?) pretty bad". Four
 //! deputies were relaunched with only `area` and `role` tags: each came back on the bare
 //! `claude` default instead of its `claude-sr2` profile, without the autocompact cap, and ran
 //! that way for hours. Nothing said so.

@@ -2,7 +2,7 @@
 //! answers its own hello, and restarts itself through its restart handoff when its memory stays
 //! over a bound.
 //!
-//! On 2026-11-20 huge-blue's daemon grew to 16.5 GB at 186% CPU and stopped answering hello;
+//! On 2026-11-20 host-hill's daemon grew to 16.5 GB at 186% CPU and stopped answering hello;
 //! `Restart=always` only reacts to an exit, so it stayed hung and every peer read it as
 //! "reconnecting" until someone restarted it by hand. `acpmux.service` now takes the daemon's
 //! notifications (`NotifyAccess=main`, `cli/hosts.rs` `SYSTEMD_UNIT`); this thread arms systemd's
@@ -52,7 +52,7 @@ pub(crate) const PING_RESERVE: Duration = Duration::from_secs(10);
 /// its first hello 93 s after binding (2026-11-12, `gauges.rs`).
 pub(crate) const STARTUP_GRACE: Duration = Duration::from_secs(10 * 60);
 /// The default memory bound: `ACPMUX_DAEMON_RSS_MAX` (bytes; 0 turns it off) overrides it. A
-/// healthy daemon with ~100 sessions holds about 0.3 to 2 GB (machines/huge-blue/README.md).
+/// healthy daemon with ~100 sessions holds about 0.3 to 2 GB (machines/host-hill/README.md).
 pub(crate) const RSS_BOUND: u64 = 6 << 30;
 pub(crate) const RSS_ENV: &str = "ACPMUX_DAEMON_RSS_MAX";
 /// Checks in a row over the bound before it restarts: a burst that frees itself is left alone.

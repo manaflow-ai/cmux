@@ -1,6 +1,6 @@
 //! One line on stderr when a one-shot read waits long for the daemon (`acpmux ls`, `status`,
 //! `info`, `last`): what it waits for and where the daemon's log is. The read keeps waiting;
-//! stdout, `--json` output and the exit status do not change. aws-m4pro-5, 2026-11-10: an
+//! stdout, `--json` output and the exit status do not change. mac-m4pro-5, 2026-11-10: an
 //! `acpmux ls` waited 2 h 41 min on a daemon that had stopped answering, and said nothing.
 
 use std::future::Future;

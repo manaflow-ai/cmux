@@ -578,7 +578,7 @@ class TailnetHostIpTests(unittest.TestCase):
         self.assertTrue(vs.tailnet("100.127.255.254"))
         self.assertFalse(vs.tailnet("100.128.0.1"))
         self.assertFalse(vs.tailnet("172.20.21.250"))
-        self.assertFalse(vs.tailnet("cmux20"))
+        self.assertFalse(vs.tailnet("mac-20"))
 
     def clock_failure(self, host_ip):
         import queue
@@ -691,7 +691,7 @@ APP = "/Users/u/ss-ultra/cmux DEV ssultra54ea.app"
 
 
 def run_argv(*extra):
-    return ["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.20", *extra]
+    return ["run", "--host", "mac-20", "--viewer", "mac-17", "--host-ip", "10.0.0.20", *extra]
 
 
 class AppViewerArgs(unittest.TestCase):
@@ -832,7 +832,7 @@ class FakeMac:
 
     def run(self, cmd, timeout=120, stdin=None):
         self.calls.append(cmd)
-        return json.dumps(self.answer(cmd)) + "\n" if not cmd.startswith("scutil") else "cmux20\n"
+        return json.dumps(self.answer(cmd)) + "\n" if not cmd.startswith("scutil") else "mac-20\n"
 
 
 class AppViewerRun(unittest.TestCase):
@@ -869,7 +869,7 @@ class AppViewerRun(unittest.TestCase):
             method, params = argv[4], json.loads(argv[5])
             if method == "debug.device_hub" and params["action"] == "state":
                 return {"signed_in": True, "this_device": "V", "devices": [
-                    {"id": "H", "name": "cmux20", "online": True, "shared": True}]}
+                    {"id": "H", "name": "mac-20", "online": True, "shared": True}]}
             if method == "debug.device_hub" and params["action"] == "connect":
                 opened.append(params)
                 return {"ok": True}
@@ -886,8 +886,8 @@ class AppViewerRun(unittest.TestCase):
         return answer
 
     def run_leg(self, o, opened, **kw):
-        o.viewer = FakeMac("cmux17", self.viewer_answer(opened, **kw))
-        o.host = FakeMac("cmux20", lambda cmd: {"pending_requests": [{"id": "s1"}], "this_device": "H"})
+        o.viewer = FakeMac("mac-17", self.viewer_answer(opened, **kw))
+        o.host = FakeMac("mac-20", lambda cmd: {"pending_requests": [{"id": "s1"}], "this_device": "H"})
         rigs = []
         o.rig = lambda req, timeout=30: rigs.append(req["cmd"]) or {"ok": True}
         sleeps = []
@@ -959,7 +959,7 @@ class AppViewerRun(unittest.TestCase):
                     return {"status": "done"}
                 if method == "mac_screen.state":
                     hub = {"running": True, "registered": True, "this_device": "V", "devices": [
-                        {"id": "H", "name": "cmux20", "online": True, "shared": True, "this": False}]}
+                        {"id": "H", "name": "mac-20", "online": True, "shared": True, "this": False}]}
                     return {"tabs": [row] if opened else [], "hub": hub}
             return dev(cmd)
         return answer
@@ -968,8 +968,8 @@ class AppViewerRun(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools)
             opened = []
-            o.viewer = FakeMac("cmux17", self.release_viewer(opened))
-            o.host = FakeMac("cmux20", lambda cmd: {})
+            o.viewer = FakeMac("mac-17", self.release_viewer(opened))
+            o.host = FakeMac("mac-20", lambda cmd: {})
             o.rig = lambda req, timeout=30: {"ok": True}
             orig, vs.time.sleep = vs.time.sleep, lambda s: None
             try:
@@ -987,8 +987,8 @@ class AppViewerRun(unittest.TestCase):
     def test_a_release_viewer_without_window_fields_says_so(self):
         with tempfile.TemporaryDirectory() as tools:
             o = self.orchestrator(tools, "--timeout", "1")
-            o.viewer = FakeMac("cmux17", self.release_viewer([], window=False))
-            o.host = FakeMac("cmux20", lambda cmd: {})
+            o.viewer = FakeMac("mac-17", self.release_viewer([], window=False))
+            o.host = FakeMac("mac-20", lambda cmd: {})
             o.rig = lambda req, timeout=30: {"ok": True}
             orig, vs.time.sleep = vs.time.sleep, lambda s: None
             try:
@@ -1047,7 +1047,7 @@ class ClockRetryTest(unittest.TestCase):
         return o, calls
 
     def test_a_slow_start_is_retried(self):
-        o, calls = self.runner([RuntimeError("clock-serve on cmux20 did not start: None"), {"offset_ns": 5}])
+        o, calls = self.runner([RuntimeError("clock-serve on mac-20 did not start: None"), {"offset_ns": 5}])
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(o.clock(), {"offset_ns": 5})
         self.assertEqual(len(calls), 2)
@@ -1349,7 +1349,7 @@ class PeerRoute(unittest.TestCase):
         self.assertTrue(vs.peer_client_ok("172.20.21.5", "172.20.21.5"))
 
     def test_local_mac_runs_here_and_the_other_end_over_peer(self):
-        args = vs.build_parser().parse_args(run_argv("--via", "peer", "--local-mac", "cmux17",
+        args = vs.build_parser().parse_args(run_argv("--via", "peer", "--local-mac", "mac-17",
                                                      "--peer-url", self.url, "--peer-token-file", self.token_file))
         o = vs.Orchestrator(args)
         self.assertEqual((type(o.viewer), o.viewer.via), (vs.Remote, "local"))
@@ -1365,14 +1365,14 @@ class LocalMac(unittest.TestCase):
     """--local-mac NAME: that end runs here, the other end over --via (a job on one Mac of the pair)."""
 
     def orchestrator(self, *extra):
-        a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
+        a = vs.build_parser().parse_args(["run", "--host", "mac-20", "--viewer", "mac-17", "--host-ip", "10.0.0.2",
                                           "--via", "ssh", *extra])
         return vs.Orchestrator(a)
 
     def test_host_local_viewer_over_ssh(self):
-        o = self.orchestrator("--local-mac", "cmux20")
+        o = self.orchestrator("--local-mac", "mac-20")
         self.assertEqual(o.host.argv("true"), ["/bin/bash", "-c", "true"])
-        self.assertEqual(o.viewer.argv("true"), ["ssh", "-o", "BatchMode=yes", "cmux17", "true"])
+        self.assertEqual(o.viewer.argv("true"), ["ssh", "-o", "BatchMode=yes", "mac-17", "true"])
 
     def test_without_it_both_over_via(self):
         o = self.orchestrator()
@@ -1385,7 +1385,7 @@ class MarkerPresent(unittest.TestCase):
     passes it on, and each row says so; appkit, the default, leaves flags and rows as they were."""
 
     def orchestrator(self, *extra):
-        a = vs.build_parser().parse_args(["run", "--host", "cmux20", "--viewer", "cmux17", "--host-ip", "10.0.0.2",
+        a = vs.build_parser().parse_args(["run", "--host", "mac-20", "--viewer", "mac-17", "--host-ip", "10.0.0.2",
                                           "--via", "ssh", *extra])
         return vs.Orchestrator(a)
 
@@ -1476,7 +1476,7 @@ class ClockOverPeerTcp(unittest.TestCase):
 
     def orchestrator(self, viewer, host):
         import types
-        me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="cmux20", host="mini", host_ip="172.20.21.199",
+        me = types.SimpleNamespace(a=types.SimpleNamespace(viewer="mac-20", host="mini", host_ip="172.20.21.199",
                                                            clock_count=5),
                                    py="python3", me="screen-share-vs.py", viewer=viewer, host=host)
         me.clock_over_peer = lambda: vs.Orchestrator.clock_over_peer(me)
@@ -1489,7 +1489,7 @@ class ClockOverPeerTcp(unittest.TestCase):
         srv = types.SimpleNamespace(lines=queue.Queue(), terminate=lambda: None)
         srv.lines.put('{"listening": 4555, "tcp": true}')
         viewer = vs.PeerRemote.__new__(vs.PeerRemote)
-        viewer.url, viewer.name = "http://172.20.21.250:4181", "cmux20"
+        viewer.url, viewer.name = "http://172.20.21.250:4181", "mac-20"
         seen = {}
         viewer.popen = lambda cmd: seen.setdefault("serve", cmd) and srv
 
@@ -1735,11 +1735,11 @@ class ReachAdmissionTest(unittest.TestCase):
         real = vs.subprocess.run
         vs.subprocess.run = fake_run
         try:
-            vs.Remote("cmux17", "reach").run("true", timeout=80)
+            vs.Remote("mac-17", "reach").run("true", timeout=80)
             self.assertEqual(seen["timeout"], 80 + vs.REACH_ADMIT_S)
-            vs.Remote("cmux17", "ssh").run("true", timeout=80)
+            vs.Remote("mac-17", "ssh").run("true", timeout=80)
             self.assertEqual(seen["timeout"], 80)
-            self.assertEqual(vs.SpoolRemote("cmux17").admit_s, 0)
+            self.assertEqual(vs.SpoolRemote("mac-17").admit_s, 0)
         finally:
             vs.subprocess.run = real
 

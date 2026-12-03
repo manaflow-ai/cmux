@@ -80,7 +80,7 @@ fn scene_file(manifest: &Path) -> Option<String> {
 
 fn main() {
     // Read at run time, not with env!(): fleet Macs share one cargo target folder across checkouts, so a build
-    // script compiled for another (since deleted) tree would otherwise look for wallpapers/ there (cmux25, step
+    // script compiled for another (since deleted) tree would otherwise look for wallpapers/ there (mac-25, step
     // 6f3eb2bc: "wallpapers/scene-engine/engine.wgsl: missing").
     let here = std::env::var("CARGO_MANIFEST_DIR")
         .unwrap_or_else(|_| fail("CARGO_MANIFEST_DIR is not set"));

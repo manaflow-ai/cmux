@@ -1,7 +1,7 @@
 //! The ssh carrier under the outbox (`outbox.rs`): a message to `HOST/NAME` whose peer link is
 //! down, and whose peer is an `ssh://` machine, goes over a plain ssh login instead of waiting for
 //! the link. A daemon that hangs on the far side, or a link stuck reconnecting, leaves ssh itself
-//! working more often than not (huge-blue, 2026-11-20: its daemon hung, its peers stayed
+//! working more often than not (host-hill, 2026-11-20: its daemon hung, its peers stayed
 //! "reconnecting" and every send to it waited).
 //!
 //! The carry runs `acpmux --json send --no-wait --prompt-id=ID ... NAME -` on the peer, with the
@@ -157,7 +157,7 @@ pub(super) fn script(key: &str, flags: &[String]) -> String {
 /// So only the person's own send says nothing.
 ///
 /// Leo, 2026-11-22, on a lane's messages drawn in his chat as his own bubbles, "you · via CLI on
-/// cosmic-gray": "these shouldn't have been shown like that." The lane's send had proved no
+/// host-carbon": "these shouldn't have been shown like that." The lane's send had proved no
 /// session to its own daemon, the carry named no one for it, and the far record read
 /// `origin: {actor: "person", verified: true}`.
 #[derive(Debug, PartialEq)]

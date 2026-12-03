@@ -1,5 +1,5 @@
 //! A one-shot read that waits long for the daemon says so once on stderr and keeps waiting;
-//! stdout says nothing (`cli/slow_notice.rs`). aws-m4pro-5, 2026-11-10: an `acpmux ls` waited
+//! stdout says nothing (`cli/slow_notice.rs`). mac-m4pro-5, 2026-11-10: an `acpmux ls` waited
 //! 2 h 41 min on a daemon that had stopped answering, and said nothing.
 #![cfg(unix)]
 

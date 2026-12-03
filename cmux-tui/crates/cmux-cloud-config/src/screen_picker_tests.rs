@@ -19,7 +19,7 @@ fn states(rows: &[Row]) -> Vec<(&str, State)> {
 #[test]
 fn a_viewable_mac_and_linux_desktop_open_in_one_click() {
     let rows =
-        rows(&[machine("mac", "cosmic-gray", "macos"), machine("box", "linux-box", "linux")]);
+        rows(&[machine("mac", "host-carbon", "macos"), machine("box", "linux-box", "linux")]);
     assert_eq!(states(&rows), [("mac", State::View), ("box", State::View)]);
     assert!(rows.iter().all(|row| row.opens && row.fix.is_none()));
     assert_eq!(rows[0].symbol, "desktopcomputer");
@@ -30,10 +30,10 @@ fn a_viewable_mac_and_linux_desktop_open_in_one_click() {
 fn a_machine_that_cannot_be_viewed_says_why_and_who_fixes_it() {
     // Leo, 2026-11-18: "idk why that was greyed".
     let rows = rows(&[
-        Machine { mac_screen_shared: false, ..machine("off", "cosmic-gray", "macos") },
+        Machine { mac_screen_shared: false, ..machine("off", "host-carbon", "macos") },
         Machine { allows_requests: false, ..machine("no", "studio", "macos") },
         Machine { online: false, ..machine("gone", "mini", "macos") },
-        machine("ok", "air-blue", "macos"),
+        machine("ok", "host-ace", "macos"),
     ]);
     assert_eq!(
         states(&rows),

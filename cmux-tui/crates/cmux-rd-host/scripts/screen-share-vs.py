@@ -69,7 +69,7 @@ needs root: --shape-sudo is `sudo -n` on the shared Mac by default, or `local:fl
 from a Mac whose keychain holds the fleet password. `table FILE...` prints the same table again
 from the --out files. On the fleet pair, to the presented frame on both stacks:
 
-  screen-share-vs.py run --host cmux20 --viewer cmux17 --host-ip SHARED_IP --viewer-ip VIEWER_IP \
+  screen-share-vs.py run --host mac-20 --viewer mac-17 --host-ip SHARED_IP --viewer-ip VIEWER_IP \
       --tools ./tools --cua-vnc PATH/cua-vnc --vnc-user USER --vnc-password-file PATH \
       --presented-pid P --presented-window W --presented-origin X,Y --presented-at X,Y \
       --apple-presented-pid P --apple-presented-window W --apple-presented-origin X,Y \
@@ -2655,7 +2655,7 @@ def cmd_peer_serve(args):
     """The other Mac's half of a pair job: run what the orchestrating Mac posts, as this step's
     user, in this process's tree (so a launcher app's grants reach the rig), until /done or --hold-s.
     With no accepted request in --first-contact-s it exits 3: the other half never dialed in (2026-11-27,
-    six pair jobs on cmux22 and cmux20-bench served "listening ... for 3600 s" with no host contact
+    six pair jobs on mac-22 and mac-20-bench served "listening ... for 3600 s" with no host contact
     until the controller's 45 min silent limit killed them, each holding an exclusive Mac)."""
     import hmac
     import http.server
@@ -2727,7 +2727,7 @@ def cmd_peer_serve(args):
     server.shutdown()
 
 
-TAILNET_UDP = ("UDP over the tailnet got no answer between the wired fleet pair (2026-11-19, cmux20 to cmux17: "
+TAILNET_UDP = ("UDP over the tailnet got no answer between the wired fleet pair (2026-11-19, mac-20 to mac-17: "
                "\"no clock replies\" while ping answered); pass the shared Mac's LAN address as --host-ip.")
 
 

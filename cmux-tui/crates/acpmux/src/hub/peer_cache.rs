@@ -222,7 +222,7 @@ impl Hub {
         let past = super::peer_closed_bound::summaries_past_bound(&saved.sessions);
         // Each row is built (marked, its text written) before the rows writer lock, which only
         // puts them in: built under it, a restart's every saved peer held every other peer's
-        // notices for its whole list (cosmic-gray, 2026-11-27).
+        // notices for its whole list (host-carbon, 2026-11-27).
         let rows: Vec<RemoteSession> = saved
             .sessions
             .into_iter()

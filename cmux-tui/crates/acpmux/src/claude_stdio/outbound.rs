@@ -574,7 +574,7 @@ impl Translator {
     /// one runs, and the steer is read at the next tool boundary instead. Background subagents
     /// and background shells do not count: `initialize` declares `perTaskStopAffordance`
     /// (`initialize_request`), with which Claude Code's interrupt "spares running background
-    /// agents/workflows (Stop only aborts the turn)". Counting them (cosmic-gray, 2026-10-21, before
+    /// agents/workflows (Stop only aborts the turn)". Counting them (host-carbon, 2026-10-21, before
     /// that declaration) made Send now stop nothing in a coordinator whose helpers always run, and
     /// the person's message sat unread behind its tool steps (Leo, 2026-11-21: "They have tons of
     /// helpers and they're not really responding to my messages").

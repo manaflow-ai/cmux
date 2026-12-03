@@ -856,7 +856,7 @@ pub(crate) fn held_rows() -> usize {
 /// connections, not one per connection that found it let go. The event ring keeps its last
 /// 8,192 events (`Events::new`), so a row each event kept stayed until 8,192 later records pushed
 /// it out: a full row carries up to 512 time spans, the tools and the MCP servers as `Value`s,
-/// and huge-blue's daemon grew about 1.1 GB an hour to 17 GB (cmuxterm-hq#14649); a lane VM's
+/// and host-hill's daemon grew about 1.1 GB an hour to 17 GB (cmuxterm-hq#14649); a lane VM's
 /// held 1.6 million spans in 6.4 GB after 6 hours. So the hold is bounded three ways: only for an
 /// event still owed to two or more connections, at most [`MAX_HELD_ROWS`] rows over every event,
 /// and dropped when the last receiver takes it or the event itself is dropped. A receiver that

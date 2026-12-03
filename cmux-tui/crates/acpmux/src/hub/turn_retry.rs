@@ -416,7 +416,7 @@ impl Hub {
         // A retry the model API answered (a status: 429 capacity, 529 overloaded, a 5xx) is the
         // agent at work waiting out a refusal, not a model gone quiet: the stalled count
         // (`stalled_turn.rs`) starts again, and the turn is not due before the next try.
-        // cherry-chi-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
+        // remote-box-1, 2026-11-30/12-01: 30-55 turns an hour ended "no sign of work for 14m"
         // seconds after Claude logged its 429 retries; each sat `stranded: error` until
         // `acpmux retry`. A retry with no status (a route that never answered) moves nothing:
         // `end_route_unanswered` bounds that one.

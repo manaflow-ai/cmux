@@ -32,7 +32,7 @@ fn carrier_and_ssh_flags_choose_the_way_and_leave_the_rest() {
 #[test]
 fn only_a_bare_machine_name_with_no_option_tries_the_carrier() {
     assert_eq!(carrier_host(&words(&["buildbox"])), Some("buildbox"));
-    assert_eq!(carrier_host(&words(&["air-blue.local"])), Some("air-blue.local"));
+    assert_eq!(carrier_host(&words(&["host-ace.local"])), Some("host-ace.local"));
     for ssh_only in [
         words(&["leo@box"]),
         words(&["box:2222"]),
@@ -50,7 +50,7 @@ fn a_listed_machine_resolves_to_its_route_socket_by_name_in_any_case() {
     let answer = routes(
         true,
         json!([
-            ready("air-blue", "k1", "/home/u/.acpmux/m1"),
+            ready("host-ace", "k1", "/home/u/.acpmux/m1"),
             ready("Lane-2", "k2", "/home/u/.acpmux/m2")
         ]),
     );
@@ -63,7 +63,7 @@ fn a_listed_machine_resolves_to_its_route_socket_by_name_in_any_case() {
 #[test]
 fn an_unlisted_name_is_quiet_and_goes_to_ssh() {
     let refusal =
-        pick(&routes(true, json!([ready("air-blue", "k1", "/s")])), "example.com").unwrap_err();
+        pick(&routes(true, json!([ready("host-ace", "k1", "/s")])), "example.com").unwrap_err();
     assert_eq!(refusal.reason, "machine.unlisted");
     assert!(refusal.is_quiet());
     // No acpmux on this machine is quiet too: ssh users who never joined see nothing new.

@@ -1,7 +1,7 @@
 //! `tab create browser` and `browser open` in a session a cmux app owns go
 //! through the app's `openBrowser` action, never straight to the daemon.
 //!
-//! nxbct-v1 dogfood (cmux-lawrence-2): `cmux tab create browser --url …`
+//! nxbct-v1 dogfood (host-teammate-2): `cmux tab create browser --url …`
 //! made a daemon-rendered browser tab that the app does not draw (blank
 //! pane, `kind none`, invariant violations rising), and `cmux browser open`
 //! from an SSH shell landed on the daemon's shared active pane, in another
@@ -217,7 +217,7 @@ fn browser_open_from_a_terminal_in_the_shown_workspace_opens_in_that_pane() {
     );
 }
 
-/// cmux-lawrence-2 GUI check of 772c55184089: the app starts on the Home
+/// host-teammate-2 GUI check of 772c55184089: the app starts on the Home
 /// page (no panes). From an SSH shell both verbs failed with
 /// `openBrowser unavailable: This page has no tabs.`; before 772c the daemon
 /// opened the tab on its default pane.

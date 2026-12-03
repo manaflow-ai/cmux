@@ -177,15 +177,15 @@ async fn the_session_a_create_inserts_is_claimed_by_its_own_admission() {
 fn registry() -> Value {
     json!({
         "origins": {
-            "huge-blue": {"hostnames": ["huge-blue"]},
-            "air-blue": {"hostnames": ["air-blue", "air-blue.local", "macbook-air"]},
+            "host-hill": {"hostnames": ["host-hill"]},
+            "host-ace": {"hostnames": ["host-ace", "host-ace.local", "macbook-air"]},
         },
         "machines": {
-            "huge-blue": {"lanes": {"max_lanes": 12}},
-            "cmux16": {"lanes": {"max_lanes": 3}},
-            "big-red": {"lanes": {"max_lanes": 6}},
-            "air-blue": {"aliases": ["macbook-air"], "lanes": {"max_lanes": 3}},
-            "cmux-lawrence": {},
+            "host-hill": {"lanes": {"max_lanes": 12}},
+            "mac-16": {"lanes": {"max_lanes": 3}},
+            "host-bb": {"lanes": {"max_lanes": 6}},
+            "host-ace": {"aliases": ["macbook-air"], "lanes": {"max_lanes": 3}},
+            "host-teammate": {},
         },
     })
 }
@@ -193,19 +193,19 @@ fn registry() -> Value {
 #[test]
 fn this_machine_is_found_by_name_alias_or_origin_hostname() {
     let r = registry();
-    assert_eq!(machine_of(&r, None, "huge-blue").as_deref(), Some("huge-blue"));
-    assert_eq!(machine_of(&r, None, "cmux16").as_deref(), Some("cmux16"));
-    assert_eq!(machine_of(&r, None, "cmux16.local").as_deref(), Some("cmux16"));
-    assert_eq!(machine_of(&r, None, "Air-Blue.local").as_deref(), Some("air-blue"));
-    assert_eq!(machine_of(&r, None, "MacBook-Air").as_deref(), Some("air-blue"));
+    assert_eq!(machine_of(&r, None, "host-hill").as_deref(), Some("host-hill"));
+    assert_eq!(machine_of(&r, None, "mac-16").as_deref(), Some("mac-16"));
+    assert_eq!(machine_of(&r, None, "mac-16.local").as_deref(), Some("mac-16"));
+    assert_eq!(machine_of(&r, None, "Host-Ace.local").as_deref(), Some("host-ace"));
+    assert_eq!(machine_of(&r, None, "MacBook-Air").as_deref(), Some("host-ace"));
     assert_eq!(machine_of(&r, None, "somewhere-else"), None);
-    assert_eq!(machine_of(&r, Some("huge-blue"), "air-blue").as_deref(), Some("huge-blue"));
-    assert_eq!(machine_of(&r, Some("nowhere"), "huge-blue"), None);
+    assert_eq!(machine_of(&r, Some("host-hill"), "host-ace").as_deref(), Some("host-hill"));
+    assert_eq!(machine_of(&r, Some("nowhere"), "host-hill"), None);
 }
 
 #[test]
 fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
-    // huge-blue at its 12 refused the stall reconciler's PONG (2026-10-26):
+    // host-hill at its 12 refused the stall reconciler's PONG (2026-10-26):
     // a cap only warns.
     let r = registry();
     let source = Path::new("/r/fleet-registry.json");
@@ -222,7 +222,7 @@ fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
     let over = |machine: &str, live, max| {
         Some(OverCap { live, max, machine: machine.into(), source: source.into() })
     };
-    for (machine, max) in [("huge-blue", 12), ("cmux16", 3), ("big-red", 6), ("air-blue", 3)] {
+    for (machine, max) in [("host-hill", 12), ("mac-16", 3), ("host-bb", 6), ("host-ace", 3)] {
         let last = at(machine, max as usize - 1);
         assert_eq!((&last.under_floor, &last.over), (&None, &None), "{machine} under its cap");
         // Taking the last free slot is marked for the warm spare, and warns nothing.
@@ -234,15 +234,15 @@ fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
             assert_eq!(v.over, over(machine, live, max), "{machine} at {live}: warned");
         }
     }
-    assert_eq!(at("cmux-lawrence", 50).over, None, "no lanes entry: no warning");
-    let cap = over("cmux16", 16, 3).unwrap();
-    let message = cap.warning(true, true, Some("placed on big-red: 31 GB RAM free"), false);
+    assert_eq!(at("host-teammate", 50).over, None, "no lanes entry: no warning");
+    let cap = over("mac-16", 16, 3).unwrap();
+    let message = cap.warning(true, true, Some("placed on host-bb: 31 GB RAM free"), false);
     assert!(
         message.contains("16 live sessions")
             && message.contains("cap of 3")
-            && message.contains("lanes.max_lanes of cmux16 in /r/fleet-registry.json")
+            && message.contains("lanes.max_lanes of mac-16 in /r/fleet-registry.json")
             && message.contains("started anyway")
-            && message.contains("`acpmux new --machine auto` (placed on big-red: 31 GB RAM free)"),
+            && message.contains("`acpmux new --machine auto` (placed on host-bb: 31 GB RAM free)"),
         "the warning names the count, the cap, where it comes from and a host with room: {message}"
     );
     assert!(cap.warning(true, true, None, false).contains("No connected host has room"));
@@ -252,16 +252,16 @@ fn each_host_warns_at_its_own_max_lanes_and_never_refuses() {
         "with nowhere to go the fleet adds a machine: {adding}"
     );
     let web_adding = cap.warning(false, false, None, true);
-    assert!(web_adding.contains("machine is being added") && !web_adding.contains("cmux16"));
+    assert!(web_adding.contains("machine is being added") && !web_adding.contains("mac-16"));
     assert!(
-        !cap.warning(true, true, Some("placed on big-red"), true).contains("being added"),
+        !cap.warning(true, true, Some("placed on host-bb"), true).contains("being added"),
         "a host with room is suggested instead"
     );
     let peer = cap.warning(true, false, None, false);
     assert!(!peer.contains("connected host"), "a peer hears of no peer: {peer}");
     let web = cap.warning(false, false, None, false);
     assert!(!web.contains("/r/"), "a Web client learns no path: {web}");
-    assert!(!web.contains("cmux16"), "nor the machine: {web}");
+    assert!(!web.contains("mac-16"), "nor the machine: {web}");
 }
 
 #[test]
@@ -275,7 +275,7 @@ fn one_lane_per_host_caps_at_one() {
             registry: Some(&r),
             unreadable: false,
             source,
-            machine: Some("huge-blue"),
+            machine: Some("host-hill"),
             live,
         })
     };
@@ -324,7 +324,7 @@ fn the_flag_warns_alongside_the_cap_and_without_a_registry() {
         registry: Some(&r),
         unreadable: false,
         source,
-        machine: Some("cmux16"),
+        machine: Some("mac-16"),
         live: 6,
     });
     assert!(both.under_floor.is_some());
@@ -338,7 +338,7 @@ fn the_flag_warns_alongside_the_cap_and_without_a_registry() {
         registry: Some(&r),
         unreadable: false,
         source,
-        machine: Some("huge-blue"),
+        machine: Some("host-hill"),
         live: 0,
     });
     assert_eq!(verdict, Verdict::default());

@@ -7,7 +7,7 @@
 //! client can ever connect to it again, and a later `server ensure` starts
 //! a second owner beside it. Seven such probe owners were found on the
 //! fleet on 2026-10-31, up to four days old, five of them under a removed
-//! root (on aws-m4pro-5 two of them also spun, see headless.rs
+//! root (on mac-m4pro-5 two of them also spun, see headless.rs
 //! `fatal_faults_end_the_owner`).
 //!
 //! So the owner keeps the identity (device and inode) its socket, the

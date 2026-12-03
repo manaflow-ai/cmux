@@ -26,7 +26,7 @@ fn stalled_config(daemon: &Daemon, stalled_ms: Option<u64>) {
     std::fs::write(daemon.home.join("config.json"), config.to_string()).unwrap();
 }
 
-/// huge-blue, 2026-10-25: 72 Codex chats read `running` for a day. Each Codex sent its model
+/// host-hill, 2026-10-25: 72 Codex chats read `running` for a day. Each Codex sent its model
 /// request, never heard back and lived on with the turn open, ignoring the cancel; each daemon
 /// restart adopted its host and rebuilt the turn as just started. The adopted turn keeps its
 /// logged start, and once its model has said nothing for `stalledTurnEndMs` (counted from the log,

@@ -50,40 +50,40 @@ fn outdated_hint_names_the_peer_and_avoids_cross_platform_update() {
 #[test]
 fn a_reachable_peer_reads_its_numbers_and_an_unreachable_one_its_next_step() {
     let reply = json!({"hosts": [
-        {"name": "huge-blue", "self": true, "reachable": true, "cpus": 32, "load": [3.2, 2.0, 1.0],
+        {"name": "host-hill", "self": true, "reachable": true, "cpus": 32, "load": [3.2, 2.0, 1.0],
          "disk": {"freeBytes": 25_000_000_000u64, "totalBytes": 252_000_000_000u64},
          "ram": {"freeBytes": 40_000_000_000u64, "totalBytes": 128_000_000_000u64},
          "liveSessions": 9, "build": "abc"},
-        {"name": "big-red", "self": false, "reachable": false,
-         "error": "connection refused; `acpmux machine doctor big-red` checks it step by step"},
-        {"name": "cmux16", "self": false, "reachable": true, "latencyMs": 41, "outdated": true,
+        {"name": "host-bb", "self": false, "reachable": false,
+         "error": "connection refused; `acpmux machine doctor host-bb` checks it step by step"},
+        {"name": "mac-16", "self": false, "reachable": true, "latencyMs": 41, "outdated": true,
          "build": "old", "os": std::env::consts::OS, "arch": std::env::consts::ARCH},
     ]});
     let l = lines(&reply);
     assert_eq!(
         l[0],
-        "huge-blue (this)     ok  disk 25.0 GB free of 252.0 GB  ram 40.0 GB free of 128.0 GB  load 3.2/32 cpus  9 live sessions  build abc"
+        "host-hill (this)     ok  disk 25.0 GB free of 252.0 GB  ram 40.0 GB free of 128.0 GB  load 3.2/32 cpus  9 live sessions  build abc"
     );
-    assert!(l[1].starts_with("big-red              unreachable  connection refused;"), "{}", l[1]);
-    assert!(l[1].ends_with("`acpmux machine doctor big-red` checks it step by step"), "{}", l[1]);
-    assert!(l[2].contains("41 ms") && l[2].contains("acpmux machine update cmux16"), "{}", l[2]);
+    assert!(l[1].starts_with("host-bb              unreachable  connection refused;"), "{}", l[1]);
+    assert!(l[1].ends_with("`acpmux machine doctor host-bb` checks it step by step"), "{}", l[1]);
+    assert!(l[2].contains("41 ms") && l[2].contains("acpmux machine update mac-16"), "{}", l[2]);
     assert_eq!(l.len(), 3, "no problems, no extra lines: {l:?}");
 }
 
 #[test]
 fn host_status_prints_each_problem_under_its_machine() {
     let reply = json!({"hosts": [
-        {"name": "huge-blue", "self": false, "reachable": true, "latencyMs": 12,
+        {"name": "host-hill", "self": false, "reachable": true, "latencyMs": 12,
          "problems": [
             {"check": "dns", "detail": "DNS: github.com does not resolve",
              "since": "2026-10-25T11:40:00.000Z"},
             {"check": "loop", "detail": "machine health check has not run since 2026-10-25T11:50:00.000Z"},
             {"check": 7, "detail": "a bad entry"}]},
-        {"name": "cmux16", "self": false, "reachable": true, "latencyMs": 41, "problems": []},
+        {"name": "mac-16", "self": false, "reachable": true, "latencyMs": 41, "problems": []},
     ]});
     let l = lines(&reply);
     assert_eq!(l.len(), 4, "{l:?}");
-    assert!(l[0].starts_with("huge-blue"), "{}", l[0]);
+    assert!(l[0].starts_with("host-hill"), "{}", l[0]);
     assert_eq!(
         l[1],
         "  problem DNS: DNS: github.com does not resolve (since 2026-10-25T11:40:00.000Z)"
@@ -92,7 +92,7 @@ fn host_status_prints_each_problem_under_its_machine() {
         l[2],
         "  problem health check: machine health check has not run since 2026-10-25T11:50:00.000Z"
     );
-    assert!(l[3].starts_with("cmux16"), "{}", l[3]);
+    assert!(l[3].starts_with("mac-16"), "{}", l[3]);
 }
 
 #[test]
@@ -119,7 +119,7 @@ fn a_host_ls_row_reads_the_last_health_and_an_old_peer_reads_unknown() {
     );
     let p = json!({"health": {"disk": {"freeBytes": 31_000_000_000u64}, "problems": [
         {"check": "dns", "detail": "DNS: github.com does not resolve"},
-        {"check": "peer", "detail": "peer cosmic-gray: handshake not finished"},
+        {"check": "peer", "detail": "peer host-carbon: handshake not finished"},
         {"check": "dns", "detail": "DNS: api.github.com does not resolve"},
         {"detail": "no check"}]}});
     assert_eq!(resources(&p), "disk 31.0 GB free  problems: DNS, peer link");

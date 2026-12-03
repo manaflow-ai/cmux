@@ -240,9 +240,9 @@ fn an_ssh_link_routes_to_its_target() {
         leo,
         SshTarget { user: Some("leo".into()), host: "build.example.com".into(), port: Some(2222) }
     );
-    let mut slash = ssh_link("ssh://cosmic-gray/", None, "cosmic-gray", None);
+    let mut slash = ssh_link("ssh://host-carbon/", None, "host-carbon", None);
     slash.path_encoded = "/".into();
-    assert_eq!(target(open(slash)).host, "cosmic-gray");
+    assert_eq!(target(open(slash)).host, "host-carbon");
 }
 
 #[test]

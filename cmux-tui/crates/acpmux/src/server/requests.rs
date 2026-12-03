@@ -2350,8 +2350,8 @@ async fn dispatch_method(
                 None => opts.on_accepted.take(),
             };
             // The person's own `acpmux send` names the machine it ran on (`cli/sender.rs`): the
-            // recorded client says it (`acpmux-cli#…@big-red`), and the transcript shows "via CLI on
-            // big-red" under their prompt. An agent's message names its sender instead.
+            // recorded client says it (`acpmux-cli#…@host-bb`), and the transcript shows "via CLI on
+            // host-bb" under their prompt. An agent's message names its sender instead.
             let host = crate::prompt_provenance::cli_host(&params)
                 .filter(|_| !agent_message && opts.agent.is_none());
             let client = match host {
@@ -3415,7 +3415,7 @@ async fn dispatch_method(
                 method::MUX_INBOX_THREADS => {
                     // Its held count reads the surge journal's tail from the log: read here, off
                     // the worker, not queued on the blocking pool. Under load the pool's queue
-                    // held this read behind every other blocking job (cosmic-gray, 2026-11-27:
+                    // held this read behind every other blocking job (host-carbon, 2026-11-27:
                     // `acpmux session inbox` 60 s+); the read itself takes no hub-wide lock.
                     let limit = params.get("limit").and_then(Value::as_u64).map(|n| n as usize);
                     let before = params.get("before").and_then(Value::as_u64);

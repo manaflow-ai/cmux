@@ -5,7 +5,7 @@
 //! Usually that result says `is_error: true` and acpmux fails the turn, so the capacity resume
 //! continues it (`hub/auto_resume.rs`). Some results say `is_error: false`, `subtype: success`:
 //! the turn then read as an answer, and a chat whose last words were "API Error: Repeated 529
-//! Overloaded errors" sat idle with nothing to wake it (gcp-agent-lane-13, 2026-11-24 22:05Z and
+//! Overloaded errors" sat idle with nothing to wake it (box-agent-lane-13, 2026-11-24 22:05Z and
 //! 22:10Z; Leo: "i wonder what will happen with claudes on vms... do they get stranded!?").
 //! Such a result is the turn's failure, with the error's text, whatever its flags say.
 

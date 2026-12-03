@@ -1,6 +1,6 @@
 //! `acpmux send --no-wait` works against a daemon older than the CLI.
 //!
-//! On 2026-10-22 cosmic-gray's `acpmux` on PATH was a build with `_acpmux/send_queue` (#23880)
+//! On 2026-10-22 host-carbon's `acpmux` on PATH was a build with `_acpmux/send_queue` (#23880)
 //! while the cmux app's daemon predated it: every `send --no-wait` failed with "Method not found:
 //! _acpmux/send_queue" for about 2h40m. A daemon without the outbox still takes a prompt; the CLI
 //! sends it the way it did before the outbox and says the daemon is older.

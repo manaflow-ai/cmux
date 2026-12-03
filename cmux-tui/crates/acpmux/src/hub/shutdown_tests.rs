@@ -131,7 +131,7 @@ async fn a_turn_ending_after_a_shutdown_began_leaves_the_kept_agent_to_the_next_
 
 /// A restart left for the turn's end (a route switch, an update's `restart_harnesses`) waits
 /// while work runs below the chat: the turn's end keeps its agent, and the background subagents
-/// its exit would end, and marks it to restart once quiet (cosmic-gray, 2026-11-26: a
+/// its exit would end, and marks it to restart once quiet (host-carbon, 2026-11-26: a
 /// coordinator lost about 15 background subagents at each of four NIGHTLY installs).
 #[tokio::test]
 async fn a_restart_left_for_the_turn_end_waits_while_work_runs_below() {

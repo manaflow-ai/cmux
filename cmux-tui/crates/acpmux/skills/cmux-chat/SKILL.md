@@ -38,7 +38,7 @@ Agent with `subagent_type: "fork"`, Codex with inherited turns).
 When you mention another session (one you started, one that messaged you, one in a PR
 footer), write a reference cmux turns into a clickable chip, in inline code:
 
-- its `HOST/NAME`, as `list_sessions` or `cmux agent ls` shows it (`huge-blue/tests`), or
+- its `HOST/NAME`, as `list_sessions` or `cmux agent ls` shows it (`host-hill/tests`), or
 - its agent link: `cmux://agent/<harness>/<sessionId>` or the
   `https://cmux.com/deeplink/agent?...` link a PR footer carries.
 

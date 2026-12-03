@@ -3153,7 +3153,7 @@ async fn opening_a_long_peer_chat_stays_within_its_payload_budget_on_the_link() 
 }
 
 /// No message on a peer link is larger than one frame every acpmux reads (31 MiB). At
-/// 2026-10-21 06:23Z a 32.8 MB reply from huge-blue reset cosmic-gray's link with its 29 chats:
+/// 2026-10-21 06:23Z a 32.8 MB reply from host-hill reset host-carbon's link with its 29 chats:
 /// a history read with no `maxBytes`, 5000 records of a chat with long tool outputs. Here a
 /// 33 MB prompt pushed over the link fails alone, with an error; a 72 MB history comes in a page
 /// that fits, and a record too large for any message comes as a stub; the link never drops.
@@ -4720,7 +4720,7 @@ async fn slow_relay(port: u16, rate: u64) -> (u16, Arc<std::sync::atomic::Atomic
 /// A durable watch on a chat that lives on a peer reads that chat's log in pages over the link.
 /// A prompt that carried a large image sits in the log: the watch's page held it whole, the
 /// 250 ms read gave up on it over a slow link, and the watch asked for the same page again
-/// every few seconds for good, 1 MB each time (cosmic-gray to huge-blue, 2026-11-10, about
+/// every few seconds for good, 1 MB each time (host-carbon to host-hill, 2026-11-10, about
 /// 210 KB/s on a saturated uplink). The watch asks only for the kinds it reads, bounded, and
 /// moves past what the page passed over, so over a slow link it costs a few KB, once, and resolves.
 #[tokio::test]

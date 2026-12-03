@@ -50,7 +50,7 @@ pub const MAX_DEATHS: u32 = 3;
 pub const WINDOW_MS: u64 = 60 * 60 * 1000;
 /// A daemon's own link outage: at least this many machines read dead ("its machine does not
 /// answer") in one pass, and they are at least half of the machines the pass holds rows for.
-/// Machines do not die together; one daemon's links do. 2026-11-28 06:18Z cosmic-gray's links
+/// Machines do not die together; one daemon's links do. 2026-11-28 06:18Z host-carbon's links
 /// dropped (76 of 144 peers reconnecting, its dialer faulting under load 80) and the watch told
 /// four lanes dead whose machines answered `reach` from another host.
 pub const OUTAGE_MIN_HOSTS: usize = 4;
@@ -266,14 +266,14 @@ pub fn route_of(
 /// One death lasts while its row reads dead for the same reason: the `since` of the pass that
 /// first read it stands, whatever later passes read. A dead row's time can move without a new
 /// death (a `disconnected` row's `updatedAt`), and each move was a new prompt id: two lanes on
-/// hetzner-2 were told to their starter every minute for 5 h 30 min on 2026-11-28 (649 notices,
-/// cosmic-gray), and each move counted as one more death for restart intensity.
+/// machine-2 were told to their starter every minute for 5 h 30 min on 2026-11-28 (649 notices,
+/// host-carbon), and each move counted as one more death for restart intensity.
 ///
 /// A machine that does not answer is down for this daemon from when this daemon started
 /// ([`Watch::born_at`]), not from the `lastSeen` its peer cache kept from the daemon before it.
 /// A restart loads every peer's rows `unreachable` with that `lastSeen`, and a daemon that was
 /// wedged for hours left them hours old: the first pass, a minute after the start and before the
-/// links were back, read every one past the grace. On cosmic-gray 145 of 370 "its machine does
+/// links were back, read every one past the grace. On host-carbon 145 of 370 "its machine does
 /// not answer" notices from 2026-11-27 19:09Z to 2026-11-28 23:07Z came within 10 min of one of
 /// its 12 daemon starts (23:07Z: 19 in one pass, on machines that answered `reach`).
 #[derive(Debug, Default)]
@@ -343,7 +343,7 @@ impl Watch {
     /// down only once every other route is silent too: a host `answers_elsewhere` names (its
     /// link closed because nothing used it, or the mesh hub heard its heartbeat lately) is not
     /// down, nor is one another row of this pass reads alive (a peer daemon that still hears
-    /// it). 2026-11-30: cosmic-gray told lanes on three lane VMs dead ("has not
+    /// it). 2026-11-30: host-carbon told lanes on three lane VMs dead ("has not
     /// heard from its machine") that `lane_failover` then found alive by another route.
     pub fn pass<'a>(
         &mut self,

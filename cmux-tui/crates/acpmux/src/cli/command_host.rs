@@ -261,7 +261,7 @@ pub enum PeerCmd {
     /// A Linux machine also gets acpmux-update.timer, which keeps its daemon on
     /// the newest feat-cmux-next build (`machine self-update`).
     Setup {
-        /// ssh target, e.g. cmux-lawrence or user@host
+        /// ssh target, e.g. host-teammate or user@host
         host: String,
         /// Name here (default: the ssh host's first label).
         #[arg(long)]
@@ -417,7 +417,7 @@ pub enum PeerCmd {
     /// daemon, copy harness profiles and add it here (and, with --reverse,
     /// back). One line per step.
     Enroll {
-        /// ssh target, e.g. huge-blue or user@host
+        /// ssh target, e.g. host-hill or user@host
         host: String,
         /// Trust and record a previously unknown SSH host key on the first reach check.
         /// A changed key is still refused; later connections use normal host key checks.

@@ -1,5 +1,5 @@
 //! A background task after an update replaced the daemon's binary (`self_command.rs`). On
-//! 2026-11-01 huge-blue's daemon ran from `~/.local/bin/acpmux (deleted)` and every `bg_start`
+//! 2026-11-01 host-hill's daemon ran from `~/.local/bin/acpmux (deleted)` and every `bg_start`
 //! failed with "start the task's runner: No such file or directory": the runner was started
 //! from `current_exe`, a path that no longer existed. It now starts from the open inode.
 

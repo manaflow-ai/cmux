@@ -180,10 +180,10 @@ fn a_failing_harness_sandbox_shows_in_compact_and_wide() {
 #[test]
 fn host_shows_only_when_a_row_is_on_a_peer() {
     assert!(!compact(&[lane("a")]).contains("HOST"));
-    let peer = with(lane("b"), json!({"peer": "huge-blue", "peerState": "connected"}));
+    let peer = with(lane("b"), json!({"peer": "host-hill", "peerState": "connected"}));
     let out = compact(&[lane("a"), peer]);
     assert!(out.lines().next().unwrap().starts_with("NAME  HOST"), "{out}");
-    assert!(out.contains("b     huge-blue"), "{out}");
+    assert!(out.contains("b     host-hill"), "{out}");
     assert!(out.contains("a     -"), "{out}");
 }
 
@@ -194,43 +194,43 @@ fn host_shows_only_when_a_row_is_on_a_peer() {
 fn a_relay_row_from_the_kept_listing_shows_its_state_not_peer_down() {
     let kept = |state: &str| {
         with(
-            lane(&format!("gcp-agent-lane-2/{state}")),
-            json!({"peer": "gcp-agent-lane-2", "asOfMs": NOW - 30_000, "state": state, "status": state}),
+            lane(&format!("box-agent-lane-2/{state}")),
+            json!({"peer": "box-agent-lane-2", "asOfMs": NOW - 30_000, "state": state, "status": state}),
         )
     };
     let out = compact(&[kept("running"), kept("ready")]);
     assert!(!out.contains("peer down") && !out.contains("unknown"), "{out}");
     let line = |n: &str| out.lines().find(|l| l.starts_with(n)).unwrap().to_owned();
-    assert!(line("gcp-agent-lane-2/running").contains(" working"), "{out}");
-    assert!(line("gcp-agent-lane-2/ready").contains(" waiting"), "{out}");
+    assert!(line("box-agent-lane-2/running").contains(" working"), "{out}");
+    assert!(line("box-agent-lane-2/ready").contains(" waiting"), "{out}");
 }
 
 #[test]
 fn an_unreachable_peer_reads_one_of_four_and_is_never_dropped() {
     let stale = with(
         lane("far"),
-        json!({"peer": "cmux16", "peerState": "offline", "stale": true, "state": "running"}),
+        json!({"peer": "mac-16", "peerState": "offline", "stale": true, "state": "running"}),
     );
     let peers = [
-        json!({"name": "cmux16", "state": "offline", "downSince": NOW - 3 * 60_000}),
-        json!({"name": "air-blue", "state": "reconnecting", "downSince": null}),
-        json!({"name": "huge-blue", "state": "connected"}),
+        json!({"name": "mac-16", "state": "offline", "downSince": NOW - 3 * 60_000}),
+        json!({"name": "host-ace", "state": "reconnecting", "downSince": null}),
+        json!({"name": "host-hill", "state": "connected"}),
     ];
     let out = render(&[stale], Some(&peers), View::default(), false, NOW);
     let row = out.lines().nth(1).unwrap();
     // Leo: "they're waiting or they're working or they're done or they're errored".
-    assert!(row.contains(" waiting ") && row.ends_with("cmux16 answering"), "{out}");
+    assert!(row.contains(" waiting ") && row.ends_with("mac-16 answering"), "{out}");
     assert!(!out.contains("unknown") && !out.contains("reconnecting"), "{out}");
     assert!(
         out.contains(
-            "DOWN cmux16: not answering for 3m; its sessions are last known: waiting 15m, then \
+            "DOWN mac-16: not answering for 3m; its sessions are last known: waiting 15m, then \
              unfinished ones errored"
         ),
         "{out}"
     );
     // A down peer with no rows at all still gets its line.
-    assert!(out.contains("DOWN air-blue: not answering;"), "{out}");
-    assert!(!out.contains("huge-blue"), "{out}");
+    assert!(out.contains("DOWN host-ace: not answering;"), "{out}");
+    assert!(!out.contains("host-hill"), "{out}");
     // Peer states that could not be read are said, not taken as none down.
     let unread = render(&[lane("a")], None, View::default(), false, NOW);
     assert!(unread.contains("PEERS UNREAD: their link states could not be read"), "{unread}");
@@ -296,11 +296,11 @@ fn an_empty_daemon_and_an_all_hidden_list_say_so() {
 
 #[test]
 fn a_filter_that_matches_nothing_still_names_the_down_peers() {
-    // `acpmux ls --host air-blue` with air-blue down and no rows cached from it.
-    let peers = [json!({"name": "air-blue", "state": "offline"})];
+    // `acpmux ls --host host-ace` with host-ace down and no rows cached from it.
+    let peers = [json!({"name": "host-ace", "state": "offline"})];
     let out = render(&[], Some(&peers), View::default(), true, NOW);
     assert!(out.starts_with("no sessions match these filters\n"), "{out}");
-    assert!(out.contains("DOWN air-blue: not answering;"), "{out}");
+    assert!(out.contains("DOWN host-ace: not answering;"), "{out}");
 }
 
 #[test]
@@ -381,16 +381,16 @@ fn a_lane_keeps_its_row_once_its_chat_is_titled() {
 fn a_down_peer_the_fleet_registry_pauses_reads_paused_not_unknown() {
     // 2026-11-04: 69 sessions on idle-stopped and on-demand GCP lane VMs read unknown.
     let reg = json!({"machines": {
-        "gcp-codex-lane-12": {"status": "idle-stopped (2026-11-03: its last whole lane-VM sweep ...)"},
-        "gcp-agent-lane-3": {"on_demand": true, "aliases": ["agent-lane-3"]},
+        "box-codex-lane-12": {"status": "idle-stopped (2026-11-03: its last whole lane-VM sweep ...)"},
+        "box-agent-lane-3": {"on_demand": true, "aliases": ["agent-lane-3"]},
         "fs-lane-1": {"retired": true},
-        "gcp-agent-lane-2": {"status": "up"},
+        "box-agent-lane-2": {"status": "up"},
     }});
     let pauses = pauses_of(&reg);
-    assert_eq!(pauses.get("gcp-codex-lane-12").map(String::as_str), Some("idle-stopped"));
+    assert_eq!(pauses.get("box-codex-lane-12").map(String::as_str), Some("idle-stopped"));
     assert_eq!(pauses.get("agent-lane-3").map(String::as_str), Some("on demand"));
     assert_eq!(pauses.get("fs-lane-1").map(String::as_str), Some("retired"));
-    assert!(!pauses.contains_key("gcp-agent-lane-2"), "{pauses:?}");
+    assert!(!pauses.contains_key("box-agent-lane-2"), "{pauses:?}");
     let down = |peer: &str| {
         with(
             lane(&format!("{peer}/l")),
@@ -398,25 +398,25 @@ fn a_down_peer_the_fleet_registry_pauses_reads_paused_not_unknown() {
         )
     };
     let peers = [
-        json!({"name": "gcp-codex-lane-12", "state": "reconnecting", "downSince": NOW - 60_000}),
-        json!({"name": "gcp-agent-lane-2", "state": "offline", "downSince": null}),
+        json!({"name": "box-codex-lane-12", "state": "reconnecting", "downSince": NOW - 60_000}),
+        json!({"name": "box-agent-lane-2", "state": "offline", "downSince": null}),
     ];
-    let rows = [down("gcp-codex-lane-12"), down("gcp-agent-lane-2")];
+    let rows = [down("box-codex-lane-12"), down("box-agent-lane-2")];
     let out = render_paused(&rows, Some(&peers), View::default(), false, NOW, &pauses);
     let line = |p: &str| out.lines().find(|l| l.starts_with(&format!("{p}/l"))).unwrap().to_owned();
-    assert!(line("gcp-codex-lane-12").contains(" waiting "), "{out}");
-    assert!(line("gcp-codex-lane-12").ends_with("gcp-codex-lane-12 idle-stopped"), "{out}");
+    assert!(line("box-codex-lane-12").contains(" waiting "), "{out}");
+    assert!(line("box-codex-lane-12").ends_with("box-codex-lane-12 idle-stopped"), "{out}");
     // A peer the registry means to be up waits on it, never unknown.
-    assert!(line("gcp-agent-lane-2").contains(" waiting "), "{out}");
-    assert!(line("gcp-agent-lane-2").ends_with("gcp-agent-lane-2 answering"), "{out}");
+    assert!(line("box-agent-lane-2").contains(" waiting "), "{out}");
+    assert!(line("box-agent-lane-2").ends_with("box-agent-lane-2 answering"), "{out}");
     assert!(
         out.contains(
-            "PAUSED gcp-codex-lane-12: idle-stopped in the fleet registry for 1m; \
+            "PAUSED box-codex-lane-12: idle-stopped in the fleet registry for 1m; \
              its sessions are last known and wait on it"
         ),
         "{out}"
     );
-    assert!(out.contains("DOWN gcp-agent-lane-2: not answering;"), "{out}");
+    assert!(out.contains("DOWN box-agent-lane-2: not answering;"), "{out}");
     // Without the registry (render), every down peer is DOWN.
     assert!(!render(&rows, Some(&peers), View::default(), false, NOW).contains("PAUSED"));
 }

@@ -900,7 +900,7 @@ opt-level = 1
 # Off: about 11 s -> 5.5 s per edit; release builds use fat LTO for size.
 lto = "off"
 # Line tables keep file:line in panics, backtraces and profiles; full DWARF made
-# each worktree's target about twice the size (Huge Blue, 10-19: 11 GB -> 5.4 GB
+# each worktree's target about twice the size (Host Hill, 10-19: 11 GB -> 5.4 GB
 # cold, with cold builds 360 s -> 251 s). Use `debug = true` locally to step
 # through locals in a debugger.
 debug = "line-tables-only"

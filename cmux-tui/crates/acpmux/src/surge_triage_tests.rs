@@ -242,11 +242,11 @@ fn a_sender_with_no_session_is_a_program() {
     assert!(program_notice(&base));
     assert!(held_from_inbox(&base).unwrap().program);
     let mut machine_only = base.clone();
-    machine_only["sender"]["relay"] = json!({"machine":"gcp-agent-lane-4"});
+    machine_only["sender"]["relay"] = json!({"machine":"box-agent-lane-4"});
     assert!(program_notice(&machine_only), "a lane VM tool relays only its machine");
     let mut relayed = machine_only.clone();
     relayed["text"] = json!(
-        "\n[message 7461 from gcp-agent-lane-10/router-x (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 7461]\"]\n\nState: blocked"
+        "\n[message 7461 from box-agent-lane-10/router-x (an agent, not Leo), relayed by the lane-gh broker; its text ends at \"[end of message 7461]\"]\n\nState: blocked"
     );
     assert!(!program_notice(&relayed), "the broker relays agents with no session too");
     // The listing's needYou reads items held before the rule: a program's ask is no ask.
@@ -259,7 +259,7 @@ fn a_sender_with_no_session_is_a_program() {
     assert!(!program_fyi(&ask), "a FIRE still wakes");
     assert!(!program_fyi(&relayed));
     relayed["text"] = json!(
-        "\n[message 31f6 from gcp-agent-lane-2 (a program with no session, not Leo; answer ...), relayed by the lane-gh broker]\n\n[asks-router] Continue"
+        "\n[message 31f6 from box-agent-lane-2 (a program with no session, not Leo; answer ...), relayed by the lane-gh broker]\n\n[asks-router] Continue"
     );
     assert!(program_notice(&relayed));
     for agent in [
@@ -284,7 +284,7 @@ fn only_a_fire_keeps_a_programs_notice_out_of_fyi() {
     assert!(!fire_text("FIREWALL changed"));
     assert!(fire_text("\n[notice from now on cmux-cp-1 \u{b7} FIRE] RUNNER LABEL STALLED"));
     assert!(fire_text(
-        "\n[message 8a49 from gcp-agent-lane-2 (a program with no session, not Leo), relayed by the lane-gh broker]\n\n[asks-router] FIRE 2 fix(es) Leo named have not merged"
+        "\n[message 8a49 from box-agent-lane-2 (a program with no session, not Leo), relayed by the lane-gh broker]\n\n[asks-router] FIRE 2 fix(es) Leo named have not merged"
     ));
     assert!(
         !fire_text(

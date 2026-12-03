@@ -108,7 +108,7 @@ pub(crate) async fn restart(json_out: bool) -> Result<()> {
         };
         let Some(stale) = stale_winner(&choice, &status) else { break };
         // Another client of an older build started its own binary between the old daemon's
-        // exit and this start (air-blue, 2026-11-22). Restart again; say so either way.
+        // exit and this start (host-ace, 2026-11-22). Restart again; say so either way.
         if attempt == RESTART_ATTEMPTS {
             return Err(anyhow!(
                 "the daemon came back as {stale}, an older build than {} ({}); a client of that \

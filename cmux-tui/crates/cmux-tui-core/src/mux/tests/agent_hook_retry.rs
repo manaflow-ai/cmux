@@ -690,7 +690,7 @@ fn sessionless_legacy_hook_identity_survives_restart() {
 /// request thread, after the journal writer's batch had committed the hook:
 /// under the registry lock, waiting for the writer's connection between its
 /// batches. With 16 threads of hooks that one commit halved the hook rate
-/// (agent_hook_ingress_throughput_probe, aws-m4pro-6: 800-1050 hooks/s with
+/// (agent_hook_ingress_throughput_probe, mac-m4pro-6: 800-1050 hooks/s with
 /// it, 1540-2540 without). The clear rides the writer's next batch, which the
 /// request waits for, so the row is still gone when the hook answers.
 #[test]

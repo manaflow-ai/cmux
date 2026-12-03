@@ -3,7 +3,7 @@
 //! agent's own Computer Use key and its `name` the tool: neither is a chat. A daemon that read
 //! them as one forwarded the call whole to the peer that holds a chat by that key, with `session`
 //! and `name` stripped (`peer_forward.rs`), and the far side refused `unknown Computer Use tool
-//! ""` on every `machine:` call from a cmux_exec script (2026-11-26, cmux16 listed ready).
+//! ""` on every `machine:` call from a cmux_exec script (2026-11-26, mac-16 listed ready).
 //!
 //! A fake peer `studio` serves one chat, `remote-lane` named `lane`, and records every
 //! `_acpmux/computer_use_call` it gets.

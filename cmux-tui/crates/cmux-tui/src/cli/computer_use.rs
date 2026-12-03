@@ -254,7 +254,7 @@ impl Daemon for CliDaemon {
             json!({}),
         )
     }
-    /// No socket file where this CLI would connect: no app runs the daemon (cmux19 with
+    /// No socket file where this CLI would connect: no app runs the daemon (mac-19 with
     /// NIGHTLY installed but not open, 2026-11-27: `status` waited out the 30 s budget, then
     /// said Computer Use "restarts by itself").
     fn not_running(&self) -> Option<String> {

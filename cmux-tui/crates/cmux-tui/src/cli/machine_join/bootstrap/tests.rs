@@ -333,7 +333,7 @@ fn ssh_join_reports_the_machine_and_offers_the_agents_own_sign_in() {
     );
     assert_eq!(ran.code, Ok(0), "{}", ran.out);
     no_secret(&ran.out);
-    assert!(ran.out.contains("lane-vm-3 joined (machine m_1)."), "{}", ran.out);
+    assert!(ran.out.contains("work-vm-3 joined (machine m_1)."), "{}", ran.out);
     assert_eq!(ran.plans.len(), 2);
     let (join, stdin) = &ran.plans[0];
     assert!(join.iter().all(|a| !a.contains("cmj_")));

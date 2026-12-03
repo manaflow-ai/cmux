@@ -254,7 +254,7 @@ fn image_install_in(dir: &std::path::Path, bin: &str) -> Option<String> {
 /// `lane-gh`, `peerWake`, `cmux-ci`), as a path it can spawn. A systemd user daemon starts with
 /// the system PATH, which lists no `~/.local/bin`, where lane VMs install those tools: every MCP
 /// `send` on a lane VM failed with "cannot run the send relay \"lane-gh\": No such file or
-/// directory" (gcp-agent-lane-13, 2026-11-21) while the same `lane-gh` ran from a shell. Looks in
+/// directory" (box-agent-lane-13, 2026-11-21) while the same `lane-gh` ran from a shell. Looks in
 /// the login PATH (or this process's), then `~/.local/bin` and `~/.cmux/bin`. A name with a `/`,
 /// or one found nowhere, comes back as given, so the spawn's own error still names it.
 pub(crate) fn user_program(program: &str) -> std::path::PathBuf {

@@ -3,7 +3,7 @@
 //!
 //! The ceiling (`session_budget.rs`) keeps the agent alive, but the tool still dies: the census
 //! of 2026-11-29 12:04Z counted 0 agent kills since cmux#67020 and 21 tool kills on two slots in
-//! the hours before (huge-blue: python3, clippy, rustc, cargo; lane-19: tsgolint 9 times, 6 GB
+//! the hours before (host-hill: python3, clippy, rustc, cargo; lane-19: tsgolint 9 times, 6 GB
 //! each). tsgolint is a Go program whose heap grows until its GC is told a limit, with one checker
 //! per `GOMAXPROCS`; cargo starts one rustc per core whatever the memory. Each reads a standard
 //! variable, set here as a default:

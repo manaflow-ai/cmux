@@ -2,7 +2,7 @@
 //! ends; Send now stops that step so it reads the line at once. The stopped step's result ends
 //! the prompt's turn, `cancelled`, and the steer runs as a turn of its own (`carry.rs`; Leo,
 //! 2026-11-03: "idk why we're getting into these weird thinking states"). The lines are Claude Code's, in the order it wrote
-//! them (cosmic-gray, 2026-10-20): the interrupted step's result comes before it reads the steer.
+//! them (host-carbon, 2026-10-20): the interrupted step's result comes before it reads the steer.
 //! A steer comes sent now (`_meta.steerNow`, a queued prompt's Send now), or a waiting steer is
 //! sent now later (`MUX_STEP_NOW`). Tests by steer-default (cmux/steer-now, ad34433a).
 

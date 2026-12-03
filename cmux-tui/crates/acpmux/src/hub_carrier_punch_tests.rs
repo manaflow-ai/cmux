@@ -383,7 +383,7 @@ fn the_nat_matrix_before_and_after_punching() {
 
 #[test]
 fn a_far_candidate_that_is_this_machines_own_address_is_never_opened_toward() {
-    // gcp-agent-lane-12, 2026-11-25 22:37:57Z: a far machine offered its docker0 172.17.0.1;
+    // box-agent-lane-12, 2026-11-25 22:37:57Z: a far machine offered its docker0 172.17.0.1;
     // lane-12 has the same address, connected to its own listener on 47791 in under a
     // millisecond, and the dial then failed its handshake (`daemon key mismatch: ... got` its
     // own key) and held the machine on the relay.
@@ -448,7 +448,7 @@ fn punches_toward_a_failing_peer(hours: u64) -> u32 {
     started
 }
 
-/// cosmic-gray, 2026-11-27: 18.5k punch attempts across about 200 peers. Before: a flat
+/// host-carbon, 2026-11-27: 18.5k punch attempts across about 200 peers. Before: a flat
 /// 120 s hold, 30 punches an hour per failing peer (6,000 an hour at 200 peers). After: 6 in
 /// the first hour, then one an hour.
 #[test]
@@ -524,7 +524,7 @@ fn the_public_address_rides_beside_the_mapping_before_ipv6_and_the_lan() {
         .map(|a| a.parse().unwrap())
         .collect();
     assert_eq!(candidates, want, "a cloud VM offers its public address, not only 10.x");
-    // A public IP already on the interface (hetzner-1) is offered once.
+    // A public IP already on the interface (machine-1) is offered once.
     let on_interface: Vec<IpAddr> = vec!["34.118.2.9".parse().unwrap()];
     assert_eq!(local_candidates(40000, on_interface, Some(reflexive)), vec![reflexive]);
 }

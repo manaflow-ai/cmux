@@ -412,8 +412,8 @@ fn relay_first_a_link_moving_to_direct_dials_direct_first_and_alone() {
     assert_eq!(paths.dial_together(3_100), 2);
 }
 
-/// huge-blue, 2026-11-27: `linkStats` showed 518 failed ssh attempts against 352 opened, but most
-/// "failed" rows were live links that ended (an 11 s stall of huge-blue's own dropped every link
+/// host-hill, 2026-11-27: `linkStats` showed 518 failed ssh attempts against 352 opened, but most
+/// "failed" rows were live links that ended (an 11 s stall of host-hill's own dropped every link
 /// at once, and each redial opened within 1.5 s). A connection that had answered and then ended
 /// reads as `ended`; a dial that never answered stays `failed`.
 #[test]

@@ -78,17 +78,17 @@ fn texts_reads_titles_bodies_and_body_files() {
 #[test]
 fn check_refuses_a_public_leak_and_lets_a_private_repo_through() {
     let dir = tempfile::tempdir().unwrap();
-    std::fs::write(dir.path().join("b.md"), "built on gcp-agent-lane-15\n").unwrap();
+    std::fs::write(dir.path().join("b.md"), "built on box-agent-lane-15\n").unwrap();
     let cwd = dir.path().to_str();
-    let guard = Guard { private: false, words: words(&["gcp-agent-lane-15"]) };
+    let guard = Guard { private: false, words: words(&["box-agent-lane-15"]) };
     let args = argv(&["pr", "comment", "1", "--body-file", "b.md"]);
     let e = check(&args, cwd, &guard, &[]).unwrap_err();
     let data = e.data.unwrap();
     assert_eq!(data["reason"], json!("github.write.leak"));
-    assert_eq!(data["found"], json!(["the private name \"gcp-agent-lane-15\""]));
+    assert_eq!(data["found"], json!(["the private name \"box-agent-lane-15\""]));
     assert!(check(&args, cwd, &Guard { private: true, ..guard }, &[]).is_ok());
     // A clean body posts; a body that can't be read, or stdin, is refused.
-    let guard = Guard { private: false, words: words(&["gcp-agent-lane-15"]) };
+    let guard = Guard { private: false, words: words(&["box-agent-lane-15"]) };
     assert!(check(&argv(&["pr", "comment", "1", "-b", "fine"]), cwd, &guard, &[]).is_ok());
     assert!(check(&argv(&["pr", "comment", "1", "-F", "gone.md"]), cwd, &guard, &[]).is_err());
     assert!(check(&argv(&["pr", "comment", "1", "-F", "-"]), cwd, &guard, &[]).is_err());

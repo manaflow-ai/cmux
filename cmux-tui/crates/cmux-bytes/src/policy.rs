@@ -26,7 +26,7 @@ pub struct Link {
 }
 
 /// Approximate single-core zstd compression throughput on source-like data, bytes/s, by level.
-/// From `cmux-bytes bench-levels` on gcp-agent-lane-12 (n2 class); the harness re-measures it.
+/// From `cmux-bytes bench-levels` on box-agent-lane-12 (n2 class); the harness re-measures it.
 pub fn zstd_speed(level: i32) -> f64 {
     const MB: f64 = 1e6;
     // Measured with `cmux-bytes bench-levels` on a 106 MB source tree, one core of a GCP lane VM

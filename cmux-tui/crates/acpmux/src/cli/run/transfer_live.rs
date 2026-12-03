@@ -67,7 +67,7 @@ pub(super) const WHOLE_FREEZE_LIMIT: u64 = 256 << 20;
 pub(crate) struct Live {
     /// Stop a copy whose estimate is past this (`SLOW`); `None`: no bound.
     pub max_copy: Option<Duration>,
-    /// Where the target is, for the progress line (`lane-vm-7`).
+    /// Where the target is, for the progress line (`work-vm-7`).
     pub target: String,
     /// Print progress to stderr.
     pub verbose: bool,

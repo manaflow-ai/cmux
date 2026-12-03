@@ -399,7 +399,7 @@ fn tailnet_admission_requires_bound_tickets_even_for_migrated_stores() {
     assert!(!pairing.ticket_open_bound(&ticket.secret, "run-one"));
 }
 
-/// Door A timing run (huge-blue/doora-timing, 2026-11-16): two fresh Ubuntu VMs added with
+/// Door A timing run (host-hill/doora-timing, 2026-11-16): two fresh Ubuntu VMs added with
 /// `cmux device add HOST --yes --name doora-vm-N` both heartbeat as `ubuntu`, their host name,
 /// so `cmux chat --on doora-vm-1` named no mesh host and the two clash. A pasted line or Door A
 /// join, and a sign-in join, is on the mesh by the name it joined with; a revoked or copied

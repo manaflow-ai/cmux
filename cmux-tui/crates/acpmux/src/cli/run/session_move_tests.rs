@@ -294,7 +294,7 @@ fn a_checkout_answer_without_a_plain_top_folder_is_refused() {
 fn local_names_this_machine_only() {
     assert!(names_here("local", "lawbook"));
     assert!(names_here("LawBook", "lawbook"));
-    assert!(!names_here("cmux-lawrence", "lawbook"));
+    assert!(!names_here("host-teammate", "lawbook"));
 }
 
 #[test]
@@ -319,11 +319,11 @@ fn a_folder_is_made_on_this_machine_for_a_move_here() {
 #[test]
 fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
     let error = folder_failure(
-        "gcp-agent-lane-3",
+        "box-agent-lane-3",
         &crate::cli::hosts::RemoteOut { ok: false, stdout: String::new(), stderr: String::new() },
     );
     let text = error.to_string();
-    assert!(text.contains("making the folder on gcp-agent-lane-3 failed"));
+    assert!(text.contains("making the folder on box-agent-lane-3 failed"));
     assert!(text.contains("non-zero exit status"));
     assert!(text.contains("remote command returned no diagnostic output"));
 }
@@ -331,7 +331,7 @@ fn folder_failure_keeps_a_clear_reason_when_stderr_is_empty() {
 #[test]
 fn folder_failure_uses_stdout_when_stderr_is_empty() {
     let error = folder_failure(
-        "gcp-agent-lane-3",
+        "box-agent-lane-3",
         &crate::cli::hosts::RemoteOut {
             ok: false,
             stdout: "wt: worktree already exists\n".into(),

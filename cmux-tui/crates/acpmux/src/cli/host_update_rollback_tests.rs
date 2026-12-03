@@ -80,7 +80,7 @@ fn abi_gap_judges_only_a_status_that_names_a_range() {
     );
 }
 
-/// huge-blue, 2026-11-06: the restart ran, then ssh's link to the host
+/// host-hill, 2026-11-06: the restart ran, then ssh's link to the host
 /// timed out ("Connection to UNKNOWN port 65535 timed out", ssh's words for
 /// a ProxyJump peer) and the update rolled back a daemon that served the new
 /// build. A dropped link says nothing about the daemon: asked again on a new
@@ -451,7 +451,7 @@ fn huge_blues_stale_binary_never_runs() {
     assert_eq!(peer.daemon(), NEW);
     assert_eq!(peer.read("started").trim(), NEW, "only the pushed build started");
     // `~/.acpmux` links to the unit's home, but the daemon never opens its
-    // home through a link: the home is carried (huge-blue, 2026-10-22).
+    // home through a link: the home is carried (host-hill, 2026-10-22).
     let home = peer.home.join(".acpmux-supervised/hb");
     assert_eq!(
         peer.read(&format!("{UNITS}/acpmux.service.d/10-migrated.conf")),
@@ -902,7 +902,7 @@ fn a_host_that_does_not_answer_is_unreachable_before_anything_runs() {
     );
 }
 
-/// Leo, 2026-10-26: a machine reserved for someone else ("cmux16 is reserved for lawrencecchen
+/// Leo, 2026-10-26: a machine reserved for someone else ("mac-16 is reserved for lawrencecchen
 /// until 10-28") must never have its daemon restarted by the update queue. Held by its host's first
 /// label, it is left alone with no ssh at all, and that is no failure (exit 0); a holds file that
 /// cannot be read leaves it alone too.
@@ -948,7 +948,7 @@ fn uid() -> String {
     String::from_utf8_lossy(&uid.stdout).trim().to_owned()
 }
 
-/// Leo, 2026-10-26: "Couldn't update cmux16: Bootstrap failed: 125: Domain
+/// Leo, 2026-10-26: "Couldn't update mac-16: Bootstrap failed: 125: Domain
 /// does not support specified action; the rollback failed too: Bootstrap
 /// failed: 125: ...". A Mac no one is logged in to at the screen has no GUI
 /// domain: its daemon restarts in place, as acpmux's own start over ssh
@@ -1186,7 +1186,7 @@ fn a_daemon_plist_launchd_cannot_read_stops_nothing() {
     assert_eq!(peer.read(".local/bin/acpmux"), fake_acpmux(OLD, Some(OLD)));
 }
 
-/// cosmic-gray (2026-10-31): the cmux NIGHTLY app installs acpmux as a
+/// host-carbon (2026-10-31): the cmux NIGHTLY app installs acpmux as a
 /// link into its bundle and runs the daemon as its own LaunchAgent, with no
 /// `com.acpmux.daemon.plist`. The update refused only at the restart, after
 /// it had replaced the app's link with a hard link to the old binary. Now it

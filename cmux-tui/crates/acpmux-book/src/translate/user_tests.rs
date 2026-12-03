@@ -432,12 +432,12 @@ fn incoming_names_the_sender_the_record_proves() {
     assert!(!row.contains_key("viaCli") && !row.contains_key("author"), "untyped: {row:?}");
     // A relayed sender: its whole address, from the relay's record the hub proved.
     let (row, _) = said_by(
-        r#"{"kind":"agent_message","from":"relay:x","fromName":"gcp-agent-lane-2/lock-proof","fromRelay":{"by":"lane-gh","machine":"gcp-agent-lane-2","session":"lock-proof-routes"}}"#,
+        r#"{"kind":"agent_message","from":"relay:x","fromName":"box-agent-lane-2/lock-proof","fromRelay":{"by":"lane-gh","machine":"box-agent-lane-2","session":"lock-proof-routes"}}"#,
         "",
     );
     assert_eq!(
         row["incoming"],
-        r#"{"kind":"message","sender":{"name":"gcp-agent-lane-2/lock-proof","relay":"gcp-agent-lane-2/lock-proof-routes"}}"#
+        r#"{"kind":"message","sender":{"name":"box-agent-lane-2/lock-proof","relay":"box-agent-lane-2/lock-proof-routes"}}"#
     );
     // A sender the hub could not verify: its record says so, and an older name's suffix goes.
     let (row, _) = said_by(

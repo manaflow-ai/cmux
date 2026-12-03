@@ -67,7 +67,7 @@ struct Attempt {
     at: u64,
     via: Via,
     opened: bool,
-    /// A connection that had answered and then ended, not a dial that failed: on huge-blue an
+    /// A connection that had answered and then ended, not a dial that failed: on host-hill an
     /// 11 s stall of its own dropped every link at once, and each drop read as a failed attempt
     /// (518 "failed" against 352 opened) though every redial opened within 1.5 s.
     ended: bool,

@@ -9,7 +9,7 @@ fn a_sample_is_one_json_line_with_the_rfd_fields() {
     let sample = Sample {
         op: "health".into(),
         route: "carrier".into(),
-        from: "cosmic-gray".into(),
+        from: "host-carbon".into(),
         to: "fs-agent-lane-2".into(),
         ms: 1804.3,
         ok: false,

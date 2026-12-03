@@ -189,9 +189,9 @@ fn admission_scale_up_needs_providers_and_a_checkout() {
 
 #[test]
 fn admission_scale_up_is_skipped_while_a_peer_has_room() {
-    let roomy = json!({"pick": "big-red", "why": "big-red: 31 GB RAM free"});
-    assert_eq!(room_elsewhere(&roomy).as_deref(), Some("placed on big-red: 31 GB RAM free"));
-    let full = json!({"pick": "big-red", "why": "least loaded", "overloaded": true});
+    let roomy = json!({"pick": "host-bb", "why": "host-bb: 31 GB RAM free"});
+    assert_eq!(room_elsewhere(&roomy).as_deref(), Some("placed on host-bb: 31 GB RAM free"));
+    let full = json!({"pick": "host-bb", "why": "least loaded", "overloaded": true});
     assert_eq!(room_elsewhere(&full), None, "a pick with no room is nowhere: scale up");
     assert_eq!(room_elsewhere(&json!({"error": "no candidates"})), None, "no peer: scale up");
 }

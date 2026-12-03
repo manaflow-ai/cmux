@@ -41,7 +41,7 @@ fn refusals_keep_the_text_clients_read_and_carry_the_candidates() {
 fn opaque_names_get_a_hint_and_task_names_do_not() {
     for (name, why) in [
         ("cloud-item-14", "ends in a counter (-14)"),
-        ("gcp-codex-lane-12/cloud-item-11", "ends in a counter (-11)"),
+        ("box-codex-lane-12/cloud-item-11", "ends in a counter (-11)"),
         ("optchat-sub-6b68ac4a-a26", "has an id in it (6b68ac4a)"),
         ("dispatch-019a3f2e", "has an id in it (019a3f2e)"),
     ] {

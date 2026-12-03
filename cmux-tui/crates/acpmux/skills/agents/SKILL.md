@@ -423,7 +423,7 @@ has a copy of another agent's claim. Each claim is in the session events as
 
 ## 6. Other machines
 
-A session on another machine is named `MACHINE/NAME` (`big-red/review-42`), and every command takes that
+A session on another machine is named `MACHINE/NAME` (`host-bb/review-42`), and every command takes that
 form. An agent deeplink can look up the current owner of a handle with `session=handle%3AMango`.
 Use the UUID link from `cmux agent resolve Mango` when the target must survive a rename.
 

@@ -96,7 +96,7 @@ fn a_compaction_runs_only_where_its_expected_saving_beats_its_cost() {
 
 #[test]
 fn a_wake_that_reads_the_cache_warm_saves_nothing() {
-    // gcp-agent-lane-2, 2026-11-28: the reaper's 2-minute compaction on a 1-hour cache lost $13 a
+    // box-agent-lane-2, 2026-11-28: the reaper's 2-minute compaction on a 1-hour cache lost $13 a
     // day (130 of 157 woke inside the hour, reading the uncompacted context warm). The fire
     // prices P(wake) x P(miss): an idle lane at 60K on a 1-hour cache no longer compacts, nor at
     // 80K; at 100K it does. On a 5-minute cache the bar is about 80K.

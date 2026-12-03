@@ -1,7 +1,7 @@
 //! A closed session's temporary folder (`agent/session_tmp.rs`) is freed: at its close, and every
 //! hour for closed sessions whose folder is still there (one an open session worked in, one closed
 //! before this daemon started). Before, a folder went only with a purge, so a closed chat kept its
-//! agents' scratch forever (gcp-agent-lane-14, 2026-11-24: 12.4 GiB in 106 folders, the largest
+//! agents' scratch forever (box-agent-lane-14, 2026-11-24: 12.4 GiB in 106 folders, the largest
 //! 4.9 GiB of a closed `ask-...` chat, all test scratch).
 //!
 //! Each folder is moved aside under its session's `spawn_lock`, which every agent start holds

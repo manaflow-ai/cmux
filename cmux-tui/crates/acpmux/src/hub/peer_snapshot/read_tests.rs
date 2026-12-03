@@ -28,8 +28,8 @@ fn row(created: u64) -> Value {
 
 /// Captures `page` of m1 as the hub's forward path does, and waits for it to be written.
 fn capture(hub: &Hub, peer: &crate::peer::Peer, page: &Value) {
-    let asked = hub.listed_generation("huge-blue", "m1");
-    let on = ("huge-blue", peer.generation, peer.link_epoch(), asked);
+    let asked = hub.listed_generation("host-hill", "m1");
+    let on = ("host-hill", peer.generation, peer.link_epoch(), asked);
     hub.capture_peer_page(on, ("m1", false), &json!({}), page);
     hub.peer_snapshots.flush_now();
 }
@@ -50,18 +50,18 @@ fn seqs(reply: &Value) -> Vec<u64> {
 fn sign_out_clears_queued_peer_snapshots_and_bars_late_old_instance_captures() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-ps-clear");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
     capture(&hub, &peer, &page(1..=6));
-    let query = json!({"host": "huge-blue", "sessionId": "m1"});
+    let query = json!({"host": "host-hill", "sessionId": "m1"});
     assert_eq!(seqs(&hub.peer_snapshot(&query).unwrap()), vec![1, 2, 3, 4, 5, 6]);
     // A page queued before sign-out is erased even if the store has not written it yet.
     hub.capture_peer_page(
-        ("huge-blue", peer.generation, peer.link_epoch(), Some(42)),
+        ("host-hill", peer.generation, peer.link_epoch(), Some(42)),
         ("m1", false),
         &json!({}),
         &page(1..=7),
@@ -69,7 +69,7 @@ fn sign_out_clears_queued_peer_snapshots_and_bars_late_old_instance_captures() {
     assert_eq!(hub.clear_peer_snapshots().unwrap(), json!({"cleared": true}));
     // A pending watch and attach from that same peer cannot resurrect its disk copy.
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -77,11 +77,11 @@ fn sign_out_clears_queued_peer_snapshots_and_bars_late_old_instance_captures() {
     assert!(seqs(&hub.peer_snapshot(&query).unwrap()).is_empty());
     // No disk copy is left for a restarted daemon to read.
     let home = hub.store.peer_cache_dir().unwrap().parent().unwrap().to_owned();
-    assert!(!disk::path(&disk::root(&home), &("huge-blue".into(), "m1".into())).unwrap().exists());
+    assert!(!disk::path(&disk::root(&home), &("host-hill".into(), "m1".into())).unwrap().exists());
     // A new account's new peer instance is allowed, even under the same peer/session names.
-    let newer = add_idle_peer(&hub, "huge-blue");
+    let newer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         newer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -93,9 +93,9 @@ fn sign_out_clears_queued_peer_snapshots_and_bars_late_old_instance_captures() {
 fn sign_out_clears_a_previous_runs_unread_copy_with_no_registered_peer() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-ps-clear-old");
     let old = hub_at(dir.path());
-    let peer = add_idle_peer(&old, "huge-blue");
+    let peer = add_idle_peer(&old, "host-hill");
     old.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -105,7 +105,7 @@ fn sign_out_clears_a_previous_runs_unread_copy_with_no_registered_peer() {
     old.seal();
     let fresh = hub_at(dir.path());
     fresh.clear_peer_snapshots().unwrap();
-    let query = json!({"host": "huge-blue", "sessionId": "m1"});
+    let query = json!({"host": "host-hill", "sessionId": "m1"});
     assert!(seqs(&fresh.peer_snapshot(&query).unwrap()).is_empty());
     fresh.seal();
     assert!(seqs(&hub_at(dir.path()).peer_snapshot(&query).unwrap()).is_empty());
@@ -115,9 +115,9 @@ fn sign_out_clears_a_previous_runs_unread_copy_with_no_registered_peer() {
 fn offline_sign_out_removes_a_previous_runs_peer_snapshot_files() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-ps-offline");
     let old = hub_at(dir.path());
-    let peer = add_idle_peer(&old, "huge-blue");
+    let peer = add_idle_peer(&old, "host-hill");
     old.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -125,7 +125,7 @@ fn offline_sign_out_removes_a_previous_runs_peer_snapshot_files() {
     // The daemon's shutdown seal: the journal's lock passes to the next one.
     old.seal();
     clear_offline(dir.path()).unwrap();
-    let query = json!({"host": "huge-blue", "sessionId": "m1"});
+    let query = json!({"host": "host-hill", "sessionId": "m1"});
     assert!(seqs(&hub_at(dir.path()).peer_snapshot(&query).unwrap()).is_empty());
     clear_offline(dir.path()).unwrap();
 }
@@ -134,21 +134,21 @@ fn offline_sign_out_removes_a_previous_runs_peer_snapshot_files() {
 fn a_down_peers_chat_reads_stale_without_a_countdown_across_a_restart() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
     capture(&hub, &peer, &page(1..=6));
     let down = PeerNotice::Disconnected("connect timed out".into());
-    hub.apply_peer_notice("huge-blue", peer.generation, down);
+    hub.apply_peer_notice("host-hill", peer.generation, down);
 
-    let got = hub.peer_snapshot(&json!({"sessionId": "huge-blue/lane"})).unwrap();
+    let got = hub.peer_snapshot(&json!({"sessionId": "host-hill/lane"})).unwrap();
     assert_eq!(seqs(&got), (1..=6).collect::<Vec<_>>());
     assert_eq!((got["stale"].clone(), got["lastSeq"].clone()), (json!(true), json!(6)));
     assert_eq!((got["generation"].clone(), got["hasMore"].clone()), (json!(42), json!(false)));
-    assert_eq!(got["qualifiedSessionId"], "huge-blue/m1");
+    assert_eq!(got["qualifiedSessionId"], "host-hill/m1");
     assert!(got["capturedAt"].is_u64());
     assert!(got["summary"].get("retry").is_none(), "no countdown from a peer that is down: {got}");
     assert_eq!(got["summary"]["stale"], true);
@@ -172,19 +172,19 @@ fn a_down_peers_chat_reads_stale_without_a_countdown_across_a_restart() {
     // lock to the next one).
     hub.seal();
     let again = hub_at(dir.path());
-    let peer = add_idle_peer(&again, "huge-blue");
+    let peer = add_idle_peer(&again, "host-hill");
     again.load_peer_cache(&peer);
-    let got = again.peer_snapshot(&json!({"sessionId": "huge-blue/lane"})).unwrap();
+    let got = again.peer_snapshot(&json!({"sessionId": "host-hill/lane"})).unwrap();
     assert_eq!(seqs(&got), (1..=6).collect::<Vec<_>>());
     assert!(got["summary"].get("retry").is_none(), "{got}");
     assert_eq!(left_out(&got), [true; 3], "nor after a restart: {got}");
 
     // No row lists it any more (a lease that ended with its VM): host and id.
     again.remote_sessions.write().retain(|_, _| false);
-    let got = again.peer_snapshot(&json!({"host": "huge-blue", "sessionId": "m1"})).unwrap();
+    let got = again.peer_snapshot(&json!({"host": "host-hill", "sessionId": "m1"})).unwrap();
     assert_eq!(seqs(&got), (1..=6).collect::<Vec<_>>());
-    assert_eq!(got["summary"]["name"], "huge-blue/lane", "the kept row");
-    let none = again.peer_snapshot(&json!({"host": "huge-blue", "sessionId": "m9"})).unwrap();
+    assert_eq!(got["summary"]["name"], "host-hill/lane", "the kept row");
+    let none = again.peer_snapshot(&json!({"host": "host-hill", "sessionId": "m9"})).unwrap();
     assert_eq!((seqs(&none), none["lastSeq"].clone()), (vec![], json!(0)));
     assert!(again.peer_snapshot(&json!({"sessionId": "nope"})).is_err());
     assert!(again.peer_snapshot(&json!({})).is_err());
@@ -194,33 +194,33 @@ fn a_down_peers_chat_reads_stale_without_a_countdown_across_a_restart() {
 fn a_row_with_another_generation_reads_nothing_and_its_listing_drops_the_copy() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
     capture(&hub, &peer, &page(1..=3));
     // The peer recreated the session under the same id.
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(43)]),
     );
-    let got = hub.peer_snapshot(&json!({"sessionId": "huge-blue/lane"})).unwrap();
+    let got = hub.peer_snapshot(&json!({"sessionId": "host-hill/lane"})).unwrap();
     assert_eq!((seqs(&got), got["lastSeq"].clone()), (vec![], json!(0)));
     hub.peer_snapshots.flush_now();
     let home = hub.store.peer_cache_dir().unwrap().parent().unwrap().to_owned();
-    assert!(!disk::path(&disk::root(&home), &("huge-blue".into(), "m1".into())).unwrap().exists());
+    assert!(!disk::path(&disk::root(&home), &("host-hill".into(), "m1".into())).unwrap().exists());
     // A read that looked up the row before it changed asks for 42: it reads nothing, and leaves
     // the copy of 43 that the listing made current.
     let mut fresh = page(1..=2);
     fresh["session"]["createdAt"] = json!(43);
     capture(&hub, &peer, &fresh);
     let snaps = &hub.peer_snapshots;
-    let old = snaps.read(("huge-blue", "m1"), (100, usize::MAX), Some(42), None);
+    let old = snaps.read(("host-hill", "m1"), (100, usize::MAX), Some(42), None);
     assert_eq!(seqs(&old), Vec::<u64>::new());
-    let now = snaps.read(("huge-blue", "m1"), (100, usize::MAX), Some(43), None);
+    let now = snaps.read(("host-hill", "m1"), (100, usize::MAX), Some(43), None);
     assert_eq!(seqs(&now), vec![1, 2]);
 }
 
@@ -228,23 +228,23 @@ fn a_row_with_another_generation_reads_nothing_and_its_listing_drops_the_copy() 
 fn a_copy_that_does_not_read_whole_reads_as_none() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
     capture(&hub, &peer, &page(1..=6));
     let home = hub.store.peer_cache_dir().unwrap().parent().unwrap().to_owned();
-    let file = disk::path(&disk::root(&home), &("huge-blue".into(), "m1".into())).unwrap();
+    let file = disk::path(&disk::root(&home), &("host-hill".into(), "m1".into())).unwrap();
     let text = std::fs::read_to_string(&file).unwrap();
     // A restart finds the copy cut (a disk that lost its tail): it is not half a chat.
     std::fs::write(&file, &text[..text.len() - 5]).unwrap();
     hub.seal();
     let again = hub_at(dir.path());
-    let peer = add_idle_peer(&again, "huge-blue");
+    let peer = add_idle_peer(&again, "host-hill");
     again.load_peer_cache(&peer);
-    let got = again.peer_snapshot(&json!({"sessionId": "huge-blue/lane"})).unwrap();
+    let got = again.peer_snapshot(&json!({"sessionId": "host-hill/lane"})).unwrap();
     assert_eq!((seqs(&got), got["hasMore"].clone()), (vec![], json!(false)), "{got}");
     again.peer_snapshots.flush_now();
     assert!(!file.exists(), "it goes");
@@ -254,9 +254,9 @@ fn a_copy_that_does_not_read_whole_reads_as_none() {
 fn a_loss_not_sent_yet_goes_before_a_read_of_its_peer() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -264,10 +264,10 @@ fn a_loss_not_sent_yet_goes_before_a_read_of_its_peer() {
     {
         // A purge of the peer's that could not be sent (no thread then): its loss waits.
         let mut dropped = hub.peer_snapshots.dropped();
-        dropped.peers.insert("huge-blue".into(), false);
-        dropped.unsent.insert("huge-blue".into());
+        dropped.peers.insert("host-hill".into(), false);
+        dropped.unsent.insert("host-hill".into());
     }
-    let got = hub.peer_snapshot(&json!({"sessionId": "huge-blue/lane"})).unwrap();
+    let got = hub.peer_snapshot(&json!({"sessionId": "host-hill/lane"})).unwrap();
     assert!(seqs(&got).is_empty(), "the loss went first: {got}");
     assert!(hub.peer_snapshots.dropped().unsent.is_empty());
 }
@@ -320,9 +320,9 @@ fn a_down_peers_chat_reads_its_turns_with_the_times_the_peer_reads() {
         .unwrap();
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr-hist");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -332,7 +332,7 @@ fn a_down_peers_chat_reads_its_turns_with_the_times_the_peer_reads() {
         &peer,
         &json!({"session": {"createdAt": 42}, "events": events, "hasMore": false, "lastSeq": last}),
     );
-    let kept = hub.peer_history_kept(&json!({"sessionId": "huge-blue/lane"})).expect("its turns");
+    let kept = hub.peer_history_kept(&json!({"sessionId": "host-hill/lane"})).expect("its turns");
     assert_eq!(kept["stale"], json!(true), "{kept}");
     let turns = kept["turns"].as_array().unwrap();
     assert_eq!(turns.len(), 2, "{kept}");
@@ -347,7 +347,7 @@ fn a_down_peers_chat_reads_its_turns_with_the_times_the_peer_reads() {
     assert_eq!(turns[1]["toAgentMs"], json!(5));
     assert_eq!(turns[1]["firstModelMs"], json!(800));
     // A chat it keeps nothing of reads none: the caller keeps the peer's refusal.
-    assert!(hub.peer_history_kept(&json!({"sessionId": "huge-blue/other"})).is_none());
+    assert!(hub.peer_history_kept(&json!({"sessionId": "host-hill/other"})).is_none());
 }
 
 fn prompt(seq: u64) -> Value {
@@ -359,9 +359,9 @@ fn prompt(seq: u64) -> Value {
 fn capped_peer_turn_keeps_its_opener_across_disk_reload() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -369,7 +369,7 @@ fn capped_peer_turn_keeps_its_opener_across_disk_reload() {
     tail["hasMore"] = json!(true);
     tail["turnOpener"] = prompt(2);
     capture(&hub, &peer, &tail);
-    let request = json!({"host": "huge-blue", "sessionId": "m1", "limit": 2});
+    let request = json!({"host": "host-hill", "sessionId": "m1", "limit": 2});
     let got = hub.peer_snapshot(&request).unwrap();
     assert_eq!(seqs(&got), vec![24, 25]);
     assert_eq!(got["stale"], true);
@@ -386,9 +386,9 @@ fn capped_peer_turn_keeps_its_opener_across_disk_reload() {
     );
     assert_eq!(got["turnOpener"], prompt(2));
     assert_eq!(seqs(&got), vec![24, 25]);
-    let peer = add_idle_peer(&again, "huge-blue");
+    let peer = add_idle_peer(&again, "host-hill");
     again.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(43)]),
     );
@@ -401,9 +401,9 @@ fn capped_peer_turn_keeps_its_opener_across_disk_reload() {
 fn peer_opener_tracks_read_caps_and_store_eviction_without_steers() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
@@ -413,9 +413,9 @@ fn peer_opener_tracks_read_caps_and_store_eviction_without_steers() {
     tail["events"][5] = prompt(6);
     tail["events"][5]["msg"]["steer"] = json!(true);
     capture(&hub, &peer, &tail);
-    let request = json!({"host": "huge-blue", "sessionId": "m1", "limit": 2});
+    let request = json!({"host": "host-hill", "sessionId": "m1", "limit": 2});
     assert_eq!(hub.peer_snapshot(&request).unwrap()["turnOpener"], prompt(5));
-    let all = json!({"host": "huge-blue", "sessionId": "m1", "limit": 40});
+    let all = json!({"host": "host-hill", "sessionId": "m1", "limit": 40});
     assert!(hub.peer_snapshot(&all).unwrap()["turnOpener"].is_null());
     // The store itself caps to 40 records in tests; losing the prompt from that run
     // must not lose the one record needed to render its completed turn.
@@ -437,13 +437,13 @@ fn peer_opener_tracks_read_caps_and_store_eviction_without_steers() {
 fn peer_opener_rejects_other_sessions_and_does_not_discard_the_tail_when_oversized() {
     let dir = cmux_unix_socket::short_test_dir("acpmux-psr");
     let hub = hub_at(dir.path());
-    let peer = add_idle_peer(&hub, "huge-blue");
+    let peer = add_idle_peer(&hub, "host-hill");
     hub.apply_peer_notice(
-        "huge-blue",
+        "host-hill",
         peer.generation,
         PeerNotice::sessions_from_values(vec![row(42)]),
     );
-    let request = json!({"host": "huge-blue", "sessionId": "m1"});
+    let request = json!({"host": "host-hill", "sessionId": "m1"});
     for opener in [
         json!({"sessionId": "other", "seq": 2, "dir": "mux", "kind": "user_message", "msg": {}}),
         prompt(21),

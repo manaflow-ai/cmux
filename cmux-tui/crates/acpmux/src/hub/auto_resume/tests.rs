@@ -582,7 +582,7 @@ fn capacity_rate_limits_and_refused_connections_are_waited_out() {
     let route = crate::turn_errors::route_refused_text();
     assert!(super::waits_it_out(RetryReason::Transport, &route, &delays));
     // A route whose upstream account needs reauth is waited out the same way, never as capacity
-    // (`turn_errors::is_route_account_signed_out`, scw-1 2026-12-01).
+    // (`turn_errors::is_route_account_signed_out`, srv-1 2026-12-01).
     let signed_out = "unexpected status 503 Service Unavailable: refresh selected account: token refresh previously failed (401): refresh_token_expired: reauth required";
     assert!(super::waits_it_out(RetryReason::Transport, signed_out, &delays));
     assert!(!super::waits_it_out(RetryReason::Transport, "API Error: Connection error.", &delays));
@@ -617,7 +617,7 @@ fn a_cut_compact_is_sent_again_as_itself() {
     assert_eq!(super::resent_command("build it"), None);
 }
 
-/// The SR2 pool's 503 as gcp-agent-lane-11 logged it on 2026-11-24.
+/// The SR2 pool's 503 as box-agent-lane-11 logged it on 2026-11-24.
 const POOL_503: &str = "API Error: 503 no non-exhausted claude accounts available; next account frees up in 4m (retry after 203s). This is a server-side issue, usually temporary \u{2014} try again in a moment. If it persists, check your inference gateway (sr2-gateway.tail137216.ts.net:4016).";
 
 /// The gateway's `retry after Ss` is waited out, never less, and chats told the same deadline

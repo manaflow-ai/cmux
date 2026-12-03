@@ -621,7 +621,7 @@ fn routable_machines_are_reachable_ready_and_not_the_locked_one() {
     assert!(caller(FakeDaemon::new(Vec::new())).routable_machines(Some("studio")).is_empty());
 }
 
-/// No daemon socket at all (cmux19, 2026-11-27: NIGHTLY installed, not open): `status` says the
+/// No daemon socket at all (mac-19, 2026-11-27: NIGHTLY installed, not open): `status` says the
 /// app is not running at once instead of waiting out the budget, and never "restarts by itself".
 #[test]
 fn status_with_no_daemon_socket_says_the_app_is_not_running_at_once() {

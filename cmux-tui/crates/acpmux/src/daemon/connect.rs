@@ -176,7 +176,7 @@ where
         // (`daemon/hung_holder.rs`): wait with it rather than start one more every retry.
         #[cfg(unix)]
         if hung_holder::says_waiter_stands(&ready) {
-            // Bounded: the standing waiter may never replace a holder it may not (cmux16,
+            // Bounded: the standing waiter may never replace a holder it may not (mac-16,
             // 2026-11-29: refused 14,196 times); past the budget the command says so.
             let budget = hung_holder::Bounds::current().starting;
             let began = tokio::time::Instant::now();
@@ -266,7 +266,7 @@ where
         let unanswered = now - since;
         // A one-shot call (`acpmux ls`) never waits out a holder that does not answer, nor
         // stands as the waiter that replaces it: the bound, then the error naming it
-        // (`client_deadline.rs`). 515 of them queued behind one on cmux16.
+        // (`client_deadline.rs`). 515 of them queued behind one on mac-16.
         if crate::client_deadline::armed().is_some() {
             let bound = crate::client_deadline::bound();
             if unanswered >= bound {

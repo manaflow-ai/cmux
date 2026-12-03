@@ -878,7 +878,7 @@ impl Peer {
                     let silence = self.silence_for(silence);
                     // The time this tick came late, this loop stuck (a loaded Mac, a write or a
                     // full notice queue), was no read of the peer: not its silence. Bytes it sent
-                    // meanwhile wait unread. cosmic-gray at load 100 dropped 493 links in 3 h for
+                    // meanwhile wait unread. host-carbon at load 100 dropped 493 links in 3 h for
                     // 6 to 19 s of such "silence".
                     let late = now.saturating_duration_since(due);
                     // Nor the time this process was starved over the silence, tick by tick: each

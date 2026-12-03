@@ -15,7 +15,7 @@ fn step_line_shape() {
 fn report_ok_ignores_warn_and_skip() {
     let r = Report::new(
         "hb",
-        "huge-blue",
+        "host-hill",
         vec![
             StepResult::new(Step::Reach, StepState::Ok, ""),
             StepResult::new(Step::PeerBack, StepState::Warn, ""),
@@ -24,6 +24,6 @@ fn report_ok_ignores_warn_and_skip() {
     );
     assert!(r.ok);
     let r =
-        Report::new("hb", "huge-blue", vec![StepResult::new(Step::Daemon, StepState::Fail, "")]);
+        Report::new("hb", "host-hill", vec![StepResult::new(Step::Daemon, StepState::Fail, "")]);
     assert!(!r.ok);
 }

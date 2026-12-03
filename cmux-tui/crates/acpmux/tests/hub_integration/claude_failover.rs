@@ -2,7 +2,7 @@
 //! process died) resumes only a conversation Claude stored. A launcher that
 //! died before its first prompt reached Claude stored nothing, so `--resume`
 //! of its id fails with "No conversation found with session ID" and the
-//! whole turn failed (cmux-lawrence Chief, 2026-10-08: claude-sr's proxy
+//! whole turn failed (host-teammate Chief, 2026-10-08: claude-sr's proxy
 //! died, the `claude` fallback resumed the never-stored id).
 use super::*;
 

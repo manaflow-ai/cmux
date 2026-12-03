@@ -598,7 +598,7 @@ async fn a_hub_only_sandbox_refusal_reaches_the_starters_chat() {
 
 /// `acpmux history HOST/NAME` for a session only the hub reaches reads its turns there, as
 /// `acpmux last` reads its page; a session read the hub does not carry says so and is never
-/// answered `no session` (2026-11-19: `acpmux history cosmic-gray/claude-desktop-…` answered
+/// answered `no session` (2026-11-19: `acpmux history host-carbon/claude-desktop-…` answered
 /// no_session while `acpmux last` of it worked).
 #[tokio::test]
 async fn history_reads_through_the_hub_and_other_session_reads_never_answer_no_session() {

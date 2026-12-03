@@ -246,7 +246,7 @@ impl Client {
         hello.set("_meta", json!({"acpmux": meta}));
         // Every command waits here first: a daemon that stopped answering says so (`slow_notice.rs`),
         // and past the client bound the call ends with that error (`client_deadline.rs`): one that
-        // accepts and never answers held 515 `ls` clients on cmux16.
+        // accepts and never answers held 515 `ls` clients on mac-16.
         let bound = crate::client_deadline::bound();
         let init = match tokio::time::timeout(
             bound,

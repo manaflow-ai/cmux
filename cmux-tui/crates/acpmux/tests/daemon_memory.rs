@@ -688,7 +688,7 @@ fn release(daemon: &Daemon, waits: Vec<(String, Rpc)>) {
     );
 }
 
-/// huge-blue, 2026-10-22: 13 `acpmux wait` clients on a daemon with 460 chats and 40
+/// host-hill, 2026-10-22: 13 `acpmux wait` clients on a daemon with 460 chats and 40
 /// running turns. Each wait summarized every chat on every record any chat logged, so
 /// the waits used 6 to 8 cores between them and the daemon grew about 65 MB a minute
 /// to 4.5 GB in 66 minutes, when acpmux-rss-guard restarted it. A wait now reads only

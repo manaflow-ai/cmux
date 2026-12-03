@@ -11,7 +11,7 @@ fn an_opaque_id_is_found_bare_or_in_its_web_link() {
         Some(ID)
     );
     assert_eq!(
-        find(&format!("[big-red](https://cmux.com/deeplink/agent?id={ID})")).as_deref(),
+        find(&format!("[host-bb](https://cmux.com/deeplink/agent?id={ID})")).as_deref(),
         Some(ID)
     );
     assert_eq!(find("aid-0123"), None);

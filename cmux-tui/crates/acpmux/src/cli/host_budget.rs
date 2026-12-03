@@ -28,7 +28,7 @@ pub(crate) fn host_pressure_line(p: &Value) -> Option<String> {
 ///
 /// `done` says what already happened (`Done::Started` for `new`, `Done::Queued` for a send): the
 /// line was read as a refusal, and a coordinator who retried a "refused" `acpmux new` got a
-/// second, duplicate lane (fs-agent-lane-2, gcp-agent-lane-6, 2026-11-25). The line now says
+/// second, duplicate lane (fs-agent-lane-2, box-agent-lane-6, 2026-11-25). The line now says
 /// the start or send went through and must not be retried.
 pub(crate) fn warn_host_pressure(accepted: &Value, done: Done) {
     let Some(line) = accepted.pointer("/host_pressure/warning").and_then(Value::as_str) else {
