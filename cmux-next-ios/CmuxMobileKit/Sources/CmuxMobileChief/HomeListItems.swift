@@ -384,7 +384,10 @@ final class HomeRowsSource: PagedListSource {
 @MainActor
 final class HomeRowsList {
     /// Rows held in memory at most (``PagedListMemory/window(_:)``; paging-design.md §6.7).
-    static let window = 200
+    /// 500, not 200: each window move costs a frame on a fast scroll (listperf home-5000 at 200:
+    /// 31-34 ms/s hitching, at 500: 13-14, base 4-7), and a Home of up to 500 conversations never moves
+    /// it (home-300: 0 hitches). 500 rows of plain values are well under a megabyte.
+    static let window = 500
 
     /// What makes a list a new one.
     struct Key: Hashable {

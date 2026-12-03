@@ -37,13 +37,24 @@ struct StripLandingTests {
         #expect(abs((log.landings[0].usableMs ?? 0) - 400) < 0.001)
     }
 
-    /// New Tab with its own page is usable at the landing; without one, only once the tab it made opens.
-    @Test func newTabIsUsableAtTheLandingOnlyWithItsOwnPage() {
-        var warm = StripLandingLog()
-        warm.mounted(StripLandingLog.newTabKey)
-        warm.released(at: 1.0)
-        warm.landedOnNewTab(at: 1.5)
-        #expect(warm.landings == [.init(id: StripLandingLog.newTabKey, liveBeforeSwipe: true, newTab: true, usableMs: 500)])
+    /// The New Tab chip's menu keeps the tab on screen: the landing is live when that tab's page
+    /// was live as the swipe began, and usable once the menu shows. With no menu, the landing waits
+    /// for the tab the chip made.
+    @Test func theNewTabMenuKeepsTheTabOnScreen() {
+        var menu = StripLandingLog()
+        menu.mounted("t-last")
+        menu.swipeBegan()
+        menu.released(at: 1.0)
+        menu.newTabMenuShown(keeping: "t-last", at: 1.5)
+        #expect(menu.landings == [.init(id: StripLandingLog.newTabKey, liveBeforeSwipe: true, newTab: true, usableMs: 500)])
+
+        // A tab that was only built for the landing does not count.
+        var built = StripLandingLog()
+        built.swipeBegan()
+        built.mounted("t-last")
+        built.released(at: 1.0)
+        built.newTabMenuShown(keeping: "t-last", at: 1.5)
+        #expect(built.landings.first?.liveBeforeSwipe == false)
 
         var cold = StripLandingLog()
         cold.released(at: 1.0)
@@ -66,6 +77,6 @@ struct TabsKitDevSwitchTests {
         #expect(TabsKitDevSwitch.isOn("on"))
         #expect(!TabsKitDevSwitch.isOn("off"))
         #expect(TabsKitDevSwitch.liveNeighborsKey == "devswitch.tabs.liveNeighbors")
-        #expect(TabsKitDevSwitch.newTabWarmKey == "devswitch.tabs.newTabWarm")
+        #expect(TabsKitDevSwitch.newTabMenuKey == "devswitch.tabs.newTabMenu")
     }
 }

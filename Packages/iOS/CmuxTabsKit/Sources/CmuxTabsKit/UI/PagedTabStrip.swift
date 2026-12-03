@@ -40,9 +40,16 @@ struct PagedTabStrip: View {
     var onRelease: (Int) -> Void
     /// The active chip was tapped (the page menu, or the address field of a web page).
     var onActiveTap: () -> Void
-    /// New Tab is a page a swipe reaches (`TabsKitDevSwitch.newTabWarmKey`); else a swipe stops
-    /// at the last tab and the New Tab chip only takes a tap.
+    /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`); else a swipe stops at
+    /// the last tab and the New Tab chip only takes a tap.
     var newTabIsPage = false
+    /// The New Tab chip's menu, open while non-nil: the new-tab kinds, in a popover anchored to the
+    /// chip (Aziz, 2026-12-02: "once we roll to the new tab chip, the new tab chip surfaces a menu
+    /// with options to choose from for the new tab").
+    var newTabMenu: [TabsKitNewTabOption]? = nil
+    var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
+    /// The menu went away without a pick (a tap outside it).
+    var onNewTabMenuDismiss: () -> Void = {}
     /// The quick slide that jumps many tabs at once (`TabsKitQuickSlide`); nil: off.
     var quick: QuickSlideContext? = nil
 
@@ -65,6 +72,8 @@ struct PagedTabStrip: View {
     @State private var dragPulls: Bool?
 
     private var quickMode: TabsKitQuickSlide { quick?.mode ?? .off }
+    /// A hold on the strip opens the quick slide (the scrubber, the dock).
+    private var holdOpens: Bool { quickMode == .scrub || quickMode == .dock }
 
     private var activeIndex: Int { entries.firstIndex { $0.id == activeID } ?? 0 }
 
@@ -103,14 +112,25 @@ struct PagedTabStrip: View {
         .contentShape(.rect)
         .clipped()
         .mask(StripEdgeFade(width: frame.width, fade: theme.metrics.stripEdgeFade))
-        // `scrub`: a hold turns the strip into a scrubber; a drag that moves first pages as before.
-        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: quickMode == .scrub)
-        .highPriorityGesture(drag, isEnabled: quickMode != .scrub)
+        // `scrub` and `dock`: a hold opens them; a drag that moves first pages as before.
+        .highPriorityGesture(scrub.exclusively(before: drag), isEnabled: holdOpens)
+        .highPriorityGesture(drag, isEnabled: !holdOpens)
         .onChange(of: scrubLive) { _, live in
-            guard !live, let q = quick, q.state.phase == .scrubbing else { return }
-            DispatchQueue.main.async { if !scrubLive, q.state.phase == .scrubbing { q.state.end() } }
+            guard !live, let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+            DispatchQueue.main.async {
+                // The system took the touch: close with no jump.
+                guard !scrubLive, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                q.state.frames.stop()
+                withAnimation(.easeOut(duration: 0.15)) { q.state.dockOpen = 0 }
+                q.state.end()
+            }
         }
-        .onChange(of: activeID) { _, _ in if dragBase == nil { rest() } }
+        .onChange(of: activeID) { old, _ in
+            guard dragBase == nil else { return }
+            // Off the New Tab chip (its menu dismissed, or the tab it made opened): roll back on
+            // the swipe spring rather than jump.
+            if old == Self.newTabID { withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } } else { rest() }
+        }
         .onChange(of: p) { _, _ in if dragBase == nil { rest() } }
         .onChange(of: restToken) { _, _ in withAnimation(theme.motion.resolve(theme.motion.swipe)) { rest() } }
         .onChange(of: dragLive) { _, live in
@@ -205,30 +225,75 @@ struct PagedTabStrip: View {
                 switch value {
                 // The hold is done (a long press's own change fires at touch-down, so not there).
                 case .second(true, nil):
-                    if q.state.phase != .scrubbing { q.state.begin(.scrubbing, hover: activeIndex) }
+                    openHold(q, finger: nil)
                 case .second(true, let drag?):
-                    if q.state.phase != .scrubbing { q.state.begin(.scrubbing, hover: activeIndex) }
+                    openHold(q, finger: drag.location)
                     q.state.finger = drag.location
-                    q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    if q.mode == .dock {
+                        let fisheye = q.geometry.dockFisheye
+                        q.state.setHover(q.geometry.dockTrack.index(at: drag.location.x))
+                        // The fisheye follows the finger on a spring (Reduce Motion: it is the finger).
+                        let focus = fisheye.focus(forFinger: drag.location.x)
+                        if UIAccessibility.isReduceMotionEnabled {
+                            q.state.dockFocus = focus
+                        } else {
+                            withAnimation(.interactiveSpring(response: 0.2, dampingFraction: 0.8)) { q.state.dockFocus = focus }
+                        }
+                    } else {
+                        q.state.setHover(q.geometry.scrubTrack.index(at: drag.location.x))
+                    }
                 default:
                     break
                 }
             }
             .onEnded { value in
-                guard let q = quick, q.state.phase == .scrubbing else { return }
+                guard let q = quick, q.state.phase == .scrubbing || q.state.phase == .docking else { return }
+                let track = q.mode == .dock ? q.geometry.dockTrack : q.geometry.scrubTrack
                 let index: Int = if case .second(true, let drag?) = value {
-                    q.geometry.scrubTrack.index(at: drag.location.x)
+                    track.index(at: drag.location.x)
                 } else {
                     q.state.hover ?? activeIndex
                 }
                 dragEnded = Date()
-                q.state.trace = "scrub -> \(index) of \(entries.count) ticks \(q.state.ticks)"
+                let frames = q.state.frames.stop()
+                q.state.trace = "\(q.mode.rawValue) -> \(index) of \(entries.count) ticks \(q.state.ticks) detents \(q.state.detents) | \(frames)"
+                if q.mode == .dock {
+                    // The layer grows the preview into the page, then jumps (`QuickSlideLayer.land`).
+                    q.state.didJump()
+                    q.state.landingTarget = index
+                    q.state.phase = .landing
+                    return
+                }
                 q.state.end()
                 if index != activeIndex {
                     q.state.didJump()
                     q.onJump(index)
                 }
             }
+    }
+
+    /// The hold finished: the scrubber or the dock opens once, counting frames from here.
+    private func openHold(_ q: QuickSlideContext, finger: CGPoint?) {
+        let phase: QuickSlideState.Phase = q.mode == .dock ? .docking : .scrubbing
+        guard q.state.phase != phase else { return }
+        q.state.begin(phase, hover: activeIndex)
+        q.state.frames.start()
+        guard q.mode == .dock else { return }
+        let lastTab = entries.lastIndex { !$0.isNewTab } ?? 0
+        q.state.detentIndices = [0, lastTab, entries.count - 1]
+        let fisheye = q.geometry.dockFisheye
+        var t = Transaction()
+        t.disablesAnimations = true
+        // It opens centered on the tab the strip shows, wherever the finger came down.
+        withTransaction(t) {
+            q.state.dockFocus = fisheye.track.center(of: activeIndex)
+            q.state.landProgress = 0
+            q.state.landingTarget = nil
+        }
+        withAnimation(UIAccessibility.isReduceMotionEnabled ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.78)) {
+            q.state.dockOpen = 1
+            if let finger { q.state.dockFocus = fisheye.focus(forFinger: finger.x) }
+        }
     }
 
     /// `drop`: the finger pulled the strip down and slides over the drawer's tiles.
@@ -270,7 +335,7 @@ struct PagedTabStrip: View {
         return d < 0 ? "\(abs(d)) to the left" : "\(d) to the right"
     }
 
-    /// The last page a drag reaches: New Tab's page after the last tab (`newTabIsPage`; Aziz,
+    /// The last page a drag reaches: the New Tab chip after the last tab (`newTabIsPage`; Aziz,
     /// 2026-12-01: "the new tab functionality comes up after the last tab"), else the last tab.
     private var lastDragPage: Int {
         let last = entries.count - 1
@@ -304,8 +369,8 @@ struct PagedTabStrip: View {
         Button {
             guard dragBase == nil, Date().timeIntervalSince(dragEnded) > 0.25 else { return }
             if isActive {
-                // New Tab's page has no menu or address of its own.
-                if !entry.isNewTab { onActiveTap() }
+                // The New Tab chip the strip rests on opens its menu again.
+                if entry.isNewTab { go(to: index) } else { onActiveTap() }
             } else {
                 trace = "tap \(index) from \(activeIndex)"
                 go(to: index)
@@ -348,6 +413,8 @@ struct PagedTabStrip: View {
         // the frame of where the row first rested, so VoiceOver (and taps by frame) hit the wrong chip.
         .accessibilityValue(Text(position(of: index)))
         .accessibilityAddTraits(isActive ? .isSelected : [])
+        .modifier(NewTabChipMenu(isNewTab: entry.isNewTab, options: entry.isNewTab && isActive ? newTabMenu : nil,
+                                 onPick: onNewTabPick, onDismiss: onNewTabMenuDismiss))
     }
 
     private func label(_ entry: StripEntry) -> String {
@@ -355,6 +422,60 @@ struct PagedTabStrip: View {
         case .tab(let tab): tab.title.isEmpty ? "Untitled" : tab.title
         case .newTab: "New Tab"
         }
+    }
+}
+
+/// The New Tab chip's menu: a popover anchored to the chip, one row per new-tab kind (the rows
+/// the New Tab page offered before it). Picking a row closes it and makes that tab; a tap outside closes it.
+struct NewTabChipMenu: ViewModifier {
+    static let identifier = "tabs.newTabMenu"
+
+    var isNewTab: Bool
+    var options: [TabsKitNewTabOption]?
+    var onPick: (TabsKitNewTabOption) -> Void
+    var onDismiss: () -> Void
+
+    @Environment(\.tabsKitTheme) private var theme
+
+    func body(content: Content) -> some View {
+        if isNewTab {
+            content.popover(isPresented: Binding(get: { options != nil }, set: { if !$0 { onDismiss() } }),
+                            attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                menu.presentationCompactAdaptation(.popover)
+            }
+        } else {
+            content
+        }
+    }
+
+    private var menu: some View {
+        VStack(spacing: 0) {
+            ForEach(Array((options ?? []).enumerated()), id: \.element.id) { index, option in
+                if index > 0 { Divider().padding(.leading, 52) }
+                Button { onPick(option) } label: {
+                    HStack(spacing: 14) {
+                        Image(systemName: option.systemImage)
+                            .font(.system(size: 17, weight: .regular))
+                            .frame(width: 24)
+                        Text(option.title)
+                            .font(.system(size: 17))
+                            .lineLimit(1)
+                        Spacer(minLength: 12)
+                    }
+                    .foregroundStyle(theme.colors.label)
+                    .padding(.horizontal, 16)
+                    .frame(height: 48)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("\(Self.identifier).\(option.id)")
+            }
+        }
+        .frame(width: 270)
+        .padding(.vertical, 6)
+        .onAppear { StripProbe.note { log, now in log.newTabMenuShown(keeping: StripProbe.shared?.keptID, at: now) } }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(Self.identifier)
     }
 }
 

@@ -114,3 +114,93 @@ struct QuickSlideGrid: Equatable {
         return i < count ? i : nil
     }
 }
+
+/// The `dock` quick slide's fisheye: the macOS Dock's magnification along one row. Each entry has
+/// a base cell on the track; near the focus (the finger, behind its spring) cells widen by up to
+/// `magnification`, over `radius` points of the base track on either side, with a raised-cosine
+/// falloff. Positions come from integrating that scale, so the point under the focus stays under
+/// it, every entry keeps its order, and nothing jumps: the whole row is one smooth function of
+/// the focus, which is what the spring animates.
+struct QuickSlideFisheye: Equatable {
+    var track: QuickSlideTrack
+    /// The widest scale, at the focus (1: no magnification).
+    var magnification: CGFloat
+    /// How far from the focus, in base points, the magnification reaches zero.
+    var radius: CGFloat
+
+    /// The row for `count` entries on a track `length` long: base tiles of at most `maxBase`
+    /// points, swelling to at most `maxTile` under the finger, the row spreading by at most
+    /// `spread` of the track (so with 40 tabs it still mostly fits on the screen).
+    static func make(count: Int, start: CGFloat, length: CGFloat, maxBase: CGFloat = 34, maxTile: CGFloat = 54,
+                     spread: CGFloat = 0.6) -> QuickSlideFisheye {
+        let track = QuickSlideTrack(count: count, start: start, length: length)
+        let cell = length / CGFloat(max(1, count))
+        let base = min(maxBase, cell * 0.82)
+        let radius = min(length, max(2.5 * cell, 64))
+        let wanted = maxTile / max(1, base)
+        let allowed = 1 + spread * length / max(1, radius)
+        return QuickSlideFisheye(track: track, magnification: max(1, min(wanted, allowed)), radius: radius)
+    }
+
+    /// The base tile size (before magnification).
+    var baseTile: CGFloat { min(34, track.length / CGFloat(max(1, track.count)) * 0.82) }
+
+    /// The scale at base distance `d` from the focus: `magnification` at 0, 1 past `radius`.
+    func scale(atDistance d: CGFloat) -> CGFloat {
+        guard abs(d) < radius else { return 1 }
+        return 1 + (magnification - 1) * (1 + cos(.pi * d / radius)) / 2
+    }
+
+    /// Where base point `u` lands on screen with the focus at `focus`: `u` plus the integral of the
+    /// extra scale from the focus to `u`.
+    func position(of u: CGFloat, focus: CGFloat) -> CGFloat {
+        let d = min(max(u - focus, -radius), radius)
+        let integral = d / 2 + radius / (2 * .pi) * sin(.pi * d / radius)
+        return u + (magnification - 1) * integral
+    }
+
+    /// Entry `i`'s center and its size on screen.
+    func item(_ i: Int, focus: CGFloat) -> (center: CGFloat, size: CGFloat) {
+        let c = track.center(of: i)
+        let size = baseTile * scale(atDistance: c - focus)
+        return (position(of: c, focus: focus), size)
+    }
+
+    /// The focus a finger at `x` drives: the finger itself on the track; past either end it pulls
+    /// on with a quarter of its travel (the rubber band of a detent at the first and last entry).
+    func focus(forFinger x: CGFloat) -> CGFloat {
+        let low = track.center(of: 0), high = track.center(of: track.count - 1)
+        if x < low { return low - (low - x) * 0.25 }
+        if x > high { return high + (x - high) * 0.25 }
+        return x
+    }
+}
+
+/// Frame intervals while a quick slide runs (CADisplayLink), summarized for the fleet's frame-timing
+/// evidence: how many frames, the median and 95th percentile interval, the longest, the display's
+/// own budget per frame, and how many frames took longer than one and a half budgets (hitches).
+struct QuickSlideFrameStats: Equatable {
+    var intervals: [Double] = []
+    var budget: Double = 0
+
+    mutating func add(_ interval: Double, budget: Double) {
+        guard interval > 0, interval < 1 else { return }
+        intervals.append(interval)
+        if budget > 0 { self.budget = budget }
+    }
+
+    func percentile(_ p: Double) -> Double {
+        guard !intervals.isEmpty else { return 0 }
+        let sorted = intervals.sorted()
+        return sorted[min(sorted.count - 1, Int((Double(sorted.count - 1) * p).rounded()))]
+    }
+
+    var hitches: Int { budget > 0 ? intervals.filter { $0 > budget * 1.5 }.count : 0 }
+
+    /// `frames 240 p50 8.3 p95 8.4 max 16.7 budget 8.3 hitches 1 fps 120` (milliseconds).
+    var summary: String {
+        let ms = { (v: Double) in String(format: "%.1f", v * 1000) }
+        let fps = percentile(0.5) > 0 ? Int((1 / percentile(0.5)).rounded()) : 0
+        return "frames \(intervals.count) p50 \(ms(percentile(0.5))) p95 \(ms(percentile(0.95))) max \(ms(intervals.max() ?? 0)) budget \(ms(budget)) hitches \(hitches) fps \(fps)"
+    }
+}

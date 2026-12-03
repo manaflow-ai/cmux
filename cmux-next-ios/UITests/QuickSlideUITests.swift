@@ -49,6 +49,56 @@ final class QuickSlideUITests: XCTestCase {
     @MainActor func testFlingLight40() throws { try run("fling", "light", 40) }
     @MainActor func testFlingDark40() throws { try run("fling", "dark", 40) }
 
+    // MARK: dock: hold the strip; a fisheye dock with a live preview, landing into the tab
+
+    @MainActor func testDockLight3() throws { try run("dock", "light", 3) }
+    @MainActor func testDockDark3() throws { try run("dock", "dark", 3) }
+    @MainActor func testDockLight12() throws { try run("dock", "light", 12) }
+    @MainActor func testDockDark12() throws { try run("dock", "dark", 12) }
+    @MainActor func testDockLight40() throws { try run("dock", "light", 40) }
+    @MainActor func testDockDark40() throws { try run("dock", "dark", 40) }
+
+    // MARK: Slow side by side: the old strip and the dock, the same slow slide over 12 tabs
+
+    @MainActor func testSlowScrubDark12() throws { try slow("scrub", "dark") }
+    @MainActor func testSlowDockDark12() throws { try slow("dock", "dark") }
+    @MainActor func testSlowDockLight12() throws { try slow("dock", "light") }
+
+    /// Holds the strip, slides slowly (70 pt/s) from the middle to the last tab, holds there 1.2 s
+    /// and lifts. Marks the start and the lift (wall clock, to cut the recording) and attaches the
+    /// frame timing the app measured while it ran.
+    @MainActor
+    private func slow(_ mode: String, _ a: String) throws {
+        let name = "slow-\(mode)-\(a)-12"
+        let app = open(mode: mode, appearance: a, tabs: 12)
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.0)
+        let count = 13
+        let s = strip.frame
+        let center: (Int) -> CGFloat = mode == "dock"
+            ? { i in 16 + (CGFloat(i) + 0.5) * (app.frame.width - 32) / CGFloat(count) }
+            : { i in s.minX + 10 + (CGFloat(i) + 0.5) * (s.width - 20) / CGFloat(count) }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let at = { (x: CGFloat) in origin.withOffset(CGVector(dx: x, dy: s.midY)) }
+        var marks: [String: Double] = ["start": Date().timeIntervalSince1970]
+        at(app.frame.midX).press(forDuration: 0.7, thenDragTo: at(center(count - 2)), withVelocity: 70, thenHoldForDuration: 1.2)
+        marks["lifted"] = Date().timeIntervalSince1970
+        pause(1.5)
+        let value = strip.value as? String ?? "-"
+        print("CMUX_QS_SLOW \(name) \(value)")
+        XCTAssertEqual(activeID(app), "t-strip-g11", "\(mode): the slow slide lands on the last tab")
+        attach(name: "marks-\(name)", text: "{\"start\": \(marks["start"]!), \"lifted\": \(marks["lifted"]!), \"value\": \"\(value)\"}")
+        shot(app, "\(name)-landed")
+    }
+
+    private func attach(name: String, text: String) {
+        let a = XCTAttachment(string: text)
+        a.name = "qs-\(name)"
+        a.lifetime = .keepAlways
+        add(a)
+    }
+
     /// The switch off: no quick slide, the strip as before.
     @MainActor func testOffHasNoQuickSlide() throws {
         let app = open(mode: "off", appearance: "dark", tabs: 12)
@@ -79,6 +129,7 @@ final class QuickSlideUITests: XCTestCase {
         try slide(app, mode: mode, to: n - 1, of: entries, from: 0, name: "\(name)-last")
         pause(1.2)
         print("CMUX_QS_TRACE \(name) last \(strip.value as? String ?? "-")")
+        if mode == "dock" || mode == "scrub" { attach(name: "frames-\(name)-last", text: strip.value as? String ?? "-") }
         shot(app, "\(name)-03-landed-last")
         XCTAssertEqual(activeID(app), last, "\(mode): one gesture reaches the last tab of \(n)")
         XCTAssertTrue((strip.value as? String ?? "").contains("-> \(n - 1) of \(entries)"), "\(mode) last: \(strip.value ?? "-")")
@@ -108,6 +159,12 @@ final class QuickSlideUITests: XCTestCase {
                                                withVelocity: 500, thenHoldForDuration: 1.0)
         case "scrub":
             let center = { (i: Int) in strip.minX + 10 + (CGFloat(i) + 0.5) * (strip.width - 20) / CGFloat(count) }
+            hold(name, press: 0.7)
+            at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
+                                                  withVelocity: 400, thenHoldForDuration: 1.0)
+        case "dock":
+            // The dock's track runs across the screen, 16 points in from each edge.
+            let center = { (i: Int) in 16 + (CGFloat(i) + 0.5) * (app.frame.width - 32) / CGFloat(count) }
             hold(name, press: 0.7)
             at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
                                                   withVelocity: 400, thenHoldForDuration: 1.0)

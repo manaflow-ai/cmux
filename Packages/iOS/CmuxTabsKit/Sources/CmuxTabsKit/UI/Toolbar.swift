@@ -233,7 +233,8 @@ struct TabsToolbar: View {
                 PagedTabStrip(entries: strip.entries, activeID: strip.activeID, restToken: strip.restToken, frame: frame, screenWidth: size.width,
                               onMove: strip.onMove, onRelease: strip.onRelease, onActiveTap: {
                                   if features.contains(.addressEditing) { onBeginEditing() } else if features.contains(.pageMenu) { onMenu() }
-                              }, newTabIsPage: strip.newTabIsPage, quick: strip.quick)
+                              }, newTabIsPage: strip.newTabIsPage, newTabMenu: strip.newTabMenu,
+                              onNewTabPick: strip.onNewTabPick, onNewTabMenuDismiss: strip.onNewTabMenuDismiss, quick: strip.quick)
                     .opacity(chrome.menuOpen ? 0.3 : 1)
                     .position(x: frame.midX, y: frame.midY)
             }
@@ -825,12 +826,16 @@ struct TabsToolbar: View {
 /// What the toolbar's paged strip shows and reports (`PagedTabStrip`).
 struct ToolbarStrip {
     var entries: [StripEntry]
-    /// The entry the strip rests on: the active tab, or New Tab while its page shows.
+    /// The entry the strip rests on: the active tab, or the New Tab chip while it is picked.
     var activeID: String?
     /// The active tab, whose live page `ChromeState.swipeOffset` moves (the bands slide with it).
     var liveID: String? = nil
-    /// New Tab is a page a swipe reaches (`TabsKitDevSwitch.newTabWarmKey`).
+    /// A swipe reaches the New Tab chip (`TabsKitDevSwitch.newTabMenuKey`).
     var newTabIsPage = false
+    /// The New Tab chip's menu, open while non-nil (`PagedTabStrip.newTabMenu`).
+    var newTabMenu: [TabsKitNewTabOption]? = nil
+    var onNewTabPick: (TabsKitNewTabOption) -> Void = { _ in }
+    var onNewTabMenuDismiss: () -> Void = {}
     /// Bumped to send the strip back to the active chip (a New Tab that failed).
     var restToken: Int
     var onMove: (CGFloat) -> Void
