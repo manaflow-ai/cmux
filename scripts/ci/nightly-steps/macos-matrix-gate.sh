@@ -218,7 +218,7 @@ if [ -n "$artifact" ]; then
        finish none 0 ;;
     *) cannot_run "no DMG to check: ${answer#timeout }" ;;
   esac
-  read -r _ artifact_name artifact_id artifact_digest <<< "$answer"
+  read -r _ artifact_name artifact_id artifact_digest < <(printf '%s\n' "$answer")
   for pair in ${artifact//,/ }; do [ "${pair#*=}" = "$artifact_name" ] && output checked "${pair%%=*}"; done
   echo "macOS matrix: checking the DMG of $artifact_name"
   mkdir -p "$dir/dmg"
