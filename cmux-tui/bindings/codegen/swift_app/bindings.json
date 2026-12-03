@@ -743,6 +743,18 @@
           "omit": [
             "transaction"
           ]
+        },
+        "set-divider-visible": {
+          "name": "SetDividerVisibleRequest",
+          "doc": [
+            "`set-divider-visible` (`split-divider-visibility-v1`): shows or hides one split's divider."
+          ],
+          "allow_unadvertised_capability": "split-divider-visibility-v1",
+          "order": [
+            "split",
+            "visible",
+            "transaction"
+          ]
         }
       }
     },
@@ -1731,6 +1743,21 @@
             }
           },
           "response": "ChiefInspectResult"
+        },
+        "device-setup": {
+          "name": "DeviceSetupRequest",
+          "doc": [
+            "`device-setup` (`device-setup-v1`): sets up (`setup`) or starts (`start`) one device; its steps come as",
+            "`device-setup-step` events."
+          ],
+          "allow_unadvertised_capability": "device-setup-v1",
+          "order": [
+            "device",
+            "verb",
+            "allow_agents",
+            "dry_run"
+          ],
+          "response": "JSONValue"
         }
       },
       "objects": {

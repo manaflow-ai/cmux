@@ -14554,11 +14554,10 @@ CmuxNextDaemon	struct	NewTerminalWorkspace	0	LOGIC	100	0	Packages/macOS/CmuxNext
 CmuxNextDaemon	struct	FileSystemReadNoFollowRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Files/FileSystemRequests.swift	daemon wire request DTO
 CmuxNextDaemon	struct	FileSystemReplaceNoFollowRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Files/FileSystemRequests.swift	daemon wire request DTO
 CmuxNextDaemon	struct	FloatPaneRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Layout/FloatPaneRequest.swift	daemon wire request DTO
-CmuxNextDaemon	struct	SetDividerVisibleRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Layout/LayoutCommands.swift	daemon wire request DTO
 CmuxNextDaemon	struct	SetLayoutSizesRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Layout/SetLayoutSizesRequest.swift	daemon wire request DTO with its encoder
 CmuxNextDaemon	struct	MachineListeningTCPRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Machines/MachineListeningTCPRequest.swift	daemon wire request DTO with its encoder
 CmuxNextDaemon	extension	DaemonConnection	0	LOGIC	100	0	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Resource/CatalogOperation.swift	holds/maps app state: 1 funcs
-CmuxNextDaemon	struct	DeviceSetupRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/DeviceSetup.swift	daemon wire request DTO with its encoder
+CmuxNextDaemon	extension	DeviceSetupRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/DeviceSetup.swift	the generated request's step event and unknown-command test (wire type)
 CmuxNextDaemon	struct	RemoteHostStatusRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/RemoteHost.swift	daemon wire request DTO
 CmuxNextDaemon	struct	RemoteHostCallRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/RemoteHost.swift	daemon wire request DTO
 CmuxNextDaemon	struct	RemoteHostConfigRequest	0	MIRROR	0	100	Packages/macOS/CmuxNext/Sources/CmuxNextDaemon/Requests/Session/RemoteHost.swift	daemon wire request DTO
