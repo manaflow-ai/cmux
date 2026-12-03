@@ -24,8 +24,8 @@ import UIKit
                                  canMoveDown: false, compact: compact, glows: glows)
     }
 
-    private func shape(_ model: WorkspaceRowModel, accessibility: Bool = false) -> AnyHashable? {
-        WorkspacesListEntry(id: "row.\(model.workspace.id)", section: "recent", kind: .row(model)).heightShape(accessibility: accessibility)
+    private func shape(_ model: WorkspaceRowModel, _ size: UIContentSizeCategory = .large) -> AnyHashable? {
+        WorkspacesListEntry(id: "row.\(model.workspace.id)", section: "recent", kind: .row(model)).heightShape(size)
     }
 
     /// The row as the list draws it (``WorkspaceListRow``'s ``WorkspaceRow``), at a phone's width.
@@ -47,9 +47,10 @@ import UIKit
              model("w", status: .needsYou), model("x", status: .working, glows: true), model("y", status: .done)],
             // One line, no icon: idle with nothing to say, or compact.
             [model("scratch"), model(long), model("api", branch: "main", compact: true),
-             model("z", status: .working, compact: true)],
-            // Two lines with a symbol icon, and with an emoji.
+             model("z", status: .working, compact: true), model("off", status: .offline)],
+            // Two lines with a symbol icon, and with an emoji; an icon that is neither draws none.
             [model("sym", branch: "main", icon: "terminal"), model(long, directory: "~/p", icon: "hammer")],
+            [model("plain", branch: "main", icon: "ab"), model("api2", branch: "main")],
             [model("emo", branch: "main", icon: "🚀"), model(long, status: .needsYou, icon: "🧪")],
         ]
         var heights: [AnyHashable: CGFloat] = [:]
@@ -78,11 +79,11 @@ import UIKit
 
     /// No shape where a row's lines may wrap (accessibility sizes) or for an item that is not a row.
     @Test func accessibilitySizesAndOtherItemsHaveNoShape() {
-        #expect(shape(model("api", branch: "main"), accessibility: true) == nil)
+        #expect(shape(model("api", branch: "main"), .accessibilityMedium) == nil)
         let title = WorkspacesListEntry(id: "title.recent", section: "recent", kind: .title("Recent"))
-        #expect(title.heightShape(accessibility: false) == nil)
+        #expect(title.heightShape(.large) == nil)
         let fold = WorkspacesListEntry(id: "fold.mac-1", section: "fold.mac-1", kind: .fold(macID: "mac-1", version: 1))
-        #expect(fold.heightShape(accessibility: false) == nil)
+        #expect(fold.heightShape(.large) == nil)
     }
 }
 #endif
