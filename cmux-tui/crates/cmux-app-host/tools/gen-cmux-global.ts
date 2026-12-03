@@ -307,13 +307,22 @@ export function loadSignals(scopes: Record<string, { scope: string; class: strin
  * scope is the stream's scope.
  */
 export function loadEvents(scopes: Record<string, { scope: string; class: string }>): Record<string, { docs: string; reads: string; scope: string }> {
-  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string }> }
+  const file = JSON.parse(readFileSync(EVENTS, "utf8")) as { version: number; events: Record<string, { docs: string; reads: string; readsParams?: Record<string, unknown>; scope?: string; body?: Record<string, string> }> }
   if (file.version !== 1) throw new Error(`schema/v2/events.json: version ${file.version}, expected 1`)
   const out: Record<string, { docs: string; reads: string; scope: string }> = {}
   for (const name of Object.keys(file.events).sort()) {
-    const { docs, reads, readsParams, scope } = file.events[name]!
+    const { docs, reads, readsParams, scope, body } = file.events[name]!
     // A family may be dotted (`app.storage.changed`, the app's own storage).
     const family = name.match(/^([a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*)\.changed$/)?.[1]
+    // A stream with a body (`terminal.input`) is not an invalidation: any dotted name, under its own scope.
+    if (body !== undefined) {
+      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/.test(name) || family) throw new Error(`events.json: ${name} has a body, so it is <family>.<word>, not <family>.changed`)
+      if (scope === undefined || !/^[a-z][a-z0-9_.-]*:[a-z][a-z0-9_-]*$/.test(scope)) throw new Error(`events.json: ${name} has a body, so it names its own scope`)
+      const known = scopes[reads]
+      if (!known || known.class !== "read") throw new Error(`events.json: ${name} reads ${reads}, which is not a read apps can call`)
+      out[name] = { docs, reads, scope }
+      continue
+    }
     if (!family) throw new Error(`events.json: ${name} is not <family>.changed`)
     const known = scopes[reads]
     if (!known) throw new Error(`events.json: ${name} reads ${reads}, which apps cannot call`)
@@ -390,7 +399,11 @@ export function generate(): Record<string, string> {
     // Cloud's Google `calendar.*` family: events
     // never prompts; request_access shows the system prompt, so it needs a gesture.
     "system_calendar.events": { scope: "system_calendar:read", class: "read" },
-    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" }
+    "system_calendar.request_access": { scope: "system_calendar:read", class: "mutation" },
+    // Short visual effects the Mac app plays (EffectAppOps in CmuxNextApps): sparks at a terminal's cursor and a
+    // nudge of the front window, rate-limited (sparks per app, the shake for every app together), none under Reduce Motion; nothing per frame is the extension's.
+    "effect.sparks": { scope: "effect:write", class: "mutation" },
+    "effect.shake": { scope: "effect:write", class: "mutation" }
   }
   Object.assign(scopes, hostOps)
   const signals = loadSignals(scopes, types)
@@ -476,6 +489,8 @@ type CmuxCalendarAccess = "granted" | "denied" | "restricted" | "notDetermined" 
 interface CmuxCalendarEvent { id: string; title: string; start: number; end: number; allDay: boolean; calendar: string; location?: string; url?: string; color?: string }
 /** \`system_calendar.events\`' answer: the access status, and the events (empty unless \`access\` is \`granted\`). */
 interface CmuxCalendarEvents { access: CmuxCalendarAccess; events: CmuxCalendarEvent[] }
+/** An \`effect.*\` answer: whether it played, and why not (\`reduce_motion\`: Reduce Motion, calm mode or the animation settings off; \`rate_limited\`; \`not_visible\`: no window shows the terminal; \`inactive\`: cmux is not the active app). */
+interface CmuxEffectShown { shown: boolean; reason?: "reduce_motion" | "rate_limited" | "not_visible" | "inactive" }
 
 interface CmuxGlobal {
 ${render(root, "  ")}
@@ -524,6 +539,13 @@ ${render(root, "  ")}
     events: CmuxOp<{ days?: number; limit?: number }, CmuxCalendarEvents>
     /** \`system_calendar.request_access\` (mutation, scope \`system_calendar:read\`, needs a gesture): shows the system calendar prompt when the person has not answered it yet, and answers the access status. */
     request_access: CmuxOp<{}, { access: CmuxCalendarAccess }>
+  }
+  /** Short visual effects the cmux app plays for the extension on the render server: nothing per frame is the extension's, nothing stays running once one ends, none under Reduce Motion. */
+  effect: {
+    /** \`effect.sparks\` (mutation, scope \`effect:write\`): a burst of sparks at the cursor of \`terminal\` (a \`term_…\` id, as \`terminal.input\` names it; without it, the focused terminal of the front window), \`intensity\` 0-1 (default 0.5), \`color\` \`#RRGGBB\`. At most 30 a second per app. */
+    sparks: CmuxOp<{ terminal?: string; intensity?: number; color?: string }, CmuxEffectShown>
+    /** \`effect.shake\` (mutation, scope \`effect:write\`): nudges the front window's content (sidebar and title bar too) a few points and back in about a quarter second, only while cmux is the active app; \`intensity\` 0-1 (default 0.5). One at a time, at most 4 a second for every app together. */
+    shake: CmuxOp<{ intensity?: number }, CmuxEffectShown>
   }
   palette: CmuxPalette
   act: typeof act

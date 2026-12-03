@@ -289,14 +289,12 @@ fn focus_asks_the_app_to_move_the_view() {
 
 #[test]
 fn action_flags_name_camel_case_arguments_and_bare_flags_are_true() {
-    let (_, params) = call(
-        parse(&args(&["app", "quit", "--keep-sessions", "--browser-profile", "work"]))
-            .unwrap()
-            .unwrap(),
-    );
+    let (_, params) = call(parse(&args(&["app", "quit", "--keep-sessions"])).unwrap().unwrap());
     assert_eq!(params["action"], "app quit");
-    assert_eq!(params["args"], json!({ "keepSessions": true, "browserProfile": "work" }));
+    assert_eq!(params["args"], json!({ "keepSessions": true }));
     assert!(parse(&args(&["action", "run", "quit", "--target"])).is_err());
+    // A flag the action does not take is refused, never sent (cmux-power-mode FEEDBACK.md 2).
+    assert!(parse(&args(&["app", "quit", "--browser-profile", "work"])).is_err());
 }
 
 #[test]
