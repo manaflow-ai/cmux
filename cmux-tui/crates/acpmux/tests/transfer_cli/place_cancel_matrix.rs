@@ -871,8 +871,11 @@ mod driver_cut {
             let lines: Vec<&str> = log
                 .lines()
                 .filter(|l| {
-                    l.contains("move") || l.contains("transfer") || l.contains("target")
-                        || l.contains("WARN") || l.contains("ERROR")
+                    l.contains("move")
+                        || l.contains("transfer")
+                        || l.contains("target")
+                        || l.contains("WARN")
+                        || l.contains("ERROR")
                 })
                 .collect();
             out.push_str(&format!(
