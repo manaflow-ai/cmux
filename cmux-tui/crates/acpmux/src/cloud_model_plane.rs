@@ -367,20 +367,32 @@ pub fn route_arrives() -> bool {
 }
 
 /// Whether an explicit Claude team start's origin `host` resolves, waiting for it on a young
-/// machine as a failed turn does ([`route_arrives`]): the same machine-wide wait, fresh lookups.
-/// A single lookup refused the start of a machine made a moment ago, before the provider's edge
-/// rule for it came, and the start deleted the machine (`claude.team.host_unresolved`: production
-/// replies probe runs 46263726369 and 46318143325, 2026-11-29, `chat-78b7d832b08e45d9`), while the
-/// team and primed rows' older machines resolved the same origin in the same run.
+/// machine with fresh lookups. A single lookup refused the start of a machine made a moment ago,
+/// before the provider's edge rule for it came, and the start deleted the machine
+/// (`claude.team.host_unresolved`: production replies probe runs 46263726369 and 46318143325,
+/// 2026-11-29, `chat-78b7d832b08e45d9`).
+///
+/// The wait is the start's own ([`start_wait`]), not what is left of the machine-wide one
+/// [`route_arrives`] spends: every spawn's route fill ([`machine_plane`]) asks the same host, so on
+/// a machine created with no edge rule and switched to the gateway after (the probe's
+/// `mode_before: off`), a sign-in check's miss at boot started that clock, and the team start
+/// asked once, after it ran out, and refused (app-chat-production 2026-12-01 19:56Z, run
+/// 46729923928, `chat-8f52eb7876f04797`; the team, primed and copy-login rows the same that hour).
 pub async fn start_host_resolves(host: String) -> bool {
     tokio::task::spawn_blocking(move || {
         let began = Instant::now();
-        let since = *missing_since().get_or_insert(began);
-        let wait = wait_left(Some(since), began, route_wait_for(machine_uptime()));
+        let wait = start_wait(machine_uptime());
         arrives_within(&[host], wait, lookup_now, std::thread::sleep, || began.elapsed())
     })
     .await
     .unwrap_or(false)
+}
+
+/// How long a team start waits for its origin on a machine up `uptime`: the whole
+/// [`ROUTE_WAIT`] while young, however long ago another lookup first missed (a start is asked once
+/// per chat, and a refusal deletes the machine); one lookup on an older machine.
+pub fn start_wait(uptime: Option<Duration>) -> Duration {
+    route_wait_for(uptime)
 }
 
 /// Claude's half of the route: the pair an own-mode Claude must never get from it.

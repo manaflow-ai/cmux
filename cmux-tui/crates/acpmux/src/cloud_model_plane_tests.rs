@@ -283,3 +283,28 @@ fn same_host_ignores_the_path_not_the_host() {
     assert!(!same_host("http://coderouter.cmux.internal", "https://coderouter.cmux.internal"));
     assert!(!same_host("https://", "https://"));
 }
+
+/// A team start on a young machine gets the whole route wait even when the machine-wide clock ran
+/// out minutes before (a boot sign-in check's miss while the machine had no edge rule), so an
+/// origin that arrives 6 s into the start resolves it; an older machine asks once
+/// (app-chat-production 2026-12-01 19:56Z, `claude.team.host_unresolved`).
+#[test]
+fn a_team_start_waits_its_own_route_wait_not_the_machines_leftover() {
+    let first_miss = Instant::now();
+    let start = first_miss + Duration::from_secs(150);
+    assert_eq!(wait_left(Some(first_miss), start, ROUTE_WAIT), Duration::ZERO);
+    let young = Some(Duration::from_secs(200));
+    assert_eq!(start_wait(young), ROUTE_WAIT);
+    assert_eq!(start_wait(Some(YOUNG_MACHINE)), Duration::ZERO);
+
+    let now = std::cell::Cell::new(Duration::ZERO);
+    let arrives = Duration::from_secs(6);
+    assert!(arrives_within(
+        &["coderouter.cmux.internal".to_owned()],
+        start_wait(young),
+        |_| now.get() >= arrives,
+        |step| now.set(now.get() + step),
+        || now.get(),
+    ));
+    assert!(now.get() >= arrives && now.get() < ROUTE_WAIT);
+}
