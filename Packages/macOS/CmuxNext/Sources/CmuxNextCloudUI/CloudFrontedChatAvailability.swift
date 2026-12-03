@@ -27,6 +27,7 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
     public let connected: Bool
     public let liveTabListRevision: UInt64?
     public let liveTabs: [String: Bool]
+    public let liveTitles: [String: String]
 
     public init(
         listLoaded: Bool,
@@ -40,7 +41,8 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
         resuming: Bool,
         connected: Bool,
         liveTabListRevision: UInt64?,
-        liveTabs: [String: Bool]
+        liveTabs: [String: Bool],
+        liveTitles: [String: String] = [:]
     ) {
         self.listLoaded = listLoaded
         self.listed = listed
@@ -54,12 +56,29 @@ public struct CloudFrontedChatMachineSnapshot: Equatable, Sendable {
         self.connected = connected
         self.liveTabListRevision = liveTabListRevision
         self.liveTabs = liveTabs
+        self.liveTitles = liveTitles
+    }
+
+    func sameAvailability(as other: Self) -> Bool {
+        listLoaded == other.listLoaded && listed == other.listed && signedIn == other.signedIn && restoring == other.restoring
+            && hasSession == other.hasSession && status == other.status && linkPhase == other.linkPhase
+            && linkEnded == other.linkEnded && resuming == other.resuming && connected == other.connected
+            && liveTabListRevision == other.liveTabListRevision && liveTabs == other.liveTabs
     }
 }
 
 /// Pure availability classification, notice rendering, and observation helpers for fronted Cloud chats.
 @MainActor
-public enum CloudFrontedChatAvailability {
+public struct CloudFrontedChatAvailability {
+    public init() {}
+    /// Human-readable machine name for user-facing notices and fallback tab titles.
+    /// Internal leased VM identifiers (`lease-lease_…`, cmux#45952) carry no meaning to the person, so they collapse to `nil`.
+    public static func displayMachineName(_ raw: String?) -> String? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+        if trimmed.lowercased().hasPrefix("lease-lease") { return nil }
+        return trimmed
+    }
+
     /// Classifies why a fronted Cloud chat cannot be drawn right now.
     public static func state(
         machineName: String?,
@@ -74,8 +93,9 @@ public enum CloudFrontedChatAvailability {
         listLoaded: Bool,
         listed: Bool
     ) -> CloudFrontedChatUnavailableState {
+        let displayName = displayMachineName(machineName)
         if hasSession {
-            let name = machineName ?? "Cloud machine"
+            let name = displayName ?? "Cloud machine"
             if status == .paused && !resuming { return .paused(machine: name) }
             if resuming || status == .starting { return .resuming(machine: name) }
             if connected { return liveTabMissing ? .chatEnded : .connecting(machine: name) }
@@ -84,7 +104,7 @@ public enum CloudFrontedChatAvailability {
         }
         if !signedIn && !restoring { return .signedOut }
         if listLoaded && !listed { return .machineDeleted }
-        return .connecting(machine: machineName)
+        return .connecting(machine: displayName)
     }
 
     /// Builds the notice view for `state`.
@@ -148,9 +168,14 @@ public enum CloudFrontedChatAvailability {
         clearAutoRetry: (String) -> Void,
         dropMissingLiveTabs: (String, [String: Bool]) -> Void,
         dropDeletedSeededTabs: (String) -> Void,
-        redrawMachine: (String) -> Void
+        redrawMachine: (String) -> Void,
+        syncTitles: ((String) -> Void)? = nil
     ) {
         for (machineID, state) in current where previous[machineID] != state {
+            if let prior = previous[machineID], prior.sameAvailability(as: state) {
+                syncTitles?(machineID)
+                continue
+            }
             if state.connected, state.liveTabListRevision != nil {
                 clearAutoRetry(machineID)
                 dropMissingLiveTabs(machineID, state.liveTabs)

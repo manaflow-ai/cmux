@@ -312,8 +312,11 @@ extension AgentTabStore {
             }
         }
         tabs.lookupScoped = { [weak services] key in
-            guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
-            return (record: record, store: services.machines.daemon(forTab: tab).store)
+            guard let services else { return nil }
+            if let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession {
+                return (record: record, store: services.machines.daemon(forTab: tab).store)
+            }
+            return CloudFrontedChats.offlineChat(for: key, services: services).map { (record: $0.record, store: $0.daemon.store) }
         }
         tabs.locateScoped = { [weak services] key in
             guard let services, let (tab, pane) = services.locateTab(key.key, onMachine: key.machine) else { return nil }
@@ -442,107 +445,8 @@ extension AgentTabStore {
         }
         tabs.cloudCredentials = services.cloud.agentCredentials; services.cloud.agentCredentials.setup = services.cloud.setup // a start no Cloud start chose for (the CLI's) takes Cloud first use's pick
         tabs.remoteHostScoped = { [weak services, weak tabs] key in
-            guard let services, let tabs, let (tab, _) = services.locateTab(key.key, onMachine: key.machine), let record = tab.agentSession else { return nil }
-            let started = record.host.hasPrefix(AgentTabRemoteStart.registryPrefix)
-            let daemon: DaemonService
-            do {
-                daemon = try services.machines.agentDaemon(forTab: tab)
-            } catch {
-                return AgentTabRefusedHost(refusal: AgentRemoteStartRefusal(code: AgentRemoteStartRefusal.hostMismatchCode, machine: record.hostName ?? record.host))
-            }
-            let machine = record.hostName ?? services.machines.machineName(daemon.machineID) ?? daemon.machineID
-            let machineID = daemon.machineID
-            let session = record.session ?? tabs.sessions[tabs.resolvedKey(key)]
-            guard !daemon.isLocal, daemon.supports(DaemonCapability.agentSessionAttach.rawValue), daemon.remoteEndpoint != nil else {
-                // A chat this app started on that machine says what to do there; an older tab
-                // recorded for another Mac keeps the "runs on" notice.
-                guard started else { return nil }
-                return AgentTabRefusedHost(refusal: .startUnsupported(machine: machine))
-            }
-            // Opening the chat or sending to it while its machine is down reconnects the machine
-            // and goes on once its handshake finished, with no click.
-            let endpoint = AgentTabRemoteHost.endpoint(on: daemon)
-            let reconnect = tabs.machineLink.reconnecting(machine: daemon.machineID)
-            var host = AgentTabRemoteHost(surface: tab.surface.rawValue, session: session, machine: machine, hostID: record.host, endpoint: endpoint, reconnect: reconnect, servesTrust: daemon.supports(DaemonCapability.agentSessionTrust.rawValue),
-                                           servesKeyedReason: daemon.supports(DaemonCapability.agentSessionStartKeyedReason.rawValue))
-            host.linksHost = AgentTabStore.registryHost(of: daemon); host.chatNoted = AgentTabRemoteHost.notesChats(of: machineID) // names from this daemon only (cmux#55668)
-            host.servesSide = daemon.supports(DaemonCapability.agentSessionSide.rawValue)
-            host.servesFork = daemon.supports(DaemonCapability.agentSessionFork.rawValue); host.knownCapabilities = daemon.connection != nil && daemon.identity != nil
-            host.servesMachineLogin = daemon.supports(DaemonCapability.agentSessionLoginMachine.rawValue)
-            host.cloudMachineID = services.machines.session(daemon.machineID)?.machineID; host.hostCall = host.cloudMachineID == nil ? nil : services.machines.daemon(machine: key.machine)?.cloudChatCalls(tab: key.key); host.savedChat = host.cloudMachineID.map { CloudSavedChat.reader(machine: $0, auth: services.cloud.auth) } // the tab's store; CloudCallerPolicy decides (cmux#66086); its rows from cmux Cloud's copy while the machine cannot answer (cmux#66354)
-            // A composer Cloud send's new chat marks its page's steps on the send's timeline (CloudSendTimelines, cmux#45953).
-            if host.cloudMachineID != nil {
-                let timelines = services.cloud.sendTimelines, timedMachine = daemon.machineID, timedTab = key.key
-                host.cloudSendMark = { step, phases in timelines.mark(step, machine: timedMachine, tab: timedTab, phases: phases) }
-            }
-            host.servesLogin = daemon.supports(DaemonCapability.agentSessionLogin.rawValue)
-            (host.cloudAccount, host.personName) = host.cloudMachineID == nil ? (nil, nil) : (services.cloud.account, services.cloud.auth.user?.displayName)
-            // A chat on one of the account's Cloud machines names each turn's hand-off (not behind Labs)
-            // once the machine list loaded for the account signed in now (never a previous team's).
-            host.cloudHandoffs = host.cloudMachineID != nil && CloudHandoffTurnOpener.refusal(services) == nil
-            if host.cloudMachineID != nil, services.cloudTurnRewindHost.offered {
-                host.cloudTurnRewind = { [weak services] session in await services?.cloudTurnRewindHost.rows(chat: key.key, session: session) ?? [] }
-            }
-            // Sources > Add Folder (`cloud.addFolderLive`, on by default; the click checks it again).
-            host.cloudFolderAdd = host.cloudMachineID != nil && CloudUploads.addFolderIsOn(services)
-            // A Cloud chat shown again (a restored tab) gets its access cards too.
-            if host.cloudFolderAdd { services.cloud.accessAsks.start(services: services) }
-            // A Cloud machine (the app's own record, never the guest's) starts a chat or asks folder
-            // trust only on the Cloud API's owner answer on the link the call goes over, checked as
-            // it is sent, through any daemon (the app link's own answer).
-            let links = services.machines.session(daemon.machineID).map { CloudMachineLinks(appLink: $0.appLink) }
-            host.ownerLink = links?.ownerLink
-            if links != nil {
-                host.claudeSignedIn = { [weak services] in await services?.chatSignIn.closeChatApproval(key.key, onMachine: machineID) }
-            }
-            if host.cloudMachineID != nil, let ownerLink = links?.ownerLink {
-                host.restoreCloudCredential = { [weak tabs, weak daemon] surface, session, allowReconnect in
-                    if !allowReconnect, await daemon?.connection == nil { return false }
-                    return await tabs?.restoreModelConnection(tab: key.key, machine: key.machine, surface: surface, sessionID: session, ownerLink: ownerLink, reconnect: allowReconnect ? reconnect : nil, endpoint: endpoint) ?? false
-                }
-            }
-            // A start its older daemon refused updates the machine and tries once more on the link it brought back (the owner's machine only).
-            if let cloudMachineID = host.cloudMachineID, let ownerLink = links?.ownerLink, let session = services.machines.session(daemon.machineID) {
-                host.updateMachine = { [weak services, weak session] in
-                    guard await ownerLink() != nil, let services, let session else { return false }
-                    let handshake: @MainActor @Sendable () -> String? = { [weak services] in services.flatMap { CloudMachineUpdates.handshake(session, machines: $0.machines) } }
-                    return await CloudWait.updatedThenRelinked(handshake: handshake) { await CloudMachineUpdates.updateNow(cloudMachineID, services: services) }
-                }
-            }
-            host.ownerCloud = RemoteAcpmuxWire.ownerCloud(links?.ownerLink, served: daemon.supports(RemoteAcpmuxWire.ownerCloudCapability))
-            if started {
-                // The tab may still be provisional here: each handshake reads its store surface.
-                host.existing = { [weak tabs] in
-                    guard let tabs else { throw CancellationError() }
-                    return try await tabs.existingRemoteChat(key.key, machine: key.machine)
-                }
-            }
-            if session == nil {
-                // Only a new chat this app opened on that machine starts there, and only through a
-                // daemon that serves the verb; never a fallback to this Mac (cx-k21v). It starts at
-                // the page's first send, never when the tab opens.
-                guard started else { return nil }
-                guard daemon.supports(DaemonCapability.agentSessionStart.rawValue) else { return AgentTabRefusedHost(refusal: .startUnsupported(machine: machine)) }
-                host.start = { [weak tabs] cwd, harness, model, personKey in
-                    guard let tabs else { throw CancellationError() }
-                    return try await tabs.startRemoteChat(key.key, machine: machineID, machineName: machine, cwd: cwd, harness: harness, model: model, personKey: personKey,
-                                                          ownerLink: links?.ownerLink, teammate: links?.teammate, reconnect: reconnect, endpoint: endpoint)
-                }
-            }
-            // cx-0q7o: the app's own ssh exec to that machine restarts its acpmux with a key.
-            if let link = services.machines.sshSession(daemon.machineID) ?? services.machines.server(daemon.machineID)?.link {
-                host.approvals = AgentPaneRemoteApprovals(machineID: link.machineID, label: link.host.label, restart: { [weak services, weak link] in
-                    guard let services, let link else { return .failed("") }
-                    return await services.ssh.restartWithApprovals(link)
-                }, prepare: { [weak services, weak link] preparation in
-                    guard let services, let link else { return false }
-                    return await services.ssh.restartWithApprovalsIfIdle(link, preparation)
-                })
-            } else if let cloud = services.machines.session(daemon.machineID) {
-                // cx-kvmz: a Cloud machine on the Cloud app server link, through the API Worker with the person's session.
-                host.approvals = AgentPaneRemoteApprovals(machineID: cloud.machineID, label: cloud.machine.title, restart: { [weak services, weak cloud] in guard let services, let cloud else { return .failed("") }; return await services.cloud.restartWithApprovals(cloud) }, prepare: { [weak services, weak cloud] preparation in guard let services, let cloud else { return false }; return await services.cloud.restartWithApprovalsIfIdle(cloud, preparation) })
-            }
-            return host
+            guard let services, let tabs else { return nil }
+            return AgentTabStore.makeRemoteHost(for: key, tabs: tabs, services: services)
         }
         tabs.listTabsScoped = { [weak services] in
             guard let services else { return [] }
@@ -565,8 +469,11 @@ extension AgentTabStore {
             return (created, await connection.eventSequence())
         }
         tabs.daemonForTabScoped = { [weak services] key in
-            guard let services, let (tab, _) = services.locateTab(key.key, onMachine: key.machine) else { return nil }
-            return services.machines.daemon(forTab: tab)
+            guard let services else { return nil }
+            if let (tab, _) = services.locateTab(key.key, onMachine: key.machine) {
+                return services.machines.daemon(forTab: tab)
+            }
+            return CloudFrontedChats.offlineChat(for: key, services: services)?.daemon
         }
         tabs.daemonListing = { [weak services] tab in services?.machines.daemon(forTab: tab) }
         tabs.moveSelection = { [weak services] provisional, surface in

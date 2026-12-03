@@ -244,4 +244,149 @@ struct CloudFrontedChatsTests {
         #expect(connecting.message == "Connecting to cloud-chats-7…")
         #expect(connecting.actionTitle == nil)
     }
+
+    @Test func persistedMetadataSurvivesRelaunchAndDecodesLegacyEntries() throws {
+        let suite = "CloudFrontedChatsTests-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        // Legacy JSON without session/host/surface/title still restores cleanly.
+        let legacyJSON = Data(#"[{"machine":"local","key":"mac-tab","front":{"machine":"vm-1","key":"cloud-tab","workspace":"cloud-ws"}}]"#.utf8)
+        defaults.set(legacyJSON, forKey: CloudFrontedChats.defaultsKey)
+
+        let fronts = CloudFrontedChats()
+        fronts.defaults = { defaults }
+        fronts.restore()
+        #expect(fronts.front(of: mac) == front)
+        #expect(fronts.front(forCloudTab: front.tab) == front)
+
+        let changed = fronts.updateMetadata(
+            forCloudTab: front.tab,
+            session: "sess-123",
+            host: "registry:reg-1",
+            surface: 42,
+            title: "Simple Math Calculation"
+        )
+        #expect(changed)
+        #expect(!fronts.updateMetadata(forCloudTab: front.tab, session: "", host: nil, surface: 0, title: ""),
+                "empty/zero values must not overwrite persisted metadata or rewrite defaults")
+
+        let relaunched = CloudFrontedChats()
+        relaunched.defaults = { defaults }
+        relaunched.restore()
+        let restored = try #require(relaunched.front(of: mac))
+        #expect(restored.session == "sess-123")
+        #expect(restored.host == "registry:reg-1")
+        #expect(restored.surface == 42)
+        #expect(restored.title == "Simple Math Calculation")
+    }
+
+    @Test func leaseMachineNamesAreHiddenInNoticesAndFallbackTitles() {
+        #expect(CloudFrontedChatAvailability.displayMachineName("lease-lease_1j3_818c3f9a") == nil)
+        #expect(CloudFrontedChatAvailability.displayMachineName("LEASE-LEASE_abc") == nil)
+        #expect(CloudFrontedChatAvailability.displayMachineName("lease-review-box") == "lease-review-box")
+        #expect(CloudFrontedChatAvailability.displayMachineName("  ") == nil)
+        #expect(CloudFrontedChatAvailability.displayMachineName("devbox") == "devbox")
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "lease-lease_1j3_818c3f9a", hasSession: true, status: .paused, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: true, listed: true
+        ) == .paused(machine: "Cloud machine"))
+
+        #expect(CloudFrontedChatAvailability.state(
+            machineName: "lease-lease_1j3_818c3f9a", hasSession: false, status: nil, resuming: false,
+            connected: false, linkEnded: false, liveTabMissing: false,
+            signedIn: true, restoring: false, listLoaded: false, listed: false
+        ) == .connecting(machine: nil))
+    }
+
+    @Test func pausedFrontedCloudChatResolvesOfflineHostAndTitleWithoutDaemonConnection() throws {
+        let services = MachineIconTests.services()
+        let machineID = "vm_paused_fronted_1"
+        let cloudSession = CloudTestLink.session(id: machineID, status: .paused, name: "lease-lease_1j3_818c3f9a", mainWork: services.mainWork)
+        defer { cloudSession.disconnect() }
+        services.machines.add(cloudSession)
+
+        // Add a local Mac tab that fronts the paused Cloud chat.
+        var page = TabSnapshot(surface: 1, kind: .conversation, title: "about:blank", url: "about:blank")
+        page.conversation = ConversationTabRef(agentSession: AgentSessionRef(host: "install:local-mac", session: nil, harness: nil))
+        let screen = ScreenSnapshot(id: 1, layout: .leaf(1), panes: [PaneSnapshot(id: 1, tabs: [page])])
+        services.daemon.store.apply(snapshot: DaemonTree(workspaces: [WorkspaceSnapshot(id: 1, key: nil, name: "w", screens: [screen])]))
+        let macTab = try #require(services.daemon.store.tab(surface: 1))
+        let macKey = AgentTabKey(machine: services.daemon.machineID, key: macTab.id)
+        let persistedFront = CloudFrontedChats.Front(
+            machine: machineID,
+            key: "cloud-tab-1",
+            workspace: "cloud-ws-1",
+            session: "sess-cloud-1",
+            host: "registry:reg-paused",
+            surface: 9,
+            title: "Simple Math Calculation"
+        )
+        services.agentTabs.frontedChats.front(macKey, with: persistedFront)
+
+        // While paused and disconnected (no live tree on the Cloud daemon), the fronted chat still resolves
+        // its record, daemon, remote machine ID, remote host (with CloudSavedChat), and persisted title.
+        let offline = try #require(CloudFrontedChats.offlineChat(for: persistedFront.tab, services: services))
+        #expect(offline.record.session == "sess-cloud-1")
+        #expect(offline.record.host == "registry:reg-paused")
+        #expect(offline.surface == 9)
+        #expect(offline.daemon === cloudSession.daemon)
+
+        #expect(services.agentTabs.record(for: persistedFront.tab)?.record.session == "sess-cloud-1")
+        #expect(services.agentTabs.daemon(for: persistedFront.tab) === cloudSession.daemon)
+        #expect(services.agentTabs.remoteMachineID(of: persistedFront.key, machine: machineID) == machineID)
+        let remoteHost = try #require(services.agentTabs.host(for: persistedFront.tab) as? AgentTabRemoteHost)
+        #expect(remoteHost.session == "sess-cloud-1")
+        #expect(remoteHost.cloudMachineID == machineID)
+        #expect(remoteHost.savedChat != nil)
+        #expect(remoteHost.liveTreeLoaded != nil)
+        #expect(remoteHost.readCapabilities != nil)
+
+        #expect(CloudFrontedChats.fallbackTitle(for: macTab, services: services) == "Simple Math Calculation")
+
+        // Without a persisted title, a lease-prefixed machine name collapses to "Cloud Chat" instead of leaking.
+        let untitledFront = CloudFrontedChats.Front(machine: machineID, key: "cloud-tab-2", workspace: "cloud-ws-2")
+        services.agentTabs.frontedChats.front(macKey, with: untitledFront)
+        #expect(CloudFrontedChats.fallbackTitle(for: macTab, services: services) == "Cloud Chat")
+    }
+
+    @Test func multipleMacTabsFrontingOneCloudTabResolveDeterministicallyAndReturnAllMacs() {
+        let fronts = CloudFrontedChats()
+        let macB = AgentTabKey(machine: "local", key: "mac-b")
+        let macA = AgentTabKey(machine: "local", key: "mac-a")
+        let frontA = CloudFrontedChats.Front(machine: "vm-1", key: "cloud-tab", workspace: "cloud-ws", session: "sess-a")
+        let frontB = CloudFrontedChats.Front(machine: "vm-1", key: "cloud-tab", workspace: "cloud-ws", session: "sess-b")
+        fronts.front(macB, with: frontB)
+        fronts.front(macA, with: frontA)
+        #expect(fronts.macs(showing: frontA.tab) == [macA, macB])
+        #expect(fronts.mac(showing: frontA.tab) == macA)
+        #expect(fronts.front(forCloudTab: frontA.tab) == frontA)
+    }
+
+    @Test func reconcileSyncsTitleChangesWithoutRedrawingConnectedMachine() {
+        let base = CloudFrontedChatMachineSnapshot(
+            listLoaded: true, listed: true, signedIn: true, restoring: false, hasSession: true,
+            status: .running, linkPhase: nil, linkEnded: nil, resuming: false, connected: true,
+            liveTabListRevision: 1, liveTabs: ["cloud-tab": true], liveTitles: ["cloud-tab": "Initial"]
+        )
+        let renamed = CloudFrontedChatMachineSnapshot(
+            listLoaded: true, listed: true, signedIn: true, restoring: false, hasSession: true,
+            status: .running, linkPhase: nil, linkEnded: nil, resuming: false, connected: true,
+            liveTabListRevision: 1, liveTabs: ["cloud-tab": true], liveTitles: ["cloud-tab": "Renamed"]
+        )
+        var synced: [String] = [], redrawn: [String] = []
+        CloudFrontedChatAvailability.reconcile(
+            previous: ["vm-1": base],
+            current: ["vm-1": renamed],
+            clearAutoRetry: { _ in },
+            dropMissingLiveTabs: { _, _ in },
+            dropDeletedSeededTabs: { _ in },
+            redrawMachine: { redrawn.append($0) },
+            syncTitles: { synced.append($0) }
+        )
+        #expect(synced == ["vm-1"])
+        #expect(redrawn.isEmpty)
+    }
 }

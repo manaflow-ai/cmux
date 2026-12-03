@@ -74,28 +74,6 @@ public actor AgentSessionAttachClient {
     /// A start reached a machine that needs an update to take its endpoint credential.
     public static let endpointCredentialsUnsupported = "app.endpoint_credentials_update"
 
-    /// The non-secret metadata sent with the endpoint key.
-    public struct LaunchEndpoint: Decodable, Sendable, Equatable {
-        public enum Kind: String, Decodable, Sendable {
-            case anthropic
-            case openAI = "openai"
-        }
-
-        public let kind: Kind
-        public let baseUrl: String
-        public let models: [String]
-
-        public init(kind: Kind, baseUrl: String, models: [String]) {
-            self.kind = kind
-            self.baseUrl = baseUrl
-            self.models = models
-        }
-
-        var wire: [String: any Sendable] {
-            ["kind": kind.rawValue, "baseUrl": baseUrl, "models": models]
-        }
-    }
-
     static func needsKeyWithdrawal(_ endpoint: LaunchEndpoint?, _ credentials: [String: String]?) -> Bool {
         endpoint != nil || credentials?["ANTHROPIC_API_KEY"] != nil || credentials?["OPENAI_API_KEY"] != nil
             || hasNativeCloudKey(credentials)
@@ -124,9 +102,10 @@ public actor AgentSessionAttachClient {
     /// the machine's link came back, and the connection is tried once more.
     public typealias Reconnect = @Sendable () async -> Bool
 
-    let surface: UInt64
+    var surface: UInt64
     let mode: Mode
     private let endpoint: EndpointProvider
+    private let resolveSurface: (@Sendable () async throws -> UInt64?)?
     private let reconnect: Reconnect?
     let requestTimeout: Duration
     /// The person's display name for a Cloud team member's connection (`agent-session-member-v1`).
@@ -161,27 +140,8 @@ public actor AgentSessionAttachClient {
     /// chat (nil every one, empty none), applied on the caller's own Cloud VM only (cmux-tui `agent_session_start.rs`).
     public static let startHostedMcpCapability = "agent-session-start-hosted-mcp-v1"
 
-    /// An explicit Claude credential source for a new owner Cloud chat.
-    public enum ClaudeAuth: Equatable, Sendable {
-        case own, team
-
-        public var capability: String {
-            switch self {
-            case .own: AgentSessionAttachClient.startClaudeMachineLoginCapability
-            case .team: AgentSessionAttachClient.startClaudeTeamRouteCapability
-            }
-        }
-    }
-
     static let credentialReattachCapability = "agent-session-credential-reattach-v1"
     typealias Served = AgentSessionAttachServed
-
-    /// A start that needs the app's person key in that machine's acpmux (cx-0w0jj): `instance`
-    /// is the acpmux run the app holds a key for, nil when it holds none.
-    public struct PersonKey: Sendable, Equatable {
-        public var instance: String?
-        public init(instance: String?) { self.instance = instance }
-    }
 
     /// `surface`: the tab's surface id in the daemon's store.
     /// `reconnect`: asked when a connection fails (``Reconnect``); nil, never tried again.
@@ -189,11 +149,14 @@ public actor AgentSessionAttachClient {
     /// not how long it may take: a prompt with a large image keeps going while it uploads. Default 30 s so
     /// attaching to a waking Cloud VM booting acpmux / Claude Code does not prematurely fail at 10 s.
     public init(surface: UInt64, requestTimeout: Duration = .seconds(30), mode: Mode = .attach,
-                reconnect: Reconnect? = nil, personName: String? = nil, endpoint: @escaping EndpointProvider) {
+                reconnect: Reconnect? = nil, personName: String? = nil,
+                resolveSurface: (@Sendable () async throws -> UInt64?)? = nil,
+                endpoint: @escaping EndpointProvider) {
         self.surface = surface
         self.personName = personName
         self.mode = mode
         self.endpoint = endpoint
+        self.resolveSurface = resolveSurface
         self.reconnect = reconnect
         self.requestTimeout = requestTimeout
     }
@@ -1015,6 +978,7 @@ public actor AgentSessionAttachClient {
     /// the caller's task, so a cancelled call stops waiting, and nothing is sent after it. A failed
     /// first try ends no attachment: its loss is told only when no retry follows or it fails too.
     private func liveConnection() async throws -> (LineTransport, Served) {
+        if closed { throw AgentSessionAttachError(code: "agent_session.closed", message: "closed") }
         guard let reconnect else { return try await sharedConnection(quiet: false) }
         do {
             let connection = try await Self.retrying({ last in try await self.sharedConnection(quiet: !last) }, reconnect: reconnect)
@@ -1027,21 +991,6 @@ public actor AgentSessionAttachClient {
             }
             quietLoss = false
             throw error
-        }
-    }
-
-    /// `body(false)`, which asks `reconnect` when it throws, and runs `body(true)` (the last try)
-    /// when that answers true. A cancelled call reconnects nothing and is not retried; a failure
-    /// that is not the link's, or a link that does not come back, throws as it did.
-    public static func retrying<T: Sendable>(_ body: @Sendable (_ last: Bool) async throws -> T, reconnect: Reconnect) async throws -> T {
-        do {
-            return try await body(false)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            guard !Task.isCancelled, await reconnect() else { throw error }
-            try Task.checkCancellation()
-            return try await body(true)
         }
     }
 
@@ -1071,6 +1020,13 @@ public actor AgentSessionAttachClient {
         let transport: LineTransport
         do {
             let endpoint = try await self.endpoint()
+            if let resolveSurface {
+                if let resolved = try await resolveSurface(), resolved != 0 {
+                    self.surface = resolved
+                } else if self.surface == 0 {
+                    throw DaemonError.notConnected
+                }
+            }
             transport = try LineTransport(path: endpoint.socketPath)
         } catch {
             if quiet { quietLoss = true }

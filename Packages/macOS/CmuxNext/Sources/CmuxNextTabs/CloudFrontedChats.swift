@@ -58,8 +58,53 @@ public final class CloudFrontedChats {
     /// The Cloud chat Mac tab `mac` shows, if it shows one.
     public func front(of mac: AgentTabKey) -> Front? { fronts.isEmpty ? nil : fronts[mac] }
 
+    /// The fronted entry for Cloud tab `cloud`, chosen deterministically by Mac tab key when several Mac tabs front it.
+    public func front(forCloudTab cloud: AgentTabKey) -> Front? {
+        guard !fronts.isEmpty else { return nil }
+        return fronts.filter { $0.value.tab == cloud }
+            .min { ($0.key.machine, $0.key.key) < ($1.key.machine, $1.key.key) }?
+            .value
+    }
+
+    /// Updates persisted metadata (`session`, `host`, `surface`, `title`) for every Mac tab fronting `cloud`.
+    /// Only non-empty values (and non-zero `surface`) overwrite existing fields; persists only when changed.
+    @discardableResult
+    public func updateMetadata(
+        forCloudTab cloud: AgentTabKey,
+        session: String? = nil,
+        host: String? = nil,
+        surface: UInt64? = nil,
+        title: String? = nil
+    ) -> Bool {
+        guard !fronts.isEmpty else { return false }
+        let nextSession = session.flatMap { $0.isEmpty ? nil : $0 }
+        let nextHost = host.flatMap { $0.isEmpty ? nil : $0 }
+        let nextSurface = surface.flatMap { $0 == 0 ? nil : $0 }
+        let nextTitle = title.flatMap { $0.isEmpty ? nil : $0 }
+        var changed = false
+        for (mac, existing) in fronts where existing.tab == cloud {
+            var updated = existing
+            if let nextSession, updated.session != nextSession { updated.session = nextSession }
+            if let nextHost, updated.host != nextHost { updated.host = nextHost }
+            if let nextSurface, updated.surface != nextSurface { updated.surface = nextSurface }
+            if let nextTitle, updated.title != nextTitle { updated.title = nextTitle }
+            if updated != existing {
+                fronts[mac] = updated
+                changed = true
+            }
+        }
+        if changed { persist() }
+        return changed
+    }
+
     /// The Mac tab that shows Cloud tab `cloud`.
-    public func mac(showing cloud: AgentTabKey) -> AgentTabKey? { fronts.first { $0.value.tab == cloud }?.key }
+    public func mac(showing cloud: AgentTabKey) -> AgentTabKey? { macs(showing: cloud).first }
+
+    /// Every Mac tab that shows Cloud tab `cloud`, sorted deterministically by Mac tab key.
+    public func macs(showing cloud: AgentTabKey) -> [AgentTabKey] {
+        fronts.compactMap { $0.value.tab == cloud ? $0.key : nil }
+            .sorted { ($0.machine, $0.key) < ($1.machine, $1.key) }
+    }
 
     /// The Mac tab that shows the chat of Cloud workspace `workspace`.
     public func mac(showingWorkspace workspace: String) -> AgentTabKey? { fronts.first { $0.value.workspace == workspace }?.key }

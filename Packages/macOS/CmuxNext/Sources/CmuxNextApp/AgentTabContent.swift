@@ -25,7 +25,8 @@ struct AgentTabContent {
         let services = pane.services
         let focused = pane.workspace?.focus.state.pane
         // A Mac tab that shows a Cloud chat in place (CloudFrontedChats) draws that chat's page, and its files and machine are the chat's.
-        let front = services.agentTabs.frontedChats.front(of: AgentTabKey(machine: pane.daemon.machineID, key: key)), chat = front?.key ?? key, machine = front?.machine ?? pane.daemon.machineID
+        let mac = AgentTabKey(machine: pane.daemon.machineID, key: key)
+        let front = services.agentTabs.frontedChats.front(of: mac), chat = front?.key ?? key, machine = front?.machine ?? pane.daemon.machineID
         let deferred = (services.agentTabs.existingView(chat, machine: machine) == nil && pane.defersPageUntilFrame(key)) || services.agentTabs.deferAtLaunch( // no page before the first frame: its last frame until then
             chat, machine: machine, reveal: services.launchReveal, focusedPane: focused, pane: pane.paneKey,
             focusedDraws: focused.flatMap { key in pane.workspace?.panes.values.first { $0.paneKey == key } }?.showsLiveTerminal ?? false
@@ -36,8 +37,12 @@ struct AgentTabContent {
         }
         guard let view = services.agentTabs.view(for: chat, machine: machine, leaving: pane.stripModel.selectedID?.rawValue == key ? pane : nil) else { // the pane leaves the tab that it shows only for its selected tab (a hover load leaves nothing); for a Cloud chat in place `leaving` has no effect: only a New Tab tab of this Mac takes an idle page
             if let notice = services.agentTabs.notice(for: chat, machine: machine) { return .notice(notice) }
-            if let front { return .notice(CloudFrontedChats.unavailableNotice(for: AgentTabKey(machine: pane.daemon.machineID, key: key), front: front, services: services)) }
+            if let front { return .notice(CloudFrontedChats.unavailableNotice(for: mac, front: front, services: services)) }
             drawLastPage(key, until: nil); return nil // no view yet (the first frame, before the daemon's tree): its last page, which the view that comes keeps
+        }
+        if front != nil {
+            let tabs = services.agentTabs
+            if tabs.tabStores[mac] == nil, let (_, store) = tabs.record(for: mac) { tabs.track(mac.key, in: store, machine: mac.machine) }
         }
         // Set on each show, so a tab moved to another pane opens files there.
         // A file or preview the person clicks in the chat opens beside it (LinkOpener,
