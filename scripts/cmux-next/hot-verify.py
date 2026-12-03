@@ -2011,11 +2011,23 @@ def web_checkout(repo: Path, head: str, scratch: Path, pool: Path | None = None,
         git(repo, "worktree", "add", "-q", "--detach", "--no-checkout", str(tree), head)
         git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE)
         git(tree, "checkout", "-q", head)
-    named = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
-                           capture_output=True, text=True, timeout=120).stdout.split()
-    extra = [f"/{p.rstrip('/')}" for p in named if not p.startswith(":")]
-    # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
-    git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *extra)
+    # Until the inputs stop growing: HEAD's own web-bundle-key.py (an older head's copy too) resolves an import outside
+    # webviews/ by what is on disk, so in a tree without /web/ it named web/services/upstreamError, no .ts, and that
+    # file's own imports not at all; once a pass puts a file on disk, the next names it exactly. #64602's after shots
+    # were vite's "Failed to resolve import" overlay (2026-12-03). A failed run stops the look: it named nothing.
+    extra: list[str] = []
+    for attempt in range(4):
+        done = subprocess.run([sys.executable, str(tree / "scripts/cmux-next/web-bundle-key.py"), str(tree), "--inputs"],
+                              capture_output=True, text=True, timeout=120)
+        if done.returncode != 0:
+            raise LookError(f"web-bundle-key.py --inputs in {tree}: {why_exited(done)}")
+        named = [f"/{p.rstrip('/')}" for p in done.stdout.split() if not p.startswith(":")]
+        grown = sorted(set(extra) | set(named))
+        if attempt and grown == extra:
+            break
+        # Every time, extra or not: a moved tree takes today's patterns, not the ones it was made or last moved under.
+        git(tree, "sparse-checkout", "set", "--no-cone", *WEB_SPARSE, *grown)
+        extra = grown
     return tree
 
 
