@@ -73,6 +73,9 @@ public struct TabsKitTheme: Sendable {
         /// The strip runs under Back and Tabs; over this many points from each end its chips
         /// fade out (Conductor's chips are gone at the back circle's edge, solid about 30 pt in).
         public var stripEdgeFade: CGFloat = 30
+        /// How the paged strip jumps many tabs at once (`TabsKitQuickSlide`); off keeps the strip
+        /// as it is. Only with `toolbarStyle == .pagedTabs`.
+        public var quickSlide: TabsKitQuickSlide = .off
         /// The top bar's distance below the status bar.
         public var topBarGap: CGFloat = 2
         /// The top bar's side inset: the grid header's (20), so Back sits in one place on page and grid.
@@ -174,6 +177,41 @@ public enum TabsKitBarEdge: Sendable, Equatable {
     case bottom
     /// Under the status bar; a page's accessory (a composer) owns the bottom edge.
     case top
+}
+
+/// A quick slide for the paged strip: one gesture that jumps to any tab of the pane, the last
+/// tab and New Tab included, as the Contacts index rail jumps to a letter. Prototypes, picked
+/// with the `devswitch.tabs.quickSlide` switch (`rawValue`).
+public enum TabsKitQuickSlide: String, Sendable, Equatable, CaseIterable {
+    case off
+    /// An index rail on the screen's trailing edge, one cell per tab (Contacts' section index):
+    /// touch it and slide; a bubble names the tab under the finger.
+    case rail
+    /// Hold the strip, then slide: it turns into a scrubber across the bar, every tab a tick,
+    /// with a magnified preview of the tab under the finger below it.
+    case scrub
+    /// Pull the strip down: the pane's tabs drop out of the bar as tiles; keep sliding onto
+    /// one and lift.
+    case drop
+    /// The strip without its one-chip cap: a throw carries over many chips, a hard throw goes
+    /// to the end, a slow drag out onto New Tab opens one.
+    case fling
+    /// Hold the strip: it opens into a dock of the pane's tabs under the bar that magnifies around
+    /// the finger like the macOS Dock, following it on a spring, with a live preview of the tab
+    /// under it; lift and the preview grows into that tab.
+    case dock
+
+    /// Its name in Settings and the switch's catalog.
+    public var label: String {
+        switch self {
+        case .off: "Off"
+        case .rail: "Edge index rail"
+        case .scrub: "Hold-and-scrub strip"
+        case .drop: "Pull-down tab drawer"
+        case .fling: "Momentum fling"
+        case .dock: "Fisheye dock"
+        }
+    }
 }
 
 extension EnvironmentValues {
