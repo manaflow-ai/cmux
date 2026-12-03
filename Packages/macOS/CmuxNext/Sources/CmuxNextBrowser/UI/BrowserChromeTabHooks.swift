@@ -38,9 +38,7 @@ struct BrowserChromeTabHooks {
         if chrome.accessoryView !== state.accessory?.view {
             chrome.setAccessoryView(state.accessory?.view, height: state.accessory?.height ?? 0)
         }
-        if let notice = state.pendingNotice {
-            state.pendingNotice = nil
-            chrome.showNotice(notice.text, action: notice.action)
-        }
+        // The tab keeps its notice (`BrowserChromeTabState.notice`): each chrome that binds it shows it again.
+        if let notice = state.notice { chrome.showNotice(notice.text, action: notice.action, stays: notice.untilResolved) }
     }
 }

@@ -106,7 +106,16 @@ public nonisolated struct OmnibarMetrics: Equatable, Sendable {
 
     /// The metrics chrome draws now: the active density and cmux.json's overrides. Reading it in
     /// an Observation-tracked scope (`DensityBinding`) re-applies on a density or override change.
+    /// Kept until one of those changes (`OmnibarGlassAppearance.metricsMemo`): a browser pane's layout reads it about
+    /// ten times, on every pane at every step of a live window resize. A scoped appearance
+    /// (`OmnibarGlassAppearance.$scoped`) is read fresh, as the memo reads a scoped density.
     @MainActor public static var current: OmnibarMetrics {
+        guard OmnibarGlassAppearance.scoped == nil else { return derived }
+        return OmnibarGlassAppearance.shared.metricsMemo.value { derived }
+    }
+
+    /// ``current`` derived afresh from the density, Interface Size and cmux.json's overrides.
+    @MainActor static var derived: OmnibarMetrics {
         let overrides = OmnibarGlassAppearance.current
         return OmnibarMetrics(tokens: Metrics.tokens, height: overrides.height, fontSize: overrides.fontSize,
                               textScale: Typography.userScale, rowHeight: Metrics.tokens.tokens["omnibarHeight"].map { Metrics.scale(CGFloat($0)) } ?? Metrics.tabHeight, glyphSide: Metrics.toolbarGlyphSize,

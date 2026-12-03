@@ -4,6 +4,8 @@ import { expect, test } from "bun:test";
 import { placeOf, type MoveView, type PlaceState } from "../place/placeModel";
 import {
   anyMachineMenuRow,
+  failedLines,
+  failedText,
   machineChipDot,
   machineChipState,
   machineChipStateWith,
@@ -40,6 +42,24 @@ const local = (move?: Partial<MoveView>): PlaceState => ({
   mode: "local",
   at: "local",
   ...(move ? { move: { ...MOVE, ...move } } : {}),
+});
+
+test("Rust's move.chipState wins over step-index inference when provided", () => {
+  const fromRust = placeOf({
+    mode: "local",
+    at: "local",
+    move: {
+      session: "s",
+      direction: "toCloud",
+      state: "moving",
+      chipState: "switching",
+      step: "preflight",
+      stepIndex: 0,
+      stepCount: 8,
+    },
+  });
+  expect(fromRust?.move?.chipState).toBe("switching");
+  expect(machineChipState(fromRust)).toBe("switching");
 });
 
 test("a move to Cloud reads Setting up, then Copying files, then Moving", () => {
@@ -163,4 +183,57 @@ test("Cancel names where the move goes, never the machine the chat is leaving, a
   // Coming back: this Mac by name when the move carries none.
   expect(moveDestinationName({ to: "", direction: "toLocal" }, "Studio", "Cloud")).toBe("Studio");
   expect(moveDestinationName({ to: "Studio", direction: "toLocal" }, "Laptop", "Cloud")).toBe("Studio");
+});
+
+// Leo's move to Cloud, 2026-12-03: the Cloud machine refused the chat's agent profile ("claude-sr2"). The chip said
+// "Partly copied", its menu cut the raw refusal mid-word, and Retry would be refused the same way.
+const HARNESS_REFUSAL =
+  'Couldn\'t move the chat. acpmux refused the request: transfer.harness: agent "claude-sr2" is not configured here: this machine needs a harness profile named "claude-sr2"';
+
+test("Rust's parsed move: a refused agent profile reads Not moved, red, with no Retry and no raw refusal", () => {
+  const place = placeOf({
+    mode: "local",
+    at: "local",
+    move: {
+      ...MOVE,
+      to: "Cloud Machine 5",
+      state: "failed",
+      step: "carry",
+      stepIndex: 4,
+      chipState: "notMoved",
+      reason: HARNESS_REFUSAL,
+      failure: { cause: "agentNotOnTarget", code: "transfer.harness", agent: "claude-sr2" },
+      canRetry: false,
+    },
+  });
+  const state = machineChipState(place);
+  expect(state).toBe("notMoved");
+  expect(machineChipDot(state)).toBe("error");
+  const rows = machineMenuRows({ onCloud: false, move: place?.move, canMoveToCloud: true, canBringBack: false, devices: 0 });
+  expect(rows.failed).toBe(true);
+  expect(rows.retry).toBe(false);
+  const move = place?.move;
+  if (!move) throw new Error("no move");
+  expect(failedLines(move, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
+    headline: { key: "machineChip.notMoved.agent", params: { machine: "Cloud Machine 5" } },
+    detail: {
+      key: "machineChip.notMoved.agentDetail",
+      params: { agent: "claude-sr2", machine: "Cloud Machine 5", from: "Studio" },
+    },
+  });
+  const text = failedText(move, (key, values) => `${key}${JSON.stringify(values ?? {})}`, "Studio");
+  expect(text).not.toContain("transfer.harness");
+  expect(text).not.toContain("acpmux refused");
+});
+
+test("another refusal says the far side's own words; an older app's bare reason is shown as before", () => {
+  const refused = { ...MOVE, state: "failed" as const, from: "", reason: "x", failure: { cause: "refused" as const, said: "the chat is mid-turn" } };
+  expect(failedLines(refused, { thisMac: "Studio", cloud: "Cloud" }).detail).toEqual({
+    key: "machineChip.notMoved.said",
+    params: { said: "the chat is mid-turn", from: "Studio" },
+  });
+  const old = { ...MOVE, state: "failed" as const, reason: "The connection dropped" };
+  expect(failedLines(old, { thisMac: "Studio", cloud: "Cloud" })).toEqual({
+    headline: { key: "machineChip.lastFailed", params: { reason: "The connection dropped" } },
+  });
 });

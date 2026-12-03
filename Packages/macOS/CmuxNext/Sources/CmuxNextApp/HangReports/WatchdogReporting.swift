@@ -3,6 +3,7 @@ import CmuxNextCompat
 import CmuxNextControl
 import CmuxNextCrashReporting
 import CmuxNextDaemon
+import CmuxNextDesign
 import CmuxNextHangReports
 
 /// Where the main-thread watchdog's findings go (moved out of `AppDelegate`): each hang still
@@ -12,8 +13,12 @@ import CmuxNextHangReports
 /// (``HangReportsController``), whose sink does nothing while they are off.
 @MainActor
 enum WatchdogReporting {
-    /// Wires `watchdog` and returns this launch's hang report controller (held by `AppProcessRoot`).
+    /// Wires `watchdog` and returns this launch's hang report controller (held by `AppProcessRoot`). DEBUG and bench
+    /// builds also start the performance flight recorder here, before the first window (`PerfRecording`).
     static func install(_ watchdog: MainThreadWatchdog, services: AppServices) -> HangReportsController {
+        #if DEBUG || CMUX_BENCH_HOOKS
+        AppProcessRoot.shared.adopt(perfRecording: PerfRecording(bundleID: services.environment.launch.bundleID))
+        #endif
         let reporter = services.crashReporting.reporter
         let hangReports = HangReportsController.forThisLaunch(
             policy: reporter.policy, folder: SidebarSnapshotFile.buildDirectory(launch: services.environment.launch)

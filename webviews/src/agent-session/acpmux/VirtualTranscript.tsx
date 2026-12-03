@@ -59,14 +59,14 @@ import { RowFrameCache } from "./conversation/rowFrameCache";
 import { railOwnsWheel } from "./threadMinimap/railWheel";
 import { animateScroll, MOTION_SCROLL_EVENT, stopScroll, scrollRunning } from "./threadMinimap/scrollMotion";
 import { holdMomentum, installMomentumHold } from "./threadMinimap/momentumHold";
-import { JUMP_CURVE, jumpDuration, jumpGlideStart, transcriptFadeReach } from "./threadMinimap/model";
+import { JUMP_CURVE, jumpDuration, jumpGlideStart } from "./threadMinimap/model";
 import { cssTimeMs, foldMotion, foldMs } from "./conversation/fold";
 import { threadTransaction, transactionOn } from "./conversation/motionTransaction";
 import { drawTranscriptShell } from "./transcript/transcriptShell";
 import { useStableCallback } from "./stableCallback";
 import { minimapReserve } from "./chatMinimap/paint";
 import type { RowsChange } from "./threadMinimap/model";
-import { preserveScrollAnchorTop, scrollAnchorBase, fadesBelow } from "./conversation/scrollAnchor";
+import { preserveScrollAnchorTop, scrollAnchorBase } from "./conversation/scrollAnchor";
 import { useBesideStack } from "./conversation/useBesideStack";
 import { attachUserScrollIntent, userScrollIntent } from "./conversation/userScroll";
 import {
@@ -128,7 +128,8 @@ import { useEndedReplyCheck } from "./conversation/replyJudge";
 import { authoritativeScrollIntent, createScrollPacer, type ScrollFrame } from "./scrollPacer";
 import { transcriptScrollPacer } from "./transcriptScrollPacer.experiment";
 import { FrameGuard } from "./conversation/frameGuard";
-import { STAND_IN_VIEWPORTS, standInRanges } from "./conversation/standIns";
+import { standInRanges, standInRun } from "./conversation/standIns";
+import { paintSoftEdges } from "./transcript/softEdges";
 import { clipEnteringAbove } from "./conversation/enteringAbove";
 import { useT } from "./i18n";
 import { TRAY_GHOST } from "./subagents/trayMotionModel";
@@ -1139,6 +1140,64 @@ function TranscriptView({
   // `transcript_per_stream_event` read 2.6 instead of ~1.25 (composer-typing.bench.ts).
   if (acpmuxPerf.enabled) acpmuxPerf.render("transcript:body");
   const scrollRef = useRef({ top: 0, delta: 0 });
+  /// What the scroll handler reads between commits for the soft edges and the rows on screen: the last
+  /// commit's layout, rows, viewport height and lift, and the chat and callback its seen rows go to.
+  const scrollInputs = useRef<{
+    layout?: PlacedLayout;
+    rows: readonly AcpmuxRow[];
+    height: number;
+    lift: number;
+    session?: string;
+    onSeen?: typeof onSeenRows;
+  }>({ rows: [], height: 0, lift: 0 });
+  /// The rows on screen last told to `onSeenRows`, so a commit or a scroll frame that shows the same rows
+  /// tells nothing.
+  const seenReported = useRef<{ first: number; last: number; rows: readonly AcpmuxRow[]; session?: string }>(undefined);
+  const seenFrame = useRef(0);
+  /// `rowsNow`, `session` and `report` come from the same commit as `onScreen`: a commit passes its own,
+  /// a scroll frame the last commit's (`scrollInputs`), so a range never slices another commit's rows.
+  const reportSeenRows = (
+    onScreen: { first: number; last: number },
+    rowsNow: readonly AcpmuxRow[],
+    session: string | undefined,
+    report: typeof onSeenRows,
+  ) => {
+    if (!report || session === undefined || onScreen.last <= onScreen.first) return;
+    const before = seenReported.current;
+    if (
+      before &&
+      before.first === onScreen.first &&
+      before.last === onScreen.last &&
+      before.rows === rowsNow &&
+      before.session === session
+    )
+      return;
+    seenReported.current = { first: onScreen.first, last: onScreen.last, rows: rowsNow, session };
+    report(rowsNow.slice(onScreen.first, onScreen.last));
+  };
+  /// The scroll handler's half of the soft edges and the rows on screen, from the live offset: a scroll frame
+  /// that mounts nothing new commits nothing, and these still follow it. Seen rows once a frame at most.
+  const paintScrolled = (node: HTMLDivElement) => {
+    const { layout: drawnLayout, height: drawnHeight } = scrollInputs.current;
+    if (!drawnLayout || drawnHeight <= 0) return;
+    const top = node.scrollTop - scrollOrigin(node);
+    paintSoftEdges(node, top, drawnLayout.totalHeight - drawnHeight - top, followingRef.current);
+    if (!onSeenRows || seenFrame.current !== 0) return;
+    seenFrame.current = requestAnimationFrame(() => {
+      seenFrame.current = 0;
+      const live = scrollInputs.current;
+      if (!live.layout || !ref.current) return;
+      const shown = ref.current.scrollTop - live.lift - scrollOrigin(ref.current);
+      reportSeenRows(visibleLayoutRange(live.layout, shown, live.height, 0), live.rows, live.session, live.onSeen);
+    });
+  };
+  useEffect(
+    () => () => {
+      cancelAnimationFrame(seenFrame.current);
+      seenFrame.current = 0;
+    },
+    [],
+  );
   /// What the last commit drew from the scroll offset (`scrollDrawsAt`): a scroll frame drawing the same
   /// skips the render (`scrollUnchanged`).
   const scrollDrawn = useRef<ScrollDrawn | undefined>(undefined);
@@ -4546,9 +4605,8 @@ function TranscriptView({
   // Overscan rows are mounted for smooth scrolling but unseen by the reader.
   const onScreen = visibleLayoutRange(layout, shownTop, height, 0);
   useLayoutEffect(() => {
-    if (!onSeenRows || sessionId === undefined || onScreen.last <= onScreen.first) return;
-    onSeenRows(rows.slice(onScreen.first, onScreen.last));
-  }, [onSeenRows, rows, sessionId, onScreen.first, onScreen.last]);
+    reportSeenRows(onScreen, rows, sessionId, onSeenRows);
+  });
   const range = ahead.find((each) => each.first <= view.first && view.first < each.last) ?? view;
   // Rows a viewport either side of the reader also mount, in a deferred render between frames, so a
   // scroll finds them drawn and measured. A jump past them mounts only what it shows.
@@ -4708,10 +4766,7 @@ function TranscriptView({
   const standIns =
     flowing || sessionChanged || rowsReleased
       ? []
-      : standInRanges(
-          visibleLayoutRange(layout, shownTop - height * STAND_IN_VIEWPORTS, height * (1 + 2 * STAND_IN_VIEWPORTS), 0),
-          mountedRanges,
-        );
+      : standInRanges(standInRun(layout, shownTop, height, warmStep), mountedRanges);
   // Find highlights repaint only when the query/target, row content, or mounted DOM window changes. A
   // primitive signature keeps scroll/layout updates that leave mounted rows alone from rewalking text nodes.
   const mountedRangeKey = mountedRanges.map(({ first, last }) => `${first}:${last}`).join(",");
@@ -6668,6 +6723,7 @@ function TranscriptView({
     // A hidden scroller has no height, so every offset would read as scrolled up (cx-t0zqt): the view
     // keeps following until the reader scrolls a visible one.
     if (hidden) return;
+    paintScrolled(node);
     // The room above the loaded rows holds history still to load (conversation/olderReserve.ts): the
     // reader stops at the loaded rows' top, as at the chat's top, until a page lands into it; a view
     // inside it showed nothing and pages landed under it unseen. Once it went (`roomGone`), what is
@@ -7753,6 +7809,10 @@ function TranscriptView({
   };
   // Jump to latest stays shown once far behind, avoiding flicker near the threshold.
   const below = layout.totalHeight - height - (renderScroll.top - origin);
+  useLayoutEffect(() => {
+    scrollInputs.current = { layout, rows, height, lift, session: sessionId, onSeen: onSeenRows };
+    if (ref.current) paintSoftEdges(ref.current, renderScroll.top - origin, below, renderFollowing);
+  });
   // A fold closed at the very bottom pins the view to its end each frame (`beginBottomStackFold`; an open
   // grows down and stops following): a mid-fold render laid out ahead of that pin is not the reader falling
   // behind and must not bring the arrow up (Leo, 2026-11-06: "way too discontinuous", the arrow came up
@@ -7845,13 +7905,7 @@ function TranscriptView({
       height * SCROLL_TRAIL_VIEWPORTS,
     );
     const inView = visibleLayoutRange(layout, shown, height);
-    const seen = visibleLayoutRange(layout, shown, height, 0);
-    const standInRun = visibleLayoutRange(
-      layout,
-      shown - height * STAND_IN_VIEWPORTS,
-      height * (1 + 2 * STAND_IN_VIEWPORTS),
-      0,
-    );
+    const standIns = standInRun(layout, shown, height, warmStep);
     const run = lead.find((each) => each.first <= inView.first && inView.first < each.last) ?? inView;
     const liveAt = Math.round((top - at) / warmStep) * warmStep;
     const outrun = Math.abs(delta) * SCROLL_LEAD_STEPS > height * WARM_VIEWPORTS;
@@ -7882,16 +7936,11 @@ function TranscriptView({
     return [
       mounted.map(({ first, last }) => `${first}:${last}`).join(","),
       `${inView.first}:${inView.last}:${run.first}`,
-      `${seen.first}:${seen.last}`,
-      `${standInRun.first}:${standInRun.last}`,
+      `${standIns.first}:${standIns.last}`,
       anchor,
       outrun,
       followed,
       jump,
-      top - at > 0.5,
-      fadesBelow(followed, left),
-      transcriptFadeReach(top - at),
-      followed ? 0 : transcriptFadeReach(left - FOLLOW_BOTTOM_DEADBAND_PX),
     ].join("|");
   };
   const drawnScroll: ScrollDrawn | undefined =
@@ -8046,7 +8095,6 @@ function TranscriptView({
     renderScroll,
     origin,
     renderFollowing,
-    below,
     jumpButton,
     behind,
     dockSpace,

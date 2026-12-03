@@ -167,9 +167,10 @@ HELPER_CANDIDATES = (Path.home() / "Applications/CuaSshScreenCapture.app",
                      Path("/Applications/CuaSshScreenCapture.app"))
 # A long tour would make a GIF past the inline limit; split it instead.
 MAX_STEPS = 30
-# The CMUX_* knobs (not CMUX_NEXT_*) a tour's `env` may set: they reach the app's terminals too, so a
-# tour's own store is the one its shells and the app's pages read.
-FIXTURE_ENV = frozenset({"CMUX_AUTOMATIONS_DIR"})
+# The CMUX_* knobs (not CMUX_NEXT_*) a tour's `env` may set. CMUX_AUTOMATIONS_DIR reaches the app's terminals
+# too, so a tour's own store is the one its shells and the app's pages read. CMUX_IN_TREE_PAGES=0 keeps a tour
+# that keys a page's own window (`debug.key` `target: page`) on child-window pages (scripts/cmux-next/in_tree_mode.py).
+FIXTURE_ENV = frozenset({"CMUX_AUTOMATIONS_DIR", "CMUX_IN_TREE_PAGES"})
 # The files a launch's app reads that a step's own CLI writes too (cmux-customize `Roots`): App.environment
 # hands the CLI the launch's values, so both name one place.
 APP_FILE_ENV = frozenset({"CMUX_CUSTOMIZE_DIR", "CMUX_AUTOMATIONS_DIR"})

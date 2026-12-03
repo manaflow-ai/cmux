@@ -40,7 +40,8 @@ import {
   levelPicked,
   noteLevelPicked,
 } from "./chipMemory";
-import { loadChatChips, rememberChatChips } from "./chatChipMemory";
+import { loadChatChips, loadChatMode, rememberChatChips, rememberChatMode } from "./chatChipMemory";
+import { useCloudModePick } from "./cloudModePick";
 import type { AcpmuxSnapshot, AcpmuxUsageLimits } from "./model";
 import { useComposerContribution } from "./composer/extensionCommands";
 import { modelPickerLayoutFrom } from "./composer/modelPickerLayoutFrom";
@@ -68,7 +69,7 @@ import {
 import { INSTALL_COMMANDS } from "./harnesses/harnessRows";
 import { installProgress, plainInstallFailure } from "./harnesses/installRetry";
 import { postNative } from "./native";
-import { rememberPick } from "./lastPick";
+import { rememberPick, useLastModelLookup } from "./lastPick";
 import {
   cloudPickerEntries,
   cloudServedEntries,
@@ -492,6 +493,7 @@ export function ComposerPickers({
   const onNewTab = useContext(OnNewTab);
   // The chip draws a pick at once; combo sequencing and recents follow what the agent reports (`confirmedModel`, set while a pick is unconfirmed).
   const shown = summary?.model;
+  const rememberedModelFor = useLastModelLookup();
   const current = summary?.confirmedModel ?? shown;
   const currentEffort = effort?.currentValue;
   const offersEffort = effort !== undefined;
@@ -803,7 +805,15 @@ export function ComposerPickers({
   // its profile's, else its first listed, else the catalog's default.
   const startingId = (agent: string) => {
     const entry = pickerCatalog?.harnesses.find((candidate) => (candidate.acpmuxHarness ?? candidate.id) === agent);
-    const asked = defaultModel(agent, snapshot.catalog, harnessProfiles, folder ?? summary?.cwd, onNewTab);
+    const pickFolder = folder ?? summary?.cwd;
+    const asked = defaultModel(
+      agent,
+      snapshot.catalog,
+      harnessProfiles,
+      pickFolder,
+      onNewTab,
+      rememberedModelFor(agent, pickFolder) ?? null,
+    );
     const id = asked && !isDefaultChoice({ id: asked }) ? asked : entry?.defaultModel;
     return id && !isDefaultChoice({ id }) ? id : undefined;
   };
@@ -881,7 +891,14 @@ export function ComposerPickers({
     unreported && fresh
       ? (loadResolvedDefaults()[chipHarness] ??
         pickerCatalog?.harnesses.find((entry) => (entry.acpmuxHarness ?? entry.id) === chipHarness)?.defaultModel ??
-        defaultModel(chipHarness, snapshot.catalog))
+        defaultModel(
+          chipHarness,
+          snapshot.catalog,
+          undefined,
+          undefined,
+          false,
+          rememberedModelFor(chipHarness) ?? null,
+        ))
       : undefined;
   const resolvedId = unreported
     ? predictedId
@@ -1095,14 +1112,22 @@ export function ComposerPickers({
   // The chat starts on the machine, so a session this Mac's acpmux already opened for it (a real
   // app's New Agent Chat does) never decides the chip (journey run 43021965230: every cell read "Mode").
   const startsCloud = fresh && snapshot.startsOnCloud === true && snapshot.switching?.phase !== "failed";
+  // A Cloud chat whose agent has not reported its modes yet (its machine still starting it): the page
+  // no longer starts on Cloud (a session id ends the Cloud pick, App.tsx `cloudPicked`), so the chip
+  // read a bare "Mode" until Claude started there, though the send carried the mode picked for it.
+  const cloudAttached =
+    !startsCloud &&
+    !switching &&
+    modesAwaited &&
+    (summary?.hostKind === "cloud" || (opening && openingEntry?.hostKind === "cloud"));
   const levelAnswer = useStartMode(
-    startsCloud ? cloudHarness : chipHarness,
+    startsCloud || cloudAttached ? cloudHarness : chipHarness,
     folder ?? summary?.cwd,
-    asksStart || startsCloud,
+    asksStart || startsCloud || cloudAttached,
   );
   const rememberedStartId = useNewChatMode(snapshot.cloudPicker === true ? "cloud" : "local", chipHarness);
   // This Mac's start mode names only a chat this Mac starts; for a Cloud start it is the level.
-  const startAnswer = startsCloud ? undefined : levelAnswer;
+  const startAnswer = startsCloud || cloudAttached ? undefined : levelAnswer;
   // A chat this Mac's acpmux runs, not a peer's, remote host's or cloud's. A peer's chat arrives over
   // this Mac's connection; its summary or listed row names the peer (server/peer_forward.rs adds
   // `peer` to the reply, not the session, so the attach detail has none).
@@ -1204,8 +1229,37 @@ export function ComposerPickers({
     rememberedRow && asksStart && !startsCloud && onThisMac
       ? { modeId: rememberedRow.id, ...(rememberedRow.name ? { name: rememberedRow.name } : {}) }
       : undefined;
+  // A chat that has not reported its modes names the mode it last reported or started in here
+  // (chatChipMemory.ts). A Cloud chat on its first turn that none was kept for started in the mode its
+  // send carried: this page's Cloud pick, else Cloud's last one (cloudModePick.ts), else the Cloud
+  // start level's mode (cloudStartMode).
+  const keptMode = loadChatMode(opening ? snapshot.sessionId : summary?.sessionId || undefined);
+  const keptModeId =
+    !fresh && !startsCloud && !switching && modesAwaited && keptMode && keptMode.harness === chipHarness
+      ? keptMode.mode
+      : undefined;
+  const cloudSentPick = useCloudModePick(cloudHarness);
+  const cloudFirstTurn = cloudAttached && (summary?.turnCount ?? 0) <= 1 && cloudKnown;
+  const cloudSentId = cloudFirstTurn
+    ? (cloudSentPick ?? cloudStartMode(cloudFamily, cloudHarness, levelAnswer)?.id)
+    : undefined;
+  const attachedId = keptModeId ?? cloudSentId;
+  const attachedName = attachedId
+    ? harnessFamilyMenu(chipFamily, chipHarness)?.rows.find((row) => row.id === attachedId)?.name
+    : undefined;
+  const attachedStart: KeptStartMode | undefined = attachedId
+    ? { modeId: attachedId, ...(attachedName ? { name: attachedName } : {}) }
+    : undefined;
+  // Kept for this chat: what it reports, else the mode its Cloud send started it in, so a reopen while
+  // its machine connects names it too.
+  const reportedModeId = summary?.modes?.currentModeId;
+  const modeToKeep = reportedModeId && !switching ? reportedModeId : keptModeId ? undefined : cloudSentId;
+  useEffect(() => {
+    if (summary?.sessionId && harness && modeToKeep) rememberChatMode(summary.sessionId, { harness, mode: modeToKeep });
+  }, [summary?.sessionId, harness, modeToKeep]);
   const startMode: KeptStartMode | undefined =
     (cloudStart ? { modeId: cloudStart.id, name: cloudStart.name } : undefined) ??
+    attachedStart ??
     (modeless
       ? undefined
       : (rememberedStart ??

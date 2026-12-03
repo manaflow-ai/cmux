@@ -459,13 +459,13 @@ fn link_placement_reads_each_choice() {
 }
 
 #[test]
-fn link_clicks_default_to_chrome_with_cmd_click_on_link_placement() {
+fn link_clicks_default_to_chrome() {
     let (setting, problems) = read_clicks(&json!({}));
     assert!(problems.is_empty());
     assert_eq!(
         Value::Object(setting),
         json!({
-        "cmdClick": "linkPlacement", "cmdShiftClick": "foregroundTab", "shiftClick": "newWindow",
+        "cmdClick": "backgroundTab", "cmdShiftClick": "foregroundTab", "shiftClick": "newWindow",
         "optionClick": "download", "middleClick": "backgroundTab" })
     );
 

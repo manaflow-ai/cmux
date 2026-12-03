@@ -33,23 +33,15 @@ export function DefaultMachineSizeEditor({ row, value, disabled, labelId }: Edit
     };
   }, [store]);
 
-  const { selected, options, selectedLockedPlan, selectedUnavailable, cloudLocked } = defaultMachineSizeOptions(
-    value,
-    plan,
-  );
-  // No Cloud plan: Cloud itself is locked (every size needs at least cmux NEXT Plus); else the picked size's plan, or
-  // that no cmux NEXT plan makes it (2XL).
-  const lockNote = cloudLocked
-    ? "Cloud needs cmux NEXT Plus"
-    : selectedLockedPlan
-      ? `Requires ${selectedLockedPlan}`
-      : selectedUnavailable && "No cmux NEXT plan offers this size";
+  const { selected, options, selectedLockedPlan, cloudLocked } = defaultMachineSizeOptions(value, plan);
+  // No Cloud plan: Cloud itself is locked (every size needs at least cmux NEXT Plus); else the picked size's plan.
+  const lockNote = cloudLocked ? "Cloud needs cmux NEXT Plus" : selectedLockedPlan && `Requires ${selectedLockedPlan}`;
   return (
     <span className="inline-flex items-center gap-2">
       {lockNote && (
         <span
           className="inline-flex items-center gap-1 text-detail text-dim"
-          data-default-machine-size-locked={cloudLocked ? "Plus" : (selectedLockedPlan ?? "unavailable")}
+          data-default-machine-size-locked={cloudLocked ? "Plus" : selectedLockedPlan}
         >
           <PlanLockIcon />
           {lockNote}

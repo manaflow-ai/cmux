@@ -598,6 +598,12 @@ jobs:
         if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-media-merge-base ')) }}
         run: bash scripts/ci/tests/media-merge-base.test.sh
 
+      # The gallery host (cmux-lawrence, also the controller host) built every gallery itself and panicked under its load.
+      - name: gallery-build.sh builds the gallery for the gallery host on a fleet Mac
+        id: tt-gallery-build
+        if: ${{ !cancelled() && steps.setup-tooling-run.outputs.ran != 'true' && (steps.setup-tooling-route.outputs.tooling_all != 'false' || contains(steps.setup-tooling-route.outputs.tooling_steps, ' tt-gallery-build ')) }}
+        run: bash scripts/ci/tests/gallery-build.test.sh
+
       # One dropped ghostty-next clone lost every What's New before at 8f9660c2 (run 45837430593).
       - name: media_tree_submodules.sh takes a tour tree's submodules from the head's clones, three tries
         id: tt-media-tree-submodules

@@ -4,7 +4,8 @@ import CmuxNextDesign
 /// How a tile, header or app section enters a section block in an animated change (a workspace or group pinned into
 /// Pinned, an item added to Home's band): at its slot at once, fading in on `fadeIn` (ease-out, 120 ms at the fast
 /// speed); the tiles already there move along the list on `.move`. The one definition for every pin of a sidebar
-/// row (`SidebarRegionView.place`), so pinning a workspace, a group or a top item looks the same.
+/// row (`SidebarRegionView.place`), so pinning a workspace, a group or a top item looks the same, and for the list's
+/// side of an unpin (`SidebarPinMove`): the unpinned row stands at its slot and fades in on the same ease-out.
 ///
 /// Lawrence 2026-12-01 ("pin animation is bad, esp how it goes from right to left like the pin icon"): a new tile's
 /// frame was written inside the region's `.move` spring, where AppKit turns implicit animation on, so the tile grew
