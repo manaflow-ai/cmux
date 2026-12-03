@@ -249,6 +249,34 @@ final class FeedShiftProbe {
         }
     }
 
+    /// PagedList moved the offset by `delta` for a reason that is not the scroll (`PagedListProbe.offsetCorrected`:
+    /// its corrections, UIKit's moves inside an update or a layout pass, a bounds-only set no `contentOffset`
+    /// notification shows). Told before the notification of the set it is part of: the offset last seen moves
+    /// with it, so the next notification's move is the scroll's alone, as `correcting` did for the table.
+    func offsetCorrected(_ delta: CGFloat) {
+        guard measuring, !isCorrecting else { return }
+        lastOffset += delta
+        if abs(delta) > 0.25 { correctedThisFrame = true }
+        libraryCorrected += delta
+        // The big ones are kept with who made them (I8-10: the 455 pt move mid-fling).
+        if abs(delta) > 120, let table {
+            let state = table.isTracking ? "tracking" : table.isDecelerating ? "decel" : "rest"
+            capture("corrected", String(format: "corrected %+.1f to %.1f %@", delta, table.contentOffset.y, state))
+        }
+    }
+
+    /// PagedList's frame-shift measure after each of its layout passes (`PagedListProbe.frameShift`).
+    func libraryShift(_ shift: CGFloat) {
+        guard measuring else { return }
+        librarySamples += 1
+        if abs(shift) > 0.5 { libraryShifted += 1 }
+        libraryMaxShift = max(libraryMaxShift, abs(shift))
+    }
+    private(set) var libraryCorrected: CGFloat = 0
+    private(set) var librarySamples = 0
+    private(set) var libraryShifted = 0
+    private(set) var libraryMaxShift: CGFloat = 0
+
     /// The table's layout pass (`FeedCollectionView.layoutSubviews`).
     func tableLayout(_ body: () -> Void) {
         let was = inTableLayout
@@ -639,8 +667,9 @@ final class FeedShiftProbe {
     }
 
     private func publish() {
-        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d",
-                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls)
+        let reading = String(format: "shift samples=%d shifted=%d max=%.2f arrivals=%d against=%d above=%.2f rest=%d arrived=%d stalls=%d paged(n=%d over=%d top=%.2f corr=%.1f)",
+                             samples, shiftedFrames, maxShift, arrivals, againstFrames, maxAbove, restFrames, arrived, stalls,
+                             librarySamples, libraryShifted, libraryMaxShift, libraryCorrected)
         table?.accessibilityLabel = notes.isEmpty ? reading : reading + " | " + notes.joined(separator: " ; ")
     }
 }
