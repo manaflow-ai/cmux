@@ -247,6 +247,7 @@ fn evacuate_moves_local_started_chats_running_first() {
         started,
         turn_running,
         moving: false,
+        harness: None,
     };
     let chats = vec![
         chat("a", At::Local, true, false),
@@ -298,6 +299,7 @@ fn evacuate_toward_local_moves_cloud_chats_whether_or_not_started() {
         started,
         turn_running: false,
         moving: false,
+        harness: None,
     };
     let chats = vec![
         chat("a", At::Cloud, false),
