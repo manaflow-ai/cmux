@@ -114,6 +114,19 @@ import Testing
         #expect(store.visibleItems.map(\.id) == ["a"])
     }
 
+    /// Signing out forgets every Mac's open tabs: the next account's rows show until its own Macs are
+    /// heard from, and no tab the last account closed hides them.
+    @Test func signingOutForgetsTheOpenTabs() {
+        let store = FeedStore(items: [Self.row("a", tab: "t1")])
+        store.setOpenTabs(Self.open([Self.workspace("w1", tabs: [])]), macID: Self.mac)
+        #expect(store.visibleItems.isEmpty)
+        store.clearForSignOut()
+        // The next account's rows arrive before its Mac's tree, on a tab the last account's snapshot closed.
+        store.replaceAll([Self.row("b", tab: "t1"), Self.row("c", workspace: "w2", tab: "t7", age: 1)])
+        #expect(store.visibleItems.map(\.id) == ["b", "c"])
+        #expect(store.count(.all) == 2)
+    }
+
     @Test func aTreeListsHomeWorkspaceTabsAsOpen() throws {
         let reply = #"{"ok":true,"data":{"workspaces":[]}}"#
         var tree = try DaemonTree(reply: Data(reply.utf8), macID: Self.mac)
