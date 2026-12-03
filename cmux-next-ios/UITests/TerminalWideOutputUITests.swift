@@ -35,16 +35,22 @@ final class TerminalWideOutputUITests: XCTestCase {
         XCTAssertGreaterThan(phone, 0, "the phone's columns are known: \(demo)")
         XCTAssertLessThan(phone, 180, "the table is wider than the phone: \(demo)")
 
-        // Wide sits at the end of the key row, by the zoom keys: scroll the row to it.
+        // Wide sits at the end of the key row, by the zoom keys: scroll the row to it. The row draws
+        // only the keys on screen, so drag along the row's own line until Wide is there.
         let wideKey = app.buttons["terminal.key.wide"]
-        XCTAssertTrue(wideKey.waitForExistence(timeout: 10), "the key row has a Wide key\n\(app.debugDescription)")
         let keyRow = app.buttons["terminal.key.escape"]
+        XCTAssertTrue(keyRow.waitForExistence(timeout: 10), "the key row\n\(app.debugDescription)")
+        let window = app.windows.firstMatch
+        let rowY = keyRow.frame.midY
         var swipes = 0
-        while !wideKey.isHittable, swipes < 8 {
-            (keyRow.exists ? keyRow : app.windows.firstMatch).swipeLeft()
+        while !(wideKey.exists && wideKey.isHittable), swipes < 10 {
+            let from = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.width * 0.85, dy: rowY))
+            let to = window.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: window.frame.width * 0.15, dy: rowY))
+            from.press(forDuration: 0.02, thenDragTo: to, withVelocity: XCUIGestureVelocity(1200), thenHoldForDuration: 0.1)
             swipes += 1
         }
-        XCTAssertTrue(wideKey.isHittable, "the Wide key is on screen after \(swipes) swipes of the key row")
+        XCTAssertTrue(wideKey.exists && wideKey.isHittable,
+                      "the key row has a Wide key, on screen after \(swipes) drags along the row\n\(app.debugDescription)")
         wideKey.tap()
 
         demo = wait(probe, timeout: 15) { (Self.values($0)["cols"] ?? 0) >= 180 }
@@ -53,7 +59,6 @@ final class TerminalWideOutputUITests: XCTestCase {
         XCTAssertGreaterThan(Self.values(demo)["maxPanX"] ?? 0, 0, "the page pans sideways: \(demo)")
 
         // Sideways drags over the terminal, a little off horizontal as a thumb drags.
-        let window = app.windows.firstMatch
         for _ in 0..<4 {
             let from = window.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.40))
             let to = window.coordinate(withNormalizedOffset: CGVector(dx: 0.10, dy: 0.42))
