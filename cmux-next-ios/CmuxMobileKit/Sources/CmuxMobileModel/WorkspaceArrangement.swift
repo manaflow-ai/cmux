@@ -26,32 +26,6 @@ public enum WorkspaceColor: String, CaseIterable, Hashable, Sendable {
         }
     }
 
-    /// The Mac's vibrant palette (`GroupColor.vibrantDark` / `vibrantLight`), as `0xRRGGBB`: the
-    /// color a Mac tab group draws, so a group reads the same color on the phone.
-    public func vibrant(dark: Bool) -> UInt32 {
-        switch self {
-        case .grey: dark ? 0xA1A1AA : 0x8E8E93
-        case .red: dark ? 0xFD7273 : 0xE36364
-        case .orange: dark ? 0xFE843D : 0xE57431
-        case .yellow: dark ? 0xF5BA14 : 0xD6A20A
-        case .green: dark ? 0x20C45F : 0x33AC5A
-        case .cyan: dark ? 0x14BBC2 : 0x10A6AD
-        case .blue: dark ? 0x62A7FD : 0x4693F1
-        case .purple: dark ? 0xB28BFD : 0x9F79E6
-        case .pink: dark ? 0xF46CBF : 0xD465A8
-        }
-    }
-
-    /// A background that carries white text, as the Mac's dark chip fill (`GroupColor` role
-    /// `fill`): the vibrant color taken 55% toward 0x1C1C1E.
-    public static func darkFill(_ rgb: UInt32) -> UInt32 {
-        func mix(_ shift: UInt32) -> UInt32 {
-            let from = Double(rgb >> shift & 0xFF), to = Double(0x1C1C1E >> shift & 0xFF)
-            return UInt32((from + (to - from) * 0.55).rounded()) << shift
-        }
-        return mix(16) | mix(8) | mix(0)
-    }
-
     /// A stored color value: a palette name, or nil (`#RRGGBB` colors are not in the menu).
     public init?(stored: String?) {
         guard let stored, let color = WorkspaceColor(rawValue: stored.lowercased()) else { return nil }
@@ -115,6 +89,24 @@ public struct SidebarArrangement: Equatable, Sendable {
     /// they sit in. When the Mac answered a document this is the Workspaces order (its
     /// `list-personal` order is no longer what the Mac draws).
     public var documentRows: [String: [DocumentRow]]?
+    /// The document's groups by group id (`itm_g_` dropped): the name, color, fold and room the
+    /// Mac's sidebar draws. Nil when the Mac answered no document.
+    public var documentGroups: [String: DocumentGroup]?
+
+    /// One group item of the document, the fields the Mac's sidebar draws from it.
+    public struct DocumentGroup: Equatable, Sendable {
+        public var name: String
+        public var color: String?
+        public var isCollapsed: Bool
+        public var room: String?
+
+        public init(name: String, color: String? = nil, isCollapsed: Bool = false, room: String? = nil) {
+            self.name = name
+            self.color = color
+            self.isCollapsed = isCollapsed
+            self.room = room
+        }
+    }
 
     /// One workspace row of a document machine section.
     public struct DocumentRow: Equatable, Sendable {
@@ -128,7 +120,8 @@ public struct SidebarArrangement: Equatable, Sendable {
     }
 
     public init(rows: [Row]? = nil, pins: [Pin]? = nil, groups: [MacWorkspaceGroup] = [], rooms: [Room] = [], roomPins: [RoomPin] = [],
-                documentItems: [String: String]? = nil, documentRows: [String: [DocumentRow]]? = nil) {
+                documentItems: [String: String]? = nil, documentRows: [String: [DocumentRow]]? = nil,
+                documentGroups: [String: DocumentGroup]? = nil) {
         self.rows = rows
         self.pins = pins
         self.groups = groups
@@ -136,6 +129,7 @@ public struct SidebarArrangement: Equatable, Sendable {
         self.roomPins = roomPins
         self.documentItems = documentItems
         self.documentRows = documentRows
+        self.documentGroups = documentGroups
     }
 
     public static let pinnedSectionID = "sec_pinned"
@@ -163,9 +157,11 @@ public struct SidebarArrangement: Equatable, Sendable {
     }
 
     /// Parses a `sidebar.get` response (`result` is `{revision, sections, items}`): the
-    /// Pinned section's workspace items in `order`, and every workspace item's id by ref
-    /// value. Nil when the reply is not a document (an older Mac, or a refusal).
-    public static func document(_ reply: [String: Any]) -> (pins: [Pin], items: [String: String], rows: [String: [DocumentRow]])? {
+    /// Pinned section's workspace items in `order`, every workspace item's id by ref value,
+    /// each machine section's rows and every group item's look. Nil when the reply is not a
+    /// document (an older Mac, or a refusal).
+    public static func document(_ reply: [String: Any])
+        -> (pins: [Pin], items: [String: String], rows: [String: [DocumentRow]], groups: [String: DocumentGroup])? {
         let doc = reply["result"] as? [String: Any] ?? reply
         guard doc["revision"] != nil, let rows = doc["items"] as? [[String: Any]] else { return nil }
         var items: [String: String] = [:]
@@ -173,14 +169,18 @@ public struct SidebarArrangement: Equatable, Sendable {
         // Machine sections: their top-level entries (workspaces and groups) and each group's members.
         var tops: [String: [(order: String, value: String?, group: String?)]] = [:]
         var members: [String: [(order: String, value: String)]] = [:]
+        var groups: [String: DocumentGroup] = [:]
         for row in rows {
             guard let id = row["id"] as? String, let section = row["section"] as? String,
                   section.hasPrefix(machineSectionPrefix), let body = row["body"] as? [String: Any] else { continue }
             let session = String(section.dropFirst(machineSectionPrefix.count))
             let order = row["order"] as? String ?? ""
             switch body["type"] as? String {
-            case "group" where row["parent"] == nil:
-                tops[session, default: []].append((order, nil, id))
+            case "group":
+                groups[Self.groupID(item: id)] = DocumentGroup(
+                    name: body["name"] as? String ?? "", color: body["color"] as? String,
+                    isCollapsed: body["collapsed"] as? Bool ?? false, room: body["profile"] as? String)
+                if row["parent"] == nil { tops[session, default: []].append((order, nil, id)) }
             case "workspace":
                 guard let ref = body["ref"] as? [String: Any], let refSession = ref["session_id"] as? String,
                       let workspace = ref["workspace_id"] as? String else { continue }
@@ -200,10 +200,9 @@ public struct SidebarArrangement: Equatable, Sendable {
                 if let value = entry.value {
                     out.append(DocumentRow(value: value))
                 } else if let group = entry.group {
-                    // A group item's id is the Mac's group id, or it with `itm_g_` before it.
-                    let groupID = group.hasPrefix("itm_g_") ? String(group.dropFirst("itm_g_".count)) : group
+                    let id = Self.groupID(item: group)
                     for member in (members[group] ?? []).sorted(by: { $0.order.utf8.lexicographicallyPrecedes($1.order.utf8) }) {
-                        out.append(DocumentRow(value: member.value, group: groupID))
+                        out.append(DocumentRow(value: member.value, group: id))
                     }
                 }
             }
@@ -221,7 +220,56 @@ public struct SidebarArrangement: Equatable, Sendable {
         }
         // Order keys are fractional-index strings: byte order is the document's order.
         let ordered = pinned.sorted { ($0.order.utf8.lexicographicallyPrecedes($1.order.utf8)) }.map(\.pin)
-        return (ordered, items, machineRows)
+        return (ordered, items, machineRows, groups)
+    }
+
+    /// A group item's id is the Mac's group id, or it with `itm_g_` before it.
+    static func groupID(item: String) -> String {
+        item.hasPrefix("itm_g_") ? String(item.dropFirst("itm_g_".count)) : item
+    }
+
+    /// The groups as the document places and draws them, for an arrangement whose rows are a
+    /// document machine section (`rows(document:...)`: a group's members sit together at the
+    /// group's place). Each group placed there gets the slot of its first member
+    /// (`topIndex`) and its rank among the placed groups (`index`), so the group rule
+    /// (`workspace_group_slots`) yields the document's order exactly instead of the personal
+    /// store's approximate `top_index`; the rest go after them, with no slot. The document's
+    /// name, color, fold and room win over `list-personal`'s, and a group only the document
+    /// has is added, so its members stay grouped.
+    static func documentPlaced(_ groups: [MacWorkspaceGroup], rows: [Row],
+                               documentGroups: [String: DocumentGroup]?) -> [MacWorkspaceGroup] {
+        var firstRow: [String: Int] = [:]
+        var placed: [String] = []
+        for row in rows {
+            guard let group = row.group, firstRow[group] == nil else { continue }
+            firstRow[group] = row.index
+            placed.append(group)
+        }
+        var out = groups
+        var known = Set(groups.map(\.id))
+        for id in placed where !known.contains(id) {
+            guard let look = documentGroups?[id] else { continue }
+            out.append(MacWorkspaceGroup(id: id, name: look.name))
+            known.insert(id)
+        }
+        let rank = Dictionary(placed.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+        for i in out.indices {
+            let id = out[i].id
+            if let look = documentGroups?[id] {
+                out[i].name = look.name
+                out[i].color = look.color
+                out[i].isCollapsed = look.isCollapsed
+                out[i].room = look.room ?? out[i].room
+            }
+            if let place = rank[id] {
+                out[i].index = place
+                out[i].topIndex = firstRow[id]
+            } else {
+                out[i].index = placed.count + i
+                out[i].topIndex = nil
+            }
+        }
+        return out
     }
 
     /// A document machine section's id is this and the session id.
@@ -253,7 +301,9 @@ public struct SidebarArrangement: Equatable, Sendable {
         // section is the Workspaces order and groups, as the Mac draws them.
         var arranged = self
         if let registryID, let document = documentRows?[registryID] {
-            arranged.rows = Self.rows(document: document, registryID: registryID, workspaces: workspaces)
+            let rows = Self.rows(document: document, registryID: registryID, workspaces: workspaces)
+            arranged.rows = rows
+            arranged.groups = Self.documentPlaced(groups, rows: rows, documentGroups: documentGroups)
         }
         arranged.applyArranged(to: &workspaces, registryID: registryID,
                                legacyPinned: documentItems == nil ? legacyPinned : [])

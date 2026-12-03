@@ -424,6 +424,9 @@ pub const CAPABILITIES: &[Capability] = &[
     // A chat's newest agent replies from its O(1) slot (`hub/reply_slot.rs`): `acpmux last`
     // without a read of the log's tail.
     Capability { id: "last-replies-v1", wire: &[method::MUX_LAST_REPLIES] },
+    // A chat as windows of its newest turns (`_acpmux/events` `turns` and `cursor`,
+    // `hub/turn_window.rs`): one read costs the window, not the chat.
+    Capability { id: "turn-window-v1", wire: &[method::MUX_EVENTS] },
     // A paused machine's file tree and search with no wake; the reply says when it did not
     // answer (setting off, machine running, replica stale), and the client asks the machine.
     Capability { id: PAUSED_READS, wire: &[method::MUX_PAUSED_FILES] },

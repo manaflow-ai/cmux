@@ -121,6 +121,7 @@ on:
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
+      - tests/test_web_ota_pointer_openssl.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh
@@ -434,6 +435,8 @@ on:
       - scripts/ghostty-zig-version.sh
       - scripts/cmux-next/cef-license/LICENSE.txt
       - scripts/ci/macho_minos.py
+      - scripts/ci/macos-floor/swift-exports-14.bin
+      - scripts/ci/macos-floor/swift-exports-15.bin
       - scripts/ci/cmux_tui_tree_key.py
       - scripts/ci/lib/signing-runtime-guard.sh
       - scripts/ci/swift_incremental_diagnostics.py
@@ -528,6 +531,7 @@ on:
       - tests/test_web_bundle_key_inputs.sh
       - tests/test_web_ota_pointer.sh
       - tests/test_web_ota_publication_contract.py
+      - tests/test_web_ota_pointer_openssl.py
       - scripts/cmux-next/web-ota-pointer.py
       - scripts/cmux-next/web-pieces-file.py
       - scripts/cmux-next/web-pieces-publish.sh
@@ -815,6 +819,10 @@ on:
         required: false
         default: false
         type: boolean
+      tip_priority_suites:
+        description: "With tip_swift_suite: suites to run first, comma-separated (test files changed since the last tip verdict)"
+        required: false
+        default: ""
       # Why: note-419
       tip_daemon_suite:
         description: "Run only the live-daemon suites (daemon-test) on the feat-cmux-next tip"
@@ -1118,6 +1126,7 @@ jobs:
           DEV_DAILY: ${{ inputs.dev_daily || false }}
           DEV_DAILY_SHA: ${{ inputs.dev_daily_sha }}
           TIP_SWIFT_SUITE: ${{ inputs.tip_swift_suite || false }}
+          TIP_PRIORITY_SUITES: ${{ inputs.tip_priority_suites }}
           TIP_DAEMON_SUITE: ${{ inputs.tip_daemon_suite || false }}
           BASE_TIER: ${{ inputs.base_tier || false }}
           # Why: note-95
@@ -1337,6 +1346,9 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: scripts/ci
+      - name: Record the job's deadline for rate-limit waits
+        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
+        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 65 * 60 ))" >> "$GITHUB_ENV"'
       - name: Give the deferred same-tree tiers a run that fills them
         env:
           GH_TOKEN: ${{ github.token }}
@@ -1855,6 +1867,14 @@ jobs:
           python3 -I scripts/cmux-next/test_check_raw_kvc.py
           python3 -I scripts/cmux-next/check-raw-kvc.py "$GITHUB_WORKSPACE/Packages/macOS/CmuxNext"
 
+      # Why: cmux#71504/#72356 (MenuFieldEditor trapped on every right-click via _swift_stdlib_reportUnimplementedInitializer)
+      - name: AppKit subclasses carry no unimplemented-initializer traps
+        id: appkit-init-traps
+        continue-on-error: true
+        run: |
+          python3 -I scripts/cmux-next/tests/test_check_appkit_init_traps.py
+          python3 -I scripts/cmux-next/check-appkit-init-traps.py --root "$GITHUB_WORKSPACE"
+
       # Why: 2026-11-24-checks-34.md, note-141
       - name: Tests inject their notification center
         id: test-notification-centers
@@ -2144,6 +2164,7 @@ jobs:
         continue-on-error: true
         run: |
           python3 tests/test_web_ota_publication_contract.py
+          python3 tests/test_web_ota_pointer_openssl.py
           bash tests/test_web_ota_pointer.sh
           bash tests/test_web_pieces_file.sh
 
@@ -2271,6 +2292,7 @@ jobs:
             ${{ steps.webview-factory.outcome }}|One web view factory
             ${{ steps.crash-safety.outcome }}|Crash safety
             ${{ steps.raw-kvc.outcome }}|Private KVC is checked
+            ${{ steps.appkit-init-traps.outcome }}|AppKit subclasses carry no unimplemented-initializer traps
             ${{ steps.test-notification-centers.outcome }}|Tests inject their notification center
             ${{ steps.test-arguments-isolation.outcome }}|Test arguments read no main-actor value
             ${{ steps.l10n.outcome }}|String tables (21 languages)
@@ -2637,7 +2659,7 @@ jobs:
     # Why: 2026-11-27-app-compile-off-verdict.md
     environment: ${{ github.event_name != 'pull_request' && 'ci-routing-agent' || '' }}
     needs: [path_route, push-head-preflight]
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_COMPILE_CHECK_GATEWAY != '' && (needs.path_route.outputs.native == 'true' || needs.path_route.outputs.app_compile_land == 'true' && github.event.pull_request.draft != true) && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.event.pull_request.head.repo.full_name == github.repository && !contains(needs.path_route.outputs.labels, ',full-ci,') && (github.event_name != 'pull_request' || needs.path_route.result == 'success' && needs.path_route.outputs.app_compile_pr != 'false') && vars.CI_PR_POOL_OWNED == '1' && (needs.path_route.outputs.app_compile_land == 'true' || needs.path_route.outputs.macos == 'true' && needs.path_route.outputs.mac_release == 'true') && github.run_attempt == 1) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_COMPILE_CHECK_GATEWAY != '' && (needs.path_route.outputs.native == 'true' || needs.path_route.outputs.app_compile_land == 'true' && github.event.pull_request.draft != true) && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.event.pull_request.head.repo.full_name == github.repository && !contains(needs.path_route.outputs.labels, ',full-ci,') && (github.event_name != 'pull_request' || needs.path_route.result == 'success' && needs.path_route.outputs.app_compile_pr != 'false') && vars.CI_PR_POOL_OWNED == '1' && (needs.path_route.outputs.app_compile_land == 'true' || needs.path_route.outputs.macos == 'true' && needs.path_route.outputs.mac_release == 'true') && github.run_attempt == 1) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next app compile placement
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-linux' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.run_attempt == 1 && 'cmux-linux' || 'cmux-gcp-build-jit-x64' }} # frozen-label: checks out without submodules and has no stale-submodule reset; the next-checks workflow test keeps it off a reused workspace
     # Why: note-179
@@ -2710,7 +2732,7 @@ jobs:
     needs: [path_route, push-head-preflight, app-compile-placement]
     # Why: note-371
     # Why: 2026-11-27-app-compile-off-verdict.md
-    if: ${{ !cancelled() && (github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_COMPILE_CHECK_GATEWAY != '' && (needs.path_route.outputs.native == 'true' || needs.path_route.outputs.app_compile_land == 'true' && github.event.pull_request.draft != true) && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.event.pull_request.head.repo.full_name == github.repository && !contains(needs.path_route.outputs.labels, ',full-ci,') && (needs.path_route.outputs.mac_release == 'true' || needs.path_route.outputs.app_compile_land == 'true') && (github.event_name != 'pull_request' || needs.path_route.result == 'success' && needs.path_route.outputs.app_compile_pr != 'false')) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ github.event_name != 'pull_request' && !cancelled() && (github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CI_COMPILE_CHECK_GATEWAY != '' && (needs.path_route.outputs.native == 'true' || needs.path_route.outputs.app_compile_land == 'true' && github.event.pull_request.draft != true) && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && github.event.pull_request.head.repo.full_name == github.repository && !contains(needs.path_route.outputs.labels, ',full-ci,') && (needs.path_route.outputs.mac_release == 'true' || needs.path_route.outputs.app_compile_land == 'true') && (github.event_name != 'pull_request' || needs.path_route.result == 'success' && needs.path_route.outputs.app_compile_pr != 'false')) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next app compile (build fleet)
     concurrency:
       group: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled') && format('-label-{0}', github.run_id) || format('cmux-next-pr-{0}-app-compile-fleet', github.event.pull_request.number) }}${{ startsWith(github.event_name, 'pull_request') && github.event.action == 'ready_for_review' && format('-ready-{0}', github.run_id) || '' }}
@@ -2782,7 +2804,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
+        run: &clear-stale-git-locks |
           ws="${GITHUB_WORKSPACE:-$PWD}"
           rm -f "$ws/.git/index.lock" 2>/dev/null || true
 
@@ -3226,9 +3248,7 @@ jobs:
       - name: Clear stale git locks (self-hosted reused workspace)
         if: env.CMUX_FAST_TIER_FLEET != 'report'
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         if: env.CMUX_FAST_TIER_FLEET != 'report'
@@ -3327,7 +3347,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
+        run: &owned-spm-scratch-prefetch |
           python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
           python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
           python3 scripts/ci/github_fetch_auth.py || true
@@ -3978,7 +3998,7 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
+        run: &pool-mirror-checkout-fetch |
           cd "$GITHUB_WORKSPACE"
           for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
             [ -d "$c" ] || continue
@@ -3993,9 +4013,7 @@ jobs:
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4340,9 +4358,16 @@ jobs:
         timeout-minutes: 40
         working-directory: Packages/macOS/CmuxNext
         env:
-          CMUX_NEXT_TEST_HANG_SECONDS: "900"
+          CMUX_NEXT_TEST_HANG_SECONDS: "300"
           SWT_EXPERIMENTAL_MAXIMUM_PARALLELIZATION_WIDTH: "1"
+          CMUX_TUI_TREE_WAIT_SECONDS: "0"
         run: bash -e ../../../scripts/ci/cmux-next-steps/swift-test-cloud-bring-back.sh
+
+      # Why: 2026-12-02-cloud-bring-back-no-verdict.md
+      - name: CloudBringBack cases gave no verdict
+        if: ${{ !cancelled() && env.CLOUD_BRING_BACK_NO_VERDICT != '' && steps.reuse.outputs.hit != 'true' }}
+        timeout-minutes: 1
+        run: echo "::error title=CloudBringBack no verdict::$CLOUD_BRING_BACK_NO_VERDICT"; exit 1
 
       # Why: 2026-11-24-swift-test-10.md, note-233
       - name: Run the commit-boundary audit in its own process
@@ -4455,7 +4480,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
+        run: &drop-mirror-git-dir |
           d="$GITHUB_WORKSPACE"
           if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
   daemon-test-fleet:
@@ -4528,24 +4553,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -4647,10 +4661,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           # Why: 2026-11-26-mac-github-403.md
           GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-378
       - name: Compute the fast-tier seed keys
@@ -4980,9 +4991,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-files-base-red:
     environment: ${{ !contains(fromJSON('["pull_request","merge_group"]'), github.event_name) && 'ci-routing-agent' || '' }}
     needs: [path_route]
@@ -5220,24 +5229,13 @@ jobs:
         shell: bash
         env:
           SHA: ${{ github.sha }}
-        run: |
-          cd "$GITHUB_WORKSPACE"
-          for c in /var/lib/cmux-git/cmux.git "${GLAEDA_GIT_MIRROR_DIR:-/Users/Shared/cmux-build-fleet/git}/cmux.git"; do
-            [ -d "$c" ] || continue
-            mkdir -p .github/actions/mirror-checkout
-            if git -c safe.directory="$c" --git-dir="$c" archive "$SHA" -- .github/actions/mirror-checkout/action.yml | tar -x; then
-              echo "ready=true" >> "$GITHUB_OUTPUT"
-              break
-            fi
-          done
+        run: *pool-mirror-checkout-fetch
       - name: Give this job its own acpmux home
         run: *give-this-job-its-own-acpmux-home-run
 
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout (host git mirror)
         id: mirror-1
@@ -5349,10 +5347,7 @@ jobs:
           CMUX_SPM_SCRATCH_SEED_EVICT: ${{ vars.CI_SPM_SCRATCH_SEED_EVICT || '1' }}
           CMUX_FAST_TIER_SECOND_SEED_ROOT: ${{ vars.CI_FAST_TIER_SECOND_SEED_ROOT }}  # passed as is: `== '0'` coerces an unset var (null) to 0 and matches
           CMUX_FAST_TIER_THIRD_SEED_ROOT: ${{ vars.CI_FAST_TIER_THIRD_SEED_ROOT }}  # as the second's
-        run: |
-          python3 scripts/ci/owned_spm_scratch.py lease "$GITHUB_WORKSPACE"
-          python3 scripts/ci/swiftpm_prefetch_binary_artifacts.py --package-path Packages/macOS/CmuxNext
-          python3 scripts/ci/github_fetch_auth.py || true
+        run: *owned-spm-scratch-prefetch
 
       # Why: note-379
       - name: Compute the fast-tier seed keys
@@ -5620,9 +5615,7 @@ jobs:
         # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
-        run: |
-          d="$GITHUB_WORKSPACE"
-          if grep -qs 'cmux.git/objects' "$d/.git/objects/info/alternates"; then rm -rf -- "$d/.git"; fi
+        run: *drop-mirror-git-dir
   generated-verdict:
     needs: [path_route, swift-test, daemon-test]
     if: ${{ !cancelled() && ((needs.path_route.outputs.generated_host == 'swift-test' && needs.swift-test.result != 'skipped' || needs.path_route.outputs.generated_host == 'daemon-test' && needs.daemon-test.result != 'skipped')) && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
@@ -5748,7 +5741,7 @@ jobs:
   release-compile-fleet:
     # Why: 2026-11-29-release-compile-fleet.md
     needs: [path_route, app-compile-fleet, pure-checks-coalesce, fast-tier-cargo, compile-status]
-    if: ${{ always() && !cancelled() && github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && format('{0}', vars.CI_CMUX_NEXT_RELEASE_COMPILE_STEP) != '0' && github.event.pull_request.head.repo.full_name == github.repository && (needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && needs.path_route.outputs.mac_release == 'true' && needs.path_route.outputs.cef_shim != 'true' && needs.path_route.outputs.at_land != 'true' && !contains(fromJSON('["pass","fail","awaiting_land"]'), needs.app-compile-fleet.outputs.verdict) && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
+    if: ${{ github.event_name != 'pull_request' && always() && !cancelled() && github.event_name == 'pull_request' && github.repository_owner == 'manaflow-ai' && vars.CMUX_FLEET_CONTROLLER != '' && format('{0}', vars.CI_CMUX_NEXT_RELEASE_COMPILE_STEP) != '0' && github.event.pull_request.head.repo.full_name == github.repository && (needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && needs.path_route.outputs.mac_release == 'true' && needs.path_route.outputs.cef_shim != 'true' && needs.path_route.outputs.at_land != 'true' && !contains(fromJSON('["pass","fail","awaiting_land"]'), needs.app-compile-fleet.outputs.verdict) && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) }}
     name: cmux-next Release compile (build fleet)
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'mac-gateway' }} # frozen-label: CI_EVAL_STEP_GATEWAY (linux-pickers-gone; cmux-linux has no route to the controller)
     permissions:
@@ -5784,7 +5777,7 @@ jobs:
     # Why: note-cheap-gate (a PR head's Release compile starts only after Linux cargo is not red, as macos-placement)
     needs: [path_route, macos-placement, push-head-preflight, app-compile-fleet, release-compile-fast, pure-checks-coalesce, fast-tier-cargo, compile-status, release-compile-fleet]
     # Why: 2026-11-27-release-compile-pr-fleet-pass.md (undo: vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC = '0')
-    if: ${{ ((always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !contains(fromJSON('["pass","fail"]'), needs.release-compile-fleet.outputs.verdict) }}
+    if: ${{ github.event_name != 'pull_request' && ((always() && !cancelled() && (github.event_name != 'pull_request' || needs.fast-tier-cargo.result == 'success' || needs.fast-tier-cargo.result == 'skipped') && needs.pure-checks-coalesce.outputs.run != 'false' && needs.path_route.outputs.native == 'true' && (github.event_name == 'pull_request' || needs.push-head-preflight.outputs.current == 'true') && (needs.release-compile-fast.result == 'skipped' || needs.release-compile-fast.outputs.verdict == 'unavailable' || (needs.release-compile-fast.result == 'failure' || needs.release-compile-fast.result == 'success') && needs.release-compile-fast.outputs.verdict == '') && (github.event_name != 'pull_request' || github.event.pull_request.base.ref != 'feat-cmux-next' && contains(needs.path_route.outputs.labels, ',full-ci,') || github.event.pull_request.head.repo.full_name != github.repository && needs.path_route.outputs.cmuxnext_swift == 'true' || github.event.pull_request.head.repo.full_name == github.repository && needs.path_route.outputs.mac_release == 'true' && needs.app-compile-fleet.outputs.verdict != 'fail' && needs.app-compile-fleet.outputs.verdict != 'awaiting_land' && (needs.path_route.outputs.cef_shim == 'true' || needs.app-compile-fleet.outputs.verdict != 'pass' && !(needs.compile-status.outputs.state == 'pass' && (vars.CMUX_NEXT_PR_FLEET_PASS_SKIPS_MAC || '1') != '0')))) && needs.path_route.outputs.at_land != 'true' && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled'))) && !contains(fromJSON('["pass","fail"]'), needs.release-compile-fleet.outputs.verdict) }}
     name: cmux-next Release compile (Xcode 26)
     # Why: note-6
     continue-on-error: false
@@ -5808,9 +5801,7 @@ jobs:
     steps:
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       # Why: 2026-11-26-release-compile-borrow-the-host-s-git-mirror.md
       - name: Borrow the host's git mirror
@@ -6292,9 +6283,7 @@ jobs:
           fi
       - name: Clear stale git locks (self-hosted reused workspace)
         shell: bash
-        run: |
-          ws="${GITHUB_WORKSPACE:-$PWD}"
-          rm -f "$ws/.git/index.lock" 2>/dev/null || true
+        run: *clear-stale-git-locks
 
       - name: Checkout
         id: checkout

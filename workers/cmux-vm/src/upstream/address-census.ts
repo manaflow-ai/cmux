@@ -3,9 +3,9 @@
  * account holds, whose they are, and how close each network is to full.
  *
  * Every product machine goes through this Worker with one provider key per environment, so the whole environment is
- * one provider team. A VM in a private network holds one of its addresses while it runs and while it is paused. On
- * 2026-11-28 a /24 private network on the provider (10.166.100.0/24, the Slack bot's) was 254/254 with 245 of them
- * paused VMs, and the bot could not start a machine for over 24 h. Nothing counted it: this does, every cron pass, for
+ * one provider team. A VM in a private network holds one of its addresses while it runs and while it is paused. A /24
+ * network full of mostly paused VMs once kept a bot from starting a machine for over a day, and nothing counted it:
+ * this does, every cron pass, for
  * every IPv4 private network the key can list (team meshes, which are /20s, and anyone else's on the account), and
  * raises `cmux_vm_address_alert` at ALERT_RATIO of any of them.
  *
@@ -14,12 +14,12 @@
  *  - `owners`: every VM the listing returns, split by who it is for. `internal` is a VM whose `cmux_tenant` is one of
  *    ours (MANAFLOW_TEAM_TENANT_IDS) or that this environment did not make (no `cmux_env` of ours: agents, bots and
  *    anything else on the key); `customer` is every other tenant's. Only the states that hold an address count.
- *  - `networks`: each private network with an IPv4 block, by id and slug, its usable addresses (2^(32-prefix) - 2) and
- *    the IPv4 addresses reserved in it (`GET /v5/vpcs/{id}/ips`, the rows whose address is IPv4). The route mixes the
- *    network's IPv6 rows into the same list under the same `ipv4` field and counts them in `totalCount`, so
- *    `totalCount` is twice the IPv4 holders on a dual-stack network (2026-12-01: the Slack bot's network answered
- *    totalCount 526 for 263 IPv4 holders, which read a /24 at 50% as full). It also ignores `limit` and `offset` and
- *    returns every row, so it is read once. Only when `defaultNetworkAddresses` is set
+ *  - `networks`: each private network the listed VMs sit in, by id and slug, its usable addresses (2^(32-prefix) - 2) and
+ *    its members in the listing (every state: a paused or stopped member keeps its address). Counted from the same
+ *    `GET /v5/vms` pages as `owners`, not from `GET /v5/vpcs/{id}/ips` `totalCount`: that read under-counted a team mesh
+ *    by two orders of magnitude, and the old VM and network page caps stopped the census partway through. A network
+ *    other than a team mesh whose members all sit in one /24 is measured by that /24 (254): the provider fills such a
+ *    VPC one /24 at a time and refused a /16 at 254 (2026-11-28). Only when `defaultNetworkAddresses` is set
  *    (PROVIDER_DEFAULT_NETWORK_ADDRESSES) is a `default` network added: the account's address-holding VMs less those
  *    reserved in a listed network. Unset, none is assumed: a VM outside every listed network is not known to hold a
  *    scarce address.
@@ -37,11 +37,10 @@ export const ALERT_RATIO = 0.8;
 /** States in which a VM keeps its network address. A stopped VM gives it back. */
 export const ADDRESS_HOLDING_STATES: ReadonlySet<string> = new Set(["running", "starting", "paused", "pausing"]);
 const PAGE_SIZE = 50;
-/** 2,000 VMs per pass; a larger listing reports `complete: false` and its owner split is a lower bound. */
-const MAX_PAGES = 40;
-const NETWORK_PAGE = 50;
-/** 400 networks per pass (one address read each); more reports `networksComplete: false`. */
-const MAX_NETWORK_PAGES = 8;
+/** 8,000 VMs per pass; a larger listing reports `complete: false`. */
+const MAX_PAGES = 160;
+/** A team mesh's VPC slug: cmux-platform gives each its own /20, which the provider fills past its first /24. */
+const MESH_PREFIX = "cmux-mesh-";
 
 const Counts = Schema.Struct({
   totalCount: Schema.Number,
@@ -51,22 +50,19 @@ const Counts = Schema.Struct({
   pausingCount: Schema.optional(Schema.Number),
   stoppedCount: Schema.optional(Schema.Number),
 });
+const Membership = Schema.Struct({
+  vpcId: Schema.optional(Schema.NullOr(Schema.String)),
+  vpcSlug: Schema.optional(Schema.NullOr(Schema.String)),
+  cidr: Schema.optional(Schema.NullOr(Schema.String)),
+  ipv4: Schema.optional(Schema.NullOr(Schema.String)),
+});
 const ListedVm = Schema.Struct({
   id: Schema.String,
   state: Schema.String,
   metadata: Schema.optional(Schema.NullOr(Schema.Record({ key: Schema.String, value: Schema.String }))),
+  networks: Schema.optional(Schema.NullOr(Schema.Array(Membership))),
 });
 const VmPage = Schema.Struct({ vms: Schema.Array(ListedVm) });
-const VpcPage = Schema.Struct({
-  vpcs: Schema.Array(Schema.Struct({ id: Schema.String, cidr: Schema.optional(Schema.NullOr(Schema.String)), slug: Schema.optional(Schema.NullOr(Schema.String)) })),
-});
-const IpPage = Schema.Struct({
-  ips: Schema.Array(Schema.Struct({ ipv4: Schema.optional(Schema.NullOr(Schema.String)), owner: Schema.optional(Schema.NullOr(Schema.String)) })),
-});
-
-/** IPv4 addresses in one `GET /v5/vpcs/{id}/ips` answer: distinct dotted-quad rows (IPv6 rows ride the same field). */
-export const ipv4Held = (rows: ReadonlyArray<{ readonly ipv4?: string | null | undefined }>): number =>
-  new Set(rows.flatMap((row) => (typeof row.ipv4 === "string" && /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(row.ipv4) ? [row.ipv4] : []))).size;
 
 export interface AccountCounts {
   readonly total: number;
@@ -107,7 +103,7 @@ export interface AddressCensus {
   readonly account: AccountCounts | null;
   readonly owners: OwnerCounts | null;
   readonly networks: ReadonlyArray<NetworkUse> | null;
-  /** False when the network page cap cut the list short. */
+  /** False when the VM page cap cut the listing the networks are counted from short. */
   readonly networksComplete: boolean;
   /** Networks at or over ALERT_RATIO. */
   readonly alerts: ReadonlyArray<NetworkUse>;
@@ -148,6 +144,32 @@ export const ownerOf = (metadata: Readonly<Record<string, string>>, environment:
   return tenant !== undefined && !internal.has(tenant) ? "customer" : "internal";
 };
 
+interface Members { readonly id: string; readonly slug: string | null; readonly cidr: string; count: number; readonly blocks: Map<string, number> }
+
+/** One VM's membership in a private network, with the /24 its address sits in. */
+const countMember = (members: Map<string, Members>, network: Schema.Schema.Type<typeof Membership>): void => {
+  const ipv4 = network.ipv4 ?? null, cidr = network.cidr ?? null;
+  if (ipv4 === null || cidr === null || !/^\d{1,3}(?:\.\d{1,3}){3}$/u.test(ipv4)) return;
+  const id = network.vpcId ?? network.vpcSlug ?? cidr;
+  const entry = members.get(id) ?? { id, slug: network.vpcSlug ?? null, cidr, count: 0, blocks: new Map<string, number>() };
+  entry.count += 1;
+  const block = `${ipv4.split(".").slice(0, 3).join(".")}.0/24`;
+  entry.blocks.set(block, (entry.blocks.get(block) ?? 0) + 1);
+  members.set(id, entry);
+};
+
+/** A network's use: its whole range, or (not a team mesh) its busiest /24 when that /24 is the fuller of the two. */
+export const networkUse = (entry: Members): NetworkUse | null => {
+  const capacity = usableAddresses(entry.cidr);
+  if (capacity === null) return null;
+  let block = "", held = 0;
+  for (const [name, count] of entry.blocks) if (count > held) [block, held] = [name, count];
+  if (capacity > 254 && !(entry.slug ?? "").startsWith(MESH_PREFIX) && held / 254 > entry.count / capacity) {
+    return use(entry.id, entry.slug, block, 254, held);
+  }
+  return use(entry.id, entry.slug, entry.cidr, capacity, entry.count);
+};
+
 const orNull = <A, E, R>(effect: Effect.Effect<A, E, R>) => effect.pipe(Effect.orElseSucceed(() => null));
 
 export const addressCensus = (config: UpstreamConfig, options: AddressCensusOptions) =>
@@ -166,6 +188,7 @@ export const addressCensus = (config: UpstreamConfig, options: AddressCensusOpti
     })));
 
     const internal: ReadonlySet<string> = new Set(options.internalTenants);
+    const members = new Map<string, Members>();
     const owners = yield* orNull(Effect.gen(function* () {
       let listed = 0, complete = false;
       const counts = { internal: 0, customer: 0, internalPaused: 0, customerPaused: 0 };
@@ -174,6 +197,7 @@ export const addressCensus = (config: UpstreamConfig, options: AddressCensusOpti
         const body = yield* get("censusList", `/v5/vms?${query.toString()}`, VmPage);
         for (const vm of body.vms) {
           listed += 1;
+          for (const network of vm.networks ?? []) countMember(members, network);
           if (!ADDRESS_HOLDING_STATES.has(vm.state)) continue;
           const owner = ownerOf(vm.metadata ?? {}, config.environment, internal);
           counts[owner] += 1;
@@ -188,26 +212,8 @@ export const addressCensus = (config: UpstreamConfig, options: AddressCensusOpti
       return result;
     }));
 
-    let networksComplete = false;
-    const listedNetworks = yield* orNull(Effect.gen(function* () {
-      const found: NetworkUse[] = [];
-      for (let page = 0; page < MAX_NETWORK_PAGES; page += 1) {
-        const listed = yield* get("censusNetworks", `/v5/vpcs?limit=${NETWORK_PAGE}&offset=${page * NETWORK_PAGE}`, VpcPage);
-        for (const vpc of listed.vpcs) {
-          const cidr = vpc.cidr ?? null;
-          const capacity = cidr === null ? null : usableAddresses(cidr);
-          // IPv6-only networks never run out of addresses here.
-          if (capacity === null) continue;
-          const ips = yield* get("censusNetworkAddresses", `/v5/vpcs/${encodeURIComponent(vpc.id)}/ips`, IpPage);
-          found.push(use(vpc.id, vpc.slug ?? null, cidr, capacity, ipv4Held(ips.ips)));
-        }
-        if (listed.vpcs.length < NETWORK_PAGE) {
-          networksComplete = true;
-          break;
-        }
-      }
-      return found;
-    }));
+    const networksComplete = owners?.complete ?? false;
+    const listedNetworks = owners === null ? null : [...members.values()].map(networkUse).filter((x): x is NetworkUse => x !== null);
     // A configured default network holds every address-holding VM not reserved in a listed network. Without the network
     // list it is counted as holding them all: an over-count raises an alert early, an under-count would miss it full.
     const inNetworks = (listedNetworks ?? []).reduce((sum, network) => sum + network.held, 0);

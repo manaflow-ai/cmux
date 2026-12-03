@@ -33,8 +33,10 @@ public final class WorkspaceSync {
     /// The bound `daemon` channel was lost under this sync, not unbound by it: it closed (the
     /// Mac's daemon dropped a connection its link could not drain in time) or its setup got no
     /// answer. The sync is unbound by then (`daemon` nil); only a new channel brings the list
-    /// back, so the coordinator binds one on the same link.
-    @ObservationIgnored var onChannelLost: (@MainActor () -> Void)?
+    /// back, so the coordinator binds one on the same link. `owner` is what the lost line was bound
+    /// with (`bind(_:macID:cached:owner:)`: the coordinator's link), so a loss is credited to the
+    /// link its channel was on, not to whichever link serves the Mac when it is said.
+    @ObservationIgnored var onChannelLost: (@MainActor (_ owner: any MacLink) -> Void)?
 
     @ObservationIgnored public var onTree: (@MainActor (DaemonTree) -> Void)?
     /// Metadata-only changes; consumers can update just these workspace rows.
@@ -50,6 +52,9 @@ public final class WorkspaceSync {
     private var client: DaemonClient?
     @ObservationIgnored private var eventTask: Task<Void, Never>?
     @ObservationIgnored private var setupTask: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
+    /// The setup's arrangement answers, still coming when its list bound (`bind`): the next
+    /// refresh takes them (`loadArrangementIfStale`) instead of asking for them again.
+    @ObservationIgnored private var setupArrangement: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>?
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var updateTask: Task<Void, Never>?
     /// The projection the current line maps into (tests read it to see who writes to it).
@@ -166,12 +171,24 @@ public final class WorkspaceSync {
     /// the Mac never answers took folder taps, which then failed under "Couldn't expand …".
     public var isBound: Bool { client != nil && !initializing }
 
-    /// Binds a fresh `daemon` channel for `macID` (nil unbinds). `cached` is
+    /// Binds a fresh `daemon` channel for `macID`. `cached` is
     /// what the list shows for the Mac before this answer (the launch
     /// snapshot): the first live list keeps those rows' known activity times,
     /// so it reconciles with them instead of resorting every row to "no
-    /// activity seen yet".
-    public func bind(_ channel: (any LinkChannel)?, macID: String, cached: [Workspace] = []) async {
+    /// activity seen yet". `owner` is the link the channel came on (see the
+    /// `Prepared` overload).
+    public func bind(_ channel: any LinkChannel, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
+        await bind(line: (channel, owner), macID: macID, cached: cached)
+    }
+
+    /// Unbinds the list: its channel closes, its rows stay (marked stale), and no loss is said
+    /// (`onChannelLost` is for a channel lost under the sync, not one it let go).
+    public func unbind() async {
+        await bind(line: nil, macID: "", cached: [])
+    }
+
+    /// A channel and the link it came on, or none (unbind).
+    private func bind(line: (channel: any LinkChannel, owner: any MacLink)?, macID: String, cached: [Workspace]) async {
         stopUpdates()
         let oldClient = client
         client = nil
@@ -180,12 +197,13 @@ public final class WorkspaceSync {
         // link's list replaces them: only the title repeats are per link.
         titles = [:]
         if tree != nil { isStale = true }
-        if channel == nil {
+        if line == nil {
             lastError = nil
             identity = nil
         }
         if let oldClient { await oldClient.close() }
-        guard let channel else { return }
+        guard let line else { return }
+        let channel = line.channel
         guard connectionSerial == serial, !Task.isCancelled else {
             await channel.close(code: "eof", reason: "binding superseded")
             return
@@ -195,10 +213,11 @@ public final class WorkspaceSync {
                                           macID: macID)
         guard connectionSerial == serial, !Task.isCancelled else {
             prepared.replies.cancel()
+            prepared.arrangement.cancel()
             await prepared.client.close()
             return
         }
-        await bind(prepared, macID: macID, cached: cached)
+        await bind(prepared, macID: macID, cached: cached, owner: line.owner)
     }
 
     /// A `daemon` channel whose client is reading and whose setup batch is on
@@ -206,7 +225,10 @@ public final class WorkspaceSync {
     /// (verify/perf-latency.md).
     public struct Prepared: Sendable {
         let client: DaemonClient
+        /// The setup's first `setupCount` answers (client info, identify, subscribe, agents, list).
         let replies: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
+        /// The arrangement's answers after them (`list-personal`, `sidebar_layout.get`, `sidebar.get`).
+        let arrangement: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>
         /// The setup list carried `known` (`setupSendsKnown`).
         var sentKnown = false
         /// The setup list asked for the first window (`ListFirstWindow`).
@@ -258,8 +280,12 @@ public final class WorkspaceSync {
             ?? Self.setupListParams(sendsKnown: sendsKnown, firstWindow: firstWindow)
         let client = DaemonClient(channel: channel, orderedEvents: true)
         await client.start()
-        let replies = Task.detached { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
-            let replies = await client.requestsOrdered([
+        // The setup's five answers bind the list; the arrangement's reads after them (`list-personal`,
+        // 1.9 MB on a Mac with a long history, and the two sidebar documents) come on their own, so
+        // a slow link draws and binds the list without waiting for them (`arrangement`).
+        let batch = Task.detached { () -> (head: [Result<DaemonClient.ReceivedLine, any Error>],
+                                           rest: Task<[Result<DaemonClient.ReceivedLine, any Error>], Never>) in
+            let split = await client.requestsOrdered([
                 ("set-client-info", [
                     "name": deviceName, "kind": "ios", "device_kind": "iphone", "device_name": deviceName, "device_id": deviceID,
                     // `page-tabs-v1`: the Mac's page tabs read as their page (a phone tab is a simulator tab).
@@ -270,19 +296,28 @@ public final class WorkspaceSync {
                 ("list-agents", [:]),
                 ("list-workspaces", listParams),
                 ("list-personal", [:]),
-            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout)
+            ], resources: [("sidebar_layout.get", [:]), ("sidebar.get", [:])], deadline: authorizationTimeout + replyTimeout,
+               head: WorkspaceSync.setupCount)
             // This eager batch can be held behind auth's human approval. Only
             // setup gets that grace; subsequent daemon reads keep their normal bound.
             ConnectTimeline.shared.mark("first_daemon_response")
-            return replies
+            return split
         }
-        return Prepared(client: client, replies: replies, sentKnown: sendsKnown, sentFirstWindow: firstWindow && held == nil,
-                        sentHeld: held)
+        let replies = Task { await withTaskCancellationHandler { await batch.value.head } onCancel: { batch.cancel() } }
+        let arrangement = Task { () -> [Result<DaemonClient.ReceivedLine, any Error>] in
+            let rest = await batch.value.rest
+            return await withTaskCancellationHandler { await rest.value } onCancel: { rest.cancel() }
+        }
+        return Prepared(client: client, replies: replies, arrangement: arrangement, sentKnown: sendsKnown,
+                        sentFirstWindow: firstWindow && held == nil, sentHeld: held)
     }
 
     /// Binds a prepared `daemon` channel for `macID` and publishes its list
     /// when the setup answers arrive.
-    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = []) async {
+    /// `owner` names the line for `onChannelLost`: the link the channel came on. Never nil, so no bind
+    /// can leave it out: the coordinator takes a loss only for its served link, so a line bound with
+    /// none would have every loss ignored and its list left unbound (review L2 of #71359).
+    public func bind(_ prepared: Prepared, macID: String, cached: [Workspace] = [], owner: any MacLink) async {
         stopUpdates()
         let oldClient = client
         initializing = true
@@ -317,22 +352,36 @@ public final class WorkspaceSync {
             }
             // The stream ends with its channel. An unbind of this sync's own cancels this task first.
             guard !Task.isCancelled else { return }
-            await self?.channelClosed(client)
+            await self?.channelClosed(client, owner: owner)
         }
         // Publish the new owner before closing the old one; close can suspend
         // while another bind arrives. Stale cleanup must never replace that owner.
         if let oldClient, oldClient !== client { await oldClient.close() }
-        let replies = await withTaskCancellationHandler {
+        let head = await withTaskCancellationHandler {
             await prepared.replies.value
         } onCancel: {
             prepared.replies.cancel()
+            prepared.arrangement.cancel()
         }
         // Bound again meanwhile (another link or Mac): this answer is stale.
         guard self.client === client, !Task.isCancelled else {
+            prepared.arrangement.cancel()
             await closeFailedClient(client)
             return
         }
         setupTask = nil
+        // The arrangement right behind the list on a fast link: the first list drawn is the
+        // settled one. On a slow one the list binds and draws now (in the order the phone held,
+        // or the Mac's), and the refresh after it takes the arrangement when it lands
+        // (`setupArrangement`), never asking for it again.
+        let promptArrangement = await Self.value(of: prepared.arrangement, within: Self.arrangementGrace)
+        if promptArrangement == nil { setupArrangement = prepared.arrangement }
+        let replies = head + (promptArrangement ?? [])
+        guard self.client === client, !Task.isCancelled else {
+            prepared.arrangement.cancel()
+            await closeFailedClient(client)
+            return
+        }
         // A missing transport reply invalidates the subscription. A server's
         // explicit rejection is different: keep its live channel so a later
         // workspace event can recover the baseline without another bind.
@@ -345,7 +394,7 @@ public final class WorkspaceSync {
             lastError = LinkController.reason(error)
             identity = nil
             await closeFailedClient(client)
-            onChannelLost?()
+            onChannelLost?(owner)
             return
         }
         do {
@@ -382,7 +431,7 @@ public final class WorkspaceSync {
             if prepared.sentKnown || prepared.sentFirstWindow, (try? Self.check(snapshot.data)) == nil {
                 // Sent `known` or `limit` on the last Mac's word and this one refused it: list
                 // again with only what this connection's `identify` advertised.
-                snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
+                snapshot = try await client.requestReceiving("list-workspaces", params: Self.setupListParams(
                     sendsKnown: setup.listsKnown, firstWindow: setup.pages))
                 guard self.client === client, !Task.isCancelled else {
                     await closeFailedClient(client)
@@ -414,7 +463,7 @@ public final class WorkspaceSync {
             } else {
                 if prepared.sentHeld != nil, Self.isUnchanged(snapshot.data) {
                     // `unchanged`, but this sync no longer holds that tree: read it whole.
-                    snapshot = try await client.requestOrdered("list-workspaces", params: Self.setupListParams(
+                    snapshot = try await client.requestReceiving("list-workspaces", params: Self.setupListParams(
                         sendsKnown: setup.listsKnown, firstWindow: false))
                     guard self.client === client, !Task.isCancelled else {
                         await closeFailedClient(client)
@@ -523,6 +572,8 @@ public final class WorkspaceSync {
         addLineWork([updateTask, refreshTask].compactMap { $0 })
         setupTask?.cancel()
         setupTask = nil
+        setupArrangement?.cancel()
+        setupArrangement = nil
         eventTask?.cancel()
         refreshTask?.cancel()
         updateTask?.cancel()
@@ -563,12 +614,12 @@ public final class WorkspaceSync {
     /// the Mac still read as connected, and every folder tap failed at once on the closed channel
     /// ("Couldn't expand …") until the link itself dropped. Now the sync unbinds (edits wait for
     /// a channel instead of failing on this one) and asks for a new channel (`onChannelLost`).
-    private func channelClosed(_ closed: DaemonClient) async {
+    private func channelClosed(_ closed: DaemonClient, owner: any MacLink) async {
         guard client === closed else { return }
         log.error("daemon channel closed under the workspaces list")
         if tree != nil { isStale = true }
         await closeFailedClient(closed)
-        onChannelLost?()
+        onChannelLost?(owner)
     }
 
     /// The chats' asks the line handed on as it went: mapped on the projection it left and their rows
@@ -883,7 +934,7 @@ public final class WorkspaceSync {
                     if reloadArrangement {
                         queued.removeAll { $0.event == .treeChanged && $0.sequence == nil }
                     }
-                    await loadArrangementIfStale(client)
+                    let setupCoverage = await loadArrangementIfStale(client)
                     let coveredThrough = await client.receivedPosition
                     // What the phone holds goes back as `known` ({} before a whole list gave
                     // a revision), so a current tree costs the daemon's ~300-byte `unchanged`
@@ -891,13 +942,15 @@ public final class WorkspaceSync {
                     let held = listsKnown ? await projection.known : nil
                     let sendsKnown = listsKnown
                     let params = Self.listParams(known: held, sendsKnown: sendsKnown)
-                    let reply = try await client.requestOrdered("list-workspaces", params: params)
+                    // A whole tree (1.3 MB at 300 workspaces) over a slow link takes longer than a
+                    // fixed deadline; it counts from the last bytes received instead.
+                    let reply = try await client.requestReceiving("list-workspaces", params: params)
                     guard self.client === client, !Task.isCancelled else { return }
                     if sendsKnown, Self.isUnchanged(reply.data) {
                         let next = await projection.rearrange(arrangement)
                         guard self.client === client, !Task.isCancelled else { return }
                         snapshotSequence = coveredThrough
-                        if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
+                        if reloadArrangement { arrangementSequence = setupCoverage ?? arrangementCoveredThrough }
                         discardBeforeSnapshot()
                         lastError = nil
                         if let next {
@@ -920,7 +973,7 @@ public final class WorkspaceSync {
                     guard self.client === client, !Task.isCancelled else { return }
                     if !macID.isEmpty { Self.noteHeld(listed, macID: macID) }
                     snapshotSequence = coveredThrough
-                    if reloadArrangement { arrangementSequence = arrangementCoveredThrough }
+                    if reloadArrangement { arrangementSequence = setupCoverage ?? arrangementCoveredThrough }
                     discardBeforeSnapshot()
                     dropPendingPublication()
                     tree = next
@@ -958,16 +1011,59 @@ public final class WorkspaceSync {
 
     /// Reads the Mac's personal order and pinned tiles when a change may have
     /// moved them. A Mac without either keeps the daemon's order and pin flags.
-    private func loadArrangementIfStale(_ client: DaemonClient) async {
-        guard arrangementStale else { return }
+    /// The setup's arrangement answers come from that setup (`setupArrangement`) when it left
+    /// them behind: they are taken, not asked again, and the `list-personal` line's position
+    /// is returned as what they cover.
+    @discardableResult
+    private func loadArrangementIfStale(_ client: DaemonClient) async -> UInt64? {
+        guard arrangementStale else { return nil }
         arrangementStale = false
-        let personal = try? await client.request("list-personal")
+        if let pending = setupArrangement {
+            setupArrangement = nil
+            let replies = await withTaskCancellationHandler { await pending.value } onCancel: { pending.cancel() }
+            guard self.client === client else { return nil }
+            if replies.count >= 2, case .success(let personal) = replies[0], case .success(let layout) = replies[1] {
+                let document: Data? = replies.count > 2 ? (try? replies[2].get())?.data : nil
+                let next = await Task.detached {
+                    Self.arrangement(personal: personal.data, layout: layout.data, document: document)
+                }.value
+                guard self.client === client else { return nil }
+                arrangement = next
+                return personal.sequence
+            }
+            // The setup's reads failed: read them now.
+        }
+        // As large as the setup's (1.9 MB): counted from the last bytes received.
+        let personal = try? await client.requestReceiving("list-personal").data
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
         let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
         let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
-        guard self.client === client else { return }
+        guard self.client === client else { return nil }
         arrangement = next
+        return nil
+    }
+
+    /// How long a bind waits for the arrangement after the list before drawing without it.
+    nonisolated static let arrangementGrace: Duration = .milliseconds(750)
+
+    /// `task`'s value if it comes within `limit`, else nil (the task keeps running).
+    nonisolated static func value<T: Sendable>(of task: Task<T, Never>, within limit: Duration) async -> T? {
+        let (stream, continuation) = AsyncStream<T?>.makeStream()
+        let waiter = Task {
+            continuation.yield(await task.value)
+            continuation.finish()
+        }
+        let timer = Task {
+            try? await Task.sleep(for: limit)
+            continuation.yield(nil)
+            continuation.finish()
+        }
+        var iterator = stream.makeAsyncIterator()
+        let first = await iterator.next() ?? nil
+        waiter.cancel()
+        timer.cancel()
+        return first
     }
 
     /// The setup batch's requests before the arrangement's two (`prepare`).
@@ -988,6 +1084,7 @@ public final class WorkspaceSync {
             next.pins = doc.pins
             next.documentItems = doc.items
             next.documentRows = doc.rows
+            next.documentGroups = doc.groups
         } else if let layout, let reply = try? checkResource(layout) {
             next.pins = SidebarArrangement.pins(layout: reply)
         }

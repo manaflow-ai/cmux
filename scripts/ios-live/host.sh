@@ -287,7 +287,20 @@ checkout() {
   fi
   # The tip by name (`origin/$branch`) is fetched first: the clone's last copy of it resolved without a fetch, so a
   # pair at "the tip" was built at whatever the tip was days ago (aws-m4pro-7, 2026-12-01: 6470c206, before --hold).
-  if [[ "$ref" == "origin/$branch" ]]; then git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true; fi
+  if [[ "$ref" == "origin/$branch" ]]; then
+    git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+    # A host mirror that stopped fetching still answers with its old tip (cmux11s-mac-mini, 2026-12-01: its LAN source
+    # was down from 14:40Z, and its pair rebuilt a tip that no longer compiled): when GitHub's tip differs, from GitHub.
+    # GitHub not answering (the tip read or its fetch) is said, never read as no tip; the build then goes on from this
+    # checkout's origin/$branch.
+    local gh_tip
+    gh_tip="$(set -o pipefail; GIT_TERMINAL_PROMPT=0 git -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 ls-remote "$repo_url" "refs/heads/$branch" | cut -f1)" \
+      || { echo "ios-live: GitHub did not answer for the tip of $branch; building this checkout's origin/$branch, which may lag" >&2; gh_tip=""; }
+    if [[ -n "$gh_tip" && "$gh_tip" != "$(git -C "$src" rev-parse -q --verify "origin/$branch" 2>/dev/null)" ]]; then
+      GIT_TERMINAL_PROMPT=0 git -C "$src" fetch --no-recurse-submodules -q "$repo_url" "+refs/heads/$branch:refs/remotes/origin/$branch" \
+        || echo "ios-live: could not fetch $branch's tip ${gh_tip:0:12} from GitHub; building this checkout's origin/$branch, which may lag" >&2
+    fi
+  fi
   if ! sha="$(git -C "$src" rev-parse -q --verify "$ref^{commit}" 2>/dev/null)"; then
     git -C "$src" fetch --no-recurse-submodules -q origin "$branch" "$ref" 2>/dev/null || git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
     # A head the mirror has not fetched yet (a fresh push) comes from GitHub by URL.
@@ -1091,12 +1104,23 @@ print("signin: %s, project %s, %d h old" % (d.get("email"), str(d.get("project")
       bundle_id="$bundle_id" app="$app" build_kind=plain last_kind=pair-up phone_build_ms=$((t1-t0)) >/dev/null
     # A warm mac-dd from another tip can fail on its own stale modules ("cannot find 'AccountsModel' in scope" on
     # cmux11s-mac-mini, 2026-12-01): one more build after clearing them, as cmux-next-ios-sim.sh does for dd-test.
+    # A tip that does not compile (2026-12-01: three base compile reds in four hours, each fixed forward within the
+    # hour) is built once more at the newer tip when there is one, phone app included; the base that failed is kept
+    # (failed_base) so the hold's keeper builds again only once the tip moves past it.
     if ! bash "$self" _pair-mac-build "$tag"; then
       mv "$root/logs/mac-build.log" "$root/logs/mac-build.first.log"
+      if [[ "$ref" == "origin/$branch" && -z "$patch" && -z "${IOS_LIVE_PAIR_UP_AGAIN:-}" ]]; then
+        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+        if [[ "$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}")" != "$base" ]]; then
+          echo "ios-live: the Mac app did not build at ${base:0:12}; once more at the newer tip" >&2
+          IOS_LIVE_PAIR_UP_AGAIN=1 exec bash "$self" pair-up "$@"
+        fi
+      fi
       (cd "$src" && bash scripts/cmux-next/clear-stale-scheme-build-state.sh "$root/mac-dd") >/dev/null 2>&1 || true
-      bash "$self" _pair-mac-build "$tag" || die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"
+      bash "$self" _pair-mac-build "$tag" || { state_set failed_base="$base" failed_at="$(date +%s)" >/dev/null
+        die "the Mac app did not build twice (logs $root/logs/mac-build{.first,}.log)"; }
     fi
-    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" \
+    state_set mac_app="$root/mac-dd/Build/Products/Debug/cmux DEV $tag.app" tag="$tag" failed_base= \
       mac_build_ms=$(( $(now_ms) - t1 )) total_ms=$(( $(now_ms) - t0 )) >/dev/null
     bash "$self" pair-install
     cat "$root/state.json" ;;
@@ -1150,7 +1174,20 @@ PLIST
   _pair-hold)  # launchd's: one hold of the pair (cmux_next_pair_e2e.py --hold); it returns when the Mac app exits
     [[ -n "$pair" ]] || die "_pair-hold needs IOS_LIVE_PAIR"
     mac_app="$(state_get mac_app)"; bundle_id="$(state_get bundle_id)"; app="$(state_get app)"
-    [[ -d "$mac_app" && -d "$app" ]] || { echo "$(date -u +%FT%TZ) pair $pair: not built; waiting"; sleep 300; exit 1; }
+    if [[ ! -d "$mac_app" || ! -d "$app" ]]; then
+      # Heal: a pair whose last build failed is built again at the tip once the tip moves past the base that failed,
+      # with no holder and no build running, so a broken tip does not leave it down until someone runs `pair setup`.
+      failed="$(state_get failed_base)"; holder="$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)"
+      if [[ -n "$failed" && -z "$holder" ]] && ! lock_busy "$drive_lock"; then
+        git -C "$src" fetch --no-recurse-submodules -q origin "$branch" || true
+        tip="$(git -C "$src" rev-parse -q --verify "origin/$branch^{commit}" 2>/dev/null)"
+        if [[ -n "$tip" && "$tip" != "$failed" ]]; then
+          echo "$(date -u +%FT%TZ) pair $pair: not built (failed at ${failed:0:12}); building at the tip ${tip:0:12}"
+          bash "$self" pair-start
+        fi
+      fi
+      echo "$(date -u +%FT%TZ) pair $pair: not built; waiting"; sleep 300; exit 1
+    fi
     ensure_device
     echo "$(date -u +%FT%TZ) pair $pair: hold starts (Mac ${mac_app##*/}, phone $bundle_id)"
     for f in "$root/pair.json" "$root/rig-work" "$root/rig-out.prev"; do [[ ! -e "$f" ]] || mv "$f" "$root/.gone.$$.$(basename "$f")"; done
@@ -1167,6 +1204,12 @@ PLIST
     # then anyone may, and NAME's next take still wins once that lease ends. Exit 3: held or reserved.
     [[ -n "$pair" ]] || die "pair-take needs IOS_LIVE_PAIR"
     owner="${1:?pair-take OWNER [MIN]}"
+    # A pair that is not up (building, or its hold failing) is skipped like a held one, so `ios-live pair` goes on to
+    # one that answers (2026-12-01: it took aws-m4pro-7/1 mid-build while two pairs were up); your own lease renews.
+    if [[ "${IOS_LIVE_PAIR_TAKE_DOWN:-}" != 1 && "$(lease show | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("owner",""))' 2>/dev/null)" != "$owner" ]] \
+      && ! bash "$self" pair-status 2>/dev/null | grep -q '"up": true'; then
+      echo "ios-live: pair $pair is not up (building or restarting; ios-live pair list)" >&2; exit 3
+    fi
     if [[ -f "$root/reserved.json" ]]; then
       python3 -I -c 'import json, os, sys, time
 r = json.load(open(sys.argv[1])); name, idle_h = r["for"], float(r.get("idle_h", 4))
@@ -1239,16 +1282,26 @@ print(json.dumps({"pair": int(sys.argv[2]), "host": sys.argv[3], "up": up, "tag"
     "now": int(time.time())}))' "$root" "$pair" "$(hostname -s)" ;;
   pair-mac-shot)  # pair-mac-shot OUT.png: the pair's Mac app window (read-only)
     [[ -n "$pair" && -f "$root/pair.json" ]] || die "pair $pair is not up"
-    out="${1:-$root/mac-shot.png}"
-    pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
-    # The app's largest normal window (CGWindowList), else the whole screen.
-    wid="$(swift -e 'import CoreGraphics
+    out="${1:-$root/mac-shot.png}"; [[ "$out" == /* ]] || out="$PWD/$out"  # the app resolves --out from its own cwd
+    # The app's own capture (`cmux window screenshot`, over its control socket): no Screen Recording grant, and it works
+    # from a reach (ssh) session, where screencapture has no WindowServer ("could not create image from window",
+    # cmux10s-mac-mini, 2026-12-01). Private areas come back masked grey, as for any agent.
+    sock="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("socket",""))' "$root/pair.json")"
+    mac_app="$(state_get mac_app)"; rm -f "$out"
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/usr/sbin:/sbin CMUX_NEXT_SOCKET_PATH="$sock" CMUX_QUIET=1 \
+      TMPDIR="$(getconf DARWIN_USER_TEMP_DIR)" "$mac_app/Contents/Resources/bin/cmux" window screenshot --out "$out" >/dev/null 2>&1 || true
+    if [[ ! -s "$out" ]]; then
+      pid="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["mac_pid"])' "$root/pair.json")"
+      # Else the app's largest normal window (CGWindowList), else the whole screen (a GUI session's own shell).
+      wid="$(swift -e 'import CoreGraphics
 let pid = Int(CommandLine.arguments[1])!
 let all = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
 func width(_ w: [String: Any]) -> Double { (w[kCGWindowBounds as String] as? [String: Double])?["Width"] ?? 0 }
 let mine = all.filter { ($0[kCGWindowOwnerPID as String] as? Int) == pid && ($0[kCGWindowLayer as String] as? Int) == 0 }
 print(mine.max { width($0) < width($1) }?[kCGWindowNumber as String] as? Int ?? 0)' "$pid" 2>/dev/null || echo 0)"
-    if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
+      if [[ "$wid" =~ ^[1-9][0-9]*$ ]]; then screencapture -x -o -l "$wid" "$out"; else screencapture -x "$out"; fi
+    fi
+    [[ -s "$out" ]] || die "no Mac screenshot (the app's window screenshot and screencapture both failed)"
     echo "$out" ;;
 
   measure-start)  # measure-start [MAX_PHONES] [MAC_COPIES] [SAMPLE_S] [--keep]: start measure-slots.py in the background; prints ID
