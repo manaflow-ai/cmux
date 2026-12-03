@@ -1462,7 +1462,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         for (id, body) in held {
             // A row whose body changed since it drew takes the next measurement instead.
             guard let item = items[id], item.markdown == body.markdown else { continue }
-            var rowState = state(for: id)
+            var rowState = states[id] ?? FeedRowState()
             rowState.webHeight = Double(body.height)
             var laidOut = item
             laidOut.isRead = false
@@ -1480,7 +1480,6 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         }
         guard !keys.isEmpty else { return apply() }
         heldBatchBuilding = true
-        rowsLaidOut += keys.count
         let styles = styles, scale = scale
         queue.async { [weak self, heights] in
             let built = keys.map { FeedRowLayout.make($0, styles: styles, scale: scale) }
