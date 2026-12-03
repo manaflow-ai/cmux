@@ -61,11 +61,15 @@ def end_epoch(env=None) -> float | None:
     """The epoch second this job ends (module doc), or None when unknown."""
     env = os.environ if env is None else env
     found = [_epoch(env.get(ENV)), _epoch(env.get("GH_HTTP_DEADLINE_AT"))]
+    # This job's own ledger (ledger_dir). A deadline already past still does not count: a job past its deadline is no
+    # longer running, so it is an earlier job's (a runner temp folder from before the per-job directory).
     ledger = ledger_dir(env) / "deadline"
     try:
-        found.append(_epoch(ledger.read_text()))
+        kept = _epoch(ledger.read_text())
     except OSError:
-        pass
+        kept = None
+    if kept and kept > time.time():
+        found.append(kept)
     found = [at for at in found if at and at > 0]
     return min(found) if found else None
 
