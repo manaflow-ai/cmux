@@ -1,0 +1,233 @@
+"""scripts/ci/merged_compile_gate.py: a lander compiles the merge commit, not the head, before it merges.
+
+The replay is cmux#73303 (2026-12-03). Its head 259c573e compiled on its own base, and so did #73209's. #73209 merged
+first; then #73303 merged at 03:33:36Z, and the merge 5777c33f left CloudMoveCore with two `pick` parameters, so
+feat-cmux-next stopped compiling until #73355. GitHub's merge commit for #73303 (head merged with the tip f920bcf9)
+does not compile: the fleet's `cmux-ci compile-check --ref 5777c33f --app --release` (job 58a54568b2688d1d36de24ef)
+printed the lines in FLEET_73303 and exited 1. The gate compiles that commit and refuses the merge.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import os
+import pathlib
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "scripts/ci/merged_compile_gate.py"
+spec = importlib.util.spec_from_file_location("merged_compile_gate", SCRIPT)
+mcg = importlib.util.module_from_spec(spec)
+assert spec.loader is not None
+sys.modules["merged_compile_gate"] = mcg
+spec.loader.exec_module(mcg)
+
+REPO = "manaflow-ai/cmux"
+HEAD = "259c573e342e604c814ffcd814c22349abb75e05"
+MERGE = "5777c33fef968beb96a600b754bdc869508e6a8f"
+TIP = "f920bcf9fa4df3d5d1306f6811ba27a9a751549b"
+LATER_TIP = "1" * 40
+FILES_73303 = [
+    "Packages/macOS/CmuxNext/Sources/CmuxNextApp/Cloud/CloudStartChat+Machine.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/Bootstrap/CloudMachineRequest.swift",
+    "Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift",
+    "Packages/macOS/CmuxNext/Tests/CmuxNextCloudTests/CloudSizeMatrixTests.swift",
+    "cmux-tui/crates/cmux-cloud-start-core/src/create_flow/tests.rs",
+    "cmux-tui/crates/cmux-tui/src/link/start_chat_cli/preflight_tests.rs",
+    "web/tests/vm-size-ladder-matrix.test.ts",
+    "webviews/src/agent-session/acpmux/cloudSizeMatrix.test.ts",
+]
+FLEET_73303 = """\
+job 58a54568b2688d1d36de24ef
+compile check app: failed (91 s)
+compile check cmux-tui: passed (282 s)
+compile check errors (3):
+  [app] error: emit-module command failed with exit code 1 (use -v to see invocation)
+  [app] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift:141:50: error: invalid redeclaration of 'pick'
+  [app] Packages/macOS/CmuxNext/Sources/CmuxNextCloud/MoveCore/CloudMoveCore.swift:149:18: error: cannot assign value of type 'CloudWorkPick?' to type 'CloudChatSize?'
+"""
+FLEET_PASS = "compile check app: passed (88 s)\ncompile check cmux-tui: passed (270 s)\n"
+
+
+class FakeGitHub:
+    """The REST routes the gate reads. The tip may move between reads (TIPS: one per read, the last repeats)."""
+
+    def __init__(self, *, head=HEAD, merge=MERGE, parents=(TIP, HEAD), tips=(TIP,), compares=None, mergeable=True):
+        self.head, self.merge, self.parents, self.tips = head, merge, list(parents), list(tips)
+        self.compares, self.mergeable = compares or {}, mergeable
+        self.routes, self.tip_reads = [], 0
+
+    def __call__(self, route):
+        self.routes.append(route)
+        if route == f"repos/{REPO}/pulls/73303":
+            return {"number": 73303, "state": "open", "head": {"sha": self.head}, "base": {"ref": "feat-cmux-next"},
+                    "merge_commit_sha": self.merge, "mergeable": self.mergeable}
+        if route == f"repos/{REPO}/branches/feat-cmux-next":
+            self.tip_reads += 1
+            return {"name": "feat-cmux-next", "commit": {"sha": self.tips[min(self.tip_reads, len(self.tips)) - 1]}}
+        if route == f"repos/{REPO}/commits/{self.merge}":
+            return {"sha": self.merge, "parents": [{"sha": p} for p in self.parents]}
+        if route.startswith(f"repos/{REPO}/compare/"):
+            return self.compares[route.split("/compare/", 1)[1]]
+        raise RuntimeError(f"unexpected route {route}")
+
+
+class FakeFleet:
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    def __call__(self, args):
+        self.calls.append(list(args))
+        ref = args[args.index("--ref") + 1]
+        return self.answers[ref]
+
+
+def check(gh, fleet, files=FILES_73303):
+    return mcg.check(REPO, 73303, HEAD, "feat-cmux-next", files, api=gh, compile_check=fleet)
+
+
+class Replay73303(unittest.TestCase):
+    def test_cmux_73303_the_merge_commit_does_not_compile_so_the_merge_is_refused(self):
+        fleet = FakeFleet({MERGE: (1, FLEET_73303)})
+        verdict = check(FakeGitHub(), fleet)
+        self.assertEqual(verdict["verdict"], "fail")
+        self.assertEqual(mcg.EXIT[verdict["verdict"]], 1)
+        self.assertEqual((verdict["merge"], verdict["tip"]), (MERGE, TIP))
+        self.assertIn("CloudMoveCore.swift:141:50: error: invalid redeclaration of 'pick'",
+                      "\n".join(verdict["errors"]))
+        # the merge commit was compiled, never the head alone
+        self.assertTrue(fleet.calls)
+        for call in fleet.calls:
+            self.assertEqual(call[call.index("--ref") + 1], MERGE)
+            self.assertNotIn(HEAD, call)
+        app = [c for c in fleet.calls if "--app" in c]
+        self.assertEqual(len(app), 1)
+        self.assertIn("--release", app[0])
+
+    def test_swift_changes_compile_the_test_targets_too(self):
+        # cmux#72870 broke only a test target; CloudSizeMatrixTests.swift is one of #73303's files
+        fleet = FakeFleet({MERGE: (0, FLEET_PASS)})
+        self.assertEqual(check(FakeGitHub(), fleet)["verdict"], "pass")
+        packages = [c[c.index("--package") + 1] for c in fleet.calls if "--package" in c]
+        self.assertEqual(packages, ["CmuxNext"])
+
+    def test_the_same_merge_compiling_passes(self):
+        verdict = check(FakeGitHub(), FakeFleet({MERGE: (0, FLEET_PASS)}))
+        self.assertEqual(verdict["verdict"], "pass")
+        self.assertEqual(mcg.EXIT["pass"], 0)
+
+
+class Routes(unittest.TestCase):
+    def test_no_compile_input_changed_reads_nothing(self):
+        gh, fleet = FakeGitHub(), FakeFleet({})
+        verdict = check(gh, fleet, files=["web/tests/a.test.ts", "docs/x.md"])
+        self.assertEqual(verdict["verdict"], "skip")
+        self.assertEqual((gh.routes, fleet.calls), ([], []))
+
+    def test_a_rust_only_change_compiles_the_app_with_its_crates_and_no_swift_package(self):
+        fleet = FakeFleet({MERGE: (0, FLEET_PASS)})
+        verdict = check(FakeGitHub(), fleet, files=["cmux-tui/crates/x/src/lib.rs"])
+        self.assertEqual(verdict["verdict"], "pass")
+        self.assertEqual(len(fleet.calls), 1)
+        self.assertIn("--app", fleet.calls[0])
+        self.assertNotIn("--no-cmux-tui", fleet.calls[0])
+
+
+class Stale(unittest.TestCase):
+    def test_a_merge_commit_made_on_an_older_tip_with_compile_changes_since_is_stale(self):
+        older = "2" * 40
+        gh = FakeGitHub(parents=(older, HEAD), compares={
+            f"{older}...{TIP}": {"status": "ahead", "files": [{"filename": FILES_73303[2]}]}})
+        fleet = FakeFleet({})
+        verdict = check(gh, fleet)
+        self.assertEqual(verdict["verdict"], "stale")
+        self.assertEqual(mcg.EXIT["stale"], 3)
+        self.assertEqual(fleet.calls, [])
+
+    def test_an_older_tip_with_only_docs_since_still_compiles_the_merge(self):
+        older = "2" * 40
+        gh = FakeGitHub(parents=(older, HEAD), compares={
+            f"{older}...{TIP}": {"status": "ahead", "files": [{"filename": "docs/a.md"}]}})
+        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
+
+    def test_a_tip_that_gets_compile_changes_during_the_compile_is_stale(self):
+        # the #73209 / #73303 race: another pull request lands while this one's merge compiles
+        gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={
+            f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": [{"filename": FILES_73303[2]}]}})
+        verdict = check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))
+        self.assertEqual(verdict["verdict"], "stale")
+        self.assertIn(LATER_TIP, verdict["why"])
+
+    def test_a_tip_with_only_docs_during_the_compile_passes(self):
+        gh = FakeGitHub(tips=(TIP, LATER_TIP), compares={
+            f"{TIP}...{LATER_TIP}": {"status": "ahead", "files": [{"filename": "docs/a.md"}]}})
+        self.assertEqual(check(gh, FakeFleet({MERGE: (0, FLEET_PASS)}))["verdict"], "pass")
+
+    def test_a_moved_head_or_a_missing_merge_commit_is_stale(self):
+        for gh in (FakeGitHub(head="3" * 40), FakeGitHub(merge=None), FakeGitHub(mergeable=False),
+                   FakeGitHub(parents=(TIP, "4" * 40))):
+            with self.subTest(head=gh.head, merge=gh.merge, mergeable=gh.mergeable, parents=gh.parents):
+                self.assertEqual(check(gh, FakeFleet({}))["verdict"], "stale")
+
+    def test_a_compare_past_the_file_cap_counts_as_a_compile_change(self):
+        older = "2" * 40
+        many = [{"filename": f"docs/{i}.md"} for i in range(300)]
+        gh = FakeGitHub(parents=(older, HEAD), compares={f"{older}...{TIP}": {"status": "ahead", "files": many}})
+        self.assertEqual(check(gh, FakeFleet({}))["verdict"], "stale")
+
+
+class NoVerdict(unittest.TestCase):
+    def test_a_fleet_that_gives_no_verdict_is_unknown(self):
+        for answer in ((2, "controller unreachable\n"), (1, "queue timeout\n"), (124, "")):
+            with self.subTest(answer=answer):
+                verdict = check(FakeGitHub(), FakeFleet({MERGE: answer}))
+                self.assertEqual(verdict["verdict"], "unknown")
+                self.assertEqual(mcg.EXIT["unknown"], 75)
+
+    def test_a_failed_github_read_is_unknown(self):
+        def broken(route):
+            raise RuntimeError("gh api: HTTP 502")
+        self.assertEqual(check(broken, FakeFleet({}))["verdict"], "unknown")
+
+
+class Cli(unittest.TestCase):
+    """The command gh-merge-green runs: fake `gh` and `cmux-ci` executables, the exit code and one JSON line."""
+
+    def write(self, path, text):
+        path.write_text(text)
+        path.chmod(path.stat().st_mode | stat.S_IEXEC)
+
+    def test_cmux_73303_cli_exits_1_and_names_the_error(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = pathlib.Path(d)
+            gh = FakeGitHub()
+            answers = {r: gh(r) for r in (f"repos/{REPO}/pulls/73303", f"repos/{REPO}/branches/feat-cmux-next",
+                                          f"repos/{REPO}/commits/{MERGE}")}
+            self.write(d / "gh", "#!/usr/bin/env python3\nimport json, sys\n"
+                       f"answers = {json.dumps(answers)!s}\n"
+                       "assert sys.argv[1] == 'api', sys.argv\n"
+                       "print(json.dumps(answers[sys.argv[2]]))\n")
+            self.write(d / "cmux-ci", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$FLEET_LOG\"\n"
+                       f"case \"$*\" in *--app*) printf '%s' {json.dumps(FLEET_73303)}; exit 1;; esac\n"
+                       "printf 'compile check CmuxNext: passed (200 s)\\n'\n")
+            changed = d / "changed"
+            changed.write_text("\n".join(FILES_73303) + "\n")
+            env = {**os.environ, "PATH": f"{d}{os.pathsep}{os.environ['PATH']}", "FLEET_LOG": str(d / "fleet.log")}
+            done = subprocess.run([sys.executable, str(SCRIPT), "--repo", REPO, "--pr", "73303", "--head", HEAD,
+                                   "--base", "feat-cmux-next", "--changed-files", str(changed),
+                                   "--cmux-ci", str(d / "cmux-ci")],
+                                  env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+            verdict = json.loads(done.stdout.strip().splitlines()[-1])
+            self.assertEqual((verdict["verdict"], verdict["merge"]), ("fail", MERGE))
+            self.assertIn("invalid redeclaration of 'pick'", done.stderr)
+            self.assertIn(f"--ref {MERGE}", (d / "fleet.log").read_text())
+
+
+if __name__ == "__main__":
+    unittest.main()
