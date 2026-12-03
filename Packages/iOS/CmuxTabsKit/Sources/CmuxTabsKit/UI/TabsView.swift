@@ -1123,7 +1123,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
             switch entries[index] {
             case .tab(let tab):
                 StripProbe.note { log, now in
-                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.id, at: now) }
+                    // Pages are mounted under their view identity (`TabsKitTab.viewID`).
+                    if tab.id == activeID { log.cancelled() } else { log.landed(id: tab.viewID, at: now) }
                 }
                 var t = Transaction()
                 t.disablesAnimations = true
@@ -1136,7 +1137,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             case .newTab where newTabIsPage:
                 // The chip opens its menu over the tab on screen, which stays as it was; nothing
                 // is built for the landing (the menu's rows are the source's options).
-                StripProbe.shared?.keptID = activeID
+                StripProbe.shared?.keptID = activeTab?.viewID ?? activeID
                 endStripSwipe()
                 parkedOnNewTab = true
                 newTabMenuOpen = true
