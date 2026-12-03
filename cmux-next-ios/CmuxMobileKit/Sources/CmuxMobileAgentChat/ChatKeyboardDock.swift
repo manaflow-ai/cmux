@@ -141,7 +141,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         jumpVisibility = JumpToBottomVisibility(isShown: surface.showJump)
         shownIdentity = ObjectIdentifier(store)
         super.init(nibName: nil, bundle: nil)
-        list.collectionView.didLayout = { [weak self] in self?.transcriptLaidOut() }
+        list.didLayout = { [weak self] in self?.transcriptLaidOut() }
         // A tapped disclosure in a row holds its line while it opens or closes (DisclosureReveal).
         list.context.foldHold = TranscriptFoldHold(
             begin: { [weak self] in self?.holdForDisclosure() },
@@ -507,6 +507,12 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
             return
         }
         let old = scrollView.contentInset
+        let offsetBefore = scrollView.contentOffset.y
+        // The rows this pass moves on purpose (the keyboard, the first placement) are where the
+        // reader's place is kept from (PagedList's anchor).
+        defer {
+            if abs(scrollView.contentOffset.y - offsetBefore) > 0.01 || scrollView.contentInset != old { list.readerMoved() }
+        }
         // The stack's bottom moved by this much (the keyboard); its own growth is not in it.
         let stackGrowth = insetStackHeight.map { stackHeight - $0 } ?? 0
         let bottomDelta = positionedInitially ? bottom - old.bottom - stackGrowth : 0
@@ -575,6 +581,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
     func holdForDisclosure() {
         guard isViewLoaded, positionedInitially, !scrollView.isTracking else { return }
         foldHolding = true
+        // The line is held here: PagedList keeps no place of its own until the hold ends.
+        list.holdsPlace = true
         surface.following = false
         foldHoldCap?.cancel()
         // A bounded safety cap only; the animation's completion ends the hold.
@@ -605,6 +613,7 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         foldHoldCap = nil
         view.setNeedsLayout()
         UIView.performWithoutAnimation { view.layoutIfNeeded() }
+        list.holdsPlace = false
         guard !scrollView.isTracking, !scrollView.isDecelerating, surface.find?.currentMatch == nil else { return }
         // Resting on the newest row follows it again. Otherwise the view stays where the reader
         // put it: an open pushed the newest row down, or one streamed in meanwhile, and the jump
@@ -972,6 +981,8 @@ final class ChatTranscriptController: UIViewController, UIScrollViewDelegate, Ch
         } else {
             scrollView.contentOffset = target
         }
+        // The model offset is the target: the reader's place is kept from there.
+        list.readerMoved()
     }
 
     // MARK: Trace
