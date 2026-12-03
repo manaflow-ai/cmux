@@ -51,8 +51,8 @@ import os
         return helper
     }
 
-    /// Starts the one lookup of the helper now, when it has not begun (`CEFRuntime.start` begins it before Chromium
-    /// starts, beside the library's load, so ``useHelperLocation()`` knows the answer); nil with no lookup.
+    /// Starts the one lookup of the helper now, when it has not begun (``prepareHelper(engine:)`` waits for it before
+    /// Chromium starts); nil with no lookup.
     @discardableResult
     func lookUpHelper() -> Task<BrowserCaptureHelper?, Never>? {
         guard let lookup else { return nil }
@@ -63,19 +63,32 @@ import os
         return found
     }
 
-    /// Whether pages' location comes from the helper's worker (``useHelperLocation()``), for this app run.
+    /// Whether pages' location comes from the helper's worker (``prepareHelper(engine:)``), for this app run.
     private(set) var servesLocation = false
+    /// Whether pages' cameras and microphones are opened by the helper's worker (``prepareHelper(engine:)``), for
+    /// this app run.
+    private(set) var servesDevices = false
     /// Pages cmux allowed their location while the worker had not yet said whether the helper can read it
     /// (CEFPageCapture+Location.swift).
     var locationAllowances: [PageLocationAllowance] = []
 
-    /// Before Chromium starts (`CEFRuntime.initialize`, after ``foundHelper()``): pages' location comes from the
-    /// helper's worker, under the helper's own Location Services grant (§7.2), when this build has a helper and the
-    /// engine the external location API. Otherwise Chromium's own location source runs in cmux, as before.
-    func useHelperLocation() {
-        guard helper != nil, let use = shim?.useHelperLocation else { return }
-        servesLocation = use() == 1
-        if servesLocation { logger.notice("pages' location comes from the Screen Sharing helper") }
+    /// Before Chromium starts (`CEFRuntime.start`, once the library loaded): the helper's worker serves pages' location,
+    /// under the helper's own Location Services grant (§7.2), and opens their cameras and microphones, under its own
+    /// Camera and Microphone access (§7.3, §7.4), when `engine` (the loaded shim) takes captures from the helper and
+    /// this build has one. Otherwise Chromium's own location source runs in cmux and Chromium opens the devices in cmux,
+    /// as before, and the start does not look the helper up at all. Only ever turns them on: a second start's call once
+    /// Chromium runs gets 0 from the shim and leaves the answers the first one got.
+    func prepareHelper(engine: CEFShimCapture?) async {
+        guard let engine, engine.isSupported, engine.useHelperLocation != nil || engine.useHelperDevices != nil,
+              await foundHelper() != nil else { return }
+        if engine.useHelperLocation?() == 1 {
+            servesLocation = true
+            logger.notice("pages' location comes from the Screen Sharing helper")
+        }
+        if engine.useHelperDevices?() == 1 {
+            servesDevices = true
+            logger.notice("pages' cameras and microphones come from the Screen Sharing helper")
+        }
     }
 
     private enum Worker {
@@ -222,6 +235,9 @@ import os
         case "location_refused":
             // Only a refused session open carries the line's id; a watch with no session is the page's own denial.
             if body["id"] != nil { locationRefused() }
+        case "device_off":
+            // The shim's own line: the helper may not open a page's camera or microphone, or no worker ran.
+            deviceOff(body)
         default:
             // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break

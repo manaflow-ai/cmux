@@ -88,6 +88,10 @@ public nonisolated enum BrowserPromptKind: Hashable, Sendable {
     /// (`reason`): told, with System Settings one click away. Answered `.accept` (Open System Settings, or OK when
     /// the helper did not start) or `.cancel` (Not Now).
     case helperLocationOff(helper: String, reason: BrowserHelperLocationOff)
+    /// The page was allowed its camera or microphone (`device`), but the Screen Sharing helper `helper`, which opens
+    /// them, cannot (`reason`): told, with System Settings one click away. Answered `.accept` (Open System Settings,
+    /// or OK when the helper did not start) or `.cancel` (Not Now).
+    case helperDeviceOff(helper: String, device: BrowserHelperDevice, reason: BrowserHelperDeviceOff)
     /// Chromium's password manager asks to save (or, with `update`, to
     /// replace) the sign-in a person submitted (fork API 20). Answered
     /// `.accept` (Save / Update), `.deny` (never for the site) or `.cancel`

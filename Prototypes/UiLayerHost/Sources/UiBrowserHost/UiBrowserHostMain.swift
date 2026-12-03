@@ -24,6 +24,9 @@ import UiShellShootKit
             // A page's location read by the helper: the page's question and each notice.
             UiShellScene(name: "page-location", module: "CmuxNextBrowser",
                          keeping: { ScreenShareUiScene.show("page-location") }),
+            // A page's camera and microphone opened by the helper: the page's questions and each notice.
+            UiShellScene(name: "page-camera-mic", module: "CmuxNextBrowser",
+                         keeping: { ScreenShareUiScene.show("page-camera-mic") }),
         ]
         #else
         []

@@ -344,6 +344,8 @@ static void BindForkApi(const char* framework_binary) {
   CMUX_BIND(geolocation_permission, "cmux_geolocation_permission");
   CMUX_BIND(geolocation_position, "cmux_geolocation_position");
   CMUX_BIND(geolocation_error, "cmux_geolocation_error");
+  CMUX_BIND(set_external_device_handler, "cmux_set_external_device_handler");
+  CMUX_BIND(external_audio_data, "cmux_external_audio_data");
   CMUX_BIND(password_list, "cmux_password_list");
   CMUX_BIND(password_remove, "cmux_password_remove");
   CMUX_BIND(password_exception_remove, "cmux_password_exception_remove");
@@ -542,13 +544,14 @@ int cmux_shim_initialize(const char* framework_dir, const char* main_bundle_path
   for (const char* const* it = switch_list; it && *it; ++it) {
     switches.emplace_back(*it);
   }
-  // Pages' location from the helper: every Allow of a capture kind is applied once, so the next use asks
-  // the host again (and the shim mints that use's consent).
-  if (LocationInHelper()) switches.emplace_back("cmux-capture-grants-once");
+  // Pages' location, camera or microphone from the helper: every Allow of a capture kind is applied once, so the
+  // next use asks the host again (and the shim mints that use's consent).
+  if (LocationInHelper() || DevicesInHelper()) switches.emplace_back("cmux-capture-grants-once");
   CefMainArgs args(0, nullptr);
-  // The fork reads its capture and location handlers when Chromium starts.
+  // The fork reads its capture, location and device handlers when Chromium starts.
   InstallExternalCapture();
   InstallExternalLocation();
+  InstallExternalDevices();
   if (!CefInitialize(args, settings, MakeApp(std::move(switches)), nullptr)) {
     return 0;
   }
@@ -613,6 +616,7 @@ void cmux_shim_shutdown(void) {
   ForgetDownloads();
   ForgetPermissionPrompts();
   ForgetLocation();
+  ForgetDevices();
   ForgetCaptures();
   StopDeferredPageRequests();
   CefShutdown();

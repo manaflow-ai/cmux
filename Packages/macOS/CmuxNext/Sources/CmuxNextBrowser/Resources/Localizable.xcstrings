@@ -31588,13 +31588,127 @@
     "browser.screenShare.size": {
       "extractionState": "manual",
       "localizations": {
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld × %2$lld"
           }
         },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
         "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld × %2$lld"
+          }
+        },
+        "zh-Hant": {
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld × %2$lld"
@@ -31739,127 +31853,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Allow %1$@ to record the screen:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@ and choose what to share."
+            "value": "1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %1$@.\n2. Come back to %2$@ and choose what to share."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "اسمح لـ %1$@ بتسجيل الشاشة:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@ واختر ما تريد مشاركته."
+            "value": "1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %1$@.\n2. عُد إلى %2$@ واختر ما تريد مشاركته."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "Dozvolite %1$@ da snima ekran:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@ i odaberite šta želite dijeliti."
+            "value": "1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %1$@.\n2. Vratite se u %2$@ i odaberite šta želite dijeliti."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tillad %1$@ at optage skærmen:\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@, og vælg, hvad der skal deles."
+            "value": "1. Slå %1$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %2$@, og vælg, hvad der skal deles."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "Erlaube %1$@, den Bildschirm aufzunehmen:\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück und wähle aus, was geteilt werden soll."
+            "value": "1. Aktiviere %1$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %2$@ zurück und wähle aus, was geteilt werden soll."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permite que %1$@ grabe la pantalla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@ y elige qué compartir."
+            "value": "1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %1$@.\n2. Vuelve a %2$@ y elige qué compartir."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "Autorisez %1$@ à enregistrer l’écran :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@ et choisissez ce que vous voulez partager."
+            "value": "1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %1$@.\n2. Revenez dans %2$@ et choisissez ce que vous voulez partager."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "Consenti a %1$@ di registrare lo schermo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@ e scegli cosa condividere."
+            "value": "1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %1$@.\n2. Torna su %2$@ e scegli cosa condividere."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ に画面の収録を許可してください：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻り、共有するものを選びます。"
+            "value": "1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %1$@ をオンにします。\n2. %2$@ に戻り、共有するものを選びます。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "អនុញ្ញាតឱ្យ %1$@ ថតអេក្រង់៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+            "value": "1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %1$@។\n2. ត្រឡប់ទៅ %2$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@에서 화면을 녹화하도록 허용하세요.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아와 공유할 항목을 선택합니다."
+            "value": "1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %1$@을(를) 켭니다.\n2. %2$@(으)로 돌아와 공유할 항목을 선택합니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "Tillat %1$@ å ta opp skjermen:\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@, og velg hva som skal deles."
+            "value": "1. Slå på %1$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %2$@, og velg hva som skal deles."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "Zezwól %1$@ na nagrywanie ekranu:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@ i wybierz, co udostępnić."
+            "value": "1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %1$@.\n2. Wróć do %2$@ i wybierz, co udostępnić."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "Permita que o %1$@ grave a tela:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@ e escolha o que compartilhar."
+            "value": "1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %1$@.\n2. Volte ao %2$@ e escolha o que compartilhar."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "Разрешите %1$@ записывать экран:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@ и выберите, что показать."
+            "value": "1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %1$@.\n2. Вернитесь в %2$@ и выберите, что показать."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "อนุญาตให้ %1$@ บันทึกหน้าจอ:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@ แล้วเลือกสิ่งที่จะแชร์"
+            "value": "1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %1$@\n2. กลับมาที่ %2$@ แล้วเลือกสิ่งที่จะแชร์"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ uygulamasının ekranı kaydetmesine izin verin:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
+            "value": "1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %1$@ uygulamasını açın.\n2. %2$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "Дозвольте %1$@ записувати екран:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@ і виберіть, що поширити."
+            "value": "1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %1$@.\n2. Поверніться до %2$@ і виберіть, що поширити."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "Cho phép %1$@ ghi màn hình:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@ và chọn nội dung để chia sẻ."
+            "value": "1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %1$@.\n2. Quay lại %2$@ và chọn nội dung để chia sẻ."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "允许 %1$@ 录制屏幕：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@ 并选择要共享的内容。"
+            "value": "1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %1$@。\n2. 回到 %2$@ 并选择要共享的内容。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "允許 %1$@ 錄製螢幕：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@ 並選擇要分享的內容。"
+            "value": "1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %1$@。\n2. 回到 %2$@ 並選擇要分享的內容。"
           }
         }
       }
@@ -31870,127 +31984,127 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ still can’t record the screen, so %2$@ is waiting to share it:\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %3$@.\n2. Come back to %4$@ and choose what to share."
+            "value": "%1$@ still can’t record the screen.\n1. In System Settings › Privacy & Security › Screen & System Audio Recording, turn on %2$@.\n2. Come back to %3$@."
           }
         },
         "ar": {
           "stringUnit": {
             "state": "translated",
-            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة، لذا ينتظر %2$@ لمشاركتها:\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %3$@.\n2. عُد إلى %4$@ واختر ما تريد مشاركته."
+            "value": "لا يزال %1$@ غير قادر على تسجيل الشاشة.\n1. في إعدادات النظام › الخصوصية والأمن › تسجيل الشاشة وصوت النظام، شغّل %2$@.\n2. عُد إلى %3$@."
           }
         },
         "bs": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ još ne može snimati ekran, pa %2$@ čeka da ga dijeli:\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %3$@.\n2. Vratite se u %4$@ i odaberite šta želite dijeliti."
+            "value": "%1$@ još ne može snimati ekran.\n1. U Postavke sistema › Privatnost i sigurnost › Snimanje ekrana i zvuka sistema uključite %2$@.\n2. Vratite se u %3$@."
           }
         },
         "da": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kan stadig ikke optage skærmen, så %2$@ venter på at dele den:\n1. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %4$@, og vælg, hvad der skal deles."
+            "value": "%1$@ kan stadig ikke optage skærmen.\n1. Slå %2$@ til i Systemindstillinger › Anonymitet og sikkerhed › Optagelse af skærm og systemlyd.\n2. Vend tilbage til %3$@."
           }
         },
         "de": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen, daher wartet %2$@ mit dem Teilen:\n1. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %4$@ zurück und wähle aus, was geteilt werden soll."
+            "value": "%1$@ kann den Bildschirm noch nicht aufnehmen.\n1. Aktiviere %2$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Bildschirm- & Systemaudioaufnahme.\n2. Kehre zu %3$@ zurück."
           }
         },
         "es": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ todavía no puede grabar la pantalla, así que %2$@ está esperando para compartirla:\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %3$@.\n2. Vuelve a %4$@ y elige qué compartir."
+            "value": "%1$@ todavía no puede grabar la pantalla.\n1. En Ajustes del Sistema › Privacidad y seguridad › Grabación de pantalla y audio del sistema, activa %2$@.\n2. Vuelve a %3$@."
           }
         },
         "fr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ne peut toujours pas enregistrer l’écran, donc %2$@ attend pour le partager :\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %3$@.\n2. Revenez dans %4$@ et choisissez ce que vous voulez partager."
+            "value": "%1$@ ne peut toujours pas enregistrer l’écran.\n1. Dans Réglages Système › Confidentialité et sécurité › Enregistrement de l’écran et de l’audio du système, activez %2$@.\n2. Revenez dans %3$@."
           }
         },
         "it": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ non può ancora registrare lo schermo, quindi %2$@ è in attesa di condividerlo:\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %3$@.\n2. Torna su %4$@ e scegli cosa condividere."
+            "value": "%1$@ non può ancora registrare lo schermo.\n1. In Impostazioni di Sistema › Privacy e sicurezza › Registrazione schermo e audio di sistema, attiva %2$@.\n2. Torna su %3$@."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ はまだ画面を収録できないため、%2$@ は共有を待っています：\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %3$@ をオンにします。\n2. %4$@ に戻り、共有するものを選びます。"
+            "value": "%1$@ はまだ画面を収録できません。\n1. システム設定 › プライバシーとセキュリティ › 画面収録とシステムオーディオ録音 で %2$@ をオンにします。\n2. %3$@ に戻ります。"
           }
         },
         "km": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន ដូច្នេះ %2$@ កំពុងរង់ចាំចែករំលែកវា៖\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %3$@។\n2. ត្រឡប់ទៅ %4$@ វិញ ហើយជ្រើសរើសអ្វីដែលត្រូវចែករំលែក។"
+            "value": "%1$@ នៅតែមិនអាចថតអេក្រង់បាន។\n1. នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › ការថតអេក្រង់ និងសំឡេងប្រព័ន្ធ សូមបើក %2$@។\n2. ត្រឡប់ទៅ %3$@ វិញ។"
           }
         },
         "ko": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@에서 아직 화면을 녹화할 수 없어 %2$@이(가) 공유를 기다리고 있습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %3$@을(를) 켭니다.\n2. %4$@(으)로 돌아와 공유할 항목을 선택합니다."
+            "value": "%1$@에서 아직 화면을 녹화할 수 없습니다.\n1. 시스템 설정 › 개인정보 보호 및 보안 › 화면 및 시스템 오디오 녹음에서 %2$@을(를) 켭니다.\n2. %3$@(으)로 돌아옵니다."
           }
         },
         "nb": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ kan fortsatt ikke ta opp skjermen, så %2$@ venter på å dele den:\n1. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %4$@, og velg hva som skal deles."
+            "value": "%1$@ kan fortsatt ikke ta opp skjermen.\n1. Slå på %2$@ i Systeminnstillinger › Personvern og sikkerhet › Skjerm- og systemlydopptak.\n2. Gå tilbake til %3$@."
           }
         },
         "pl": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ nadal nie może nagrywać ekranu, więc %2$@ czeka z jego udostępnieniem:\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %3$@.\n2. Wróć do %4$@ i wybierz, co udostępnić."
+            "value": "%1$@ nadal nie może nagrywać ekranu.\n1. W: Ustawienia systemowe › Prywatność i ochrona › Nagrywanie ekranu i dźwięku systemowego włącz %2$@.\n2. Wróć do %3$@."
           }
         },
         "pt-BR": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ainda não pode gravar a tela, então %2$@ está aguardando para compartilhá-la:\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %3$@.\n2. Volte ao %4$@ e escolha o que compartilhar."
+            "value": "%1$@ ainda não pode gravar a tela.\n1. Em Ajustes do Sistema › Privacidade e Segurança › Gravação de Tela e Áudio do Sistema, ative o %2$@.\n2. Volte ao %3$@."
           }
         },
         "ru": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ всё ещё не может записывать экран, поэтому %2$@ ждёт, чтобы его показать:\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %3$@.\n2. Вернитесь в %4$@ и выберите, что показать."
+            "value": "%1$@ всё ещё не может записывать экран.\n1. В разделе Системные настройки › Конфиденциальность и безопасность › Запись экрана и системного аудио включите %2$@.\n2. Вернитесь в %3$@."
           }
         },
         "th": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้ %2$@ จึงรอที่จะแชร์:\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %3$@\n2. กลับมาที่ %4$@ แล้วเลือกสิ่งที่จะแชร์"
+            "value": "%1$@ ยังบันทึกหน้าจอไม่ได้\n1. ใน การตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › การบันทึกหน้าจอและเสียงระบบ ให้เปิด %2$@\n2. กลับมาที่ %3$@"
           }
         },
         "tr": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ hâlâ ekranı kaydedemiyor, bu yüzden %2$@ paylaşmak için bekliyor:\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %3$@ uygulamasını açın.\n2. %4$@ uygulamasına dönün ve neyin paylaşılacağını seçin."
+            "value": "%1$@ hâlâ ekranı kaydedemiyor.\n1. Sistem Ayarları › Gizlilik ve Güvenlik › Ekran ve Sistem Sesi Kaydı bölümünde %2$@ uygulamasını açın.\n2. %3$@ uygulamasına dönün."
           }
         },
         "uk": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ досі не може записувати екран, тому %2$@ чекає, щоб його поширити:\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %3$@.\n2. Поверніться до %4$@ і виберіть, що поширити."
+            "value": "%1$@ досі не може записувати екран.\n1. У розділі Системні параметри › Приватність і безпека › Записування екрана й системного аудіо увімкніть %2$@.\n2. Поверніться до %3$@."
           }
         },
         "vi": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ vẫn chưa thể ghi màn hình, nên %2$@ đang chờ để chia sẻ:\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %3$@.\n2. Quay lại %4$@ và chọn nội dung để chia sẻ."
+            "value": "%1$@ vẫn chưa thể ghi màn hình.\n1. Trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Ghi màn hình & âm thanh hệ thống, hãy bật %2$@.\n2. Quay lại %3$@."
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 仍无法录制屏幕，因此 %2$@ 正在等待共享：\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %3$@。\n2. 回到 %4$@ 并选择要共享的内容。"
+            "value": "%1$@ 仍无法录制屏幕。\n1. 在“系统设置 › 隐私与安全性 › 录屏与系统录音”中打开 %2$@。\n2. 回到 %3$@。"
           }
         },
         "zh-Hant": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$@ 仍無法錄製螢幕，因此 %2$@ 正在等待分享：\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %3$@。\n2. 回到 %4$@ 並選擇要分享的內容。"
+            "value": "%1$@ 仍無法錄製螢幕。\n1. 在「系統設定 › 隱私權與安全性 › 螢幕與系統錄音」中開啟 %2$@。\n2. 回到 %3$@。"
           }
         }
       }
@@ -32646,6 +32760,792 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 無法使用你的位置：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera: Camera access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Camera."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا: الوصول إلى الكاميرا متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الكاميرا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru: pristup kameri je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Kamera."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera: Kameraadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Kamera."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera nicht verwenden: Der Kamerazugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Kamera."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara: el acceso a la cámara está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Cámara."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra : l’accès à la caméra est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Caméra."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera: l’accesso alla fotocamera è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Fotocamera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラを使用できません: %2$@ のカメラへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › カメラ で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ារបស់អ្នកបានទេ៖ ការចូលប្រើកាមេរ៉ាត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › កាមេរ៉ា។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라를 사용할 수 없습니다: %2$@의 카메라 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 카메라에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet ditt: Kameratilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Kamera."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery: dostęp do kamery jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Kamera."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera: o acesso à câmera está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Câmera."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру: доступ к камере для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Камера."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องของคุณไม่ได้: การเข้าถึงกล้องปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › กล้อง"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı kullanamıyor: %2$@ için kamera erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Kamera bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру: доступ до камери для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Камера."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera của bạn: Quyền truy cập camera đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Camera."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头：%2$@ 的摄像头访问权限已关闭。请在“系统设置 › 隐私与安全性 › 摄像头”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機：%2$@ 的相機取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 相機」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperMicrophoneDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your microphone: Microphone access is off for %2$@. Turn on %3$@ in System Settings › Privacy & Security › Microphone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الميكروفون: الوصول إلى الميكروفون متوقف لـ %2$@. شغّل %3$@ في إعدادات النظام › الخصوصية والأمن › الميكروفون."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vaš mikrofon: pristup mikrofonu je isključen za %2$@. Uključite %3$@ u Postavke sistema › Privatnost i sigurnost › Mikrofon."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din mikrofon: Mikrofonadgang er slået fra for %2$@. Slå %3$@ til i Systemindstillinger › Anonymitet og sikkerhed › Mikrofon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann dein Mikrofon nicht verwenden: Der Mikrofonzugriff ist für %2$@ deaktiviert. Aktiviere %3$@ unter Systemeinstellungen › Datenschutz & Sicherheit › Mikrofon."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu micrófono: el acceso al micrófono está desactivado para %2$@. Activa %3$@ en Ajustes del Sistema › Privacidad y seguridad › Micrófono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre micro : l’accès au micro est désactivé pour %2$@. Activez %3$@ dans Réglages Système › Confidentialité et sécurité › Micro."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare il microfono: l’accesso al microfono è disattivato per %2$@. Attiva %3$@ in Impostazioni di Sistema › Privacy e sicurezza › Microfono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はマイクを使用できません: %2$@ のマイクへのアクセスがオフになっています。システム設定 › プライバシーとセキュリティ › マイク で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ការចូលប្រើមីក្រូហ្វូនត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព › មីក្រូហ្វូន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 마이크를 사용할 수 없습니다: %2$@의 마이크 접근이 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안 › 마이크에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke mikrofonen din: Mikrofontilgang er slått av for %2$@. Slå på %3$@ i Systeminnstillinger › Personvern og sikkerhet › Mikrofon."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć mikrofonu: dostęp do mikrofonu jest wyłączony dla %2$@. Włącz %3$@ w Ustawieniach systemowych › Prywatność i ochrona › Mikrofon."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar seu microfone: o acesso ao microfone está desativado para %2$@. Ative %3$@ em Ajustes do Sistema › Privacidade e Segurança › Microfone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать микрофон: доступ к микрофону для %2$@ выключен. Включите %3$@ в Системных настройках › Конфиденциальность и безопасность › Микрофон."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ไมโครโฟนของคุณไม่ได้: การเข้าถึงไมโครโฟนปิดอยู่สำหรับ %2$@ เปิด %3$@ ในการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย › ไมโครโฟน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ mikrofonunuzu kullanamıyor: %2$@ için mikrofon erişimi kapalı. Sistem Ayarları › Gizlilik ve Güvenlik › Mikrofon bölümünde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати мікрофон: доступ до мікрофона для %2$@ вимкнено. Увімкніть %3$@ у Системних параметрах › Приватність і безпека › Мікрофон."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng micrô của bạn: Quyền truy cập micrô đang tắt cho %2$@. Bật %3$@ trong Cài đặt hệ thống › Quyền riêng tư & Bảo mật › Micrô."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的麦克风：%2$@ 的麦克风访问权限已关闭。请在“系统设置 › 隐私与安全性 › 麦克风”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的麥克風：%2$@ 的麥克風取用權限已關閉。請在「系統設定 › 隱私權與安全性 › 麥克風」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraAndMicrophoneDenied": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera and microphone: both are off for %2$@. Turn on %3$@ under Camera and Microphone in System Settings › Privacy & Security."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: كلاهما متوقف لـ %2$@. شغّل %3$@ ضمن الكاميرا والميكروفون في إعدادات النظام › الخصوصية والأمن."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: oboje je isključeno za %2$@. Uključite %3$@ pod Kamera i Mikrofon u Postavke sistema › Privatnost i sigurnost."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: Begge er slået fra for %2$@. Slå %3$@ til under Kamera og Mikrofon i Systemindstillinger › Anonymitet og sikkerhed."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: Beides ist für %2$@ deaktiviert. Aktiviere %3$@ unter „Kamera“ und „Mikrofon“ in Systemeinstellungen › Datenschutz & Sicherheit."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara ni tu micrófono: ambos están desactivados para %2$@. Activa %3$@ en Cámara y Micrófono, en Ajustes del Sistema › Privacidad y seguridad."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : les deux sont désactivés pour %2$@. Activez %3$@ sous Caméra et Micro, dans Réglages Système › Confidentialité et sécurité."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera e il microfono: entrambi sono disattivati per %2$@. Attiva %3$@ in Fotocamera e Microfono, in Impostazioni di Sistema › Privacy e sicurezza."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラとマイクを使用できません: %2$@ ではどちらもオフになっています。システム設定 › プライバシーとセキュリティ の「カメラ」と「マイク」で %3$@ をオンにしてください。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ ទាំងពីរត្រូវបានបិទសម្រាប់ %2$@។ បើក %3$@ នៅក្រោម កាមេរ៉ា និង មីក្រូហ្វូន ក្នុង ការកំណត់ប្រព័ន្ធ › ឯកជនភាព និងសុវត្ថិភាព។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다: %2$@에 대해 둘 다 꺼져 있습니다. 시스템 설정 › 개인정보 보호 및 보안의 카메라와 마이크에서 %3$@을(를) 켜세요."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: Begge er slått av for %2$@. Slå på %3$@ under Kamera og Mikrofon i Systeminnstillinger › Personvern og sikkerhet."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery ani mikrofonu: dostęp do obu jest wyłączony dla %2$@. Włącz %3$@ w sekcjach Kamera i Mikrofon w Ustawieniach systemowych › Prywatność i ochrona."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera e seu microfone: ambos estão desativados para %2$@. Ative %3$@ em Câmera e Microfone, em Ajustes do Sistema › Privacidade e Segurança."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру и микрофон: для %2$@ они выключены. Включите %3$@ в разделах «Камера» и «Микрофон» в Системных настройках › Конфиденциальность и безопасность."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: ทั้งสองปิดอยู่สำหรับ %2$@ เปิด %3$@ ในส่วนกล้องและไมโครโฟนของการตั้งค่าระบบ › ความเป็นส่วนตัวและความปลอดภัย"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ için ikisi de kapalı. Sistem Ayarları › Gizlilik ve Güvenlik altındaki Kamera ve Mikrofon bölümlerinde %3$@ seçeneğini açın."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру й мікрофон: для %2$@ їх вимкнено. Увімкніть %3$@ у розділах «Камера» і «Мікрофон» у Системних параметрах › Приватність і безпека."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera và micrô của bạn: Cả hai đang tắt cho %2$@. Bật %3$@ trong mục Camera và Micrô của Cài đặt hệ thống › Quyền riêng tư & Bảo mật."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 的这两项权限均已关闭。请在“系统设置 › 隐私与安全性”的“摄像头”和“麦克风”中打开 %3$@。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 的這兩項權限皆已關閉。請在「系統設定 › 隱私權與安全性」的「相機」和「麥克風」中開啟 %3$@。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ារបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet ditt: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperMicrophoneNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your microphone: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الميكروفون: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vaš mikrofon: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge din mikrofon: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann dein Mikrofon nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu micrófono: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre micro : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare il microfono: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はマイクを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើមីក្រូហ្វូនរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 마이크를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke mikrofonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć mikrofonu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar seu microfone: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать микрофон: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้ไมโครโฟนของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ mikrofonunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати мікрофон: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng micrô của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的麦克风：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的麥克風：%2$@ 未能啟動。"
+          }
+        }
+      }
+    },
+    "browser.devices.helperCameraAndMicrophoneNotRunning": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ can’t use your camera and microphone: %2$@ didn’t start."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لا يمكن لـ %1$@ استخدام الكاميرا والميكروفون: لم يبدأ %2$@."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne može koristiti vašu kameru i mikrofon: %2$@ se nije pokrenuo."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruge dit kamera og din mikrofon: %2$@ startede ikke."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kann deine Kamera und dein Mikrofon nicht verwenden: %2$@ wurde nicht gestartet."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ no puede usar tu cámara ni tu micrófono: %2$@ no se inició."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ne peut pas utiliser votre caméra et votre micro : %2$@ n’a pas démarré."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ non può usare la fotocamera e il microfono: %2$@ non si è avviato."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ はカメラとマイクを使用できません：%2$@ が起動しませんでした。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ មិនអាចប្រើកាមេរ៉ា និងមីក្រូហ្វូនរបស់អ្នកបានទេ៖ %2$@ មិនបានចាប់ផ្ដើម។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@에서 카메라와 마이크를 사용할 수 없습니다. %2$@이(가) 시작되지 않았습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kan ikke bruke kameraet og mikrofonen din: %2$@ startet ikke."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ nie może użyć kamery ani mikrofonu: %2$@ nie uruchomił się."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ não pode usar sua câmera e seu microfone: o %2$@ não iniciou."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не может использовать камеру и микрофон: %2$@ не запустился."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ ใช้กล้องและไมโครโฟนของคุณไม่ได้: %2$@ ไม่ได้เริ่มทำงาน"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ kameranızı ve mikrofonunuzu kullanamıyor: %2$@ başlamadı."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ не може використовувати камеру й мікрофон: %2$@ не запустився."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ không thể dùng camera và micrô của bạn: %2$@ chưa khởi động."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 无法使用你的摄像头和麦克风：%2$@ 未能启动。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 無法使用你的相機和麥克風：%2$@ 未能啟動。"
           }
         }
       }

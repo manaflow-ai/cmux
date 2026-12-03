@@ -1,6 +1,138 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "NSCameraUsageDescription": {
+      "comment": "The Screen Sharing helper's Camera prompt: macOS shows it when a web page in cmux that the person allowed starts the camera (plans/cmux-next/browser-permissions-shared-helper.md §7.3).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web pages you allow in cmux can use your camera."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لصفحات الويب التي تسمح لها في cmux استخدام الكاميرا."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web stranice kojima dozvolite u cmuxu mogu koristiti vašu kameru."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Websider, du giver tilladelse i cmux, kan bruge dit kamera."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Webseiten, denen du es in cmux erlaubst, können deine Kamera verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las páginas web a las que des permiso en cmux pueden usar tu cámara."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les pages web que vous autorisez dans cmux peuvent utiliser votre caméra."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le pagine web a cui dai il permesso in cmux possono usare la tua fotocamera."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux で許可したウェブページは、あなたのカメラを使用できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "គេហទំព័រដែលអ្នកអនុញ្ញាតនៅក្នុង cmux អាចប្រើកាមេរ៉ារបស់អ្នកបាន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux에서 허용한 웹 페이지는 사용자의 카메라를 사용할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nettsider du gir tillatelse i cmux, kan bruke kameraet ditt."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strony internetowe, na które zezwolisz w cmux, mogą używać Twojej kamery."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As páginas da web que você permitir no cmux podem usar sua câmera."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Веб-страницы, которым вы разрешите это в cmux, смогут использовать вашу камеру."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าเว็บที่คุณอนุญาตใน cmux สามารถใช้กล้องของคุณได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux’ta izin verdiğiniz web sayfaları kameranızı kullanabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вебсторінки, яким ви дозволите це в cmux, зможуть використовувати вашу камеру."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các trang web bạn cho phép trong cmux có thể dùng camera của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 cmux 中允许的网页可以使用你的摄像头。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 cmux 中允許的網頁可以使用你的相機。"
+          }
+        }
+      }
+    },
     "NSLocationUsageDescription": {
       "comment": "The Screen Sharing helper's Location Services prompt: macOS shows it when a web page in cmux that the person allowed asks for their location (plans/cmux-next/browser-permissions-shared-helper.md §7.2).",
       "extractionState": "manual",
@@ -261,6 +393,138 @@
           "stringUnit": {
             "state": "translated",
             "value": "你在 cmux 中允許的網頁可以使用你的位置。"
+          }
+        }
+      }
+    },
+    "NSMicrophoneUsageDescription": {
+      "comment": "The Screen Sharing helper's Microphone prompt: macOS shows it when a web page in cmux that the person allowed starts the microphone (plans/cmux-next/browser-permissions-shared-helper.md §7.4).",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web pages you allow in cmux can use your microphone."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "يمكن لصفحات الويب التي تسمح لها في cmux استخدام الميكروفون."
+          }
+        },
+        "bs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Web stranice kojima dozvolite u cmuxu mogu koristiti vaš mikrofon."
+          }
+        },
+        "da": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Websider, du giver tilladelse i cmux, kan bruge din mikrofon."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Webseiten, denen du es in cmux erlaubst, können dein Mikrofon verwenden."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Las páginas web a las que des permiso en cmux pueden usar tu micrófono."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Les pages web que vous autorisez dans cmux peuvent utiliser votre micro."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Le pagine web a cui dai il permesso in cmux possono usare il tuo microfono."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux で許可したウェブページは、あなたのマイクを使用できます。"
+          }
+        },
+        "km": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "គេហទំព័រដែលអ្នកអនុញ្ញាតនៅក្នុង cmux អាចប្រើមីក្រូហ្វូនរបស់អ្នកបាន។"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux에서 허용한 웹 페이지는 사용자의 마이크를 사용할 수 있습니다."
+          }
+        },
+        "nb": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nettsider du gir tillatelse i cmux, kan bruke mikrofonen din."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strony internetowe, na które zezwolisz w cmux, mogą używać Twojego mikrofonu."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "As páginas da web que você permitir no cmux podem usar seu microfone."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Веб-страницы, которым вы разрешите это в cmux, смогут использовать ваш микрофон."
+          }
+        },
+        "th": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "หน้าเว็บที่คุณอนุญาตใน cmux สามารถใช้ไมโครโฟนของคุณได้"
+          }
+        },
+        "tr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "cmux’ta izin verdiğiniz web sayfaları mikrofonunuzu kullanabilir."
+          }
+        },
+        "uk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Вебсторінки, яким ви дозволите це в cmux, зможуть використовувати ваш мікрофон."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Các trang web bạn cho phép trong cmux có thể dùng micrô của bạn."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 cmux 中允许的网页可以使用你的麦克风。"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你在 cmux 中允許的網頁可以使用你的麥克風。"
           }
         }
       }

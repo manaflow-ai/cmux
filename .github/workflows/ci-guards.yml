@@ -191,6 +191,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
 
+      - name: A local clone of the step checkout keeps its promisor, and a full checkout passes through
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
+
       - name: Validate that every git fetch skips submodule pins
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_fetch_no_recurse_submodules.py

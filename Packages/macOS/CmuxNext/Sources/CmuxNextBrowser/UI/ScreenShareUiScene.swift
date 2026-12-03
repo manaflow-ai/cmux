@@ -3,9 +3,9 @@ public import AppKit
 import CmuxNextDesign
 
 /// DEBUG ONLY: the UI shell's Screen Sharing helper scenes (Prototypes/UiLayerHost `cmux-ui-browser --shoot DIR --scene
-/// screen-share-picker,screen-share-grant,page-location`): every state of the screen-share picker, of the helper's
-/// grant notice, and of a page's location read by the helper, in the real prompt bar (``PromptBarView``), one window
-/// per state, captioned.
+/// screen-share-picker,screen-share-grant,page-location,page-camera-mic`): every state of the screen-share picker, of
+/// the helper's grant notice, of a page's location read by the helper and of a page's camera and microphone opened by
+/// it, in the real prompt bar (``PromptBarView``), one window per state, captioned.
 @MainActor
 public struct ScreenShareUiScene {
     public init() {}
@@ -13,13 +13,14 @@ public struct ScreenShareUiScene {
     static let helper = "cmux NIGHTLY Helper"
     static let origin = "meet.example.com"
 
-    /// Opens the scene `name`'s windows (`screen-share-picker`, `screen-share-grant`, `page-location`) and returns
-    /// what the caller keeps alive for the shot.
+    /// Opens the scene `name`'s windows (`screen-share-picker`, `screen-share-grant`, `page-location`,
+    /// `page-camera-mic`) and returns what the caller keeps alive for the shot.
     public static func show(_ name: String) -> [AnyObject] {
         switch name {
         case "screen-share-picker": picker()
         case "screen-share-grant": grant()
         case "page-location": location()
+        case "page-camera-mic": cameraAndMicrophone()
         default: []
         }
     }
@@ -49,11 +50,35 @@ public struct ScreenShareUiScene {
     /// A page's location: cmux's question (unchanged), then each notice the helper's worker can lead to.
     private static func location() -> [AnyObject] {
         [
-            open("The page asks", .permission(.location), origin: mapsOrigin),
-            open("Location Services off for the helper", .helperLocationOff(helper: helper, reason: .denied), origin: mapsOrigin),
-            open("Location Services off on this Mac", .helperLocationOff(helper: helper, reason: .servicesOff), origin: mapsOrigin),
-            open("The helper did not start", .helperLocationOff(helper: helper, reason: .notRunning), origin: mapsOrigin),
+            open("The page asks", .permission(.location), origin: mapsOrigin, title: "Location"),
+            open("Location Services off for the helper", .helperLocationOff(helper: helper, reason: .denied), origin: mapsOrigin,
+                 title: "Location"),
+            open("Location Services off on this Mac", .helperLocationOff(helper: helper, reason: .servicesOff), origin: mapsOrigin,
+                 title: "Location"),
+            open("The helper did not start", .helperLocationOff(helper: helper, reason: .notRunning), origin: mapsOrigin,
+                 title: "Location"),
         ]
+    }
+
+    /// A page's camera and microphone: cmux's question (unchanged), then each notice the helper's worker can lead to,
+    /// for the camera, the microphone and both.
+    private static func cameraAndMicrophone() -> [AnyObject] {
+        let title = "Camera and microphone"
+        var windows: [AnyObject] = [
+            open("The page asks for the camera", .permission(.camera), title: title),
+            open("The page asks for the microphone", .permission(.microphone), title: title),
+            open("The page asks for both", .permission(.cameraAndMicrophone), title: title),
+        ]
+        let devices: [(String, BrowserHelperDevice)] = [("Camera", .camera), ("Microphone", .microphone),
+                                                        ("Camera and microphone", .cameraAndMicrophone)]
+        for (name, device) in devices {
+            windows.append(open("\(name) off for the helper", .helperDeviceOff(helper: helper, device: device, reason: .denied), title: title))
+        }
+        for (name, device) in devices {
+            windows.append(open("\(name): the helper did not start", .helperDeviceOff(helper: helper, device: device, reason: .notRunning),
+                                title: title))
+        }
+        return windows
     }
 
     static let mapsOrigin = "maps.example.com"
@@ -73,7 +98,8 @@ public struct ScreenShareUiScene {
         return list
     }()
 
-    private static func open(_ caption: String, _ kind: BrowserPromptKind, origin: String = ScreenShareUiScene.origin) -> NSWindow {
+    private static func open(_ caption: String, _ kind: BrowserPromptKind, origin: String = ScreenShareUiScene.origin,
+                             title: String = "Screen share") -> NSWindow {
         let content = SceneBackdrop()
         let label = content.caption
         label.stringValue = caption
@@ -94,7 +120,7 @@ public struct ScreenShareUiScene {
             bar.bottomAnchor.constraint(equalTo: content.bottomAnchor, constant: -inset),
         ])
         let window = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: false)
-        window.title = "\(origin == mapsOrigin ? "Location" : "Screen share"): \(caption)"
+        window.title = "\(title): \(caption)"
         window.isReleasedWhenClosed = false
         window.contentView = content
         content.layoutSubtreeIfNeeded()

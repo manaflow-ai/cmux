@@ -35,7 +35,7 @@ public final class BrowserPrompt: Identifiable {
         // A tab closed without asking (quit, a replaced page) leaves the page.
         case .beforeUnload: .accept
         case .confirm, .textInput, .credentials, .openExternalApp, .noAppForScheme, .systemCaptureOff, .helperCaptureOff,
-             .helperLocationOff, .savePassword, .verificationOffer: .cancel
+             .helperLocationOff, .helperDeviceOff, .savePassword, .verificationOffer: .cancel
         }
     }
 }
