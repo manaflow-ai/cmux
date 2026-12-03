@@ -1416,7 +1416,7 @@ jobs:
     name: ObjC selector probe (Mac)
     needs: [action-areas]
     if: >-
-      ${{ !cancelled() && needs.action-areas.outputs.objc_probe == 'true' }}
+      ${{ !cancelled() && needs.action-areas.outputs.objc_probe == 'true' && !(github.event_name == 'push' && github.event.head_commit.author.name == 'github-actions[bot]' && (startsWith(github.event.head_commit.message, 'chore(next): base autofix at ') || startsWith(github.event.head_commit.message, 'chore(next): pin GhosttyKit for ghostty '))) }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || (vars.CI_BLACKSMITH_MACOS != 'on' && (vars.CI_SIDE_LANE_LABELS != '' && fromJSON(vars.CI_SIDE_LANE_LABELS) || vars.CI_SIDE_LANE_RUNNER) || vars.MACOS_RUNNER_26 || fromJSON(vars.RUNNER_POOLS).macos_26) }}
     timeout-minutes: 10
     permissions:
