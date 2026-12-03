@@ -110,6 +110,8 @@ def report(sel: dict, failed: list[str], changed: int) -> str:
              f"| changed files the map cannot place | {len(sel['unmapped'])} |",
              f"| failed in the full run | {len(failed)} |",
              f"| failed and not selected (misses) | {len(missed)} |", ""]
+    if chosen:
+        lines += ["<details><summary>Selected classes</summary>", ""] + [f"- `{k}` ({sel['why'][k]})" for k in sel["classes"][:200]] + ["", "</details>", ""]
     if sel["unmapped"]:
         lines += ["A selection would run the whole package for these:", ""] + [f"- `{u}`" for u in sel["unmapped"][:50]] + [""]
     if missed:
