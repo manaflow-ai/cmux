@@ -23,6 +23,8 @@ use serde_json::{Value, json};
 
 use crate::protocol::{AppInfo, FatalReason, FromHost};
 
+mod streams;
+
 /// The engine-neutral runtime, built from `js/src` by `js/build.ts`.
 pub static RUNTIME_JS: cmux_embed::PackedStr =
     cmux_embed::packed_str!(include_str!("../js/dist/cmux-app-runtime.js"));
@@ -144,6 +146,8 @@ struct Shared {
     subscriptions: BTreeSet<u64>,
     /// Live watches of the daemon's signals cache (`watch`), under the same cap.
     watches: BTreeSet<u64>,
+    /// Open streams (`openStream`, [`streams`]), under the same cap.
+    streams: BTreeSet<u64>,
     outbox_bytes: usize,
     /// The VM produced more messages, timers or subscriptions than allowed.
     flooded: bool,
@@ -541,8 +545,14 @@ impl AppVm {
     }
 
     pub fn event(&mut self, sub: u64, body: &Value) -> Result<(), VmError> {
+        let item = streams::before_event(&mut self.shared.borrow_mut(), sub, body);
         let args = (sub as f64, body.to_string());
-        self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args))
+        let outcome =
+            self.entry_unit("event", move |ctx| call_global::<_, ()>(ctx, "__cmuxAppEvent", args));
+        if item && outcome.is_ok() {
+            streams::after_item(&mut self.shared.borrow_mut(), sub);
+        }
+        outcome
     }
 
     /// A daemon signals cache state for watch `watch` (`__cmuxAppWatch`).
@@ -884,8 +894,9 @@ fn install_native<'js>(
                 return;
             }
             let mut shared = s.borrow_mut();
-            if shared.subscriptions.remove(&(sub as u64)) {
-                shared.push(FromHost::Unsubscribe { sub: sub as u64 }, 16);
+            let sub = sub as u64;
+            if shared.subscriptions.remove(&sub) || shared.streams.remove(&sub) {
+                shared.push(FromHost::Unsubscribe { sub }, 16);
             }
         })?,
     )?;
@@ -1062,6 +1073,7 @@ fn install_native<'js>(
             Ok(zone_json(&text(&name)?, at))
         })?,
     )?;
+    streams::install(ctx, &native, shared, gate)?;
     ctx.globals().set("__cmuxAppNative", native)?;
     Ok(())
 }
