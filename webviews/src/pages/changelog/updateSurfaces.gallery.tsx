@@ -60,6 +60,9 @@ type Props = {
   /** The notes of every build the update spans, as the card loads them from the host. */
   span?: ReleaseNotes[];
   wallpaper?: boolean;
+  /** A busy picture behind the card (high-frequency light and dark detail, like a photo): the worst
+   *  backdrop for the card's ink, light and dark (Leo 2026-11-23: transparency for background pictures). */
+  busy?: boolean;
   maxHeight?: number;
   /** The card in one theme's tokens over that theme's sidebar (Leo 2026-11-02: "why is the update
    *  thing unthemed"): a light, a dark and a custom (purple) theme. */
@@ -154,6 +157,21 @@ const lawrenceShot: UpdateHighlights = {
   ],
   moreCount: 0,
   changelog: { from: "1.0.0-nightly.4230000000001", to: "1.0.0-nightly.4241815985601" },
+};
+// Leo's card of 2026-11-23: nightly 4510943012901, its top change "Agent Chat: page traffic leaves the ...".
+const longChange: UpdateHighlights = {
+  ...base,
+  version: "1.0.0-nightly.4510943012901",
+  build: "4510943012901",
+  items: [
+    {
+      id: "page-traffic",
+      title: "Agent Chat: page traffic leaves the transport open while the page is hidden",
+      summary: null,
+      category: "fixed",
+    },
+  ],
+  moreCount: 162,
 };
 const spanData: UpdateHighlights = {
   ...base,
@@ -350,6 +368,12 @@ function doodleFontLoaded(doc: Document): boolean {
 
 // A stand-in wallpaper: a busy photo-like gradient, so the card's translucency shows.
 const wallpaper = "linear-gradient(160deg, #3b5b7a 0%, #c98b5a 45%, #e7c9a0 60%, #2f4a3a 100%)";
+// A busy picture: hard black and white detail a few pixels wide, so the worst pixel under any word is
+// pure black or pure white (the contrast floor is measured on that, not on a smooth wash).
+const busyPicture = [
+  "repeating-conic-gradient(from 0deg at 30% 40%, #000 0deg 9deg, #fff 9deg 18deg)",
+  "radial-gradient(circle at 70% 60%, #fff 0 18%, #000 18% 36%, #fff 36% 54%, #000 54% 72%)",
+].join(", ");
 
 /** A one-line composer box in the composer's material and size (the agent pane's own box needs the
     whole agent session around it): its placeholder and +, so the two surfaces compare edge to edge. */
@@ -386,9 +410,9 @@ function BlankGlassStandIn() {
       data-composer-material=""
       style={{
         boxSizing: "border-box",
-        height: "var(--composer-material-height)",
-        borderRadius: "var(--composer-material-radius)",
-        background: "var(--composer-material-tint)",
+        minHeight: "var(--composer-material-height)",
+        borderRadius: "var(--card-material-radius)",
+        background: "var(--card-material-tint)",
         boxShadow: "var(--composer-material-ring), var(--composer-material-rim)",
       }}
     />
@@ -453,6 +477,7 @@ function UpdateSurfacesGallery({
   data,
   span: notes,
   wallpaper: onWallpaper = false,
+  busy = false,
   maxHeight,
   theme,
   briefLayout,
@@ -480,6 +505,7 @@ function UpdateSurfacesGallery({
         width: width ?? (surface === "card" ? 260 : surface === "notes" ? 360 : 360),
         padding: 10,
         ...(onWallpaper ? { backgroundImage: wallpaper } : {}),
+        ...(busy ? { backgroundImage: busyPicture, backgroundBlendMode: "difference" } : {}),
         ...(theme ? themeStyle(theme) : {}),
         ...(overRows ? { position: "relative" as const, height: 420, display: "flex", alignItems: "flex-end" } : {}),
       }}
@@ -520,7 +546,7 @@ function UpdateSurfacesGallery({
                     position: "relative",
                     width: "100%",
                     // The card painted the solid surface over the rows before (a72c0fd5c542, f1d36c5f77e3).
-                    ...(overRows === "solid" ? { "--composer-material-tint": "var(--composer-material-solid)" } : {}),
+                    ...(overRows === "solid" ? { "--card-material-tint": "var(--composer-material-solid)" } : {}),
                   }
                 : undefined
           }
@@ -861,6 +887,26 @@ export default componentEntry<Props>({
     "card-maintenance": {
       note: "An update whose builds hold only internal work (CI, autofixes): Maintenance and fixes, no count.",
       props: { surface: "card", data: { ...spanData, items: [], source: "none" }, span: internalOnly },
+    },
+    "card-multiline": {
+      note: "Leo's card of 2026-11-23 (\"the fuck is a pill with 2 lines supposed to be for\"): the card is as tall as its words with the card corner (12, layout-grid cards-radius), not the one-line composer's 22 on 48, which is a capsule. The title line is \"Updated to Nightly 4510943\" and What's New; the change wraps whole on up to three lines. The x sits inside the padding on the title line, never in the corner's curve.",
+      props: { surface: "card", data: longChange, theme: "dark" },
+    },
+    "card-multiline-light": {
+      note: "The same in the light theme.",
+      props: { surface: "card", data: longChange, theme: "light" },
+    },
+    "card-busy-dark": {
+      note: "Legible over a busy picture, dark: the card's fill is 88% of the theme surface over art and over a plain window alike (design-system-decisions B1/B5), so ink holds 4.5:1 on the worst pixel under any word.",
+      props: { surface: "card", data: longChange, theme: "dark", busy: true },
+    },
+    "card-busy-light": {
+      note: "Legible over a busy picture, light.",
+      props: { surface: "card", data: longChange, theme: "light", busy: true },
+    },
+    "card-busy-purple": {
+      note: "A custom theme over a busy picture.",
+      props: { surface: "card", data: longChange, theme: "purple", busy: true },
     },
     "card-wallpaper": {
       note: "The same card on a wallpaper: the composer's material, frosting what is behind it as the composer does over art.",

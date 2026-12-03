@@ -74,22 +74,32 @@ test("the shared box is the one-line composer's height and corner (grid.md 5.1)"
   );
 });
 
-test("the Updated card paints the shared material at the composer's height", () => {
+test("the Updated card paints the shared material at its words' height with the card corner, not the composer's", () => {
   const surface = /\.wn-card\.wn-updated \{([^}]*)\}/.exec(card)?.[1] ?? "";
-  expect(surface).toContain("background: var(--composer-material-tint)");
+  expect(surface).toContain("background: var(--card-material-tint)");
   expect(surface).toContain("box-shadow: var(--composer-material-ring), var(--composer-material-rim)");
-  expect(surface).toContain("border-radius: var(--composer-material-radius)");
+  // A capsule around two lines was the pill Leo flagged (2026-11-23): the corner is the card's.
+  expect(surface).toContain("border-radius: var(--card-material-radius)");
+  expect(surface).not.toContain("--composer-material-radius");
+  expect(declaration(material, "--card-material-radius")).toContain("var(--grid-cards-radius");
+  // 88% over art and over a plain window alike (design-system-decisions B1/B5).
+  expect(declaration(material, "--card-material-tint")).toContain("88%");
   const rest = /\.wn-updated \.wn-card-rest \{([^}]*)\}/.exec(card)?.[1] ?? "";
-  expect(rest).toContain("height: var(--composer-material-height)");
+  expect(rest).toContain("min-height: var(--composer-material-height)");
+  expect(rest).not.toMatch(/(^|\s)height:/);
+  // The change wraps to three lines, never one cut line.
+  const note = /\.wn-updated \.wn-card-note \{([^}]*)\}/.exec(card)?.[1] ?? "";
+  expect(note).toContain("-webkit-line-clamp: 3");
+  expect(note).not.toContain("nowrap");
 });
 
 // Review F3 of #37615: the sidebar no longer draws a native glass under the card's page, so the
 // card with the theme's doodle decoration paints the composer's material itself too, or it has none.
 test("the doodle-decorated card wears the same material", () => {
   const surface = /\.wn-card\[data-decoration="doodle"\] \{([^}]*)\}/.exec(card)?.[1] ?? "";
-  expect(surface).toContain("background: var(--composer-material-tint)");
+  expect(surface).toContain("background: var(--card-material-tint)");
   expect(surface).toContain("box-shadow: var(--composer-material-ring), var(--composer-material-rim)");
-  expect(surface).toContain("border-radius: var(--composer-material-radius)");
+  expect(surface).toContain("border-radius: var(--card-material-radius)");
   const tsx = read("pages/changelog/UpdateSurfaces.tsx");
   const doodle = /<section[^>]*data-decoration="doodle"[^>]*>/s.exec(tsx)?.[0] ?? "";
   expect(doodle).toContain('data-composer-material=""');

@@ -60,7 +60,7 @@ final class SidebarUpdatedCardHost: NSView {
     private var pointerHover: PointerHover?
     /// The frost behind the page: the card and its open preview, at the composer's corner. Only the
     /// material: the page paints the composer's tint over it.
-    let glass = GlassPanelView(cornerRadius: LayoutGrid.composerRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
+    let glass = GlassPanelView(cornerRadius: LayoutGrid.cardsRadius) // glass-level-allow: the material only; the page paints the composer's popover-level tint over it
     /// The glass's frame for the preview height it was last laid out at.
     private(set) var glassFrame = NSRect.zero
     /// The glass's frame before a close that is still running: the preview still shows there, so the
@@ -294,9 +294,11 @@ final class SidebarUpdatedCardHost: NSView {
     static var metrics: SidebarCardMetrics { SidebarRowTokens.current.card }
     /// The x's side.
     static var closeSide: CGFloat { metrics.closeSide }
+    /// The x's gap from the card's right edge: inside the padding, so its glyph lines up with the text's inset.
+    static let xInset: CGFloat = 8
     /// The x's inset from the card's top and trailing side: in the card's corner, concentric with the glass
     /// (Lawrence 2026-11-15: the x was not concentric with the card's corner).
-    var closeInset: CGFloat { Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide).padding }
+    var closeInset: CGFloat { Self.xInset * (island?.zoom ?? 1) }
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -445,10 +447,12 @@ final class SidebarUpdatedCardHost: NSView {
     override func layout() {
         super.layout()
         layoutGlass()
-        // In the card's top trailing corner, concentric with the glass (laid out first: its corner follows the zoom).
-        let corner = Metrics.cornerControl(outerRadius: glass.cornerRadius, side: Self.closeSide), side = Self.closeSide
-        closeButton.frame = corner.topTrailingFrame(side: side, in: cardRect, flipped: true)
-        closeButton.concentricRadius = corner.childRadius
+        // Inside the card's padding on the title line, never in the corner's curve (Leo 2026-11-23: the x
+        // was jammed in the corner): `closeInset` from the side, level with the first line, rounding by the
+        // glass's corner less that inset so its hover fill follows the container (laid out first: the corner follows the zoom).
+        let side = Self.closeSide, inset = Self.xInset * (island?.zoom ?? 1)
+        closeButton.frame = CGRect(x: cardRect.maxX - inset - side, y: cardRect.minY + LayoutGrid.cardsPadding * (island?.zoom ?? 1), width: side, height: side)
+        closeButton.concentricRadius = max(0, glass.cornerRadius - inset)
     }
 
     /// The glass behind the card and its open preview, on the card's resting edge. A preview that opens
@@ -460,8 +464,8 @@ final class SidebarUpdatedCardHost: NSView {
         let tall = min(bounds.height, (height > 0 ? height : bounds.height) + preview)
         let next = NSRect(x: 0, y: anchor == .top ? 0 : bounds.height - tall, width: bounds.width, height: tall)
         glass.isHidden = card == nil || tall <= 0 || !drawn
-        // The composer's corner at the page's zoom: the page's corner grows with the interface scale.
-        glass.cornerRadius = LayoutGrid.composerRadius * (island?.zoom ?? 1)
+        // The card's corner (a card is as tall as its words, so not the one-line composer's near-capsule 22) at the page's zoom.
+        glass.cornerRadius = LayoutGrid.cardsRadius * (island?.zoom ?? 1)
         guard next != glassFrame else { return }
         defer { pointerHover?.refresh() }
         let moves = preview != glassPreview && window != nil && !glassFrame.isEmpty

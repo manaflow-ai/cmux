@@ -287,6 +287,8 @@ export function UpdatedCard({
   const summary = span ? summarizeUpdate(span, strings.language) : summarizeHighlights(readableUpdate(data));
   const top = summary.rows[0];
   const name = /^[^-]+-nightly\.\d+$/.test(data.version) ? strings.t("updates.card.nightly") : data.version;
+  // The build after the name ("Updated to Nightly 4510943"): which nightly this is, not only that one.
+  const build = /^[^-]+-nightly\.(\d+)$/.exec(data.version)?.[1]?.slice(0, 7);
   const titleKey = data.delivery === "background" ? "updates.card.updatedBehind" : "updates.card.updatedTo";
   const [before, after] = strings.format(titleKey, "\u0000").split("\u0000");
   // Every layout opens and closes on the card's curve, with the host's native glass (Leo 2026-11-08).
@@ -342,6 +344,7 @@ export function UpdatedCard({
         {name}
       </CopyVersion>
       {after}
+      {build && <span className="wn-card-build">{build}</span>}
       <span aria-live="polite">{copied && ` · ${strings.t("updates.card.copied")}`}</span>
     </div>
   );
@@ -434,7 +437,7 @@ export function UpdatedCard({
           {title}
           {/* The shipped title line is the title alone (Lawrence 2026-11-07: "Updated to ..." was cut
               to fit What's New beside it); What's New leads the open preview. */}
-          {placement === "top-right" && (
+          {(placement === "top-right" || placement === "title") && (
             <button type="button" className="wn-card-link" onClick={openWhatsNew}>
               {strings.t("changelog.page.title")}
               <span aria-hidden="true"> ↗</span>

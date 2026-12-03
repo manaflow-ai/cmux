@@ -38,6 +38,15 @@
   /* The one-line composer's box and corner (grid.md 5.1). */
   --composer-material-height: var(--grid-composer-box, 48px);
   --composer-material-radius: var(--grid-composer-radius, 12px);
+  /* A MULTI-LINE card in the composer's material (the sidebar's Updated card). The one-line box and
+     corner above are the composer's: 22 on 48 is a capsule, and a capsule around two lines is the
+     pill Leo flagged (2026-11-23). A card is as tall as its words and takes the card corner
+     (layout-grid `cards-radius`, 12; corner rule min(inner + inset, floor4(height / 3))). */
+  --card-material-radius: var(--grid-cards-radius, 12px);
+  /* Legible over a background picture: 88% of the surface (design-system-decisions B1/B5: dim ink
+     reads 4.55 light and 4.86 dark on the worst backdrop at that share), with no clearer share over
+     art, since 50% there was never measured against 4.5:1. Reduce Transparency makes it solid. */
+  --card-material-tint: color-mix(in srgb, var(--composer-material-solid) 88%, transparent);
 }
 /* Over art or a see-through window the composer is clearer: the level's art share. */
 :where(:root[data-cmux-see-through], :root[data-cmux-see-through] [data-composer-material]) {

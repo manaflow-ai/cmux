@@ -11,7 +11,7 @@ const material = readFileSync(new URL("../src/ui/glass/composerMaterial.css", im
 test("the Updated card's glass is the composer's material, mixed from the theme's surface", () => {
   const rule = /\.wn-card\.wn-updated \{([^}]*)\}/.exec(css);
   expect(rule).not.toBeNull();
-  expect(rule![1]).toContain("background: var(--composer-material-tint)");
+  expect(rule![1]).toContain("background: var(--card-material-tint)");
   const solid = /--composer-material-solid:([^;]+);/.exec(material)?.[1] ?? "";
   // Both halves (light and dark) start from the theme's surface.
   expect(solid.match(/var\(--cmux-surface-solid/g)?.length).toBe(2);

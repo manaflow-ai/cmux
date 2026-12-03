@@ -331,8 +331,8 @@
   flex-direction: column;
   padding: 0;
   overflow: hidden;
-  border-radius: var(--composer-material-radius);
-  background: var(--composer-material-tint);
+  border-radius: var(--card-material-radius);
+  background: var(--card-material-tint);
   box-shadow: var(--composer-material-ring), var(--composer-material-rim), var(--composer-material-depth);
 }
 /* A page with content under the card (the gallery over a wallpaper) frosts it as the composer does;
@@ -344,8 +344,8 @@
 /* The card with the theme's doodle decoration wears the same material: the sidebar draws no glass
    under the card's page (review F3 of #37615). Its own box and padding stay the doodle's. */
 .wn-card[data-decoration="doodle"] {
-  border-radius: var(--composer-material-radius);
-  background: var(--composer-material-tint);
+  border-radius: var(--card-material-radius);
+  background: var(--card-material-tint);
   box-shadow: var(--composer-material-ring), var(--composer-material-rim), var(--composer-material-depth);
 }
 /* The doodle card's change line keeps two lines' room (its longest; the line stops at two), so the
@@ -381,7 +381,9 @@
   flex-direction: column;
   justify-content: center;
   gap: var(--wn-gap);
-  height: var(--composer-material-height);
+  /* As tall as its words (a card of one line, two or four is one card): the composer's one-line
+     box is its floor, not its height. */
+  min-height: var(--composer-material-height);
   padding: 0 var(--wn-side);
 }
 /* The same room on all four sides of the words (Lawrence 2026-11-07, "feels like too much padding on
@@ -391,7 +393,8 @@
    of the composer's box. Lines clip only sideways, so a trimmed line's descenders still show. */
 @supports (text-box: trim-both cap alphabetic) {
   .wn-updated:not([data-placement="button"]) .wn-card-rest {
-    justify-content: space-between;
+    justify-content: center;
+    gap: calc(var(--grid-base, 4px) * 1.5);
     padding-block: var(--wn-side);
   }
   .wn-updated:not([data-placement="button"]) :is(.wn-card-head > *, .wn-card-rest > p) {
@@ -413,12 +416,16 @@
   gap: var(--grid-base, 4px);
   min-width: 0;
   /* Room for the host's x at the line's end. */
-  padding-right: calc(var(--wn-close) + var(--wn-gap));
-  white-space: nowrap;
+  /* Room for the host's x at the line's end: it sits inside the card's padding (not in the
+     corner's curve), 8 in from the edge, so the words stop a gap short of it. */
+  padding-right: calc(var(--wn-x-inset, 8px) + var(--wn-close) + var(--grid-base, 4px) - var(--wn-side));
+  flex-wrap: wrap;
+  row-gap: 0;
 }
 .wn-updated .wn-card-title {
   min-width: 0;
   padding-right: 0;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -440,12 +447,23 @@
 .wn-card-link:hover { color: var(--page-text); }
 .wn-updated[data-placement="top-right"] .wn-card-link { margin-left: auto; }
 .wn-updated .wn-card-note {
-  display: block;
+  /* The change reads whole, on up to three lines, then an ellipsis (the hover notes beside the
+     sidebar list every change). One line cut at the card's edge said nothing (Leo 2026-11-23: "the
+     fuck kind of information are you showing with a single fucking line of content?"). */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
   margin: 0;
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
   overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--page-text);
+  line-height: 1.35;
 }
+.wn-updated .wn-card-note .wn-card-area { font-weight: 600; }
+/* The build under the version name: the quiet digits after "Updated to Nightly". */
+.wn-card-build { margin-inline-start: 0.4em; color: var(--page-text-2); font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; }
 .wn-updated[data-placement="button"] .wn-card-note { margin-top: var(--wn-gap); }
 
 /* The change line while the update's notes load (UpdateSurfaces.tsx NoteLoading; Leo 2026-11-09: "it
