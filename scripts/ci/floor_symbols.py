@@ -101,7 +101,7 @@ def dyld_info(flag: str, path: str) -> str:
         # A binary without an arm64 slice (an x86_64-only helper) is not one this Mac loads.
         if "arm64" in r.stderr:
             return ""
-        raise RuntimeError(f"dyld_info {flag} {path}: {r.stderr.strip()}")
+        raise RuntimeError(f"dyld_info {flag} {path}: {(r.stderr.strip() or r.stdout.strip())[-300:]}")
     return r.stdout
 
 
@@ -252,11 +252,19 @@ def main(argv: list[str]) -> int:
             if args.write_exports:
                 return write_exports(binaries, args.write_exports, os_version)
             resolver = Snapshot(args.against) if args.against else Resolver()
-            checked, missing = 0, []
+            checked, missing, unreadable = 0, [], []
             for path in binaries:
-                n, m = check_binary(path, resolver)
+                # One binary this dyld_info cannot read (macOS 27's says "mis-aligned LINKEDIT string pool" of the
+                # screen-sharing helper that macOS 26's reads) is named and skipped; the rest are still checked.
+                try:
+                    n, m = check_binary(path, resolver)
+                except RuntimeError as e:
+                    unreadable.append({"binary": path, "why": str(e).splitlines()[-1].strip() if str(e).strip() else ""})
+                    continue
                 checked += n
                 missing += m
+            if binaries and len(unreadable) == len(binaries):
+                raise RuntimeError(f"dyld_info read none of the {len(binaries)} binaries")
         except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError) as e:
             print(f"floor symbols: cannot-run: {e}", file=sys.stderr)
             return 2
@@ -264,13 +272,15 @@ def main(argv: list[str]) -> int:
             if mounted:
                 subprocess.run(["hdiutil", "detach", "-force", mounted], capture_output=True, timeout=120)
     names = demangle(sorted({m["symbol"] for m in missing}))
+    for u in unreadable:
+        u["binary"] = os.path.relpath(u["binary"], app)
     for m in missing:
         m["demangled"] = names.get(m["symbol"], "")
         m["binary"] = os.path.relpath(m["binary"], app)
     against = f"{resolver.os} (record {os.path.basename(args.against)}, Swift imports)" if args.against else os_version
     unknown = sorted(resolver.unknown) if args.against else []
     result = {"os": against, "binaries": len(binaries), "imports_checked": checked, "missing": missing,
-              "not_in_record": unknown}
+              "not_in_record": unknown, "unreadable": unreadable}
     if args.json:
         with open(args.json, "w") as f:
             json.dump(result, f, indent=2)
@@ -281,6 +291,8 @@ def main(argv: list[str]) -> int:
               f"({m['why']}), imported by {m['binary']}")
     for dylib in unknown:
         print(f"  not in the record (not checked): {dylib}")
+    for u in unreadable:
+        print(f"  unreadable here (not checked): {u['binary']}: {u['why']}")
     if missing:
         print("A strong import this macOS lacks: the app dies at launch here (dyld: Symbol not found). Guard the call "
               "with `if #available` when the SDK marks it, or use an API this macOS has (cmux#72783).")
