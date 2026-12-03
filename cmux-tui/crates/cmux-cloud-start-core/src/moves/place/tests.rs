@@ -538,3 +538,35 @@ fn a_dropped_copy_stays_partly_copied_with_retry() {
     assert_eq!(early["failure"]["cause"], "timedOut");
     assert_eq!(early["canRetry"], true);
 }
+
+/// A Cancel never leaks the machine the move made: it is paused and kept as the chat's Retry. A
+/// machine the person named stays as it was.
+#[test]
+fn a_cancelled_move_pauses_the_machine_it_made_and_keeps_it_for_retry() {
+    let flow = begin(Cargo::default());
+    let (flow, _) = step(flow, Step::Machine, 1_200);
+    let (flow, _) = reduce(Some(flow), Event::Machine { id: "m-1".into(), fresh: true });
+    let (flow, _) = step(flow.expect("flow"), Step::Sync, 2_000);
+    assert_eq!(after_cancel(&flow), None, "no cancel yet");
+    let (flow, next) = reduce(Some(flow), Event::Cancel { at_ms: 2_500 });
+    assert_eq!(next, Next::Stop);
+    let flow = flow.expect("flow");
+    let want = AfterCancel { pause: Some("m-1".into()), retry_on: Some("m-1".into()) };
+    assert_eq!(after_cancel(&flow), Some(want.clone()));
+    assert_eq!(view(&flow, 3_000).after_cancel, Some(want));
+    // Kept as the app keeps it: the machine survives the round trip.
+    let kept: Flow = serde_json::from_value(serde_json::to_value(&flow).unwrap()).unwrap();
+    assert_eq!(kept.machine, flow.machine);
+
+    let named = begin(Cargo::default());
+    let machine = serde_json::from_str::<Event>(r#"{"event":"machine","id":"m-2","fresh":false}"#);
+    let (named, _) = reduce(Some(named), machine.expect("the app's machine event parses"));
+    let (named, _) = reduce(named, Event::Cancel { at_ms: 1_500 });
+    assert_eq!(after_cancel(&named.expect("flow")), Some(AfterCancel::default()));
+
+    // A flow kept before the field parses, with no machine.
+    let mut old = serde_json::to_value(begin(Cargo::default())).unwrap();
+    old.as_object_mut().unwrap().remove("machine");
+    let old: Flow = serde_json::from_value(old).unwrap();
+    assert_eq!(old.machine, None);
+}

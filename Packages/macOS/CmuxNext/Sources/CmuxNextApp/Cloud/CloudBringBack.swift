@@ -127,7 +127,7 @@ struct CloudBringBack {
             } catch {
                 // Cancel stopped it (the reducer's Cancelled): the chat stays on the machine, with no failure and no Retry.
                 if place.wasCancelled(session) {
-                    retries[tabID] = nil
+                    retries[tabID] = await place.endCancelled(session) { try await cloud.pauseMachine($0) }.map { .move(machineID: $0) }
                     CmuxToastCenter.shared.close(id: toastID)
                     return nil
                 }
@@ -241,7 +241,7 @@ struct CloudBringBack {
         var target = pending
         // A stop while a new target connects names this run's Retry, never that machine: nothing was copied there yet.
         if toMachine, target == nil {
-            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress) { nil } } catch let failure as Failure {
+            do { target = try await CloudMove(services: services).machine(invocation, except: entry.machineID, progress: progress, session: flow) { nil } } catch let failure as Failure {
                 throw Failure(message: failure.message, retry: again)
             }
         }

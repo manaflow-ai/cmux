@@ -264,7 +264,13 @@ impl Hub {
             // On another machine: asked through a forward of its socket, closed after.
             (Some(socket), Some(host)) => {
                 match crate::ssh_forward::Forward::open(host.trim(), socket.trim()).await {
-                    Ok(fwd) => ask_target(&fwd.local, session_id, transfer_id).await,
+                    // Not `own_socket`: the forward's end is this process's own, in the 0700
+                    // folder it just made, and may be a link to the socket rather than one (as
+                    // the move CLI's own forwards connect). Refused there, the ask answered
+                    // "cannot say" and left the chat frozen for the whole lease.
+                    Ok(fwd) => ask_connected(&fwd.local, session_id, transfer_id)
+                        .await
+                        .map_or(TargetSays::Unknown, TargetSays::landed),
                     Err(e) => {
                         tracing::warn!(session = %session_id, transfer_id, "reaching a stalled move's target: {e:#}");
                         TargetSays::Unknown
@@ -288,6 +294,11 @@ async fn ask_socket(socket: &Path, session_id: &str, transfer_id: &str) -> Optio
     if !own_socket(socket) {
         return None;
     }
+    ask_connected(socket, session_id, transfer_id).await
+}
+
+/// [`ask_socket`] at a socket this process made or checked.
+async fn ask_connected(socket: &Path, session_id: &str, transfer_id: &str) -> Option<bool> {
     let ask = async {
         let client = crate::client::Client::connect(socket).await.ok()?;
         let hello = json!({"protocolVersion": 1, "clientInfo": {"name": "acpmux-transfer-watch"}});
@@ -374,7 +385,9 @@ impl Hub {
     /// than after a lease the chat spends frozen (RFD 0063, "Nothing lives only on the VM"). A
     /// move a client was midway through copying is kept for its lease: a take-over
     /// (`acpmux daemon run --take-over`) leaves that client reading, and its copy goes on from
-    /// the offset it reached against the new daemon. A move read to its end waits for its lease.
+    /// the offset it reached against the new daemon. A move read to its end asks its target
+    /// once nothing has read from it for [`CLIENT_GONE_ASK_GRACE`], as one whose client hung
+    /// up does, and waits for its lease only when the target cannot say.
     pub(super) fn watch_transfer_after_restart(
         self: &Arc<Self>,
         session: &Arc<Session>,
@@ -394,6 +407,21 @@ impl Hub {
             {
                 return;
             }
+            // A move read to its end whose daemon restarted has no client here any more: the
+            // connection that began it died with the old daemon, so nothing would commit or
+            // abort it before its lease. Its target may have taken the chat in the moment the
+            // daemon died (a restart 300 ms into a move left the chat frozen here and live
+            // there for the whole lease, 2026-12-03): it is treated as a move whose client
+            // hung up at the restart, so the target is asked once nothing has read from it
+            // for the grace. A client of a take-over that reads on keeps it going.
+            if dir.is_dir() && fully_read(&dir) == Some(true) {
+                let gone_at = std::time::SystemTime::now();
+                while let Some(wait) =
+                    hub.end_move_of_gone_client(&session, &watch.transfer_id, gone_at).await
+                {
+                    tokio::time::sleep(wait).await;
+                }
+            }
             hub.transfer_watch(&session, &watch.transfer_id).await;
         });
     }
@@ -412,10 +440,37 @@ impl Hub {
     /// bundle under `transfers/` and frozen again here.
     pub(super) fn watch_transfers(self: &Arc<Self>) {
         self.refreeze_stopped_moves();
+        self.close_committed_moves();
         for session in self.sessions() {
             if let Some(transfer_id) = session.moving().filter(|id| names_a_move(id)) {
                 self.watch_transfer_after_restart(&session, &transfer_id);
             }
+        }
+    }
+
+    /// A move commit saves where the chat went before it closes the copy here
+    /// (`transfer_commit_with_epoch`): a daemon killed between the two comes back with the copy
+    /// marked moved away but not closed. Its close is the commit's last step, done now.
+    fn close_committed_moves(self: &Arc<Self>) {
+        if tokio::runtime::Handle::try_current().is_err() {
+            return;
+        }
+        for session in self.sessions() {
+            let Some(to) = session.read_meta(|m| m.moved_to.clone()) else { continue };
+            if session.status() == SessionStatus::Closed {
+                continue;
+            }
+            let hub = self.clone();
+            self.scope.spawn_until_cancelled("move-commit-close", async move {
+                let why = super::transfer_out::moved_close_why(
+                    &to,
+                    &session.read_meta(|m| m.name.clone()),
+                );
+                tracing::info!(session = %session.id, "a committed move's copy was not closed before a restart; it closes now");
+                if let Err(e) = hub.kill_why(&session, false, why).await {
+                    tracing::warn!(session = %session.id, "closing a committed move's copy: {}", e.message);
+                }
+            });
         }
     }
 
@@ -613,6 +668,29 @@ impl Hub {
             .map(|_| ())
     }
 
+    /// The chat comes here from another daemon while its copy here is still frozen in a move out
+    /// read to its end (a source daemon restarted after its target took the chat waits a whole
+    /// lease before asking): that move's target is asked now, so a chat that landed there counts
+    /// as moved away (its move commits) and coming back is taken, not refused as here already.
+    /// A target that did not take it ends the move here (the chat runs here, and is refused).
+    pub(in crate::hub) async fn settle_move_out_before_receive(session: &Arc<Session>) {
+        if session.status() != SessionStatus::Closed
+            || session.read_meta(|m| m.moved_to.clone()).is_some()
+        {
+            return;
+        }
+        let Some(transfer_id) = session.moving().filter(|id| names_a_move(id)) else { return };
+        let dir = transfers_dir().join(&transfer_id);
+        if fully_read(&dir) != Some(true) {
+            return;
+        }
+        let Some(hub) = session.hub_ref.get().and_then(std::sync::Weak::upgrade) else { return };
+        tracing::info!(session = %session.id, transfer_id, "the chat comes back while its move out is undecided here; its target is asked whether it took the chat");
+        if !hub.end_stalled_move(session, &transfer_id, &dir).await {
+            tracing::warn!(session = %session.id, transfer_id, "the target of the move out cannot say whether it took the chat");
+        }
+    }
+
     /// Ends a move its client left; false when only the target could tell how, and did not.
     pub(in crate::hub) async fn end_stalled_move(
         self: &Arc<Self>,
@@ -735,7 +813,21 @@ mod deleted_target_tests;
 
 #[cfg(all(test, acpmux_tests_hub))]
 mod tests {
-    use super::{marker_is_uncommitted, takeover_allowed};
+    use super::{marker_is_uncommitted, own_socket, takeover_allowed};
+
+    /// A socket path read from a move's folder is never followed through a link; only the
+    /// watch's own forward is asked without that check.
+    #[test]
+    fn a_named_socket_is_asked_only_when_it_is_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("d.sock");
+        let _listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+        let link = dir.path().join("link.sock");
+        std::os::unix::fs::symlink(&socket, &link).unwrap();
+        assert!(own_socket(&socket));
+        assert!(!own_socket(&link));
+        assert!(!own_socket(std::path::Path::new("d.sock")));
+    }
 
     #[test]
     fn marker_ahead_of_durable_epoch_is_not_resumed() {
@@ -755,5 +847,38 @@ mod tests {
         ));
         assert!(!takeover_allowed(Some(lease), Some(true), lease));
         assert!(!takeover_allowed(None, Some(false), lease));
+    }
+}
+
+impl Hub {
+    /// A person's Cancel of the move that froze `session` (`_acpmux/place_cancel`). Before the
+    /// cut-over (any file of its bundle still unread, so no target can have finished it, as the
+    /// gone client's watch reasons) the move aborts here with reason `cancelled`; its driver's
+    /// next read or commit is refused. Under [`PAGES`], so no read slips past the check.
+    /// True when it is past the cut-over (every file of its bundle read, so the target may hold
+    /// the chat already and only it can say where it is): the move runs out. False when the move
+    /// ended here, or the chat is not frozen for one.
+    pub(crate) fn cancel_unread_move(self: &Arc<Self>, session: &Arc<Session>) -> bool {
+        let Some(transfer_id) = session.moving() else { return false };
+        if !names_a_move(&transfer_id) || session.read_meta(|m| m.moved_to.clone()).is_some() {
+            return true;
+        }
+        let dir = transfers_dir().join(&transfer_id);
+        let _pages = PAGES.lock().unwrap_or_else(|e| e.into_inner());
+        // No bundle yet reads as unread: nothing of it can have reached a target.
+        if fully_read(&dir) == Some(true) {
+            return true;
+        }
+        let Some(epoch) = Self::stalled_move_epoch(session, &transfer_id, &dir) else {
+            return true;
+        };
+        match self.transfer_abort_with_epoch(session, &transfer_id, Some("cancelled"), Some(epoch))
+        {
+            Ok(_) => false,
+            Err(e) => {
+                tracing::warn!(session = %session.id, transfer_id, "a cancelled move did not end: {}", e.message);
+                session.moving().is_some()
+            }
+        }
     }
 }

@@ -153,7 +153,7 @@ struct CloudMove {
             } catch {
                 // Cancel stopped it (the reducer's Cancelled): the chat stays, with no failure and no Retry.
                 if place.wasCancelled(session) {
-                    retries[tabID] = nil
+                    retries[tabID] = await place.endCancelled(session) { try await services.cloud.pauseMachine($0) }.map { .move(machineID: $0) }
                     CmuxToastCenter.shared.close(id: toastID)
                     asks.moveEnded(tabID, failure: nil, services: services)
                     return nil
@@ -211,7 +211,7 @@ struct CloudMove {
         progress.enter(.folder) // the toast names a step from here on, not just its headline
         _ = await cli.startChatPreflight(local: folder.root) // the copy's estimate and decision (whole, first pass, seed) before any machine is picked or made; never refuses (cmux-tui sync_cli/estimate.rs)
         try place.advance(session, "machine")
-        let machine = try await self.machine(invocation, progress: progress) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
+        let machine = try await self.machine(invocation, progress: progress, session: session) { await CloudChatPick(work: services.work).read(folder: chat, tab: tab) }
         services.cloud.chatMoves.reach(tab: tab.id, machine: machine.machineID) // its sidebar row goes there now
         let name = machine.machine.title, again = CloudMoveRetries.Retry.move(machineID: machine.machineID)
         place.target(session, to: name)
@@ -352,13 +352,12 @@ struct CloudMove {
 
     /// The machine the chat moves to, connected, never `except` (the one it leaves); a new one is sized for the chat (`pick`).
     /// `progress` says which it reaches.
-    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil,
+    func machine(_ invocation: ActionInvocation, except: String? = nil, progress: CloudMoveProgress? = nil, session chat: String? = nil,
                  pick: () async -> CloudWorkPick?) async throws -> CloudMachineSession {
         let machines = services.machines
         let named = invocation["machine"]?.targetValue?.id ?? invocation["machine"]?.stringValue
         // The machine a chat leaves is never its target (an update of it names it as the machine to rerun on).
-        if let named, (named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named) != except {
-            let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named
+        if let named, case let id = named.hasPrefix("machine:") ? String(named.dropFirst("machine:".count)) : named, id != except {
             guard let session = try await services.cloud.confirm.session(id, unread: { Failure(message: $0, retry: .move(machineID: id)) }) else { throw Failure(message: CloudMoveStrings.noSuchMachine(id), retry: .move(machineID: id)) }
             progress?.reaching(session.machine)
             return try await Self.connected(session, invocation)
@@ -379,6 +378,7 @@ struct CloudMove {
             services.cloud.logger.error("cloud move: its VM did not start: \(CloudStrings.errorText(error), privacy: .public)")
             throw Failure(message: CloudMoveStrings.vmCouldNotStart(cause: cause))
         }
+        services.cloud.place.machine(chat, id: created.machineID, fresh: true)
         return try await Self.connected(created, invocation)
     }
 

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use std::process::Command;
 use std::time::Instant;
 
-fn git(dir: &Path, args: &[&str]) -> String {
+pub(super) fn git(dir: &Path, args: &[&str]) -> String {
     let out = Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "init.defaultBranch=main"])
         .args(args)
@@ -24,7 +24,7 @@ fn git(dir: &Path, args: &[&str]) -> String {
 
 /// The chat's folder: a clone of a local bare origin on branch `work`, with three uncommitted
 /// changes (one tracked edit, two untracked files).
-fn repo(scratch: &Path, cwd: &Path) {
+pub(super) fn repo(scratch: &Path, cwd: &Path) {
     let origin = scratch.join("origin.git");
     git(scratch, &["init", "--bare", origin.to_str().unwrap()]);
     git(scratch, &["clone", origin.to_str().unwrap(), cwd.to_str().unwrap()]);
@@ -42,9 +42,9 @@ fn repo(scratch: &Path, cwd: &Path) {
     std::fs::write(cwd.join("new-b.txt"), "untracked b\n").unwrap();
 }
 
-const GITHUB: &str = "https://github.com/duress/project.git";
+pub(super) const GITHUB: &str = "https://github.com/duress/project.git";
 
-fn dirty(cwd: &Path) -> Vec<String> {
+pub(super) fn dirty(cwd: &Path) -> Vec<String> {
     git(cwd, &["status", "--porcelain"]).lines().map(str::to_owned).collect()
 }
 
@@ -84,7 +84,13 @@ os.execvp('bash', ['bash', '-c', cmd])
 /// The stand-in `cmux`: `vm new --wait` answers m-fake after `vm_delay` s; `move` by `mode`:
 /// `ok`, `delay:N` (N s, then the move), `netfail:N` (N s, then the error a dropped network
 /// gives); `cloud pause-machine` ok. Each call is a line of calls.log: [unix_ms, args].
-fn fake_cmux(dir: &Path, arrive: &Path, shim: &Path, vm_delay: f64, mode: &str) -> PathBuf {
+pub(super) fn fake_cmux(
+    dir: &Path,
+    arrive: &Path,
+    shim: &Path,
+    vm_delay: f64,
+    mode: &str,
+) -> PathBuf {
     let script = format!(
         r#"#!/usr/bin/env python3
 import json, os, subprocess, sys, time
@@ -93,6 +99,11 @@ with open({log}, 'a') as f:
     f.write(json.dumps([int(time.time() * 1000), args]) + '\n')
 mode = {mode}
 if args[:3] == ['vm', 'new', '--wait']:
+    # The Cloud takes the create as it is asked: a create cut after this made its machine all
+    # the same, and the same key asked again answers that machine (`created` keeps each ask's key).
+    key = args[args.index('--idempotency-key') + 1] if '--idempotency-key' in args else ''
+    with open({log} + '.created', 'a') as f:
+        f.write(key + '\n')
     time.sleep({vm_delay})
     print(json.dumps({{"ok": True, "result": {{"machine_id": "m-fake"}}}}))
     sys.exit(0)
@@ -133,9 +144,18 @@ sys.exit(2)
     path
 }
 
+/// The create key of each `vm new` the fake was asked, in order (`''`: none).
+pub(super) fn create_keys(dir: &Path) -> Vec<String> {
+    std::fs::read_to_string(dir.join("calls.log.created"))
+        .unwrap_or_default()
+        .lines()
+        .map(str::to_owned)
+        .collect()
+}
+
 /// The fake's calls, the daemon's `--json auth token` reads aside (`hosted_mcp.rs` asks for a
 /// token on its own schedule; it is not a step of the move).
-fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
+pub(super) fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
     std::fs::read_to_string(dir.join("calls.log"))
         .unwrap_or_default()
         .lines()
@@ -144,7 +164,7 @@ fn calls(dir: &Path) -> Vec<(u64, Vec<String>)> {
         .collect()
 }
 
-fn verbs(dir: &Path) -> Vec<String> {
+pub(super) fn verbs(dir: &Path) -> Vec<String> {
     calls(dir).into_iter().map(|(_, a)| a[..2.min(a.len())].join(" ")).collect()
 }
 
@@ -199,24 +219,29 @@ fn signal(pids: &[u32], sig: &str) {
 
 /// The source machine dies: its daemon and everything under it, SIGKILL; then it starts again
 /// on the same home (the machine back, the app relaunched).
-async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
+pub(super) async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
     let pids = tree(d.child.id());
     signal(&pids, "KILL");
     let _ = d.child.wait();
     tokio::time::sleep(Duration::from_millis(500)).await;
     let path = format!("{}:{}", d.home.join("bin").display(), daemon_env::bare_path(&[]));
+    let log = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(d.home.with_extension("stderr"))
+        .expect("daemon log");
     let mut command = daemon_env::command(&d.home, daemon_env::Agents::StandIn, &[]);
     command
         .env("PATH", path)
-        .args(["daemon", "run", "--log", "warn"])
+        .args(["daemon", "run", "--log", "info"])
         .env("ACPMUX_HOME", &d.home)
         .env("ACPMUX_SOCKET", &d.socket)
         .env("ACPMUX_AGENT_HOSTS", "0")
         .env("ACPMUX_LOGIN_ENV", "0")
         .envs(vars.iter().copied())
         .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null());
+        .stdout(log.try_clone().expect("daemon log"))
+        .stderr(log);
     d.child = command.spawn().expect("respawn daemon");
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     while tokio::net::UnixStream::connect(&d.socket).await.is_err() {
@@ -227,7 +252,7 @@ async fn die_and_restart(d: &mut Daemon, vars: &[(&str, &str)]) -> Vec<u32> {
 }
 
 /// The chat's records by dir/kind, the move lines aside.
-async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
+pub(super) async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     let mut out = BTreeMap::new();
     for e in super::session_move_live::events(rpc, id).await {
         if e["kind"] == "moved" {
@@ -240,11 +265,11 @@ async fn tally(rpc: &mut Rpc, id: &str) -> BTreeMap<String, usize> {
     out
 }
 
-fn total(t: &BTreeMap<String, usize>) -> usize {
+pub(super) fn total(t: &BTreeMap<String, usize>) -> usize {
     t.values().sum()
 }
 
-async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
+pub(super) async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
     super::session_move_live::events(rpc, id)
         .await
         .into_iter()
@@ -253,7 +278,7 @@ async fn moved_lines(rpc: &mut Rpc, id: &str) -> Vec<Value> {
         .collect()
 }
 
-async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
+pub(super) async fn wait_closed(rpc: &mut Rpc, id: &str, limit: Duration) -> Option<Value> {
     let deadline = tokio::time::Instant::now() + limit;
     loop {
         let info = rpc.call("_acpmux/info", json!({"sessionId": id})).await;
@@ -515,6 +540,71 @@ async fn duress_b_offline_during_the_move() {
     assert_eq!(undo["chats"][0]["reason"], "this chat has no move to undo", "{undo}");
     let got = src.call("_acpmux/place_get", json!({"sessionId": id})).await;
     assert_eq!(got["mode"]["mode"], "auto", "after undo: {got}");
+}
+
+/// (b, death) The source dies while the move's fresh Cloud machine is being made (the create
+/// asked, its answer not back) and comes back. The machine exists but its id never reached this
+/// daemon: the restarted one asks the create again under the key it saved before asking, gets
+/// that machine, and the move lands on it. It used to end the move with the id unknown, so the
+/// machine was left running with no chat on it.
+#[tokio::test]
+async fn duress_b_source_dies_while_its_cloud_machine_starts() {
+    let n = "b-dies-creating";
+    // The create outlasts `place_set`'s own wait for an early refusal (8 s): one of 4 s was made
+    // before that call answered, so the kill below came after it and nothing was cut.
+    let mut rig = rig("bc", 14.0, "ok").await;
+    let mut src = Rpc::connect(&rig.source.socket).await;
+    let id = new_chat(&rig, &mut src).await;
+    two_turns(&mut src, &id).await;
+    let set = src
+        .call(
+            "_acpmux/place_set",
+            json!({"sessionId": id, "place": {"mode": "cloud"}, "confirm": true}),
+        )
+        .await;
+    report(n, "place_set_state", &set["state"]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while create_keys(rig.scratch.path()).is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    drop(src);
+    let vars: Vec<(String, String)> =
+        rig.source_vars().iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    let vars: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+    die_and_restart(&mut rig.source, &vars).await;
+    let mut src = Rpc::connect(&rig.source.socket).await;
+    let moved = wait_closed(&mut src, &id, Duration::from_secs(60)).await;
+    let info = src.call("_acpmux/info", json!({"sessionId": id})).await;
+    let keys = create_keys(rig.scratch.path());
+    let calls = verbs(rig.scratch.path());
+    let lines = moved_lines(&mut src, &id).await;
+    report(n, "moved_after_restart", moved.is_some());
+    report(n, "keys", json!(keys));
+    report(n, "calls", json!(calls));
+    assert!(
+        moved.is_some(),
+        "the move cut mid-create was not taken up: {info} {calls:?}\n{}",
+        place_lines(&rig.source.home)
+    );
+    // Two asks of one create: the cut one and the one that found its machine, by one key.
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert!(keys[0].starts_with("place-move-") && keys[0] == keys[1], "{keys:?}");
+    // The move ran on that machine, so nothing was left to pause, and one line says so.
+    assert!(calls.iter().any(|v| v.starts_with("move")), "{calls:?}");
+    assert!(!calls.iter().any(|v| v == "cloud pause-machine"), "{calls:?}");
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert_ne!(lines[0]["failed"], json!(true), "{lines:?}");
+}
+
+/// The daemon's `place_set` and move lines, for a failure to show what it did.
+fn place_lines(home: &Path) -> String {
+    let log = std::fs::read_to_string(home.with_extension("stderr")).unwrap_or_default();
+    let lines: Vec<&str> = log
+        .lines()
+        .filter(|l| l.contains("place") || l.contains("move") || l.contains("WARN"))
+        .collect();
+    lines[lines.len().saturating_sub(30)..].join("\n")
 }
 
 /// (b, death) The source dies 2 s into the move (power off, the app killed) and comes back.
