@@ -157,6 +157,22 @@ final class RemoteTmuxControlConnection {
     var windowTitleRowPlacements: [Int: RemoteTmuxPaneTitleRowPlacement] = [:]
     /// Layouts awaiting authoritative pane rectangles before publication.
     var pendingLayouts: [Int: RemoteTmuxPendingLayout] = [:]
+    /// The layout tmux last announced for each window whose tree is published or still
+    /// pending. tmux announces a `%layout-change` for every window of the session on any
+    /// `refresh-client -C`, including a size claim for one other window, and most of those
+    /// repeat the layout already held; a repeat needs no rects fetch.
+    var stagedRawLayouts: [Int: RemoteTmuxRawLayoutKey] = [:]
+    /// Windows staged during the current stream read whose rects have not been asked for
+    /// yet. Sent together when the read ends (see ``flushOwedPaneRects(afterStreamRead:)``).
+    var paneRectsOwed: Set<Int> = []
+    /// Whether a `list-panes -s` is on its way. Its reply covers every layout staged
+    /// before it arrives, so nothing staged meanwhile needs a query of its own.
+    var sessionPaneRectsInFlight = false
+    /// `list-panes -t` rects queries sent and not yet answered. Windows staged while any
+    /// are out wait for those replies and then go out together.
+    var paneRectsQueriesInFlight = 0
+    /// True while ``ingest(_:)`` is handling one read of the stream.
+    var isIngestingStream = false
     /// Window ids in the initial atomic topology publication batch.
     var initialBatchAwaiting: Set<Int>?
     /// Verified initial windows staged until the atomic batch is complete.
@@ -687,6 +703,10 @@ final class RemoteTmuxControlConnection {
         windowReorderBatchFailed = false
         windowReorderRecoveryGeneration = nil
         pendingLayouts.removeAll()
+        stagedRawLayouts.removeAll()
+        paneRectsOwed.removeAll()
+        sessionPaneRectsInFlight = false
+        paneRectsQueriesInFlight = 0
         paneTitleMetadataSnapshotRevisions.removeAll()
         initialBatchAwaiting = nil
         initialBatchStaged.removeAll()
@@ -1285,9 +1305,14 @@ final class RemoteTmuxControlConnection {
     /// exercise it.
     func ingest(_ data: Data) {
         lastTransportOutputAt = .now
+        isIngestingStream = true
         for message in parser.feed(data) {
             handle(message)
         }
+        isIngestingStream = false
+        // Rects for every window this read staged go out together, as one session query
+        // when there are enough of them.
+        flushOwedPaneRects()
         // A prompt has no newline, so no line message ever carries it; check the unterminated
         // tail after every chunk while the transport is still talking.
         if connectionState == .connecting || connectionState == .reconnecting {
@@ -1702,6 +1727,8 @@ final class RemoteTmuxControlConnection {
             cmuxDebugLog("remote.window.close @\(id) order=\(windowOrder)")
             #endif
             pendingLayouts[id] = nil
+            stagedRawLayouts[id] = nil
+            paneRectsOwed.remove(id)
             initialBatchStaged[id] = nil
             finishInitialBatchMember(id)
             prunePaneState(keeping: paneIDsForStatePruning())

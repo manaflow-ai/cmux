@@ -51,10 +51,11 @@ extension RemoteTmuxControlConnection {
         let position = dequeuedCommandCount
         let kind = pendingCommands.removeFirst()
         dequeuedCommandCount += 1
+        if case .paneRects = kind { paneRectsQueriesInFlight = max(0, paneRectsQueriesInFlight - 1) }
         let skipped = takeCommandsSkippedByQueueFailure(at: position, isError: isError)
         #if DEBUG
         switch kind {
-        case .paneRects, .listWindows, .perWindowSize:
+        case .paneRects, .sessionPaneRects, .listWindows, .perWindowSize:
             cmuxDebugLog(
                 "remote.fifo.dequeue \(kind) depth=\(pendingCommands.count)"
                     + " err=\(isError ? 1 : 0) lines=\(lines.count)"
@@ -115,6 +116,9 @@ extension RemoteTmuxControlConnection {
             if case let .paneRects(windowId, generation) = kind {
                 handlePaneRectsFailure(windowId: windowId, generation: generation)
             }
+            if case .sessionPaneRects = kind {
+                handleSessionPaneRectsFailure()
+            }
             if case let .windowReorder(isLast) = kind {
                 completeWindowReorderCommand(isLast: isLast, failed: true)
             }
@@ -154,6 +158,8 @@ extension RemoteTmuxControlConnection {
             completion(paneId)
         case let .paneRects(windowId, generation):
             handlePaneRectsReply(windowId: windowId, generation: generation, lines: lines)
+        case let .sessionPaneRects(titleRevision):
+            handleSessionPaneRectsReply(titleRevision: titleRevision, lines: lines)
         case let .listWindows(requestGeneration, retainedPaneIDs):
             // A pending order verification owns the window-order ledger: an
             // incidental topology refetch (e.g. a %window-add landing mid-batch)
@@ -166,6 +172,7 @@ extension RemoteTmuxControlConnection {
                 && (windowReorderVerificationGeneration == nil || completesReorderRecovery)
             var order: [Int] = []
             var next: [Int: RemoteTmuxWindow] = [:]
+            var rawKeys: [Int: RemoteTmuxRawLayoutKey] = [:]
             for line in lines {
                 // "@<id> <layout> <visible-layout> [<flags>] <name with spaces…>"
                 // — id and the layout strings never contain spaces; flags are
@@ -186,6 +193,11 @@ extension RemoteTmuxControlConnection {
                     height: node.height,
                     layout: node,
                     visibleLayout: visibleNode,
+                    zoomed: flags.contains("Z") && visibleNode != nil
+                )
+                rawKeys[id] = RemoteTmuxRawLayoutKey(
+                    layout: String(parts[1]),
+                    visibleLayout: String(parts[2]),
                     zoomed: flags.contains("Z") && visibleNode != nil
                 )
                 order.append(id)
@@ -213,6 +225,8 @@ extension RemoteTmuxControlConnection {
                 windowsByID = windowsByID.filter { liveIDs.contains($0.key) }
                 prunePublishedPaneOwnership(liveWindowIds: liveIDs)
                 pendingLayouts = pendingLayouts.filter { liveIDs.contains($0.key) }
+                stagedRawLayouts = stagedRawLayouts.filter { liveIDs.contains($0.key) }
+                paneRectsOwed.formIntersection(liveIDs)
                 // A population that starts from an empty table (first attach,
                 // reconnect reseed after every window closed) publishes
                 // atomically: hold each window's verified tree in staging
@@ -235,7 +249,8 @@ extension RemoteTmuxControlConnection {
                     stagePendingLayout(
                         windowId: id,
                         node: window.layout, visibleNode: window.visibleLayout,
-                        zoomed: window.zoomed, name: window.name
+                        zoomed: window.zoomed, name: window.name,
+                        rawKey: rawKeys[id]
                     )
                 }
                 // This complete snapshot decides only the close gaps already
