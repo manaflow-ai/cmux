@@ -1348,6 +1348,8 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 used = restore(anchor) ?? used
                 moved = abs(collectionView.contentOffset.y - laidOut) > 0.01
             }
+            // Still moving after the last pass: the next frame's pass is left the rest (the trail says so).
+            if moved { note("R!", 0) }
         }
         collectionView.flushOnLayout()
         let landingTrail = probe?.landingDetail == nil ? "" : trail.joined
@@ -1850,6 +1852,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard loaded, collectionView.window != nil else {
             // Off screen (or before the first page) nothing is measured, but the interval still ends:
             // left open, a correction owed here took the person's first step on return for UIKit's.
+            endTrailInterval(source)
             ledger.reset()
             return
         }
@@ -1862,10 +1865,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             // The probe's trail ends its interval here too: left open, an update's detail printed every move
             // since the probe was set (I10-4: its `update=` was the first 24 moves of the test, not the
             // update's own).
-            if probe?.shiftDetail != nil {
-                previousInterval = "\(source):\(trail.joined)/pending=\(ledger.pending)"
-                trail.removeAll()
-            }
+            endTrailInterval(source)
             ledger.reset()
             return
         }
@@ -1907,6 +1907,14 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 + "insetTop=\(insets.top) insetBottom=\(insets.bottom) gap=\(bottomGap) rows=\(order.count) "
                 + "trail=\(trail.joined) prev=\(previousInterval)")
         }
+    }
+
+    /// Ends the probe trail's interval where no measure samples (off screen, or no frame-shift measure):
+    /// the previous interval keeps it, as a sample does.
+    private func endTrailInterval(_ source: String) {
+        guard probe?.shiftDetail != nil else { return }
+        previousInterval = "\(source):\(trail.joined)/pending=\(ledger.pending)"
+        trail.removeAll()
     }
 
     /// One offset move or layout correction for the probe's detail: its kind, the move, and `^` when

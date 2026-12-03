@@ -261,8 +261,9 @@ import UIKit
     }
 
     /// With a probe asking for the detail, an interval of more than 24 moves keeps its head and its
-    /// tail: the last move is there.
+    /// tail: the last moves are there, after a marker for the ones dropped.
     @Test func aLongIntervalKeepsItsTailWithAProbeSet() {
+        let head = 16, tail = 48
         let host = Host()
         defer { host.close() }
         host.read(at: 59 * 60 + 30)
@@ -270,14 +271,36 @@ import UIKit
         probe.shiftDetail = { _, _ in }
         host.list.probe = probe
         host.settle(1)
+        // A pass of its own, no run loop turn after it: the interval starts here.
+        host.collectionView.setNeedsLayout()
+        host.collectionView.layoutIfNeeded()
         let base = host.collectionView.contentOffset.y
         for n in 1 ... 99 { host.collectionView.contentOffset.y = base + CGFloat(n) }
         host.collectionView.contentOffset.y = base + 99 + 7
-        let entries = host.list.controller.probeTrail.components(separatedBy: ",")
-        #expect(entries.count == 16 + 1 + 48, "the trail kept \(entries.count) entries: \(host.list.controller.probeTrail)")
-        #expect(entries.first == "n+1.0")
-        #expect(entries.dropFirst(16).first == "…+36…")
-        #expect(entries.last == "n+7.0", "the last move is not in the trail: \(host.list.controller.probeTrail)")
+        let trail = host.list.controller.probeTrail
+        let entries = trail.components(separatedBy: ",")
+        #expect(entries.count == head + 1 + tail, "the trail kept \(entries.count) entries: \(trail)")
+        #expect(entries.dropFirst(head).first?.hasPrefix("…+") == true, "no marker after the head: \(trail)")
+        #expect(entries.suffix(2) == ["n+1.0", "n+7.0"], "the last moves are not in the trail: \(trail)")
+    }
+
+    /// With the detail set and no frame-shift measure, a layout pass ends the interval: the next
+    /// update's detail starts from there, not from when the probe was set.
+    @Test func aPassEndsTheTrailsIntervalWithoutAFrameShiftMeasure() {
+        let host = Host()
+        defer { host.close() }
+        host.read(at: 59 * 60 + 30)
+        let probe = PagedListProbe()
+        probe.shiftDetail = { _, _ in }
+        host.list.probe = probe
+        let base = host.collectionView.contentOffset.y
+        for n in 1 ... 5 { host.collectionView.contentOffset.y = base + CGFloat(5 * n) }
+        let before = host.list.controller.probeTrail
+        host.collectionView.setNeedsLayout()
+        host.collectionView.layoutIfNeeded()
+        let after = host.list.controller.probeTrail
+        #expect(before.contains("n+5.0"), "the moves were not noted: \(before)")
+        #expect(!after.contains("n+5.0"), "a pass left the moves before it in the trail: \(after)")
     }
 
     /// With no probe detail set the list notes nothing, as before.
