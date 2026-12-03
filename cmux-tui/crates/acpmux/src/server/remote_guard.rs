@@ -91,6 +91,7 @@ use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
+mod agent_home_folder;
 mod cancel_owner;
 mod chat_folder;
 pub(crate) use chat_folder::CHAT_FOLDER_REASON;
@@ -747,7 +748,17 @@ async fn check_inner(
         let peer_new = m == method::SESSION_NEW
             && control_of(origin, auth, params) == crate::hub::Control::Peer;
         let told = if peer_new { Some(configured_web_roots(hub).await) } else { None };
-        if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
+        // A Web client's new chat in a workspace's own agent-home folder (I17, `agent_home_folder`):
+        // made here as the app makes it, and admitted outside the roots (it holds no project).
+        let home_folder = match params.get("cwd").and_then(Value::as_str) {
+            Some(cwd) if web && m == method::SESSION_NEW && deferred.is_none() => {
+                agent_home_start_folder(cwd).await?
+            }
+            _ => None,
+        };
+        if let Some(folder) = home_folder {
+            params.set("cwd", Value::String(folder));
+        } else if let Some(cwd) = params.get("cwd").filter(|v| !v.is_null()) {
             let cwd = cwd.as_str().ok_or_else(|| folder_refused("cwd"))?;
             let canonical = match canonical_dir(cwd).await {
                 Some(canonical) => Some(canonical),
@@ -1457,6 +1468,30 @@ fn folder_refused(field: &str) -> RpcError {
         "{field} is refused: from a WebSocket connection it must be an absolute path to an existing directory"
     ))
     .with_data(serde_json::json!({"reason": CWD_MISSING, "field": field}))
+}
+
+/// `cwd` made and in its canonical form when it names a workspace's agent-home folder
+/// (`agent_home_folder`), None when it names any other folder (the Web rules decide it), or
+/// the refusal when it names one that cannot be made safely (a symlink, another user's).
+async fn agent_home_start_folder(cwd: &str) -> Result<Option<String>, RpcError> {
+    let Some(base) = crate::trust::agent_home_root() else { return Ok(None) };
+    let path = std::path::PathBuf::from(cwd);
+    let Some(key) = agent_home_folder::named_key(&path, &base).map(str::to_owned) else {
+        return Ok(None);
+    };
+    let made = tokio::task::spawn_blocking(move || agent_home_folder::make(&base, &key))
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|made| made);
+    match made {
+        Ok(folder) => Ok(Some(folder.to_string_lossy().into_owned())),
+        Err(why) => {
+            let mut refusal = folder_refused("cwd");
+            refusal.message =
+                format!("cwd is refused: the workspace's own folder could not be made: {why}");
+            Err(refusal)
+        }
+    }
 }
 
 /// The folder a proven peer's `session/new` with no `cwd` runs in. Cloud peers

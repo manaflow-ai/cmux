@@ -117,7 +117,12 @@ public struct DaemonLanePolicy: Sendable {
         "workspace_group.update": ["machine", "session", "workspace_group", "name", "color", "collapsed"],
         "workspace_group.delete": ["machine", "session", "workspace_group"],
         "workspace.place": ["machine", "session", "workspace", "group"],
+        // Where a workspace's new agent chat starts (the daemon's answer): a read, never a `cwd` seed.
+        "workspace.agent_start.get": ["machine", "session", "workspace"],
     ]
+
+    /// The reads among ``allowedResourceOperations``: they change nothing, so they carry no idempotency key.
+    static let resourceReads: Set<String> = ["sidebar_layout.get", "sidebar.get", "workspace.agent_start.get"]
 
     /// The group colors the Mac's menus offer (`GroupColor`).
     static let groupColors: Set<String> = ["grey", "blue", "red", "yellow", "green", "pink", "purple", "cyan", "orange"]
@@ -351,7 +356,7 @@ public struct DaemonLanePolicy: Sendable {
             guard let value = params.first(where: { $0.key == key })?.value, value as? String != "current" else { continue }
             return "\(key) must be current"
         }
-        if operation != "sidebar_layout.get", operation != "sidebar.get" {
+        if !resourceReads.contains(operation) {
             let key = object["idempotency_key"] as? String ?? ""
             guard (1...128).contains(key.utf8.count), !key.unicodeScalars.contains(where: { $0.properties.generalCategory == .control }) else {
                 return "\(operation) needs an idempotency_key"
@@ -359,6 +364,11 @@ public struct DaemonLanePolicy: Sendable {
         }
         if operation.hasPrefix("workspace_group.") || operation == "workspace.place", let why = groupRefusal(operation, params) {
             return why
+        }
+        if operation == "workspace.agent_start.get" {
+            guard let workspace = params["workspace"] as? String, workspace.hasPrefix("ws_"), shortID(workspace, max: 128) else {
+                return "workspace.agent_start.get needs a workspace of this Mac"
+            }
         }
         if operation == "sidebar_layout.update" {
             guard let op = params["op"] as? [String: Any], op.count == 2, op["kind"] as? String == "item.remove",
