@@ -581,6 +581,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     /// PagedList holds updates while the list is off screen (a screen pushed over it) and applies the
     /// latest as it comes back: the redraws of every reload meanwhile wait together for that apply.
     private var redrawHeld = false
+    /// PagedList has applied a first update (`willApply` ran): from then on an update made off
+    /// screen is held (before it, the first update always applies).
+    private var pagedApplied = false
     /// The layout pass's hook for the host (the chat's dock, the subagent host).
     var didLayout: (() -> Void)?
     /// The rows by id and their environment, for the cells.
@@ -1345,7 +1348,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         for id in changed { stamps[id, default: 0] &+= 1 }
         // Off screen PagedList holds this update (`PagedListController.update`): nothing is applied or
         // laid out until it comes back, and then only the latest update applies.
-        let heldOffScreen = loaded && collectionView.window == nil
+        // (PagedList's own state, not this list's `loaded`: a replaced session reloads from scratch
+        // while PagedList, already showing rows, still holds the update.)
+        let heldOffScreen = pagedApplied && collectionView.window == nil
         if heldOffScreen || redrawHeld {
             // Every reload's redraws meanwhile are kept: the update that applies carries all of their
             // changed rows, and a row one reload had to reload (a new cell type, a replaced session)
@@ -1468,6 +1473,7 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     func willApply() {
         layout.installStaged()
         redrawHeld = false
+        pagedApplied = true
         let inPlace = pendingInPlace
         pendingInPlace = []
         for id in inPlace {
