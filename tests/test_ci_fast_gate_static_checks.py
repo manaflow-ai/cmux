@@ -75,16 +75,6 @@ class Test(unittest.TestCase):
         self.assertEqual(mod.added_findings(merge_out + "y.xcstrings: key missing fr\n", base_out),
                          ["y.xcstrings: key missing fr"])
 
-    def test_a_parity_tally_and_review_note_are_no_finding(self):
-        # 2026-12-01 cmux#71017: one new string's machine translations (needs_review, reported and not failed by
-        # localization_catalog.py) failed the gate on the parity guard's tally and its review note.
-        base_out = "4675 catalogs, 9 locales: 64480 parity errors, over the debt baseline\n"
-        merge_out = ("note: more strings await review than the baseline records: R.xcstrings: needs_review 553 -> 596\n"
-                     "4675 catalogs, 9 locales: 64525 parity errors, over the debt baseline\n")
-        self.assertEqual(mod.added_findings(merge_out, base_out), [])
-        self.assertEqual(mod.added_findings(merge_out + "  R.xcstrings: identical 9 -> 10\n", base_out),
-                         ["  R.xcstrings: identical 9 -> 10"])
-
     def test_info_matches_the_prepush_gates(self):
         spec = importlib.util.spec_from_file_location("prepush", ROOT / "scripts/cmux-next/prepush-gate.py")
         prepush = importlib.util.module_from_spec(spec)

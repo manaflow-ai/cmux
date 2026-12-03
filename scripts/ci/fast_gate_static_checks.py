@@ -157,8 +157,7 @@ _NUMBER = re.compile(r"\d+")
 # Lines a guard prints that are not findings: summaries and backlogs ("4678 tables, 14672 keys", which grows with every
 # table a pull request adds while the finding lines above it stay the same). The prepush gate's INFO, kept equal to it
 # by tests/test_ci_fast_gate_static_checks.py; 2026-12-01 cmux#70085 failed on the l10n tally alone.
-_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: "
-                   r"|\d+ catalogs, \d+ locales: \d+ parity errors|note: more strings await review)")
+_INFO = re.compile(r"^(needs_review \(machine translated\)|\d+ tables, \d+ keys|::warning|.*ratchet debt|perf source guard: )")
 
 
 def _finding(line: str, roots: tuple[str, ...]) -> str:
