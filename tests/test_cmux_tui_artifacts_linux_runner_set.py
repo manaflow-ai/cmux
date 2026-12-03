@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import itertools
+import json
 import re
 import sys
 import unittest
@@ -14,7 +15,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 
-from blacksmith_linux_sizes import failover_label, size_label  # noqa: E402
+from blacksmith_linux_sizes import RUNNERS, failover_label, size_label  # noqa: E402
 from runs_on_labels import pool_members, resolve_labels, without_fork_branch  # noqa: E402
 import workflow_jobs  # noqa: E402
 
@@ -118,6 +119,11 @@ TRUSTED_RUNNER_VALUES = ("", "ubuntu-24.04", "blacksmith-4vcpu-ubuntu-2404")
 # job takes a preflight-sized runner, whether a lane-branch push is superseded. It reads the
 # one-minute control pool, RUNNER_POOLS.linux_2 (tests/test_cmux_tui_superseded_gate.py pins it).
 HOSTED_GATE_JOBS = ("push-gate",)
+# Mac jobs of this workflow, as .github/runners.json `macos_jobs` declares them. compile-check-fleet (#72187, #72981)
+# holds the gateway Mac; only its fork branch names ubuntu-24.04, which a manaflow-ai run never takes, so it is no
+# Linux route and has no Blacksmith Linux size.
+MAC_JOBS = frozenset(key.split("#", 1)[1] for key in json.loads(RUNNERS.read_text(encoding="utf-8"))["macos_jobs"]
+                     if key.startswith(f"{WORKFLOW.name}#"))
 
 
 def linux_routes() -> list[tuple[str, str]]:
@@ -128,7 +134,7 @@ def linux_routes() -> list[tuple[str, str]]:
         cells = workflow_jobs.runs_on_cells(job)
         if cells is None:
             raise AssertionError(f"{WORKFLOW.name}#{name}: runs-on has a matrix value nothing resolves")
-        if name in HOSTED_GATE_JOBS:
+        if name in HOSTED_GATE_JOBS or name in MAC_JOBS:
             continue
         routes.extend((name, runs_on) for runs_on in cells if "ubuntu" in runs_on)
     return routes
