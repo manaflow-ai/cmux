@@ -7266,7 +7266,7 @@
           "title": "Command-Click",
           "help": "In Chromium tabs, Download keeps Chrome's default.",
           "kind": "choice",
-          "default": "linkPlacement",
+          "default": "backgroundTab",
           "group": "Links",
           "values": [
             "linkPlacement",
