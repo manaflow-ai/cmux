@@ -12,9 +12,8 @@ struct PagedListShiftLedger {
     /// The corrections owed for rows that sized above the reader, by row: the layout may ask for
     /// the same one again (`corrected`), which is owed once.
     private var owed: [Int: CGFloat] = [:]
-    /// The corrections paid since the last layout pass: the offset moved, the visible cells move
-    /// in the next pass. Not an interval's: a sample does not clear it.
-    private var unlaid: CGFloat = 0
+    /// Rows whose correction is still owed (tests).
+    var owedRows: Int { owed.count }
 
     /// An offset move the scroll explains: the finger, a fling, the list's own deliberate move.
     mutating func explain(_ delta: CGFloat) {
@@ -47,7 +46,6 @@ struct PagedListShiftLedger {
     mutating func pays(_ delta: CGFloat) -> Bool {
         guard pending != 0, delta * pending > 0, abs(delta) <= abs(pending) + 0.5 else { return false }
         pending = abs(pending - delta) < 0.5 ? 0 : pending - delta
-        unlaid += delta
         return true
     }
 
@@ -57,13 +55,6 @@ struct PagedListShiftLedger {
     mutating func settle(_ delta: CGFloat) {
         guard pending != 0, delta * pending > 0 else { return }
         pending = abs(delta) >= abs(pending) - 0.5 ? 0 : pending - delta
-    }
-
-    /// The offset the visible cells were last laid out against, from the offset now: a layout pass
-    /// that keeps the reader in place holds them against it. Each pass takes it once.
-    mutating func takeDrawnOffset(_ offset: CGFloat) -> CGFloat {
-        defer { unlaid = 0 }
-        return offset - unlaid
     }
 
     /// The interval ended (a layout pass, or an update, as the list leaves it): the next one starts
