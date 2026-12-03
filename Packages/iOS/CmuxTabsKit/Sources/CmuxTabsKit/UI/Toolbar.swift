@@ -44,6 +44,15 @@ struct ToolbarLayout {
         return ToolbarLayout(back: back, capsule: capsule, right: tabs)
     }
 
+    /// The bottom toolbar's ‹ › row (`TabsKitHistoryStyle.dock`): a back | forward capsule the
+    /// bar's control height, at the bar's side inset, so its leading edge lines up with Back,
+    /// one row above the bar.
+    static func dock(metrics m: TabsKitTheme.Metrics, size: CGSize, safeBottom: CGFloat) -> CGRect {
+        let w = m.control + m.forwardExtra
+        let rowY = size.height - max(safeBottom, 20) - m.control - m.gap - m.control
+        return CGRect(x: m.sideInset, y: rowY, width: w, height: m.control)
+    }
+
     static func collapsedMaxWidth(metrics m: TabsKitTheme.Metrics, screenWidth: CGFloat, backWidth: CGFloat) -> CGFloat {
         CollapsedPill.maxWidth(screenWidth: screenWidth, sideInset: m.sideInset, backWidth: backWidth, control: m.control,
                                gap: m.gap, padding: m.pillPadding)
@@ -301,19 +310,16 @@ struct TabsToolbar: View {
         .animation(theme.motion.resolve(.easeInOut(duration: 0.2)), value: pc)
     }
 
-    /// `dock`: a floating ‹ › capsule at the page's bottom-left corner, in thumb reach.
+    /// `dock`: the page's ‹ › as the bottom toolbar's row, in thumb reach. Its frame comes from
+    /// `ToolbarLayout.dock`, so it lines up with the bar's Back and shares its size.
     @ViewBuilder private func dock() -> some View {
         let m = theme.metrics
-        let h: CGFloat = 44
-        let w: CGFloat = 2 * 46
-        let x = m.sideInset + w / 2
-        let y = size.height - max(safeBottom, 16) - max(0, keyboard) - 12 - h / 2
-        pageArrows(height: h, each: 46, back: "chevron.left", forward: "chevron.right", size: 18)
+        let r = ToolbarLayout.dock(metrics: m, size: size, safeBottom: safeBottom)
+        pageArrows(height: r.height, each: r.width / 2, back: "chevron.left", forward: "chevron.right", size: 19)
             .glassEffect(.regular.interactive(), in: .capsule)
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             .opacity(collapsed ? 0.0 : 1)
             .allowsHitTesting(!collapsed)
-            .position(x: x, y: y)
+            .position(x: r.midX, y: r.midY)
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Page history")
     }
