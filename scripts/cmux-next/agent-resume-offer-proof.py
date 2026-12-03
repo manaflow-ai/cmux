@@ -178,21 +178,28 @@ try:
     cli("terminal", terminal, "write", "--text", f"export PATH=\"{BIN}:$PATH\"; clear\n")
     cli("terminal", terminal, "write", "--text", "agy\n")
     check(bool(wait(lambda: "stand-in for this proof" in screen_text(terminal), 20, step=0.5)), "agy started in the terminal")
-    # The toast's entrance: the offer travels daemon -> subscribe -> app, then animates in.
-    time.sleep(2.0)
+    # The toast's entrance: the offer travels daemon -> subscribe -> app, then animates in (a
+    # bounded settle for the picture only; the toast's arrival is proven by the daemon tests).
+    time.sleep(2.0)  # sleep-ok: the entrance animation settles before the shot
     shot(app.pid, "1-terminal-agy.png")
 
-    # The Settings window may exist already, hidden (preloaded): wait for an on-screen window
-    # that was not on screen before.
+    # Settings opens as a page (cmux.settings): in its own window, or as a tab of the main window.
+    # Wait until the page painted, then shoot the on-screen window that shows it.
     before = {w.get("window_id") for w in windows(app.pid) if w.get("is_on_screen")}
     action("openSettings", {"setting": opts.setting})
-    settings = wait(lambda: next((w for w in windows(app.pid)
-                                  if w.get("is_on_screen") and w.get("window_id") not in before), None), 30, step=0.5)
-    check(settings is not None, "the Settings window opened")
-    # The page loads, scrolls to the row and highlights it.
-    time.sleep(4.0)
-    if settings is not None:
-        shot(app.pid, "2-settings-agents.png", settings.get("window_id"))
+
+    def settings_painted():
+        state = rpc("debug.page", {"page": "cmux.settings", "action": "state"}) or {}
+        state = state.get("result", state) if isinstance(state, dict) else {}
+        return state if isinstance(state, dict) and state.get("painted") else None
+
+    painted = wait(settings_painted, 30, step=0.5)
+    check(painted is not None, "the Settings page painted")
+    on_screen = [w for w in windows(app.pid) if w.get("is_on_screen")]
+    fresh = next((w for w in on_screen if w.get("window_id") not in before), None)
+    target = fresh or (on_screen[0] if on_screen else None)
+    if target is not None:
+        shot(app.pid, "2-settings-agents.png", target.get("window_id"))
     with open(os.path.join(opts.out, "windows.json"), "w") as f:
         json.dump(windows(app.pid), f, indent=1)
 finally:
