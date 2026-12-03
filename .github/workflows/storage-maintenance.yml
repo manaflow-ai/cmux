@@ -178,7 +178,7 @@ jobs:
               done >> "$RUNNER_TEMP/nightly-heads.txt"
           done
           # The repository is public: the blobless fetch and lazy blob reads need no token.
-          git fetch --quiet --filter=blob:none origin \
+          git fetch --quiet --no-recurse-submodules --filter=blob:none origin \
             "+refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next" \
             "+refs/heads/nightly-next:refs/remotes/origin/nightly-next"
           git rev-list origin/main origin/feat-cmux-next origin/nightly-next > "$RUNNER_TEMP/trunk-commits.txt"

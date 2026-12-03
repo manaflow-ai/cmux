@@ -61,6 +61,7 @@ jobs:
           sparse-checkout: |
             scripts/ci/gh_budget_wait.sh
             scripts/ci/gh_budget_wait.cjs
+            .gitmodules
           sparse-checkout-cone-mode: false
       - name: Wait through GitHub API rate limits and 5xx in this job
         working-directory: ${{ github.workspace }}
@@ -96,7 +97,7 @@ jobs:
             source_commit="$(sed -n 's/^source_commit=//p' <<<"$resolved")"
             [[ "$source_commit" =~ ^[0-9a-f]{40}$ ]]
             if [[ "$source_commit" != "$head" ]]; then
-              git -c "http.https://github.com/.extraheader=$auth" fetch -q --depth=1 origin "$source_commit"
+              git -c "http.https://github.com/.extraheader=$auth" fetch -q --no-recurse-submodules --depth=1 origin "$source_commit"
               git checkout -q --detach -f "$source_commit"
               # A published tree older than the model-stub harness: the harness and its stub answers from the head.
               if ! grep -q -- '--model-stub' scripts/cmux-next/ext-recipe-cold-model.py; then
