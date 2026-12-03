@@ -53,6 +53,7 @@ ci/lib/signing-runtime-guard.sh
 ci/nightly-sparkle-key.sh
 ci/nightly_version.py
 ci/r2-cache.sh
+ci/run
 ci/signing-keychain.sh
 ci/steps.toml
 ci/swift_incremental_diagnostics.py
@@ -528,6 +529,7 @@ tests/test_ci_release_helper_archs.py
 tests/test_ci_release_ios_screenshots_decoupled.sh
 tests/test_ci_release_sdk_lane.sh
 tests/test_ci_resolve_cmux_tui_client_commit.sh
+tests/test_ci_rust_jobs_own_cargo_home.sh
 tests/test_ci_scheme_testaction_debug.sh
 tests/test_ci_self_hosted_guard.sh
 tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py
