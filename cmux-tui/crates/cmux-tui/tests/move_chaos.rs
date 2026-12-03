@@ -570,6 +570,7 @@ fn make_root(tag: &str) -> (PathBuf, Cleanup) {
 
 fn run_to_cloud_case(phase: Phase, fault_kind: Fault) {
     let label = format!("to-cloud/{}/{fault_kind:?}", phase.name());
+    eprintln!("case {label}");
     let (root, _cleanup) = make_root("tc");
     let github = root.join("github");
     let mac = Machine::start(&root, "mac", Vec::new());
@@ -682,8 +683,20 @@ fn run_to_cloud_case(phase: Phase, fault_kind: Fault) {
             retry.stdout,
             retry.stderr
         );
-        assert_eq!(fs::read_to_string(synced.join("src/lib.txt")).unwrap(), UNCOMMITTED);
-        assert_eq!(fs::read_to_string(synced.join("notes.txt")).unwrap(), "untracked\n");
+        let read = |rel: &str| {
+            fs::read_to_string(synced.join(rel)).unwrap_or_else(|e| {
+                let listing: Vec<_> = fs::read_dir(&synced)
+                    .map(|d| d.flatten().map(|e| e.file_name()).collect())
+                    .unwrap_or_default();
+                panic!(
+                    "{label}: {rel} not on the VM after a retried seed push ({e}); synced has \
+                     {listing:?}; retry said {} {}",
+                    retry.stdout, retry.stderr
+                )
+            })
+        };
+        assert_eq!(read("src/lib.txt"), UNCOMMITTED);
+        assert_eq!(read("notes.txt"), "untracked\n");
         return;
     }
 
@@ -817,6 +830,7 @@ fn run_to_cloud_case(phase: Phase, fault_kind: Fault) {
 
 fn run_bring_back_case(phase: Phase, fault_kind: Fault) {
     let label = format!("bring-back/{}/{fault_kind:?}", phase.name());
+    eprintln!("case {label}");
     let (root, _cleanup) = make_root("bb");
     let github = root.join("github");
     let mac = Machine::start(&root, "mac", Vec::new());
