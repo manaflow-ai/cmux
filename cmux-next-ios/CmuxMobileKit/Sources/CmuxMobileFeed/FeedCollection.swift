@@ -1442,18 +1442,25 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     /// row (`reader`, ``readerRow(changing:)``: such a row grows or shrinks above it, all of its change). The
     /// table keeps the top of the first row it shows through its update, so what such a row gains above the
     /// screen moved everything under it; the list moves by their sum before the update, so nothing on screen
-    /// moves. A row wholly above the ones it shows needs no move: the table keeps its rows in place through
-    /// that one's change itself. The cells are the list's own record (``shownCells``): reading them ends no
-    /// table update (``restoreAfterUpdate``).
+    /// moves. A row wholly above the ones it shows (no cell) moves them too: this table has exact heights (no
+    /// estimates), and it re-reads that row's height in its update without keeping its rows in place, so all
+    /// of that row's change counts (a permission resolved two screens up: the list kept the reader's row only
+    /// by restoring the offset after the update, 6381 to 6177). The cells are the list's own record
+    /// (``shownCells``): reading them ends no table update (``restoreAfterUpdate``).
     private func gainsAbove(_ rows: [(String, FeedRowLayout?)], reader: String?) -> [String: CGFloat] {
         guard let collectionView, let dataSource else { return [:] }
         let shown = rows.map { cell($0.0)?.layout }
         let visibleTop = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         var gains: [String: CGFloat] = [:]
         for ((id, new), old) in zip(rows, shown) {
-            guard let new, let old, let indexPath = dataSource.indexPath(for: id) else { continue }
+            guard let new, let indexPath = dataSource.indexPath(for: id) else { continue }
             let frame = collectionView.rectForRow(at: indexPath)
             guard frame.minY < visibleTop - 0.5, abs(new.height - frame.height) > 0.25 else { continue }
+            // No cell, wholly above the screen: all of its change is above it.
+            guard let old else {
+                if frame.maxY <= visibleTop + 0.5 { gains[id] = new.height - frame.height }
+                continue
+            }
             if id != reader || frame.minY + FeedRowLayout.changeTop(from: old, to: new) < visibleTop - 0.5 { gains[id] = new.height - frame.height }
         }
         return gains

@@ -718,6 +718,12 @@ import UIKit
         await host.settle()
         await host.place(Self.math, above: 20)
         await host.settleWebBody(Self.math)
+        // Its first measurement went in with the row after it kept (the top edge cut this one): a body drawn
+        // shorter than its stand-in brought its top on screen (6 pt under the bar on an iPhone 17 Pro, iOS 27.0).
+        // Cut by the top edge again.
+        await host.place(Self.math, above: 20)
+        await host.settleWebBody(Self.math)
+        #expect(host.top(Self.math) < -10, "the row (top \(host.top(Self.math))) is not cut by the top edge")
         let shown = host.layout(Self.math)?.body.frame.height ?? 0
         let holds: Holds = host.top(host.next(Self.math)) < host.visibleHeight - 0.5 ? .nextRowTop : .rowTop
         await Self.check(host, Self.math, "the web body is measured taller", holds: holds) { host.list.rowWebHeight(Self.math, shown + 120) }
