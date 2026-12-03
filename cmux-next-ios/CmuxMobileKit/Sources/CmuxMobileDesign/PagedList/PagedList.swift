@@ -35,6 +35,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var sectionFooter: ((PagedListSectionHead) -> AnyView)?
     var listHeader: (() -> AnyView)?
     var listFooter: (() -> AnyView)?
+    var listHeaderID: AnyHashable?
+    var listFooterID: AnyHashable?
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
@@ -57,6 +59,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     var onReading: (@MainActor (Item.ID) -> Void)?
     var showNewest: (@MainActor () -> Void)?
     var beyondWindow = 0
+    /// Hands a windowed model the list's sizing of the rows it reads ahead (``PagedListModel/prepare``).
+    var windowPrepare: PagedListWindowPrepare<Item>?
     var accessory: (() -> AnyView)?
     var accessoryBackground: AnyShapeStyle?
     var followsKeyboard = true
@@ -191,9 +195,10 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
                         animatesNewest: animatesNewest, prefetch: prefetch, cancelPrefetch: cancelPrefetch,
                         allowsFullSwipe: allowsFullSwipe, appearance: appearance, minRowHeight: minRowHeight,
                         sectionSpacing: sectionSpacing, sectionHeader: sectionHeader, sectionFooter: sectionFooter,
-                        listHeader: listHeader, listFooter: listFooter, onSelect: onSelect, selectable: selectable, onAway: onAway,
+                        listHeader: listHeader, listFooter: listFooter, listHeaderID: listHeaderID, listFooterID: listFooterID,
+                        onSelect: onSelect, selectable: selectable, onAway: onAway,
                         contextMenu: contextMenu, canEdit: canEdit, isEditing: editMode?.wrappedValue.isEditing ?? false,
-                        holdsReorders: holdsReorders, control: control)
+                        holdsReorders: holdsReorders, control: control, windowPrepare: windowPrepare)
     }
 
     @ViewBuilder private var plain: some View {
@@ -277,6 +282,18 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public func pagedHeader(@ViewBuilder _ header: @escaping () -> some View) -> Self {
         var copy = self
         copy.listHeader = { AnyView(header()) }
+        copy.listHeaderID = nil
+        return copy
+    }
+
+    /// A header (``pagedHeader(_:)``) that draws only what `id` says (its input: the values it shows,
+    /// or a version that changes with them): an update with the same `id`, a window move or a
+    /// page landing, neither draws it again nor measures it again at the same width and text size.
+    /// Its height is kept per `id`. Give it everything the header reads, or a change of it shows late.
+    public func pagedHeader(id: some Hashable, @ViewBuilder _ header: @escaping () -> some View) -> Self {
+        var copy = self
+        copy.listHeader = { AnyView(header()) }
+        copy.listHeaderID = AnyHashable(id)
         return copy
     }
 
@@ -284,6 +301,15 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     public func pagedFooter(@ViewBuilder _ footer: @escaping () -> some View) -> Self {
         var copy = self
         copy.listFooter = { AnyView(footer()) }
+        copy.listFooterID = nil
+        return copy
+    }
+
+    /// A footer that draws only what `id` says; see ``pagedHeader(id:_:)``.
+    public func pagedFooter(id: some Hashable, @ViewBuilder _ footer: @escaping () -> some View) -> Self {
+        var copy = self
+        copy.listFooter = { AnyView(footer()) }
+        copy.listFooterID = AnyHashable(id)
         return copy
     }
 
@@ -494,6 +520,14 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
+        windowPrepare = PagedListWindowPrepare(model: model, attach: { owner, prepare in
+            model.prepareOwner = owner
+            model.prepare = prepare
+        }, detach: { [weak model] owner in
+            guard let model, model.prepareOwner === owner else { return }
+            model.prepareOwner = nil
+            model.prepare = nil
+        }, screenRows: { [weak model] in model?.screenRows = $0 }, owner: { [weak model] in model?.prepareOwner })
     }
 
     /// A list over a ``PagedListModel`` whose rows show in sections: `sections` groups the rows the
@@ -513,6 +547,14 @@ extension PagedList where Item: Sendable {
         onReading = { model.reading($0) }
         showNewest = { model.showNewest() }
         beyondWindow = model.unseenNewest
+        windowPrepare = PagedListWindowPrepare(model: model, attach: { owner, prepare in
+            model.prepareOwner = owner
+            model.prepare = prepare
+        }, detach: { [weak model] owner in
+            guard let model, model.prepareOwner === owner else { return }
+            model.prepareOwner = nil
+            model.prepare = nil
+        }, screenRows: { [weak model] in model?.screenRows = $0 }, owner: { [weak model] in model?.prepareOwner })
     }
 }
 
@@ -593,6 +635,21 @@ struct PagedListEdgeView: View {
     }
 }
 
+/// Gives a windowed ``PagedListModel`` the list's sizing of the rows it reads ahead
+/// (``PagedListModel/prepare``).
+struct PagedListWindowPrepare<Item> {
+    /// The model it attaches to: attached once per list and model, not on every update.
+    let model: AnyObject
+    let attach: @MainActor (AnyObject, @escaping @MainActor ([Item], @escaping @MainActor (Bool) -> Void) -> Void) -> Void
+    /// Takes the list's sizing back from the model (the list moved to another model), if it is
+    /// still this list's.
+    let detach: @MainActor (AnyObject) -> Void
+    /// The rows on screen, as the list reports the row being read.
+    let screenRows: @MainActor (Int) -> Void
+    /// The list the model's sizing belongs to now (nil: none).
+    let owner: @MainActor () -> AnyObject?
+}
+
 /// Everything the UIKit side reads from a ``PagedList`` on each update.
 struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID: Sendable {
     let direction: PagedListDirection
@@ -624,6 +681,8 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var sectionFooter: ((PagedListSectionHead) -> AnyView)?
     var listHeader: (() -> AnyView)?
     var listFooter: (() -> AnyView)?
+    var listHeaderID: AnyHashable?
+    var listFooterID: AnyHashable?
     var onSelect: (@MainActor (Item) -> Void)?
     var selectable: ((Item) -> Bool)?
     var onAway: (@MainActor (Bool) -> Void)?
@@ -632,6 +691,7 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
     var isEditing = false
     var holdsReorders = false
     var control: PagedListControl<Item.ID>?
+    var windowPrepare: PagedListWindowPrepare<Item>?
 
     @MainActor
     func makeController() -> PagedListController<Item, Row> {
@@ -660,6 +720,9 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.sectionFooter = sectionFooter
         controller.listHeader = listHeader
         controller.listFooter = listFooter
+        controller.listHeaderID = listHeaderID
+        controller.listFooterID = listFooterID
+        // A windowed model's moves wait for the list to size the rows they bring (I9-4).
         controller.onSelect = onSelect
         controller.selectable = selectable
         controller.onAway = onAway
@@ -679,6 +742,22 @@ struct PagedListConfig<Item: Identifiable & Equatable, Row: View> where Item.ID:
         controller.cancelPrefetch = cancelPrefetch
         if controller.newest.beyondWindow != beyondWindow { controller.newest.beyondWindow = beyondWindow }
         controller.setRefresh(refresh)
+        // After every other setting (the sizing ahead reads the height cache and edit settings).
+        // Again when the model's sizing is no one's (another list over it took it, then went away).
+        if controller.preparesFor !== windowPrepare?.model || (windowPrepare.map { $0.owner() == nil } ?? false) {
+            controller.detachPrepare?(controller)
+            controller.detachPrepare = nil
+            controller.reportScreenRows = nil
+            controller.preparesFor = windowPrepare?.model
+            if let windowPrepare {
+                controller.detachPrepare = windowPrepare.detach
+                controller.reportScreenRows = windowPrepare.screenRows
+                windowPrepare.attach(controller) { [weak controller] rows, done in
+                    guard let controller else { return done(false) }
+                    controller.premeasure(rows, done: done)
+                }
+            }
+        }
         if listHeader != nil || listFooter != nil { controller.redrawChrome() }
         controller.update(sections: sections, edge: edge, newerEdge: newerEdge)
         controller.setEditing(isEditing)

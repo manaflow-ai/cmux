@@ -50,6 +50,14 @@ final class PagedListStressUITests: XCTestCase {
     @MainActor func testDownFastHugeWindowed() { stress("down", .fast, "huge", window: 300) }
     @MainActor func testUpFastHugeWindowed() { stress("up", .fast, "huge", window: 300) }
 
+    // MARK: A 200-row window moving under a scroll (Home's shape, I9-4)
+
+    /// Pages of 100 in a 200-row window: the window moves every few screens of a fast scroll, and
+    /// each move must cost no hitch (the hitch bar below) and keep the memory cap.
+    @MainActor func testDownFastWindow200() { stress("down", .fast, "window", window: 200) }
+    @MainActor func testDownMediumWindow200() { stress("down", .medium, "window", window: 200) }
+    @MainActor func testUpFastWindow200() { stress("up", .fast, "window", window: 200) }
+
     // MARK: Sections, their headers and footers, and a header above them
 
     @MainActor func testDownMediumSections() { stress("down", .medium, "sections") }
@@ -88,6 +96,11 @@ final class PagedListStressUITests: XCTestCase {
         }
         if let window {
             XCTAssertLessThanOrEqual(reading.inMemory, window + 150, "\(name): \(reading.inMemory) row values in memory with a window of \(window)")
+            if load == "window" {
+                // No live changes beside the window: the cap holds at every refresh, the rows read
+                // ahead included (I9-4).
+                XCTAssertLessThanOrEqual(reading.maxInMemory, window, "\(name): \(reading.maxInMemory) row values in memory at once with a window of \(window)")
+            }
         }
     }
 }

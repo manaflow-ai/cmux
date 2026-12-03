@@ -156,6 +156,8 @@ struct PagedLabReading {
     var changes: Int { Int(number("changes")) }
     var flushes: Int { Int(number("flushes")) }
     var inMemory: Int { Int(number("inMemory")) }
+    /// The most row values in memory at any HUD refresh.
+    var maxInMemory: Int { Int(number("maxInMemory")) }
     var total: Int { Int(number("total")) }
     var onDisk: Int { Int(number("onDisk")) }
     var diskBytes: Int { Int(number("diskBytes")) }
