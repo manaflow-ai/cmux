@@ -117,6 +117,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
             state.media = nil
             mediaFrames = BrowserMediaFrames()
             state.phase = .committed
+            state.commits &+= 1
             state.security = Self.security(for: state.url)
             committedURL = state.url
 
@@ -140,6 +141,7 @@ public nonisolated struct BrowserTabStateMachine: Sendable {
                 state.phase = .failed(error)
                 state.progress = 0
                 state.activeNavigation = nil
+                if error.engineShowsPage { state.commits &+= 1 } // the engine's own error page or interstitial replaces the document (an interstitial commits with no load start)
             }
 
         case .stopped:
