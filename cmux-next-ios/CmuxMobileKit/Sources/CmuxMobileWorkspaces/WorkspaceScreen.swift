@@ -69,6 +69,8 @@ public struct WorkspaceScreen: View {
     @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     /// Dev switch for the grid's pane stacks, read live (no relaunch).
     @AppStorage(CmuxMobilePreferences.Key.devPaneStacks) private var paneStacks = "on"
+    /// Developer switch `devswitch.tabs.quickSlide`: the strip's quick slide prototype.
+    @AppStorage(CmuxMobilePreferences.Key.quickSlide) private var quickSlide = CmuxMobilePreferences.defaultQuickSlide
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -98,6 +100,7 @@ public struct WorkspaceScreen: View {
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        theme.metrics.quickSlide = TabsKitQuickSlide(rawValue: quickSlide) ?? .off
         return theme
     }
 

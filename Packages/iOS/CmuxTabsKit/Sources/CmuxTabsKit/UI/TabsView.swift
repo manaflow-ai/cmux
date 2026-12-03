@@ -91,6 +91,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @State private var stripRestToken = 0
     /// A tapped chip the page is sliding to.
     @State private var stripTapTarget: Int?
+    /// The quick slide's gesture in flight (`TabsKitQuickSlide`).
+    @State private var quickSlide = QuickSlideState()
     /// The strip rests on New Tab: its page (`NewTabStartPage`) is on screen, past the active
     /// tab's, which stays live and active beside it.
     @State private var parkedOnNewTab = false
@@ -416,11 +418,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
                         onSwipeCancelled: swipeCancelled,
                         strip: showsStrip ? ToolbarStrip(entries: stripEntries, activeID: stripShownID, liveID: activeID,
                                                          newTabIsPage: newTabIsPage, restToken: stripRestToken,
-                                                         onMove: stripMoved, onRelease: stripReleased) : nil)
+                                                         onMove: stripMoved, onRelease: stripReleased, quick: quickSlideContext) : nil)
                 .opacity(1 - overviewShown)
                 // Usable on the page, and while a zoom heads back to the page
                 // (the tabs button then reverses it).
                 .allowsHitTesting(!chrome.menuOpen && (zoomState.pageInteractive || (zoomState.phase == .animating && !zoomState.headingToOverview)))
+            }
+
+            // The quick slide over the page: its rail, scrubber, drawer or counter.
+            if let quick = quickSlideContext, zoomState.phase == .page, !chrome.editing {
+                QuickSlideLayer(context: quick, entries: stripEntries, activeIndex: stripShownIndex, preview: quickSlidePreview)
+                    .allowsHitTesting(!chrome.menuOpen)
             }
 
             // Kept mounted (transparent) so the droplet starts growing on
@@ -1130,6 +1138,66 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private var stripActiveIndex: Int { stripEntries.firstIndex { $0.id == activeID } ?? 0 }
+
+    // MARK: Quick slide
+
+    /// The entry the strip rests on (New Tab while its page shows), as an index.
+    private var stripShownIndex: Int { stripEntries.firstIndex { $0.id == stripShownID } ?? stripActiveIndex }
+
+    /// The strip's quick slide, when the theme turns one on.
+    private var quickSlideContext: QuickSlideContext? {
+        let mode = theme.metrics.quickSlide
+        guard showsStrip, mode != .off else { return nil }
+        let layout = toolbarLayout
+        let bottom = size.height - max(keyboard, safeBottom)
+        let geometry = QuickSlideGeometry(size: size, strip: layout.stripFrame(metrics: theme.metrics), count: stripEntries.count,
+                                          // The rail stops above the composer and the terminal's key row.
+                                          railBottom: bottom - 96, dropBottom: bottom - 12)
+        return QuickSlideContext(mode: mode, state: quickSlide, geometry: geometry, onJump: quickJump)
+    }
+
+    /// A small live preview of a strip entry for the quick slide's callout (nil: New Tab).
+    private func quickSlidePreview(_ index: Int) -> AnyView? {
+        let entries = stripEntries
+        guard entries.indices.contains(index), case .tab(let tab) = entries[index] else { return nil }
+        let size = size
+        return AnyView(ScaledContent(pageSize: size) { source.card(for: tab).environment(\.tabsKitCardPageSize, size) })
+    }
+
+    /// The quick slide picked `entries[index]`: that tab at once (the slide already showed where
+    /// it goes; paging through every tab between would be a blur), or New Tab: its warm page when
+    /// New Tab is a page (`newTabIsPage`), else a new tab.
+    private func quickJump(_ index: Int) {
+        let entries = stripEntries
+        guard entries.indices.contains(index) else { return }
+        var t = Transaction()
+        t.disablesAnimations = true
+        switch entries[index] {
+        case .tab(let tab):
+            guard tab.id != activeID || parkedOnNewTab else { return }
+            withTransaction(t) {
+                stripTapTarget = nil
+                parkedOnNewTab = false
+                if tab.id != activeID { source.activate(tab.id) }
+                chrome.swipeOffset = 0
+                chrome.swiping = false
+            }
+        case .newTab where newTabIsPage:
+            // The state a swipe onto New Tab leaves: its page in place, the active tab live beside it.
+            withTransaction(t) {
+                stripTapTarget = nil
+                chrome.swiping = true
+                chrome.swipeOffset = (CGFloat(stripActiveIndex) - CGFloat(index)) * size.width
+                parkedOnNewTab = true
+            }
+        case .newTab:
+            guard let option = source.newTabOptions.first else { return }
+            Task {
+                let id = await source.createTab(option)
+                if id == nil { stripRestToken += 1 }
+            }
+        }
+    }
 
     /// The entry the strip rests on: New Tab while its page shows, else the active tab.
     private var stripShownID: String? { parkedOnNewTab ? PagedTabStrip.newTabID : activeID }
