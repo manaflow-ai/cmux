@@ -16,8 +16,8 @@ import UIKit
 /// `-cmux-mobile-tab-history-steps N` (pages followed after the first, default 0) and
 /// `-cmux-mobile-tab-history-back K` (steps back afterwards, default 0, so K > 0 leaves
 /// forward history), and `-cmux-mobile-tab-history-then leave|scroll` (afterwards: Back
-/// that leaves, or the page scrolled so the bar collapses). The style is written to the `tabs-history-style` user default, so
-/// the page menu's History Style row and Settings still flip it live.
+/// that leaves, or the page scrolled so the bar collapses). The style is written to the `devswitch.tabs.history` user default, so
+/// Settings > Developer > Switches and `cmux-dev://switch?name=tabs.history&value=…` still flip it live.
 @MainActor
 public struct TabHistoryDemoRoot: View {
     public static var isRequested: Bool {
@@ -50,6 +50,10 @@ public struct TabHistoryDemoRoot: View {
             }
         }
         .task { await fixture.script() }
+        // This root replaces RootView, so it takes the developer-switch link itself (same parse and apply).
+        .onOpenURL { url in
+            if case .devSwitch(let command)? = OpenedURL(url: url) { DevSwitches.apply(command) }
+        }
     }
 
     /// What Back that leaves the tab lands on (the app's workspace list, here a stand-in).
