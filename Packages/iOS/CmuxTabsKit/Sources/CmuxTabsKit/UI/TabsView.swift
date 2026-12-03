@@ -153,12 +153,17 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// and the menu opened late while an agent worked. A menu shows what was true when
     /// it opened, as UIKit's do.
     @State private var menuGroups: [[TabsKitMenuItem]] = []
-    /// Stacks shown open in the grid (`TabsKitStack`).
+    /// Stacks the grid lays out open (`TabsKitStack`). A stack joins once the
+    /// cards after it have faded out, and leaves once its glass has shrunk
+    /// back (`StackMorph`).
     @State private var openStacks: Set<String> = []
-    /// Stacks opening or folding: their folded tabs are drawn under the front
-    /// card until the morph settles, so they slide out of it and back in.
-    @State private var morphingStacks: Set<String> = []
-    @State private var morphGeneration = 0
+    /// Stacks the person last asked to be open: a tap mid-morph turns it around.
+    @State private var wantOpenStacks: Set<String> = []
+    /// Slots each opening or folding stack's glass covers (`StackMorph.reveal`).
+    @State private var stackReveals: [String: CGFloat] = [:]
+    /// Per morphing stack, the cards after it, faded out while they change slot.
+    @State private var morphHidden: [String: Set<String>] = [:]
+    @State private var morphGenerations: [String: Int] = [:]
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.tabsKitOverviewColumns) private var overviewColumns
     @Environment(\.tabsKitStacksEnabled) private var stacksEnabled
@@ -186,8 +191,10 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var gridActiveIndex: Int? { activeID.flatMap { id in gridTabs.firstIndex { $0.id == id } } }
     /// The open or fold of a stack: one spring for its cards, its encasement and the cards it moves.
     private var stackMorph: Animation { theme.motion.resolve(.spring(response: 0.44, dampingFraction: 0.84)) }
-    /// The grid's reflow while a stack morphs is the morph itself.
-    private var gridMotion: Animation { morphingStacks.isEmpty ? theme.motion.resolve(theme.motion.reflow) : stackMorph }
+    /// The grid's reflow (a stack's morph moves nothing: its cards fade, `StackMorph`).
+    private var gridMotion: Animation { theme.motion.resolve(theme.motion.reflow) }
+    /// Every card faded out for a morph.
+    private var morphHiddenCards: Set<String> { morphHidden.values.reduce(into: []) { $0.formUnion($1) } }
 
     private var zoomState: TabZoomState { zoomDriver.state }
     /// The grid is on screen (settled, opening, closing or pinched).
@@ -337,7 +344,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                                       excluding: zoomState.phase == .overview ? nil : activeID,
                                       swipes: cardSwipes, opacity: zoomDriver.chrome.closeOpacity,
                                       topLimit: gridSafeTop + 4 + theme.metrics.overviewTopControl,
-                                      interactive: zoomState.gridInteractive, onToggle: toggleStack)
+                                      interactive: zoomState.gridInteractive, hidden: morphHiddenCards, onToggle: toggleStack)
                         .animation(gridMotion, value: plan.visible)
                 }
             }
@@ -439,7 +446,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         DormantGate(dormant: !overviewVisible, size: size) {
         let plan = stackPlan
         let grid = gridTabs(plan)
-        TabOverview(source: source, tabs: grid, stacks: plan, morphingStacks: morphingStacks, gridMotion: gridMotion,
+        TabOverview(source: source, tabs: grid, stacks: plan, reveals: stackReveals, morphHidden: morphHiddenCards,
                     onToggleStack: toggleStack, layout: overviewLayout, shown: overviewShown, chrome: zoomDriver.chrome, swipes: cardSwipes,
                     // On the settled grid the page layer draws the active
                     // tab's card live (the same view as the page); on the
@@ -576,7 +583,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
         .modifier(GridFollowOffset(origin: CGPoint(x: g.rect.minX + (chrome.swiping ? chrome.swipeOffset : 0), y: g.rect.minY),
                                    scroll: phase == .overview ? gridScroll : nil))
         // Hidden under its lifted long-press preview too.
-        .opacity(asCard || (phase == .overview && gridDrawsActive) || (phase == .overview && activeID != nil && cardSwipes.menuCard == activeID) ? 0
+        .opacity(asCard || (phase == .overview && gridDrawsActive) || (phase == .overview && activeID != nil && cardSwipes.menuCard == activeID)
+                 || (phase == .overview && activeID.map { morphHiddenCards.contains($0) } == true) ? 0
                  : phase == .overview ? (activeID.map { cardSwipes.opacity($0) } ?? 1) : 1)
         // On the settled grid this is the active card: it moves with the
         // grid's reflow (a closed tab, the lone-tab layout) instead of jumping.
@@ -966,37 +974,76 @@ struct TabsScreen<Source: TabsDataSource>: View {
         zoomDriver.release(toOverview: BarSwipe.releaseToOverviewOnCancel(progress: progress))
     }
 
-    /// The count badge (or the encasement) of stack `id`: opens it in place, or
-    /// folds it back under its front card. The folded cards are put under
-    /// the front card first, without animation, so on the next frame the
-    /// morph moves them out from it; the same spring then carries the
-    /// cards, the encasement and the cards after the stack.
+    /// The count badge (or the encasement) of stack `id`: opens it in place,
+    /// or folds it back to its front card, without any container passing
+    /// through another (`StackMorph`, `StackClearanceTests`). Opening: the
+    /// cards after the stack fade out; the grid takes its open layout with
+    /// them hidden; the glass grows slot by slot as they fade in at their new
+    /// slots. Folding: the glass shrinks back as they fade out; the grid takes
+    /// its folded layout; they fade in. A tap mid-morph turns it around from
+    /// where it is.
     private func toggleStack(_ id: String) {
         guard zoomState.phase == .overview else { return }
-        morphGeneration += 1
-        let generation = morphGeneration
-        let opening = !openStacks.contains(id)
+        let generation = (morphGenerations[id] ?? 0) + 1
+        morphGenerations[id] = generation
+        let current = { morphGenerations[id] == generation }
         let reduceMotion = UIAccessibility.isReduceMotionEnabled
-        let morph = reduceMotion ? Animation.easeInOut(duration: 0.2) : stackMorph
-        let run = {
-            withAnimation(morph) {
-                if opening { openStacks.insert(id) } else { openStacks.remove(id) }
-            } completion: {
-                guard generation == morphGeneration else { return }
-                morphingStacks = []
+        let grow = reduceMotion ? Animation.easeInOut(duration: 0.2) : stackMorph
+        let fade = Animation.easeOut(duration: StackMorph.fade)
+        let opening = !wantOpenStacks.contains(id)
+        if opening { wantOpenStacks.insert(id) } else { wantOpenStacks.remove(id) }
+        let plan = stackPlan
+        guard let stack = plan.stacks.first(where: { $0.id == id }) else { return }
+        let n = CGFloat(stack.members.count)
+        var instant = Transaction()
+        instant.disablesAnimations = true
+        let settle = { if current() { withTransaction(instant) { stackReveals[id] = nil } } }
+
+        if opening {
+            if openStacks.contains(id) {
+                // Folding, turned around: the glass grows back, the cards after it return where they are.
+                withAnimation(grow) { stackReveals[id] = n; morphHidden[id] = nil } completion: { settle() }
+                return
             }
-        }
-        if reduceMotion || morphingStacks.contains(id) {
-            // Already drawn (a morph reversed mid-flight, or a crossfade): turn it around now.
-            morphingStacks.insert(id)
-            run()
+            withAnimation(fade) { morphHidden[id] = StackMorph.movers(plan, stack: id) } completion: {
+                guard current() else { return }
+                // The open layout, with the cards after the stack still hidden and its glass on one slot.
+                withTransaction(instant) {
+                    stackReveals[id] = 1
+                    openStacks.insert(id)
+                }
+                DispatchQueue.main.async {
+                    guard current() else { return }
+                    withAnimation(grow) { stackReveals[id] = n; morphHidden[id] = nil } completion: { settle() }
+                }
+            }
             return
         }
-        var t = Transaction()
-        t.disablesAnimations = true
-        withTransaction(t) { morphingStacks.insert(id) }
-        // The folded cards land under the front card in this update; the morph starts on the next.
-        DispatchQueue.main.async { run() }
+        guard openStacks.contains(id) else {
+            // Opening, turned around before the glass grew: the cards come back where they are.
+            withAnimation(fade) { morphHidden[id] = nil }
+            return
+        }
+        let shrink = {
+            withAnimation(grow) { stackReveals[id] = 1; morphHidden[id] = StackMorph.movers(plan, stack: id) } completion: {
+                guard current() else { return }
+                withTransaction(instant) {
+                    openStacks.remove(id)
+                    stackReveals[id] = nil
+                }
+                DispatchQueue.main.async {
+                    guard current() else { return }
+                    withAnimation(fade) { morphHidden[id] = nil }
+                }
+            }
+        }
+        if stackReveals[id] == nil {
+            // From rest: the tabs' reveal starts at n, so it is set before the shrink animates it.
+            withTransaction(instant) { stackReveals[id] = n }
+            DispatchQueue.main.async { if current() { shrink() } }
+        } else {
+            shrink()
+        }
     }
 
     /// Closing from the grid: the active card is first handed to the grid

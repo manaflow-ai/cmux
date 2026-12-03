@@ -73,7 +73,24 @@ struct TabStacksTests {
         #expect(r.a == r.b && r.b == r.c)
         let card = layout.card(0)
         #expect(r.a.minX == card.minX - 6 && r.a.minY == card.minY - 6)
-        #expect(r.a.height == card.height + OverviewLayout.titleRow + 2 + 12)
+        #expect(r.a.height == card.height + OverviewLayout.titleRow + 2 + 6 + StackOutlineRects.bottomPad(6))
+    }
+
+    /// While a stack opens its glass grows in reading order (`StackMorph`): at every moment it
+    /// lies inside the rows of the open stack, so it never covers a neighbour's slot.
+    @Test func growingGlassStaysInsideTheOpenStack() {
+        let open = StackOutlineRects.make(layout: layout, first: 1, count: 4, pad: 6).pieces(maxGap: OverviewLayout.rowGap + 2).rows
+        for k in 0...40 {
+            let reveal = 1 + 3 * CGFloat(k) / 40
+            let now = StackOutlineRects.make(layout: layout, first: 1, count: reveal, pad: 6)
+            for row in now.all {
+                #expect(open.contains { $0.insetBy(dx: -0.01, dy: -0.01).contains(row) }, "reveal \(reveal): \(row) outside \(open)")
+            }
+        }
+        // Halfway into a new row the glass is half a card (pads included) wide, from its leading edge.
+        let half = StackOutlineRects.make(layout: layout, first: 1, count: 1.5, pad: 6)
+        #expect(abs(half.c.minX - (layout.card(2).minX - 6)) < 0.01)
+        #expect(abs(half.c.width - (layout.card(2).width + 12) / 2) < 0.01)
     }
 
     @Test func theDrawingsLIsTwoRowsBridged() {
@@ -99,7 +116,7 @@ struct TabStacksTests {
         let r = StackOutlineRects.make(layout: tall, first: 1, count: 6, pad: 6)
         // Row 0: slot 1; rows 1-2: slots 2-5; row 3: slot 6.
         #expect(r.a.minX == tall.card(1).minX - 6)
-        #expect(r.b.minY == tall.card(2).minY - 6 && r.b.maxY == tall.card(5).maxY + OverviewLayout.titleRow + 2 + 6)
+        #expect(r.b.minY == tall.card(2).minY - 6 && r.b.maxY == tall.card(5).maxY + OverviewLayout.titleRow + 2 + StackOutlineRects.bottomPad(6))
         #expect(r.c.maxX == tall.card(6).maxX + 6)
     }
 }

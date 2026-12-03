@@ -4,20 +4,34 @@ import CoreGraphics
 import Foundation
 #endif
 
-/// What the grid draws of its stacks at one moment of a stack opening or
-/// folding: each stack's glass (the encasement's row and bridge rects, the
-/// rim's half width included) and its count badge. `StackClearanceTests`
-/// samples it to prove that no stack's container ever touches another's.
+/// How a stack opens and folds in the grid, and what the grid draws of its
+/// stacks at each moment: each stack's glass (the encasement's row and
+/// bridge rects, the rim's half width included) and its count badge.
+/// `StackClearanceTests` samples it to prove that no stack's container ever
+/// comes within `StackOutlineRects.gap` of another's; `TabsScreen.toggleStack`
+/// and `TabOverview` run the same steps.
 ///
-/// This is the grid's current choreography, written down: every encasement's
-/// rows and every badge move in a straight line from where the grid had them
-/// to where it will have them, all on one spring (`StackOutlineShape`'s
-/// `animatableData`, the cards' reflow).
+/// Nothing travels through another stack's space (Aziz, 2026-12-02, on
+/// stacks side by side). Moving every container in a straight line between
+/// its old and new slot (the first build) swept a stack that wraps to the
+/// next row diagonally through its neighbours, and the stacks after it
+/// crossed each other. Instead:
+///
+/// - Opening: the cards after the stack fade out where they are (`fade`);
+///   the grid takes its open layout with them hidden; then the glass grows
+///   slot by slot in reading order (`reveal` 1 → n, inside the slots the open
+///   stack owns), each tab appearing as the glass reaches it, while the
+///   cards after it fade in at their new slots, which the stack never reaches.
+/// - Folding: the glass shrinks back in reverse reading order (inside the
+///   open stack's slots) while the cards after it fade out where they are;
+///   the grid takes its folded layout; they fade in at their new slots.
 enum StackMorph {
-    /// How far the encasement reaches past its cards.
+    /// How far the encasement reaches past its cards (the bottom: `StackOutlineRects.bottomPad`).
     static let pad: CGFloat = 6
     /// Half the rim's 0.75 pt stroke, outside the outline.
     static let rimOutset: CGFloat = 0.375
+    /// The fade of the cards after the stack, out before it grows and in after it folds (seconds).
+    static let fade: Double = 0.12
 
     struct Container: Equatable {
         var id: String
@@ -27,45 +41,69 @@ enum StackMorph {
         var all: [CGRect] { pieces + [badge] }
     }
 
-    /// The morph sampled from start to rest: `samples` moments (and the
-    /// spring's overshoot), each labelled with where it is.
-    static func frames(before: TabStackPlan, beforeLayout: OverviewLayout, after: TabStackPlan, afterLayout: OverviewLayout,
-                       stack: String, samples: Int = 40) -> [(at: String, containers: [Container])] {
-        (0...samples + 1).map { i in
-            // The last sample is the spring's overshoot (response 0.44, damping 0.84: about 1%).
-            let t = i > samples ? 1.01 : CGFloat(i) / CGFloat(samples)
-            return ("t=\(String(format: "%.3f", Double(t)))",
-                    containers(before: before, beforeLayout: beforeLayout, after: after, afterLayout: afterLayout, stack: stack, t: t))
+    /// The grid cards that change slot when `stack` opens or folds: every
+    /// card after it. They fade instead of travelling.
+    static func movers(_ plan: TabStackPlan, stack id: String) -> Set<String> {
+        guard let s = plan.stacks.first(where: { $0.id == id }) else { return [] }
+        return Set(plan.visible.dropFirst(s.anchor + s.slots))
+    }
+
+    /// How many of a stack's slots its glass covers: 1 folded, n open, and
+    /// in between while it grows or shrinks (`reveal`).
+    static func reveal(_ stack: TabStackPlan.Stack, _ reveals: [String: CGFloat]) -> CGFloat {
+        min(CGFloat(stack.slots), max(1, reveals[stack.id] ?? CGFloat(stack.slots)))
+    }
+
+    /// How visible member `index` (0 is the front card) of a stack whose
+    /// glass covers `reveal` slots is: it appears as the glass crosses its slot.
+    static func memberOpacity(index: Int, reveal: CGFloat) -> Double {
+        index == 0 ? 1 : Double(min(1, max(0, reveal - CGFloat(index))))
+    }
+
+    /// The containers the grid draws for `plan` in `layout`, with each
+    /// stack's glass covering `reveals[id]` slots and the stacks anchored on
+    /// a `hidden` card left out (faded out).
+    static func containers(_ plan: TabStackPlan, _ layout: OverviewLayout, reveals: [String: CGFloat] = [:],
+                           hidden: Set<String> = []) -> [Container] {
+        plan.stacks.compactMap { s in
+            guard s.anchor < plan.visible.count, !hidden.contains(plan.visible[s.anchor]) else { return nil }
+            let rects = StackOutlineRects.make(layout: layout, first: s.anchor, count: reveal(s, reveals), pad: pad)
+            return Container(id: s.id, pieces: glass(rects, layout: layout),
+                             badge: StackBadgeMetrics.rect(onCard: layout.card(s.anchor), count: s.members.count))
         }
     }
 
-    /// One moment: `before` and `after` are the grid's plans and layouts on
-    /// either side of the toggle of `stack`; `t` runs 0 to 1 (a little past 1
-    /// at the spring's overshoot).
-    static func containers(before: TabStackPlan, beforeLayout: OverviewLayout, after: TabStackPlan, afterLayout: OverviewLayout,
-                           stack _: String, t: CGFloat) -> [Container] {
-        var out: [Container] = []
-        for s in after.stacks {
-            guard let b = before.stacks.first(where: { $0.id == s.id }) else { continue }
-            let from = StackOutlineRects.make(layout: beforeLayout, first: b.anchor, count: b.slots, pad: pad)
-            let to = StackOutlineRects.make(layout: afterLayout, first: s.anchor, count: s.slots, pad: pad)
-            let rects = StackOutlineRects(a: lerp(from.a, to.a, t), b: lerp(from.b, to.b, t), c: lerp(from.c, to.c, t))
-            let badge = lerp(StackBadgeMetrics.rect(onCard: beforeLayout.card(b.anchor), count: b.members.count),
-                             StackBadgeMetrics.rect(onCard: afterLayout.card(s.anchor), count: s.members.count), t)
-            out.append(Container(id: s.id, pieces: glass(rects, layout: afterLayout), badge: badge))
+    /// The morph sampled from start to rest, each moment labelled with its
+    /// step. Everything with any opacity counts as drawn: a fading card is
+    /// in its place for the whole fade.
+    static func frames(before: TabStackPlan, beforeLayout: OverviewLayout, after: TabStackPlan, afterLayout: OverviewLayout,
+                       stack id: String, samples: Int = 40) -> [(at: String, containers: [Container])] {
+        guard let open = after.stacks.first(where: { $0.id == id }) ?? before.stacks.first(where: { $0.id == id }) else { return [] }
+        let opening = after.stacks.first(where: { $0.id == id })?.isOpen == true
+        let n = CGFloat(open.members.count)
+        // The spring overshoots about 1% (response 0.44, damping 0.84): past the end, clamped by `reveal`.
+        let ts = (0...samples).map { CGFloat($0) / CGFloat(samples) } + [1.01]
+        if opening {
+            // 1. The cards after the stack fade out where they are; nothing moves.
+            let fadeOut = [("fade out", containers(before, beforeLayout))]
+            // 2. Open layout; the glass grows 1 → n; the cards after it fade in at their new slots.
+            let grow = ts.map { t in
+                ("grow t=\(String(format: "%.3f", Double(t)))", containers(after, afterLayout, reveals: [id: 1 + (n - 1) * t]))
+            }
+            return fadeOut + grow
         }
-        return out
+        // 1. The glass shrinks n → 1 in the open layout; the cards after it fade out where they are.
+        let shrink = ts.map { t in
+            ("shrink t=\(String(format: "%.3f", Double(t)))", containers(before, beforeLayout, reveals: [id: n - (n - 1) * t]))
+        }
+        // 2. Folded layout; the cards after it fade in at their new slots.
+        return shrink + [("fade in", containers(after, afterLayout))]
     }
 
     /// The outline's pieces (rows and the bridges between them), grown by the rim.
     static func glass(_ rects: StackOutlineRects, layout: OverviewLayout) -> [CGRect] {
-        let (rows, bridges) = rects.pieces(maxGap: OverviewLayout.rowGap + 2, overlap: layout.cardRadius + pad)
+        let (rows, bridges) = rects.pieces(maxGap: OverviewLayout.rowGap + StackOutlineRects.titleSpill, overlap: layout.cardRadius + pad)
         return (rows + bridges).filter { $0.width > 0.5 && $0.height > 0.5 }.map { $0.insetBy(dx: -rimOutset, dy: -rimOutset) }
-    }
-
-    static func lerp(_ a: CGRect, _ b: CGRect, _ t: CGFloat) -> CGRect {
-        CGRect(x: a.minX + (b.minX - a.minX) * t, y: a.minY + (b.minY - a.minY) * t,
-               width: a.width + (b.width - a.width) * t, height: a.height + (b.height - a.height) * t)
     }
 
     /// Clear space between two rects: the larger of the gaps along x and y

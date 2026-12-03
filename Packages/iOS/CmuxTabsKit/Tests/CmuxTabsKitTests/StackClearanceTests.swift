@@ -79,7 +79,7 @@ struct StackClearanceTests {
 
     static func atRest(_ s: Screen, _ plan: TabStackPlan) -> [StackMorph.Container] {
         let l = layout(s, plan)
-        return StackMorph.containers(before: plan, beforeLayout: l, after: plan, afterLayout: l, stack: "", t: 1)
+        return StackMorph.containers(plan, l)
     }
 
     static func report(_ s: Screen, _ w: String, _ kind: String, _ value: CGFloat, _ at: String) {

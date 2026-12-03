@@ -107,25 +107,62 @@ struct StackOutlineRects: Equatable, Sendable {
 
     var all: [CGRect] { [a, b, c] }
 
+    /// Clear space between two stacks' glass, on every side: the grid's
+    /// 16 pt gutter less two 6 pt pads.
+    static let gap: CGFloat = 4
+    /// How far a card's title row reaches into the row gap (`TabCard`'s
+    /// 2 pt top padding on the 23 pt row).
+    static let titleSpill: CGFloat = 2
+
+    /// The pad below a row: what is left of the row gap under the title once
+    /// the next row's top pad and `gap` are kept clear (4 pt; the sides and
+    /// the top keep `pad`). With the same pad below as above, two stacked
+    /// rows of glass were 2 pt apart while side by side they were 4 pt.
+    static func bottomPad(_ pad: CGFloat) -> CGFloat {
+        max(0, min(pad, OverviewLayout.rowGap - titleSpill - pad - gap))
+    }
+
     static func make(layout: OverviewLayout, first: Int, count: Int, pad: CGFloat) -> StackOutlineRects {
+        make(layout: layout, first: first, count: CGFloat(count), pad: pad)
+    }
+
+    /// The outline of slots `first ..< first + count`. A fractional `count`
+    /// covers its last slot in part, from the leading edge: the glass grows
+    /// in reading order while a stack opens (`StackMorph`), so it only ever
+    /// covers slots the open stack will own, never a neighbour's.
+    static func make(layout: OverviewLayout, first: Int, count: CGFloat, pad: CGFloat) -> StackOutlineRects {
         let count = max(1, count)
-        let last = first + count - 1
-        let title = OverviewLayout.titleRow + 2
+        let whole = Int(count.rounded(.down))
+        let part = count - CGFloat(whole)
+        let title = OverviewLayout.titleRow + titleSpill
         func cell(_ i: Int) -> CGRect {
             let r = layout.card(i)
             return CGRect(x: r.minX, y: r.minY, width: r.width, height: r.height + title)
         }
+        var cells = (first..<(first + whole)).map(cell)
+        if part > 0.001 {
+            var r = cell(first + whole)
+            r.size.width *= part
+            cells.append(r)
+        }
         // Rows of the run: consecutive slots with the same card top.
         var rows: [CGRect] = []
-        for i in first...last {
-            let r = cell(i)
+        var partOnly: [Bool] = []
+        for (k, r) in cells.enumerated() {
             if let prev = rows.last, abs(prev.minY - r.minY) < 0.5 {
                 rows[rows.count - 1] = prev.union(r)
+                partOnly[partOnly.count - 1] = false
             } else {
                 rows.append(r)
+                partOnly.append(part > 0.001 && k == cells.count - 1)
             }
         }
-        let padded = rows.map { $0.insetBy(dx: -pad, dy: -pad) }
+        let below = bottomPad(pad)
+        var padded = rows.map { CGRect(x: $0.minX - pad, y: $0.minY - pad, width: $0.width + 2 * pad, height: $0.height + pad + below) }
+        // A row the glass has just reached grows from nothing, pads included.
+        if let last = padded.indices.last, partOnly[last] {
+            padded[last].size.width = rows[last].width + 2 * pad * part
+        }
         switch padded.count {
         case 1: return StackOutlineRects(a: padded[0], b: padded[0], c: padded[0])
         case 2: return StackOutlineRects(a: padded[0], b: padded[1], c: padded[1])

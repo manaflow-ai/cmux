@@ -56,20 +56,23 @@ struct StackOutlineShape: Shape {
 
 /// A stack's liquid glass encasement, behind its cards in the grid's content.
 /// It is drawn from the outline's bounds so the glass covers only the
-/// shape; a hairline rim catches the light as glass edges do.
+/// shape; a hairline rim catches the light as glass edges do. While the
+/// stack opens or folds, `reveal` (the slots the glass covers) animates and
+/// the outline is rebuilt every frame from it: the glass grows and shrinks in
+/// reading order inside the open stack's slots (`StackMorph`).
 struct StackEncasement: View {
-    var rects: StackOutlineRects
+    var layout: OverviewLayout
+    var first: Int
+    var reveal: CGFloat
     var radius: CGFloat
-    var maxGap: CGFloat
     var onTap: () -> Void
 
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        // The encasement's own coordinates: the rows' union, so the frame and
-        // the outline move together (`EncasementFrame`).
-        EncasementFrame(rects: rects) { local, bounds in
-            let shape = StackOutlineShape(rects: local, radius: radius, innerRadius: 10, maxGap: maxGap)
+        EncasementFrame(layout: layout, first: first, reveal: reveal) { local, bounds in
+            let shape = StackOutlineShape(rects: local, radius: radius, innerRadius: 10,
+                                          maxGap: OverviewLayout.rowGap + StackOutlineRects.titleSpill)
             Color.clear
                 .frame(width: bounds.width, height: bounds.height)
                 .glassEffect(.regular.tint(tint), in: shape)
@@ -92,28 +95,45 @@ struct StackEncasement: View {
     }
 }
 
-/// Re-runs its content on every animation frame with the interpolated rows
-/// (in content coordinates) and gives it the rows in its own coordinates.
+/// Re-runs its content on every animation frame with the outline for the
+/// interpolated `reveal` (in content coordinates) and gives it the rows in
+/// its own coordinates.
 private struct EncasementFrame<Content: View>: View, Animatable {
-    var rects: StackOutlineRects
+    var layout: OverviewLayout
+    var first: Int
+    var reveal: CGFloat
     @ViewBuilder var content: (StackOutlineRects, CGRect) -> Content
 
-    // The rows are plain values: SwiftUI interpolates them off the main actor's view body.
-    nonisolated var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGRect.AnimatableData, CGRect.AnimatableData>> {
-        get { AnimatablePair(rects.a.animatableData, AnimatablePair(rects.b.animatableData, rects.c.animatableData)) }
-        set {
-            rects.a.animatableData = newValue.first
-            rects.b.animatableData = newValue.second.first
-            rects.c.animatableData = newValue.second.second
-        }
+    // A plain value: SwiftUI interpolates it off the main actor's view body.
+    nonisolated var animatableData: CGFloat {
+        get { reveal }
+        set { reveal = newValue }
     }
 
     var body: some View {
+        let rects = StackOutlineRects.make(layout: layout, first: first, count: reveal, pad: StackMorph.pad)
         let bounds = rects.a.union(rects.b).union(rects.c)
         let dx = -bounds.minX, dy = -bounds.minY
         let local = StackOutlineRects(a: rects.a.offsetBy(dx: dx, dy: dy), b: rects.b.offsetBy(dx: dx, dy: dy),
                                       c: rects.c.offsetBy(dx: dx, dy: dy))
         content(local, bounds)
+    }
+}
+
+/// A stack's tab appears as its glass reaches the tab's slot (and goes as it
+/// leaves), frame by frame with the glass (`StackMorph.memberOpacity`).
+struct StackRevealOpacity: ViewModifier, Animatable {
+    /// The slots the stack's glass covers; nil outside a morph.
+    var reveal: CGFloat?
+    var index: Int
+
+    nonisolated var animatableData: CGFloat {
+        get { reveal ?? 0 }
+        set { if reveal != nil { reveal = newValue } }
+    }
+
+    func body(content: Content) -> some View {
+        content.opacity(reveal.map { StackMorph.memberOpacity(index: index, reveal: $0) } ?? 1)
     }
 }
 
@@ -181,6 +201,8 @@ struct StackBadgeLayer: View {
     var opacity: Double
     var topLimit: CGFloat
     var interactive: Bool
+    /// Cards faded out while a stack before them opens or folds: their stacks' badges fade with them.
+    var hidden: Set<String> = []
     var onToggle: (String) -> Void
 
     /// Points over which a badge fades at the top and bottom limits.
@@ -196,7 +218,7 @@ struct StackBadgeLayer: View {
                 let edge = min(badge.minY + origin.y - topLimit, bottomLimit - (badge.maxY + origin.y))
                 let shown = max(0, min(1, edge / Self.fade + 1))
                 let card = stack.anchor < cardIDs.count ? cardIDs[stack.anchor] : nil
-                let swiped = card.map { swipes.isRaised($0) || swipes.menuCard == $0 || $0 == excluding } ?? false
+                let swiped = card.map { swipes.isRaised($0) || swipes.menuCard == $0 || $0 == excluding || hidden.contains($0) } ?? false
                 StackCountBadge(isOpen: stack.isOpen, count: stack.members.count, title: stack.title) { onToggle(stack.id) }
                     .position(center)
                     .opacity(swiped ? 0 : shown)
