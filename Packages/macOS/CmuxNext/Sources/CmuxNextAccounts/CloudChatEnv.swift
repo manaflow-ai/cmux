@@ -123,9 +123,10 @@ public struct CloudChatEnv {
         // The machine's declared secrets this Mac holds, read as its own delivery does; none when the machine has not
         // applied its config yet or the index is unreadable, so the chat's variables still arrive.
         let declared = await declaredValues(machineID, api: api)
-        // A delivery the machine marks retryable (a dial step, a timeout, busy, no answer) is sent again after the shared
-        // backoff while the first send is under 30 s old: it replaces the machine's whole set, so a second send lands the
-        // same, and the start's Retry would run the whole start again. A thrown error (no bundled cmux, signed out) is final.
+        // A delivery the machine marks retryable (a dial step, a timeout, busy) is sent again after the shared backoff while
+        // the first send is under 30 s old: it replaces the machine's whole set, so a second send lands the same, and the
+        // start's Retry would run the whole start again. A child that said nothing, or a thrown error (no bundled cmux,
+        // signed out), is final: no resend fixes those.
         let values = Ledger.merged(declared: declared, chat: chat), started = ContinuousClock.now
         var spacing = Backoff(initial: .seconds(1), maximum: .seconds(4))
         func send() async throws -> CloudDaemon.SealedDelivery {
@@ -206,7 +207,7 @@ public struct CloudChatEnv {
 
         static var failed: String {
             // retry-prompt-ok: Retry runs the whole start again, a new billed machine when this start made its own (the
-            // failure deleted it), so it is the person's call; a retryable delivery was already sent again for up to 30 s
+            // failure deleted it), so it is the person's call
             String(localized: "cloudStart.envDeliveryFailed", defaultValue: "Cloud couldn't deliver your environment variables to the machine. Retry, or start without them.", bundle: .localizedModule)
         }
     }

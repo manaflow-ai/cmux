@@ -123,7 +123,7 @@ extension CloudDaemon {
             output = try await CloudMachineIO.run(machineIO.binary, arguments: ["carrier", "secrets", "--machine", id],
                                                   stdin: input, timeout: Self.sealedDeliveryTimeout, work: machineIO.work)
         } catch is CloudMachineIO.NoAnswer {
-            return .failed(code: "transport", refusal: nil, retryable: true)
+            return .failed(code: "transport", refusal: nil, retryable: false)
         }
         return Self.sealedAnswer(output)
     }
@@ -135,11 +135,11 @@ extension CloudDaemon {
         return tail.count == 20 && tail.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 
-    /// The child's last stdout line as an answer; anything else is `transport`.
+    /// The child's last stdout line as an answer; anything else is `transport`, never retryable: the machine said nothing.
     static func sealedAnswer(_ output: Data) -> SealedDelivery {
         guard let line = output.split(separator: UInt8(ascii: "\n")).last(where: { !$0.isEmpty }),
               let object = (try? JSONSerialization.jsonObject(with: Data(line))) as? [String: Any] else {
-            return .failed(code: "transport", refusal: nil, retryable: true)
+            return .failed(code: "transport", refusal: nil, retryable: false)
         }
         if object["ok"] as? Bool == true {
             if let count = object["count"] as? Int { return .wrote(count) }
