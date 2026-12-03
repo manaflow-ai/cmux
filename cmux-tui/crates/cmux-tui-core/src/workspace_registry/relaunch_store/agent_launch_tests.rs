@@ -386,3 +386,33 @@ fn codex_keeps_its_reasoning_effort_and_drops_other_inline_configuration() {
         ])
     );
 }
+
+/// macOS's python3 runs a script as `.../Python.app/Contents/MacOS/Python`:
+/// that interpreter (capitalized) is not a launcher, so the resume starts
+/// the CLI by name, not through the interpreter and the script path (seen on
+/// cmux-lawrence-2, 2026-12-02: the resume bypassed the CLI's own wrapper).
+#[test]
+fn a_capitalized_interpreter_is_not_kept_as_a_launcher() {
+    let python = "/Applications/Xcode.app/Contents/Developer/Library/Frameworks/Python3.framework/\
+                  Versions/3.9/Resources/Python.app/Contents/MacOS/Python";
+    let launch = agent_launch_from_job(
+        "antigravity",
+        &strings(&[
+            python,
+            "/tmp/rj/rj_fake_cli_agent.py",
+            "agy",
+            "--dangerously-skip-permissions",
+        ]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(launch.wrapper, Vec::<String>::new());
+    assert_eq!(launch.args, strings(&["--dangerously-skip-permissions"]));
+    let node = agent_launch_from_job(
+        "codex",
+        &strings(&["/opt/Node/bin/Node", "/tmp/x.js", "codex", "-m", "gpt"]),
+        &[],
+    )
+    .unwrap();
+    assert_eq!(node.wrapper, Vec::<String>::new());
+}
