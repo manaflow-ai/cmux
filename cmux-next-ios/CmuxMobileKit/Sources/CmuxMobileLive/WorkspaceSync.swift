@@ -641,22 +641,33 @@ public final class WorkspaceSync {
         arrangementStale = false
         let personal = try? await client.request("list-personal")
         let layout = try? await client.resourceRequest("sidebar_layout.get", deadline: .seconds(10))
-        let next = await Task.detached {
-            var next = SidebarArrangement()
-            if let personal, let reply = try? Self.check(personal) {
-                next.rows = SidebarArrangement.rows(personal: reply)
-                next.groups = SidebarArrangement.groups(personal: reply)
-                next.rooms = SidebarArrangement.rooms(personal: reply)
-                next.roomPins = SidebarArrangement.roomPins(personal: reply)
-            }
-            if let layout, let reply = try? Self.checkResource(layout) {
-                next.pins = SidebarArrangement.pins(layout: reply)
-            }
-            return next
-        }.value
+        let document = try? await client.resourceRequest("sidebar.get", deadline: .seconds(10))
+        let next = await Task.detached { Self.arrangement(personal: personal, layout: layout, document: document) }.value
         // Bound to another Mac meanwhile: not this one's.
         guard self.client === client else { return }
         arrangement = next
+    }
+
+    /// The Mac's order, groups, rooms and pins from `list-personal`, `sidebar.get` and
+    /// `sidebar_layout.get` replies; a missing or failed one leaves its part empty. Pins come
+    /// from the sidebar document when the Mac answers one (its old layout is frozen then).
+    nonisolated static func arrangement(personal: Data?, layout: Data?, document: Data? = nil) -> SidebarArrangement {
+        var next = SidebarArrangement()
+        if let personal, let reply = try? check(personal) {
+            next.rows = SidebarArrangement.rows(personal: reply)
+            next.groups = SidebarArrangement.groups(personal: reply)
+            next.rooms = SidebarArrangement.rooms(personal: reply)
+            next.roomPins = SidebarArrangement.roomPins(personal: reply)
+        }
+        if let document, let reply = try? checkResource(document), let doc = SidebarArrangement.document(reply) {
+            next.pins = doc.pins
+            next.documentItems = doc.items
+            next.documentRows = doc.rows
+            next.documentGroups = doc.groups
+        } else if let layout, let reply = try? checkResource(layout) {
+            next.pins = SidebarArrangement.pins(layout: reply)
+        }
+        return next
     }
 
     /// Throws a `cmux.protocol/2` failure; returns the response object.
