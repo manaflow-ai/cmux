@@ -400,7 +400,9 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
     /// row itself. A row's own measured height always wins. In debug builds the second row of each
     /// shape is measured too and a different height is logged (``PagedListController/shapeMismatches``).
     /// `shape` gets the text size the row is sized at (the cell's own, asked at each sizing, so a text
-    /// size change asks again): return nil for a size where the row's lines may wrap.
+    /// size change asks again): return nil for a size where the row's lines may wrap. A value must
+    /// mean one height for the list's whole life (shapes learned stay until their text size goes).
+    /// Off with ``pagedCachesHeights(_:)`` false, as every cached height is.
     public func pagedHeightShape(_ shape: @escaping (Item, UIContentSizeCategory) -> AnyHashable?) -> Self {
         var copy = self
         copy.heightShape = shape

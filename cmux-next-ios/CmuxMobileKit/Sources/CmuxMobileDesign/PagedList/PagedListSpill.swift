@@ -2,18 +2,18 @@ import Foundation
 import os
 import Synchronization
 
-/// Where a bounded ``PagedListModel`` keeps the rows it holds out of memory (verify/paged-list.md,
-/// "Memory"): one append-only file per list in the app's caches, read back by offset through an
-/// index in memory (id → offset, length; a few dozen bytes a row). The file belongs to its model and
-/// goes with it. Every list's files together stay under ``PagedListSpillBudget/capBytes`` (1 GB by
-/// default); past it a row stays in memory instead, so nothing is ever lost. All file work runs in
-/// order on one serial queue, off the main thread: a write queued before a read is seen by it.
 /// How a spill's answer gets to the main thread: `DispatchQueue.main.async` (the default, the app's).
 /// A test whose body runs on the main actor turns the main run loop itself, where Core Foundation
 /// doesn't drain the main queue (a run loop nested in a main-queue job), so it passes one that posts
 /// to the main run loop instead (PagedListCodeScrollWindowTests).
 typealias PagedListDeliver = @Sendable (@escaping @Sendable () -> Void) -> Void
 
+/// Where a bounded ``PagedListModel`` keeps the rows it holds out of memory (verify/paged-list.md,
+/// "Memory"): one append-only file per list in the app's caches, read back by offset through an
+/// index in memory (id → offset, length; a few dozen bytes a row). The file belongs to its model and
+/// goes with it. Every list's files together stay under ``PagedListSpillBudget/capBytes`` (1 GB by
+/// default); past it a row stays in memory instead, so nothing is ever lost. All file work runs in
+/// order on one serial queue, off the main thread: a write queued before a read is seen by it.
 final class PagedListSpill<Item: Codable & Sendable & Identifiable>: @unchecked Sendable where Item.ID: Sendable & Hashable {
     private struct Record {
         var offset: UInt64
