@@ -31,10 +31,11 @@ pub fn truncate_middle(text: &str, limit: usize) -> String {
     }
     let keep = limit.saturating_sub(1);
     let head = keep.div_ceil(2);
-    let tail = keep.saturating_sub(head);
-    let mut out: String = chars.iter().take(head).collect::<String>().trim_end().to_owned();
+    let tail = keep - head;
+    let start: String = chars.iter().take(head).collect();
+    let end: String = chars.iter().skip(chars.len() - tail).collect();
+    let mut out = start.trim_end().to_owned();
     out.push('…');
-    let end: String = chars.iter().skip(chars.len().saturating_sub(tail)).collect();
     out.push_str(end.trim_start());
     out
 }

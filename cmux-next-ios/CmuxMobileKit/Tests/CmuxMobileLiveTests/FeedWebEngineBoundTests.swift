@@ -52,7 +52,7 @@ import UIKit
         let make = item ?? { mathItem($0, salt: $1) }
         list.update(items: (0 ..< n).map { make($0, salt) }, header: AnyView(EmptyView()), signature: AnyHashable(0),
                     headerContent: AnyHashable(0))
-        await FeedVisibleRowsTests.settle(window, list, rows: shown ?? n)
+        await FeedListSettle.settle(window, list, rows: shown ?? n)
         if waitsForRest { await settled(window, list) }
         return Rig(list: list, window: window)
     }
@@ -423,7 +423,7 @@ import UIKit
             // row on screen needed. Checked each frame of the list's next passes, and once more at the end. A handed
             // cell the table reuses for a row on screen may take one there: its count moves on with it.
             var offScreenAttached = Set<ObjectIdentifier>()
-            func checkHanded() {
+            @MainActor func checkHanded() {
                 let onScreen = Set(Self.onScreenCells(rig.table).map(ObjectIdentifier.init))
                 for index in handed.indices {
                     let entry = handed[index]

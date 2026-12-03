@@ -3,7 +3,9 @@
 //! port's bootstrap name, starts the real binary on the socket, signs consent tokens with the key
 //! it gave, and receives frames as Mach messages with the kernel's audit trailer, reading each
 //! IOSurface back. The synthetic source (bench builds) stands in for ScreenCaptureKit, which needs
-//! a Screen Recording grant no test runner holds; everything else is the shipping path.
+//! a Screen Recording grant no test runner holds, and the synthetic location
+//! (`CMUX_RD_SYNTHETIC_LOCATION=1`, bench builds) for CoreLocation, which needs a Location Services
+//! grant; everything else is the shipping path.
 //!
 //! Run: `cargo test --features bench,browser-capture --test browser_capture` (macOS).
 
@@ -279,13 +281,19 @@ impl App {
 
     /// Exit status within the answer time (never waits forever).
     fn exit_code(self) -> Option<i32> {
-        let mut child = self.child;
+        self.exit().0
+    }
+
+    /// Waits for the worker to exit, then hands back its lines: nothing reads this end meanwhile,
+    /// so this process is not the end's last user while the worker reads.
+    fn exit(self) -> (Option<i32>, BufReader<UnixStream>) {
+        let App { mut child, lines, .. } = self;
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             let _ = tx.send(child.wait());
         });
         match rx.recv_timeout(ANSWER) {
-            Ok(status) => status.ok().and_then(|status| status.code()),
+            Ok(status) => (status.ok().and_then(|status| status.code()), lines),
             Err(_) => panic!("the worker did not exit"),
         }
     }
@@ -376,7 +384,68 @@ fn browser_capture_answers_nothing_before_hello() {
     app.send(&json!({ "sources": { "id": 1 } }));
     let line = app.answer();
     assert_eq!(error_code(&line), "hello_required", "{line}");
+    assert_eq!(line["error"]["of"], "sources", "{line}");
     assert_eq!(app.exit_code(), Some(2));
+}
+
+/// `LOCAL_PEERTOKEN` names the last process to use the app's end of the pair, not the one that
+/// made it: a line another process wrote there (one that got hold of the descriptor) is refused
+/// and the worker ends, after a start-up check the app passed.
+#[test]
+fn browser_capture_refuses_a_line_another_process_wrote() {
+    let mut app = App::start();
+    app.hello();
+    let theirs = app.control.try_clone().unwrap();
+    let wrote = Command::new("/bin/sh")
+        .arg("-c")
+        .arg("printf '%s\\n' \"$0\"")
+        .arg(json!({ "permissions": {} }).to_string())
+        .stdout(Stdio::from(OwnedFd::from(theirs)))
+        .status()
+        .unwrap();
+    assert!(wrote.success());
+    let (code, mut lines) = app.exit();
+    let mut text = String::new();
+    lines.read_line(&mut text).unwrap();
+    let line: Value = serde_json::from_str(&text).unwrap_or_else(|e| panic!("{e}: {text:?}"));
+    assert_eq!(error_code(&line), "peer_refused", "{line}");
+    assert_eq!(code, Some(3));
+}
+
+/// The app numbers `sources` and `start` with two counters of its own, so the same id can be a
+/// listing and a capture at once: an error says which request it answers, and the app never
+/// reads a failed listing as the end of capture 1, nor a refused capture as listing 1's answer.
+#[test]
+fn browser_capture_errors_name_the_request_they_answer() {
+    let mut app = App::start();
+    app.hello();
+    let refused = Ask::synthetic(1);
+    app.send(&refused.line("not-a-token"));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("consent_refused", &json!(1), &json!("start")),
+        "{line}"
+    );
+    app.send(&json!({ "request_permission": { "id": 1, "kind": "camera" } }));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["id"], &line["error"]["of"]),
+        ("bad_request", &json!(1), &json!("request_permission")),
+        "{line}"
+    );
+    app.send(&json!({ "nonsense": { "id": 1 } }));
+    let line = app.answer();
+    assert_eq!(
+        (error_code(&line), &line["error"]["of"]),
+        ("bad_request", &json!("nonsense")),
+        "{line}"
+    );
+    // A line with no id answers no request: no `of` either.
+    app.send(&json!({ "stop": {} }));
+    let line = app.answer();
+    assert_eq!(error_code(&line), "bad_request", "{line}");
+    assert!(line["error"].get("id").is_none() && line["error"].get("of").is_none(), "{line}");
 }
 
 #[test]
@@ -445,7 +514,9 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
 
     let mut last = 0;
     let mut version = None;
-    for _ in 0..5 {
+    // More frames than the worker's ring has surfaces (5): a surface the app let go is painted
+    // again, with that later frame's picture.
+    for _ in 0..12 {
         let message = app.frames.receive(ANSWER).expect("a frame");
         assert_eq!(message.pid, pid, "every frame's audit trailer names the worker");
         assert_eq!(*version.get_or_insert(message.pid_version), message.pid_version);
@@ -468,6 +539,30 @@ fn browser_capture_sends_each_frame_as_a_surface_from_the_worker_and_stops_on_st
     assert!(app.frames.receive(Duration::from_millis(500)).is_none(), "no frame after stop");
 }
 
+/// A frame waiting on the frame port is not painted over until the app takes it: the app, busy
+/// for three turns of the worker's ring (5 surfaces at 30 fps), still reads each frame's own
+/// picture.
+#[test]
+fn browser_capture_never_paints_over_a_frame_still_on_its_way() {
+    let mut app = App::start();
+    app.hello();
+    let ask = Ask::synthetic(31);
+    let token = ask.token(&app.key);
+    app.send(&ask.line(&token));
+    assert!(app.answer()["started"].is_object());
+    // The app is busy: the first frame waits on the port, and every later one finds it full.
+    std::thread::sleep(Duration::from_millis(500));
+    for _ in 0..3 {
+        let frame = app.frames.receive(ANSWER).expect("a frame").frame();
+        assert_eq!(
+            frame.marker,
+            Some((frame.sequence & 0xffff) as u32),
+            "frame {}'s surface holds its own picture",
+            frame.sequence
+        );
+    }
+}
+
 #[test]
 fn browser_capture_ends_with_the_apps_channel() {
     let mut app = App::start();
@@ -480,4 +575,182 @@ fn browser_capture_ends_with_the_apps_channel() {
     // The app ends: both of its ends of the control socket close.
     app.control.shutdown(std::net::Shutdown::Both).unwrap();
     assert_eq!(app.exit_code(), Some(0));
+}
+
+/// The worker with the synthetic location (bench builds) in place of CoreLocation.
+fn located() -> App {
+    let mut command = worker();
+    command.env("CMUX_RD_SYNTHETIC_LOCATION", "1");
+    App::start_with(command)
+}
+
+impl Ask {
+    /// A page's location session: kind and source `location`, the person's Allow in one tab
+    /// (`browser`) of `https://maps.example`.
+    fn location(id: u64, browser: i64) -> Self {
+        Self::location_at(id, browser, "https://maps.example")
+    }
+
+    /// The same for a page of `origin`.
+    fn location_at(id: u64, browser: i64, origin: &'static str) -> Self {
+        Self {
+            id,
+            kind: "location",
+            source: "location",
+            grant: grant(),
+            browser,
+            origin,
+            not_after_ms: now_ms() + 60_000,
+        }
+    }
+
+    fn open_line(&self, token: &str) -> Value {
+        json!({ "location_open": {
+            "id": self.id, "grant": self.grant, "browser": self.browser, "origin": self.origin,
+            "not_after_ms": self.not_after_ms, "token": token,
+        } })
+    }
+}
+
+/// Opens `https://maps.example`'s session for the person's Allow in `browser`, with the app's own
+/// token; the worker's answer.
+fn open_location(app: &mut App, id: u64, browser: i64) -> Value {
+    open_location_at(app, id, browser, "https://maps.example")
+}
+
+/// The same for `origin`.
+fn open_location_at(app: &mut App, id: u64, browser: i64, origin: &'static str) -> Value {
+    let ask = Ask::location_at(id, browser, origin);
+    let token = ask.token(&app.key);
+    app.send(&ask.open_line(&token));
+    app.answer()
+}
+
+fn close_location(app: &mut App, origin: &str) {
+    app.send(&json!({ "location_close": { "origin": origin } }));
+}
+
+fn refused(line: &Value) -> u64 {
+    line["location_refused"]["id"].as_u64().unwrap_or_else(|| panic!("a refusal: {line}"))
+}
+
+fn watch(app: &mut App, high_accuracy: bool) -> Value {
+    app.send(&json!({ "location_watch": { "high_accuracy": high_accuracy } }));
+    app.answer()
+}
+
+#[test]
+fn browser_location_opens_only_with_the_apps_consent_for_that_page() {
+    let mut app = located();
+    app.hello();
+    let key = app.key;
+
+    // A token made with another key.
+    let ask = Ask::location(1, 7);
+    app.send(&ask.open_line(&ask.token(&[9u8; 32])));
+    assert_eq!(refused(&app.answer()), 1);
+
+    // A screen capture's token: signed for the synthetic display, sent as location.
+    let screen = Ask::synthetic(2);
+    let token = screen.token(&key);
+    let as_location = Ask { kind: "location", source: "location", ..screen };
+    app.send(&as_location.open_line(&token));
+    assert_eq!(refused(&app.answer()), 2);
+
+    // A token for another page (origin) and for another tab (browser).
+    let mut other = Ask::location(3, 7);
+    let token = other.token(&key);
+    other.origin = "https://evil.example";
+    app.send(&other.open_line(&token));
+    assert_eq!(refused(&app.answer()), 3);
+    let mut tab = Ask::location(4, 7);
+    let token = tab.token(&key);
+    tab.browser = 8;
+    app.send(&tab.open_line(&token));
+    let refusal = app.answer();
+    assert_eq!(refused(&refusal), 4);
+    // The refusal names the tab the open was for: the app tells that page, not another one waiting.
+    assert_eq!(refusal["location_refused"]["browser"], 8, "{refusal}");
+
+    // Expired.
+    let mut expired = Ask::location(5, 7);
+    expired.not_after_ms = now_ms() - 1;
+    app.send(&expired.open_line(&expired.token(&key)));
+    assert_eq!(refused(&app.answer()), 5);
+
+    // A location token never starts a screen capture.
+    let location = Ask::location(6, 7);
+    app.send(&location.line(&location.token(&key)));
+    assert_eq!(error_code(&app.answer()), "bad_request");
+
+    // The app's own token for this page opens it, once; the answer is the helper's status.
+    let ask = Ask::location(7, 7);
+    let token = ask.token(&key);
+    app.send(&ask.open_line(&token));
+    let status = app.answer();
+    assert_eq!(status["location"], json!({ "status": 2, "services": true }), "{status}");
+    let replay = Ask { id: 8, ..ask };
+    app.send(&replay.open_line(&token));
+    assert_eq!(refused(&app.answer()), 8, "a grant opens one session");
+}
+
+#[test]
+fn browser_location_reaches_pages_only_while_one_the_person_allowed_is_open() {
+    let mut app = located();
+    app.hello();
+
+    // No page holds a grant: Chromium's watch gets a denial, and macOS's prompt is not shown.
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1);
+    app.send(&json!({ "request_permission": { "kind": "location" } }));
+    assert!(app.answer()["location_refused"].is_object(), "no prompt without a page's grant");
+
+    // The person allowed two sites.
+    assert_eq!(open_location(&mut app, 1, 7)["location"]["status"], 2);
+    assert_eq!(open_location_at(&mut app, 2, 8, "https://news.example")["location"]["status"], 2);
+    let fix = watch(&mut app, true);
+    assert_eq!(fix["position"]["latitude"], 59.3293, "{fix}");
+    assert_eq!(fix["position"]["accuracy"], 5.0, "a high-accuracy watch: {fix}");
+    assert_eq!(watch(&mut app, false)["position"]["accuracy"], 100.0);
+
+    // One site's session ends: the other still gets positions. The last ends: denial again.
+    close_location(&mut app, "https://maps.example");
+    assert!(watch(&mut app, false)["position"].is_object(), "news.example still holds its grant");
+    close_location(&mut app, "https://news.example");
+    assert_eq!(watch(&mut app, false)["location_error"]["code"], 1);
+
+    // A session open when the app's channel ends: the worker ends cleanly.
+    assert_eq!(open_location(&mut app, 3, 9)["location"]["status"], 2);
+    app.control.shutdown(std::net::Shutdown::Both).unwrap();
+    assert_eq!(app.exit_code(), Some(0));
+}
+
+/// Chromium's Allow of location is a one-time grant for the page's origin: it lasts while any tab
+/// shows the origin. So the worker keeps one session per origin, which the app ends when the
+/// origin's last tab closes or navigates away, not with the tab that asked.
+#[test]
+fn browser_location_keeps_one_session_per_origin_the_person_allowed() {
+    let mut app = located();
+    app.hello();
+
+    // Tab 7 asked; tab 8 of the same site asked too (its own Allow, its own consent): one session.
+    assert_eq!(open_location(&mut app, 1, 7)["location"]["status"], 2);
+    assert_eq!(
+        open_location(&mut app, 2, 8)["location"]["status"],
+        2,
+        "an open site answers its status"
+    );
+    assert!(watch(&mut app, true)["position"].is_object());
+
+    // A close names the site: closing another site's session leaves this one.
+    close_location(&mut app, "https://news.example");
+    assert!(watch(&mut app, true)["position"].is_object(), "maps.example still holds its grant");
+
+    // The site's one close ends it, however many tabs asked.
+    close_location(&mut app, "https://maps.example");
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1, "one session per site");
+
+    // A close with no site is refused, and opens nothing.
+    app.send(&json!({ "location_close": { "browser": 7 } }));
+    assert!(app.answer()["location_refused"].is_object(), "a close names its site");
+    assert_eq!(watch(&mut app, true)["location_error"]["code"], 1);
 }

@@ -23,15 +23,17 @@ import os
     private var found: Task<BrowserCaptureHelper?, Never>?
     /// The helper pages' screen shares run in, once found.
     private(set) var helper: BrowserCaptureHelper?
-    /// Where the shim's worker lines come in.
-    private let lines = CEFPageCaptureLines()
+    /// Line sinks handed to the shim so far, one per `prepare`; the last one the shim took is ``currentSink``.
+    private var sinks = 0
+    /// The sink of the shim's current worker: lines of a sink a later `prepare` replaced are dropped
+    /// (``workerSaid(_:sink:)``), as the shim drops them for its own generation.
+    private var currentSink = 0
     let logger = Logger(subsystem: "com.cmuxterm.app.next", category: "page-capture")
 
     /// - Parameter helper: The App's lookup of its Screen Sharing helper (`MacScreenHelper.pageCaptureHelper`);
     ///   nil, as in memory-only stores, keeps pages' screen shares in cmux's process.
     package init(helper lookup: BrowserCaptureHelper.Lookup?) {
         self.lookup = lookup
-        lines.capture = self
     }
 
     /// The loaded shim's page capture functions.
@@ -46,12 +48,39 @@ import os
     /// This build's helper, looked up once (off the main actor), then kept.
     func foundHelper() async -> BrowserCaptureHelper? {
         if let helper { return helper }
-        guard let lookup else { return nil }
-        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
-        let found = self.found ?? Task { await lookup() }
-        self.found = found
+        guard let found = lookUpHelper() else { return nil }
         helper = await found.value
         return helper
+    }
+
+    /// Starts the one lookup of the helper now, when it has not begun (``prepareLocation(engine:)`` waits for it before
+    /// Chromium starts); nil with no lookup.
+    @discardableResult
+    func lookUpHelper() -> Task<BrowserCaptureHelper?, Never>? {
+        guard let lookup else { return nil }
+        if let found { return found }
+        // task-owner: the one lookup of the helper's bundle; it ends on its own and later callers await its value
+        let found = Task { await lookup() }
+        self.found = found
+        return found
+    }
+
+    /// Whether pages' location comes from the helper's worker (``prepareLocation(engine:)``), for this app run.
+    private(set) var servesLocation = false
+    /// Pages cmux allowed their location while the worker had not yet said whether the helper can read it
+    /// (CEFPageCapture+Location.swift).
+    var locationAllowances: [PageLocationAllowance] = []
+
+    /// Before Chromium starts (`CEFRuntime.start`, once the library loaded): pages' location comes from the helper's
+    /// worker, under the helper's own Location Services grant (§7.2), when `engine` (the loaded shim) takes captures
+    /// from the helper and this build's helper reads location (``BrowserCaptureHelper/readsLocation``). Otherwise Chromium's own location source runs in cmux, as before, and
+    /// the start does not look the helper up at all. Only ever turns it on: a second start's call once Chromium runs
+    /// gets 0 from the shim and leaves the answer the first one got.
+    func prepareLocation(engine: CEFShimCapture?) async {
+        guard let engine, engine.isSupported, let use = engine.useHelperLocation, await foundHelper()?.readsLocation == true,
+              use() == 1 else { return }
+        servesLocation = true
+        logger.notice("pages' location comes from the Screen Sharing helper")
     }
 
     private enum Worker {
@@ -99,13 +128,16 @@ import os
         worker = .starting([])
         workerGeneration += 1
         let generation = workerGeneration
-        // The shim replaces (and ends) the last worker's channel here; its lines come to `lines`.
-        let sink = lines.retained()
+        // The shim replaces (and ends) the last worker's channel here; its lines come to a new sink, so a line of the
+        // old one still on its way to the main actor is dropped.
+        sinks += 1
+        let sink = CEFPageCaptureLines(capture: self, sink: sinks).retained()
         let channel = prepare(sink.callback, sink.context)
         guard channel >= 0 else {
             sink.release()
             return workerEnded()
         }
+        currentSink = sinks
         let pid = await helper.start(channel)
         // Dropped while it started: a later start owns the shim's channel now (this process sees it closed and exits).
         guard generation == workerGeneration else { return false }
@@ -134,6 +166,8 @@ import os
         worker = .none
         workerGeneration += 1
         workerSawGrantOff = false
+        // Pages' location sessions ended with it (the shim tells Chromium); a page asks again for a new one.
+        locationAllowances.removeAll()
         if case .starting(let waiters) = previous { waiters.forEach { $0.resume(returning: false) } }
         let grants = grantWaiters
         grantWaiters.removeAll()
@@ -160,52 +194,45 @@ import os
         return await withCheckedContinuation { sourceWaiters[id] = $0 }
     }
 
-    /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
-    func workerSaid(_ json: String) {
-        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
-              let first = line.first, let body = first.value as? [String: Any] else { return }
-        switch first.key {
-        case "ready":
+    /// One line of the worker, read off the main actor, or ``CEFPageCaptureWorkerLine/gone`` once its channel
+    /// closed (``CEFPageCaptureLines``). `sink` is the `prepare` the line came through: one a later `prepare` replaced
+    /// is dropped.
+    func workerSaid(_ line: CEFPageCaptureWorkerLine, sink: Int) {
+        guard sink == currentSink else { return }
+        switch line {
+        case .ready:
             guard case .starting(let waiters) = worker else { return }
             worker = .ready
             waiters.forEach { $0.resume(returning: true) }
-        case "gone":
+        case .gone:
             // Held requests stay held: the next probe starts a new worker.
             _ = workerEnded()
-        case "permissions":
-            guard let granted = body["screen_recording"] as? Bool else { return }
+        case .permissions(let granted):
+            guard let granted else { return }
             workerSawGrantOff = !granted
             if !grantWaiters.isEmpty { grantWaiters.removeFirst().resume(returning: granted) }
-        case "sources":
-            guard let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
-            waiter.resume(returning: .listed(Self.sources(body)))
-        case "error":
-            let code = body["code"] as? String
-            if let id = (body["id"] as? NSNumber)?.int32Value, let waiter = sourceWaiters.removeValue(forKey: id) {
+        case .sources(let id, let sources):
+            guard let id, let waiter = sourceWaiters.removeValue(forKey: id) else { return }
+            waiter.resume(returning: .listed(sources))
+        case .error(let code, let of, let id, let namesRequest):
+            // Only an error that answers a `sources` (`of`): a capture's start with the same number answers its own.
+            if of == "sources", let id, let waiter = sourceWaiters.removeValue(forKey: id) {
                 if code == "needs_grant" { workerSawGrantOff = true }
                 waiter.resume(returning: code == "needs_grant" ? .needsGrant : .failed)
-            } else if body["id"] == nil, code == "capture_failed", !grantWaiters.isEmpty {
+            } else if !namesRequest, code == "capture_failed", !grantWaiters.isEmpty {
                 // The grant could not be read.
                 grantWaiters.removeFirst().resume(returning: nil)
             }
-        default:
-            // started, stopped, ended: the shim ends Chromium's devices itself.
+        case .location(let status, let services):
+            // The helper's Location Services status, on a session's open and on every change (the shim tells Chromium).
+            locationStatus(status: status, services: services)
+        case .locationRefused(let namesRequest, let browser):
+            // Only a refused session open carries the line's id (and its tab); a watch with no session is the page's
+            // own denial.
+            if namesRequest { locationRefused(browser: browser) }
+        case .other:
+            // started, stopped, ended, position, location_error: the shim ends Chromium's devices and hands it fixes itself.
             break
         }
-    }
-
-    /// The displays (main first) and windows of a `sources` answer.
-    static func sources(_ body: [String: Any]) -> [BrowserCaptureSource] {
-        func number(_ item: [String: Any], _ key: String) -> Int { (item[key] as? NSNumber)?.intValue ?? 0 }
-        let displays = (body["displays"] as? [[String: Any]] ?? []).compactMap { item -> BrowserCaptureSource? in
-            guard let id = item["id"] as? String else { return nil }
-            return BrowserCaptureSource(id: id, kind: .display, title: "", width: number(item, "width"), height: number(item, "height"),
-                                        isMain: item["main"] as? Bool ?? false)
-        }
-        let windows = (body["windows"] as? [[String: Any]] ?? []).compactMap { item -> BrowserCaptureSource? in
-            guard let id = item["id"] as? String, let title = item["title"] as? String, !title.isEmpty else { return nil }
-            return BrowserCaptureSource(id: id, kind: .window, title: title, width: number(item, "width"), height: number(item, "height"))
-        }
-        return displays.filter(\.isMain) + displays.filter { !$0.isMain } + windows
     }
 }

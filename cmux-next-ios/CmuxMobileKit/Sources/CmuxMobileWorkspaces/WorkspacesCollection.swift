@@ -95,6 +95,8 @@ struct WorkspacesCollectionActions {
     var swipe: (String, WorkspacesListItem) -> UISwipeActionsConfiguration?
     /// Pull to refresh (live only).
     var refresh: (() async -> Void)?
+    /// A finger began to scroll the list (a pressed row's warm ahead lets go).
+    var scrollBegan: (() -> Void)? = nil
 }
 
 /// Scrolls the Workspaces list from its owner (the close popover, a fold
@@ -158,13 +160,10 @@ struct WorkspacesCollection: UIViewRepresentable {
 final class WorkspacesCollectionView: UICollectionView {
     /// VoiceOver's three-finger scroll down at the top refreshes, as it does with `UIRefreshControl`.
     var accessibilityRefresh: (() -> Bool)?
-    /// The list came back on screen (its controller applies what it held).
-    var onWindow: (() -> Void)?
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
         guard window != nil else { return }
-        onWindow?()
         var responder: UIResponder? = self
         while let next = responder?.next {
             if let controller = next as? UIViewController {
@@ -276,7 +275,7 @@ final class WorkspacesListCell: UICollectionViewCell {
     var heights: WorkspacesHeightCache?
     var key: WorkspacesHeightCache.Key?
     /// The plain list's separator end, from the trailing edge.
-    static let separatorTrailing = CmuxMobileListRowMetrics.separatorTrailing
+    static let separatorTrailing: CGFloat = 16
     /// A hairline under a row, from the rows' text column to 16 pt from the trailing edge.
     var showsSeparator = false {
         didSet { hairline.isHidden = !showsSeparator }
@@ -397,11 +396,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             return section
         }
         let view = WorkspacesCollectionView(frame: .zero, collectionViewLayout: layout)
-        view.onWindow = { [weak self] in
-            // Before the frame that shows it again (a back swipe draws the list at once).
-            guard let self, self.pending != nil, !self.applyScheduled else { return }
-            self.applyPending()
-        }
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
@@ -468,7 +462,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     /// Each item's insets in its cell, as the SwiftUI list's row insets were.
     static func margins(_ item: WorkspacesListItem) -> EdgeInsets {
         switch item {
-        case .row: CmuxMobileListRowMetrics.insets
+        case .row: EdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 20)
         case .title: EdgeInsets(top: 14, leading: 0, bottom: 2, trailing: 20)
         case .group: EdgeInsets(top: 4, leading: 0, bottom: 0, trailing: 20)
         case .folder: EdgeInsets(top: 10, leading: 0, bottom: 2, trailing: 20)
@@ -516,10 +510,6 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
         #endif
         heights.textSize = collectionView?.traitCollection.preferredContentSizeCategory ?? .large
         guard let next = pending, let dataSource else { return }
-        // Off screen (a workspace is open over the list), the latest model waits
-        // for the list to come back: a busy Mac's pushes would otherwise diff and
-        // lay out the hidden list on main while the person types in a composer.
-        guard collectionView?.window != nil || dataSource.snapshot().numberOfSections == 0 else { return }
         pending = nil
         let changedItems = pendingItems
         let movedItems = pendingMoves
@@ -850,6 +840,10 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             pullToRefresh = nil
             collectionView.accessibilityRefresh = nil
         }
+    }
+
+    func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
+        actions?.scrollBegan?()
     }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {

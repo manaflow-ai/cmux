@@ -13,13 +13,18 @@ public nonisolated struct BrowserCaptureHelper: Sendable {
 
     /// The helper's name as System Settings lists it ("cmux NIGHTLY Helper").
     public var name: String
+    /// Whether the helper reads pages' location: its bundle names the Location Services usage macOS shows in its
+    /// prompt (`NSLocationUsageDescription`), which a helper without the worker's location (an older or a
+    /// separately built one) lacks. Without it pages' location stays in cmux, as before.
+    public var readsLocation: Bool
     /// Starts a capture worker (`cmux-screen-sharing __browser-capture`) whose stdin and stdout are `channel`,
     /// with responsibility disclaimed, and reaps it when it exits: its pid, or nil when it did not start. Off the
     /// main actor (it stages and checks the helper's signed copy).
     public var start: @Sendable (_ channel: Int32) async -> Int32?
 
-    public init(name: String, start: @escaping @Sendable (_ channel: Int32) async -> Int32?) {
+    public init(name: String, readsLocation: Bool = false, start: @escaping @Sendable (_ channel: Int32) async -> Int32?) {
         self.name = name
+        self.readsLocation = readsLocation
         self.start = start
     }
 }

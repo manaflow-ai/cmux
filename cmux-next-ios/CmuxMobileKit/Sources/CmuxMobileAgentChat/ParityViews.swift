@@ -158,50 +158,49 @@ struct SubagentGroupCard: View {
 
 /// One row of the Subagents list: what the row draws, so a running subagent's streamed items
 /// don't make the list compare or redraw its rows.
-struct SubagentsListItem: Identifiable, Equatable {
+struct SubagentsListItem: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let name: String
     let subtitle: String
     let state: AgentSubagent.State
-    let duration: String
+    /// Whole seconds it ran (formatted as the row draws, so a page of rows costs no formatting).
+    let seconds: Int
     let depth: Int
     /// The list's first row, which keeps the old list's 8 pt top margin.
     let first: Bool
+
+    var duration: String { Duration.seconds(seconds).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)) }
 }
 
 /// Every subagent of the session, nested ones indented under their parent, on the shared
 /// ``PagedList`` (SH-11b): a subagent that starts under a parent above the reader lands out of
 /// view and moves nothing they read, where the old SwiftUI `List` pushed every row down by one.
+/// Its rows come from a windowed ``PagedListModel`` (``SubagentsList``): at most
+/// ``SubagentsList/window`` rows in memory (MEM-CAP), each change of the store diffed once into
+/// the rows it touched, not every row rebuilt on each body pass.
 struct SubagentsScreen: View {
     let store: AgentChatStore
     let surface: AgentChatSurface
     @State private var selected: String?
-    @State private var order = SubagentOrderMemo()
+    @State private var made = SubagentsListOnce()
 
     var body: some View {
-        PagedList(direction: .down, items: rows, phase: .loaded, edge: .end, loadMore: {}, retry: {}) { item in
+        let list = made.list(store)
+        PagedList(list.model) { item in
             row(item)
         } empty: {
             ContentUnavailableView("No subagents", systemImage: "person.2.wave.2",
                                    description: Text("Each subagent has its own transcript."))
         }
-        // Every subagent is in memory: no pages to read, and a new one lands in place (it nests
-        // under its parent, not at a newest end).
+        // A new subagent lands in place (it nests under its parent, not at a newest end).
         .pagedAnimatesNewest(false)
         .pagedIdentifier("subagents.list")
+        .task { await list.run() }
         .chatDemoReceiver(store: store, surface: surface)
         .navigationTitle("Subagents")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(item: $selected) { id in
             SubagentTranscriptScreen(store: store, surface: surface, subagentID: id)
-        }
-    }
-
-    private var rows: [SubagentsListItem] {
-        order.ordered(store.subagents).enumerated().map { index, entry in
-            SubagentsListItem(id: entry.agent.id, name: entry.agent.name, subtitle: subtitle(entry.agent), state: entry.agent.state,
-                              duration: Duration.seconds(entry.agent.duration).formatted(.units(allowed: [.minutes, .seconds], width: .narrow)),
-                              depth: entry.depth, first: index == 0)
         }
     }
 
@@ -239,10 +238,19 @@ struct SubagentsScreen: View {
         .padding(.top, item.first ? 8 : 0)
     }
 
-    private func subtitle(_ agent: AgentSubagent) -> String {
-        let status = agent.state == .running ? (agent.action ?? "Working") : agent.state.label
-        guard let task = agent.task, task != agent.name else { return status }
-        return "\(status) · \(task)"
+}
+
+/// The Subagents list's model, made in the screen's first body pass and kept for its life (a
+/// `@State` initial value is made again on each redraw of the parent).
+@MainActor
+final class SubagentsListOnce {
+    private var made: SubagentsList?
+
+    func list(_ store: AgentChatStore) -> SubagentsList {
+        if let made { return made }
+        let list = SubagentsList(store: store)
+        made = list
+        return list
     }
 }
 
@@ -268,6 +276,7 @@ struct SubagentTranscriptScreen: View {
         self.probe = probe
     }
 
+    /// A file link in a subagent's answer opens its preview, as in the chat (#69265).
     private var openFile: OpenFileAction {
         let source = store.source.artifactSource
         return OpenFileAction { path, line in
@@ -277,8 +286,7 @@ struct SubagentTranscriptScreen: View {
 
     var body: some View {
         if let agent = store.subagent(subagentID) {
-            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, newRows: newRows,
-                                            openFile: openFile) { nested = $0 }
+            SubagentTranscriptRepresentable(store: store, subagentID: subagentID, probe: probe, openFile: openFile, newRows: newRows) { nested = $0 }
                 .ignoresSafeArea(.container, edges: .bottom)
                 // Over the transcript's bottom, above the home indicator (the overlay keeps the
                 // safe area the transcript reaches under).
@@ -616,11 +624,28 @@ struct HandoffScreen: View {
     }
 }
 
-/// A round agent mark, as the Feed's avatars (`AgentAvatarMark`): the agent's own mark on its tinted circle.
+/// A round agent mark: the harness glyph on a raised circle (as Feed avatars).
 struct AgentGlyph: View {
     let harness: String
 
-    var body: some View { AgentAvatar(harness: harness, side: 32) }
+    var body: some View {
+        Image(systemName: symbol)
+            .font(.system(size: 14, weight: .medium))
+            .frame(width: 32, height: 32)
+            .background(Color.cmuxMobileSurfaceRaised, in: .circle)
+            .accessibilityHidden(true)
+    }
+
+    private var symbol: String {
+        switch harness {
+        case "claude": "asterisk"
+        case "codex": "chevron.left.forwardslash.chevron.right"
+        case "cursor": "cursorarrow.rays"
+        case "gemini": "sparkles"
+        case "opencode": "curlybraces"
+        default: "sparkle"
+        }
+    }
 }
 
 /// Review of one continuation: what it carries, the capsule text, the checkpoint attestation.
@@ -812,7 +837,7 @@ struct SessionArtifactsSheet: View {
     let surface: AgentChatSurface
 
     var body: some View {
-        let collected = store.artifacts
+        let collected = SessionArtifacts.collect(turns: store.turns, subagents: store.subagents, cwd: store.summary.cwd)
         ArtifactsBrowser(
             title: "Files and Artifacts",
             artifacts: collected.artifacts,

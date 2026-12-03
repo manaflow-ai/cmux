@@ -137,7 +137,7 @@ fits() {
   out="$(python3 -I scripts/ci/nightly_fallback_covers.py --repo . --app-commit "$1" --client-commit "$2" \
     --app-references . 2>&1 >/dev/null)" && { contract_covers "$2"; return $?; }
   local rc=$?
-  echo "$(tail -n 1 <<<"$out")" >&2
+  echo "$(tail -n 1 < <(printf '%s\n' "$out"))" >&2
   return "$rc"
 }
 # The app itself fails check-app-capability-references.py: fail now, not after a tree wait. Run 46250330635
@@ -164,12 +164,12 @@ next_fitting_tree() {
   echo "looking for the next installable cmux-tui tree ($1; refused:${rejected_keys:- none})" >&2
   out="$(CMUX_TUI_TREE_REJECTED_KEYS="$rejected_keys" bash scripts/ci/timeout.sh "$fallback_search_seconds" \
     bash scripts/cmux-next/older-tree-for-tip.sh </dev/null)" || return 1
-  commit="$(sed -n 's/^commit=//p' <<<"$out" | head -1)"
-  key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
+  commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$out") | head -1)"
+  key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$out") | head -1)"
   [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$key" != "$CMUX_TUI_CLIENT_KEY" ]] || return 1
   [[ " $rejected_keys " != *" $key "* ]] || return 1
   fallback_commit="$commit" fallback_key="$key"
-  echo "::notice title=cmux-tui client::next installable tree $key (published by $commit; $(sed -n 's/^tree_from=//p' <<<"$out" | head -1 | cut -c1-12) and its commits, hours behind)"
+  echo "::notice title=cmux-tui client::next installable tree $key (published by $commit; $(sed -n 's/^tree_from=//p' < <(printf '%s\n' "$out") | head -1 | cut -c1-12) and its commits, hours behind)"
 }
 fallback_search_seconds="${CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS:-300}"
 [[ "$fallback_search_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_BUNDLE_FALLBACK_SEARCH_SECONDS must be whole seconds" >&2; exit 2; }
@@ -180,9 +180,9 @@ search_fallback_now() {
   out="$(CMUX_TUI_TREE_PROBE_CACHE="" CMUX_TUI_TREE_CHANNEL_LOOK=1 CMUX_TUI_TREE_TIP_WAIT_SECONDS=0 CMUX_TUI_TREE_SAME_PATHS="" CMUX_TUI_TREE_DISPATCH="" GITHUB_STEP_SUMMARY="" \
     CMUX_TUI_TREE_SEARCH_COMMITS="${CMUX_TUI_TREE_FALLBACK_SEARCH_COMMITS:-300}" \
     bash scripts/ci/timeout.sh "$fallback_search_seconds" bash scripts/cmux-next/pin-cmux-tui.sh resolve-newest-published </dev/null)" || return 1
-  commit="$(sed -n 's/^commit=//p' <<<"$out" | head -1)"
-  key="$(sed -n 's/^key=//p' <<<"$out" | head -1)"
-  source="$(sed -n 's/^source_commit=//p' <<<"$out" | head -1)"
+  commit="$(sed -n 's/^commit=//p' < <(printf '%s\n' "$out") | head -1)"
+  key="$(sed -n 's/^key=//p' < <(printf '%s\n' "$out") | head -1)"
+  source="$(sed -n 's/^source_commit=//p' < <(printf '%s\n' "$out") | head -1)"
   [[ "$commit" =~ ^[0-9a-f]{40}$ && "$key" =~ ^[0-9a-f]{40}$ && "$key" != "$CMUX_TUI_CLIENT_KEY" ]] || return 1
   # The resolver's TREE_FALLBACK passed the shared check; a tree found here has to as well.
   local fits_rc=0
@@ -215,9 +215,9 @@ request_own_tree() {
   cmux_tui_commit="$fallback_commit" client_key="$fallback_key" tree_used=fallback
 }
 if [[ "$TREE_PENDING" == true ]]; then
-  read -r -a c <<<"$TREE_CANDIDATES"
+  read -r -a c < <(printf '%s\n' "$TREE_CANDIDATES")
   fallback_commit="" fallback_key=""
-  read -r fallback_commit fallback_key _ <<<"${TREE_FALLBACK:-}" || true
+  read -r fallback_commit fallback_key _ < <(printf '%s\n' "${TREE_FALLBACK:-}") || true
   if ! [[ "$fallback_commit" =~ ^[0-9a-f]{40}$ && "$fallback_key" =~ ^[0-9a-f]{40}$ ]]; then
     fallback_commit="" fallback_key=""
     search_fallback_now "TREE_FALLBACK='${TREE_FALLBACK:-}'" || true
