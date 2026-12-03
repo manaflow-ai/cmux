@@ -15,7 +15,9 @@ import CoreGraphics
 /// Each frame is one ``Motion``:
 /// - `still`: no finger moving, no coast, no bounce, no inset change. It counts once the list has
 ///   been still for `quietFrames` frames (the last step of a coast or an inset change lands on
-///   either side of the display link). The reader may not move on screen at all.
+///   either side of the display link), and at once in a frame whose offset did not move: a held
+///   reorder lands in the frame the finger lifts or the coast ends, and a shift there was absorbed
+///   unseen (review of #72463, M a). The reader may not move on screen at all.
 /// - `dragging(delta)`: a finger drags the list 1:1 (inside its bounds, the pan already moving in
 ///   the last frame); `delta` is the finger's move this frame (down is positive). It counts at
 ///   once: the reader moves on screen by exactly `delta`. A finger resting on the list is
@@ -74,7 +76,9 @@ struct ListReaderWatch: Equatable {
         switch motion {
         case .still:
             quiet += 1
-            finger = quiet > Self.quietFrames ? 0 : nil
+            // A frame whose offset kept still is measured at once: nothing of UIKit's moved the list
+            // in it, so any move of the reader on screen is the list's own.
+            finger = quiet > Self.quietFrames || abs(offset - lastOffset) < 0.01 ? 0 : nil
         case .dragging(let delta):
             finger = delta
         case .moving:
