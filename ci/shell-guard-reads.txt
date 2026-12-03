@@ -37,6 +37,7 @@ Packages/macOS/CmuxNext/Sources/CmuxNextCompat/Mutex.swift
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Resources/ComputerUseIcon.icns
 Packages/macOS/CmuxNext/Sources/CmuxNextUpdater/Resources/web-update-keys.json
 Resources/Info.plist
+Resources/ScreenSharingHelper/InfoPlist.xcstrings
 Resources/bin/start-cmux-profiling
 Resources/bin/submit-cmux-profile
 Resources/markdown-viewer/marked.min.js
@@ -101,6 +102,7 @@ docs/cmux-next/live-code.md
 first-party-apps/cloud/server/Cargo.lock
 ios/scripts/reload.sh
 plans/cmux-next/app-platform.md
+plans/cmux-next/browser-permissions-shared-helper.md
 plans/cmux-next/browser.md
 plans/cmux-next/bundle-size-DESIGN.md
 plans/cmux-next/cef-helper-app-DESIGN.md
@@ -318,6 +320,7 @@ scripts/cmux-next/check-cmux-scheme-compile.sh
 scripts/cmux-next/check-daemon-capabilities.sh
 scripts/cmux-next/check-no-bench-hooks.sh
 scripts/cmux-next/check-release-compile.sh
+scripts/cmux-next/check_app_ffi_ops.py
 scripts/cmux-next/clear-stale-scheme-build-state.sh
 scripts/cmux-next/cmux-next.dogfood.conf
 scripts/cmux-next/cmux-tui-build-profiles.json
@@ -353,6 +356,7 @@ scripts/cmux-next/notices/check_ghostty_vt_notices.py
 scripts/cmux-next/notices/compose_notices.py
 scripts/cmux-next/notices/ghostty_themes_notice.py
 scripts/cmux-next/notices/hand-written.md
+scripts/cmux-next/notices/local-src.pin
 scripts/cmux-next/notices/test_check_bundle_notices.py
 scripts/cmux-next/older-tree-for-tip.sh
 scripts/cmux-next/optchat-chief-input-key.py
@@ -360,11 +364,13 @@ scripts/cmux-next/pin-cmux-tui.sh
 scripts/cmux-next/private-bun.sh
 scripts/cmux-next/publish-remote-browser-host.sh
 scripts/cmux-next/recording-shifts-report.py
+scripts/cmux-next/remote-browser-host-layout.sh
 scripts/cmux-next/remote-browser-host.pin.json
 scripts/cmux-next/request-nightly-next.sh
 scripts/cmux-next/request-tree-publish.sh
 scripts/cmux-next/require-app-cmux-tui-tree.sh
 scripts/cmux-next/resolve-acpmux.sh
+scripts/cmux-next/screen-sharing-helper.entitlements
 scripts/cmux-next/side-instance.sh
 scripts/cmux-next/sign-cef.sh
 scripts/cmux-next/stale-module-second-build.sh
@@ -373,6 +379,7 @@ scripts/cmux-next/store-package-sign.py
 scripts/cmux-next/swap-binary.sh
 scripts/cmux-next/sync-app-runtime.sh
 scripts/cmux-next/tag_teardown.py
+scripts/cmux-next/tests/bundle-screen-sharing-helper.test.sh
 scripts/cmux-next/tests/lib/git-fixture.sh
 scripts/cmux-next/tests/origin-net.test.sh
 scripts/cmux-next/tests/test_screen_sharing_helper_inputs.py
@@ -526,6 +533,7 @@ tests/test_ci_release_helper_archs.py
 tests/test_ci_release_ios_screenshots_decoupled.sh
 tests/test_ci_release_sdk_lane.sh
 tests/test_ci_resolve_cmux_tui_client_commit.sh
+tests/test_ci_runs_on_live_set.py
 tests/test_ci_scheme_testaction_debug.sh
 tests/test_ci_self_hosted_guard.sh
 tests/test_ci_signing_keychain_is_deleted_before_bundle_code.py
@@ -544,6 +552,7 @@ tests/test_ci_zig_tarball_r2.sh
 tests/test_cmux_next_fast_gates.py
 tests/test_cmux_tui_release_profile.py
 tests/test_cmux_tui_ssh_payload_bundle.sh
+tests/test_codesign_timestamp_retry.sh
 tests/test_compress_markdown_viewer_assets.sh
 tests/test_fetch_ghostty_zig_packages.sh
 tests/test_fetch_previous_nightly_dmgs.sh
@@ -560,6 +569,7 @@ tests/test_install_zig_ci_tree_cache.sh
 tests/test_ios_live_lease_owner.py
 tests/test_ios_live_person_slot.sh
 tests/test_ios_sim_set_volume.py
+tests/test_ios_sim_warm_dd.py
 tests/test_nightly_cmux_tui_resolve.py
 tests/test_nightly_mini_gate_timeouts.py
 tests/test_nightly_never_blacksmith.py
@@ -582,6 +592,7 @@ tests/test_reload_log_per_account.sh
 tests/test_reload_refuses_shipped_tags.sh
 tests/test_reload_release_configuration.sh
 tests/test_reload_shared_derived_data.sh
+tests/test_reload_tmp_compat_link_best_effort.sh
 tests/test_reload_xcodebuild_lock_root.sh
 tests/test_rust_targets_helper.sh
 tests/test_seed_zig_package_archives.sh
