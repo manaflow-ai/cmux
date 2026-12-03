@@ -1708,6 +1708,16 @@ class WebLintPrePushTests(unittest.TestCase):
         real = subprocess.run
         lock = threading.Lock()
         running, peak, overlapped = set(), {}, []
+        cores = {0, 1}
+        # Set once a light check and a type-aware one run at the same time. Which thread reaches its core first is
+        # the OS's call: the type-aware one takes its own slot and the pool's before a core, so on a quiet machine
+        # both light checks often took the two cores, ran their whole simulated time, and only then let it start
+        # (9 of 10 runs alone on an 8-core Linux runner, at 8b2d7302 and 5db11918 alike), and nothing ever ran
+        # beside it. Each check now waits for one of the other kind to run beside it, under a deadline, so the
+        # overlap is an event the run reaches whatever the thread order, never a race against a sleep. A light check
+        # does not wait when light checks hold every core: the type-aware one needs one of them to start.
+        beside = threading.Event()
+        rendezvous_deadline = 30.0  # only a pool that never runs the two kinds together waits it out, then fails
 
         def weighty(words):
             return words[:2] in (["vp", "lint"], ["vp", "check"]) or "check:nested" in words
@@ -1719,19 +1729,25 @@ class WebLintPrePushTests(unittest.TestCase):
             if Path(words[0]).name == "git":
                 return real(command, *args, **kwargs)
             if Path(words[0]).name == "sh" and words[1:2] == ["-c"]:
-                words = words[2:]
+                # Outside CI a check is `nice sh -c STRING`: STRING is one argument, so split it into its words.
+                words = " ".join(words[2:]).split()
             words = [Path(words[0]).name, *words[1:]]
             name = " ".join(words)
             with lock:
                 running.add(name)
                 heavy_now = [n for n in running if weighty(n.split())]
+                light_now = [n for n in running if not weighty(n.split())]
                 peak["heavy"] = max(peak.get("heavy", 0), len(heavy_now))
                 peak["all"] = max(peak.get("all", 0), len(running))
                 peak["seen"] = peak.get("seen", 0) + 1
-                if not weighty(words) and heavy_now:
+                if heavy_now and light_now:
                     overlapped.append(name)
-            # sleep-ok: a simulated command run time, the window the pool's overlap is measured in:
-            # long enough for the pool to start whatever it would run beside this one.
+                    beside.set()
+                waits = not beside.is_set() and (weighty(words) or len(light_now) < len(cores))
+            if waits:
+                beside.wait(rendezvous_deadline)
+            # sleep-ok: a simulated command run time, the window the caps are measured in: long enough for the pool
+            # to start whatever it would wrongly run beside this one (a third check, a second type-aware one).
             time.sleep(0.3)
             with lock:
                 running.discard(name)
@@ -1741,9 +1757,10 @@ class WebLintPrePushTests(unittest.TestCase):
         for ci in ("true", ""):
             peak.clear()
             overlapped.clear()
+            beside.clear()
             with mock.patch.dict(os.environ, {"CMUX_LOCAL_HEAVY_CHECKS": "1", "GITHUB_ACTIONS": ci, "CI": ""}), \
                     mock.patch.object(lint.subprocess, "run", spy), \
-                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: {0, 1}, create=True), \
+                    mock.patch.object(lint.os, "sched_getaffinity", lambda pid: cores, create=True), \
                     mock.patch("sys.stderr", new_callable=lambda: open(os.devnull, "w")):
                 self.assertEqual(lint.heavy_slots(), 1, f"CI={ci!r}: type-aware slots on 2 cores")
                 self.assertEqual(lint.main(["--repo", str(self.repo), "--base", "HEAD~1", "--head", head]), 0)
