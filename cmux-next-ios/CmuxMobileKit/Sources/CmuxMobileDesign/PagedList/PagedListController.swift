@@ -1425,6 +1425,9 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the reader scrolls, not at the newest end (the list follows it), and not while the status
     /// bar's scroll to top runs. Chrome calls this scroll anchoring.
     private func keepReader() {
+        // SCRATCH (I8 mutation check, never merged): the reader keep is off.
+        kept = nil
+        return
         guard !keeping else { return }
         keeping = true
         defer { keeping = false }
