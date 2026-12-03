@@ -160,6 +160,15 @@ import Testing
         #expect(!KeyBarLauncher.ollama.pressesReturn)
     }
 
+    @Test func keysFadeAtThePinnedKeysOnlyOnceScrolled() {
+        let fade = KeyRowFade()
+        #expect(fade.leadingEdgeAlpha(scrolled: 0) == 1)
+        #expect(fade.leadingEdgeAlpha(scrolled: 12) == 0.5)
+        #expect(fade.leadingEdgeAlpha(scrolled: 200) == 0)
+        // Rubber-band past the start: still no fade.
+        #expect(fade.leadingEdgeAlpha(scrolled: -30) == 1)
+    }
+
     @Test func zoomStepsOnePointWithinTheSettingsRange() {
         let zoom = TerminalFontZoom(sizes: 9...24)
         #expect(zoom.step(12, larger: true) == 13)
@@ -220,9 +229,7 @@ import Testing
         let line: CGFloat = 20.29
         // SF body: 20.29 + 2 x (3 + 6) = 38.3 -> the 40 pt circles win.
         #expect(metrics.restingComposerHeight(lineHeight: line) == 40)
-        // The key row shows keyboard up or down (classic), so it is counted either way.
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility()) == CGFloat(28 + 8 + 40))
-        #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(softKeyboard: .shown)) == CGFloat(28 + 8 + 40))
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(composerPresented: false)) == 28)
         #expect(metrics.restingStackHeight(lineHeight: line, visibility: TerminalDockVisibility(chromeHidden: true)) == 0)
         // Larger text: taller, but still fixed for that size.

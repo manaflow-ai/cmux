@@ -1047,6 +1047,19 @@ validate_app_bundle() {
   fi
 }
 
+# Points the old `/tmp/cmux-<tag>` path at this build's DerivedData (a convenience for scripts that still read it).
+# Best effort: on a Mac shared by several accounts (fleet minis: cmux and cmuxci-gui-0N), /tmp is sticky and the
+# link may be another account's, so it can be neither removed nor replaced. That must not fail a reload whose build
+# already succeeded (scale-fixture step 3bfccc5e on cmux27, 2026-12-03: `rm: /tmp/cmux-split-spring: Permission
+# denied` after BUILD SUCCEEDED); the warning says why the link is stale.
+link_tmp_compat_derived_data() {
+  local target="$1" link="$2"
+  if ! rm -rf "$link" 2>/dev/null || ! ln -s "$target" "$link" 2>/dev/null; then
+    echo "==> warning: could not point $link at $target (another account's?); left as is" >&2
+  fi
+  return 0
+}
+
 # Prints the rm -rf targets that hold a tag's build, each escaped for a shell. A DerivedData
 # that is not the tag's own may hold other tags, so only the tag's app is removed from it.
 tag_build_cleanup_paths() {
@@ -2267,8 +2280,7 @@ if [[ "$BUILD_ONLY" -ne 1 && -n "${TAG_SLUG:-}" ]]; then
   TMP_COMPAT_DERIVED_LINK="/tmp/cmux-${TAG_SLUG}"
   if [[ "$DERIVED_DATA" != "$TMP_COMPAT_DERIVED_LINK" ]]; then
     ABS_DERIVED_DATA="$(cd "$DERIVED_DATA" && pwd)"
-    rm -rf "$TMP_COMPAT_DERIVED_LINK"
-    ln -s "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
+    link_tmp_compat_derived_data "$ABS_DERIVED_DATA" "$TMP_COMPAT_DERIVED_LINK"
   fi
 fi
 

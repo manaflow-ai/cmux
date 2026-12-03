@@ -21,7 +21,7 @@ Sign in (there is no password):
 First launch:
 - If "Choose a space" appears, tap "Personal".
 - "Connect your Mac" is for people with cmux on a Mac. Tap "Not now".
-- On "Know when an agent needs you", tap "Turn on notifications" or "Not now". Either works.
+- On "See what needs you, as it happens", tap "Turn on notifications" or "Not now". Either works.
 
 ## REVIEW DEMO STEPS: START. The review path: the demo account's simulated Mac (terminals and
 ## browser tabs on the iPhone), with no Mac and no Cloud credits.

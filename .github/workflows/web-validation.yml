@@ -50,6 +50,8 @@ on:
       - "docs/privacy.md"
       - "docs/network-requirements.md"
       - "docs/ci/cmux-next-workflow-notes.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-nightly-next-pkg-in-one.md"
+      - "docs/ci/nightly-workflow-notes/2026-11-30-republish-nightly-deltas-off-signer.md"
       - "docs/benches/coverage-map.md"
       - "README.md"
       - "README.ja.md"

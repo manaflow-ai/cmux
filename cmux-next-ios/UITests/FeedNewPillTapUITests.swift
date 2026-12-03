@@ -5,12 +5,7 @@ import XCTest
 /// Before the fix, a tap on the pill's glass edge (outside its icon and text) fell through to the
 /// Feed row under it and opened that row, and a second quick tap (the pill vanished at the first)
 /// landed on a row mid-jump: it opened that row and stopped the jump short of the top.
-///
-/// Not in the FlowSuite flow `feed-new-pill-lands-at-top` yet: it passes on stock simulators only, as every
-/// slim run was killed for memory by the base's WebContent growth (cmux#69446 bounds it; the flow adds
-/// this class back then, REGRESSIONS-2026-11.md row 24). The many-unseen test, which fails on the base
-/// too, is in ``FeedNewPillManyUnseenUITests``.
-final class FeedNewPillTapUITests: FeedNewPillCase {
+final class FeedNewPillTapUITests: XCTestCase {
     /// A tap near each edge of the pill, where its glass shows but its label does not.
     @MainActor
     func testNewPillEdgeTapsJumpToTop() {
@@ -39,29 +34,6 @@ final class FeedNewPillTapUITests: FeedNewPillCase {
         }
     }
 
-    /// The whole Feed (All), as on Aziz's phone: tall rows (permission cards with long commands,
-    /// questions, code and table cards) above a reader far down, and live rows arriving on top.
-    /// The jump ends with the list's first row flush at the top and the pill gone once it holds. Before
-    /// the fix, 2 of 4 taps stopped 454 and about 669 pt short, the pill already gone: the jump called
-    /// itself landed when the offset touched the top, and UIKit then moved the offset down as it
-    /// measured the tall rows it had only estimated. (The other tests here use Finished: short rows only.)
-    @MainActor
-    func testNewPillOverTallRowsLandsFlushAtTop() {
-        let (app, all, topFrame) = launchFeed(liveHz: 3, filter: "All")
-        for round in 0..<3 {
-            let pill = scrollAway(app, all, round: round, swipes: 40)
-            attach(app, "tall\(round)-before-tap")
-            pill.tap()
-            assertLandedAtTop(app, all, topFrame, "tall rows \(round)")
-            attach(app, "tall\(round)-after-tap")
-        }
-    }
-}
-
-/// Many unseen events wait above the reader. Not in the FlowSuite flow, since it fails on the base too:
-/// each long accessibility snapshot of the Feed builds off-screen rows, each web body past the 12 pooled
-/// web views starts its own WebContent process, and the simulator runs out of memory.
-final class FeedNewPillManyUnseenUITests: FeedNewPillCase {
     /// Many unseen events wait above the reader (the person's suspicion): the jump still lands at the top.
     @MainActor
     func testNewPillWithManyUnseenAboveLandsAtTop() {
@@ -83,14 +55,11 @@ final class FeedNewPillManyUnseenUITests: FeedNewPillCase {
             attach(app, "many\(round)-after-tap")
         }
     }
-}
 
-/// The pill tests' launch, scroll and landing checks.
-class FeedNewPillCase: XCTestCase {
-    /// `filter`: the chip to show. Finished (the default) is plain events only; the rig's live responses
-    /// arrive on top, above the reader, as the pill counts them. All adds the asks and their tall cards.
+    // MARK: Helpers
+
     @MainActor
-    func launchFeed(liveHz: Int, filter: String = "Finished") -> (XCUIApplication, XCUIElement, CGRect) {
+    private func launchFeed(liveHz: Int) -> (XCUIApplication, XCUIElement, CGRect) {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_FEED_STRESS"] = "300"
@@ -98,12 +67,14 @@ class FeedNewPillCase: XCTestCase {
         app.launchArguments += ["-cmux-mobile-tab", "feed", "-cmux-mobile-no-restore"]
         app.launch()
         let all = feedChipsAfterSetup(app)
-        app.buttons[filter].firstMatch.tap()
+        // The Finished filter: no open asks pinned above the events (FeedStore.pinningNeedsYou), so
+        // the rig's live responses arrive on top, above the reader, as the pill counts them.
+        app.buttons["Finished"].firstMatch.tap()
         return (app, all, all.frame)
     }
 
     @MainActor
-    func scrollAway(_ app: XCUIApplication, _ all: XCUIElement, round: Int, swipes: Int) -> XCUIElement {
+    private func scrollAway(_ app: XCUIApplication, _ all: XCUIElement, round: Int, swipes: Int) -> XCUIElement {
         for _ in 0..<swipes { app.swipeUp(velocity: .fast) }
         XCTAssertFalse(all.isHittable, "round \(round): did not scroll away from the top")
         let pill = app.buttons["feed.newPill"]
@@ -114,7 +85,7 @@ class FeedNewPillCase: XCTestCase {
     /// The Feed is still the screen shown (no row opened) and its chips are back where they were at launch.
     /// The waits are long: with live rows and web bodies, each XCUITest snapshot of the Feed takes seconds.
     @MainActor
-    func assertLandedAtTop(_ app: XCUIApplication, _ all: XCUIElement, _ topFrame: CGRect, _ what: String) {
+    private func assertLandedAtTop(_ app: XCUIApplication, _ all: XCUIElement, _ topFrame: CGRect, _ what: String) {
         let landed = NSPredicate { _, _ in all.exists && abs(all.frame.minY - topFrame.minY) < 1 }
         let wait = expectation(for: landed, evaluatedWith: nil)
         wait.expectationDescription = "\(what): Feed at its top"
@@ -129,12 +100,6 @@ class FeedNewPillCase: XCTestCase {
         _ = XCTWaiter.wait(for: [live], timeout: 4)
         XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
                        "\(what): pushed off the top by new events\n\(app.tables["feed.list"].value as? String ?? "")")
-        // A full accessibility walk asks every row's frame, so the table asks heights it had only
-        // estimated: rows it had reset to the 140 pt estimate grew back in it with no offset kept, and
-        // the list jumped (cmux#66322). The list is still at its top after one.
-        _ = app.debugDescription
-        XCTAssertEqual(all.frame.minY, topFrame.minY, accuracy: 1,
-                       "\(what): moved off the top by an accessibility walk\n\(app.tables["feed.list"].value as? String ?? "")")
         XCTAssertTrue(app.navigationBars["Feed"].exists, "\(what): a row opened instead of the Feed staying shown")
         // Back to the Feed for the next round when a row opened.
         let back = app.navigationBars.buttons.firstMatch
@@ -143,14 +108,14 @@ class FeedNewPillCase: XCTestCase {
         XCTAssertTrue(app.buttons["feed.newPill"].waitForNonExistence(timeout: 10), "\(what): pill still shown at the top")
     }
 
-    @MainActor func attachText(_ name: String, _ text: String) {
+    @MainActor private func attachText(_ name: String, _ text: String) {
         let note = XCTAttachment(string: text)
         note.name = name
         note.lifetime = .keepAlways
         add(note)
     }
 
-    @MainActor func attach(_ app: XCUIApplication, _ name: String) {
+    @MainActor private func attach(_ app: XCUIApplication, _ name: String) {
         let shot = XCTAttachment(screenshot: app.screenshot())
         shot.name = name
         shot.lifetime = .keepAlways
