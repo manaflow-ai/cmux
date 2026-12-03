@@ -572,6 +572,7 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
     };
     // The test's own latency list grows 8 bytes an op; the RSS bound leaves that out.
     let mut lat_kb: Vec<u64> = vec![0];
+    let mut tables: Vec<String> = Vec::new();
     let round_len = secs() / rounds;
     let begin = Instant::now();
     for round in 0..rounds {
@@ -612,6 +613,7 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
             row.ops += ops;
         }
         trim();
+        tables.push(format!("{:?}", overlay.retained()));
         row.rss.push(rss_kb());
         lat_kb.push(row.lat_us.len() as u64 * 8 / 1024);
         row.fd.push(fds());

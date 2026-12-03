@@ -968,6 +968,19 @@ impl Overlay {
         ino
     }
 
+    /// The number the file at `path` has now, with disk identity `key`: the name's own, else
+    /// the disk-inode entry when it is a number that answers to this name. A bare disk-inode
+    /// entry can be a deleted file's, kept after the disk gave its inode number to this one.
+    fn number_now(inner: &Inner, path: &str, key: (u64, u64)) -> Option<u64> {
+        inner.inos.get(path).copied().or_else(|| {
+            inner
+                .by_upper
+                .get(&key)
+                .copied()
+                .filter(|ino| inner.paths.get(ino).is_some_and(|at| at == path))
+        })
+    }
+
     /// The number of `path`, which is `node`.
     fn ino_of(&self, path: &str, node: &Node) -> u64 {
         let mut inner = self.lock();
@@ -2402,7 +2415,7 @@ impl Overlay {
             // What is there now, not what the caller saw: another thread may have replaced it.
             let (ino, stat) = match self.upper.stat(path) {
                 Ok(now) => {
-                    let found = inner.by_upper.get(&(now.dev, now.ino)).copied();
+                    let found = Self::number_now(&inner, path, (now.dev, now.ino));
                     (found.unwrap_or(ino), now)
                 }
                 Err(_) => (ino, *stat),
@@ -2540,7 +2553,7 @@ impl Overlay {
             .upper
             .stat(&from)
             .ok()
-            .and_then(|stat| inner.by_upper.get(&(stat.dev, stat.ino)).copied())
+            .and_then(|stat| Self::number_now(&inner, &from, (stat.dev, stat.ino)))
             .unwrap_or(moved);
         let replaced_now = match self.upper.stat(&to) {
             Ok(stat) => {
