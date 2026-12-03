@@ -134,8 +134,7 @@ fn dont_ask_for_any_agent_offers_nothing() {
     // With every offer off there is no later offer to wait for: any offer
     // would follow the commands within the publisher's next pass.
     let deadline = Instant::now() + Duration::from_secs(3);
-    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(Instant::now()))
-    {
+    while let Ok(line) = received.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
         assert!(!line.contains("agent-resume-offer"), "Don't ask for any agent holds: {line}");
     }
 }

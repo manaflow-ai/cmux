@@ -8,7 +8,10 @@ use crate::{Action, Plan, run_with_context};
 fn a_program_word_names_its_agent_and_never_a_shimmed_one() {
     let agy = resume_offer_agent("agy").expect("agy is Antigravity");
     assert_eq!((agy.id, agy.name), ("antigravity", "Antigravity"));
-    assert_eq!(resume_offer_agent("/opt/homebrew/bin/gemini").map(|agent| agent.id), Some("gemini"));
+    assert_eq!(
+        resume_offer_agent("/opt/homebrew/bin/gemini").map(|agent| agent.id),
+        Some("gemini")
+    );
     assert_eq!(resume_offer_agent("opencode").map(|agent| agent.id), Some("opencode"));
     // The cmux shims hook every Claude Code and Codex session.
     assert_eq!(resume_offer_agent("claude"), None);

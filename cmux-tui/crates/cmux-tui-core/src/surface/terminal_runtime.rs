@@ -244,8 +244,9 @@ impl PtyTerminalRuntime {
         if !marks.contains(&ShellMark::CommandStart) || !crate::mux::agent_resume_offers_enabled() {
             return;
         }
-        let Some(program) =
-            TerminalCommandScreen(term).input_text().and_then(|line| crate::mux::program_word(&line))
+        let Some(program) = TerminalCommandScreen(term)
+            .input_text()
+            .and_then(|line| crate::mux::program_word(&line))
         else {
             return;
         };
