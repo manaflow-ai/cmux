@@ -153,6 +153,29 @@ import Testing
         #expect(mac.listReads == 1)
     }
 
+    /// "led" answered, "ledg" asked, then back to "led" before "ledg"'s answer (here a failure)
+    /// comes: "led"'s answer stays and the edge ends; "ledg"'s, landing after, is dropped.
+    @Test func backToAnAnsweredQueryDropsTheOneTypedSince() async throws {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        model.query = "led"
+        await model.searchOnMac()
+        let led = model.visible.map(\.id)
+        mac.held = ["ledg"]
+        model.query = "ledg"
+        let typed = Task { await model.searchOnMac() }
+        for _ in 0..<1000 where mac.gates["ledg"] == nil { await Task.yield() }
+        let gate = try #require(mac.gates["ledg"])
+        model.query = "led"
+        await model.searchOnMac()
+        mac.failsNext = true
+        gate.resume()
+        await typed.value
+        #expect(model.found?.search.query == "led")
+        #expect(model.visible.map(\.id) == led)
+        #expect(model.edge == .end, "the list loads forever after going back to an answered query")
+    }
+
     /// While the search's first page is on its way, the list's edge loads: no page of the list is
     /// read to look for a match.
     @Test func aSearchOnItsWayReadsNoPageOfTheList() async throws {

@@ -455,7 +455,13 @@ public final class AgentChatsModel {
             searchingFor = nil
             return
         }
-        if !refresh, let found, found.search == search, found.failure == nil { return }
+        // Back to a search already answered: that answer shows, and one still on its way for another
+        // search (typed since) is dropped, never laid over it.
+        if !refresh, let found, found.search == search, found.failure == nil {
+            searchGeneration &+= 1
+            searchingFor = nil
+            return
+        }
         searchGeneration &+= 1
         let generation = searchGeneration
         searchingFor = search
@@ -469,7 +475,8 @@ public final class AgentChatsModel {
         let revision = backend.agentChatsRevision(on: macID)
         do {
             let page = try await backend.agentChats(on: macID, matching: search, cursor: nil)
-            guard generation == searchGeneration else { return }
+            // Only the answer to the search shown now lands (the latest query wins).
+            guard generation == searchGeneration, shownSearch == search else { return }
             found = AgentChatsFound(search: search, chats: page.chats, nextCursor: page.nextCursor)
             let told = backend.agentChatChanges(on: macID, since: revision)
             if told.revision != revision {
@@ -477,7 +484,9 @@ public final class AgentChatsModel {
             }
         } catch is CancellationError {
         } catch {
-            guard generation == searchGeneration else { return }
+            // A cancelled ask may fail as an interrupted link (its wait for the link was cancelled):
+            // it is not this search's failure.
+            guard generation == searchGeneration, shownSearch == search, !Task.isCancelled else { return }
             found = AgentChatsFound(search: search, chats: [], nextCursor: nil, failure: Self.message(error))
         }
     }
