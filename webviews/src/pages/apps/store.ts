@@ -701,7 +701,9 @@ export class AppsStore {
   // a native confirmation in the host. The page waits for the owner's answer and re-reads.
 
   install(app: string): Promise<void> {
-    return this.intent(AppsOps.install, { app, grant_optional: false });
+    // The listing the person read: the owner refuses the install if the app's scopes changed since.
+    const digest = this.snapshot.detail?.id === app ? this.snapshot.detail.scopes_digest : undefined;
+    return this.intent(AppsOps.install, { app, grant_optional: false, ...(digest ? { scopes_digest: digest } : {}) });
   }
 
   uninstall(app: string): Promise<void> {

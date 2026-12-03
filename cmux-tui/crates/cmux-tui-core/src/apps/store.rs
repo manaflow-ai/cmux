@@ -191,6 +191,9 @@ pub(crate) struct AppDetail {
     screenshots: Vec<String>,
     contributes: Vec<Contribution>,
     scopes: Vec<ScopeRow>,
+    /// The scopes above as one value ([`super::mirror::Facts::scopes_digest`]): the install
+    /// carries it back, and refuses when the app asks for other scopes by then.
+    scopes_digest: String,
     /// Absent for an app with no `deploy` block.
     #[serde(skip_serializing_if = "Option::is_none")]
     deploy: Option<DeployFacts>,
@@ -316,6 +319,9 @@ struct ScopeRow {
     /// standard, sensitive, restricted or elevated (scope-classes.json).
     risk: &'static str,
     optional: bool,
+    /// A confirmed install grants it (`mirror::Facts::grants_on_install`): the consent card lists
+    /// only these, so what it names is what the app holds after Install.
+    granted_on_install: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -578,7 +584,7 @@ impl Supervisor {
                 params(args).and_then(|p| self.store_install_deploy(client, p, origin))
             }
             "apps.uninstall" => {
-                params(args).and_then(|p| self.store_install(client, p, origin, false, false))
+                params(args).and_then(|p| self.store_install(client, p, origin, false, false, None))
             }
             "apps.rollback" => params(args).and_then(|p| self.rollback(p, origin)),
             "apps.resume" => params(args).and_then(|p| self.resume(p, origin)),
@@ -648,6 +654,7 @@ impl Supervisor {
             .filter(|package| package.id != APP_STORE)
             .ok_or_else(|| ApiError::new("apps.unknown", "no such app"))?;
         let mut scopes = Vec::new();
+        let facts = package.facts();
         for (field, optional) in [("scopes", false), ("optionalScopes", true)] {
             for (scope, reason) in package.manifest[field].as_object().into_iter().flatten() {
                 scopes.push(ScopeRow {
@@ -655,6 +662,7 @@ impl Supervisor {
                     reason: text(reason),
                     risk: risk(scope),
                     optional,
+                    granted_on_install: facts.grants_on_install(scope),
                 });
             }
         }
@@ -670,6 +678,7 @@ impl Supervisor {
             screenshots: screenshots(&package.manifest),
             contributes: contributions(&package),
             scopes,
+            scopes_digest: facts.scopes_digest(),
             deploy: deploy_facts(&package.manifest),
             versions: release.versions,
             whats_new: release.whats_new,
@@ -788,6 +797,7 @@ impl Supervisor {
         origin: Origin,
         install: bool,
         grant_optional: bool,
+        scopes_digest: Option<String>,
     ) -> Result<Value, ApiError> {
         if origin != Origin::User {
             let verb = if install { "installing" } else { "removing" };
@@ -813,6 +823,7 @@ impl Supervisor {
             origin,
             installed: Some(install),
             grant_optional: install && grant_optional,
+            scopes_digest: scopes_digest.filter(|_| install),
             ..SetOp::default()
         };
         self.set(client, op)?;
@@ -849,6 +860,8 @@ impl Supervisor {
             true,
             // The consent card listed the optional scopes too: grant them.
             p.grant_optional.unwrap_or(false),
+            // What the card showed: a different app now installs nothing.
+            p.scopes_digest.clone(),
         )?;
         if let Some((target, spec)) = checked {
             result.set("instance", self.deploy_start(&p.app, &key, target, spec));
