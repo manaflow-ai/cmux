@@ -83,6 +83,9 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
   table ??= import("../../icon-picker/generated/emoji-data.json")
     .then((module) => {
       const decoded = decodeEmojiTable((module.default ?? module) as unknown as RawEmojiTable);
+      // Names and keywords are folded in idle slices, not on the first keystroke that needs them:
+      // all at once is one ~30 ms task, which would land between the person's keys.
+      warmIdle(decoded.records);
       return indexEmoji(decoded.records);
     })
     .catch((error: unknown) => {
@@ -90,18 +93,6 @@ export function loadEmojiShortcodes(): Promise<EmojiShortcodes> {
       throw error;
     });
   return table;
-}
-
-const warmed = new WeakSet<EmojiShortcodes>();
-
-/// Folds the table's search text once the person types in a prompt (`warmEmojiSearch`, useEmojiCompletion.tsx), in
-/// idle slices, not on the first keystroke that needs them: all at once is one ~30 ms task, which would land between
-/// the person's keys. Not when the table loads: that is the prompt's focus, which a chat switch gives it, and the
-/// slices then woke the chat at rest after the switch 5 to 13 times (bench/chat-switch.bench.ts idle_wakeups, CPU=6).
-export function warmEmojiSearch(table: EmojiShortcodes): void {
-  if (warmed.has(table)) return;
-  warmed.add(table);
-  warmIdle(table.records);
 }
 
 /// Folds each record's search text (EmojiRecord.searchText) while the page is idle, a few ms at a time.

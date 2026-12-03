@@ -3778,46 +3778,40 @@ function TranscriptView({
       registry: rowHeights.current.registry,
     });
   }, [sessionId, drawn, estimated, chatLook, attachmentView]);
-  // Chats offered ahead (`layoutAhead`) are measured here, as many per idle slot as its deadline holds (each the time
-  // the last took), with the current look, so a first show measures none of the unchanged rows (settled-page bench,
-  // chat_switch: the estimate measured every row's text). One per slot, and one more slot to find the queue empty,
-  // woke the chat 8 times into the rest after a switch on a loaded host (chat-switch.bench.ts idle_wakeups).
+  // Chats offered ahead (`layoutAhead`) are measured here, one per idle slot, with the current look, so a
+  // first show measures none of the unchanged rows (settled-page bench, chat_switch: the estimate measured every row's text).
   const aheadWith = useRef({ sessionId, chatLook, attachmentView, registry, width: scaledRowWidth });
   aheadWith.current = { sessionId, chatLook, attachmentView, registry, width: scaledRowWidth };
   useEffect(() => {
     let idle: number | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const measure = (deadline?: IdleDeadline) => {
+    const measure = () => {
       idle = timer = undefined;
-      for (;;) {
-        const started = performance.now();
-        const now = aheadWith.current;
-        if (now.width <= 0) return;
-        const next = keptLayouts.takeAhead(now.sessionId);
-        if (!next) return;
-        const heights: RowHeights = new WeakMap();
-        layoutConversation(
-          next.rows,
-          now.width,
-          new Map(),
-          (row, measureWidth) => now.registry[rowKind(row)]?.measure?.(row, measureWidth),
-          heights,
-          undefined,
-          next.sessionId,
-        );
-        keptLayouts.recordAhead(next.sessionId, {
-          rows: next.rows,
-          heights,
-          look: now.chatLook,
-          view: now.attachmentView,
-          registry: now.registry,
-        });
-        if (!deadline || deadline.didTimeout || deadline.timeRemaining() < performance.now() - started) break;
-      }
+      const now = aheadWith.current;
+      if (now.width <= 0) return;
+      const next = keptLayouts.takeAhead(now.sessionId);
+      if (!next) return;
+      const heights: RowHeights = new WeakMap();
+      layoutConversation(
+        next.rows,
+        now.width,
+        new Map(),
+        (row, measureWidth) => now.registry[rowKind(row)]?.measure?.(row, measureWidth),
+        heights,
+        undefined,
+        next.sessionId,
+      );
+      keptLayouts.recordAhead(next.sessionId, {
+        rows: next.rows,
+        heights,
+        look: now.chatLook,
+        view: now.attachmentView,
+        registry: now.registry,
+      });
       schedule();
     };
     const schedule = () => {
-      if (idle !== undefined || timer !== undefined || !keptLayouts.hasAhead()) return;
+      if (idle !== undefined || timer !== undefined) return;
       if (typeof requestIdleCallback === "function") idle = requestIdleCallback(measure, { timeout: 2000 });
       else timer = setTimeout(measure, 0);
     };

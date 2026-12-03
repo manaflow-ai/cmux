@@ -1934,7 +1934,7 @@ function ComposerFrame({
 
   /// `typed`: the field's own change, already in it; otherwise written into it (a render).
   const edit = (value: string, at: number, typed = false) => {
-    requestEmoji(true);
+    requestEmoji();
     // Esc closes a list for the text it was pressed on; any edit ends that, even one returning to
     // the same text, so the @ and emoji lists return as the / list does.
     if (!typingChange.current) flushTyped();

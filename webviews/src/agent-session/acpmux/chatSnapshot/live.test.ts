@@ -2,7 +2,7 @@
 // to find it changed and arm again (CMUX-571, idle wakeups: bench/chat-switch.bench.ts idle_wakeups).
 import { afterEach, expect, spyOn, test } from "bun:test";
 import { JSDOM } from "jsdom";
-import { RIDE_SLACK_MS, slackTimersFor } from "../../../pages/shared/slackTimers";
+import { RIDE_SLACK_MS } from "../../../pages/shared/slackTimers";
 import { chatSnapshotReport, noteChatTheme, watchChatSnapshot } from "./live";
 import { TRANSCRIPT_ROWS_RELEASED_ATTRIBUTE } from "./shared";
 
@@ -64,57 +64,6 @@ test("a change while the write waits moves its timer: one wakeup, then the write
   // At rest after the write: no timer is armed.
   expect(armed()).toBe(0);
   stop();
-});
-
-// A switch's rows land on a page that already rests in a burst of batches (rows, minimap, older-rows marks,
-// ~90 ms). The burst writes once, at the idle moment after its last batch, and arms no timer. Before, its first
-// three batches each spent one of the three idle writes per gap and the last fell to the timer, which woke the
-// rest alone 3.75 s in (bench/chat-switch.bench.ts idle_wakeups, FIXTURE=god, read_ahead arm).
-test("a burst of changes on a resting page writes once, at the idle moment after it, with no timer", async () => {
-  noteChatTheme("light");
-  clock = 0;
-  const { win, advance, fired, armed } = page();
-  const idles: (() => void)[] = [];
-  (win as unknown as { requestIdleCallback: (run: () => void) => number }).requestIdleCallback = (run) =>
-    idles.push(run);
-  const writes: Record<string, unknown>[] = [];
-  const stop = watchChatSnapshot(
-    "chat",
-    async (params) => {
-      writes.push(params);
-      return { kept: true };
-    },
-    win.document,
-  );
-  // The beat that rests the page writes the first copy (its quiet write rides the rest).
-  slackTimersFor(win).rest();
-  expect(writes).toHaveLength(1);
-  const flush = async () => {
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
-    await new Promise<void>((resolve) => queueMicrotask(resolve));
-  };
-  // Four batches 20 ms apart, an idle moment between each (the page idles between the host's messages).
-  for (let batch = 0; batch < 4; batch += 1) {
-    advance(clock + 20);
-    win.document.getElementById("root")!.append(win.document.createElement("p"));
-    await flush();
-    advance(clock + 5);
-    for (const run of idles.splice(0)) run();
-  }
-  expect(writes).toHaveLength(1);
-  // The idle moments after the last batch ask again until it kept still 150 ms, then write.
-  for (let moment = 0; moment < 4; moment += 1) {
-    advance(clock + 50);
-    for (const run of idles.splice(0)) run();
-  }
-  expect(writes).toHaveLength(2);
-  expect(idles).toHaveLength(0);
-  expect(armed()).toBe(0);
-  advance(clock + 10_000);
-  expect(fired()).toBe(0);
-  expect(writes).toHaveLength(2);
-  stop();
-  slackTimersFor(win).wake();
 });
 
 // The chat's copy is written again after a resize that changed no markup: a copy is drawn only at

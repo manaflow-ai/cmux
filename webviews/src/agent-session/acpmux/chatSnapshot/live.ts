@@ -462,8 +462,6 @@ export function noteChatTheme(key: unknown): void {
 const QUIET_MS = 1_500;
 const WRITE_GAP_MS = 10_000;
 const IDLE_WRITES_PER_GAP = 3;
-/// How long a resting page's changes keep still before its idle write: the gap that ends a switch's burst.
-const BURST_QUIET_MS = 150;
 /// How long a resize rests before the copy is written at the new size (``watchChatSnapshot``).
 const RESIZE_QUIET_MS = 400;
 /// The host event that asks for a write now (the tab was hidden; AgentPaneView+PageHost).
@@ -535,14 +533,10 @@ export function watchChatSnapshot(
   // A change on a page that already rests (the switched-to chat's rows landing after the beat that
   // rested it) has no beat coming to ride: the write goes at the page's next idle moment, inside the wake
   // the change already is, rather than on its own timer QUIET_MS + RIDE_SLACK_MS later (3.46 s into the
-  // rest, bench/chat-switch.bench.ts idle_wakeups). A switch lands in a burst of batches (its rows,
-  // minimap and older-rows marks within ~90 ms): the page idles between them, so an idle moment
-  // within BURST_QUIET_MS of the last change asks for the next one, and the burst writes once, when it ends. Before, the burst spent the
-  // IDLE_WRITES_PER_GAP writes per WRITE_GAP_MS on its first batches (3 in 75 ms) and left its last batch
-  // to the timer, which woke the rest alone 3.75 s in. Past QUIET_MS of changes the write goes anyway;
+  // rest, bench/chat-switch.bench.ts idle_wakeups). A switch settles in a few batches (its minimap list
+  // followed the first idle write by 20 ms), so up to IDLE_WRITES_PER_GAP such writes per WRITE_GAP_MS;
   // a turn streaming into a resting page then writes on the timer as before.
   let idleWrite = false;
-  let idleSince = 0;
   const idleWrites: number[] = [];
   const idle = (view as { requestIdleCallback?: (run: () => void) => number }).requestIdleCallback;
   const schedule = () => {
@@ -551,18 +545,12 @@ export function watchChatSnapshot(
     while (idleWrites.length > 0 && now - idleWrites[0]! >= WRITE_GAP_MS) idleWrites.shift();
     if (idle && slackTimers.resting && idleWrites.length < IDLE_WRITES_PER_GAP) {
       idleWrite = true;
-      idleSince = now;
-      const ask = () => {
-        idle.call(view, () => {
-          if (!idleWrite) return;
-          const at = performance.now();
-          if (at - changedAt < BURST_QUIET_MS && at - idleSince < QUIET_MS) return ask();
-          idleWrite = false;
-          idleWrites.push(at);
-          write("rest-change");
-        });
-      };
-      ask();
+      idle.call(view, () => {
+        if (!idleWrite) return;
+        idleWrite = false;
+        idleWrites.push(performance.now());
+        write("rest-change");
+      });
       return;
     }
     const due = Math.max(changedAt + QUIET_MS, wroteAt + WRITE_GAP_MS) - now;

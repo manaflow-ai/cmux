@@ -178,16 +178,16 @@ export function resetSessionRefs(): void {
 /// How long a name waits for an idle moment before it is resolved anyway.
 export const NAME_RESOLVE_IDLE_MS = 1500;
 
-/// Runs `run` once the page is idle, with the idle slot's deadline where the engine has one; returns its cancel.
-export function whenIdle(run: (deadline?: IdleDeadline) => void): () => void {
+/// Runs `run` once the page is idle; returns its cancel.
+export function whenIdle(run: () => void): () => void {
   const scope = globalThis as {
-    requestIdleCallback?: (cb: (deadline: IdleDeadline) => void, opts?: { timeout: number }) => number;
+    requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
     cancelIdleCallback?: (handle: number) => void;
   };
   if (scope.requestIdleCallback && scope.cancelIdleCallback) {
     const handle = scope.requestIdleCallback(run, { timeout: NAME_RESOLVE_IDLE_MS });
     return () => scope.cancelIdleCallback!(handle);
   }
-  const timer = setTimeout(() => run(), 50);
+  const timer = setTimeout(run, 50);
   return () => clearTimeout(timer);
 }
