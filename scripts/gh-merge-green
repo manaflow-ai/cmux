@@ -168,7 +168,7 @@ while [ "$#" -gt 0 ]; do
 done
 set -- "${args[@]+"${args[@]}"}"
 if [ -n "$override_reason" ]; then
-  override_words=$(wc -w <<<"$override_reason")
+  override_words=$(wc -w < <(printf '%s\n' "$override_reason"))
   if [ "$override_words" -lt 8 ]; then
     refuse \
       'not green: --override reason must contain at least 8 words' \
@@ -198,7 +198,7 @@ graphql_quota_error() {
 rest_pull_request_metadata() {
   local raw
   raw=$(gh api "repos/$repo/pulls/$num") || return 1
-  jq -c '{headRefOid:(.head.sha // ""), baseRefName:(.base.ref // ""), labels:(.labels // []), isCrossRepository:(((.head.repo.full_name // "") != (.base.repo.full_name // ""))), headRepositoryOwnerLogin:(.head.repo.owner.login // ""), headRepositoryNameWithOwner:(.head.repo.full_name // ""), title:(.title // ""), body:(.body // "")}' <<<"$raw"
+  jq -c '{headRefOid:(.head.sha // ""), baseRefName:(.base.ref // ""), labels:(.labels // []), isCrossRepository:(((.head.repo.full_name // "") != (.base.repo.full_name // ""))), headRepositoryOwnerLogin:(.head.repo.owner.login // ""), headRepositoryNameWithOwner:(.head.repo.full_name // ""), title:(.title // ""), body:(.body // "")}' < <(printf '%s\n' "$raw")
 }
 
 graphql_error_file=$(mktemp "${TMPDIR:-/tmp}/gh-merge-green-graphql.XXXXXX")
@@ -218,12 +218,12 @@ if ! pr_json=$(gh pr view "$num" --repo "$repo" --json headRefOid,baseRefName,la
   fi
 fi
 rm -f "$graphql_error_file"
-if ! fields=$(jq -r '[.headRefOid // "", .baseRefName // ""] | @tsv' <<<"$pr_json" 2>/dev/null); then
+if ! fields=$(jq -r '[.headRefOid // "", .baseRefName // ""] | @tsv' < <(printf '%s\n' "$pr_json") 2>/dev/null); then
   refuse \
     "not green: GitHub returned invalid metadata for $ref" \
     'retry after GitHub returns headRefOid and baseRefName'
 fi
-IFS=$'\t' read -r sha base <<<"$fields"
+IFS=$'\t' read -r sha base < <(printf '%s\n' "$fields")
 
 # Owner-controlled cmux forks are trusted for the local merged-head checks.
 # Keep this allowlist narrow and repository-specific: arbitrary forks remain
@@ -235,7 +235,7 @@ if jq -e --arg owner "$trusted_fork_owner" --arg repo "$trusted_fork_repo" \
     '.isCrossRepository == true and
      ((.headRepositoryOwnerLogin // .headRepositoryOwner.login // "") | ascii_downcase == ($owner | ascii_downcase)) and
      ((.headRepositoryNameWithOwner // .headRepository.nameWithOwner // "") | ascii_downcase == ($repo | ascii_downcase))' \
-    <<<"$pr_json" >/dev/null 2>&1; then
+    < <(printf '%s\n' "$pr_json") >/dev/null 2>&1; then
   fork_trusted=1
   printf 'note: trusting owner-controlled fork %s for %s; exact-head and merged-tree checks still run\n' \
     "$trusted_fork_repo" "$ref" >&2
@@ -250,7 +250,7 @@ if [ -z "$sha" ] || [ -z "$base" ]; then
     "not green: GitHub metadata for $ref has no head SHA or base branch" \
     'refresh the pull request metadata and retry'
 fi
-if jq -e 'any(.labels[]?; .name == "exploration")' <<<"$pr_json" >/dev/null 2>&1; then
+if jq -e 'any(.labels[]?; .name == "exploration")' < <(printf '%s\n' "$pr_json") >/dev/null 2>&1; then
   refuse \
     'exploration PR, needs a decision from Leo or the team before merging.' \
     'remove the exploration label only after Leo or the team decides to merge'
@@ -258,7 +258,7 @@ fi
 # Advisory only: a bug-fix PR should carry an Observed / Not run proof
 # section. The checker always exits 0 and a missing python3 is ignored.
 if [ -f "$script_dir/ci/pr_proof_section.py" ]; then
-  python3 "$script_dir/ci/pr_proof_section.py" <<<"$pr_json" || true
+  python3 "$script_dir/ci/pr_proof_section.py" < <(printf '%s\n' "$pr_json") || true
 fi
 [ $# -gt 0 ] || set -- --squash
 if [ "$fix" -eq 1 ]; then
@@ -297,10 +297,10 @@ graphql_workflow_response() {
   response=$(gh api graphql \
     -f query='query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){... on Blob{text}}}}' \
     -f owner="$owner" -f name="$name" -f expr="$ref:.github/workflows/$file" 2>/dev/null) || return 2
-  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then
+  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 < <(printf '%s\n' "$response"); then
     return 2
   fi
-  text=$(jq -r '.data.repository.object.text // empty' <<<"$response" 2>/dev/null) || return 2
+  text=$(jq -r '.data.repository.object.text // empty' < <(printf '%s\n' "$response") 2>/dev/null) || return 2
   if [ -z "$text" ]; then
     return 1
   fi
@@ -313,20 +313,20 @@ graphql_check_runs_response() {
   response=$(gh api graphql \
     -f query='query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){... on Commit{checkSuites(first:100){nodes{id app{slug} checkRuns(first:100,filterBy:{checkType:ALL}){nodes{databaseId name status conclusion startedAt completedAt} pageInfo{hasNextPage}}} pageInfo{hasNextPage}}}}}}' \
     -f owner="$owner" -f name="$name" -f expr="$sha" 2>/dev/null) || return 1
-  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then
+  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 < <(printf '%s\n' "$response"); then
     return 1
   fi
-  jq -e 'any(.data.repository.object.checkSuites.pageInfo.hasNextPage; . == true) or any(.data.repository.object.checkSuites.nodes[].checkRuns.pageInfo.hasNextPage; . == true)' <<<"$response" >/dev/null 2>&1 && return 1
-  jq '[{check_runs: [.data.repository.object.checkSuites.nodes[] as $suite | $suite.checkRuns.nodes[] | . + {id:(.databaseId // 0),status:(.status // "")|ascii_downcase,conclusion:(.conclusion // "")|ascii_downcase,started_at:(.startedAt // null),completed_at:(.completedAt // null),app:{slug:$suite.app.slug},check_suite:{id:$suite.id}}]}]' <<<"$response" 2>/dev/null
+  jq -e 'any(.data.repository.object.checkSuites.pageInfo.hasNextPage; . == true) or any(.data.repository.object.checkSuites.nodes[].checkRuns.pageInfo.hasNextPage; . == true)' < <(printf '%s\n' "$response") >/dev/null 2>&1 && return 1
+  jq '[{check_runs: [.data.repository.object.checkSuites.nodes[] as $suite | $suite.checkRuns.nodes[] | . + {id:(.databaseId // 0),status:(.status // "")|ascii_downcase,conclusion:(.conclusion // "")|ascii_downcase,started_at:(.startedAt // null),completed_at:(.completedAt // null),app:{slug:$suite.app.slug},check_suite:{id:$suite.id}}]}]' < <(printf '%s\n' "$response") 2>/dev/null
 }
 graphql_pr_files_response() {
   local owner="${repo%/*}" name="${repo#*/}" response
   response=$(gh api graphql \
     -f query='query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){pullRequest(number:$number){files(first:100){nodes{path} pageInfo{hasNextPage}}}}}' \
     -f owner="$owner" -f name="$name" -F number="$num" 2>/dev/null) || return 1
-  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 <<<"$response"; then return 1; fi
-  if jq -e '.data.repository.pullRequest.files.pageInfo.hasNextPage == true' >/dev/null 2>&1 <<<"$response"; then return 1; fi
-  jq -c '.data.repository.pullRequest.files.nodes' <<<"$response" 2>/dev/null
+  if jq -e '.errors? and (.errors | length > 0)' >/dev/null 2>&1 < <(printf '%s\n' "$response"); then return 1; fi
+  if jq -e '.data.repository.pullRequest.files.pageInfo.hasNextPage == true' >/dev/null 2>&1 < <(printf '%s\n' "$response"); then return 1; fi
+  jq -c '.data.repository.pullRequest.files.nodes' < <(printf '%s\n' "$response") 2>/dev/null
 }
 graphql_changed_files() { graphql_pr_files_response | jq -r '.[].path'; }
 git_patches() {
@@ -355,7 +355,7 @@ workflow_on_base() {
     workflow_response="$response"
     return 0
   fi
-  if grep -qE '^HTTP/[^ ]+ 404([[:space:]]|$)' <<<"$response"; then
+  if grep -qE '^HTTP/[^ ]+ 404([[:space:]]|$)' < <(printf '%s\n' "$response"); then
     return 1
   fi
   graphql_workflow_response "$file" "$ref"
@@ -390,7 +390,7 @@ except Exception:
 if not text.strip():
     sys.exit(0)
 sys.exit(0 if re.search(r"(?m)^\s+[\x22\x27]?ci-status[\x22\x27]?\s*:", text) else 1)
-' <<<"$workflow_response"
+' < <(printf '%s\n' "$workflow_response")
 }
 
 has_ci=0
@@ -417,7 +417,7 @@ if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ]; then
     fi
     echo "note: used GraphQL fallback to inspect changed files for $ref" >&2
   fi
-  if grep -qE '\.(swift|m|mm|h|c|cpp|xcconfig|plist|entitlements|xcstrings)$|\.xcodeproj/|^(Sources|Packages|cmuxTests|cmuxUITests|ghostty|vendor)/|^Package\.(swift|resolved)$' <<<"$files"; then
+  if grep -qE '\.(swift|m|mm|h|c|cpp|xcconfig|plist|entitlements|xcstrings)$|\.xcodeproj/|^(Sources|Packages|cmuxTests|cmuxUITests|ghostty|vendor)/|^Package\.(swift|resolved)$' < <(printf '%s\n' "$files"); then
     needs_app_compile=1
   fi
 fi
@@ -440,7 +440,7 @@ if ! runs=$(jq -r '
   | last
   | [.name,.status,(.conclusion // "")]
   | @tsv
-  ' <<<"$check_runs_json" 2>/dev/null); then
+  ' < <(printf '%s\n' "$check_runs_json") 2>/dev/null); then
   refuse \
     "not green: cannot parse checks for $sha" \
     'retry after GitHub returns valid check-run metadata'
@@ -459,7 +459,7 @@ if [ "$needs_app_compile" -eq 1 ] && ! jq -e '
     and any($latest[];
       .name == "macos" and .status == "completed" and .conclusion == "skipped"
       and .app.slug == "github-actions" and .check_suite.id == $ci.check_suite.id)
-' <<<"$check_runs_json" >/dev/null 2>&1; then
+' < <(printf '%s\n' "$check_runs_json") >/dev/null 2>&1; then
   must+=("macos / macOS compile admission")
 fi
 
@@ -473,7 +473,7 @@ fi
 # This script is part of that gate, so a change to it grades high.
 while IFS=$'\t' read -r name st co; do
   [ -n "$name" ] || continue
-  lowered=$(tr '[:upper:]' '[:lower:]' <<<"$name")
+  lowered=$(tr '[:upper:]' '[:lower:]' < <(printf '%s\n' "$name"))
   [[ "$lowered" =~ god[\ -]?files?|l10n|locali[sz]ation|concurrency|^risk\ evidence$ ]] || continue
   if [ "$lowered" = "risk evidence" ] && [ "$st" != completed ]; then
     continue
@@ -491,7 +491,7 @@ while IFS=$'\t' read -r name st co; do
         "fix what '$name' reports on the exact head, then retry"
       ;;
   esac
-done <<<"$runs"
+done < <(printf '%s\n' "$runs")
 
 # Pull requests into feat-cmux-next also run the branch's dedicated cmux-next
 # workflow. Its Release and native app checks are separate check runs, so the
@@ -509,14 +509,14 @@ if [ "$base" = feat-cmux-next ]; then
       | select(.head_sha == null or .head_sha == $sha)
       | select(.status != "completed")
       | "\(.id) attempt \(.run_attempt // 1) is \(.status)"
-      ' --arg sha "$sha" <<<"$next_runs_json" 2>/dev/null); then
+      ' --arg sha "$sha" < <(printf '%s\n' "$next_runs_json") 2>/dev/null); then
     refuse \
       "not green: cannot read cmux-next workflow runs for $sha" \
       'restore GitHub API access, then retry the exact-head check'
   fi
   if [ -n "$next_pending" ]; then
     refuse \
-      "not green: cmux-next run still pending on $sha ($(tr '\n' ';' <<<"$next_pending" | sed 's/;$//')); --override cannot bypass a run that has not finished" \
+      "not green: cmux-next run still pending on $sha ($(tr '\n' ';' < <(printf '%s\n' "$next_pending") | sed 's/;$//')); --override cannot bypass a run that has not finished" \
       "wait for the cmux-next workflow run to complete on the exact head, then retry"
   fi
   # A cancelled run is completed too: heads merged between cancelling stale runs
@@ -530,7 +530,7 @@ if [ "$base" = feat-cmux-next ]; then
       | group_by(.event // "")[]
       | max_by(.id)
       | "\(.id) attempt \(.run_attempt // 1) (\(.event // "unknown")) is \(.conclusion // "unknown")"
-      ' --arg sha "$sha" <<<"$next_runs_json" 2>/dev/null); then
+      ' --arg sha "$sha" < <(printf '%s\n' "$next_runs_json") 2>/dev/null); then
     refuse \
       "not green: cannot parse cmux-next workflow runs for $sha" \
       'retry after GitHub returns valid workflow run metadata'
@@ -603,7 +603,7 @@ for name in open(sys.argv[2]).read().split():
     fi
     if [ -n "$next_covered" ]; then
       refuse \
-        "not green: no cmux-next run on $sha yet, but it changes paths the workflow covers ($(head -n 3 <<<"$next_covered" | tr '\n' ' ' | sed 's/ $//')); --override cannot bypass a run that does not exist" \
+        "not green: no cmux-next run on $sha yet, but it changes paths the workflow covers ($(head -n 3 < <(printf '%s\n' "$next_covered") | tr '\n' ' ' | sed 's/ $//')); --override cannot bypass a run that does not exist" \
         "wait for GitHub to create and finish the cmux-next run on the exact head, then retry"
     fi
   fi
@@ -624,19 +624,19 @@ for name in open(sys.argv[2]).read().split():
           "rerun the cmux-next workflow on the exact head and wait for it to succeed, then retry"
         ;;
     esac
-  done <<<"$next_verdicts"
+  done < <(printf '%s\n' "$next_verdicts")
   for next_check in \
     "cmux-next Swift canary" \
     "cmux-next Release compile (Xcode 26)" \
     "cmux app scheme compile (Debug)" \
     "cmux-next swift test"; do
-    if awk -F '\t' -v expected="$next_check" '$1 == expected { found = 1 } END { exit !found }' <<<"$runs"; then
+    if awk -F '\t' -v expected="$next_check" '$1 == expected { found = 1 } END { exit !found }' < <(printf '%s\n' "$runs"); then
       must+=("$next_check")
     fi
   done
 fi
 
-if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ] && grep -q '^macos / macOS compile admission'$'\t' <<<"$runs"; then
+if [ "$base" = main ] && [ "$has_app_compile" -eq 1 ] && grep -q '^macos / macOS compile admission'$'\t' < <(printf '%s\n' "$runs"); then
   has_admission=0
   for required in ${must[@]+"${must[@]}"}; do
     [ "$required" = 'macos / macOS compile admission' ] && has_admission=1
@@ -666,7 +666,7 @@ if [ "$has_ci" -eq 0 ]; then
   if ! statuses=$(jq -r '
     (add // []) | sort_by(.context, .id) | group_by(.context)[] | last
     | [.context, (if .state == "pending" then "in_progress" else "completed" end), .state] | @tsv
-  ' <<<"$statuses_json" 2>/dev/null); then
+  ' < <(printf '%s\n' "$statuses_json") 2>/dev/null); then
     refuse "not green: cannot parse status contexts for $sha" 'retry after GitHub returns valid status metadata'
   fi
   vercel_reported=0
@@ -676,21 +676,21 @@ if [ "$has_ci" -eq 0 ]; then
       vercel_reported=1
       break
     fi
-  done <<<"$statuses"
+  done < <(printf '%s\n' "$statuses")
   while IFS=$'\t' read -r name _ _; do
     [ -n "$name" ] || continue
     if is_vercel_context "$name"; then
       vercel_reported=1
       break
     fi
-  done <<<"$runs"
+  done < <(printf '%s\n' "$runs")
   if [ "$vercel_reported" -eq 1 ] && [ "$vercel_gate" = required ]; then
     if ! changed_files=$(gh_list "repos/$repo/pulls/$num/files" --field filename 2>/dev/null); then
       refuse \
         "not green: cannot list changed files for $ref" \
         'restore GitHub API access, then retry the exact-head check'
     fi
-    if ! python3 "$script_dir/ci/vercel_merge_gate.py" "$repo" <<<"$changed_files" >/dev/null 2>&1; then
+    if ! python3 "$script_dir/ci/vercel_merge_gate.py" "$repo" < <(printf '%s\n' "$changed_files") >/dev/null 2>&1; then
       # Vercel is a preview convenience for non-web changes. Keep it required
       # for web inputs, but never let an unrelated deployment block a merge.
       vercel_gate='advisory'
@@ -722,7 +722,7 @@ if [ "$has_ci" -eq 0 ]; then
           "wait for or repair '$name'; success, neutral, and skipped pass without the aggregate workflow"
         ;;
     esac
-  done <<<"$all_verdicts"
+  done < <(printf '%s\n' "$all_verdicts")
   [ "$reported" -gt 0 ] || refuse \
     "not green: no checks have reported on $sha" \
     'run the repository pull request checks before merging'
@@ -736,7 +736,7 @@ for name in "${must[@]+"${must[@]}"}"; do
     [ "$name" = ci-status ] && fix='run CI for the pull request head, then retry the exact-head check'
     refuse "not green: '$name' has not run on $sha" "$fix"
   fi
-  st=$(cut -f2 <<<"$line"); co=$(cut -f3 <<<"$line")
+  st=$(cut -f2 < <(printf '%s\n' "$line")); co=$(cut -f3 < <(printf '%s\n' "$line"))
   if [ "$st" != completed ]; then
     fix="wait for '$name' to complete on the exact head, then retry"
     [ "$name" = ci-status ] && fix='wait for CI to complete on the pull request head, then retry the exact-head check'
@@ -783,7 +783,7 @@ if ! patches=$(gh_list "repos/$repo/pulls/$num/files" --field patch 2>/dev/null)
   fi
   echo "note: used verified Git fallback to inspect the diff for $ref" >&2
 fi
-if grep -qE '^\+(<<<<<<<|>>>>>>>|=======$)' <<<"$patches"; then
+if grep -qE '^\+(<<<<<<<|>>>>>>>|=======$)' < <(printf '%s\n' "$patches"); then
   refuse \
     "not green: conflict markers are present in $ref" \
     'resolve the conflict markers, push the repaired head, and rerun the checks'
@@ -811,7 +811,7 @@ if [ -n "${GH_MERGE_GREEN_TEST:-}" ]; then
   freeze_args+=(--files /dev/stdin --issues-file "$GH_MERGE_GREEN_FREEZE_ISSUES" --events-file "$GH_MERGE_GREEN_FREEZE_EVENTS")
 fi
 freeze_status=0
-frozen=$(python3 "$script_dir/ci/merge_freeze.py" "${freeze_args[@]}" <<<"$changed") || freeze_status=$?
+frozen=$(python3 "$script_dir/ci/merge_freeze.py" "${freeze_args[@]}" < <(printf '%s\n' "$changed")) || freeze_status=$?
 if [ "$freeze_status" -eq 1 ]; then
   refuse \
     "not merged: $ref touches frozen paths: $(printf '%s\n' "$frozen" | paste -sd ';' - | sed 's/;/; /g')" \
@@ -854,12 +854,12 @@ merged_head_checks() {
     [[ "$changed_path" =~ ^Packages/macOS/CmuxNext/(Sources|Tests)/.+\.swift$ ]] || continue
     swift_changed=1
     swift_file_args+=(--file "$changed_path")
-  done <<<"$changed"
-  grep -q '^webviews/' <<<"$changed" && web_changed=1
+  done < <(printf '%s\n' "$changed")
+  grep -q '^webviews/' < <(printf '%s\n' "$changed") && web_changed=1
   [ "$swift_changed" -eq 1 ] || [ "$web_changed" -eq 1 ] || return 0
   # Trust concerns the reviewed source, not whether its branch is in our repo.
   # Pin explicit trust to this exact head; CI and all merged-tree checks still run.
-  if jq -e '.isCrossRepository == true' <<<"$pr_json" >/dev/null 2>&1 &&
+  if jq -e '.isCrossRepository == true' < <(printf '%s\n' "$pr_json") >/dev/null 2>&1 &&
      [ "$fork_trusted" -ne 1 ] && [ -z "$trust_fork_head" ]; then
     refuse \
       "not merged: $ref is from an untrusted fork, and its merged-head checks would run its code here" \
@@ -949,7 +949,7 @@ merged_head_checks() {
       # Only exit 0 with one well-formed heavy-ok response permits local work.
       if [ "$policy_status" -eq 0 ] && ! jq -se \
           'length == 1 and (.[0] | .policy == "heavy-ok" and (.host | type == "string") and (.reason | type == "string"))' \
-          <<<"$policy_output" >/dev/null 2>&1; then
+          < <(printf '%s\n' "$policy_output") >/dev/null 2>&1; then
         policy_status=4
         policy_output="invalid host policy response: $policy_output"
       fi
@@ -983,18 +983,18 @@ merged_head_checks() {
       if ! git -C "$repo_dir" archive "$base_sha" -- "${base_inputs[@]}" | tar -x -C "$base_tree"; then
         base_output=''
       elif base_output=$(cd "$base_tree/webviews" && "$bun" install --frozen-lockfile --ignore-scripts >/dev/null 2>&1 && { [ ! -f scripts/pages/gen-strings.mjs ] || "$bun" scripts/pages/gen-strings.mjs --best-effort >/dev/null 2>&1; } && "$bun" x vp check 2>&1); then
-        new_files=$(vp_flagged_files <<<"$output")
+        new_files=$(vp_flagged_files < <(printf '%s\n' "$output"))
       else
-        new_files=$(LC_ALL=C comm -23 <(vp_flagged_files <<<"$output") <(vp_flagged_files <<<"$base_output"))
+        new_files=$(LC_ALL=C comm -23 <(vp_flagged_files < <(printf '%s\n' "$output")) <(vp_flagged_files < <(printf '%s\n' "$base_output")))
       fi
-      if [ -z "$base_output" ] || [ -n "$new_files" ] || [ -z "$(vp_flagged_files <<<"$output")" ]; then
+      if [ -z "$base_output" ] || [ -n "$new_files" ] || [ -z "$(vp_flagged_files < <(printf '%s\n' "$output"))" ]; then
         status=1
         printf '%s\n' "$output" | grep -vE '^\s*$' | tail -n 15 | sed 's/^/  /' >&2
         printf 'not merged: the merged head of %s fails vp check in webviews/%s\n' "$ref" \
           "${new_files:+ (not on the base: $(printf '%s\n' "$new_files" | python3 -c 'import sys; print(" ".join(line.strip() for line in sys.stdin if line.strip()))'))}" >&2
       else
         printf 'note: vp check is red on the base (%s) too (%s), not by %s\n' "$base" \
-          "$(vp_flagged_files <<<"$base_output" | python3 -c 'import sys; print(" ".join(line.strip() for line in sys.stdin if line.strip()))')" "$ref" >&2
+          "$(vp_flagged_files < <(printf '%s\n' "$base_output") | python3 -c 'import sys; print(" ".join(line.strip() for line in sys.stdin if line.strip()))')" "$ref" >&2
       fi
     fi
   fi
@@ -1025,7 +1025,7 @@ if [ -n "$override_reason" ]; then
   if ! posted=$(gh pr view "$num" --repo "$repo" --json headRefOid,state 2>"$graphql_error_file"); then
     if graphql_quota_error "$graphql_error_file"; then
       if ! posted_raw=$(gh api "repos/$repo/pulls/$num" 2>"$graphql_error_file") || \
-         ! posted=$(jq -c '{headRefOid:(.head.sha // ""),state:(.state // "")}' <<<"$posted_raw"); then
+         ! posted=$(jq -c '{headRefOid:(.head.sha // ""),state:(.state // "")}' < <(printf '%s\n' "$posted_raw")); then
         rm -f "$graphql_error_file"
         refuse \
           "not green: GraphQL verification was rate-limited and REST verification failed for $ref" \
@@ -1039,8 +1039,8 @@ if [ -n "$override_reason" ]; then
     fi
   fi
   rm -f "$graphql_error_file"
-  posted_sha=$(jq -r '.headRefOid // ""' <<<"$posted")
-  posted_state=$(jq -r '.state // ""' <<<"$posted" | tr '[:upper:]' '[:lower:]')
+  posted_sha=$(jq -r '.headRefOid // ""' < <(printf '%s\n' "$posted"))
+  posted_state=$(jq -r '.state // ""' < <(printf '%s\n' "$posted") | tr '[:upper:]' '[:lower:]')
   if [ "$posted_sha" != "$sha" ] || [ "$posted_state" != open ]; then
     refuse \
       "not green: pull request head moved while posting --override on $ref" \
@@ -1085,7 +1085,7 @@ if ! gh pr merge "$num" --repo "$repo" --match-head-commit "$sha" "$@" 2>"$merge
     fi
     if ! merge_response=$(gh api --method PUT "repos/$repo/pulls/$num/merge" \
         -f "sha=$sha" -f "merge_method=$merge_method" 2>"$merge_error_file") || \
-       ! jq -e '.merged == true and (.sha // "") != ""' <<<"$merge_response" >/dev/null 2>&1; then
+       ! jq -e '.merged == true and (.sha // "") != ""' < <(printf '%s\n' "$merge_response") >/dev/null 2>&1; then
       rm -f "$merge_error_file"
       refuse \
         "not green: GraphQL merge was rate-limited and REST merge failed for $ref" \

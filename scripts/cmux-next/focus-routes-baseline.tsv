@@ -64,9 +64,8 @@ Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Comman
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent+Keys.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupContent.swift	3
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/NativePopupHost.swift	5
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	8
+Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Modal.swift	6
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Mouse.swift	2
-Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Overlay/WindowOverlayHost+Present.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/Text/ChromeLabel.swift	2
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/ThemedFieldBox.swift	1
 Packages/macOS/CmuxNext/Sources/CmuxNextDesign/WindowActivation.swift	3

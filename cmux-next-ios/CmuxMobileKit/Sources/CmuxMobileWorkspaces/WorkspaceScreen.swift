@@ -1,4 +1,3 @@
-import Foundation
 #if os(iOS)
 import CmuxSpinner
 import CmuxTabsKit
@@ -23,22 +22,6 @@ extension TabsKitTheme {
         tabs.colors.overviewTop = TabsKitTheme.Colors.pair(0xF2F2F7, 0x1C1C1E)
         tabs.colors.overviewBottom = TabsKitTheme.Colors.pair(0xE5E5EA, 0x000000)
         tabs.colors.accent = TabsKitTheme.Colors.pair(0x1C1C1E, 0x636366)
-        // The bar under the status bar (Leo 2026-11-23: "we keep the "safari" esque thing. but we
-        // move it to the top"): the bottom is the composer's, and Back stays one tap away with
-        // the keyboard up.
-        tabs.metrics.barEdge = .top
-        #if DEBUG
-        // Gallery variants of the top bar's placement (TopBarGalleryUITests); the shipped one is `grid`.
-        let args = ProcessInfo.processInfo.arguments
-        if let i = args.firstIndex(of: "-cmux-mobile-topbar-variant"), args.indices.contains(i + 1) {
-            switch args[i + 1] {
-            case "edge": tabs.metrics.topBarGap = 0; tabs.metrics.topSideInset = 12
-            case "airy": tabs.metrics.topBarGap = 10; tabs.metrics.topSideInset = 24
-            case "safari": tabs.metrics.topBarGap = 2; tabs.metrics.topSideInset = tabs.metrics.sideInset
-            default: break
-            }
-        }
-        #endif
         return tabs
     }
 }
@@ -47,7 +30,7 @@ extension TabsKitTheme {
 /// `AppStore.openingTab` says (the tab left on screen when it was open before in this
 /// launch, else its layout's top-left pane's). Pushed full screen from the Workspaces
 /// list with the navigation bar hidden and, by the shell, the root tab bar (SPEC 3.1: full
-/// screen surfaces own the bottom edge). Ways back to the list: the top
+/// screen surfaces own the bottom edge). Ways back to the list: the
 /// toolbar's back chevron (a tab without page history), the system edge
 /// swipe, the grid's leading back circle, and "All Workspaces" in the page menu.
 public struct WorkspaceScreen: View {
@@ -60,9 +43,6 @@ public struct WorkspaceScreen: View {
     @State private var renameText = ""
     @State private var renameID: String?
     @State private var renamePlaceholder = "Name"
-    /// A navigation transition moves this screen (a swipe back, Back): the composer holds its
-    /// place on the page while it slides (`tabsKitHoldsKeyboard`).
-    @State private var inNavigationTransition = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     #if DEBUG
@@ -111,12 +91,8 @@ public struct WorkspaceScreen: View {
                 source.openedTab = nil
                 if showsGrid { showsGrid = false }
             }
-            .environment(\.tabsKitHoldsKeyboard, inNavigationTransition)
             .background(theme.colors.bg.color.ignoresSafeArea())
             .toolbar(.hidden, for: .navigationBar)
-            // Its own layer: the Workspaces bar (title, Macs online, Search) never
-            // draws over it through a swipe back (Leo, 2026-11-24); it slides with the list.
-            .cmuxMobilePaneLayer(inTransition: $inNavigationTransition)
             .background(InteractivePopEnabler())
             // Search Agent Chats, Screens, Panes and a tab group's pages, and Fork Conversation…'s destinations.
             .modifier(WorkspacePages(source: source))
@@ -143,8 +119,7 @@ public struct WorkspaceScreen: View {
             // New Agent Chat With…: the Mac's agents and models.
             .sheet(isPresented: Binding(get: { source.choosingAgent }, set: { source.choosingAgent = $0 })) {
                 AgentChooser(load: { [source] in try await source.agentCatalog() },
-                             start: { [source] start in source.startAgentChat(start) },
-                             macID: source.workspace?.macID ?? "")
+                             start: { [source] start in source.startAgentChat(start) })
                     .presentationDetents([.medium, .large])
             }
             // + › Screen Sharing: the account's Macs; this workspace's Mac connects at once.
@@ -363,16 +338,7 @@ private struct InteractivePopEnabler: UIViewControllerRepresentable {
             // Not from the terminal's key bar (R4-1): its keys scroll and its
             // joystick drags sideways.
             let window = view.window
-            let start = NavigationPopExclusion.startPoint(of: recognizer, in: window)
-            if NavigationPopExclusion.shared.excludes(start, in: window) { return false }
-            // This delegate replaces UIKit's own for the full-width content pop, so it
-            // also keeps it off views with their own sideways drag: the composer's text
-            // (a caret drag, a long draft), a wide terminal or code view, a web page.
-            if #available(iOS 26.0, *), recognizer === navigationController?.interactiveContentPopGestureRecognizer,
-               NavigationPopExclusion.startsOnOwnDrag(start, in: window) {
-                return false
-            }
-            return true
+            return !NavigationPopExclusion.shared.excludes(NavigationPopExclusion.startPoint(of: recognizer, in: window), in: window)
         }
     }
 }
@@ -390,7 +356,6 @@ struct WorkspaceGridHeader: View {
         ZStack {
             VStack(spacing: 1) {
                 Text(source.workspace?.title ?? "").font(.headline)
-                    .accessibilityIdentifier("workspace.grid.title")
                 Text(macLine).font(.footnote).foregroundStyle(theme.colors.label2.color)
             }
             .lineLimit(1)
