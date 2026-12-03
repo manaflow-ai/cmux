@@ -543,20 +543,21 @@ struct QuickSlideLayer: View {
 // MARK: Dock pieces
 
 /// The dim behind the dock: in with the dock, out as the preview becomes the page.
-private struct DockFade: ViewModifier, Animatable {
+/// Nonisolated: `Animatable` is a nonisolated protocol; only the body runs on the main actor.
+private nonisolated struct DockFade: ViewModifier, Animatable {
     var open: CGFloat
     var land: CGFloat
     var animatableData: AnimatablePair<CGFloat, CGFloat> {
         get { AnimatablePair(open, land) }
         set { open = newValue.first; land = newValue.second }
     }
-    func body(content: Content) -> some View { content.opacity(Double(open * (1 - land))) }
+    @MainActor func body(content: Content) -> some View { content.opacity(Double(open * (1 - land))) }
 }
 
 /// The dock's row: a glass shelf and one tile per entry, each placed and sized by the fisheye from
 /// the animated focus. Animatable, so a spring on the focus redraws the row every display frame;
 /// the tiles are glyphs on fills, cheap to draw 41 of.
-private struct DockRow: View, Animatable {
+private nonisolated struct DockRow: View, Animatable {
     var fisheye: QuickSlideFisheye
     var entries: [StripEntry]
     var activeIndex: Int
@@ -573,7 +574,7 @@ private struct DockRow: View, Animatable {
         set { focus = newValue.first; open = newValue.second.first; land = newValue.second.second }
     }
 
-    var body: some View {
+    @MainActor var body: some View {
         // Closed, the row sits flat in the strip; open, it drops 10 points and magnifies.
         let lift = (1 - open) * -16
         let shelfHeight = fisheye.baseTile + 16
@@ -675,7 +676,7 @@ private struct DockPreviewCard<Glyph: View>: View {
 
 /// Where the preview card is: above the tab under the finger, following the focus on its spring,
 /// and as `land` goes to 1 the whole screen (the card becomes the page, its corners squaring off).
-private struct DockPreviewPlacement: ViewModifier, Animatable {
+private nonisolated struct DockPreviewPlacement: ViewModifier, Animatable {
     var fisheye: QuickSlideFisheye
     var entry: Int
     var top: CGFloat
@@ -690,7 +691,7 @@ private struct DockPreviewPlacement: ViewModifier, Animatable {
         set { focus = newValue.first; open = newValue.second.first; land = newValue.second.second }
     }
 
-    func body(content: Content) -> some View {
+    @MainActor func body(content: Content) -> some View {
         let cardW = min(190, size.width * 0.46)
         let cardH = cardW * min(2.1, size.height / max(1, size.width))
         let x = fisheye.item(entry, focus: focus).center
