@@ -77,11 +77,18 @@ public struct TerminalTabPage: View {
     let insets: EdgeInsets
     /// The page is settled full screen (no zoom, swipe or open menu).
     let isInteractive: Bool
+    /// The page is full screen, not zoomed out to the tab grid; true through
+    /// an open menu, a swipe or an edit. The page turns sideways by this, so
+    /// opening the page menu in landscape does not snap the app to portrait.
+    let isOnPage: Bool
+    /// This page's own identity for the app's orientation (`TerminalPageOrientation`).
+    @State private var pageID = UUID()
 
-    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool) {
+    public init(host: TerminalTabHost, insets: EdgeInsets, isInteractive: Bool, isOnPage: Bool? = nil) {
         self.host = host
         self.insets = insets
         self.isInteractive = isInteractive
+        self.isOnPage = isOnPage ?? isInteractive
     }
 
     public var body: some View {
@@ -93,10 +100,24 @@ public struct TerminalTabPage: View {
             // Only a page on screen, settled and taking input sizes the Mac's
             // terminal; the grid, a swipe away, another tab or leaving the
             // workspace release it (PROTOCOL.md, "Terminal size claims").
-            .onAppear { host.model.setPageShown(isInteractive) }
+            .onAppear {
+                host.model.setPageShown(isInteractive)
+                TerminalPageOrientation.shared.page(pageID, shows: isOnPage)
+            }
             .onChange(of: isInteractive) { _, interactive in host.model.setPageShown(interactive) }
-            .onDisappear { host.model.setPageShown(false) }
-            .ignoresSafeArea()
+            .onChange(of: isOnPage) { _, onPage in
+                // On the page, it turns with the phone (a menu, swipe or edit
+                // keeps it turned); zoomed out, the grid is portrait.
+                TerminalPageOrientation.shared.page(pageID, shows: onPage)
+            }
+            .onDisappear {
+                host.model.setPageShown(false)
+                TerminalPageOrientation.shared.page(pageID, shows: false)
+            }
+            // Full bleed top and bottom (the page's own insets place the rows);
+            // sideways, the grid keeps clear of the Dynamic Island and the
+            // corners (no side insets in portrait). The black fills them.
+            .ignoresSafeArea(.all, edges: .vertical)
             .background(Color.black)
             // Not attached: the page as last seen on this phone, as it was (a
             // warm surface keeps its own rows, live and scrollable, under

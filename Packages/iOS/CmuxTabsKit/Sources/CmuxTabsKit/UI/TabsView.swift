@@ -427,6 +427,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
             pageSize: size,
             safeAreaInsets: EdgeInsets(top: safeTop, leading: 0, bottom: max(0, size.height - expanded.capsule.minY + 8), trailing: 0),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
+            isOnPage: zoomState.pageInteractive,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
             onScroll: { dy in chrome.pageDragged(dy, theme) })

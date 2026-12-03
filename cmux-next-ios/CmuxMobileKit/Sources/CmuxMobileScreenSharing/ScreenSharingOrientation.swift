@@ -3,7 +3,9 @@ import CmuxScreenKitUI
 public import UIKit
 
 /// The app is portrait on a phone's screen everywhere but a Mac's screen,
-/// which turns with the phone (or as its options menu locks it). An unfolded
+/// which turns with the phone (or as its options menu locks it), and a
+/// terminal page, which turns with the phone (Leo, 2026-11-23: "why do we not
+/// have a horizontal mode?"). An unfolded
 /// foldable's wide, nearly square screen ("iPhone Duo") turns everywhere, as
 /// an iPad's does: people hold it either way. The app delegate returns
 /// ``allowed(in:)`` from `application(_:supportedInterfaceOrientationsFor:)`.
@@ -16,13 +18,24 @@ public final class ScreenSharingOrientation {
     /// unfolded foldable's is about 670 pt.
     nonisolated static let unfoldedShortSide: CGFloat = 600
 
+    /// Starts the device's orientation reports, so `update()` reads a phone
+    /// already held sideways (`UIDevice.current.orientation` is `.unknown`
+    /// until something starts them).
+    init() {
+        UIDevice.current.beginGeneratingDeviceOrientationNotifications()
+    }
+
     /// Whether a Mac's screen is on screen.
     public private(set) var isPresenting = false
+
+    /// Whether a terminal page is on screen and settled.
+    public private(set) var isShowingTerminal = false
 
     /// The screen's own choice (`ScreenOrientation.shared`) while a Mac's screen
     /// shows, else the window's resting orientations.
     public func allowed(in window: UIWindow?) -> UIInterfaceOrientationMask {
-        isPresenting ? ScreenOrientation.shared.allowed : Self.resting(windowSize: Self.size(of: window))
+        isPresenting ? ScreenOrientation.shared.allowed
+            : Self.resting(windowSize: Self.size(of: window), showingTerminal: isShowingTerminal)
     }
 
     /// The window's size, or its scene's when the system asks with no window.
@@ -33,9 +46,17 @@ public final class ScreenSharingOrientation {
     }
 
     /// Portrait on a phone's screen; any orientation but upside down (as the
-    /// Info.plist lists) on an unfolded foldable's.
-    nonisolated static func resting(windowSize size: CGSize) -> UIInterfaceOrientationMask {
-        isUnfolded(windowSize: size) ? .allButUpsideDown : .portrait
+    /// Info.plist lists) on an unfolded foldable's, or on a terminal page.
+    nonisolated static func resting(windowSize size: CGSize, showingTerminal: Bool = false) -> UIInterfaceOrientationMask {
+        showingTerminal || isUnfolded(windowSize: size) ? .allButUpsideDown : .portrait
+    }
+
+    /// A terminal page came on screen and settled (it turns with the phone),
+    /// or left (the app goes back to portrait on a phone).
+    public func terminalShown(_ shown: Bool) {
+        guard shown != isShowingTerminal else { return }
+        isShowingTerminal = shown
+        update()
     }
 
     public nonisolated static func isUnfolded(windowSize size: CGSize) -> Bool {
@@ -73,9 +94,25 @@ public final class ScreenSharingOrientation {
                     controller = presented
                 }
             }
-            if !isPresenting, Self.resting(windowSize: scene.effectiveGeometry.coordinateSpace.bounds.size) == .portrait {
+            guard !isPresenting else { continue }
+            let size = scene.effectiveGeometry.coordinateSpace.bounds.size
+            if Self.resting(windowSize: size, showingTerminal: isShowingTerminal) == .portrait {
                 scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait), errorHandler: Self.ignoreGeometryError)
+            } else if size.height > size.width, let sideways = Self.interface(for: UIDevice.current.orientation) {
+                // Allowed to turn while the phone is already held sideways (a terminal opened, or
+                // back from the tab grid): UIKit waits for the next device turn, so ask for it now.
+                scene.requestGeometryUpdate(.iOS(interfaceOrientations: sideways), errorHandler: Self.ignoreGeometryError)
             }
+        }
+    }
+
+    /// The interface orientation a sideways-held phone shows (a device turned left
+    /// shows its interface turned right), or nil when the phone is not sideways.
+    nonisolated static func interface(for device: UIDeviceOrientation) -> UIInterfaceOrientationMask? {
+        switch device {
+        case .landscapeLeft: .landscapeRight
+        case .landscapeRight: .landscapeLeft
+        default: nil
         }
     }
 
