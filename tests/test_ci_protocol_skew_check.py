@@ -19,6 +19,13 @@ from pathlib import Path
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts/ci/protocol_skew_check.py"
 sys.path.insert(0, str(SCRIPT.parent))
 import protocol_skew_check as skew  # noqa: E402
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 BASE_POLICY = {
     "initialize": "initialize",
@@ -41,7 +48,7 @@ class Repo:
         self.git("config", "user.name", "t")
         # A local origin: reachable() fetches a shipped commit it lacks from origin, and that answer must come from
         # here (an empty repository: "not our ref"), not from a network or a host's git wrapper.
-        subprocess.run(["git", "init", "-q", "--bare", str(root / ".origin.git")], check=True, capture_output=True)
+        git_fixture_env.init_repo(root / ".origin.git", "--bare")
         self.git("remote", "add", "origin", str(root / ".origin.git"))
         (root / ".git/info/exclude").write_text(".origin.git/\n")
 
