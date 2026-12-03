@@ -138,6 +138,10 @@ final class WorkspacesStressUITests: XCTestCase {
             + "\"afterGestures\":\"\(moving.raw)\",\"afterHold\":\"\(held.raw)\"}"
         edgeNote(line, name)
         print("WORKSPACES \(name) \(line)")
+        let events = app.descendants(matching: .any)["list.reader.events"].firstMatch
+        let eventText = events.exists ? events.label : "none"
+        edgeNote(eventText, "\(name)-events")
+        print("WSEVENTS \(name) \(eventText)")
         XCTAssertEqual(app.state, .runningForeground, "\(name): the app stopped")
         XCTAssertTrue(rested, "\(name): at rest, the watch did not see 120 frames and 3 changes above the reader in 20 s (\(reading.raw))")
         XCTAssertGreaterThanOrEqual(reading.samples, 30, "\(name): the watch measured \(reading.samples) frames (\(reading.raw))")

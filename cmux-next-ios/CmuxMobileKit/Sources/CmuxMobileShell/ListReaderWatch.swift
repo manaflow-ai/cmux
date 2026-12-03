@@ -54,6 +54,16 @@ struct ListReaderWatch: Equatable {
     private(set) var shiftedFrames = 0
     private(set) var maxShift: CGFloat = 0
     private(set) var aboveChanges = 0
+    /// I13 probe: the last counted frame's measure.
+    struct Last: Equatable {
+        var id: String
+        var onScreen: CGFloat
+        var finger: CGFloat
+        var shift: CGFloat
+        var prevY: CGFloat
+        var nowY: CGFloat
+    }
+    private(set) var last: Last?
     /// The reader's neighbourhood in the list order last frame, the reader's place in it, and
     /// where the reader and the rows after it were laid out (their top in content space).
     private var window: [String] = []
@@ -93,6 +103,7 @@ struct ListReaderWatch: Equatable {
             // last one committed, which an offset change this frame has not reached yet).
             if abs(offset - lastOffset) < 0.01, let drawn = slide(id) { shift = max(shift, abs(drawn)) }
             maxShift = max(maxShift, shift)
+            last = Last(id: id, onScreen: onScreen, finger: finger, shift: shift, prevY: measured.y, nowY: now)
             if shift > Self.shiftBar { shiftedFrames += 1 }
             if let index = place[id], Self.key(order[..<index]) != lastAbove { aboveChanges += 1 }
         }
@@ -161,6 +172,7 @@ struct ListReaderWatch: Equatable {
 #endif
 
 #if os(iOS) && DEBUG
+import CmuxMobileDesign
 import CmuxMobileWorkspaces
 import UIKit
 
@@ -183,6 +195,14 @@ final class ListReaderWatchProbe: NSObject {
     private var lastPanState: UIGestureRecognizer.State = .possible
     private var lastInBounds = false
     private var lastInset: UIEdgeInsets?
+    // I13 probe.
+    private var events: [String] = []
+    private var eventsLabel: UILabel?
+    private var heights: [String: CGFloat] = [:]
+    private var tops: [String: CGFloat] = [:]
+    private var lastOffsetForEvents: CGFloat = 0
+    private var lastOrderCount = 0
+    private var lastMutations = 0
 
     init(find: @escaping () -> UIScrollView?) {
         self.find = find
@@ -241,7 +261,9 @@ final class ListReaderWatchProbe: NSObject {
         lastInBounds = inBounds
         lastInset = inset
         let order = rows.order()
-        watch.frame(motion, offset: offset, order: order, reader: reader(list, order: order, frame: rows.frame),
+        let shiftedBefore = watch.shiftedFrames
+        let watchReader = reader(list, order: order, frame: rows.frame)
+        watch.frame(motion, offset: offset, order: order, reader: watchReader,
                     laid: { rows.frame($0)?.minY }, slide: { id in
             // On screen: the cell as drawn against the list's bounds as drawn, less the same as laid
             // out. An animated apply that moves the offset to keep a row in place animates the
@@ -250,6 +272,50 @@ final class ListReaderWatchProbe: NSObject {
                   let bounds = list.layer.presentation() else { return nil }
             return (drawn.frame.minY - bounds.bounds.minY) - (cell.layer.frame.minY - list.layer.bounds.minY)
         })
+        // I13 probe: each shifted frame (the first 40), with the rows around the one measured.
+        let readerTop = offset + inset.top
+        if watch.shiftedFrames > shiftedBefore, let last = watch.last, events.count < 40 {
+            func describe(_ id: String) -> String {
+                guard let rect = rows.frame(id) else { return "\(id)@nil" }
+                let was = heights[id].map { String(format: "%.1f", $0) } ?? "?"
+                let wasY = tops[id].map { String(format: "%.1f", $0 - lastOffsetForEvents) } ?? "?"
+                return String(format: "%@@y%.1f/h%.1f(was y%@/h%@)", id, rect.minY - offset, rect.height, wasY, was)
+            }
+            let at = order.firstIndex(of: last.id) ?? 0
+            let around = order[max(0, at - 2)..<min(order.count, at + 3)].map(describe).joined(separator: ",")
+            // The library's reading row: the first row whose top is in view.
+            let libRow = order.first { id in rows.frame(id).map { $0.minY >= readerTop - 0.5 } ?? false } ?? "nil"
+            let kind: String = switch motion {
+            case .still: "still"
+            case .dragging(let d): String(format: "drag%+.1f", d)
+            case .moving: "moving"
+            }
+            let mutations = ListApplyProbe.shared.appliedCount
+            events.append(String(format: "#%ld %@ id=%@ shift=%.1f screen=%+.1f finger=%+.1f laid=%.1f->%.1f dOff=%+.1f top=%.1f watchReader=%@ lib=%@ rows=%ld->%ld mut=%ld [%@]",
+                                 watch.samples, kind, last.id, last.shift, last.onScreen, last.finger, last.prevY, last.nowY,
+                                 offset - lastOffsetForEvents, readerTop, watchReader ?? "nil", libRow, lastOrderCount, order.count,
+                                 mutations - lastMutations, around))
+            if eventsLabel == nil, let window = list.window {
+                let label = UILabel(frame: CGRect(x: 0, y: 2, width: 2, height: 2))
+                label.isAccessibilityElement = true
+                label.accessibilityIdentifier = "list.reader.events"
+                label.textColor = .clear
+                label.isUserInteractionEnabled = false
+                window.addSubview(label)
+                eventsLabel = label
+            }
+            eventsLabel?.accessibilityLabel = events.joined(separator: " | ")
+        }
+        heights = [:]
+        tops = [:]
+        for id in order {
+            guard let rect = rows.frame(id), rect.maxY > offset - 200, rect.minY < offset + list.bounds.height + 200 else { continue }
+            heights[id] = rect.height
+            tops[id] = rect.minY
+        }
+        lastOffsetForEvents = offset
+        lastOrderCount = order.count
+        lastMutations = ListApplyProbe.shared.appliedCount
         // Every frame it changes: a test reads the counts of the frame it asks in.
         let summary = watch.summary
         if let label, label.accessibilityLabel != summary {

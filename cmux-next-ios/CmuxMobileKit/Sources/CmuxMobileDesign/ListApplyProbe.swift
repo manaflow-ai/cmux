@@ -17,7 +17,11 @@ public final class ListApplyProbe {
 
     public init() {}
 
+    /// Applies so far (I13 probe).
+    public private(set) var appliedCount = 0
+
     public func applied(_ list: String) {
+        appliedCount += 1
         onApply?(list)
     }
 
