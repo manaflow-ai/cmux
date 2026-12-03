@@ -34,12 +34,12 @@ use cmux_json::JsonSet as _;
 /// What a start here would lack of the env a move asks about (RFD 0181 B7).
 #[path = "transfer_env_ask.rs"]
 mod env_ask;
-/// Putting back what a daemon that died midway through a receive staged.
-#[path = "transfer_in_recover.rs"]
-mod recover;
 #[cfg(test)]
 #[path = "transfer_harness_family_tests.rs"]
 mod harness_family_tests;
+/// Putting back what a daemon that died midway through a receive staged.
+#[path = "transfer_in_recover.rs"]
+mod recover;
 #[cfg(all(test, acpmux_tests_hub))]
 #[path = "transfer_retired_backup_tests.rs"]
 mod retired_backup_tests;
