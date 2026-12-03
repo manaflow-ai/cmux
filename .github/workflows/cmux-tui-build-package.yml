@@ -103,6 +103,13 @@ on:
         required: false
         default: ""
         type: string
+      # cmux-tui-artifacts.yml build-linux-retry: a lost Linux leg built again in the same run takes the retry
+      # label on attempt 1 too, so it leaves the pool that just lost it.
+      linux_retry_now:
+        description: "Take linux_retry_runner on every attempt, not only from attempt 2"
+        required: false
+        default: false
+        type: boolean
       linux_arm64_runner:
         description: "Optional Linux ARM64 runner label override"
         required: false
@@ -161,6 +168,19 @@ on:
         required: false
         default: false
         type: boolean
+      # How the shipped (lto: fat) legs split the release build (scripts/ci/cmux-tui-release-profile.sh):
+      # `release` is cmux-tui/Cargo.toml's profile as written; `nightly` gives the four giant crates 16
+      # codegen units each, thin LTO kept, so the acpmux lib is no longer one rustc thread for 12 of its
+      # build's 13 minutes (867 s -> 288 s cold on a 128-thread host; the stripped x86_64 acpmux grows
+      # 79 -> 99 MB, its turn overhead bench does not move). Leo, 2026-12-01: "cant we get builds faster
+      # too?"; "ok well idrc dev build or nightly build we just have to unfuck the situation".
+      # cmux-tui-artifacts.yml passes `nightly` everywhere but main and rc/**
+      # (scripts/cmux-next/cmux-tui-build-profiles.json). lto: thin legs ignore it.
+      release_profile:
+        description: "Shipped legs' release build profile: release (cmux-tui/Cargo.toml as written) or nightly (16 codegen units for the four giant crates)"
+        required: false
+        default: release
+        type: string
       # MACOS-CROSS-COMPILE-ON-LINUX. `mac` builds the two macOS targets on
       # macOS runners. `linux` builds them on a Linux runner without an Apple
       # SDK (scripts/ci/macos-cross.sh: Zig's darwin headers and libSystem stub,
@@ -259,7 +279,12 @@ jobs:
           # so neither the giant lock (#65281) nor a lone rerun fits it in a slot. A caller's linux_fat_runner names
           # another one-job VM for those legs: the machine channel's x86_64 build takes a highmem-8 (62-64 GB) so its two
           # giant crates compile at once (cmux-machine-channel.yml build-x86_64).
-          # The thin legs take cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
+          # 2026-12-01: the thin and fat legs take cmux-owned-build-x64, a slot on our own boxes whose slot memory is 24G or
+          # more (cmuxterm-hq pool.sh registers it from cmux-runner-pool-slot-mem-max).
+          # The tree legs had waited about 40 min for one of the 4 cmux-gcp-build-jit-x64 VMs (cmux-tui-artifacts run
+          # 46557752975, queued 02:01Z, started 02:40-02:46Z) while the nightly's signer waited on that tree. Leo: "STOP
+          # FUCKING CONSTANLY ROUTING TO FUCKINGGCP". vars.CMUX_TUI_FAT_RUNNER overrides the label without a pull request.
+          # Before: the thin legs took cmux-gcp-build-jit-x64 (cmuxterm-hq runner_pool.py BUILD_JIT_LABEL): a VM of their own, never a
           # one-shot. On cmux-gcp-nightly-jit-x64 the runner pool ran them as one-shots beside a busy pool VM's slots when no
           # nj VM was spare: 32-35 min a leg against 17 on an nj VM (cmux-machine-channel, 2026-11-29 04:39-05:19Z), and the
           # Cloud machine channel fell 64 min behind (goal fix-running-cloud-channel, bound 60).
@@ -270,7 +295,7 @@ jobs:
           # cmux-oneshot-c1a-0179. The NIGHTLY signer waits for that tree: nightly-next trees took 77-117 min
           # (05:23-09:54Z, 9 runs), and NIGHTLY 46250330635 failed waiting on it. Detector:
           # tests/test_ci_tui_fat_legs_never_one_shot.py.
-          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || 'cmux-gcp-build-jit-x64') || '' }}
+          LINUX_FAT_RUNNER: ${{ github.repository_owner == 'manaflow-ai' && (inputs.nightly_runner && inputs.lto != 'thin' || inputs.lto == 'thin' && github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next') && (inputs.linux_fat_runner != '' && inputs.linux_fat_runner || vars.CMUX_TUI_FAT_RUNNER || 'cmux-owned-build-x64') || '' }}
           LINUX_ARM64_RUNNER: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04-arm' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04-arm' || (inputs.linux_arm64_runner != '' && inputs.linux_arm64_runner || 'cmux-linux') }}
           VERIFY_LINUX_ARM64: ${{ inputs.verify_linux_arm64 }}
           LTO: ${{ inputs.lto }}
@@ -303,7 +328,7 @@ jobs:
         (inputs.targets_matrix != '' && needs.plan-build.result == 'skipped' ||
          inputs.targets_matrix == '' && needs.plan-build.result == 'success' && needs.plan-build.outputs.unix_targets == 'true')
       }}
-    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || github.run_attempt > 1 && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
+    runs-on: ${{ github.run_attempt > 1 && inputs.macos_retry_runner != '' && endsWith(matrix.target, '-apple-darwin') && !matrix.darwin_on_linux && inputs.macos_retry_runner || (github.run_attempt > 1 || inputs.linux_retry_now) && inputs.linux_retry_runner != '' && !matrix.own_vm && (matrix.darwin_on_linux || !endsWith(matrix.target, '-apple-darwin')) && inputs.linux_retry_runner || matrix.runner }}
     # 60 fit the 16 vCPU Blacksmith legs with a warm sticky disk; a 4 vCPU
     # GitHub-hosted runner builds every fat-LTO cargo group cold (see "Make
     # room on a GitHub-hosted Linux runner").
@@ -371,7 +396,6 @@ jobs:
               git reset -q --hard HEAD
             fi
           fi
-          bash scripts/ci/init-submodule.sh ghostty
           bash scripts/ci/init-submodule.sh ghostty-next
 
       - name: Install Linux build dependencies
@@ -581,6 +605,7 @@ jobs:
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
+          CMUX_TUI_RELEASE_PROFILE: ${{ inputs.release_profile }}
         working-directory: cmux-tui
         shell: bash
         run: |
@@ -674,14 +699,15 @@ jobs:
       # start, 15.1 GiB at the build). This runs the pool's beside-a-job prune in line with the leg's own
       # need, the warm script's pool floor (40 GiB), bounded at 120 s; it never fails the job.
       - name: Make room on the pool host (aarch64 macOS on Linux)
-        if: matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-') && matrix.target == 'aarch64-apple-darwin'
+        if: matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin'
         continue-on-error: true
         timeout-minutes: 3
         shell: bash
         run: scripts/ci/pool-make-room.sh "$((40 * 1024 * 1024 * 1024))" 120
 
       # Pool runners mount no sticky disk but keep HOME across jobs, so the darwin cross leg keeps
-      # its warm target in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
+      # its warm target (the script decides which runners: GCP pool VMs and owned dedicated servers alike;
+      # gated on the name, run 46640264235's leg on an owned server rebuilt cold for 65 min) in the runner slot's own directory (scripts/ci/machine-channel-warm-target.sh
       # pool-dir; bounded, and removed when the host runs short of disk). It built cold on every
       # push before: 1475 s for the build step (job 139565194555). A recorded tree with the current
       # toolchain stamp skips the R2 restore below; an unrecorded one is seeded from it.
@@ -689,7 +715,7 @@ jobs:
       # leg, so a push-only step never ran (jobs 139880980337, 139885468132: skipped, 1462 s and 1534 s cold).
       - name: Locate the pool warm target (feat-cmux-next, fat, aarch64 macOS on Linux)
         id: pool-warm-darwin
-        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && startsWith(runner.name, 'cmux-runner-pool-') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'
+        if: inputs.lto != 'thin' && matrix.darwin_on_linux && runner.os == 'Linux' && !startsWith(runner.name, 'blacksmith') && matrix.target == 'aarch64-apple-darwin' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/feat-cmux-next'
         continue-on-error: true
         env:
           WARM_TARGET: ${{ matrix.build_target }}
@@ -928,6 +954,7 @@ jobs:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
           LTO: ${{ inputs.lto }}
+          RELEASE_PROFILE: ${{ inputs.release_profile }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
         working-directory: cmux-tui
         shell: bash
@@ -968,10 +995,17 @@ jobs:
             # hit (run 46223423911 job 141227249227): the reuse measured above, lost.
             CARGO_PROFILE_RELEASE_INCREMENTAL="$(../scripts/ci/thin-incremental.sh || echo false)"
             export CARGO_PROFILE_RELEASE_INCREMENTAL CARGO_PROFILE_RELEASE_DEBUG=0
-            for pkg in cmux-tui cmux-tui-core; do
+            # cmux-tui-lib: the `cmux_tui` library is that package, not cmux-tui, so it stayed at the
+            # profile's one unit: 222 s of codegen on one thread at the end of group 1 (565 s against 380 s
+            # with it at 16, cold, same host; scripts/ci/cmux-tui-release-profile.sh).
+            for pkg in cmux-tui cmux-tui-lib cmux-tui-core; do
               profile+=" --config profile.release.package.$pkg.codegen-units=16"
             done
             profile+=" --config profile.release.package.acpmux.codegen-units=8"
+          else
+            # The shipped legs: release_profile's arguments (nothing for `release`).
+            source ../scripts/ci/cmux-tui-release-profile.sh "$RELEASE_PROFILE"
+            profile+="$CMUX_TUI_RELEASE_PROFILE_ARGS"
           fi
           profile+=" --timings"
           # One cargo per package, all at once, each in its own target directory
@@ -1023,12 +1057,23 @@ jobs:
           if [[ "$LTO" != thin ]]; then
             export CARGO_GROUPS_HEAVY="1" CARGO_GROUPS_LOCK_GIANTS=1 CARGO_GROUPS_GIANTS="cmux_tui acpmux_standalone"
           fi
+          # lto=thin builds group 1's cmux-tui bins only: the machine channel ships cmux-tui and cmux-tui-hook
+          # alone (scripts/ci/cmux-machine-channel.py NAMES; cmux-machine-linux-bytes.sh reads no other file), and
+          # acpmux-standalone, the app host, both relays and the screen detector, which it never ships, ended
+          # every warm leg 49-93 s after the cmux-tui bins (runs 43984596960 to 44024715027). "Stage binary"
+          # stages the two for thin legs; the relay uploads are skipped.
+          if [[ "$LTO" == thin ]]; then
+            ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
+              "cmux-tui cmux-tui-hook cmux-tui-host" "$(zb 1) -p cmux-tui --bin cmux-tui --bin cmux-tui-hook --bin cmux-tui-host" \
+              2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
+            exit 0
+          fi
           ../scripts/ci/cargo-groups.sh "$PWD/target" "$t" \
             "$lead_bins" "$lead" \
             "cmux-app-host" "$(zb 2) -p cmux-app-host --bin cmux-app-host" \
             "cmux-relay" "$(zb 3) -p cmux-relay --bin cmux-relay" \
             "chatmux-relay" "$(zb 4) -p chatmux-relay --bin chatmux-relay" \
-            "cmux-agent-screen-detection" "$(zb 6) --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
+            "cmux-agent-screen-detection" "$(profile=" --timings"; zb 6) --manifest-path bindings/examples/rust-agent-screen-detection/Cargo.toml" \
             ${rd[@]+"${rd[@]}"} 2>&1 | tee "$RUNNER_TEMP/cmux-tui-linux-cross.log"
           # (The tee keeps the groups' output for the fixit-handoff step below; `shell: bash` runs with pipefail,
           # so a red group still fails this step.)
@@ -1067,6 +1112,7 @@ jobs:
         env:
           CMUX_TUI_DISTRIBUTION_VERSION: ${{ inputs.version }}
           PACKAGE_NPM: ${{ inputs.package_npm }}
+          CMUX_TUI_RELEASE_PROFILE: ${{ inputs.release_profile }}
         working-directory: cmux-tui
         shell: bash
         run: |
@@ -1199,6 +1245,7 @@ jobs:
           MACHINE_CHANNEL_WARM_SEED_EXACT: ${{ steps.r2-cargo-target.outputs.cache-hit == 'true' }}
           MACOS_STUBS_REF: ${{ inputs.macos_stubs_ref }}
           DEV_PROFILE: ${{ inputs.dev_profile }}
+          RELEASE_PROFILE: ${{ inputs.release_profile }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -1208,7 +1255,12 @@ jobs:
           if [[ "$DEV_PROFILE" == "true" ]]; then
             export CARGO_PROFILE_RELEASE_LTO=off CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
             echo "dev_profile: LTO off, 16 codegen units (a lane's dogfood artifact, never shipped)"
+            # The crates Cargo.toml holds at one unit by package take arguments, not that variable.
+            RELEASE_PROFILE=nightly
           fi
+          # release_profile's arguments for the cmux-tui workspace's groups (macos-cross.sh all reads
+          # CMUX_TUI_RELEASE_PROFILE_ARGS); nothing for `release`.
+          source scripts/ci/cmux-tui-release-profile.sh "$RELEASE_PROFILE"
           sha="$(git rev-parse HEAD)"
           ghostty="$(git -C ghostty-next rev-parse HEAD)"
           # The same npm bootstrap stamp the Mac legs set (darwin_builder mac-arm64 packages npm);
@@ -1266,11 +1318,19 @@ jobs:
           BUILD_AGENT_PLUGIN: ${{ inputs.build_agent_plugin }}
           BUILD_CMUX_RD: ${{ inputs.build_cmux_rd }}
           STAGE_TARGET: ${{ matrix.target }}
+          LTO: ${{ inputs.lto }}
         shell: bash
         run: |
           mkdir -p dist
           binary="dist/cmux-tui-${{ matrix.target }}${{ matrix.ext }}"
           hook_binary="dist/cmux-tui-hook-${{ matrix.target }}${{ matrix.ext }}"
+          # lto=thin built the cmux-tui bins only: the binaries the machine channel reads.
+          if [[ "$LTO" == thin ]]; then
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui${{ matrix.ext }}" "$binary"
+            cp "cmux-tui/target/${{ matrix.target }}/release/cmux-tui-hook${{ matrix.ext }}" "$hook_binary"
+            ls -la dist
+            exit 0
+          fi
           relay_binary="dist/cmux-relay-${{ matrix.target }}${{ matrix.ext }}"
           # Published as cmux-tui-app-host-<target> so it rides the cmux-tui
           # artifact, checksums and manifest; install it as cmux-app-host next
@@ -1458,6 +1518,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
@@ -1466,6 +1528,8 @@ jobs:
           if-no-files-found: error
 
       - name: Upload chatmux relay binary artifact
+        # lto=thin builds no relays (Build cmux-tui (Linux cross)).
+        if: inputs.lto != 'thin'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           retention-days: ${{ inputs.retention_days }}
@@ -1661,7 +1725,11 @@ jobs:
 
       - name: Resolve Ghostty Zig version
         id: ghostty-zig-version
-        run: echo "version=$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)" >> "$GITHUB_OUTPUT"
+        shell: bash
+        # An assignment, not echo's argument: a failed version helper fails the step instead of writing an empty version.
+        run: |
+          version="$(GHOSTTY_ZIG_SOURCE=ghostty-next bash ./scripts/ghostty-zig-version.sh)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Install zig
         uses: mlugg/setup-zig@8d6198c65fb0feaa111df26e6b467fea8345e46f # v2.0.5

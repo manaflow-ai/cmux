@@ -56,8 +56,8 @@ export function setupConnect(
     needed: true,
     brands: [need.family === "codex" ? CODEX_CONNECT_BRAND : CLAUDE_CONNECT_BRAND],
     open,
-    // When ChatGPT sign-in is unavailable, open the chosen key setup directly.
-    ...(action !== "addKey" && { begin: async () => open() }),
+    // Open Cloud Settings directly without popping up the floating inline connect card.
+    ...(action !== "addKey" && action !== "openSettings" && { begin: async () => open() }),
     progress: waiting ? { phase: "signing_in", error: null } : CONNECT_IDLE,
     ...(cancel ? { cancel } : {}),
   };

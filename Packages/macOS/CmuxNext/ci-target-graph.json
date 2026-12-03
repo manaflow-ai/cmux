@@ -55,6 +55,7 @@
         "CmuxNextAgentPane",
         "CmuxNextAgentUpdates",
         "CmuxNextBrowser",
+        "CmuxNextBrowserImport",
         "CmuxNextCloud",
         "CmuxNextCodeRouter",
         "CmuxNextCompat",
@@ -1168,6 +1169,7 @@
         "CmuxNextDaemon",
         "CmuxNextProcessEnvironment",
         "CmuxNextSettings",
+        "CmuxNextSignposts",
         "CmuxNextWakeups"
       ],
       "packages": [
@@ -1183,6 +1185,7 @@
         "CmuxNextControl",
         "CmuxNextDaemon",
         "CmuxNextSettings",
+        "CmuxNextSignposts",
         "CmuxNextTestSupport",
         "CmuxNextWakeups",
         "CmuxNextWakeupsTestSupport"
@@ -2521,6 +2524,7 @@
       "kind": "test",
       "path": "Packages/macOS/CmuxNext/Tests/CmuxNextSignpostsTests",
       "targets": [
+        "CmuxNextCompat",
         "CmuxNextSignposts"
       ],
       "packages": [],

@@ -26,6 +26,13 @@ WORKFLOW = ROOT / ".github/workflows/nightly.yml"
 sys.path.insert(0, str(ROOT / "scripts/ci"))
 
 import signing_runner  # noqa: E402
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
 
 JOB = "nightly-next-one"
 GATE_ON = "needs.decide.outputs.one_job == 'true'"
@@ -89,12 +96,10 @@ class NightlyNextOneJobTests(unittest.TestCase):
 
     def test_it_runs_on_the_one_job_label(self) -> None:
         runs_on = one_line(self.job.get("runs-on"))
-        # The signer label, a literal (no variable chooses where signing secrets go); the signer pick only narrows it
-        # to one signer runner, on the attempt that made it (docs/ci/nightly-workflow-notes.md#note-33).
-        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_NIGHTLY_MINI != '' && "
-                                  "'glaeda-trusted-next-signing' || needs.pick-nightly-next-signer.outputs.attempt == "
-                                  "github.run_attempt && needs.pick-nightly-next-signer.outputs.pin && "
-                                  "fromJSON(needs.pick-nightly-next-signer.outputs.pin) || 'glaeda-trusted-next-signing' }}")
+        # The signer label alone, a literal (no variable chooses where signing secrets go). No host pin: any Mac carrying
+        # it takes the job, so the nightly never waits on one host. Leo, 2026-11-30 21:58Z: "we have so many base m4s
+        # we have so many macs just stop fuking only fucking havbing one bottleneck".
+        self.assertEqual(runs_on, "${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || 'glaeda-trusted-next-signing' }}")
         self.assertEqual(self.job.get("environment"), "${{ needs.decide.outputs.environment }}")
 
     def test_no_artifact_carries_the_app_into_or_out_of_it(self) -> None:
@@ -140,11 +145,12 @@ class NightlyNextOneJobTests(unittest.TestCase):
         # The push slot (docs/ci/nightly-workflow-notes.md#note-19): a loop run's nightly-next-one takes
         # nightly-next-one-push-<host>, any other run's is scoped to the run; tests/test_nightly_next_push_slot_at_build.py.
         self.assertEqual(self.job.get("concurrency"), {
-            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33.
+            # One slot per signer Mac: docs/ci/nightly-workflow-notes.md#note-33. No picked host: the run's own slot,
+            # never a shared 'cmux15' one, so no run queues behind one Mac.
             "group": "${{ github.ref == 'refs/heads/nightly-next' && (github.event_name == 'push' || "
                      "inputs.nightly_next_loop_retry != '') && (vars.NIGHTLY_NEXT_SLOTS == '2' && vars.CI_NIGHTLY_MINI == '' && format('nightly-next-one-push-{0}', "
                      "needs.pick-nightly-next-signer.outputs.attempt == github.run_attempt && "
-                     "needs.pick-nightly-next-signer.outputs.host || 'cmux15') || 'nightly-next-one-push') || "
+                     "needs.pick-nightly-next-signer.outputs.host || github.run_id) || 'nightly-next-one-push') || "
                      "format('nightly-next-one-{0}', github.run_id) }}",
             "cancel-in-progress": False})
 
@@ -459,7 +465,7 @@ class NightlyNextOneJobTests(unittest.TestCase):
         script = ROOT / "scripts/ci/nightly-steps/newer-push-waiting.sh"
         with tempfile.TemporaryDirectory() as tmp:
             remote = Path(tmp) / "remote.git"
-            subprocess.run(["git", "init", "-q", "--bare", str(remote)], check=True)
+            git_fixture_env.init_repo(remote, "--bare")
             work = Path(tmp) / "work"
             subprocess.run(["git", "init", "-q", str(work)], check=True)
             git = ["git", "-C", str(work), "-c", "user.name=t", "-c", "user.email=t@t"]

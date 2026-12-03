@@ -85,9 +85,35 @@ pub(crate) fn record(name: &str, remote: &str, local: &Path, encoded: &[u8]) -> 
     Ok(())
 }
 
-/// The projection recorded for `local` at `remote`, when that folder is projected.
+/// The projection recorded for `local` at `remote`, when that folder is projected. Each move
+/// names its own projection (`project::move_key`), and a move whose Bring Back never ran (its
+/// machine deleted mid-move) leaves its record here, so one folder can have several: the one
+/// this Mac's server for the folder serves now wins, else the newest. Taking whichever the
+/// folder listing gave first sent every later Bring Back of that folder to a projection the new
+/// machine never had ("no projection chat-move-… here"; cloud-session-move-to-local-production,
+/// 11-30, 20 runs in a row).
 pub(crate) fn recorded(local: &Path, remote: &str) -> Option<Recorded> {
-    records_at(local, remote).ok()?.next()
+    let serving = super::project::projected_at(remote)
+        .filter(|on| std::fs::canonicalize(local).is_ok_and(|local| local == on.local))
+        .map(|on| super::project::chat_name(&on.chat));
+    let dir = records_dir().ok()?;
+    let mut found: Vec<Recorded> = records_at(local, remote).ok()?.collect();
+    found.sort_by_key(|record| {
+        std::fs::metadata(dir.join(format!("{}.json", record.name)))
+            .and_then(|meta| meta.modified())
+            .ok()
+    });
+    pick(found, serving.as_deref())
+}
+
+/// Of one folder's RECORDS, oldest first: the one named SERVING, else the newest.
+fn pick(records: Vec<Recorded>, serving: Option<&str>) -> Option<Recorded> {
+    if let Some(serving) = serving
+        && let Some(record) = records.iter().find(|record| record.name == serving)
+    {
+        return Some(record.clone());
+    }
+    records.into_iter().next_back()
 }
 
 /// Every projection recorded on this Mac (none when it has no records).

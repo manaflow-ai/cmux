@@ -189,8 +189,6 @@ export function shareClient(sessionId: string, host: ShareCall = nativeShareCall
   };
 }
 
-export type ShareClient = ReturnType<typeof shareClient>;
-
 /** An account as the daemon compares it (agent_session_shares.rs `normal_account`): trimmed, lowercased. */
 export function normalAccount(text: string): string {
   return text.trim().toLowerCase();

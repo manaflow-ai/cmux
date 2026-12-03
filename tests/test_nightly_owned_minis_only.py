@@ -11,7 +11,8 @@ legacy-identity copies) on Linux.
    outputs, names a glaeda label (or a variable that holds one). Lawrence, 2026-11-04: "Never move a
    nightly job to Blacksmith, a GitHub-hosted runner or another mini". HOSTED_TAIL_JOBS are the only
    exceptions, each with its reason, and this list may only shrink. CMUX_LINUX_JOBS, the secret-free Linux
-   controls, take our own persistent Linux pool (cmux-linux) instead. Each HOSTED_TAIL_JOBS job holds a release secret
+   controls, take our own persistent Linux pool (cmux-linux) instead, and RESERVED_MEMORY_JOBS, whose rustc outgrows an
+   elastic cmux-linux slot, the reserved nightly Linux label. Each HOSTED_TAIL_JOBS job holds a release secret
    (so never the nightly mini's shared light runners) and runs only in the tail (run_tail: on nightly-next
    the dispatched run outside the push group), so a JIT VM's start never holds the push group or the
    feed. On every attempt each takes the owned one-job JIT label cmux-gcp-nightly-jit-x64 (an ephemeral
@@ -127,7 +128,6 @@ HOSTED_DISPATCH_RUNS_ON = f"${{{{ github.repository_owner != 'manaflow-ai' && 'u
 # A fork takes GitHub-hosted Ubuntu.
 CMUX_LINUX_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}"
 CMUX_LINUX_JOBS = ("prepare-nightly-variant-primary", "prepare-nightly-variant", "await-nightly-tree-marker",
-                   "check-nightly-app-store-shelf",
                    "check-nightly-webviews", "early-nightly-webviews",
                    # The hedge's one-row-per-signer summary (#63757): reads run state only, no secret.
                    "nightly-next-hedge-verdict")
@@ -140,6 +140,12 @@ CMUX_LINUX_READ_SECRETS: dict[str, set[str]] = {}
 NIGHTLY_PINNED_JOBS = ("resolve-nightly-cmux-tui-client", "prepare-nightly-variant-primary", "prepare-nightly-variant",
                        "published-build")
 NIGHTLY_PINNED_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.run_attempt == 1 && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && inputs.nightly_next_loop_retry == '') && 'cmux-gcp-nightly-x64' || 'cmux-linux' }}"
+# Secret-free advisory controls whose cold build has one rustc bigger than a cmux-linux elastic slot's 8 GiB
+# memory.max (acpmux's lib peaks at 12.9 GiB, cmux run 47004098296): the reserved nightly Linux label on every
+# attempt, which no elastic slot serves, as a rerun on cmux-linux can land on an elastic slot and die. A departure from RFD 0021 for
+# these advisory jobs only (docs/ci/nightly-workflow-notes.md#note-52).
+RESERVED_MEMORY_JOBS = ("check-nightly-app-store-shelf",)
+RESERVED_MEMORY_RUNS_ON = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-nightly-x64' }}"
 # The pinned ones that hold the CI pool tokens as GH_TOKEN_SPARES (c-bedbdb1917, tests/test_gh_budget_wait.py):
 # no credential reaches cmux-linux, which pull request jobs share, so a rerun or loop retry takes decide's
 # nightly-only route instead (test_nightly_trusted_routing.py).
@@ -237,6 +243,10 @@ class EveryJobOnOurMinis(unittest.TestCase):
                 # Attempt 1 the reserved nightly label no PR job can name; else decide's nightly-only route.
                 if workflow_jobs.runs_on_cells(job) != [NIGHTLY_PINNED_CREDENTIALED_RUNS_ON]:
                     failures[name] = "a credentialed pinned control takes the reserved label, then the nightly-only minis"
+                continue
+            if name in RESERVED_MEMORY_JOBS:
+                if workflow_jobs.runs_on_cells(job) != [RESERVED_MEMORY_RUNS_ON] or workflow_jobs.secret_names(job):
+                    failures[name] = "a memory-heavy control takes the reserved nightly Linux label and holds no secret"
                 continue
             if name in CMUX_LINUX_JOBS:
                 expected = NIGHTLY_PINNED_RUNS_ON if name in NIGHTLY_PINNED_JOBS else CMUX_LINUX_RUNS_ON
@@ -456,7 +466,7 @@ class OwnedWorkdirSteps(unittest.TestCase):
     # host's, "an ephemeral runner" emptied its workspace there and both tests went red (feat-cmux-next 82b21593).
     FLEET_MARKER = "/Users/Shared/cmux-build-fleet"
 
-    def run_step(self, step: dict, runner: str, fleet: bool = False) -> tuple[set, set]:
+    def run_step(self, step: dict, runner: str, runner_os: str, fleet: bool = False) -> tuple[set, set]:
         with tempfile.TemporaryDirectory() as temp:
             ws, tmp = Path(temp) / "ws", Path(temp) / "tmp"
             for directory in (ws / "nightly-out", ws / ".publish-tooling", tmp / "gh-app-token", tmp / "_runner_file_commands"):
@@ -471,22 +481,45 @@ class OwnedWorkdirSteps(unittest.TestCase):
             run = run.replace(self.FLEET_MARKER, str(marker))
             subprocess.run(["/bin/bash", "-e", "-c", run], check=True,
                            env={"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
+                                "RUNNER_OS": runner_os,
                                 "GITHUB_WORKSPACE": str(ws), "RUNNER_TEMP": str(tmp)})
             return {p.name for p in ws.iterdir()}, {p.name for p in tmp.iterdir()}
 
+    def run_claim_gate(self, runner: str, runner_os: str, claim: str = "") -> tuple[subprocess.CompletedProcess, str]:
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "github-output"
+            env = {"PATH": "/usr/bin:/bin", "HOME": temp, "RUNNER_NAME": runner,
+                   "RUNNER_OS": runner_os, "GITHUB_OUTPUT": str(output)}
+            if claim:
+                env["GLAEDA_JOB_CLAIM"] = claim
+            result = subprocess.run(["/bin/bash", "-e", "-c", str(steps("publish-nightly")[0]["run"])],
+                                    capture_output=True, text=True, env=env)
+            return result, output.read_text() if output.exists() else ""
+
+    def test_claim_gate_does_not_treat_a_linux_shared_path_as_owned(self) -> None:
+        result, output = self.run_claim_gate("GitHub Actions 12", "Linux")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "")
+        result, output = self.run_claim_gate("glaeda-runner-cmux7-glaeda-nightly-only-4", "Linux", "exclusive")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(output, "claim=owned\n")
+
     def test_clean_empties_the_workspace_on_an_owned_mac(self) -> None:
         clean = steps("publish-nightly")[1]
-        self.assertEqual(self.run_step(clean, "glaeda-runner-cmux15-glaeda-nightly-only-3"),
+        self.assertEqual(self.run_step(clean, "glaeda-runner-cmux15-glaeda-nightly-only-3", "macOS"),
                          (set(), {"gh-app-token", "_runner_file_commands"}))
-        self.assertEqual(self.run_step(clean, "GitHub Actions 12")[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
+        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux")[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
         # A fleet Mac whose runner name is not glaeda's is owned by its marker.
-        self.assertEqual(self.run_step(clean, "GitHub Actions 12", fleet=True)[0], set())
+        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "macOS", fleet=True)[0], set())
+        # A fleet Linux host carries the marker too, but it is not an owned Mac: its workspace stays.
+        self.assertEqual(self.run_step(clean, "GitHub Actions 12", "Linux", fleet=True)[0], {"nightly-out", ".publish-tooling", "appcast.xml"})
 
     def test_wipe_removes_tokens_and_files_but_the_runners_own(self) -> None:
         wipe = steps("publish-nightly")[-1]
-        self.assertEqual(self.run_step(wipe, "glaeda-runner-cmux7s-glaeda-nightly-only-4"), (set(), {"_runner_file_commands"}))
-        self.assertEqual(self.run_step(wipe, "GitHub Actions 12")[1], {"gh-app-token", "_runner_file_commands"})
-        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", fleet=True), (set(), {"_runner_file_commands"}))
+        self.assertEqual(self.run_step(wipe, "glaeda-runner-cmux7s-glaeda-nightly-only-4", "macOS"), (set(), {"_runner_file_commands"}))
+        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "Linux")[1], {"gh-app-token", "_runner_file_commands"})
+        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "macOS", fleet=True), (set(), {"_runner_file_commands"}))
+        self.assertEqual(self.run_step(wipe, "GitHub Actions 12", "Linux", fleet=True)[1], {"gh-app-token", "_runner_file_commands"})
 
 
 class RecoveryTakesAnOwnedPick(unittest.TestCase):

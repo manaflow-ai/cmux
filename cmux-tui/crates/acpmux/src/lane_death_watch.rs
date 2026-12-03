@@ -61,6 +61,26 @@ pub const KIND: &str = "lane_death";
 pub const UNREACHABLE_WHY: &str =
     "this daemon has not heard from its machine (the machine or the route to it is down)";
 
+/// Why an `unreachable` row's machine reads overloaded, not dead: its last health reading
+/// (`health` and `healthAt` of its peer or hub row) had the 1-minute load at or past its cores.
+/// 2026-11-30, 19:45Z-23:08Z: five lane VMs at load 92-147 on 32 cores stopped answering
+/// heartbeats in time, and their lanes were told "has not heard from its machine": a machine that
+/// is starved, not down, and whose fix is to shed work, not to start it again. `None` when the
+/// reading is missing or not past its cores, so the notice keeps [`UNREACHABLE_WHY`].
+pub fn overloaded_why(health: &Value, health_at_ms: Option<u64>) -> Option<String> {
+    let cpus = health.get("cpus").and_then(Value::as_f64).filter(|c| *c > 0.0)?;
+    // The 1-minute load: the first of the load averages, or a lone number.
+    let load = health.get("load")?;
+    let load = load.get(0).and_then(Value::as_f64).or_else(|| load.as_f64())?;
+    if load < cpus {
+        return None;
+    }
+    let at = health_at_ms
+        .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+        .map_or("an unknown time".to_owned(), |t| t.format("%H:%MZ").to_string());
+    Some(format!("its machine is overloaded (load {load:.0}/{cpus:.0} at {at}), not answering"))
+}
+
 /// The tags that name who started a session, first found wins: the coordinator's parent tag,
 /// the spawner, the lane's report target (`hub/lane_reports.rs`).
 const PARENT_TAGS: [&str; 3] = ["mux.parent", "spawnedBy", "lane.reportsTo"];
@@ -143,12 +163,20 @@ pub struct Notice {
     pub route: Route,
     /// Its deaths within [`WINDOW_MS`], this one included.
     pub deaths: u32,
+    /// Its machine's last reading was overloaded ([`overloaded_why`]): said instead of
+    /// `dead.why`. Set by the caller, which holds the machine's health.
+    pub overloaded: Option<String>,
 }
 
 impl Notice {
     /// The prompt id: the same for every try of this death.
     pub fn prompt_id(&self) -> String {
         format!("lane-death-{}-{}", self.key, self.dead.since_ms)
+    }
+
+    /// What the starter is told it died of: overloaded when its machine read so, else `dead.why`.
+    pub fn why(&self) -> &str {
+        self.overloaded.as_deref().unwrap_or(self.dead.why)
     }
 
     /// The line the starter reads.
@@ -162,7 +190,7 @@ impl Notice {
         format!(
             "[lane death] `{at}`, which you started, died: {}{ago}. Its work is yours until it \
 is back. Recovery's next step: {}",
-            self.dead.why,
+            self.why(),
             step_line(&self.route, &at),
         )
     }
@@ -379,6 +407,7 @@ impl Watch {
                 dead,
                 route,
                 deaths,
+                overloaded: None,
             });
         }
         // What is still dead keeps its mark; a notice not yet sent is marked by `told`. A row

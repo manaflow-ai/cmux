@@ -16,6 +16,7 @@
 //! - `agent-session-host-reply {surface, call_id, result | error}`: the app's answer, accepted only
 //!   from the connection and tab the call went to.
 use super::*;
+use crate::server::remote_relay::MuxRemoteRelayExt;
 use std::sync::mpsc::{SyncSender, sync_channel};
 
 pub const AGENT_SESSION_HOST_CALL_CAPABILITY: &str = "agent-session-host-call-v1";
@@ -132,6 +133,8 @@ pub(super) fn call(
             writer,
             id,
             refused(
+                // retry-prompt-ok: the call acts in the cmux app that shows the chat; someone opens
+                // it there first, and the same call is refused until then.
                 "host_call.no_app",
                 "no cmux app shows this chat now, so it cannot act there; open the chat in cmux and try again",
             ),

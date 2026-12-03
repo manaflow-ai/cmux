@@ -64,7 +64,6 @@ function blankSpec(): AutocloudSpec {
 function Status({ run }: { run: Pick<AutocloudRun, "tone" | "statusLabel"> }) {
   return (
     <span className="accounts-status devices-status" data-tone={TONE[run.tone]}>
-      <span className="accounts-dot" aria-hidden="true" />
       {run.statusLabel}
     </span>
   );
@@ -367,7 +366,6 @@ function PreviewBlock({ preview }: { preview: AutocloudPreview | null }) {
       ))}
       <div className="row-title">
         <span className="accounts-status devices-status" data-tone={preview.matches ? "success" : "neutral"}>
-          <span className="accounts-dot" aria-hidden="true" />
           {preview.matchText}
         </span>
       </div>

@@ -24,7 +24,8 @@ sys.path.insert(0, str(ROOT / "scripts" / "ci"))
 import pr_router  # noqa: E402
 
 NAME = "ios-link-ffi-linux.yml"
-CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/pane_filter.rs"
+# Any source file of the FFI crate (pane_filter.rs itself went with the #56982 undo).
+CRATE_DOC = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs"
 BINDING = "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift"
 FFI = "cmux-next-ios/rust/crates/cmux-mobile-link-ffi"
 # cmux#65536's changed files (merged 21862b8f): only the Rust one is a crate the FFI compiles.
@@ -112,6 +113,46 @@ class IosLinkFfiRoute(unittest.TestCase):
     def test_cmux_65536_a_change_to_a_crate_the_ffi_compiles_starts_it(self) -> None:
         starts, why = self.route("labeled", PR_65536)
         self.assertTrue(starts, why)
+
+
+# cmux#53546's FFI-side changes (merged 7009bb59): a person's pull request that added MacReachabilityKind.tailscale.
+PR_53546 = [
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileLinkFFI/CmuxMobileLinkFFI.swift",
+    "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileModel/MacReachability.swift",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/mac_reachability.rs",
+    "cmux-next-ios/rust/crates/cmux-mobile-link-ffi/src/lib.rs",
+]
+
+
+class PersonsPullRequestRoute(unittest.TestCase):
+    """A person's ready head runs the affected landing tier: nothing hands it to land.
+
+    cmux#53546 (a person's) added MacReachabilityKind.tailscale. Every router run on it said "not handed off to land
+    yet" and skipped ios-link-ffi-linux.yml, while cmux/land-tier was success at once for a person's pull request, so
+    it merged and the Linux FFI contract test stopped compiling on feat-cmux-next until cmux#70795."""
+
+    def route(self, login: str, ref: str, files: list[str]) -> tuple[bool, str]:
+        repo = {"full_name": "manaflow-ai/cmux"}
+        pr = {"draft": False, "user": {"login": login, "type": "User"}, "head": {"repo": repo, "ref": ref},
+              "base": {"ref": "feat-cmux-next", "repo": repo}, "labels": []}
+        event = {"action": "synchronize", "pull_request": pr}
+        tier = pr_router.head_tier.tier("pull_request", event, land_switch="1", land_full_switch="0")
+        self.assertEqual(tier[0], "cheap", tier)
+        self.assertTrue(tier[1].startswith(pr_router.NOT_HANDED_OFF), tier)
+        start, why = pr_router.route(event, pr_router.load_manifest(), files, decided=tier)
+        return NAME in start, why[NAME]
+
+    def test_cmux_53546_a_persons_head_touching_the_ffi_starts_it(self) -> None:
+        starts, why = self.route("azooz2003-bit", "feat-cnx-ios-tailscale-only", PR_53546)
+        self.assertTrue(starts, why)
+
+    def test_a_persons_head_touching_no_ffi_input_skips_it(self) -> None:
+        starts, why = self.route("azooz2003-bit", "feat-x", ["docs/readme.md"])
+        self.assertFalse(starts, why)
+
+    def test_an_agents_head_before_land_still_waits_for_the_handoff(self) -> None:
+        starts, why = self.route("someone", "lane/x", PR_53546)
+        self.assertFalse(starts, why)
 
 
 class FfiClosureCovered(unittest.TestCase):

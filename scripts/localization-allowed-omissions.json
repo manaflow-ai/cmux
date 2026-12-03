@@ -8586,5 +8586,26 @@
       "it": "Reviewed native word: Cache is the established term in this language.",
       "pt-BR": "Reviewed native word: Cache is the established term in this language."
     }
+  },
+  "browser.screenShare.size": {
+    "class": "format",
+    "source": "%1$lld × %2$lld"
+  },
+  "menu.menuBar.chat.nameInWorkspace": {
+    "class": "format",
+    "source": "%1$@ · %2$@"
+  },
+  "menu.menuBar.load.cpu": {
+    "class": "technical",
+    "source": "%@ CPU"
+  },
+  "menu.menuBar.chat.cloud": {
+    "source": "Cloud",
+    "identityLocales": {
+      "de": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "fr": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "da": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale.",
+      "it": "Cloud is the standard word for cmux Cloud and for cloud computing in this locale."
+    }
   }
 }

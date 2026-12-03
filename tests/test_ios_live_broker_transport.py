@@ -20,6 +20,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
+# tests/git_fixture_env.py, loaded by path: `python3 -I` puts no script folder on sys.path.
+import importlib.util as _git_fixture_importlib  # noqa: E402
+from os import path as _git_fixture_path  # noqa: E402
+_git_fixture_spec = _git_fixture_importlib.spec_from_file_location(
+    "git_fixture_env", _git_fixture_path.join(_git_fixture_path.dirname(_git_fixture_path.abspath(__file__)), "git_fixture_env.py"))
+git_fixture_env = _git_fixture_importlib.module_from_spec(_git_fixture_spec)
+_git_fixture_spec.loader.exec_module(git_fixture_env)
+
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT_SRC = ROOT / "scripts" / "ios-live" / "ios-live"
 CAP = 16384
@@ -43,7 +51,8 @@ HOME="$FAKE_HOST_HOME" CMUX_CI_STEP_GLAEDA_MIRROR_DIR="$FAKE_MIRROR_DIR" exec ba
 STUB = """#!/usr/bin/env bash
 # shot and pull-part as host.sh has them (the shot is random bytes, over two parts of pull-part's 190000).
 case "$1" in
-  shot) cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
+  shot) [[ -z "${FAKE_SHOT_FAIL:-}" ]] || { echo "ios-live: simctl screenshot wrote no $2: $FAKE_SHOT_FAIL"; exit 1; }
+    cd "$HOME" && mkdir -p "$(dirname "$2")" && head -c 450000 /dev/urandom >"$2" && echo "$2"; exit 0 ;;
   pull-part) cd "$HOME" && tail -c "+$(($3 + 1))" "$2" | head -c 190000 | base64 | tr -d '\\n'; echo; wc -c <"$2" | tr -d ' '; exit 0 ;;
 esac
 echo "stub=$STUB_TAG"
@@ -55,11 +64,14 @@ esac
 """
 
 
+def git_env() -> dict[str, str]:
+    return dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
+
+
 def git(cwd: Path, *args: str) -> str:
-    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-               GIT_COMMITTER_EMAIL="t@t", GIT_CONFIG_NOSYSTEM="1")
     return subprocess.run(["git", "-C", str(cwd), *args], check=True, capture_output=True, text=True,
-                          env=env).stdout.strip()
+                          env=git_env()).stdout.strip()
 
 
 def stub(tag: str, pad: int) -> str:
@@ -83,7 +95,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.host_home.mkdir()
         # GitHub: what is pushed. The fleet mirror: a full clone the host reads from without a fetch.
         self.github = self.tmp / "github.git"
-        git(self.tmp, "init", "-q", "--bare", "-b", "feat-cmux-next", str(self.github))
+        git_fixture_env.init_repo(self.github, "--bare", "-b", "feat-cmux-next", cwd=self.tmp, env=git_env())
         git(self.github, "config", "uploadpack.allowFilter", "true")
         git(self.github, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.co = self.tmp / "checkout"
@@ -95,7 +107,7 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.commit_host_sh("base", 100_000)
         self.mirror_dir = self.tmp / "fleet-git"
         self.mirror_dir.mkdir()
-        git(self.tmp, "clone", "-q", "--mirror", str(self.github), str(self.mirror_dir / "cmux.git"))
+        git_fixture_env.clone_repo(self.github, self.mirror_dir / "cmux.git", "--mirror", cwd=self.tmp, env=git_env())
         self.env = {k: v for k, v in os.environ.items() if k not in SESSION_VARS}
         self.env.update(PATH=f"{bin_dir}{os.pathsep}{os.environ['PATH']}", FAKE_HOST_HOME=str(self.host_home),
                         FAKE_MIRROR_DIR=str(self.mirror_dir), FAKE_REACH_LOG=str(self.log),
@@ -189,6 +201,16 @@ class IosLiveBrokerTransport(unittest.TestCase):
         self.assertEqual(out.read_bytes(), remote.read_bytes())
         self.assertGreaterEqual(len(self.sizes()), 4)  # the shot, then three parts of 450000 bytes
         self.assertFalse(Path(str(out) + ".part").exists())
+
+    def test_failed_shot_says_why(self) -> None:
+        # The host's shot failed and `ios-live shot` exited 1 with no word and no file (c-7ad32b0e51, 2026-12-01: "shot
+        # printed nothing and wrote no file"): host_sh's answer went to /dev/null and set -e ended the script.
+        out = self.tmp / "shot.png"
+        r = self.run_client("shot", str(out), IOS_LIVE_AT="fakehost/1", FAKE_SHOT_FAIL="device not booted")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the shot failed on fakehost/1 (rc 1)", r.stderr)
+        self.assertIn("device not booted", r.stderr)
+        self.assertFalse(out.exists())
 
     def test_patch_over_the_cap_is_refused_before_reach(self) -> None:
         (self.co / "cmux-next-ios" / "Big.swift").write_text(os.urandom(12_000).hex())

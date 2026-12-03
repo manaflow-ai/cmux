@@ -184,6 +184,7 @@ export function SpareRehearsal() {
         sessionId={SESSION}
         expanded={NO_FOLD_TOGGLES}
         readOnly
+        rehearsal
         onToggleActivity={noToggle}
       />
     </div>
