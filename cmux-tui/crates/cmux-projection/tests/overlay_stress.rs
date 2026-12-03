@@ -570,6 +570,8 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
         rss: vec![rss_kb()],
         fd: vec![fds()],
     };
+    // The test's own latency list grows 8 bytes an op; the RSS bound leaves that out.
+    let mut lat_kb: Vec<u64> = vec![0];
     let round_len = secs() / rounds;
     let begin = Instant::now();
     for round in 0..rounds {
@@ -609,7 +611,9 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
             row.lat_us.extend(lat);
             row.ops += ops;
         }
+        trim();
         row.rss.push(rss_kb());
+        lat_kb.push(row.lat_us.len() as u64 * 8 / 1024);
         row.fd.push(fds());
         // Restart: drop and reopen the same state folder; everything must still be there.
         drop(overlay);
@@ -629,7 +633,9 @@ fn run_model(name: &'static str, rounds: u32, fail_every: u64) {
     }
     row.wall = begin.elapsed();
     let (first_fd, last_fd) = (row.fd[0], *row.fd.last().unwrap());
-    let (mid_rss, last_rss) = (row.rss[row.rss.len() / 2], *row.rss.last().unwrap());
+    let mid = row.rss.len() / 2;
+    let (mid_rss, last_rss) = (row.rss[mid], *row.rss.last().unwrap());
+    let own_growth = lat_kb.last().unwrap() - lat_kb[mid];
     row.print();
     assert!(last_fd <= first_fd + 16, "descriptors grew from {first_fd} to {last_fd}");
     assert!(
