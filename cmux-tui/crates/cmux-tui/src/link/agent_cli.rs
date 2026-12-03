@@ -1250,26 +1250,20 @@ fn up_to_finish(
     let files = manifest["files"]
         .as_array()
         .ok_or_else(|| Failed::bad_answer("the begin manifest lists no files"))?;
-    let mut bytes = 0;
+    let mut listed = Vec::with_capacity(files.len());
     for file in files {
         let (Some(path), Some(size)) = (file["path"].as_str(), file["size"].as_u64()) else {
             return Err(Failed::bad_answer("the begin manifest lists a file without path or size"));
         };
-        let receive_id = record.receive_id.as_deref().unwrap_or_default();
-        let copied = copy_file(
-            source,
-            &mut target,
-            &record.transfer_id,
-            receive_id,
-            path,
-            size,
-            &mut clock.pages,
-        );
-        if copied.is_err() {
-            clock.lap("copy");
-        }
-        bytes += copied?;
+        listed.push((path.to_owned(), size));
     }
+    let receive_id = record.receive_id.clone().unwrap_or_default();
+    let ids = (record.transfer_id.as_str(), receive_id.as_str());
+    let copied = copy_files(args, source, &mut target, ids, listed, &mut clock.pages);
+    if copied.is_err() {
+        clock.lap("copy");
+    }
+    let bytes = copied?;
     record.finish_sent = true;
     let saved = records.save(record);
     clock.lap("copy");
@@ -1297,6 +1291,87 @@ fn taken_by_target(args: &Args, manifest: &Value, transfer_id: &str) -> Value {
         eprintln!("{warning}");
     }
     manifest
+}
+
+/// How many files of a move's bundle are copied at once, each lane on its own pair of
+/// connections. A Cloud link answers a call in about 0.2 to 0.7 s, and a chat's bundle is many
+/// small files (its event log, session, composers, the agent's own session and its
+/// subagents'), so copying them one call after another made the copy most of a move's carry
+/// (5.8 s of a 13.3 s Bring Back Local, measured on a NIGHTLY on 2026-12-03). Pages of one file
+/// still go in order: the receive appends each at the size written so far.
+const COPY_LANES: usize = 6;
+
+/// Copies the bundle `files` (path, size) from the source's move to the machine's receive
+/// (`ids`: transfer id, receive id), up to [`COPY_LANES`] files at once, largest first. The
+/// first lane uses `source` and `target`; each other lane opens its own pair and is skipped
+/// when it cannot (or when the target's pid is not the verified one), so a move never fails for
+/// a lane it did not need. The first failure stops every lane and is the answer.
+fn copy_files(
+    args: &Args,
+    source: &mut Daemon,
+    target: &mut Daemon,
+    (transfer_id, receive_id): (&str, &str),
+    mut files: Vec<(String, u64)>,
+    pages: &mut u64,
+) -> Result<u64, Failed> {
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+    files.sort_by(|a, b| b.1.cmp(&a.1));
+    let lanes = COPY_LANES.min(files.len());
+    if lanes <= 1 {
+        let mut bytes = 0;
+        for (path, size) in &files {
+            bytes += copy_file(source, target, transfer_id, receive_id, path, *size, pages)?;
+        }
+        return Ok(bytes);
+    }
+    let queue = Mutex::new(files.into_iter());
+    let stop = AtomicBool::new(false);
+    let (bytes, counted) = (AtomicU64::new(0), AtomicU64::new(0));
+    let failure: Mutex<Option<Failed>> = Mutex::new(None);
+    let lane = |source: &mut Daemon, target: &mut Daemon| {
+        let mut mine = 0u64;
+        while !stop.load(Ordering::Relaxed) {
+            let Some((path, size)) = queue.lock().ok().and_then(|mut q| q.next()) else { break };
+            match copy_file(source, target, transfer_id, receive_id, &path, size, &mut mine) {
+                Ok(n) => {
+                    bytes.fetch_add(n, Ordering::Relaxed);
+                }
+                Err(failed) => {
+                    stop.store(true, Ordering::Relaxed);
+                    if let Ok(mut first) = failure.lock() {
+                        first.get_or_insert(failed);
+                    }
+                    break;
+                }
+            }
+        }
+        counted.fetch_add(mine, Ordering::Relaxed);
+    };
+    let open_pair = || -> Option<(Daemon, Daemon)> {
+        let source = Daemon::connect(&args.from).ok()?;
+        let target = Daemon::connect(&args.to).ok()?;
+        if args.to_pid.is_some_and(|pid| target.peer_pid() != Some(pid)) {
+            return None;
+        }
+        Some((source, target))
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..lanes {
+            let (lane, open_pair) = (&lane, &open_pair);
+            scope.spawn(move || {
+                if let Some((mut source, mut target)) = open_pair() {
+                    lane(&mut source, &mut target);
+                }
+            });
+        }
+        lane(source, target);
+    });
+    *pages += counted.load(Ordering::Relaxed);
+    match failure.into_inner().ok().flatten() {
+        Some(failed) => Err(failed),
+        None => Ok(bytes.load(Ordering::Relaxed)),
+    }
 }
 
 /// Copies one file page by page, read from the source's move (or prepare)
