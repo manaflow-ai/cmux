@@ -33,6 +33,11 @@ import UIKit
         var b = (20 ..< 220).map { Row(id: $0) }
         /// The newer edge: `.more` shows its spinner on top, as a window that left the newest rows does.
         var newer: PagedListEdge = .end
+        /// Sections shown above a, between a and b, and under b; and whether a shows.
+        var above: [(id: String, rows: [Row])] = []
+        var middle: [(id: String, rows: [Row])] = []
+        var below: [(id: String, rows: [Row])] = []
+        var showsA = true
 
         init() {
             window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -61,7 +66,23 @@ import UIKit
         }
 
         func show() {
-            controller.update(sections: [PagedListSection("a", items: a, header: "A"), PagedListSection("b", items: b, header: "B")], edge: .end, newerEdge: newer)
+            func sections(_ list: [(id: String, rows: [Row])]) -> [PagedListSection<Row>] {
+                list.map { PagedListSection($0.id, items: $0.rows, header: $0.id.uppercased()) }
+            }
+            var shown = sections(above)
+            if showsA { shown.append(PagedListSection("a", items: a, header: "A")) }
+            shown += sections(middle)
+            shown.append(PagedListSection("b", items: b, header: "B"))
+            shown += sections(below)
+            controller.update(sections: shown, edge: .end, newerEdge: newer)
+        }
+
+        /// The rows sections the list shows, by id, in order.
+        func sectionIDs() -> [String] {
+            (0 ..< list.numberOfSections).compactMap { section in
+                guard let key = list.dataSourceSectionKey(section), case .rows(let id, _, _) = key else { return nil }
+                return id
+            }
         }
 
         func indexPath(of id: Int) -> IndexPath? {
@@ -392,6 +413,78 @@ import UIKit
         #expect(host.controller.fullApplies == atTop + 1, "a spinner that left on screen took the edit")
         let spinnerLeft = !(0 ..< host.list.numberOfSections).contains { host.list.dataSourceSectionKey($0) == .newerEdge }
         #expect(spinnerLeft, "the spinner's section is still shown")
+    }
+
+    /// A windowed model's move that reaches a section below the viewport, drops the section above the
+    /// reader, and brings one back above it: each is an edit of the shown snapshot (the section and
+    /// its rows inserted or deleted), no full rebuild and no restore, and the row being read stays
+    /// within 0.5 pt (listperf 49866f18: Workspaces' window moves took the full path for these).
+    @Test func aSectionThatComesOrGoesOutOfViewIsAnEdit() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        host.place(100, below: 20)
+        let before = try #require(host.top(100))
+        let full = host.controller.fullApplies
+        let edits = host.controller.membershipApplies
+        let restores = host.controller.restores
+        let steps: [(String, @MainActor (Host) -> Void)] = [
+            ("a section under b, below the viewport", { $0.below = [("c", (0 ..< 40).map { Row(id: 6000 + $0) })] }),
+            ("section a, above the reader, leaves", { $0.showsA = false }),
+            ("a section above b, above the reader", { $0.above = [("z", (0 ..< 10).map { Row(id: 7000 + $0) })] }),
+        ]
+        for (at, step) in steps.enumerated() {
+            step.1(host)
+            host.show()
+            let after = try #require(host.top(100))
+            let moved = "\(step.0): row 100 moved \(after - before) pt"
+            #expect(abs(after - before) <= 0.5, "\(moved)")
+            #expect(host.controller.fullApplies == full, "\(step.0) took the full path")
+            #expect(host.controller.membershipApplies == edits + at + 1, "\(step.0) was not an edit")
+            #expect(host.controller.restores == restores, "\(step.0) needed a restore after its pass")
+            host.list.layoutIfNeeded()
+        }
+        host.settle()
+        let settled = try #require(host.top(100))
+        let moved = "row 100 moved \(settled - before) pt after the moves"
+        #expect(abs(settled - before) <= 0.5, "\(moved)")
+        #expect(host.sectionIDs() == ["z", "b", "c"])
+        #expect(host.rows(inSection: "z") == Array(7000 ..< 7010))
+        #expect(host.rows(inSection: "b") == host.b.map(\.id))
+        #expect(host.rows(inSection: "c") == Array(6000 ..< 6040))
+    }
+
+    /// A section that comes or goes where the reader sees it is the reader's to see: the full path,
+    /// and the list shows the model's sections.
+    @Test func aSectionThatComesOrGoesInViewTakesTheFullPath() throws {
+        let host = Host()
+        host.show()
+        host.settle()
+        // Rows 18 and 19 of a, then b's header and first rows, on screen.
+        host.place(18)
+        var full = host.controller.fullApplies
+        let edits = host.controller.membershipApplies
+        // A section between a and b, on screen.
+        host.middle = [("m", (0 ..< 3).map { Row(id: 8000 + $0) })]
+        host.show()
+        host.settle()
+        #expect(host.controller.fullApplies == full + 1, "a section that came on screen took the edit")
+        #expect(host.sectionIDs() == ["a", "m", "b"])
+        full = host.controller.fullApplies
+        // It leaves again, on screen.
+        host.middle = []
+        host.show()
+        host.settle()
+        #expect(host.controller.fullApplies == full + 1, "a section that left on screen took the edit")
+        full = host.controller.fullApplies
+        // Section a leaves with its rows on screen.
+        host.showsA = false
+        host.show()
+        host.settle()
+        #expect(host.controller.fullApplies == full + 1, "a section that left from the screen took the edit")
+        #expect(host.controller.membershipApplies == edits)
+        #expect(host.sectionIDs() == ["b"])
+        #expect(host.rows(inSection: "b") == host.b.map(\.id))
     }
 }
 #endif
