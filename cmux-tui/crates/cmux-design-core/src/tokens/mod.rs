@@ -1,4 +1,4 @@
-//! Derived tokens: the density catalog, metrics, frame tone, two-tone, corner flush, group
+//! Derived tokens: Chrome 156's browser-pane colours, the density catalog, metrics, frame tone, two-tone, corner flush, group
 //! colours and glass, the plus button, omnibar ink and the sidebar toggle glyph (CmuxNextDesign
 //! and CmuxNextDesignTokens in the macOS app).
 //!
@@ -8,6 +8,7 @@
 use crate::ops::{OpError, OpResult};
 use serde_json::Value;
 
+pub mod browser_material;
 pub mod chrome;
 pub mod color;
 pub mod corner_flush;
@@ -29,6 +30,7 @@ pub mod two_tone;
 type SubCall = fn(&str, &Value) -> OpResult;
 
 const AREAS: &[SubCall] = &[
+    browser_material::call,
     chrome::call,
     corner_flush::call,
     density::call,

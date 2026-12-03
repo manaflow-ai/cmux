@@ -2755,6 +2755,8 @@ export class AcpmuxDirectClient {
           throw browserDeviceError();
         this.browserDeviceReady = true;
       }
+      // A new connection's daemon may grant the row store one before it refused (rows/chatSource.ts).
+      this.chatRows.connecting();
       // Progress threshold: a mute daemon gets `armDaemonLiveness`, not a stuck handshake.
       const initializing = this.request(
         "initialize",

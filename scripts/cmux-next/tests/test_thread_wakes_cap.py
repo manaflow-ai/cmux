@@ -61,11 +61,11 @@ class Cap(unittest.TestCase):
         self.assertIn("size", got["error"])
         self.assertFalse(os.path.exists(made[0]))
 
-    def test_a_trace_is_at_most_fifteen_seconds(self):
+    def test_a_trace_is_at_most_forty_seconds(self):
         with mock.patch.object(thread_wakes, "free_bytes", return_value=100 << 30), \
                 mock.patch.object(thread_wakes, "_run_bounded", return_value=(1, "")) as run:
             thread_wakes.record(1, 600)
-        self.assertIn("15s", run.call_args.args[0])
+        self.assertIn("40s", run.call_args.args[0])
 
 
 if __name__ == "__main__":

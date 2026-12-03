@@ -209,10 +209,43 @@ pub const SPACIOUS_GAP_NUDGE: f64 = 0.5;
 pub const CHROME_OMNIBAR_HEIGHT: f64 = 34.0;
 /// `DensityPreset.defaultStripPadding`.
 pub const DEFAULT_STRIP_PADDING: f64 = 5.0;
-/// `DensityPreset.defaultOmnibarCapHeight`.
-pub const DEFAULT_OMNIBAR_CAP_HEIGHT: f64 = 11.0;
 /// `DensityPreset.defaultStarPlateSize`.
 pub const DEFAULT_STAR_PLATE_SIZE: f64 = 28.0;
+
+/// Default's location bar and suggestion popup: Google Chrome 156's, to the point (Chrome parity
+/// program 2026-12-02, owner: "pixel perfect parity with chrome ... including omnibar while typing";
+/// this supersedes Helium's 8-on-28 corner, its 11 pt capitals and its 2 / 5 pt text column at
+/// Default). Each value names its Chromium source (tag 156.0.8078.80); the hq table is
+/// `.cmux-scratch/chrome-parity/chromium-156-values.md`.
+pub const CHROME_OMNIBAR: &[(&str, f64)] = &[
+    // kLocationBarHeight 34; the corner is Emphasis::kMaximum, half the height: a pill
+    // (location_bar_view.cc:527-535).
+    ("omnibarHeight", CHROME_OMNIBAR_HEIGHT),
+    ("omnibarCornerRadius", CHROME_OMNIBAR_HEIGHT / 2.0),
+    // CONTEXT_OMNIBOX_PRIMARY: 14 px (chrome_typography.cc:55-65).
+    ("omnibarFontSize", 14.0),
+    // LocationBarView::Layout: icon_left 5, text_left 8 (location_bar_view.cc:785-787); with the popup
+    // open both indent, by 7 and 6: 12 and 14 (:803-813).
+    ("omnibarIconLeading", 5.0),
+    ("omnibarTextGap", 8.0),
+    ("omnibarPopupIconLeading", 12.0),
+    ("omnibarPopupTextGap", 14.0),
+    // The leading decoration is the bar less kLocationBarPageInfoIconVerticalPadding 5 above and
+    // below: 24 (location_bar_view.cc:836-841); its icon kLocationBarIconSize 16 (layout_constants.cc:79).
+    ("omnibarIconViewSize", 24.0),
+    ("omnibarIconSize", 16.0),
+    // The popup frame: kOmniboxExpandedRadius 16, 5 above and 6 past each side of the bar
+    // (rounded_omnibox_results_frame.cc:237-238, :321-326); WebUI rows 40 tall with no gap, the
+    // highlight's rounded end half the row (searchbox_match.css:74-78, a 24 px radius on a 40 px row
+    // draws 20); 10 under the last row (omnibox_popup/app.css:27-29).
+    ("omnibarPopupCornerRadius", 16.0),
+    ("omnibarPopupTopOutset", 5.0),
+    ("omnibarPopupSideOutset", 6.0),
+    ("omnibarPopupRowHeight", 40.0),
+    ("omnibarPopupRowGap", 0.0),
+    ("omnibarPopupRowCornerRadius", 20.0),
+    ("omnibarPopupBottomPadding", 10.0),
+];
 
 impl DensityPreset {
     /// `allCases`, in order.
@@ -350,11 +383,8 @@ impl DensityPreset {
                 None => sizes.remove("omnibarButtonSize"),
             };
             sizes.insert("omnibarStarPlateSize".into(), DEFAULT_STAR_PLATE_SIZE);
-            sizes.insert("omnibarHeight".into(), CHROME_OMNIBAR_HEIGHT);
-            sizes.insert("omnibarCornerRadius".into(), half(CHROME_OMNIBAR_HEIGHT * 8.0 / 28.0));
-            sizes.insert("omnibarFontSize".into(), (DEFAULT_OMNIBAR_CAP_HEIGHT - 0.31) / 0.70459);
-            if let Some(icon) = sizes.get("omnibarIconSize").copied() {
-                sizes.insert("omnibarIconSize".into(), icon + 1.0);
+            for (key, value) in CHROME_OMNIBAR {
+                sizes.insert((*key).into(), *value);
             }
         }
         sizes.insert("omnibarStarGlyphSize".into(), self.star_glyph_side());
