@@ -120,7 +120,7 @@ import UIKit
             let last = host.model.items.last?.id ?? -1
             let ms = Int(Date().timeIntervalSince(started) * 1000)
             let c = host.controller
-            let line = "#\(steps) \(ms)ms y=\(Int(host.list.contentOffset.y)) h=\(Int(host.list.contentSize.height)) read=\(host.reading() ?? -1) model=\(first)...\(last) applies=\(c.applies) full=\(c.fullApplies) edits=\(c.membershipApplies) restores=\(c.restores) follows=\(c.followsNewest)"
+            let line = "#\(steps) \(ms)ms y=\(Int(host.list.contentOffset.y)) h=\(Int(host.list.contentSize.height)) read=\(host.reading() ?? -1) model=\(first)...\(last) applies=\(c.applies) full=\(c.fullApplies) edits=\(c.membershipApplies) restores=\(c.restores) follows=\(c.followsNewest) newer=\(host.model.newerEdge) unseen=\(host.model.unseenNewest)"
             trace.append(line)
         }
         while steps < 1500, stalled < 20, Date().timeIntervalSince(started) < 40 {
@@ -140,12 +140,26 @@ import UIKit
             if arrivedAt == nil, host.reading().map({ $0 > rows / 2 }) == true {
                 let reading = try #require(host.reading())
                 let before = try #require(host.top(reading))
+                note()
                 host.model.receiveNewest([Row(id: 10000)])
-                for _ in 0 ..< 4 { try await host.frame() }
-                let after = try #require(host.top(reading))
-                #expect(abs(after - before) <= 0.5, "row \(reading) moved \(after - before) pt as a row arrived at the top")
-                #expect(!host.controller.followsNewest, "the list still followed its newest row after a scroll from code")
+                note()
+                var afterFrames: [CGFloat?] = []
+                for _ in 0 ..< 4 {
+                    try await host.frame()
+                    afterFrames.append(host.top(reading))
+                    note()
+                }
                 arrivedAt = steps
+                // Where the row read went, frame by frame (nil: no longer in the list).
+                let moves = afterFrames.map { $0.map { String(format: "%.1f", $0 - before) } ?? "gone" }.joined(separator: ",")
+                let path = trace.suffix(8).joined(separator: " | ")
+                let gone = "row \(reading) after the arrival, by frame: \(moves); \(path)"
+                guard let after = afterFrames.last ?? nil else {
+                    Issue.record("\(gone)")
+                    break
+                }
+                #expect(abs(after - before) <= 0.5, "\(gone)")
+                #expect(!host.controller.followsNewest, "the list still followed its newest row after a scroll from code")
             }
         }
         note()
