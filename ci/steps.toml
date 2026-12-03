@@ -2095,18 +2095,21 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
   fi
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+# Its tt- commands run side by side, at most a quarter of the cores at once (scripts/ci/tt_pool.sh).
+. scripts/ci/tt_pool.sh
 status=0
-if want tt-asc-developer-id-app; then python3 tests/test_asc_developer_id_app.py || status=1; fi
-if want tt-fixture-dates-2101; then CMUX_NOW_EPOCH=4133980800 python3 tests/test_asc_developer_id_app.py && CMUX_NOW_EPOCH=4133980800 python3 -m unittest tests/test_lint_feature_flags_scope.py tests/test_lint_feature_flags_review_date.py || status=1; fi
-if want tt-cmux-now-epoch; then python3 -I tests/test_cmux_now_epoch.py || status=1; fi
-if want tt-tooling-tests-batch; then python3 tests/test_ci_tooling_tests_batch.py || status=1; fi
-if want tt-pool-checkout-reuse-sparse; then python3 tests/test_ci_pool_checkout_reuse_sparse.py || status=1; fi
-if want tt-cmux-tui-republish; then python3 tests/test_cmux_tui_republish_same_commit.py || status=1; fi
-if want tt-verify-cmux-tui-hosted; then python3 tests/test_verify_cmux_tui_hosted.py || status=1; fi
-if want tt-crash-ratchet; then python3 tests/test_crash_ratchet_compare.py || status=1; fi
-if want tt-spawn-owner-ratchet; then python3 tests/test_spawn_owner_ratchet.py || status=1; fi
-if want tt-pr-red-checks-comment; then python3 tests/test_pr_red_checks_comment.py || status=1; fi
-if want tt-backdrop-art; then python3 tests/test_backdrop_art_generator.py || status=1; fi
+if want tt-asc-developer-id-app; then tt_run tt-asc-developer-id-app 'python3 tests/test_asc_developer_id_app.py'; fi
+if want tt-fixture-dates-2101; then tt_run tt-fixture-dates-2101 'CMUX_NOW_EPOCH=4133980800 python3 tests/test_asc_developer_id_app.py && CMUX_NOW_EPOCH=4133980800 python3 -m unittest tests/test_lint_feature_flags_scope.py tests/test_lint_feature_flags_review_date.py'; fi
+if want tt-cmux-now-epoch; then tt_run tt-cmux-now-epoch 'python3 -I tests/test_cmux_now_epoch.py'; fi
+if want tt-tooling-tests-batch; then tt_run tt-tooling-tests-batch 'python3 tests/test_ci_tooling_tests_batch.py'; fi
+if want tt-pool-checkout-reuse-sparse; then tt_run tt-pool-checkout-reuse-sparse 'python3 tests/test_ci_pool_checkout_reuse_sparse.py'; fi
+if want tt-cmux-tui-republish; then tt_run tt-cmux-tui-republish 'python3 tests/test_cmux_tui_republish_same_commit.py'; fi
+if want tt-verify-cmux-tui-hosted; then tt_run tt-verify-cmux-tui-hosted 'python3 tests/test_verify_cmux_tui_hosted.py'; fi
+if want tt-crash-ratchet; then tt_run tt-crash-ratchet 'python3 tests/test_crash_ratchet_compare.py'; fi
+if want tt-spawn-owner-ratchet; then tt_run tt-spawn-owner-ratchet 'python3 tests/test_spawn_owner_ratchet.py'; fi
+if want tt-pr-red-checks-comment; then tt_run tt-pr-red-checks-comment 'python3 tests/test_pr_red_checks_comment.py'; fi
+if want tt-backdrop-art; then tt_run tt-backdrop-art 'python3 tests/test_backdrop_art_generator.py'; fi
+tt_wait || status=1
 exit "$status"
 '''
 
@@ -2139,23 +2142,26 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
   fi
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+# Its tt- commands run side by side, at most a quarter of the cores at once (scripts/ci/tt_pool.sh).
+. scripts/ci/tt_pool.sh
 status=0
-if want tt-fast-gates; then python3 tests/test_cmux_next_fast_gates.py && python3 tests/test_ci_entry_logs.py && python3 tests/test_ci_palette_coverage_gate.py || status=1; fi
-if want tt-tip-swift-suite; then python3 tests/test_cmux_next_tip_swift_suite.py || status=1; fi
-if want tt-deferred-terminate; then python3 tests/test_cmux_next_deferred_terminate.py || status=1; fi
-if want tt-check-paths; then python3 tests/test_check_paths.py || status=1; fi
-if want tt-toast-targets; then python3 tests/test_check_toast_targets.py || status=1; fi
-if want tt-crash-class-fast-gate; then python3 tests/test_crash_class_fast_gate.py || status=1; fi
-if want tt-crash-gate-no-socket; then python3 tests/test_crash_gate_no_socket.py || status=1; fi
-if want tt-localization-catalog; then python3 tests/test_localization_catalog.py || status=1; fi
-if want tt-next-line; then python3 tests/test_next_line.py || status=1; fi
-if want tt-tap-test-health; then python3 tests/test_tap_test_health.py || status=1; fi
-if want tt-pr-lane-coverage; then python3 tests/test_pr_lane_coverage.py || status=1; fi
-if want tt-test-registry; then python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage; then python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)" || status=1; fi
-if want tt-swift-test-coverage-tests; then python3 -I tests/test_swift_test_coverage.py || status=1; fi
-if want tt-swift-cloud-http; then python3 -I scripts/cmux-next/swift-cloud-http.py --check || status=1; fi
-if want tt-swift-cloud-http-tests; then python3 -I tests/test_swift_cloud_http.py || status=1; fi
+if want tt-fast-gates; then tt_run tt-fast-gates 'python3 tests/test_cmux_next_fast_gates.py && python3 tests/test_ci_entry_logs.py && python3 tests/test_ci_palette_coverage_gate.py'; fi
+if want tt-tip-swift-suite; then tt_run tt-tip-swift-suite 'python3 tests/test_cmux_next_tip_swift_suite.py'; fi
+if want tt-deferred-terminate; then tt_run tt-deferred-terminate 'python3 tests/test_cmux_next_deferred_terminate.py'; fi
+if want tt-check-paths; then tt_run tt-check-paths 'python3 tests/test_check_paths.py'; fi
+if want tt-toast-targets; then tt_run tt-toast-targets 'python3 tests/test_check_toast_targets.py'; fi
+if want tt-crash-class-fast-gate; then tt_run tt-crash-class-fast-gate 'python3 tests/test_crash_class_fast_gate.py'; fi
+if want tt-crash-gate-no-socket; then tt_run tt-crash-gate-no-socket 'python3 tests/test_crash_gate_no_socket.py'; fi
+if want tt-localization-catalog; then tt_run tt-localization-catalog 'python3 tests/test_localization_catalog.py'; fi
+if want tt-next-line; then tt_run tt-next-line 'python3 tests/test_next_line.py'; fi
+if want tt-tap-test-health; then tt_run tt-tap-test-health 'python3 tests/test_tap_test_health.py'; fi
+if want tt-pr-lane-coverage; then tt_run tt-pr-lane-coverage 'python3 tests/test_pr_lane_coverage.py'; fi
+if want tt-test-registry; then tt_run tt-test-registry 'python3 scripts/ci/validate_test_execution_registry.py --pr-lanes feat-cmux-next --base-sha "$(git rev-parse HEAD^1)"'; fi
+if want tt-swift-test-coverage; then tt_run tt-swift-test-coverage 'python3 -I scripts/ci/swift_test_coverage.py --base "$(git rev-parse HEAD^1)"'; fi
+if want tt-swift-test-coverage-tests; then tt_run tt-swift-test-coverage-tests 'python3 -I tests/test_swift_test_coverage.py'; fi
+if want tt-swift-cloud-http; then tt_run tt-swift-cloud-http 'python3 -I scripts/cmux-next/swift-cloud-http.py --check'; fi
+if want tt-swift-cloud-http-tests; then tt_run tt-swift-cloud-http-tests 'python3 -I tests/test_swift_cloud_http.py'; fi
+tt_wait || status=1
 exit "$status"
 '''
 
@@ -2188,19 +2194,22 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
   fi
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+# Its tt- commands run side by side, at most a quarter of the cores at once (scripts/ci/tt_pool.sh).
+. scripts/ci/tt_pool.sh
 status=0
-if want tt-app-crate-licenses; then python3 tests/test_app_crate_licenses.py || status=1; fi
-if want tt-bench-coverage-map; then python3 -I tests/test_bench_coverage_map.py || status=1; fi
-if want tt-objc-selectors-step; then python3 tests/test_check_objc_selectors_step.py || status=1; fi
-if want tt-package-lane-prebuild; then python3 tests/test_ci_package_lane_prebuild.py || status=1; fi
-if want tt-ios-sim-runtime; then python3 -I tests/test_ios_sim_runtime.py || status=1; fi
-if want tt-ios-sim-create; then python3 -I tests/test_ios_sim_create.py || status=1; fi
-if want tt-ios-sim-one-build; then python3 -I tests/test_ios_sim_one_build.py || status=1; fi
-if want tt-fast-gates-lanes; then python3 -I tests/test_fast_gates_lanes.py || status=1; fi
-if want tt-ios-ffi-cache; then python3 -I tests/test_ios_ffi_cache.py || status=1; fi
-if want tt-ios-chief-benchmark; then python3 -I tests/test_ios_chief_benchmark_route.py || status=1; fi
-if want tt-ios-appstore-listing; then python3 -I tests/test_ios_appstore_listing_text.py || status=1; fi
-if want tt-asc-review-package; then python3 -I tests/test_asc_review_package.py || status=1; fi
+if want tt-app-crate-licenses; then tt_run tt-app-crate-licenses 'python3 tests/test_app_crate_licenses.py'; fi
+if want tt-bench-coverage-map; then tt_run tt-bench-coverage-map 'python3 -I tests/test_bench_coverage_map.py'; fi
+if want tt-objc-selectors-step; then tt_run tt-objc-selectors-step 'python3 tests/test_check_objc_selectors_step.py'; fi
+if want tt-package-lane-prebuild; then tt_run tt-package-lane-prebuild 'python3 tests/test_ci_package_lane_prebuild.py'; fi
+if want tt-ios-sim-runtime; then tt_run tt-ios-sim-runtime 'python3 -I tests/test_ios_sim_runtime.py'; fi
+if want tt-ios-sim-create; then tt_run tt-ios-sim-create 'python3 -I tests/test_ios_sim_create.py'; fi
+if want tt-ios-sim-one-build; then tt_run tt-ios-sim-one-build 'python3 -I tests/test_ios_sim_one_build.py'; fi
+if want tt-fast-gates-lanes; then tt_run tt-fast-gates-lanes 'python3 -I tests/test_fast_gates_lanes.py'; fi
+if want tt-ios-ffi-cache; then tt_run tt-ios-ffi-cache 'python3 -I tests/test_ios_ffi_cache.py'; fi
+if want tt-ios-chief-benchmark; then tt_run tt-ios-chief-benchmark 'python3 -I tests/test_ios_chief_benchmark_route.py'; fi
+if want tt-ios-appstore-listing; then tt_run tt-ios-appstore-listing 'python3 -I tests/test_ios_appstore_listing_text.py'; fi
+if want tt-asc-review-package; then tt_run tt-asc-review-package 'python3 -I tests/test_asc_review_package.py'; fi
+tt_wait || status=1
 exit "$status"
 '''
 
@@ -2233,13 +2242,16 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
   fi
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+# Its tt- commands run side by side, at most a quarter of the cores at once (scripts/ci/tt_pool.sh).
+. scripts/ci/tt_pool.sh
 status=0
-if want tt-display-suites; then python3 scripts/ci/display_suites.py && python3 tests/test_ci_display_suites.py || status=1; fi
-if want tt-swiftpm-test-product; then python3 tests/test_swiftpm_test_product.py || status=1; fi
-if want tt-compile-string-catalogs; then python3 tests/test_compile_string_catalogs.py || status=1; fi
-if want tt-dev-daily-notify; then python3 tests/test_cmux_next_dev_daily_notify_cli.py || status=1; fi
-if want tt-publish-cmux-tui-tree; then python3 tests/test_publish_cmux_tui_tree.py || status=1; fi
-if want tt-media-publish-windows; then python3 tests/test_cmux_next_media_publish_windows.py || status=1; fi
+if want tt-display-suites; then tt_run tt-display-suites 'python3 scripts/ci/display_suites.py && python3 tests/test_ci_display_suites.py'; fi
+if want tt-swiftpm-test-product; then tt_run tt-swiftpm-test-product 'python3 tests/test_swiftpm_test_product.py'; fi
+if want tt-compile-string-catalogs; then tt_run tt-compile-string-catalogs 'python3 tests/test_compile_string_catalogs.py'; fi
+if want tt-dev-daily-notify; then tt_run tt-dev-daily-notify 'python3 tests/test_cmux_next_dev_daily_notify_cli.py'; fi
+if want tt-publish-cmux-tui-tree; then tt_run tt-publish-cmux-tui-tree 'python3 tests/test_publish_cmux_tui_tree.py'; fi
+if want tt-media-publish-windows; then tt_run tt-media-publish-windows 'python3 tests/test_cmux_next_media_publish_windows.py'; fi
+tt_wait || status=1
 exit "$status"
 '''
 
@@ -2256,6 +2268,7 @@ inputs = [
   ".github/workflows/*",
   "scripts/ci/ci_steps.py",
   "scripts/ci/web_subareas.py",
+  "scripts/ci/tt_pool.sh",
   "tests/test_ci_step_table.py",
 ]
 # pr_scope = false: its one input that routes most changes is the whole tree, which --pr-scope (#57511) routes on
@@ -2281,26 +2294,29 @@ if [ -n "${CI_PATHS_FILE:-}" ]; then
   fi
 fi
 want() { [ "$sel" = all ] || [[ "$sel" == *" $1 "* ]]; }
+# Its tt- commands run side by side, at most a quarter of the cores at once (scripts/ci/tt_pool.sh).
+. scripts/ci/tt_pool.sh
 status=0
-if want tt-macho-candidates; then python3 tests/test_list_macho_candidates.py || status=1; fi
-if want tt-macos-stubs-parity; then python3 tests/test_ci_macos_stubs.py && python3 tests/test_ci_macho_parity.py || status=1; fi
-if want tt-browser-host-release; then python3 tests/test_browser_host_release_package.py || status=1; fi
-if want tt-origin-net; then bash scripts/cmux-next/tests/origin-net.test.sh || status=1; fi
-if want tt-measure-tests; then bash scripts/measure/tests/run-all.sh || status=1; fi
-if want tt-checkup-session-timing; then python3 -I scripts/checkup/tests/session-timing.test.py || status=1; fi
-if want tt-checkup-configuration; then python3 -I scripts/checkup/tests/configuration.test.py || status=1; fi
-if want tt-console-session-hop; then bash scripts/ci/tests/console-session-hop.test.sh || status=1; fi
-if want tt-media-build-app-local-tui; then bash scripts/ci/tests/media-build-app-local-tui.test.sh || status=1; fi
-if want tt-media-merge-base; then bash scripts/ci/tests/media-merge-base.test.sh || status=1; fi
-if want tt-gallery-build; then bash scripts/ci/tests/gallery-build.test.sh || status=1; fi
-if want tt-media-tree-submodules; then bash scripts/ci/tests/media-tree-submodules.test.sh || status=1; fi
-if want tt-launch-ready-cases; then python3 scripts/measure/tests/launch-ready-summary.test.py && bash scripts/measure/tests/launch-ready-cases.test.sh || status=1; fi
-if want tt-next-pkg; then bash scripts/cmux-next/tests/next-pkg.test.sh || status=1; fi
-if want tt-install-zig; then python3 tests/test_install_zig_ci_reviewed_version.py || status=1; fi
-if want tt-normalize-pbxproj; then python3 tests/test_normalize_pbxproj.py || status=1; fi
-if want tt-web-validation; then python3 tests/test_web_validation.py || status=1; fi
-if want tt-tip-test-compile; then python3 tests/test_ci_tip_test_compile.py || status=1; fi
-if want tt-ci-step-table; then python3 tests/test_ci_step_table.py || status=1; fi
+if want tt-macho-candidates; then tt_run tt-macho-candidates 'python3 tests/test_list_macho_candidates.py'; fi
+if want tt-macos-stubs-parity; then tt_run tt-macos-stubs-parity 'python3 tests/test_ci_macos_stubs.py && python3 tests/test_ci_macho_parity.py'; fi
+if want tt-browser-host-release; then tt_run tt-browser-host-release 'python3 tests/test_browser_host_release_package.py'; fi
+if want tt-origin-net; then tt_run tt-origin-net 'bash scripts/cmux-next/tests/origin-net.test.sh'; fi
+if want tt-measure-tests; then tt_run tt-measure-tests 'bash scripts/measure/tests/run-all.sh'; fi
+if want tt-checkup-session-timing; then tt_run tt-checkup-session-timing 'python3 -I scripts/checkup/tests/session-timing.test.py'; fi
+if want tt-checkup-configuration; then tt_run tt-checkup-configuration 'python3 -I scripts/checkup/tests/configuration.test.py'; fi
+if want tt-console-session-hop; then tt_run tt-console-session-hop 'bash scripts/ci/tests/console-session-hop.test.sh'; fi
+if want tt-media-build-app-local-tui; then tt_run tt-media-build-app-local-tui 'bash scripts/ci/tests/media-build-app-local-tui.test.sh'; fi
+if want tt-media-merge-base; then tt_run tt-media-merge-base 'bash scripts/ci/tests/media-merge-base.test.sh'; fi
+if want tt-gallery-build; then tt_run tt-gallery-build 'bash scripts/ci/tests/gallery-build.test.sh'; fi
+if want tt-media-tree-submodules; then tt_run tt-media-tree-submodules 'bash scripts/ci/tests/media-tree-submodules.test.sh'; fi
+if want tt-launch-ready-cases; then tt_run tt-launch-ready-cases 'python3 scripts/measure/tests/launch-ready-summary.test.py && bash scripts/measure/tests/launch-ready-cases.test.sh'; fi
+if want tt-next-pkg; then tt_run tt-next-pkg 'bash scripts/cmux-next/tests/next-pkg.test.sh'; fi
+if want tt-install-zig; then tt_run tt-install-zig 'python3 tests/test_install_zig_ci_reviewed_version.py'; fi
+if want tt-normalize-pbxproj; then tt_run tt-normalize-pbxproj 'python3 tests/test_normalize_pbxproj.py'; fi
+if want tt-web-validation; then tt_run tt-web-validation 'python3 tests/test_web_validation.py'; fi
+if want tt-tip-test-compile; then tt_run tt-tip-test-compile 'python3 tests/test_ci_tip_test_compile.py'; fi
+if want tt-ci-step-table; then tt_run tt-ci-step-table 'python3 tests/test_ci_step_table.py'; fi
+tt_wait || status=1
 exit "$status"
 '''
 
