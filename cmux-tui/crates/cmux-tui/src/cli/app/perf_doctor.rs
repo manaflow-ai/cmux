@@ -405,8 +405,10 @@ pub(super) fn report(measured: &Measured) -> Value {
         "layout": layout,
         "processes": processes(measured),
     });
-    if let Some(record) = &measured.record {
-        report["passes"] = probe_value(Some(record), None);
+    if let Some(record) = &measured.record
+        && let Some(fields) = report.as_object_mut()
+    {
+        fields.insert("passes".to_owned(), probe_value(Some(record), None));
     }
     report
 }
