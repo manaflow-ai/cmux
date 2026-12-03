@@ -135,12 +135,16 @@ def is_comparison(text: str, end: int) -> bool:
 
 
 def default_chain_reaches_literal(text: str, end: int) -> bool:
-    """True when a chain of `|| vars.Y || 'literal'` ends in a literal."""
+    """True when a chain of `|| vars.Y || 'literal'` ends in a literal or a literal label list.
+
+    A literal list (`fromJSON('["cmux-linux","cmux-has-netem"]')`, #73705's Docker jobs) is a constant
+    non-empty runs-on, as a quoted label is.
+    """
     rest = text[end:]
     while True:
         chained = re.match(r"\s*\|\|\s*vars\.[A-Z0-9_]+", rest)
         if chained is None:
-            return re.match(r"\s*\|\|\s*'[^']+'", rest) is not None
+            return re.match(r"\s*\|\|\s*(?:'[^']+'|fromJSON\('\[\s*\"[^']+\]'\))", rest) is not None
         rest = rest[chained.end():]
 
 
@@ -184,6 +188,9 @@ def check_runs_on(path: Path, errors: list[str]) -> None:
         # A last top-level `|| 'label'` is the fallback of the whole expression
         # (build-nightly-app: trusted tuple || 'blacksmith-12vcpu-macos-26').
         if re.search(r"\|\|\s*'[^']+'\s*\}\}\s*(#.*)?$", line):
+            continue
+        # A last top-level `|| fromJSON('["label", ...]')` is a literal label set, the same fallback.
+        if re.search(r"\|\|\s*fromJSON\('\[\s*\"[^\"']+\"(?:\s*,\s*\"[^\"']+\")*\s*\]'\)\s*\}\}\s*(#.*)?$", line):
             continue
         errors.append(
             f"{path.name}:{number}: runs-on reads "

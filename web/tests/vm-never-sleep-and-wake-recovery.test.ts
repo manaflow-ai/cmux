@@ -478,6 +478,24 @@ describe("wake path recovery instead of failing with 502 / 409", () => {
     expect(h.idlePauseWrites).toEqual([]);
   });
 
+  test("a failed settings read at wake writes no never-sleep state when owner and billing teams differ", async () => {
+    // The owner team is on the built-in list but may have opted out; its explicit setting is unreadable.
+    const h = wakeHarness({
+      row: makeRow({ ownerTeamId: DEFAULT_NEVER_SLEEP_TEAM_ID, billingTeamId: "team-billing", status: "paused" }),
+      statuses: ["paused"],
+      overridesFail: true,
+      resumeBehavior: () =>
+        Effect.succeed({ provider: "freestyle", providerVmId: "vm-1", status: "running", image: "devbox", createdAt: Date.now() }),
+    });
+
+    const result = await Effect.runPromise(
+      resumeVm({ userId: "user-1", billingTeamId: "team-billing", teamIds: [DEFAULT_NEVER_SLEEP_TEAM_ID, "team-billing"], providerVmId: "vm-1", maxActiveVms: 40 }).pipe(Effect.provide(h.layer)),
+    );
+    expect(result).toEqual({ id: "vm-1", status: "running" });
+    expect((h.resumeOptionsSeen[0] as Record<string, unknown>)?.neverSleep).toBeUndefined();
+    expect(h.idlePauseWrites).toEqual([]);
+  });
+
   test("a resume that answers starting and then falls back to paused gets the single retry, not a rollback", async () => {
     const creating = { provider: "freestyle", providerVmId: "vm-1", status: "creating", image: "devbox", createdAt: 0 } as VMHandle;
     const running = { ...creating, status: "running" } as VMHandle;
@@ -714,6 +732,9 @@ describe("never-sleep review follow-ups", () => {
     await runAt(retry.layer, next);
     expect(retry.applyAttempts).toEqual(["vm-ns"]);
     expect(retry.paused).toEqual([]);
+    expect(retry.decisions).toContainEqual(
+      expect.objectContaining({ id: "row-ns", outcome: "off", reason: "team_never_sleep", policyAppliedAt: next }),
+    );
     expect(retry.decisions.every((d) => d.reason === "team_never_sleep" && d.policyAppliedAt === next)).toBe(true);
   });
 

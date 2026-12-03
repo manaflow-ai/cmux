@@ -9,7 +9,8 @@ sees the count before NOW does:
 - the fork branch (`github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' ||`) is set aside;
 - the overflow switch tail `|| vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}` is the one sanctioned
   variable (docs/design/ci-v2.md "Blacksmith is a switch, not a route");
-- `fromJSON(inputs.X)` reads a workflow input, not a variable;
+- `fromJSON(inputs.X)` reads a workflow input and `fromJSON('[...]')` is a literal list, neither a variable;
+- the overflow tail may end in a literal list holding cmux-linux (`fromJSON('["cmux-linux","cmux-has-netem"]')`, #73705);
 - a value naming only macOS labels is not Linux;
 - `runs-on: ${{ matrix.KEY }}` is read once per value KEY takes in the job's `strategy:`.
 
@@ -31,8 +32,10 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 MAC = re.compile(r"macos|mini|xcode|ios|glaeda-nightly|windows|cmux-mac", re.I)
 LINUX = re.compile(r"linux|ubuntu|cmux-gcp|blacksmith-\d+vcpu-ubuntu", re.I)
 # fromJSON(github.X ...) reads the event (ci-cloud-overflow-probe.yml), not a variable either.
-VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs|github)\.)", re.I)
-OVERFLOW_SWITCH = re.compile(r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*'cmux-linux'\s*}}\s*$")
+VAR = re.compile(r"vars\.|fromjson\((?!\s*(?:inputs\.|github\.|'))", re.I)
+OVERFLOW_SWITCH = re.compile(
+    r"\|\|\s*vars\.CI_OVERFLOW_LINUX\s*\|\|\s*(?:'cmux-linux'|fromJSON\('\[\"cmux-linux\"(?:\s*,\s*\"[^\"']+\")*\]'\))\s*}}\s*$"
+)
 FORK_GUARD = re.compile(r"github\.repository_owner\s*!=\s*'manaflow-ai'\s*&&\s*'([^']*)'\s*\|\|")
 RUNS_ON = re.compile(r"^(\s*)runs-on:\s*(.*)$")
 MATRIX_REF = re.compile(r"\bmatrix\.([A-Za-z_][\w-]*)")
@@ -168,6 +171,9 @@ class LinuxRunsOnReadsNoVariable(unittest.TestCase):
         fork = "${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || "
         self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.LINUX_RUNNER || 'cmux-linux' }}")))
         self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}")))
+        self.assertFalse(VAR.search(OVERFLOW_SWITCH.sub(
+            "", fork + "vars.CI_OVERFLOW_LINUX || fromJSON('[\"cmux-linux\",\"cmux-has-netem\"]') }}")))
+        self.assertTrue(VAR.search(OVERFLOW_SWITCH.sub("", fork + "vars.CI_OVERFLOW_LINUX || fromJSON(vars.POOLS) }}")))
         self.assertFalse(is_linux(fork + "vars.MACOS_RUNNER_26 || 'cmux-mac' }}"))
         self.assertTrue(is_linux(fork + "vars.CI_TRUSTED_RUNNER || 'blacksmith-4vcpu-ubuntu-2404' }}"))
         # The scan reads real workflows: at REMAINING == {} it must still see Linux runs-on lines to judge.
