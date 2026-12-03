@@ -255,6 +255,7 @@ pub(super) async fn dispatch(
             | method::MUX_MACHINE_ENROLL
             | method::MUX_MACHINE_LEAVE_IF_AUTO
             | method::MUX_MACHINE_SIGNED_IN
+            | method::MUX_MACHINE_JOIN_APPLY
     ) {
         return None;
     }
@@ -293,6 +294,7 @@ pub(super) async fn dispatch(
             super::machine_enroll::leave_if_auto(hub, conn, params).await
         }
         method::MUX_MACHINE_SIGNED_IN => super::sign_in_follow::signed_in(hub, conn, params).await,
+        method::MUX_MACHINE_JOIN_APPLY => super::machine_enroll::join_apply(hub, conn).await,
         _ => issue(hub, conn, params).await,
     })
 }

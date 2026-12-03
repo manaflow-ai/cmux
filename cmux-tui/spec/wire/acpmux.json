@@ -1129,6 +1129,9 @@
       "method:_acpmux/machine_enroll",
       "method:_acpmux/machine_leave_if_auto"
     ],
+    "machine-join-live-v1": [
+      "method:_acpmux/machine_join_apply"
+    ],
     "machine-join-ssh-v1": [
       "method:_acpmux/machine_candidates",
       "method:_acpmux/machine_join_ssh"
