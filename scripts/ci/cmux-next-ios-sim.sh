@@ -1451,6 +1451,12 @@ build_base_app() {
     git cat-file -e "$listperf_base:$f" 2>/dev/null ||
       { echo "error: base $listperf_base has no $f (graft the rig onto the base first)" >&2; exit 2; }
   done
+  # A step killed before its EXIT trap ran (a cancel's SIGKILL) leaves base-src registered after the next
+  # checkout cleared its folder, and every later `worktree add` here fails "is a missing but already
+  # registered worktree" (aws-m4pro-9 step-warm/slot-2, steps 8998954a then ad817338, 2026-12-03). Drop that
+  # registration, and anything left at the path, before adding it again.
+  git worktree remove --force "$base_src" >/dev/null 2>&1 || rm -rf "$base_src" || true
+  git worktree prune >/dev/null 2>&1 || true
   git worktree add --quiet --detach "$base_src" "$listperf_base" || exit 1
   base_ffi="$("${ffi_cache[@]}" key "$base_src" "$work/ffi-inputs-base.json" 2>>"$ffi_log")" || base_ffi=""
   if [[ -n "$ffi_key" && "$base_ffi" == "$ffi_key" ]]; then
