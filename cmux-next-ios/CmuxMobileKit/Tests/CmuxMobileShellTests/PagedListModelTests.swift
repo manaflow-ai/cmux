@@ -586,6 +586,39 @@ struct PagedListModelGuardTests {
         #expect(model.valuesInMemory <= 200)
     }
 
+    /// A move that goes ahead unsized (the reader reached the window's end first) leaves the sizing
+    /// running for rows no longer ahead: the new rows ahead are asked for at once, not after it.
+    @Test func aSizingForRowsNoLongerAheadIsReplaced() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...1999), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(200)) { try await script.page($0) }
+        var asked: [[Int]] = []
+        var answers: [@MainActor (Bool) -> Void] = []
+        model.prepare = { rows, done in
+            asked.append(rows.map(\.id))
+            answers.append(done)
+        }
+        await model.loadFirst()
+        await drain(model)
+        #expect(asked.count == 1 && asked.first?.first == 150)
+        // Within the margin of the window's end, the sizing unanswered: the move goes unsized.
+        model.reading(140)
+        await drain(model)
+        #expect(model.unpreparedMoves == 1)
+        #expect(asked.count == 2, "the new rows ahead waited behind the sizing of rows no longer ahead")
+        #expect(asked.last?.first == 200, "asked for \(asked.last?.first ?? -1)...")
+        // The replaced sizing answering late counts for nothing.
+        answers.first?(true)
+        #expect(asked.count == 2)
+        // The current one answering lets the next move go sized.
+        answers.last?(true)
+        await drain(model)
+        model.reading(180)
+        await drain(model)
+        #expect(model.preparedMoves == 1, "the move after it went unsized")
+        #expect(model.valuesInMemory <= 200)
+    }
+
     /// A list attached after the rows read ahead landed (a source with its first page on hand
     /// stages them as the model is made) is asked to size them at once.
     @Test func aListAttachedLaterIsAskedToSizeTheRowsAlreadyAhead() async {

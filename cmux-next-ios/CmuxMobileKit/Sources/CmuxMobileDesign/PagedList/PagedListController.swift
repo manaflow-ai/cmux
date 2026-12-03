@@ -637,16 +637,27 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     private var sizingWaits = 0
     private var sizingWidth: CGFloat = 0
     private var sizingLink: CADisplayLink?
+    /// Runs each frame's slice once the frame's layout is committed (the run loop's wait after it).
+    private var sizingObserver: CFRunLoopObserver?
+    /// The frame the display link last began (its start and deadline), still to be sliced.
+    private var sizingFrame: (start: CFTimeInterval, deadline: CFTimeInterval)?
     private lazy var sizingCell = PagedListCell(frame: .zero)
     /// The windowed model this list sizes rows ahead for (``PagedListModel/prepare``), how to take
     /// that from it, and where the rows on screen are reported.
     weak var preparesFor: AnyObject?
+    /// Whether the list gave ``preparesFor`` its sizing (``sizesAhead`` when it attached).
+    var preparesSizes = false
+    /// Whether the list can size rows ahead at all: rows it lays out from its height cache.
+    var sizesAhead: Bool { cachesHeights && !usesListCells }
     var detachPrepare: ((AnyObject) -> Void)?
     var reportScreenRows: ((Int) -> Void)?
-    /// The most main-thread time ``premeasure(_:done:)`` takes in a frame (s). It takes less: only
-    /// what is left before the frame's deadline after half a frame kept for the list's own work,
-    /// none in the frame after a late one, and no row it expects to overrun that.
+    /// The most main-thread time ``premeasure(_:done:)`` takes in a frame (s). It takes less: it
+    /// runs after the frame's own layout is committed and takes only what is left before the
+    /// frame's deadline less ``sizingReserve``, none in the frame after a late one, and no row it
+    /// expects to overrun that.
     static var sizingSlice: CFTimeInterval { 0.004 }
+    /// What sizing ahead leaves free before a frame's deadline (s).
+    static var sizingReserve: CFTimeInterval { 0.001 }
     /// The list layout's estimate for a row it hasn't sized (`UICollectionLayoutListConfiguration`'s).
     static var estimatedRowHeight: CGFloat { 44 }
     /// What the list holds back: the latest update while it is off screen, applied as it comes back
@@ -669,6 +680,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         // A controller gone with a reorder still held: its rest check stops with it.
         restTimer?.invalidate()
         sizingLink?.invalidate()
+        if let sizingObserver { CFRunLoopObserverInvalidate(sizingObserver) }
         // A list gone mid-scroll: the screen's completion still runs once (the row is no longer held).
         let ended = seek
         seek = nil
@@ -1004,17 +1016,17 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     // MARK: Sizing rows ahead
 
     /// Sizes `rows`, which a window move will bring into the list (``PagedListModel``'s rows read
-    /// ahead), into the height cache before the move applies: a few per frame, about
-    /// ``sizingSlice`` of main-thread time each, then `done`. The move's update then lays them out
+    /// ahead), into the height cache before the move applies: a few per frame, in the time each
+    /// frame has to spare after its own layout (at most ``sizingSlice``), then `done`. The move's update then lays them out
     /// at their known heights, with no SwiftUI sizing pass inside it (I9-4). A new call replaces
-    /// the rows of one still running (its `done` never runs). Done at once (on the next turn) when
-    /// the list can't size rows itself: no cache, list cells (grouped, editable), no row on screen
-    /// to take the width from.
+    /// the rows of one still running (its `done` never runs). `done(false)` (on the next run-loop
+    /// turn) when the list can't size rows itself (``sizesAhead``), later when no row on screen
+    /// gives it the width or the width changes.
     func premeasure(_ rows: [Item], done: @escaping @MainActor (Bool) -> Void) {
         sizingQueue = []
         sizingNext = 0
         sizingDone = nil
-        guard cachesHeights, !usesListCells, !rows.isEmpty else {
+        guard sizesAhead, !rows.isEmpty else {
             stopSizing()
             // The run loop's next turn (also in a nested run of it, where the main queue waits).
             RunLoop.main.perform { MainActor.assumeIsolated { done(false) } }
@@ -1028,44 +1040,65 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         guard sizingLink == nil else { return }
         sizingLastFrame = 0
         sizingStarved = 0
-        let link = CADisplayLink(target: PagedListFrameTick { [weak self] link in self?.sizeAhead(link) ?? false },
-                                 selector: #selector(PagedListFrameTick.tick(_:)))
+        sizingFrame = nil
+        let link = CADisplayLink(target: PagedListFrameTick { [weak self] link in
+            self?.sizingFrame = (link.timestamp, link.targetTimestamp)
+            return self != nil
+        }, selector: #selector(PagedListFrameTick.tick(_:)))
         link.add(to: .main, forMode: .common)
         sizingLink = link
+        // After Core Animation's commit of the frame (order 2,000,000), before the run loop waits.
+        let observer = CFRunLoopObserverCreateWithHandler(nil, CFRunLoopActivity.beforeWaiting.rawValue, true,
+                                                          2_000_001) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self, let frame = self.sizingFrame else { return }
+                self.sizingFrame = nil
+                self.sizeAhead(frame)
+            }
+        }
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        sizingObserver = observer
     }
 
     private func stopSizing() {
         sizingLink?.invalidate()
         sizingLink = nil
+        if let sizingObserver { CFRunLoopObserverInvalidate(sizingObserver) }
+        sizingObserver = nil
+        sizingFrame = nil
     }
 
-    /// One frame's slice of ``premeasure(_:done:)``: rows while the frame has time to spare
-    /// (``sizingBudget(_:now:)``), so sizing ahead never makes a frame late on its own.
-    @discardableResult
-    private func sizeAhead(_ link: CADisplayLink) -> Bool {
+    /// One frame's slice of ``premeasure(_:done:)``, after the frame's layout is committed: rows
+    /// while the frame has time to spare (``sizingBudget(frame:deadline:previousFrame:now:)``), so
+    /// sizing ahead never makes a frame late on its own.
+    private func sizeAhead(_ frame: (start: CFTimeInterval, deadline: CFTimeInterval)) {
         let start = CACurrentMediaTime()
-        let budget = sizingBudget(link, now: start)
+        let budget = Self.sizingBudget(frame: frame.start, deadline: frame.deadline,
+                                       previousFrame: sizingLastFrame, now: start)
+        sizingLastFrame = frame.start
         let textSize = collectionView.traitCollection.preferredContentSizeCategory
         if sizingWidth == 0 {
             guard let width = rowWidth() else {
                 sizingWaits += 1
                 // About two seconds with no row on screen: nothing to size for.
                 if sizingWaits > 120 { finishSizing(false) }
-                return true
+                return
             }
             sizingWidth = width
         }
         // The width changed since: the rows would be sized for another layout.
         if rowWidth().map({ $0 != sizingWidth }) ?? false {
             finishSizing(false)
-            return true
+            return
         }
         var sized = 0
         while sizingNext < sizingQueue.count {
             let spent = CACurrentMediaTime() - start
-            // A row expected to overrun the budget waits for a frame with more to spare (the first
-            // row of a frame that had some to spare goes anyway after a few such frames).
-            if spent + sizingRowCost > budget, !(sized == 0 && budget > 0 && sizingStarved >= 8) { break }
+            // A row expected to overrun the budget waits for a frame with more to spare. One row goes
+            // anyway after a few frames with some to spare but less than a row, or about half a
+            // second of frames with none: rows dearer than any frame's spare time still get sized.
+            let starved = sized == 0 && (budget > 0 && sizingStarved >= 8 || sizingStarved >= 30)
+            if spent + sizingRowCost > budget, !starved { break }
             let rowStart = CACurrentMediaTime()
             let item = sizingQueue[sizingNext]
             sizingNext += 1
@@ -1075,30 +1108,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
             if cost > 0.0001 { sizingRowCost = sizingRowCost == 0 ? cost : sizingRowCost * 0.75 + cost * 0.25 }
             sized += 1
         }
-        sizingStarved = sized == 0 && budget > 0 ? sizingStarved + 1 : 0
+        sizingStarved = sized == 0 ? sizingStarved + 1 : 0
         if sized > 0, probe?.cost != nil { cost("row.premeasure", (CACurrentMediaTime() - start) * 1000) }
-        guard sizingNext >= sizingQueue.count else { return true }
+        guard sizingNext >= sizingQueue.count else { return }
         finishSizing(true)
-        return true
     }
 
-    /// The time this frame can spare for sizing ahead: none in the frame after a late one (the list
-    /// is busy, a fling or a big update), else what is left before the frame's deadline after half
-    /// a frame kept for the list's own layout and drawing, at most ``sizingSlice``.
-    private func sizingBudget(_ link: CADisplayLink, now: CFTimeInterval) -> CFTimeInterval {
-        defer { sizingLastFrame = link.timestamp }
-        return Self.sizingBudget(frame: link.timestamp, deadline: link.targetTimestamp,
-                                 previousFrame: sizingLastFrame, now: now)
-    }
-
-    /// ``sizingBudget(_:now:)`` for a frame that began at `frame` and is due at `deadline`, the frame
-    /// before having begun at `previousFrame` (0: none), `now` into it.
+    /// The time a frame that began at `frame` and is due at `deadline` can spare for sizing ahead,
+    /// `now` (after its layout is committed): none when the frame before (begun at `previousFrame`,
+    /// 0: none) ran late (the list is busy, a fling or a big update), else what is left before the
+    /// deadline less ``sizingReserve``, at most ``sizingSlice``.
     static func sizingBudget(frame: CFTimeInterval, deadline: CFTimeInterval, previousFrame: CFTimeInterval,
                              now: CFTimeInterval) -> CFTimeInterval {
         let length = deadline - frame
         guard length > 0 else { return sizingSlice }
         if previousFrame > 0, frame - previousFrame > length * 1.5 { return 0 }
-        return min(sizingSlice, max(0, deadline - now - length / 2))
+        return min(sizingSlice, max(0, deadline - now - sizingReserve))
     }
 
     private func finishSizing(_ sized: Bool) {
@@ -1114,7 +1139,12 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
     /// the height for that value, unless it is kept already.
     private func measureAhead(_ item: Item, width: CGFloat, textSize: UIContentSizeCategory) {
         let table = HeightTable(size: textSize, narrowed: false)
-        if let known = heights[table]?[item.id], known.width == width, known.item == item { return }
+        if let known = heights[table]?[item.id], known.width == width, known.item == item {
+            // Kept already: now recently used, so the move's update finds it still kept.
+            heightClock += 1
+            heights[table]?[item.id]?.used = heightClock
+            return
+        }
         let cell = sizingCell
         let traits = collectionView.traitCollection
         cell.traitOverrides.preferredContentSizeCategory = textSize

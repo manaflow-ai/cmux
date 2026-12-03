@@ -380,7 +380,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// The list neared the window's older or newer end (`end`): the rows past it are read ahead on
     /// that side. The window follows the row being read (``reading(_:)``), which it keeps in its
     /// middle, so it never passes the reader; with no reader in the window (the list hasn't
-    /// reported one), `end` is taken as the reader and the window centers on it. Asking again,
+    /// reported one), `end` is taken as the reader and the window moves toward it, at most the rows
+    /// read ahead (as for a reader that strays, ``reading(_:)``). Asking again,
     /// before or after the rows are back, moves nothing. One move at a time: none while the window
     /// waits on a disk read.
     private func moveWindow(older: Bool, end: Item.ID) {
@@ -766,11 +767,17 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     /// Asks the list to size the rows read ahead (``prepare``) once they have all landed; a move
     /// waiting for them applies when it answers.
     private func prepareAhead() {
+        guard let prepare, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), stageIDs != unsizable,
+              stageIDs.allSatisfy({ staged[$0] != nil }) else { return }
         // One sizing at a time. A live list changes the rows ahead often (a row that moves to the top
         // shifts them by one): the sizing running carries on, and what it sized still counts; the
-        // rows it didn't have are asked for when it answers (the list skips rows it has sized).
-        guard let prepare, sizingRun == nil, !stageIDs.isEmpty, !stageIDs.isSubset(of: prepared), stageIDs != unsizable,
-              stageIDs.allSatisfy({ staged[$0] != nil }) else { return }
+        // rows it didn't have are asked for when it answers (the list skips rows it has sized). One
+        // for rows mostly no longer ahead (a turn, a move that went ahead unsized) is replaced: the
+        // next move's rows would otherwise wait behind it.
+        if sizingRun != nil {
+            let needed = stageIDs.subtracting(prepared)
+            guard preparing.intersection(needed).count * 2 < needed.count else { return }
+        }
         let ids = stageIDs
         preparing = ids
         prepareRun &+= 1
