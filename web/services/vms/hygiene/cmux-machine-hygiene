@@ -117,12 +117,19 @@ is_temp_dir() {
 }
 
 # Tests set CMUX_HYGIENE_SANDBOX to a fresh directory directly inside a real
-# temp directory; home, roots and the temp directory must then all lie
-# inside it. It only narrows what the script may touch.
+# temp directory, or inside a private one (the user's own, mode 0700) that is
+# directly in a real temp directory, so a test's machines need not share it;
+# home, roots and the temp directory must then all lie inside it. It only
+# narrows what the script may touch.
+sandbox_parent_ok() {
+  is_temp_dir "$1" && return 0
+  [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] && is_temp_dir "${1%/*}" &&
+    [ -n "$(find "$1" -maxdepth 0 -perm 700 -print 2>/dev/null)" ]
+}
 sandbox=""
 if [ -n "${CMUX_HYGIENE_SANDBOX:-}" ]; then
   sandbox="$(abs_dir "$CMUX_HYGIENE_SANDBOX")"
-  [ -n "$sandbox" ] && is_temp_dir "${sandbox%/*}" || unsafe sandbox "$CMUX_HYGIENE_SANDBOX"
+  [ -n "$sandbox" ] && sandbox_parent_ok "${sandbox%/*}" || unsafe sandbox "$CMUX_HYGIENE_SANDBOX"
   if [ "$mode" = apply ] && [ "${CMUX_HYGIENE_SANDBOX_APPLY:-}" != 1 ]; then
     echo "--apply under CMUX_HYGIENE_SANDBOX needs CMUX_HYGIENE_SANDBOX_APPLY=1 (tests only)" >&2; exit 2
   fi
