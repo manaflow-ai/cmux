@@ -65,6 +65,8 @@ public struct WorkspaceScreen: View {
     @State private var inNavigationTransition = false
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     /// Dev switch for the grid's pane stacks, read live (no relaunch).
     @AppStorage(CmuxMobilePreferences.Key.devPaneStacks) private var paneStacks = "on"
     #if DEBUG
@@ -93,9 +95,15 @@ public struct WorkspaceScreen: View {
 
     private var source: WorkspaceTabsSource { holder.source(makeSource) }
 
+    private var tabsTheme: TabsKitTheme {
+        var theme = TabsKitTheme.mobile
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
+        return theme
+    }
+
     public var body: some View {
         TabsView(source: source, isShowingOverview: $showsGrid)
-            .tabsKitTheme(.mobile)
+            .tabsKitTheme(tabsTheme)
             .environment(\.tabsKitStacksEnabled, paneStacks != "off")
             .overlay(alignment: .top) {
                 // Select Tabs puts its Close | More where Back is.
