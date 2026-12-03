@@ -189,10 +189,15 @@ import os
         return await withCheckedContinuation { sourceWaiters[id] = $0 }
     }
 
+    /// The one `key: body` pair of a worker line, or nil when the line is not a one-key JSON object.
+    private nonisolated static func decodeLine(_ json: String) -> (key: String, value: Any)? {
+        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1 else { return nil }
+        return line.first
+    }
+
     /// One line of the worker, or `{"gone":{}}` once its channel closed (``CEFPageCaptureLines``).
     func workerSaid(_ json: String) {
-        guard let line = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any], line.count == 1,
-              let first = line.first, let body = first.value as? [String: Any] else { return }
+        guard let first = Self.decodeLine(json), let body = first.value as? [String: Any] else { return }
         switch first.key {
         case "ready":
             guard case .starting(let waiters) = worker else { return }

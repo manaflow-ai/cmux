@@ -25,7 +25,7 @@ public final class CloudFrontedChatNoticeView: NSView, PaneCommitMotionPicture {
         icon.image = NSImage(systemSymbolName: "cloud", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: NSFont.systemFontSize, weight: .regular))
         label.stringValue = message
-        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: .medium)
+        label.font = .systemFont(ofSize: NSFont.systemFontSize, weight: TypeScale.emphasis)
         label.lineBreakMode = .byTruncatingMiddle
         button.bezelStyle = .rounded
         button.controlSize = .small

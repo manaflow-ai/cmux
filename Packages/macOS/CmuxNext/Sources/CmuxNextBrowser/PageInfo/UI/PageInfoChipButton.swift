@@ -98,7 +98,7 @@ final class PageInfoChipButton: NSView, PointerHoverReporting {
     /// The label's font: Chrome's `STYLE_BODY_4_EMPHASIS` (12 px medium, location_bar_view.cc:337-340) with Chrome's
     /// colours, else the bar's own text.
     private var labelFont: NSFont {
-        OmnibarStyle.drawsChromeMaterial ? Typography.system(size: Metrics.scale(12), weight: .medium) : OmnibarStyle.font
+        OmnibarStyle.drawsChromeMaterial ? Typography.system(size: Metrics.scale(12), weight: TypeScale.emphasis) : OmnibarStyle.font
     }
 
     private func apply() {

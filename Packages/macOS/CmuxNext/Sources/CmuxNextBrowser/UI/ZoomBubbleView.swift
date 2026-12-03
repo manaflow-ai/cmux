@@ -265,7 +265,7 @@ final class ZoomResetButton: ClickableButton {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
-    private var titleFont: NSFont { Typography.system(.default, size: ZoomBubbleView.Chrome.fontSize, weight: .medium) }
+    private var titleFont: NSFont { Typography.system(.default, size: ZoomBubbleView.Chrome.fontSize, weight: TypeScale.emphasis) }
 
     /// The title's width at Chrome's font.
     var titleWidth: CGFloat { (title as NSString).size(withAttributes: [.font: titleFont]).width }

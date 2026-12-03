@@ -70,7 +70,7 @@ final class FindBarView: NSView, FindFieldOwner {
         field.usesSingleLineMode = true
         field.cell?.isScrollable = true
         field.cell?.lineBreakMode = .byClipping
-        field.font = Typography.system(.default, size: Chrome.fontSize, weight: .medium)
+        field.font = Typography.system(.default, size: Chrome.fontSize, weight: TypeScale.emphasis)
         field.delegate = self
         addSubview(field)
 
