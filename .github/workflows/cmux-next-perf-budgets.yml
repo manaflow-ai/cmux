@@ -133,8 +133,6 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Set up Bun
@@ -208,7 +206,7 @@ jobs:
           [ "$actual" = "$TIP_SHA" ] || { echo "checkout SHA $actual differs from requested $TIP_SHA" >&2; exit 2; }
           # Deep enough that a tip measured again an hour or two later (the warm-cache case) is still found:
           # feat-cmux-next lands about 50 commits an hour.
-          git fetch --no-recurse-submodules --no-tags --depth=500 origin feat-cmux-next
+          git fetch --no-tags --depth=500 origin feat-cmux-next
           branch_tip="$(git rev-parse FETCH_HEAD)"
           git merge-base --is-ancestor "$actual" "$branch_tip" || { echo "requested SHA is not an ancestor of feat-cmux-next" >&2; exit 2; }
           started="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -361,7 +359,6 @@ jobs:
       step_minutes: ${{ steps.plan.outputs.step_minutes }}
       job_minutes: ${{ steps.plan.outputs.job_minutes }}
       frame_pacing: ${{ steps.plan.outputs.frame_pacing }}
-      harness_parity: ${{ steps.plan.outputs.harness_parity }}
       # The one place the Linux parts' runner label is computed: every linux leg runs on it, and its rows carry it as
       # their host (rows are compared only within one runner class). A part measures the machine it runs on, so it
       # takes a one-job VM of one machine type (cmuxterm-hq runner_pool.py PERF_JIT_LABEL: n2d-standard-8, on-demand,
@@ -655,7 +652,7 @@ jobs:
 
       # The measured commit's own benches; the perf cron script from the branch tip judges them.
       - name: Fetch the perf cron script of the branch tip
-        run: git fetch --no-recurse-submodules --no-tags --depth=1 origin feat-cmux-next && git show FETCH_HEAD:scripts/cmux-next/perf-cron.py > "$RUNNER_TEMP/perf-cron.py"
+        run: git fetch --no-tags --depth=1 origin feat-cmux-next && git show FETCH_HEAD:scripts/cmux-next/perf-cron.py > "$RUNNER_TEMP/perf-cron.py"
 
       - name: The part's benches
         continue-on-error: true
@@ -668,9 +665,6 @@ jobs:
           # The cloud-claim part reads the production Cloud journey's probe.json artifacts (actions: read); no other
           # part gets a token.
           GH_TOKEN: ${{ matrix.part == 'cloud-claim' && github.token || '' }}
-          # Its reads go on with the CI pool Apps once the repo's GITHUB_TOKEN hour is spent (cloud-claim-rows.py
-          # read_tokens): with github.token alone the part stored no rows for over 24 h (cmux#24569, 2026-11-29).
-          PERF_CRON_POOL_TOKENS: ${{ matrix.part == 'cloud-claim' && format('{0} {1}', secrets.CI_POOL_TOKEN_1, secrets.CI_POOL_TOKEN_2) || '' }}
         run: |
           set -uo pipefail
           cp "$RUNNER_TEMP/perf-cron.py" scripts/cmux-next/perf-cron-tip.py
@@ -742,9 +736,7 @@ jobs:
         run: python3 -I scripts/cmux-next/perf-cron.py fetch-result --each --result "$PERF_RESULT" --out "$RUNNER_TEMP/perf-cron-result"
 
       # Each part's artifact into its own directory, perf-cron-linux/perf-cron-linux-<run id>-<part>; a part whose
-      # runner uploaded nothing has none, and the report fails it with why. A tick with one Linux part gets its
-      # files straight in perf-cron-linux/ (the action does not make a directory for a lone match), and the report
-      # reads them there (perf-cron.py linux_result_dir).
+      # runner uploaded nothing has none, and the report fails it with why.
       - name: Download the Linux parts' results
         id: linux-download
         if: ${{ needs.linux.result != 'skipped' }}
@@ -803,17 +795,6 @@ jobs:
           set -euo pipefail
           gh workflow run cmux-next-frame-pacing.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f ref=feat-cmux-next
           echo "Started the frame-pacing bench on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
-
-      # The acpmux harness parity gate (cmux#65869), once a day: it waits in the fleet's exclusive queue on its own.
-      - name: Start the acpmux harness parity gate on feat-cmux-next
-        if: ${{ !cancelled() && needs.plan.outputs.harness_parity == 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          gh workflow run acpmux-harness-parity-nightly.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next
-          echo "Started the acpmux harness parity gate on feat-cmux-next." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Save the state for the next tick
         if: ${{ steps.report.outputs.changed == 'true' }}

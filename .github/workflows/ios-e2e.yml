@@ -218,8 +218,6 @@ jobs:
             workers/iroh-v2
             workers/presence
             scripts/e2e
-          # Cone mode always checks out the repository root's files, the Node pins setup-node
-          # reads below included (tests/test_ci_change_areas.py _pins_a_checkout_has).
           sparse-checkout-cone-mode: true
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md (detector: tests/test_ci_bun_cache_warm.py).
@@ -267,7 +265,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version-22
+          node-version: "22"
 
       # Postgres's image pull runs behind the installs.
       - name: Install dependencies

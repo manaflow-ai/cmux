@@ -48,7 +48,6 @@ enum WorkspaceStructureHandlers {
         registry.bind("workspace.mergeInto", run: { try merge(context, $0) })
         registry.bind("pane.moveToNewWorkspace", run: { try movePane(context, $0, newWindow: false) })
         registry.bind("pane.moveToNewWindow", run: { try movePane(context, $0, newWindow: true) })
-        registry.bindEffect("pane.moveToWorkspace", effect: { movePaneToWorkspace(context, $0) })
     }
 
     // MARK: Duplicate
@@ -216,43 +215,6 @@ enum WorkspaceStructureHandlers {
             return nil
         }
         if !newWindow { services.registry.track(work) }
-    }
-
-    /// Move Pane to Workspace… (Lawrence, Nov 28): the pane, its tabs in order, becomes one pane of the picked workspace (any
-    /// window's), a new column right of its focused column, by the moves a drag makes (terminals keep running). The
-    /// workspace it empties closes (the last-tab rule); Home keeps its panes; machines never mix. A user's run shows the
-    /// pane on the tab it had selected; a CLI or MCP run changes no view.
-    private static func movePaneToWorkspace(_ context: AppActionContext, _ invocation: ActionInvocation) -> ActionEffect {
-        let services = context.services
-        guard let pane = context.daemonPane(invocation), let first = pane.tabs.first else { return .refused(RefusalStrings.noWorkspaceToActOn) }
-        guard let ref = invocation["workspace"]?.targetValue else { return .refused(RefusalStrings.workspaceArgumentRequired) }
-        guard let destination = services.workspace(id: ref.id) else { return .refused(RefusalStrings.noWorkspace(ref.id)) }
-        let daemon = services.daemon(for: pane), source = daemon.store.workspace(containing: pane.handle)
-        guard source !== destination else { return .refused(WorkspaceVerbStrings.paneAlreadyInWorkspace) }
-        if let source, WorkspaceMerge.staysPut(kind: source.kind) { return .refused(RefusalStrings.homeKeepsItsTabs) }
-        guard services.machines.daemon(forWorkspace: destination.id) === daemon else { return .refused(WorkspaceVerbStrings.otherMachine) }
-        // The column opens right of the screen's focused pane, unless that is the chat dock (no column splits off it).
-        let screen = destination.screens.first(where: \.isActive) ?? destination.screens.first
-        guard let anchor = screen?.defaultPane.flatMap({ screen?.pane($0) }).flatMap({ ChatDockRules.isChatDock($0, services: services) ? nil : $0 })
-            ?? ChatDockRules.workspaceDropPane(screen, services: services) else { return .refused(RefusalStrings.workspaceHasNoPane(destination.id)) }
-        let selected = pane.tabs.indices.contains(pane.defaultTabIndex) ? pane.tabs[pane.defaultTabIndex] : first, rest = Array(pane.tabs.dropFirst())
-        let allowed = ActionRunScope.viewChangeAllowed(), transaction = ClientTransactionID.generate()
-        let reveal = TabHandlers.revealer(context, tab: selected, outcome: .workspace(id: destination.id), workspaceID: destination.id)
-        TabMoves.toNewColumn(first, anchor: anchor, afterColumn: daemon.store.scrollingColumn(holding: anchor), services: services, transaction: transaction) { opened in
-            guard opened else { return reveal(false) }
-            // The rest follow once the store holds the new pane (a reply comes before its events), as a merge's tabs do.
-            daemon.whenApplied(transaction) {
-                WorkspaceMerge.moveRest(rest, following: first, services: services) { _ in
-                    reveal(true)
-                    guard allowed, selected !== first else { return }
-                    daemon.whenApplied(.generate()) {
-                        guard let landed = services.locateTab(model: selected)?.1 else { return }
-                        services.paneController(for: landed)?.select(StripTabID(selected.id))
-                    }
-                }
-            }
-        }
-        return .done
     }
 
     /// Moves `tabs` into `workspace` one after another (each move waits for

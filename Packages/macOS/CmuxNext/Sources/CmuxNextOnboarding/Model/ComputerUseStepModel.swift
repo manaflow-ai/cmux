@@ -148,21 +148,6 @@ public final class ComputerUseStepModel {
         helping = pane
     }
 
-    /// The window's Allow of `pane` (the page's button): only with the person's own click behind it
-    /// (``ComputerUsePermissionSource/personGestureNow``). A click a computer-use agent or a script
-    /// posts, or a page call with no input behind it, opens nothing and docks no panel (cmux#65901).
-    public func personAllows(_ pane: ComputerUsePermissionPane) {
-        guard source?.personGestureNow == true else { return }
-        allow(pane)
-    }
-
-    /// Return in the window: ``allowNext()`` with the person's own key behind it, as ``personAllows(_:)``.
-    @discardableResult
-    public func personAllowsNext() -> Bool {
-        guard source?.personGestureNow == true else { return false }
-        return allowNext()
-    }
-
     /// An entry that opens the window at one grant (the palette's Grant actions, Settings' Grant
     /// Access): that grant's Allow, as soon as the grants are known. Nothing happens when it is
     /// already on or no Allow can help (the helper failed or speaks another protocol).
@@ -198,14 +183,6 @@ public final class ComputerUseStepModel {
         guard helping != nil else { return }
         helping = nil
         comebacks += 1
-    }
-
-    /// The drag panel ended by itself: System Settings closed, or never showed a window to dock
-    /// to. The row's Allow is primary again; the window stays where it is (the person may have
-    /// moved on, so nothing comes to the front).
-    public func helperLost(_ pane: ComputerUsePermissionPane) {
-        guard helping == pane else { return }
-        helping = nil
     }
 
     /// The helper app was dropped somewhere: read the grants again, since

@@ -38,18 +38,36 @@ nonisolated extension SidebarWorkspace {
     /// chat's name alone in every mode (Leo: "either you can just directly inherit the thing if
     /// it's only that one agent chat"). A tab named like the workspace is not repeated: automatic
     /// workspace names follow the focused chat's title (cmux#25416), so "Fix login › Fix login"
-    /// would say one name twice. The rule runs in Rust (`sidebar_row_content::title::row_title`).
+    /// would say one name twice.
     public func rowTitle(_ mode: SidebarRowTitleMode, inheritsSingleChat: Bool = false) -> String {
         // A placeholder's empty name draws the loading bar; it gains no crumbs.
-        guard !title.isEmpty, mode != .workspace || inheritsSingleChat else { return title }
-        return titled(mode, inheritsSingleChat)?.title ?? title
+        guard !title.isEmpty else { return title }
+        if inheritsSingleChat, tabs.count == 1, tabs[0].kind.isChat, let chat = Self.named(tabs[0].title) {
+            return chat
+        }
+        guard mode != .workspace else { return title }
+        let focused = focusedTab.flatMap { id in tabs.first { $0.id == id } }
+        let tabTitle = focused.flatMap { Self.named($0.title) }.flatMap { Self.same($0, title) ? nil : $0 }
+        switch mode {
+        case .workspace:
+            return title
+        case .breadcrumb:
+            return tabTitle.map { title + SidebarRowTitleMode.crumb + $0 } ?? title
+        case .focusedTab:
+            return focused.flatMap { Self.named($0.title) } ?? title
+        case .allTabs:
+            // The focused tab first, then the others in pane order; the label cuts the end off.
+            let others = tabs.filter { $0.id != focused?.id }.compactMap { Self.named($0.title) }
+            let shown = ([tabTitle].compactMap { $0 } + others).filter { !Self.same($0, title) }
+            return shown.isEmpty ? title : title + SidebarRowTitleMode.crumb + shown.joined(separator: WorkspaceRowContent.separator)
+        }
     }
 
     /// What VoiceOver reads for the row's name: a name without the workspace (the focused tab
     /// alone, an inherited chat name) still says its workspace first.
     public func spokenRowTitle(_ mode: SidebarRowTitleMode, inheritsSingleChat: Bool = false) -> String {
-        guard !title.isEmpty, mode != .workspace || inheritsSingleChat else { return title }
-        return titled(mode, inheritsSingleChat)?.spoken ?? title
+        let shown = rowTitle(mode, inheritsSingleChat: inheritsSingleChat)
+        return namesWorkspace(shown) ? shown : title + SidebarRowTitleMode.crumb + shown
     }
 
     /// `shown` (a `rowTitle`) says the workspace's name: it is the name, or the name's breadcrumb.
@@ -58,19 +76,13 @@ nonisolated extension SidebarWorkspace {
         shown == title || shown.hasPrefix(title + SidebarRowTitleMode.crumb)
     }
 
-    private struct TitleWire: Encodable {
-        struct Tab: Encodable { var id: String, title: String, chat: Bool }
-        let op = "row_title"
-        var mode: String, title: String, tabs: [Tab], focused: String?, inherits_single_chat: Bool
+    private static func named(_ title: String) -> String? {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
     }
 
-    private struct Titled: Decodable { var title: String, spoken: String }
-
-    private func titled(_ mode: SidebarRowTitleMode, _ inherits: Bool) -> Titled? {
-        let tabs = tabs.map { TitleWire.Tab(id: $0.id.rawValue, title: $0.title, chat: $0.kind.isChat) }
-        let request = TitleWire(mode: mode.rawValue, title: title, tabs: tabs, focused: focusedTab?.rawValue,
-                                inherits_single_chat: inherits)
-        return RowContentFFI.call(request, as: Titled.self)
+    private static func same(_ a: String, _ b: String) -> Bool {
+        a.compare(b.trimmingCharacters(in: .whitespacesAndNewlines), options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 }
 

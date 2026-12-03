@@ -18,10 +18,6 @@ on:
       - "cmux-tui/crates/cmux-vmd/**"
       - "scripts/cmux-vmd/**"
       - ".github/workflows/cmux-vmd-host-artifacts.yml"
-      # The publish job runs these; a fix to one (#67615) never re-ran this workflow, so its red stood.
-      - "scripts/ci/r2-ephemeral-token.py"
-      - "scripts/ci/r2-presign.py"
-      - "scripts/ci/apt-retry.sh"
   workflow_dispatch:
     inputs:
       rootfs_key:
@@ -83,31 +79,26 @@ jobs:
     needs: build
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 60
-    if: github.ref == 'refs/heads/feat-cmux-next'
-    # No long-lived key can write cmux-fleet-artifacts: environment `artifacts` only reads it and every PUT got 403
-    # AccessDenied (runs 46080559314..46149382746, 2026-11-27/28). billing-e2e mints an expiring token with Object
-    # Read and Write on that bucket only (scripts/ci/r2-ephemeral-token.py), revoked when the job ends.
-    environment: billing-e2e
+    # The R2 key that reaches cmux-fleet-artifacts (storage-maintenance.yml's census reads it with this one). Not
+    # cmux-next-vm-image-dev: its key gets 403 AccessDenied writing this bucket (every roll's qcow2 job, 2026-11-27).
+    environment:
+      name: artifacts
+      deployment: ${{ github.ref == 'refs/heads/feat-cmux-next' }}
     permissions:
       contents: read
       actions: read
     env:
       OUT: ${{ github.workspace }}/vmd-host-out
       WORK: ${{ github.workspace }}/vmd-host-work
+      AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+      AWS_DEFAULT_REGION: auto
+      R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
       R2_BUCKET: cmux-fleet-artifacts
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-
-      - name: Mint an expiring R2 token for cmux-fleet-artifacts
-        id: r2
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
-        run: |
-          python3 scripts/ci/r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts --ttl-minutes 90 \
-            --name "cmux-vmd-host-artifacts-run-$GITHUB_RUN_ID" --probe-key cmux-vmd/probe
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
@@ -151,7 +142,7 @@ jobs:
                      done)
           fi
           if ! [[ "$key" =~ ^cmux-vm-image/[A-Za-z0-9._-]+/rootfs\.tar\.zst$ ]]; then
-            # A roll whose qcow2 export failed records no tarball.
+            # Every roll's qcow2 export fails today (R2 403 on cmux-fleet-artifacts), so none has a tarball yet.
             echo "::warning title=cmux-vmd host artifacts::no rolled rootfs.tar.zst found (key '$key'); publishing without the image"
             exit 0
           fi
@@ -172,14 +163,6 @@ jobs:
       - name: Publish
         run: bash scripts/cmux-vmd/host-artifacts.sh publish --out "$OUT" --rev "${GITHUB_SHA::12}-${GITHUB_RUN_ID}"
 
-      - name: Revoke the R2 token
-        if: always() && steps.r2.outputs.token_id != ''
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
-          TOKEN_ID: ${{ steps.r2.outputs.token_id }}
-        run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
-
       - name: Upload the manifest
         if: ${{ always() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -189,4 +172,3 @@ jobs:
             vmd-host-out/manifest.json
             vmd-host-out/latest.json
           if-no-files-found: ignore
-          retention-days: 3

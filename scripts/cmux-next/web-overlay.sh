@@ -158,13 +158,6 @@ PY
 
 json_string() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
 
-# Copies the folder $1 to $2: an APFS clone on a Mac (cp -c, no file data copied), else a plain copy.
-copy_tree() {
-  if [[ "$(uname)" == Darwin ]] && cp -cR "$1" "$2" 2>/dev/null; then return 0; fi
-  rm -rf "$2"
-  cp -R "$1" "$2"
-}
-
 # Installs the bundles in $1 (agent pane), $2 (pages) and $3 (webviews app); $4 is their commit.
 install_dirs() {
   local pane="$1" pages="$2" app="$3" source_commit="$4"
@@ -174,9 +167,9 @@ install_dirs() {
   gen="$overlay/.gen-$stamp"
   mkdir -p "$gen"
   local installed=()
-  if [[ -f "$pane/index.html" ]]; then copy_tree "$pane" "$gen/agent-pane"; installed+=(agent-pane); fi
-  if [[ -d "$pages" ]]; then copy_tree "$pages" "$gen/pages"; installed+=(pages); fi
-  if [[ -d "$app" ]]; then copy_tree "$app" "$gen/webviews-app"; installed+=(webviews-app); fi
+  if [[ -f "$pane/index.html" ]]; then cp -R "$pane" "$gen/agent-pane"; installed+=(agent-pane); fi
+  if [[ -d "$pages" ]]; then cp -R "$pages" "$gen/pages"; installed+=(pages); fi
+  if [[ -d "$app" ]]; then cp -R "$app" "$gen/webviews-app"; installed+=(webviews-app); fi
   if [[ ${#installed[@]} -eq 0 ]]; then
     rm -rf "$gen"
     echo "no web bundles in $pane, $pages or $app" >&2
@@ -710,7 +703,7 @@ PY
     remote=origin tree="$state/follow" repo="$ROOT"
     # Fetch into the repo that owns the checkout, which another clone may have made.
     [[ -e "$tree/.git" ]] && repo="$tree"
-    git -C "$repo" fetch --no-recurse-submodules -q "$remote" "refs/pull/$pr/head"
+    git -C "$repo" fetch -q "$remote" "refs/pull/$pr/head"
     head="$(git -C "$repo" rev-parse FETCH_HEAD)"
     # The dev server runs the head's own code (its Vite config and dev-server plugins) on this Mac.
     # A branch of the repo needs push access; a fork's head is anyone's code, so it needs --fork

@@ -16,58 +16,8 @@ shift
 [[ "${1:-}" == "--" ]] && shift
 (( $# > 0 )) || { echo "usage: new_red_only.sh NAME -- CMD [ARG...]" >&2; exit 2; }
 
-# A base red no longer excuses the change whole. When the base is red too, the change fails if its output names a
-# failure the base's output lacks (red_lines below: normalized, compared as a multiset, so a moved line, a new timing,
-# a different temp dir or a changed count is not a new failure, and a second copy of a line is). Why: the base had 3
-# to 6 UI text budget reds at the parent of each of five PRs that each added one more (c7374503966e, 2ec030cb2a94,
-# a20c15dcae36, 9c65bc3ae7fe, 458bd5974a65); the whole-check exit read "red on the base too" and passed all five.
-#
-# NEW_RED_ONLY_EXIT_ONLY="reason" (optional, the reason is required): compare the exit status only, the old
-# behaviour, for a check whose output cannot be compared. tests/test_new_red_only.py lists each such step from
-# ci/steps.toml and fails when one has no reason, so none is opted out unseen.
-# red_lines FILE ROOT: the failure lines of one run's output, one per line, normalized. In order of preference:
-#  1. structured: lines "red: path: key" (a checker prints one per failure; the key is the identity);
-#  2. test ids: unittest "FAIL: test (mod.Class)" / "ERROR: ...", pytest "FAILED path::test", TAP "not ok N name";
-#  3. otherwise every output line (digits masked, so a count is not an identity).
-# Normalized away: colors, the checkout's path (ROOT and the working directory), temp dirs, line:column numbers,
-# "line N", durations, addresses, long hex ids.
-masknum() { sed -E 's/[0-9]+/N/g'; }
-red_lines() {
-  local f="$1" root="$2" pick mask=cat
-  if grep -q -E '^red: ' "$f"; then
-    pick() { grep -E '^red: ' "$f" | sed -E 's/^red: //'; }
-  elif grep -q -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+' "$f"; then
-    pick() { grep -E '^(FAIL|ERROR): |^(FAILED|ERROR) [^ ]+::|^not ok [0-9]+' "$f" | sed -E 's/^not ok [0-9]+ -? ?/not ok /; s/^((FAILED|ERROR) [^ ]+::[^ ]+) - .*/\1/'; }
-  else
-    mask=masknum
-    pick() { grep -v -E '^[[:space:]]*$|^(-+|=+)$|^Ran [0-9]+ test|^OK( |$)|^---|^::(warning|notice)' "$f"; }
-  fi
-  pick | sed -E \
-    -e $'s/\\x1b\\[[0-9;]*[A-Za-z]//g' \
-    -e "s#${root//#/\\#}#<root>#g" -e "s#${PWD//#/\\#}#<root>#g" \
-    -e 's#(/tmp|/var/folders/[^ ]*/T|/private/tmp)/[^ :"]*#<tmp>#g' \
-    -e 's#[^ :"]*(new-red-only|tmp)\.[A-Za-z0-9]{6}[^ :"]*#<tmp>#g' \
-    -e 's/:[0-9]+(:[0-9]+)?/:N/g; s/(line|lines|col|column) [0-9]+/\1 N/g' \
-    -e 's/[0-9]+(\.[0-9]+)? ?(ms|s|sec|secs|seconds|minutes)([^A-Za-z]|$)/<t>\3/g; s/in [0-9.]+s/in <t>/g' \
-    -e 's/0x[0-9a-fA-F]+/<addr>/g; s/[0-9a-f]{12,40}/<sha>/g' | $mask | sort
-}
-
-# new_reds HEAD_OUT BASE_ROOT BASE_OUT: the failure lines (with how many more times than the base) the head's output
-# has beyond the base's.
-new_reds() {
-  local h b
-  h="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-h.XXXXXX")"
-  b="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-b.XXXXXX")"
-  red_lines "$1" "$PWD" > "$h"
-  red_lines "$3" "$2" > "$b"
-  awk 'NR==FNR { have[$0]++; next } { if (seen[$0]++ >= have[$0]) print "  " $0 }' "$b" "$h"
-  rm -f "$h" "$b"
-}
-
-out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-out.XXXXXX")"
-trap 'rm -f "$out" "${base_out:-}"' EXIT
-"$@" 2>&1 | tee "$out"
-rc=${PIPESTATUS[0]}
+"$@"
+rc=$?
 (( rc == 0 )) && exit 0
 
 base="$(git rev-parse -q --verify 'HEAD^1^{commit}' 2>/dev/null || true)"
@@ -76,28 +26,17 @@ if [[ -z "$base" ]]; then
   exit "$rc"
 fi
 tree="$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only.XXXXXX")"
-cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; rm -f "$out" "${base_out:-}"; }
+cleanup() { git worktree remove --force "$tree" >/dev/null 2>&1 || true; }
 trap cleanup EXIT
 if ! git worktree add --detach "$tree" "$base" >/dev/null 2>&1; then
   echo "::error title=$name::red (exit $rc); the base $base could not be checked out to compare"
   exit "$rc"
 fi
 echo "--- $name is red here (exit $rc); the same check on the base ${base:0:12}:"
-base_out="$(mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/new-red-only-base.XXXXXX")"
-( cd "$tree" && "$@" ) 2>&1 | tee "$base_out"
-base_rc=${PIPESTATUS[0]}
-if (( base_rc != 0 )) && [[ -n "${NEW_RED_ONLY_EXIT_ONLY:-}" ]]; then
-  echo "::notice title=$name::compared by exit status only: $NEW_RED_ONLY_EXIT_ONLY"
-elif (( base_rc != 0 )); then
-  added="$(new_reds "$out" "$tree" "$base_out")"
-  if [[ -n "$added" ]]; then
-    echo "::error title=$name::the base ${base:0:12} is red on this check, and this change adds failures the base lacks:"
-    echo "$added"
-    exit "$rc"
-  fi
-fi
+( cd "$tree" && "$@" )
+base_rc=$?
 if (( base_rc != 0 )); then
-  echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. No failure line of this output is new against the base output."
+  echo "::warning title=$name (red on the base too)::the base ${base:0:12} is red on this check already (exit $base_rc); its fix lands on feat-cmux-next, not in this pull request. Compare the two outputs above for a red this change adds."
   exit 0
 fi
 echo "::error title=$name::this change turns the check red: the base ${base:0:12} passes it, the merge fails (exit $rc); see the first output above"

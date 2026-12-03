@@ -13,7 +13,7 @@ run-name: ${{ inputs.signin_pubkey != '' && format('DEV sign-in session {0}', in
 # proof-staging runs in cmux-next-vm-image-dev (the staging agent account) and proof-prod in
 # cmux-next-cloud-journey (the production agent account). Each writes its pair to a 0600 file that an
 # always() step removes; no secret passes between jobs. The verdict job passes only when both pass. build
-# picks the staging half's app: published pins one NEXT DEV release zip (its sha256, downloaded in the
+# picks the staging half's app: published pins one NEXT DEV release asset (id and sha256, resolved in the
 # first job, no secret); tagged builds this commit in proof-staging. The production half always runs the
 # published, signed cmux NIGHTLY: production refuses a dev build's space (403 build_space.not_allowed,
 # #55002), so a dev build can no longer reach it. Manual dispatch on feat-cmux-next only.
@@ -260,37 +260,56 @@ jobs:
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 10
     outputs:
+      asset_id: ${{ steps.asset.outputs.asset_id }}
       asset_sha256: ${{ steps.asset.outputs.asset_sha256 }}
     steps:
-      # The zip comes from the public release download URL, not the REST API: the 11-29 02:10Z
-      # published proofs (runs 46214572389, 46214575449) found the installation budget spent, and
-      # waiting out its reset (2669s) ran past this job's bound. The download URL spends no REST
-      # budget. The pin is this run's own sha256 of the bytes it kept, so both proof jobs install
-      # the same app; they still check the bundle id and the signature before running it.
-      - name: Download and pin the published NEXT DEV zip
+      - name: Checkout the gh rate-limit wrapper
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            scripts/ci/gh_budget_wait.sh
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
+      # Every later gh call waits out an installation rate limit instead of failing the
+      # job: the 11-28 15:25Z nightly proofs (runs 46159770421, 46159770643) both died
+      # here on one "API rate limit exceeded for installation" read of the release.
+      - name: Make gh wait out a rate limit
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
+
+      - name: Resolve the published NEXT DEV release asset
         id: asset
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/published"
           mkdir -p "$dir"
-          url="https://github.com/$GITHUB_REPOSITORY/releases/download/cmux-next-dev/cmux-NEXT-DEV.zip"
-          # cmux-next-dev-daily.yml republishes the zip with --clobber every few minutes, so one read
-          # can meet the moment the asset is gone (404) or a cut-off body: read it again, up to 5 times.
-          for attempt in 1 2 3 4 5; do
+          # A republish can replace the asset between this read and its download: read it again, up to 3 times.
+          for attempt in 1 2 3; do
+            row="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/cmux-next-dev" \
+              --jq '[.assets[] | select(.name == "cmux-NEXT-DEV.zip")][0] | "\(.id) \(.digest // "")"')"
+            id="${row%% *}"
+            digest="${row#* }"
+            case "$id" in ''|null|*[!0-9]*) echo "::error::the cmux-next-dev release has no cmux-NEXT-DEV.zip"; exit 1;; esac
+            sha="${digest#sha256:}"
+            case "$sha" in *[!0-9a-f]*|'') echo "::error::the release asset has no sha256 digest to pin"; exit 1;; esac
+            if [ "${#sha}" -ne 64 ]; then echo "::error::the release asset digest is not a sha256"; exit 1; fi
             rm -f "$dir/app.zip"
-            if curl -fsSL --max-time 300 -o "$dir/app.zip" "$url" \
-               && python3 -I -m zipfile -t "$dir/app.zip" > /dev/null; then
+            # gh (the wrapper above), not curl: the asset read spends the same budget and waits it out too.
+            if gh api -H "Accept: application/octet-stream" \
+                 "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$dir/app.zip" \
+               && echo "$sha  $dir/app.zip" | sha256sum -c -; then
               break
             fi
-            if [ "$attempt" -eq 5 ]; then
-              echo "::error::cmux-NEXT-DEV.zip could not be downloaded whole from $url after 5 reads"; exit 1
+            if [ "$attempt" -eq 3 ]; then
+              echo "::error::cmux-NEXT-DEV.zip asset $id could not be downloaded at its pinned sha256 after 3 reads"; exit 1
             fi
-            echo "the release zip was missing or cut off; reading it again ($attempt/5)"
-            sleep $((attempt * 10))
+            echo "asset $id was replaced or unreadable; reading the release again ($attempt/3)"
           done
-          sha="$(sha256sum "$dir/app.zip" | cut -d' ' -f1)"
+          echo "asset_id=$id" >> "$GITHUB_OUTPUT"
           echo "asset_sha256=$sha" >> "$GITHUB_OUTPUT"
-          echo "Pinned cmux-NEXT-DEV.zip sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
+          echo "Pinned cmux-NEXT-DEV.zip asset $id sha256:$sha" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Keep the pinned NEXT DEV zip for the proof jobs
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -298,7 +317,7 @@ jobs:
           name: cloud-chat-proof-published-app
           path: ${{ runner.temp }}/published/app.zip
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 1
 
   flow:
     # github-connect and cloud-first-chat use the journey environment. One flow file (scripts/cmux-next/flows/<flow>.json) through
@@ -644,33 +663,22 @@ jobs:
       # Same toolchain as reload-build.yml: the webviews `vp build` runs on node,
       # and check-webviews-bun-version.sh refuses a bun older than the
       # webviews/package.json devEngines pin, which stopped run 41798237731.
-      # TOOLCHAIN_R2_ALL: this job runs on the self-hosted nightly Macs, which the
-      # restore skips by default; without it Setup Node read GitHub's version
-      # manifest and the installation's hourly limit refused it (runs
-      # 46236449453 and 46245954782 on 2026-11-29), as backend.yml already guards.
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: env.CMUX_PROOF_BUILD != 'published'
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
-      # Node comes from the runner's tool cache, else nodejs.org (scripts/ci/ensure-setup-node.sh: sha256 checked, curl
-      # bounded), not actions/setup-node: its node-versions manifest is a GitHub API call, and when the installation's
-      # REST budget ran out ("API rate limit exceeded for installation", run 46245954782, 2026-11-29) setup-node failed
-      # the staging proof before it built anything, while the runner's tool cache held node 24.22.1.
       - name: Setup Node
         if: env.CMUX_PROOF_BUILD != 'published'
-        timeout-minutes: 3
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/ensure-setup-node.sh" "$(tr -d '[:space:]' < .node-version)"
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: "24.22.1"
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: env.CMUX_PROOF_BUILD != 'published'
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -894,12 +902,6 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
           # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
           CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
@@ -1000,12 +1002,6 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-staging"
@@ -1014,7 +1010,7 @@ jobs:
           [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
           python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-staging" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend staging --expected-api-origin https://cloud-api-staging.cmux.dev \
-            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" "${projection[@]}" || status=$?
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
@@ -1219,12 +1215,6 @@ jobs:
           PROOF_AGENT: ${{ inputs.agent }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
           # A Codex chat's login, imported as the chatgpt-plan connection Cloud serves codex from (codex_chatgpt_import.py).
           CODEX_AUTH_JSON: ${{ inputs.agent == 'codex' && secrets.CODEX_AUTH_JSON || '' }}
           PROOF_FROM_FOLDER: ${{ inputs.empty_folder && '--empty-folder' || inputs.from_folder && '--from-folder' || '' }}
@@ -1264,12 +1254,6 @@ jobs:
           PROJECTION_KINDS: ${{ inputs.projection_kinds }}
           # The agent test account's Claude login, cached for the run's own app only (--cache-claude-login).
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # The journey's login pool, asked first (claude_login_cache.pick): the shared login above hit its limit
-          # mid-turn in run 46236449453 (start-chat "API Error 429 rate limit" on staging and prod).
-          CMUX_JOURNEY_CLAUDE_OAUTH_POOL: ${{ secrets.CMUX_JOURNEY_CLAUDE_OAUTH_POOL }}
-          # The journey's own login, next (cloud-journey-prod's first choice): run 46252005432's prod job had no pool,
-          # only the shared login, spent (429). Empty where the environment has none.
-          CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CMUX_JOURNEY_CLAUDE_CODE_OAUTH_TOKEN }}
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/cloud-chat-proof/matrix-prod"
@@ -1278,7 +1262,7 @@ jobs:
           [ "$PROJECTION_KINDS" = true ] && projection+=(--projection-kinds)
           python3 -I scripts/cmux-next/cloud-chat-matrix.py --app "$CMUX_PROOF_APP" --tag "cwm-$GITHUB_RUN_ID-prod" --only "$MATRIX_ONLY" \
             --agents "$PROOF_AGENT" --cloud-backend prod --expected-api-origin https://cloud-api.cmux.dev \
-            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" ${projection[@]+"${projection[@]}"} || status=$?
+            --credentials-file "$CMUX_PROOF_CREDENTIALS" --grant-claude-login --cache-claude-login --login pass --out "$out" "${projection[@]}" || status=$?
           [ -s "$out/matrix.md" ] && cat "$out/matrix.md" >> "$GITHUB_STEP_SUMMARY"
           exit "$status"
 

@@ -58,7 +58,7 @@ jobs:
             echo "workflow_dispatch version must match stable X.Y.Z (no prerelease)" >&2
             exit 1
           }
-          git fetch --no-recurse-submodules --force origin main --tags
+          git fetch --force origin main --tags
           tag="cmux-tui-v$DISPATCH_VERSION"
           expected_ref="refs/tags/$tag"
           if [[ "$GITHUB_REF" != "$expected_ref" ]]; then
@@ -185,25 +185,15 @@ jobs:
             --archive dist/npm-packages.tar.gz \
             --out dist
 
-      # setup-node reads node-version-file from the workspace, whose root is another commit
-      # here (or nothing): read the pins (.node-version*) of this workflow's own commit.
-      - name: Check out the Node pins
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-        with:
-          persist-credentials: false
-          ref: ${{ github.sha }}
-          path: .build/node-pin
-          sparse-checkout: /.node-version*
-          sparse-checkout-cone-mode: false
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 22.23.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .build/node-pin/.node-version-22)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 22.23.4 || true
 
       - name: Set up Node.js
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .build/node-pin/.node-version-22
+          node-version: "22.23.4"
           registry-url: https://registry.npmjs.org
 
       - name: Install npm with OIDC support

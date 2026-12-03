@@ -22,7 +22,7 @@ on:
         type: string
         default: ""
       only:
-        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict), or ios-macos (that leg alone). Empty: every job."
+        description: "The one job id to run (a bisect probe): ios (the picker and both legs: ios-kit reads the macOS leg's verdict). Empty: every job."
         type: string
         default: ""
       base:
@@ -132,8 +132,6 @@ jobs:
     # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
     env:
       CI_RUN_ALONE_ON_RED: "1"
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
     needs: [ios-runner]
     if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || fromJSON(github.run_attempt > 1 && needs.ios-runner.outputs.retry_runs_on || needs.ios-runner.outputs.runs_on) }}
@@ -261,8 +259,7 @@ jobs:
   # this job's name (a caller's `<suite> / ios macos` too).
   ios-macos:
     name: ios macos
-    # Why: a probe of a red `ios macos` (only ios-macos) runs this job alone, not the simulator leg too.
-    if: ${{ (inputs.only == '' || inputs.only == 'ios' || inputs.only == 'ios-macos') && github.repository == 'manaflow-ai/cmux' }}
+    if: ${{ (inputs.only == '' || inputs.only == 'ios') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'macos-26' || vars.CI_BLACKSMITH_MACOS == 'on' && fromJSON(vars.RUNNER_POOLS).macos_26 || vars.CI_OVERFLOW_MAC || 'cmux-mac' }}
     # pr-pipeline.yml's bound for the same job.
     timeout-minutes: 70
@@ -271,8 +268,6 @@ jobs:
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
       id-token: write
     env:
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
       CMUX_CI_XCODE_APP: ${{ vars.CMUX_CI_XCODE_APP_MACOS_26 }}
       CMUX_CI_REQUIRED_MACOS_SDK_MAJOR: "26"
     steps:

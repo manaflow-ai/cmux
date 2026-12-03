@@ -13,9 +13,6 @@ python3 -c 'import tomllib' 2>/dev/null || { echo "SKIP: python3 has no tomllib"
 mkdir -p "$TMP/bin"
 cat >"$TMP/bin/cargo" <<STUB
 #!/bin/bash
-# rust-workspaces.py's probes, unrecorded: no nextest here (so the tests are plain cargo test), metadata says nothing.
-[[ "\$1 \$2" != "nextest --version" ]] || exit 1
-[[ "\$1" != metadata ]] || exit 0
 echo "cargo \$(basename "\$PWD") \${CARGO_TARGET_DIR:-unset} \$*" >> "$TMP/calls"
 [[ "\${CARGO_RED:-}" != "\$1" ]]
 STUB
@@ -113,8 +110,6 @@ rm -f "$TMP/calls"
 mkdir -p "$TMP/toolchain"
 cat >"$TMP/toolchain/cargo" <<STUB
 #!/bin/bash
-[[ "\$1 \$2" != "nextest --version" ]] || exit 1
-[[ "\$1" != metadata ]] || exit 0
 echo "toolchain-cargo \$(basename "\$PWD") \$*" >> "$TMP/calls"
 STUB
 chmod +x "$TMP/toolchain/cargo"
@@ -287,7 +282,7 @@ git -C "$O" checkout -q -; for i in $(seq 1 20); do oc "base $i"; done
 tip=$(git -C "$O" rev-parse HEAD)
 P="$TMP/pool"
 git_fixture_init "$P" && git -C "$P" remote add origin "file://$O"
-git -C "$P" fetch --no-recurse-submodules -q --no-tags --depth=1 origin "$head" && git -C "$P" checkout -q --detach FETCH_HEAD
+git -C "$P" fetch -q --no-tags --depth=1 origin "$head" && git -C "$P" checkout -q --detach FETCH_HEAD
 ARGS=(react-doctor "$tip")
 out=$( (cd "$P" && env -i PATH="$TMP/bin:/usr/bin:/bin" HOME="$TMP" CMUX_CI_STEP_KEY=k /bin/bash "$SCRIPT" "${ARGS[@]}") 2>&1) || true
 grep -q "^base: $fork$" <<<"$out" || fail "a depth-1 HEAD must be compared with its merge base $fork, not the tip $tip: $out"

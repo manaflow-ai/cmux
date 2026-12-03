@@ -56,8 +56,6 @@ on:
       - "cmux-tui/crates/acpmux-client/**"
       - "cmux-tui/crates/acpmux-list-types/**"
       - "cmux-tui/crates/cmux-app-ffi/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/crates/cmux-action-catalog/**"
       - "cmux-tui/crates/cmux-agent-pane-policy/**"
       - "cmux-tui/crates/cmux-background-ready/**"
@@ -71,7 +69,6 @@ on:
       - "cmux-tui/crates/cmux-cloud-start-core/**"
       - "cmux-tui/crates/cmux-tab-discard/**"
       - "cmux-tui/crates/cmux-browser-rules/**"
-      - "cmux-tui/crates/cmux-app-closed-tabs/**"
       - "cmux-tui/crates/cmux-app-workspace-creation/**"
       - "cmux-tui/crates/cmux-cloud-tasks/**"
       - "cmux-tui/crates/cmux-config/**"
@@ -87,7 +84,6 @@ on:
       - "cmux-tui/crates/cmux-chat-markdown/**"
       - "cmux-tui/crates/cmux-acpmux-remote-wire/**"
       - "cmux-tui/crates/cmux-screenshots/**"
-      - "cmux-tui/crates/cmux-screen-stream/**"
       - "cmux-tui/crates/cmux-focus-core/**"
       - "cmux-tui/crates/cmux-imessage/**"
       - "cmux-tui/crates/cmux-keymap/**"
@@ -111,8 +107,6 @@ on:
       - "cmux-tui/crates/cmux-rd-ffi/**"
       - "cmux-tui/crates/cmux-sdk-ffi/**"
       - "cmux-tui/crates/cmux-sign-clone-sweep/**"
-      - "cmux-tui/crates/cmux-app-feed/**"
-      - "cmux-tui/crates/cmux-feed-push-core/**"
       - "cmux-tui/bindings/rust/**"
       - "cmux-tui/crates/cmux-remote-browser/**"
       - "cmux-tui/crates/cmux-tasks-core/**"
@@ -428,8 +422,8 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          git fetch --no-recurse-submodules --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
-          git fetch --no-recurse-submodules --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
+          git fetch --quiet --tags origin 'refs/tags/cmux-app-ffi-*:refs/tags/cmux-app-ffi-*' || true
+          git fetch --quiet origin "+refs/heads/${DEFAULT_BRANCH}:refs/remotes/origin/${DEFAULT_BRANCH}" || true
           changed=false
           differs() { # $1 = label, $2 = base commit or empty
             if [[ -z "$2" ]] || ! git cat-file -e "$2^{commit}" 2>/dev/null; then
@@ -542,7 +536,7 @@ jobs:
         with:
           name: CCmuxAppFFI.xcframework
           # A universal run's artifact is what a stable release downloads; it publishes no release to keep it.
-          retention-days: 3
+          retention-days: ${{ inputs.universal && 30 || 7 }}
           path: ${{ runner.temp }}/dist/*
           if-no-files-found: error
 
@@ -700,15 +694,14 @@ jobs:
           report="$RUNNER_TEMP/macos-cross-parity.txt"
           mac="$RUNNER_TEMP/macos-cross/mac/CCmuxAppFFI.xcframework/$FFI_SLICE"
           ./scripts/ci/macos-cross.sh parity-ffi "$RUNNER_TEMP/macos-cross/mac/libcmux_app_ffi-prelinked.a" > "$report" 2>&1 || status=1
-          # Every header the Mac build packs (its own list: a copy here drifted).
-          while IFS= read -r h; do
-            h="${h#"$GITHUB_WORKSPACE/"}"
+          # The headers the app imports come straight from the crates.
+          for h in cmux-tui/crates/cmux-rd-ffi/include/cmux_rd_ffi.h:CCmuxRdFFI cmux-tui/crates/cmux-layout-reducer-ffi/include/cmux_layout_reducer_ffi.h:CCmuxLayoutReducerFFI cmux-tui/crates/cmux-palette-ranker/include/cmux_palette_ranker.h:CCmuxPaletteRankerFFI; do
             if cmp -s "${h%%:*}" "$mac/Headers/${h##*:}/$(basename "${h%%:*}")"; then
               echo "PASS header ${h##*:}/$(basename "${h%%:*}")" >> "$report"
             else
               echo "FAIL header ${h##*:}/$(basename "${h%%:*}") differs from the crate" >> "$report"; status=1
             fi
-          done < <(./scripts/cmux-next/build-app-ffi.sh --list-headers)
+          done
           cat "$report"
           {
             echo "### macOS cross-compile shadow (app FFI): ${GITHUB_SHA}"

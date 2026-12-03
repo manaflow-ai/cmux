@@ -37,11 +37,6 @@ PKG_A_ARTIFACTS = json.dumps({"reason": "compiler-artifact", "package_id": "path
 FAKE_CARGO = """#!/usr/bin/env bash
 if [[ "$1" == metadata ]]; then
   [[ -n "${METADATA_FAILS:-}" ]] && { echo "error: failed to parse manifest" >&2; exit 101; }
-  if [[ " $* " == *" --locked "* ]]; then
-    printf 'metadata --locked\\n' >> "$METADATA_LOG"
-    [[ -n "${STALE_LOCK:-}" ]] && { echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2; exit 101; }
-    exit 0
-  fi
   cat "$CARGO_METADATA"
   exit
 fi
@@ -185,8 +180,7 @@ class ClippyChangedTests(unittest.TestCase):
         self.kinds = {"cmux-root": ["bin"]}
         self.ratchet_log = self.tmp / "ratchet.log"
         self.env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "CARGO_LOG": str(self.log),
-                    "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log),
-                    "METADATA_LOG": str(self.tmp / "metadata-locked.log")}
+                    "CARGO_METADATA": str(self.metadata), "RATCHET_LOG": str(self.ratchet_log)}
 
     def write_metadata(self) -> None:
         """`cargo metadata --no-deps` for the members and path dependencies the test declares."""
@@ -488,25 +482,9 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertIn("::error title=cmux-tui clippy::clippy found compile errors in pkg-a, pkg-c", result.stdout)
         self.assertIn("(pkg-a, pkg-c): FAIL; not linted (red on the base): pkg-d", result.stdout)
 
-    def test_an_older_verdict_holds_while_its_red_files_are_unchanged(self) -> None:
-        # 2026-11-29: cmux-tui-lib's inputs moved ~30 times an hour, so the exact-input match never held and one
-        # base red failed 109 of 147 clippy-changed steps after ~580 s each.
-        verdict = self.record_verdict("crates/d/src/lib.rs")
-        row = json.loads(verdict.read_text())["red"]["pkg-d"]
-        self.assertEqual(row["file_oids"], {"cmux-tui/crates/d/src/lib.rs":
-                                            self.git("rev-parse", "HEAD:cmux-tui/crates/d/src/lib.rs").strip()})
-        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
-        self.change("cmux-tui/crates/d/tests/it.rs", "#[test]\nfn t2() {}\n")  # and pkg-d itself, elsewhere
-        base = self.head()
-        self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
-        result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [["clippy", "--locked", "--keep-going", "-p", "pkg-a", "-p", "pkg-c", *LINT]])
-        self.assertIn("its red files did not, so it is red there too", result.stdout)
-
     def test_an_older_verdict_whose_inputs_changed_since_is_not_trusted(self) -> None:
         verdict = self.record_verdict("crates/d/src/lib.rs")
-        self.change("cmux-tui/crates/d/src/lib.rs", "pub fn fixed() {}\n")  # the red file itself moves on the base
+        self.change("cmux-tui/crates/c/src/lib.rs")  # pkg-d's path dependency moves on the base
         base = self.head()
         self.change("cmux-tui/crates/a/tests/journey.rs", "#[test]\nfn t3() {}\n")
         result = self.run_check("--base", base, env_extra={"CMUX_CLIPPY_BASE_VERDICT": str(verdict)})
@@ -626,31 +604,6 @@ class ClippyChangedTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(self.calls(), [])
         self.assertIn("cmux-tui/crates/ffi is not a cmux-tui workspace member", result.stdout)
-
-    def test_a_version_bump_in_a_path_dependency_outside_the_workspace_checks_the_lock(self) -> None:
-        # #67155's shape: cmux-rd-host (excluded, built by path by cmux-tui and cmux-tui-lib) went to 0.2.11 with
-        # cmux-tui/Cargo.lock still at 0.2.10; this check lints no member there and passed, and every --locked
-        # cmux-tui build on feat-cmux-next then stopped on the lock (cmux#67912).
-        self.change("cmux-tui/vendor/up/Cargo.toml", '[package]\nname = "up"\nversion = "0.2.11"\n')
-        result = self.run_check("--base", self.base, env_extra={"STALE_LOCK": "1"})
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("::error title=cmux-tui clippy (stale Cargo.lock)::cmux-tui/Cargo.lock does not match its "
-                      "manifests", result.stdout)
-        self.assertEqual(self.calls(), [])
-
-    def test_a_path_dependency_manifest_with_a_matching_lock_passes_and_its_source_is_not_resolved(self) -> None:
-        locked = self.tmp / "metadata-locked.log"
-        self.change("cmux-tui/vendor/up/Cargo.toml", '[package]\nname = "up"\nversion = "0.2.11"\n')
-        result = self.run_check("--base", self.base)
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(locked.read_text().splitlines(), ["metadata --locked"])
-        self.assertIn("no cmux-tui workspace package changed", result.stdout)
-        locked.unlink()
-        base = self.git("rev-parse", "HEAD").strip()
-        self.change("cmux-tui/vendor/up/src/lib.rs")
-        result = self.run_check("--base", base, env_extra={"STALE_LOCK": "1"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertFalse(locked.exists())
 
     def test_workspace_wide_inputs_lint_the_whole_workspace(self) -> None:
         # A lockfile format change, a clippy config, the toolchain pin, and a workspace lint, dev profile or patch.

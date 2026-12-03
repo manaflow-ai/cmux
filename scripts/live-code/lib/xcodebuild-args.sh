@@ -64,13 +64,7 @@ live_code_xcodebuild_args() { # CONFIG [LIST]
   # then bind by name through dyld, which finds no such export and stops the launch (a Release live
   # code build bound hundreds: two private classes' deinits at one address). Live code also needs
   # every function at its own address, or a patch to one repoints all the code folded with it.
-  # -export_dynamic: a link that takes bitcode objects runs LTO, and LTO may internalize every global
-  # of a main executable that nothing outside it names, which is all of CmuxNextApp linked in statically.
-  # The NIGHTLY live code variant on Xcode 27.2 exported none of them, not even _main or
-  # _cmux_next_app_main (only __mh_execute_header and the C++ weak-defs of the prebuilt libraries), and
-  # its symbol table held no CmuxNext Swift symbol at all, with no export flag on the link (cmux#66281's
-  # report). With this flag ld keeps them global; without LTO it changes nothing.
-  local ldflags='$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate -Xlinker -export_dynamic'
+  local ldflags='$(inherited) -Xlinker -no_fixup_chains -Xlinker -no_deduplicate'
   # Quoted: Xcode splits OTHER_LDFLAGS on spaces, and a fleet checkout sits under
   # "/Library/Application Support".
   [[ -n "$list" ]] && ldflags+=" -Xlinker -interposable_list -Xlinker \"$list\""

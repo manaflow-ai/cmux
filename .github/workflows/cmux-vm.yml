@@ -249,7 +249,7 @@ jobs:
           set -uo pipefail
           full() { echo "::notice title=cmux-vm check::full check: $1"; echo "short=false" >> "$GITHUB_OUTPUT"; exit 0; }
           { [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]]; } || full "no previous tip"
-          git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BEFORE" || full "cannot fetch the previous tip $BEFORE"
+          git fetch --quiet --no-tags --depth=1 origin "$BEFORE" || full "cannot fetch the previous tip $BEFORE"
           pushed="$(git diff --name-only "$BEFORE" HEAD)" || full "cannot diff the push"
           [ -n "$pushed" ] || full "the push changes no file"
           while IFS= read -r f; do
@@ -263,7 +263,7 @@ jobs:
           reads=0
           while read -r id sha; do
             if [ -z "$id" ] || [ "$reads" -ge 5 ]; then break; fi
-            git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$sha" || continue
+            git fetch --quiet --no-tags --depth=1 origin "$sha" || continue
             diff="$(git diff --name-only "$sha" HEAD -- "${checked[@]}")" || continue
             [ -z "$diff" ] || [ "$diff" = workers/cmux-vm/wrangler.jsonc ] || continue
             reads=$((reads + 1))
@@ -295,7 +295,7 @@ jobs:
       # current Node; the Blacksmith image ships an older one.
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - id: install
         run: bun install --frozen-lockfile
       # Every check below runs whenever install succeeded, so one run reports all failures.
@@ -308,10 +308,10 @@ jobs:
           bun install --frozen-lockfile
           # A new branch (all-zero BEFORE) lints against origin/feat-cmux-next; a base that cannot be fetched fails.
           if [ -z "$BASE" ] || [[ "$BASE" =~ ^0+$ ]]; then
-            git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin feat-cmux-next || { echo "::error title=Migration lint::cannot fetch origin/feat-cmux-next"; exit 1; }
+            git fetch --quiet --no-tags --depth=1 origin feat-cmux-next || { echo "::error title=Migration lint::cannot fetch origin/feat-cmux-next"; exit 1; }
             BASE="$(git rev-parse FETCH_HEAD)"
           else
-            git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot fetch the base $BASE; refusing to lint without it"; exit 1; }
+            git fetch --quiet --no-tags --depth=1 origin "$BASE" || { echo "::error title=Migration lint::cannot fetch the base $BASE; refusing to lint without it"; exit 1; }
           fi
           bun lint.ts --tree cmux-vm --base "$BASE"
       - name: Typecheck (includes compile-time proof misuse cases)
@@ -464,7 +464,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - name: Create or update the Hyperdrive config
         env:
           CONFIG_NAME: ${{ inputs.environment }}
@@ -524,7 +524,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: steps.gate.outputs.enabled == 'true'
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - run: bun install --frozen-lockfile
         if: steps.gate.outputs.enabled == 'true'
       - name: Deploy and set secrets
@@ -595,7 +595,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: steps.gate.outputs.enabled == 'true'
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - run: bun install --frozen-lockfile
         if: steps.gate.outputs.enabled == 'true'
       - name: Install the release rails
@@ -866,7 +866,7 @@ jobs:
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         if: steps.gate.outputs.enabled == 'true'
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - run: bun install --frozen-lockfile
         if: steps.gate.outputs.enabled == 'true'
       - name: Install the release rails
@@ -1303,7 +1303,7 @@ jobs:
           # Written first: if the decision below fails, the record step still runs and is loud (no outcome is never green).
           { echo "run=$run"; echo "image=$image"; echo "kind=$kind"; echo "attempt=$attempt"; } >> "$GITHUB_OUTPUT"
           # What this run deployed (github.sha) and what the tip says now (the checkout).
-          git fetch --no-recurse-submodules -q --depth 1 origin "$GITHUB_SHA" || true
+          git fetch -q --depth 1 origin "$GITHUB_SHA" || true
           git show "${GITHUB_SHA}:workers/cmux-vm/wrangler.jsonc" > "$RUNNER_TEMP/deployed-wrangler.jsonc"
           bun images/cmux-vm/auto-roll.ts settle --kind "$kind" --image "$image" --deploy "$DEPLOY" --product "$PRODUCT" \
             --boot-image "$BOOT" --smoke-ran "$SMOKE_RAN" --worker-deploy "$WORKER_DEPLOY" --attempt "$attempt" --deployed-wrangler "$RUNNER_TEMP/deployed-wrangler.jsonc" > "$RUNNER_TEMP/settle.json"
@@ -1446,55 +1446,24 @@ jobs:
           CHECKOUT: ${{ steps.pin-checkout.outcome }}
           MOVE: ${{ steps.pin.outcome }}
         run: echo "::warning title=Platform pin::the settle did not move cmux-platform's pin (token ${MINT}, checkout ${CHECKOUT:-skipped}, move ${MOVE:-skipped}); platform-pin-follow.yml's hourly run moves it"
-      # The retried deploy's dispatch spends the cmux-bot App's own REST hour first, then github.token. On
-      # 2026-11-28 roll 46197177694's retry (run 46199187610) died on "HTTP 403: API rate limit exceeded for
-      # installation" with github.token's shared hour spent, so settle recorded rollback_failed and the roll was
-      # lost. Same shape as cmux-next-dev-kick.yml's kick.
-      - name: Mint the cmux-bot token for the retried deploy
-        id: retry-token
-        if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
-        continue-on-error: true
-        timeout-minutes: 1
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ vars.CMUX_BOT_APP_ID }}
-          private-key: ${{ secrets.CMUX_BOT_APP_KEY }}
-          permission-actions: write
       # A rollback not yet verified: deploy production again (the tip, which no longer has the image first) and
       # settle that deploy the same way, with the next attempt number.
       - name: Deploy the rollback again
         id: retry
         if: steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.outcome == 'retry'
         env:
-          BOT_TOKEN: ${{ steps.retry-token.outputs.token }}
-          REPO_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ steps.roll.outputs.image }}
           ROLL: ${{ steps.roll.outputs.run }}
           NEXT: ${{ steps.roll.outputs.next }}
           KIND: ${{ steps.roll.outputs.kind }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           redeploy=false; what="rollback is not verified yet"
           if [ "$KIND" = roll ]; then redeploy=true what="roll's production deploy or smoke did not run"; fi
-          # Each token in turn; a rate limit or GitHub 5xx on every token waits and tries again (3 rounds, about
-          # 4 min, inside the job's 15). Any other failure is red at once.
-          for round in 1 2 3; do
-            for token in "$BOT_TOKEN" "$REPO_TOKEN"; do
-              [ -n "$token" ] || continue
-              if out="$(GH_TOKEN="$token" gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next \
-                  -f action=deploy-production -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" \
-                  -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy" 2>&1)"; then
-                [ -z "$out" ] || printf '%s\n' "$out"
-                echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
-                exit 0
-              fi
-              printf '%s\n' "$out" >&2
-              grep -qiE 'rate limit exceeded|secondary rate limit|HTTP 429|HTTP 5[0-9][0-9]' <<<"$out" || exit 1
-            done
-            [ "$round" = 3 ] || sleep $((round * 60))
-          done
-          echo "::error title=Image ${KIND}::${IMAGE}'s retried deploy ${NEXT} was not dispatched: every token rate-limited or a GitHub 5xx for 3 rounds"
-          exit 1
+          gh workflow run cmux-vm.yml --repo "$GITHUB_REPOSITORY" --ref feat-cmux-next -f action=deploy-production \
+            -f image_rollback="$IMAGE" -f image_roll_run="$ROLL" -f image_rollback_attempt="$NEXT" -f image_roll_redeploy="$redeploy"
+          echo "::warning title=Image ${KIND}::${IMAGE}'s ${what}; production deploy ${NEXT} dispatched"
       - name: Record the production smoke and any rollback
         if: always() && steps.deploy-mode.outputs.enabled == 'true' && steps.roll.outputs.run != ''
         env:
@@ -1528,10 +1497,7 @@ jobs:
                 rolled_back: ($rollback == "pushed"),
                 rollback: (if $outcome != "rollback" then null else {result: (if $rollback == "" then "failed" else $rollback end), commit: $rollback_sha, at: $now} end)}' \
               | bash images/cmux-vm/image-roll-record.sh "$ROLL" || echo "::warning title=Image roll record::the record was not written"
-            # retry: the deploy was skipped (an unrelated red), the settle dispatched another and it started (a failed
-            # dispatch is rollback_failed above). Nothing is broken yet, so no "rollback: failed" error or issue comment
-            # (run 46253957860 said "rollback: failed" with no rollback tried), as the rollback branch's verified|retry.
-            case "$OUTCOME" in green|superseded|retry) exit 0 ;; esac
+            case "$OUTCOME" in green|superseded) exit 0 ;; esac
             what="${IMAGE} was not green in production (${seen}); rollback: ${ROLLBACK:-failed}"
           else
             jq -n --arg now "$now" --arg run "$RUN_URL" --arg commit "$GITHUB_SHA" --arg deploy "$DEPLOY" --arg product "${PRODUCT:-}" \
@@ -1593,7 +1559,7 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - run: bun install --frozen-lockfile
       - name: Tail cmux-vm-production
         env:
@@ -1698,7 +1664,7 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - run: bun install --frozen-lockfile
       - name: Tail cmux-vm-staging
         env:
@@ -1841,7 +1807,7 @@ jobs:
           no-cache: ${{ !startsWith(github.workspace, '/home/runner/work/') || !(github.event_name != 'pull_request' && github.event_name != 'pull_request_target' && github.event_name != 'merge_group' && contains(fromJSON('["refs/heads/main","refs/heads/feat-cmux-next","refs/heads/nightly-next"]'), github.ref)) }}
       - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24"
       - name: Install the release rails
         working-directory: scripts/cmux-next/release
         run: bun install --frozen-lockfile
@@ -1861,17 +1827,6 @@ jobs:
           tar -xzf "$tarball" -C "$dir" pscale
           "$dir/pscale" version
           echo "PSCALE_BIN=$dir/pscale" >> "$GITHUB_ENV"
-      # The pool cap goes first: migrate needs a free slot, and a Worker pool bigger than the server takes them all
-      # (53300), which stopped this job before the deploy that carries the cap (run 46202349281, cmux#65722,
-      # 2026-11-28). cap reaches only the Cloudflare API, and changes and restarts nothing when the limit is already
-      # the target (hyperdrive.sh). handbook: pool-bigger-than-the-server.
-      - name: Cap the production Hyperdrive pool before migrating
-        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-production' && inputs.dry_run) }}
-        working-directory: workers/cmux-vm
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-        run: bash scripts/hyperdrive.sh cap cmux-vm-production
       # Production steps run with only the variables they need (release-rails.md, "Hardening 1"): every other
       # exported variable is unset in the subshell first, so nothing else reaches the rails or a child.
       - name: ${{ (github.event_name == 'workflow_dispatch' && inputs.action == 'migrate-production' && inputs.dry_run) && 'Inspect, plan and rehearse (dry run; production unchanged)' || 'Inspect, owner, adopt and apply (production)' }}

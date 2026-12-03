@@ -41,11 +41,7 @@ env:
 jobs:
   drop-gate:
     name: screen share recovers after 10 s and 60 s drops
-    # A pool runner, never Freestyle: the gate shapes a veth with tc netem, and fsr-* runners (which register
-    # cmux-linux too) run a 6.1 kernel with no sch_netem, so setup failed before any drop (run 46199228282 on
-    # fsr-1795906501-a849a9-j4). `cmux-has-netem` is on every pool VM and on no fsr-* VM
-    # (cmuxterm-hq docs/handbook/run-lands-on-a-runner-that-cannot-serve-it.md).
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || fromJSON('["cmux-linux","cmux-has-netem"]') }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -96,10 +92,7 @@ jobs:
           if [[ -s "$out" ]]; then
             python3 cmux-tui/crates/cmux-rd-host/scripts/screen-share-netem-summary.py "$out" >> "$GITHUB_STEP_SUMMARY"
           fi
-          if [[ "$status" -eq 3 ]]; then
-            # screen-share-netem.py exits 3 when the link could not be set up: no drop ran, so none failed to recover.
-            echo "::error title=screen share drop gate::this runner could not set up the netem link (the step log names the command and its error); no drop ran"
-          elif [[ "$status" -ne 0 ]]; then
+          if [[ "$status" -ne 0 ]]; then
             echo "::error title=screen share drop gate::a full drop did not recover within ${GATE_RECOVERY_MS} ms (the step log names each attempt)"
           fi
           exit "$status"

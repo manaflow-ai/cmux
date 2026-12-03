@@ -51,7 +51,7 @@ public nonisolated struct MenuLook: Equatable, Sendable {
 
     /// `appearance.menu.shadow`: the panel's drop, on the shared elevation scale. Every step fits in
     /// the band a native popover keeps for its shadow (``PopupStyle/shadowMargin``).
-    public enum Shadow: String, Sendable, CaseIterable, Encodable {
+    public enum Shadow: String, Sendable, CaseIterable {
         case standard, none, subtle, strong
 
         /// The drop; nil draws none.
@@ -68,13 +68,13 @@ public nonisolated struct MenuLook: Equatable, Sendable {
 
     /// A secondary ink (the shortcut column, a section label, a row's second line): today's, or muted
     /// (the text at ``mutedShare``; the native tertiary ink).
-    public enum Ink: String, Sendable, CaseIterable, Encodable { case standard, muted }
+    public enum Ink: String, Sendable, CaseIterable { case standard, muted }
 
     /// The text share a muted secondary ink draws in on a page.
     public static let mutedShare: CGFloat = 0.45
 
     /// `appearance.menu.separator`: today's line, a line at half its ink, or only the gap.
-    public enum Separator: String, Sendable, CaseIterable, Encodable {
+    public enum Separator: String, Sendable, CaseIterable {
         case standard, subtle, none
 
         /// The share of the separator's ink a line draws in.
@@ -88,17 +88,17 @@ public nonisolated struct MenuLook: Equatable, Sendable {
     }
 
     /// `appearance.menu.destructiveInk`: a destructive row in the danger red (today) or its own ink.
-    public enum DestructiveInk: String, Sendable, CaseIterable, Encodable { case standard, plain }
+    public enum DestructiveInk: String, Sendable, CaseIterable { case standard, plain }
 
     /// `appearance.menu.submenu`: beside its row with today's gap, or flush against the menu's edge
     /// with its first row level with the row that opened it.
-    public enum Submenu: String, Sendable, CaseIterable, Encodable { case standard, flush }
+    public enum Submenu: String, Sendable, CaseIterable { case standard, flush }
 
     /// `appearance.popover.header`: today's header, or body type at emphasis weight in the primary ink.
-    public enum PopoverHeader: String, Sendable, CaseIterable, Encodable { case standard, strong }
+    public enum PopoverHeader: String, Sendable, CaseIterable { case standard, strong }
 
     /// `appearance.popover.progressFill`: the accent (today), the secondary ink or the primary ink.
-    public enum ProgressFill: String, Sendable, CaseIterable, Encodable { case standard, muted, strong }
+    public enum ProgressFill: String, Sendable, CaseIterable { case standard, muted, strong }
 
     /// The panel's inner padding and the hover fill's inset, as the native menus draw them.
     public var resolvedPadding: CGFloat { padding ?? MenuMetrics.highlightInset }
@@ -107,43 +107,61 @@ public nonisolated struct MenuLook: Equatable, Sendable {
 
     /// The look tokens pages read, only for the keys that are set: an unset key sends nothing, so a
     /// look's own stylesheet value, else today's, stays. Colors come from the page's own ink
-    /// (`currentColor`), never a literal, except a fill the file names. The rule is cmux-design-core's
-    /// `menu.webVariables`.
-    public var webVariables: [String: String] {
-        DesignCore.value("menu.webVariables", LookRequest(look: self), else: [:])
+    /// (`currentColor`), never a literal, except a fill the file names.
+    @MainActor public var webVariables: [String: String] {
+        var tokens: [String: String] = [:]
+        func px(_ name: String, _ value: CGFloat?) {
+            if let value { tokens[name] = "\(Self.number(value))px" }
+        }
+        func share(_ value: CGFloat) -> String { "color-mix(in srgb, currentColor \(Self.number(value * 100))%, transparent)" }
+        let muted = share(Self.mutedShare)
+        px("--menu-radius", cornerRadius)
+        if let borderOpacity { tokens["--menu-border"] = share(borderOpacity) }
+        if shadow != .standard {
+            tokens["--menu-shadow"] = shadow.elevation.map {
+                "0 \(Self.number($0.offset))px \(Self.number($0.blur))px rgba(0, 0, 0, \(Self.number($0.alpha)))"
+            } ?? "none"
+        }
+        if let fill { tokens["--menu-fill"] = WebTheme.css(fill) }
+        px("--menu-padding", padding)
+        px("--menu-hover-radius", highlightRadius)
+        px("--menu-row-height", rowHeight)
+        if shortcuts == .muted { tokens["--menu-shortcut-color"] = muted }
+        if sectionLabel == .muted {
+            tokens["--menu-label-color"] = muted
+            tokens["--menu-label-weight"] = "var(--weight-regular, 400)"
+        }
+        switch separator {
+        case .standard: break
+        case .subtle: tokens["--menu-separator"] = share(0.06)
+        case .none: tokens["--menu-separator"] = "transparent"
+        }
+        if destructiveInk == .plain { tokens["--menu-destructive"] = "currentColor" }
+        if submenu == .flush {
+            // The submenu's panel against the menu's edge (its row is the padding in from that edge),
+            // its first row level with the row that opened it (its own padding above that row).
+            tokens["--menu-submenu-offset"] = "\(Self.number(resolvedPadding))px"
+            tokens["--menu-submenu-align-offset"] = "\(Self.number(-resolvedPadding))px"
+        }
+        if subtitle == .muted { tokens["--menu-subtitle-color"] = muted }
+        px("--popover-padding", popoverPadding)
+        if popoverHeader == .strong {
+            tokens["--popover-header-color"] = "currentColor"
+            tokens["--popover-header-size"] = "var(--text-body, 13px)"
+            tokens["--popover-header-weight"] = "var(--weight-emphasis, 600)"
+        }
+        px("--popover-progress-height", progressHeight)
+        switch progressFill {
+        case .standard: break
+        case .muted: tokens["--popover-progress-fill"] = share(0.55)
+        case .strong: tokens["--popover-progress-fill"] = "currentColor"
+        }
+        return tokens
     }
 
-    /// `{look}`: the request of the `menu.*` ops that read a look.
-    nonisolated struct LookRequest: Encodable { let look: MenuLook }
-}
-
-/// The look as cmux-design-core reads it (`menu::look::MenuLook`): camelCase keys, an unset key left out.
-nonisolated extension MenuLook: Encodable {
-    private enum CodingKeys: String, CodingKey {
-        case cornerRadius, borderOpacity, shadow, fill, padding, highlightRadius, rowHeight, shortcuts, sectionLabel
-        case separator, destructiveInk, submenu, subtitle, popoverPadding, popoverHeader, progressHeight, progressFill
-    }
-
-    private nonisolated struct RGB: Encodable { let red, green, blue, alpha: Double }
-
-    public func encode(to encoder: any Encoder) throws {
-        var c = encoder.container(keyedBy: CodingKeys.self)
-        try c.encodeIfPresent(cornerRadius.map(Double.init), forKey: .cornerRadius)
-        try c.encodeIfPresent(borderOpacity.map(Double.init), forKey: .borderOpacity)
-        try c.encode(shadow, forKey: .shadow)
-        try c.encodeIfPresent(fill.map { RGB(red: $0.red, green: $0.green, blue: $0.blue, alpha: $0.alpha) }, forKey: .fill)
-        try c.encodeIfPresent(padding.map(Double.init), forKey: .padding)
-        try c.encodeIfPresent(highlightRadius.map(Double.init), forKey: .highlightRadius)
-        try c.encodeIfPresent(rowHeight.map(Double.init), forKey: .rowHeight)
-        try c.encode(shortcuts, forKey: .shortcuts)
-        try c.encode(sectionLabel, forKey: .sectionLabel)
-        try c.encode(separator, forKey: .separator)
-        try c.encode(destructiveInk, forKey: .destructiveInk)
-        try c.encode(submenu, forKey: .submenu)
-        try c.encode(subtitle, forKey: .subtitle)
-        try c.encodeIfPresent(popoverPadding.map(Double.init), forKey: .popoverPadding)
-        try c.encode(popoverHeader, forKey: .popoverHeader)
-        try c.encodeIfPresent(progressHeight.map(Double.init), forKey: .progressHeight)
-        try c.encode(progressFill, forKey: .progressFill)
+    /// A CSS number: no trailing `.0`, at most three decimals.
+    static func number(_ value: CGFloat) -> String {
+        let rounded = (Double(value) * 1000).rounded() / 1000
+        return rounded == rounded.rounded() ? String(Int(rounded)) : String(rounded)
     }
 }

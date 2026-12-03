@@ -1,4 +1,3 @@
-import CmuxNextCompat
 public import WebKit
 
 /// The WebContent process of a web view (`_webProcessIdentifier`, WebKit SPI): what a
@@ -9,7 +8,11 @@ public struct WebContentProcess {
     /// The process id; nil before the first load or after the process ended.
     @MainActor
     public static func identifier(of webView: WKWebView) -> Int32? {
-        guard let pid = (CheckedKVC.get("_webProcessIdentifier", of: webView) as? NSNumber)?.int32Value, pid > 0 else { return nil }
+        // crash-allow: WebKit private selector, used only after responds(to:) confirms it exists (no unknown-selector exception).
+        let selector = NSSelectorFromString("_webProcessIdentifier")
+        guard webView.responds(to: selector),
+              // crash-allow: KVC read of the WebKit private key above, only after responds(to:) confirmed it.
+              let pid = (webView.value(forKey: "_webProcessIdentifier") as? NSNumber)?.int32Value, pid > 0 else { return nil }
         return pid
     }
 }

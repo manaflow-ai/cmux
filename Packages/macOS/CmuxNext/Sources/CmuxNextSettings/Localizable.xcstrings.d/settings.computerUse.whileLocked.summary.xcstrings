@@ -14,7 +14,7 @@
         "de" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agenten nutzen App-Fenster, auch wenn der Mac gesperrt ist"
+            "value" : "Agenten können App-Fenster nutzen, während der Mac gesperrt ist"
           }
         },
         "en" : {
@@ -26,13 +26,13 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Los agentes usan ventanas de apps con el Mac bloqueado"
+            "value" : "Permite a los agentes usar ventanas de apps con el Mac bloqueado"
           }
         },
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Les agents utilisent les apps quand le Mac est verrouillé"
+            "value" : "Permet aux agents d’utiliser les fenêtres des apps quand le Mac est verrouillé"
           }
         },
         "ja" : {
@@ -62,7 +62,7 @@
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Gli agenti usano le finestre delle app a Mac bloccato"
+            "value" : "Consente agli agenti di usare le finestre delle app con il Mac bloccato"
           }
         },
         "km" : {
@@ -92,7 +92,7 @@
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенты работают с окнами приложений на заблокированном Mac"
+            "value" : "Агенты могут использовать окна приложений при заблокированном Mac"
           }
         },
         "th" : {
@@ -104,13 +104,13 @@
         "tr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac kilitliyken aracılar uygulama pencerelerini kullanır"
+            "value" : "Mac kilitliyken aracıların uygulama pencerelerini kullanmasına izin verir"
           }
         },
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Агенти працюють з вікнами програм на заблокованому Mac"
+            "value" : "Агенти можуть використовувати вікна програм, коли Mac заблоковано"
           }
         },
         "vi" : {

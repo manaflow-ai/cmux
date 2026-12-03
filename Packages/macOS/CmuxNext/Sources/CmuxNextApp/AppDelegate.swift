@@ -35,7 +35,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cloudBootstrap: Task<Void, Never>?
     private let cloudEnvironment: Task<CloudEnvironmentBootstrap.LaunchRead, any Error>  // started in `main` (startAtLaunch)
     private var launchSnapshot: Task<LaunchSnapshotRead, Never>?  // started in `main` (readAtLaunch): the snapshot and the launch kind; nil once the launch took its result
-    private var settingsTask: Task<SettingsController.LaunchRead, Never>? = SettingsController.startLaunchRead(buildDefaults: .thisBuild) { DebugTimings.markLaunch($0) }
+    private var settingsTask: Task<SettingsController.LaunchRead, Never>? = SettingsController.startLaunchRead(buildDefaults: .thisBuild)
     /// The first live terminal frame (or no daemon), never before the first window frame: deferrable warm-up waits for it.
     private let launchSettle: LaunchSettle; private let launchHold: LaunchBackgroundHold  // launchHold: what nobody sees waits for the open workspace (CMUX-629)
     /// Launch work that starts after the first window frame (perf-launch-memory).
@@ -167,7 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Where each agent chat rests, beside the snapshot, so a relaunch reopens it there (cx-6bgzj).
         AgentPaneScrollAnchors.shared = AgentPaneScrollAnchors(directory: environment.sidebarSnapshotFile?.url.deletingLastPathComponent(), files: services.agentPaneStateFiles)
         #if DEBUG || CMUX_BENCH_HOOKS
-        services.windowRecord.watchLaunch(services: services) // `--record-launch`: before the first window is made
+        services.windowRecord.watchLaunch() // `--record-launch`: before the first window is made
         #endif
         // A launch harness's `layout.*` marks (LaunchLayoutSettle): before the first window is made.
         LaunchLayoutSettle.start(when: LaunchMarkSink.shared.isActive, isShell: { $0 is ShellWindow }, now: { DebugTimings.millisecondsSinceProcessStart() },
@@ -297,8 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let webAuthWindows = WebAuthSessionWindows(host: services, logger: services.daemon.logger,
                                                    profiles: services.browserStores.offTheRecord, signInCallbacks: services.signInCallbacks,
                                                    contextMenus: services.contextMenus, activeLook: services.activeLook)
-        // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself, and Add project's palette steps back when it ends (cmux#55104).
-        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); webAuthWindows.onSessionEnded = { [weak palette = services.palette] in palette?.stepBackIfAside() }; DebugTimings.markLaunch("dfl.web_auth")
+        // The same panel opens Connect GitHub's pages over the app's window; the app finishes GitHub's return itself.
+        webAuthHandler = GitHubInstallSheet.install(opener: webAuthWindows, auth: services.cloud.auth); DebugTimings.markLaunch("dfl.web_auth")
         NSAppleEventManager.shared().setEventHandler(self, andSelector: #selector(handleURLEvent(_:reply:)),
                                                      forEventClass: AEEventClass(kInternetEventClass), andEventID: AEEventID(kAEGetURL))
         // A cmux tab's return to this app (GitHub's completion, the sign-in callback): same route, no prompt, its tab closes.
@@ -402,8 +402,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AgentPageChats.wirePager(services.agentTabs, environment: acpmux, opener: services.chatsOpener)
         AgentPageChats.wireSandbox(services.agentTabs, services: services)
         NewTabClosed.wire(services.agentTabs, services: services)
-        // An untagged toast in an agent's, a script's or the CLI's run is a background notice: the log, not a toast.
-        CmuxToastCenter.shared.causeOfUntagged = { ActionRunScope.isPersonsAction() ? .person : .background }
         // Settings > Advanced > Experiments > Toasts v2 (`experiments.toastsV2`) follows into the one toast center.
         Task { [weak settings] in
             guard let settings else { return }
@@ -494,7 +492,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     BrowserPageService(engine: AppBrowserPageEngine(services: services), passkeys: passkeys,
                                        agentMouse: { [weak settings] in
                                            await MainActor.run { settings?.snapshot.browserAgentMouse } ?? AgentMouseSetting.fallback
-                                       }, mirrors: services, allowsLoopbackCapture: BrowserPageService.ciTestCaptureAllowed).install(on: router)
+                                       }, mirrors: services).install(on: router)
                     services.apps.attach(router: router)
                 }
                 logger.info("control socket \(self.control.socketPath ?? "", privacy: .public)")

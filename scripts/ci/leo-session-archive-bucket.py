@@ -29,14 +29,6 @@ import deadline_http  # noqa: E402  (scripts/ci: every call ends by its deadline
 BUCKET = "cmux-leo-session-archive"
 TOKEN_NAME = f"{BUCKET}-controller"
 PERMISSION = "Workers R2 Storage Bucket Item Write"
-# Minting the bucket-scoped token reads tokens/permission_groups and POSTs tokens: the workflow's
-# CLOUDFLARE_API_TOKEN (environment billing-e2e) needs this account permission. Without it Cloudflare answers
-# HTTP 403 [9109] ("Unauthorized to access requested resource").
-MINT_SCOPE = "Account > Account API Tokens > Edit"
-MINT_MISSING = (f"CLOUDFLARE_API_TOKEN (environment billing-e2e) cannot mint the {BUCKET} credential: it lacks "
-                f"{MINT_SCOPE!r} (Cloudflare 403 [9109] on tokens/permission_groups). Add that permission to the "
-                "token in the Cloudflare dashboard (or store a token that has it), then dispatch again; the bucket "
-                "step needs nothing else.")
 
 
 class CloudflareError(RuntimeError):
@@ -108,18 +100,10 @@ def assert_private():
     print(f"{BUCKET}: r2.dev off, no custom domain, no expiring lifecycle rule ({len(keep)} other rule(s))")
 
 
-def can_mint():
-    """True when the token can read permission groups and tokens, which `create` needs before it writes."""
-    return can("tokens/permission_groups") == "yes" and can("tokens?per_page=1") == "yes"
-
-
 def check():
     print(f"bucket list: {can('r2/buckets?per_page=1')}")
-    groups, tokens = can("tokens/permission_groups"), can("tokens?per_page=1")
-    print(f"token permission groups: {groups}")
-    print(f"account tokens: {tokens}")
-    if groups != "yes" or tokens != "yes":
-        print(f"::warning::{MINT_MISSING}")
+    print(f"token permission groups: {can('tokens/permission_groups')}")
+    print(f"account tokens: {can('tokens?per_page=1')}")
     if bucket_exists():
         assert_private()
     else:
@@ -143,9 +127,6 @@ def create(out):
     if not pubkey:
         raise RuntimeError("SEAL_PUBKEY (base64 DER RSA public key) is required to mint the credential")
     acct = account()
-    if not can_mint():  # before any write: say what is missing instead of a bare 403 halfway through
-        print(f"::error::{MINT_MISSING}")
-        raise SystemExit(1)
     if bucket_exists():
         print(f"{BUCKET}: exists")
     else:

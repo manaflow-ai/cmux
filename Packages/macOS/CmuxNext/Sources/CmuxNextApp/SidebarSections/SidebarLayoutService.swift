@@ -185,7 +185,7 @@ final class SidebarLayoutService {
 
     /// A stored layout that still equals the window rail's default (Leo,
     /// 2026-10-03, removed by R52) moves back to the sections default
-    /// (`SidebarLayoutDocument.layoutMigrationOps`, the Rust planner) through
+    /// (`SidebarLayoutDocument.sectionsMigrationOps`) through
     /// ordinary intents, so the owner applies and syncs it like any edit. A
     /// layout the user changed is never touched. Waits for a quiet log, so
     /// it reads the owner's layout rather than one with the user's edits in

@@ -45,35 +45,14 @@ extension LayoutModel {
         return change.send(in: self) ? .equalized : .refused
     }
 
-    /// Equalizes the same-axis chain holding `split` (a divider's double-click): every cell of that chain, on both sides
-    /// of the divider and above or below it in the tree, gets an equal share (``EvenSplitRatios``). Setting only
-    /// `split`'s own ratio assumed every nested same-axis split was even already, so a chain with one dragged split
-    /// stayed uneven (#57175). With `geometry` (the screen as laid out) the shares are sized for the chain's container,
-    /// so a cell whose panes need more than an even share keeps its minimum and the other cells still end equal
-    /// (``EvenSplitRatios/changes(equalizing:extent:style:)``); without it, leaf counts. The ratios go out as one change
-    /// (one undo step). An explicit equalize springs (`explicitReflowUntil`); the sizing that follows a split or a close
-    /// moves with that gesture instead.
-    public func equalizeSplit(_ split: SplitID, geometry: ScreenGeometry? = nil) {
+    /// Equalizes `split` so every cell in its same-axis chain gets equal size. An explicit
+    /// equalize springs (`explicitReflowUntil`); the sizing that follows a split or a close moves
+    /// with that gesture instead.
+    public func equalizeSplit(_ split: SplitID) {
         guard let tree = screens.lazy.compactMap({ $0.layout.tree(containing: split) }).first,
-              let top = EvenSplitRatios.chainTop(of: split, in: tree) else { return }
-        send(Self.evenChanges(top, geometry: geometry, style: style))
-    }
-
-    /// The changes that even the chain under `top`: sized for its container in `geometry` when it has one there.
-    static func evenChanges(_ top: SplitNode, geometry: ScreenGeometry?, style: LayoutStyle) -> [SplitRatioChange] {
-        guard case let .split(id, axis, _, _, _) = top else { return [] }
-        if let container = geometry?.dividers.first(where: { $0.id == id })?.container {
-            return EvenSplitRatios.changes(equalizing: top, extent: container.size.extent(along: axis), style: style)
-        }
-        return EvenSplitRatios.changes(equalizing: top, axis: axis)
-    }
-
-    private func send(_ changes: [SplitRatioChange]) {
-        guard !changes.isEmpty else { return }
-        let change = EndedValues(changes.map { .ratio($0.split, $0.ratio) })
-        guard change.canSend(in: self) else { return }
+              let ratio = tree.equalizedRatio(for: split) else { return }
         explicitReflowUntil = ProcessInfo.processInfo.systemUptime + Self.explicitReflowWindow
-        change.send(in: self)
+        setSplitRatio(split, ratio: ratio, transaction: .make(), phase: .ended)
     }
 }
 

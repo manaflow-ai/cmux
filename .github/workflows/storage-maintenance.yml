@@ -363,4 +363,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           args=()
           if [ "$PRUNE_APPLY" = true ]; then args+=(--apply); fi
-          python3 scripts/ci/prune_pr_media.py ${args[@]+"${args[@]}"}
+          python3 scripts/ci/prune_pr_media.py "${args[@]}"

@@ -305,8 +305,7 @@ extension AgentPaneRequest {
             self = .painted(fromKeptTail: params?["drewKeptTail"] as? Bool ?? false,
                             settled: params?["settled"] as? Bool ?? false,
                             copy: params?["copy"] as? Bool ?? false,
-                            live: params?["live"] as? Bool ?? false,
-                            newTabDrawn: params?["newTabDrawn"] as? Bool)
+                            live: params?["live"] as? Bool ?? false)
         case "pane.renderFailed":
             self = .renderFailed
         case "pane.inputEchoed":
@@ -723,8 +722,6 @@ extension AgentPaneRequest {
                 self = .subagentShown(id, title: id == nil ? nil : params?["title"] as? String, tone: id == nil ? nil : params?["tone"] as? Int,
                                       facts: id == nil ? nil : SubagentTabFacts(params), mark: id == nil ? nil : SubagentTabTitles.mark(params?["mark"]))
             }
-        case "chat.subagentBack":
-            self = .subagentBack
         case "chat.processTerminal":
             if let id = params?["toolCallId"] as? String, AgentPaneProcessViewer.isToken(id) { self = .processTerminal(toolCall: id) } else { self = .unsupported(method) }
         case "chat.newHere":

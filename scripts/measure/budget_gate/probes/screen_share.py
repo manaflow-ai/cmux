@@ -38,12 +38,9 @@ TITLE = "Screen share budget gate"
 ERROR_TITLE = "screen share budget"
 BUDGET_SCHEMA = "cmux.screen-share-budget/1"
 RESULTS_SCHEMA = "cmux.screen-stream-eval/1"
-# "Budget per stage", p50 on a 60 Hz LAN pair (ms): the "Screen sharing" [[area]]'s stage_budget_ms in
-# docs/benches/relevance-map.toml, the same file a PR's area lookup reads (Leo, c-b8f3358600: "fast retrieval of bench
-# reference per product area"). screen-share-vs.py's BUDGET_ROWS carry the same numbers;
-# screen-stream-eval/test_budget_gate.py keeps the two equal. FALLBACK_BUDGETS judge a run when the map does not load,
-# and the gate says so on its own line (fail open, loudly).
-FALLBACK_BUDGETS = {
+# "Budget per stage", p50 on a 60 Hz LAN pair (ms). screen-share-vs.py's BUDGET_ROWS carry the
+# same numbers; screen-stream-eval/test_budget_gate.py keeps the two equal.
+BUDGETS = {
     "Input": 3,
     "Screen": 12,
     "Capture": 8,
@@ -55,27 +52,6 @@ FALLBACK_BUDGETS = {
     "Present": 10,
     "Total": 57,
 }
-AREA = "Screen sharing"
-MAP = Path(__file__).resolve().parents[4] / "docs/benches/relevance-map.toml"
-
-
-def map_budgets(path=MAP):
-    """(budgets, None) from the map's AREA stage_budget_ms, else (FALLBACK_BUDGETS, why the map was not used)."""
-    try:
-        import tomllib  # noqa: PLC0415 - 3.11+; an older python falls back below
-        doc = tomllib.loads(Path(path).read_text())
-    except Exception as error:  # noqa: BLE001 - the gate still judges on the fallback
-        return dict(FALLBACK_BUDGETS), f"{path} does not load ({type(error).__name__}: {error})"
-    for area in doc.get("area", []):
-        got = area.get("stage_budget_ms") if area.get("name") == AREA else None
-        if isinstance(got, dict) and got and all(isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0
-                                                 for v in got.values()):
-            return {k: got[k] for k in got}, None
-    return dict(FALLBACK_BUDGETS), f"{path} has no [[area]] {AREA!r} with a stage_budget_ms of positive numbers"
-
-
-BUDGETS, BUDGETS_FALLBACK = map_budgets()
-BUDGETS_SOURCE = f"docs/benches/relevance-map.toml [[area]] {AREA!r} stage_budget_ms"
 TRANSPORT = ("Send", "Network", "Reassembly")
 
 # (regex, kind, stage): the eval step's log lines, in the order a run reaches them. A kind repeats
@@ -120,14 +96,6 @@ def stages_from_budget(record):
     return out
 
 
-def _screen_source(parts):
-    """"render", with the display's rate when the marker logged it ("render @ 60 Hz"): Screen
-    waits for a vsync, so its floor is set by the Hz and the row says which."""
-    hz = next((v for v in (parts.get("mode_hz"), parts.get("refresh_hz"))
-               if isinstance(v, int) and not isinstance(v, bool) and v > 0), None)
-    return f"render @ {hz} Hz" if hz else "render"
-
-
 def stages_from_results(results, target_name="rd"):
     """[(stage names, cell)] from results.json's TARGET_NAME (its embedded budget record when it
     has one, else its key split)."""
@@ -146,7 +114,7 @@ def stages_from_results(results, target_name="rd"):
     not_split = {"null": "not split out of the key press's time until the stage ledger"}
     return [
         (("Input",), not_split),
-        (("Screen",), _cell(_p50(parts.get("render_ms")), _screen_source(parts))),
+        (("Screen",), _cell(_p50(parts.get("render_ms")), "render")),
         (("Capture",), _cell(sum(capture), "sck + pickup + gate") if None not in capture else None),
         (("Encode",), _cell(encode, "encode")),
         (TRANSPORT, _cell(_p50(split.get("transport_ms")), "transport")),

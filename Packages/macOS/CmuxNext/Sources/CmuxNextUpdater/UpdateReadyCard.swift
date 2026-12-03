@@ -31,28 +31,22 @@ nonisolated public struct UpdateReadyCard: Equatable, Sendable {
     /// the popover's headline says so, and Restart to Update installs at once.
     public var heldBy: UpdateRelaunchMoment.Interruption?
 
-    /// The click was taken and has not reached the installer's own phase yet (``UpdaterService/installClickWaiting``):
-    /// the card reads Installing… like ``isInstalling`` but the button stays enabled, so a repeat click installs now.
-    public var isWaiting: Bool
-
-    public init(version: String?, isInstalling: Bool, waiting: Bool = false, automaticUpdates: Bool, notes: UpdateReadyNotes,
+    public init(version: String?, isInstalling: Bool, automaticUpdates: Bool, notes: UpdateReadyNotes,
                 changelog: UpdateChangelog? = nil, failure: UpdateInstallFailure? = nil,
                 heldBy: UpdateRelaunchMoment.Interruption? = nil) {
         // While the click installs, the card says so in its title too, not only on its disabled button.
-        let shownInstalling = isInstalling || waiting
-        isWaiting = waiting && !isInstalling
-        title = shownInstalling ? UpdaterStrings.installingUpdate : UpdaterStrings.readyToInstall
+        title = isInstalling ? UpdaterStrings.installingUpdate : UpdaterStrings.readyToInstall
         detail = (changelog ?? version.map { UpdateChangelog(version: $0, date: nil, lines: []) })?.cardDetail
         seeAllTitle = UpdaterStrings.seeAllChanges
-        buttonTitle = shownInstalling ? UpdaterStrings.installing : UpdaterStrings.restartToUpdate
+        buttonTitle = isInstalling ? UpdaterStrings.installing : UpdaterStrings.restartToUpdate
         self.isInstalling = isInstalling
         automaticUpdatesTitle = UpdaterStrings.automaticUpdates
         self.automaticUpdates = automaticUpdates
         self.notes = notes
         // The install of this build failed: the title says it did not install, the detail line
         // says why, and the popover (and the button's help) has the full reason and what to do.
-        self.failure = shownInstalling ? nil : failure
-        self.heldBy = shownInstalling || self.failure != nil ? nil : heldBy
+        self.failure = isInstalling ? nil : failure
+        self.heldBy = isInstalling || self.failure != nil ? nil : heldBy
         if let heldBy = self.heldBy { self.notes.headline = UpdaterStrings.heldHeadline(heldBy) }
         if let failure = self.failure {
             title = UpdaterStrings.installFailedTitle

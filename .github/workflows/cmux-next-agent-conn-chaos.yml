@@ -65,7 +65,6 @@ jobs:
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /.github/workflows/cmux-next-agent-conn-chaos.yml
-            .gitmodules
       - id: route
         env:
           # fnmatch patterns (a `*` also matches `/`): the connection path and the suite itself.
@@ -161,4 +160,3 @@ jobs:
           name: agent-conn-chaos-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/chaos/
           if-no-files-found: warn
-          retention-days: 3

@@ -40,12 +40,10 @@ jobs:
     # The batch is this commit's only run of the `alone` steps (nothing re-runs it): they run on a red job too.
     env:
       CI_RUN_ALONE_ON_RED: "1"
-      # ci_steps.py CI_STEP_KEY_JOB_BLOCK: key pr-pipeline.yml by this job's block, so a batch reuses passes (default on; the variable at 0 turns it off).
-      CI_STEP_KEY_JOB_BLOCK: ${{ vars.CI_STEP_KEY_JOB_BLOCK || '1' }}
     if: ${{ (inputs.only == '' || inputs.only == 'linux') && github.repository == 'manaflow-ai/cmux' }}
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    # pr-pipeline.yml's fixed ceiling for the same job (every linux step runs here); ci/run bounds each step.
-    timeout-minutes: 2880
+    # pr-pipeline.yml's bound for the same job: every linux step runs here.
+    timeout-minutes: 1090
     permissions:
       contents: read
       # ci/run's step-result store (gh-events.cmux.com/github/step-results): the runner pool is off the tailnet.
@@ -138,30 +136,14 @@ jobs:
       # does not run tooling-tests-1..5, as it does not run the job (scripts/ci/base_red_skip.py: fails open, 10% of
       # skips still run as the audit, label full-ci runs them, vars.CI_SKIP_WHILE_BASE_RED == '0' turns it off). The
       # steps are left out of the run rather than passed, so no skip is stored as a pass under their inputs.
-      - name: Restore the base's saved tooling-tests verdict (no API call)
-        # One writer per shared answer: cmux-next-guards.yml's tooling-tests-verdict job saves each base push run's
-        # verdict to the Actions cache, so this decide reads 0 GITHUB_TOKEN calls on a fresh hit, not ~7.
-        id: tooling-tests-base-red-cache
-        if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
-        continue-on-error: true
-        timeout-minutes: 2
-        uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
-        with:
-          path: .base-red-verdict/tooling-tests.json
-          key: base-red-v1-cmux-next-guards-tooling-tests-none
-          restore-keys: base-red-v1-cmux-next-guards-tooling-tests-
       - name: Tooling tests red on the base right now?
         id: tooling-tests-base-red
         if: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_SKIP_WHILE_BASE_RED) != '0' && !(contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) }}
         continue-on-error: true
         timeout-minutes: 2
         env:
-          GH_TOKEN: ${{ secrets.BASE_RED_READ_TOKEN || github.token }}
-          GH_TOKEN_FALLBACK: ${{ secrets.BASE_RED_READ_TOKEN && github.token || '' }}
-        run: |
-          trap 'rm -rf .base-red-verdict' EXIT
-          python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" \
-            --cached .base-red-verdict/tooling-tests.json >> "$GITHUB_OUTPUT"
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/base_red_skip.py decide --workflow cmux-next-guards.yml --job "tooling-tests" >> "$GITHUB_OUTPUT"
       - name: Run the routed linux steps (ci/steps.toml)
         id: run
         # Leo, 2026-11-21: "de facto, im asking for 99% fewer minutes of ci time, period." --pr-scope runs the steps
@@ -176,22 +158,7 @@ jobs:
           TOOLING_TESTS_BASE_RED: ${{ steps.tooling-tests-base-red.outputs.base_red }}
           # The batch runs the full tier at the merged tip: the pull request's pr tier (#55022) leaves the rest to it.
           TIER: full
-          # guard-steps-reached (scripts/ci/guards_reached.sh) reads a red step's recorded base verdict from
-          # feat-cmux-next's push run instead of re-running it on the base. On by default;
-          # vars.CI_GUARDS_REACHED_BASE_VERDICTS=0 re-runs every red on the base, as before, and passes no token.
-          CI_GUARDS_REACHED_BASE_VERDICTS: ${{ vars.CI_GUARDS_REACHED_BASE_VERDICTS || '1' }}
-          GH_TOKEN: ${{ format('{0}', vars.CI_GUARDS_REACHED_BASE_VERDICTS) != '0' && github.token || '' }}
-          # Fail-fast is a pull request's: on a push the expression is '0', the batch runs every step.
-          CI_RUN_FAIL_FAST: ${{ github.event_name == 'pull_request' && format('{0}', vars.CI_PR_PIPELINE_LINUX_FAIL_FAST) != '0' && steps.tooling-tests-base-red.outputs.base_red != 'true' && '1' || '0' }}
-          # On a red job (CI_RUN_ALONE_ON_RED above) the 30 alone steps of 6 to 110 minutes ran one after another with
-          # no budget: the row took 176 min (job 141198680755) and 207+ min (141246839536, cancelled with no result),
-          # and every batch's judge waited on it. As cmux-next-base-linux.yml does, they run one turn of the order a
-          # batch until CI_ALONE_DEADLINE (scripts/ci/ci_steps.py), 120 minutes into this step; the rest are skipped
-          # with a notice, not called red, and the next batch's turn starts with them. A green job runs every one.
-          CI_ALONE_TURN: ${{ github.run_number }}
-          CI_ALONE_BUDGET_MINUTES: ${{ vars.CI_PR_PIPELINE_LINUX_BATCH_ALONE_MINUTES || '120' }}
         run: |
-          [ "${CI_ALONE_BUDGET_MINUTES:-0}" -gt 0 ] && export CI_ALONE_DEADLINE=$(( $(date +%s) + CI_ALONE_BUDGET_MINUTES * 60 ))
           scope=()
           [ "${CI_PR_PIPELINE_LINUX_PR_SCOPE:-0}" = 1 ] && scope=(--pr-scope)
           # The routed linux steps less tooling-tests-N; a route that cannot be read runs every step (fails open).
@@ -226,7 +193,7 @@ jobs:
           name: web-test-junit-shard1-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard1/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
       - name: Upload the web test JUnit report (shard 2)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -234,7 +201,7 @@ jobs:
           name: web-test-junit-shard2-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard2/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
       - name: Upload the web test JUnit report (shard 3)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -242,7 +209,7 @@ jobs:
           name: web-test-junit-shard3-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard3/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
       - name: Upload the web test JUnit report (shard 4)
         if: ${{ failure() && !cancelled() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
@@ -250,7 +217,7 @@ jobs:
           name: web-test-junit-shard4-attempt${{ github.run_attempt }}
           path: ${{ runner.temp }}/web-test-junit/shard4/junit.xml
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 7
 
   # The `web-browser` job: the browser suites (Playwright and real Chrome), on their own warm Linux VM so a
   # webview change never waits behind the linux job's guards, and a change that routes no browser step starts no

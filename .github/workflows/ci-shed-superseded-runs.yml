@@ -8,9 +8,8 @@ name: CI shed superseded runs
 # scripts/ci/shed_superseded_runs.py has the policy: attempt-1 runs whose commit is no longer its branch tip, or
 # whose branch is gone, that are queued or have nothing running (only jobs that never started are stopped). Lane
 # branches: push, pull_request and workflow_run runs. main and feat-cmux-next: push runs only, never a nightly,
-# DEV, promote, release or publishing workflow, and only behind a newer push run of the same workflow (a
-# path-filtered one is rarely at the tip, and shedding by tip alone starved it), so each workflow's newest run
-# stays (Leo, 2026-11-19: "if we can cut ci by 50% and we need an extra fix forward on 5%, that's ok"). A schedule runs only from the default branch, so this
+# DEV, promote, release or publishing workflow, and never the tip's own run (Leo, 2026-11-19: "if we can cut ci by
+# 50% and we need an extra fix forward on 5%, that's ok"). A schedule runs only from the default branch, so this
 # file must be on main for the sweep to run every 10 minutes.
 
 on:

@@ -292,10 +292,6 @@ public final class MacScreenPane {
         let counter = MacScreenFrameCounter()
         session?.frameCounter = counter
         let deliver: @Sendable (RemoteDecodedFrame) -> Void = { [weak self] frame in
-            // Whether the picture has content (`luma_variance` in mac-screens), read before the presenter has it.
-            if counter.wantsLuma, let variance = MacScreenFrameLuma.variance(of: frame.pixelBuffer) {
-                counter.sampledLuma(variance)
-            }
             presenter.present(frame)
             // The stats and the first picture, without a main-actor hop per frame.
             guard counter.tick(frame: frame.frame, releasedAtNanos: frame.releasedAtNanos,

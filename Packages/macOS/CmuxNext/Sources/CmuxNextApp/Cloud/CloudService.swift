@@ -89,7 +89,6 @@ final class CloudService {
     @ObservationIgnored let sendTimelines = CloudSendTimelines()
     /// The last list or connection failure, for diagnostics and refusals.
     private(set) var lastError: String?
-    private(set) var planReadError: String? // the last failed plan read's reason, nil once one answers: the Chief's Computer tab shows it, not an upsell (#59902)
     private(set) var hasLoadedMachines = false
     /// Whom the loaded list is for (``listAccount`` when it landed).
     @ObservationIgnored private var loadedAccount: [String?]?
@@ -448,8 +447,15 @@ final class CloudService {
             guard let connection = local?.connection else { return }
             provider.handle(event) { result in _ = try await connection.request(result) }
         }
-        // task-owner: observers; cancelled in stop(), which also cancels the registration it started
-        observers.append(Task { await CloudCredentialRegistration.follow(local.store, connection: { [weak local] in local?.connection }, provider: provider) })
+        // task-owner: observers; cancelled in stop()
+        observers.append(Task {
+            for await state in ObservationStream({ local.store.connectionState }) {
+                guard case .connected = state, let connection = local.connection else { continue }
+                provider.stop()
+                let allowed = await connection.userOriginAllowed
+                _ = await CloudCredentialProvider.register(userOriginAllowed: allowed) { try await connection.request($0) }
+            }
+        })
     }
 
     // MARK: Machine list
@@ -536,11 +542,10 @@ final class CloudService {
             let answer: JSONValue
             do { answer = try await appOps("cloud.plan.get", .object([:]), nil, .script) } catch {
                 logger.error("plan read failed: \(String(describing: error), privacy: .public)")
-                if planGeneration == generation, listAccount == account, auth.isSignedIn { planReadError = CloudStrings.errorText(error) }
                 return
             }
             guard planGeneration == generation, listAccount == account, auth.isSignedIn else { return }
-            planReadError = nil; planRead(answer)
+            planRead(answer)
         }
     }
 
@@ -676,7 +681,7 @@ final class CloudService {
                                           localIdentity: { [weak local] in local?.identity }, mainWork: mainWork)
         session.daemon.workTracker = machines.local.workTracker
         session.daemon.onPaneNotReady = machines.local.onPaneNotReady
-        session.daemon.paneNotReadyText = machines.local.paneNotReadyText; agentCredentials.watchLink(session.daemon.store, machine: machine.id) // its chats' credentials again on each reconnect
+        session.daemon.paneNotReadyText = machines.local.paneNotReadyText
         // An attach to a paused machine resumes it through Resume Machine's own path.
         session.resumer = { [weak self] id, origin in try await self?.resumeMachine(id, origin: origin == .user ? .user : .script) }
         // An attach reads a record that may be stale (paused behind the app) again first.
@@ -699,7 +704,7 @@ final class CloudService {
         recordReadApplied = [:]
         recordReadsOutstanding = [:]
         deferredRecordRemovals = [:]
-        machines.cloudLimits = nil; planReadError = nil
+        machines.cloudLimits = nil
         hasLoadedMachines = false
         listLoadedAt = nil
     }

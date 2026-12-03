@@ -61,10 +61,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /.github/actions/fleet-client/
-            /scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/actions/fleet-client
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -102,11 +99,13 @@ jobs:
           # no build input): expand it only when set. cmuxterm-hq docs/handbook/unset-var-reads-as-zero.md.
           args=()
           if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          # Every readback is urgent: an ordinary display step can queue past the 3 h wait and never start
-          # (exit 75): chat-move-nightly-readback dispatched runs 46145802408 and 46163427711, then its push run
-          # 46208592783, whose red stood on base. A push runs only when this file changes.
+          # A dispatched readback is a Leo ask's receipt, and an ordinary display step can queue past the 3 h wait
+          # (chat-move-nightly-readback runs 46145802408 and 46163427711 never started, exit 75).
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
-          args+=(--urgent --reason "Cloud MVP NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # Push runs (this file changed) stay ordinary.
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+            args+=(--urgent --reason "Cloud MVP NIGHTLY readback: a Leo ask receipt, dispatched by $GITHUB_ACTOR")
+          fi
           status=0
           "$client" run --class light --display --sign-in agent \
             --script scripts/measure/cloud-mvp-nightly-readback.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
@@ -132,9 +131,8 @@ jobs:
           # The script prints its first CMR line (the host and DMG) before it does anything else, so a step with no
           # CMR line never ran it: the worker failed first. Run 46157120573's worker was refused its sign-in key
           # ("sign-in key not registered: controller status 403") and exited 1, which this read as a product
-          # failure. Exit 75 (no display Mac within the queue wait) also has no CMR line, but it is its own class:
-          # run 46178733810 queued 3 h and this check called it "the worker failed" (exit 3), hiding the queue cause.
-          if [[ "$status" != 0 && "$status" != 75 ]] && ! grep -q '^CMR ' "$out/step.log"; then
+          # failure.
+          if [[ "$status" != 0 ]] && ! grep -q '^CMR ' "$out/step.log"; then
             echo "::error::Cloud MVP readback: the worker failed before the script ran (step exit $status); the rig could not run it"
             exit 3
           fi
@@ -153,4 +151,4 @@ jobs:
           name: cloud-mvp-nightly-readback
           path: ${{ runner.temp }}/cloud-mvp-nightly-readback
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 14

@@ -20,10 +20,6 @@ import unittest
 
 SCRIPT = Path(__file__).with_name("rust-workspaces.py")
 FAKE_CARGO = """#!/usr/bin/env bash
-# The script's probes are not logged: `nextest --version` says nextest is installed only under FAKE_NEXTEST=1, and
-# `metadata` prints nothing, which the script reads as "may have a library" and so runs the doctests.
-[[ "$1 $2" == "nextest --version" ]] && { [[ -n "${FAKE_NEXTEST:-}" ]]; exit; }
-[[ "$1" == "metadata" ]] && exit 0
 printf '%s|%s\\n' "$PWD" "$*" >> "$CARGO_LOG"
 if [[ "$1" == "${FAIL_SUBCOMMAND:-none}" ]]; then
   [[ -n "${STALE_LOCK:-}" ]] && echo "error: cannot update the lock file $PWD/Cargo.lock because --locked was passed to prevent this" >&2
@@ -166,17 +162,6 @@ class RustWorkspacesTests(unittest.TestCase):
     # check
 
     def test_a_list_naming_every_workspace_passes(self) -> None:
-        result = self.script("check")
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_a_workspace_listed_as_run_and_skip_fails_the_check(self) -> None:
-        path = ".github/rust-workspaces.toml"
-        original = (self.repo / path).read_text()
-        self.write(path, original + '\n[[workspace]]\nroot = "solo"\nskip = "separate benchmark gate"\n')
-        result = self.script("check")
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("solo is listed more than once", result.stdout)
-        self.write(path, original)
         result = self.script("check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
@@ -469,29 +454,6 @@ class RustWorkspacesTests(unittest.TestCase):
         self.assertEqual(self.calls(), [
             ("solo", "clippy --workspace --all-targets --features x -- -D warnings"),
             ("solo", "test --workspace --features x"),
-        ])
-
-    def test_with_nextest_the_tests_run_side_by_side_then_the_doctests(self) -> None:
-        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [
-            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
-            ("own", "nextest run --locked --workspace --no-tests=pass"),
-            ("own", "test --locked --workspace --doc"),
-        ])
-
-    def test_with_nextest_a_test_jobs_entry_runs_nextest_as_is(self) -> None:
-        # cmux-next-ios/rust (test_jobs = 4) asked nextest for --no-run --message-format=json-render-diagnostics,
-        # which nextest refuses (post-merge batch run 46246862008, job 141296532519).
-        listed = self.repo / ".github/rust-workspaces.toml"
-        listed.write_text(listed.read_text().replace('root = "ws/crates/own"\nrun = true\n',
-                                                     'root = "ws/crates/own"\nrun = true\ntest_jobs = 4\n', 1))
-        result = self.script("run", "ws/crates/own", env={**self.env, "FAKE_NEXTEST": "1"})
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.calls(), [
-            ("own", "clippy --locked --workspace --all-targets -- -D warnings"),
-            ("own", "nextest run --locked --workspace --no-tests=pass"),
-            ("own", "test --locked --workspace --doc"),
         ])
 
     def test_run_is_locked_when_the_workspace_tracks_a_lockfile(self) -> None:

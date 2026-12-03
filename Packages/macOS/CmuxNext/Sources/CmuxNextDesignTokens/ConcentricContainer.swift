@@ -108,32 +108,29 @@ public nonisolated struct ConcentricContainer: Hashable, Sendable {
     /// - Returns: One line for each broken rule.
     public static func violations(child: CGRect, childRadius: CGFloat, in bounds: CGRect, outerRadius: CGFloat,
                                   padding: CGFloat, tolerance: CGFloat = 0.5) -> [String] {
-        let request = ViolationsRequest(child: CoreRect(child), childRadius: childRadius, bounds: CoreRect(bounds),
-                                        outerRadius: outerRadius, padding: padding, tolerance: tolerance)
-        do { return try DesignCore.call("tokens.corner_flush_violations", request, as: [String].self) } catch {
-            return ["\(error)"]
+        let insets: [(edge: String, inset: CGFloat)] = [
+            ("top", child.minY - bounds.minY), ("bottom", bounds.maxY - child.maxY),
+            ("leading", child.minX - bounds.minX), ("trailing", bounds.maxX - child.maxX),
+        ]
+        let near = insets.filter { $0.inset <= padding + outerRadius + tolerance }
+        var out: [String] = []
+        for edge in near where abs(edge.inset - padding) > tolerance {
+            out.append("\(edge.edge) inset \(format(edge.inset)) is not the padding \(format(padding))")
         }
+        let names = Set(near.map(\.edge))
+        let inCorner = (names.contains("top") || names.contains("bottom")) && (names.contains("leading") || names.contains("trailing"))
+        if inCorner {
+            let expected = max(0, min(outerRadius - padding, min(child.width, child.height) / 2))
+            if abs(childRadius - expected) > tolerance {
+                out.append("child radius \(format(childRadius)) is not \(format(outerRadius)) - \(format(padding)) = \(format(expected))")
+            }
+        }
+        return out
     }
 }
 
-/// What `tokens.corner_flush_violations` reads (cmux-design-core owns the rule and its lines).
-nonisolated private struct ViolationsRequest: Encodable {
-    var child: CoreRect
-    var childRadius: CGFloat
-    var bounds: CoreRect
-    var outerRadius: CGFloat
-    var padding: CGFloat
-    var tolerance: CGFloat
-}
-
-/// A rect as the design core reads it (`{x, y, width, height}`); `CGRect`'s own `Codable` is nested arrays.
-nonisolated private struct CoreRect: Encodable {
-    var x: CGFloat
-    var y: CGFloat
-    var width: CGFloat
-    var height: CGFloat
-
-    init(_ rect: CGRect) {
-        (x, y, width, height) = (rect.minX, rect.minY, rect.width, rect.height)
-    }
+/// `value` with at most two decimals, for a violation's line.
+nonisolated private func format(_ value: CGFloat) -> String {
+    let rounded = (value * 100).rounded() / 100
+    return rounded == rounded.rounded() ? String(Int(rounded)) : String(Double(rounded))
 }

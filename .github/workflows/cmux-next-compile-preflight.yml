@@ -60,15 +60,6 @@ on:
         description: Separate producers in one run use distinct artifact namespaces.
         type: string
         default: pr-web-bundles
-      publish:
-        # pr-router.yml passes false when no job of the run downloads the bundles (size budget, pr web pipeline).
-        # Then the live-base build alone is the verdict, when its sources differ: the consumer tree's build and the
-        # run artifact upload fed nobody (job 141202064758, 2026-11-29: 118 s consumer build, 123 s live-base build,
-        # 86 s R2 upload of a 5.5 min job). Leo, 2026-11-23: "de facto, im asking for 99% fewer minutes of ci time,
-        # period."
-        description: "A later job downloads this run's bundles; false: validate only, no consumer build when the live base differs, no artifact"
-        type: boolean
-        default: true
     outputs:
       web_bundle_key:
         value: ${{ jobs.web.outputs.key }}
@@ -81,14 +72,6 @@ on:
 
 permissions:
   contents: read
-
-# Its own registration push keys on its sha (tests/test_ci_workflow_concurrency.py). A call is held by its caller's
-# group (pr-router.yml queues same-head handoffs on purpose) and one caller run may call it twice at once (ci-web.yml's
-# head and base bundles), so a call keys on the caller's run and its artifact_prefix, which each producer in a run
-# sets apart; a dispatch names its own target. In a call github.workflow is the caller's name.
-concurrency:
-  group: cmux-next-compile-preflight-${{ github.workflow == 'cmux-next compile preflight' && github.event_name == 'push' && github.sha || format('{0}-{1}-{2}', github.run_id, github.run_attempt, inputs.artifact_prefix) }}
-  cancel-in-progress: false
 
 jobs:
   web:
@@ -111,9 +94,8 @@ jobs:
       GH_HTTP_DEADLINE_S: "420"  # timeout-minutes less 60 s: gh_http never waits past the job (scripts/ci/gh_http.py)
       CI_CACHE_R2_BUCKET: cmux-ci-cache-next
       CMUX_WEB_BUN_VERSION: "1.4.4"
-      # publish false (pr-router.yml when no job reads the bundles): the live base is the one build, so the root
-      # checkout is the source and the web-source worktree is not written (see that step).
-      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && (inputs.publish || inputs.source_ref != github.sha) && format('{0}/web-source', github.workspace) || github.workspace }}
+      CMUX_WEB_NODE_VERSION: "24.22.1"
+      WEB_SOURCE_ROOT: ${{ inputs.source_ref != '' && format('{0}/web-source', github.workspace) || github.workspace }}
     steps:
       # The merge commit (pull_request's default ref) and its first parent, the base it merged onto.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -145,12 +127,8 @@ jobs:
       # per 2 h (all web bundle build jobs, 2026-11-28 20-22Z) and was the slow half of 30 cancelled runs (150-312 s).
       # Leo, 2026-11-28: "de facto, im asking for 99% fewer minutes of ci time, period."
       # It is added before the live-base merge below, so web-source stays at source_ref while the root moves.
-      # Not with publish false: nothing reads the consumer tree then (the live-base merge in the root is the build and
-      # its source key), yet writing its ~69k files took 120-263 s on a VM runner guest's disk, and it was the step
-      # running when 8 of 13 web bundle build jobs hit the 8 min timeout (2026-11-29 00-03Z, after the double
-      # build went in #66400). Leo: "stop waiting on ci to get these fucking things in".
       - name: The requested bundle source is the root checkout (a worktree, no second fetch)
-        if: inputs.source_ref != '' && inputs.source_ref == github.sha && inputs.publish && steps.touched-early.outputs.web != 'false'
+        if: inputs.source_ref != '' && inputs.source_ref == github.sha && steps.touched-early.outputs.web != 'false'
         env:
           SOURCE_REF: ${{ inputs.source_ref }}
         run: |
@@ -323,18 +301,18 @@ jobs:
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       # Why: docs/ci/cmux-next-workflow-notes/2026-11-26-bun-cache-warm.md, the check fast gates and cmux-next.yml's
       # web-bundles job already run. A pool runner keeps its own Bun cache across jobs, and this job unpacked the
@@ -377,10 +355,8 @@ jobs:
           bun install --frozen-lockfile >/dev/null
           node scripts/check-duplicate-bindings.mjs
 
-      # Without a consumer (inputs.publish false), a live base whose sources differ is the one build: it is the
-      # tree that lands, and nothing reads the consumer tree's bytes.
       - name: Build the web bundles (the build NIGHTLY runs)
-        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && (inputs.publish || steps.live-web.outputs.build != 'true')
+        if: steps.touched.outputs.web == 'true' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true'
         env:
           CMUX_WEB_SOURCE_KEY: ${{ steps.web-bundle-key.outputs.key }}
         run: python3 -I scripts/ci/compile_preflight.py web-build "$WEB_SOURCE_ROOT" "$RUNNER_TEMP/web-bundles-out"
@@ -402,11 +378,10 @@ jobs:
       - name: Put the live-base web bundles where the cache save reads
         if: steps.live-web.outputs.build == 'true'
         run: |
-          # No consumer build (inputs.publish false): nothing to set aside.
-          if [ -d "$RUNNER_TEMP/web-bundles-out" ]; then mv "$RUNNER_TEMP/web-bundles-out" "$RUNNER_TEMP/consumer-web-bundles-out"; fi
+          mv "$RUNNER_TEMP/web-bundles-out" "$RUNNER_TEMP/consumer-web-bundles-out"
           mv "$RUNNER_TEMP/live-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"
       - name: Cache the web bundles under this source key
-        if: github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
+        if: steps.touched.outputs.web == 'true' && ((steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true') || steps.live-web.outputs.build == 'true')
         timeout-minutes: 3
         continue-on-error: true
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -419,10 +394,10 @@ jobs:
         if: steps.live-web.outputs.build == 'true'
         run: |
           mv "$RUNNER_TEMP/web-bundles-out" "$RUNNER_TEMP/live-web-bundles-out"
-          if [ -d "$RUNNER_TEMP/consumer-web-bundles-out" ]; then mv "$RUNNER_TEMP/consumer-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"; fi
+          mv "$RUNNER_TEMP/consumer-web-bundles-out" "$RUNNER_TEMP/web-bundles-out"
 
       - name: Bind the artifact to its source key and output bytes
-        if: steps.touched.outputs.web == 'true' && inputs.publish
+        if: steps.touched.outputs.web == 'true'
         env:
           KEY: ${{ steps.web-bundle-key.outputs.key }}
         run: python3 -I scripts/ci/compile_preflight.py web-artifact write "$RUNNER_TEMP/web-bundles-out" "$KEY"
@@ -431,7 +406,7 @@ jobs:
       # use GitHub; a failed R2 upload with an identity is an error, not a silent second transport.
       - name: Select the run artifact transport
         id: artifact-transport
-        if: steps.touched.outputs.web == 'true' && inputs.publish
+        if: steps.touched.outputs.web == 'true'
         run: |
           if [ -n "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ] && [ -n "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]; then
             echo transport=r2 >> "$GITHUB_OUTPUT"
@@ -440,7 +415,7 @@ jobs:
           fi
       - name: Name this run's web bundles
         id: artifact-name
-        if: steps.touched.outputs.web == 'true' && inputs.publish
+        if: steps.touched.outputs.web == 'true'
         run: echo "name=${{ inputs.artifact_prefix || 'pr-web-bundles' }}-${{ steps.web-bundle-key.outputs.key }}-${{ github.run_attempt }}" >> "$GITHUB_OUTPUT"
       - name: Publish this run's web bundles to R2
         if: steps.artifact-transport.outputs.transport == 'r2'

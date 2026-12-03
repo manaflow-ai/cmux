@@ -33,10 +33,16 @@ public final class FindPillView: NSView {
     /// policy beside the shared find field so terminal and browser pills get the same treatment.
     public static func shouldForwardArrowKeyDown(keyCode: UInt16, flags: NSEvent.ModifierFlags,
                                                  hasMarkedText: Bool) -> Bool {
-        // The rule is cmux-design-core's `overlay.findForwardsArrow`; a non-arrow never asks.
         guard !hasMarkedText, (123...126).contains(keyCode) else { return false }
-        let request = ArrowRequest(keyCode: keyCode, flags: Self.flagNames(flags), hasMarkedText: hasMarkedText)
-        return DesignCore.value("overlay.findForwardsArrow", request, as: Bool.self, else: false)
+        let normalizedFlags = flags
+            .intersection(.deviceIndependentFlagsMask)
+            .subtracting([.numericPad, .function, .capsLock])
+        switch normalizedFlags {
+        case [], [.shift], [.option], [.option, .shift], [.command], [.command, .shift]:
+            return true
+        default:
+            return false
+        }
     }
 
     /// Whether `responder` is the field editor currently editing this pill's query.
@@ -274,9 +280,7 @@ public final class FindPillView: NSView {
             superview?.needsLayout = true // hosts frame the pill to its fitting width
         }
         showsNoMatches = noMatches
-        let enabled = DesignCore.value("overlay.findStepsEnabled",
-                                       StepsRequest(text: text, noMatches: noMatches, canStep: canStep),
-                                       as: Bool.self, else: canStep ?? true)
+        let enabled = canStep ?? (!text.isEmpty && !noMatches)
         for button in stepButtons where button.isEnabled != enabled { button.isEnabled = enabled }
         applyColors()
     }

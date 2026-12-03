@@ -99,7 +99,7 @@ jobs:
           set -uo pipefail
           picks=()
           for name in $PROMPTS; do picks+=(--recipe "$name"); done
-          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model "$MODEL" ${picks[@]+"${picks[@]}"} \
+          python3 scripts/cmux-next/ext-recipe-cold-model.py --prompts --headless --json --model "$MODEL" "${picks[@]}" \
             > "$RUNNER_TEMP/prompts.json"
           status=$?
           python3 - "$RUNNER_TEMP/prompts.json" >> "$GITHUB_STEP_SUMMARY" <<'PY' || true

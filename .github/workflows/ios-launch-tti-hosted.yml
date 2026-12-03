@@ -77,9 +77,7 @@ jobs:
           persist-credentials: false
           ref: ${{ github.sha }}
           path: .measure
-          sparse-checkout: |
-            scripts/measure/ios-first-connect-simctl.sh
-            .gitmodules
+          sparse-checkout: scripts/measure/ios-first-connect-simctl.sh
           sparse-checkout-cone-mode: false
 
       - name: One harness for both legs

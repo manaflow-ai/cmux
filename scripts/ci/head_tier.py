@@ -327,9 +327,14 @@ def sync_merge(facts: dict | None) -> bool:
 
 def green_previous(runs: list | None) -> bool:
     """Whether a commit's Actions runs (the runs API's `workflow_runs`) are all green: the newest run of each
-    workflow that did anything (newest_runs: a skipped run does not hide an earlier verdict) ended in GREEN. No runs,
-    or any run not completed, is not green."""
-    newest = newest_runs(runs)
+    workflow ended in GREEN. No runs, or any run not completed, is not green."""
+    newest: dict = {}
+    for run in runs or []:
+        if not isinstance(run, dict):
+            return False
+        key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
+        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
+            newest[key] = run
     return bool(newest) and all(run.get("status") == "completed" and run.get("conclusion") in GREEN
                                 for run in newest.values())
 
@@ -650,20 +655,13 @@ def workflow_file(ref: str | None) -> str:
 
 
 def newest_runs(runs: list | None) -> dict:
-    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict. A run that
-    concluded `skipped` (the workflow's `if:` ruled the event out, e.g. a PR body `edited` event) did nothing, so it
-    is the newest only when no run of that workflow at the commit did anything: it never hides an earlier verdict.
-    cmux#66206 at 24e25b3f4a: pr-router.yml's run 46224822372 failed (its ios fast verdict hung), a later body edit
-    started run 46228835848, skipped, and the next base merge read "every run green" and carried cmux/land-tier and
-    cmux/ios-fast success over the failed iOS tests."""
+    """{workflow path: the newest run of it} for a commit's Actions runs; {} when a run is not a dict."""
     newest: dict = {}
     for run in runs or []:
         if not isinstance(run, dict):
             return {}
         key = str(run.get("path") or run.get("workflow_id") or run.get("name") or "")
-        have = newest.get(key)
-        rank = (run.get("conclusion") != "skipped", int(run.get("id") or 0))
-        if have is None or rank > (have.get("conclusion") != "skipped", int(have.get("id") or 0)):
+        if key not in newest or int(run.get("id") or 0) > int(newest[key].get("id") or 0):
             newest[key] = run
     return newest
 
@@ -688,14 +686,6 @@ def land_affected(decided: tuple[str, str]) -> bool:
     """Whether DECIDED is the hourly full tier rule's cheap tier for a landing head: its green verdict is the land's
     (pr_router.land_status posts cmux/land-tier success on it)."""
     return decided[0] == "cheap" and str(decided[1]).startswith(LAND_AFFECTED_REASON)
-
-
-def land_ask_held(decided: tuple[str, str]) -> bool:
-    """Whether DECIDED is the land-ask rule's cheap tier: a later push of a ready-to-land pull request, whose full
-    tier waits for land's pulse. land-judge's iOS gate (rules/ios_tier.py, before land_tier) refuses a pending
-    `cmux/ios-fast` and never reaches that pulse, so the iOS fast verdict alone must still run at such a head
-    (pr_router.route; 2026-11-29: cmux#64037 sat pending 50+ min at 61cd686c)."""
-    return decided[0] == "cheap" and str(decided[1]).startswith(LAND_ASK_REASON)
 
 
 HEAVY_AT_LAND_REASON = "heavy at land (CI_HEAVY_AT_LAND=1)"
@@ -1083,17 +1073,10 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
     wanted = (pull and (idle_switch.strip() != "0" or sync_switch.strip() != "0" or green_wanted or carry_wanted
                         or rerun_wanted) and not full_ci_applies(event, one_shot))
     facts = head_facts(event) if wanted else None
-    read_runs: dict[tuple[str, str], list | None] = {}  # one actions/runs read per commit per run (green, rerun, carry)
-
-    def runs_once(repo: str, sha: str, token: str) -> list | None:
-        if (repo, sha) not in read_runs:
-            read_runs[(repo, sha)] = runs_at(repo, sha, token)
-        return read_runs[(repo, sha)]
-
     if facts and facts.get("base_merge_only") and (green_wanted or rerun_wanted):
         if idle_switch.strip() == "0" or not idle(facts, time.time()):
-            runs = runs_once(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
-                             os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
+            runs = runs_at(os.environ.get("GITHUB_REPOSITORY", ""), str(facts.get("previous") or ""),
+                           os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or "")
             facts = {**facts, "previous_green": green_previous(runs) if runs is not None else None}
             if rerun_wanted and runs is not None:
                 workflow = workflow_file(os.environ.get("GITHUB_WORKFLOW_REF"))
@@ -1107,7 +1090,7 @@ def decide_with_facts(event_name: str, event: dict) -> tuple[tuple[str, str], di
         previous = str(facts.get("previous") or "")
         token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
         landed = land_status_at(repo, previous, token) == "success"
-        runs = runs_once(repo, previous, token) if landed else None
+        runs = runs_at(repo, previous, token) if landed else None
         facts = {**facts, "previous_landed": landed and runs is not None and green_previous(runs)}
     return tier(event_name, event, switch, facts, None, idle_switch, land_switch, sync_switch, green_switch,
                 carry_switch, land_full_switch, labelled_switch, rerun_switch, "0", heavy_at_land_switch,

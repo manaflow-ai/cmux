@@ -12,11 +12,7 @@ palette's panel over it too: `above`), about 30 frames at 120 Hz after the key:
 
 - `zoom`: Cmd-Shift-Enter on the right of two Chromium panes, then Cmd-Shift-Enter again;
 - `palette`: Cmd-P over a Chromium pane, then Escape;
-- `close`: Cmd-D beside a Chromium pane, then Cmd-W on the new pane (the close is recorded);
-- `chat_zoom`: Cmd-Shift-Enter on an agent chat pane beside a terminal, then again (`chat_unzoom`), at the
-  default motion. Lawrence, 2026-11-28: "animation is missing when i cmd shift enter on a chat thread?"
-  (ask-a9b8547676: 9757c98f43d made a chat in Chromium land its zoom in one frame). Reported with `steps`,
-  the frames from the first change to the landing (0: a one-frame jump), and the chat's engine.
+- `close`: Cmd-D beside a Chromium pane, then Cmd-W on the new pane (the close is recorded).
 
 The judge reads two things per recording, both from the strip's own per-frame report:
 
@@ -161,55 +157,7 @@ def drive(driver, out: Path) -> None:
         runs[mode] = runs_mode
     driver.call("debug.motion", {"action": "reduce", "value": False})
     time.sleep(0.1)  # sleep-ok: one frame for the restored motion setting before the next scenario
-    chat_setup, chat_runs = _chat_zoom(driver, folder / "default")
-    setup["chat"] = chat_setup
-    runs["default"].update(chat_runs)
     driver.save("motion_frames", {"setup": setup, "runs": runs})
-
-
-def _focused_pane(driver) -> str | None:
-    windows = (driver.read("debug.focus") or {}).get("windows") or [{}]
-    return windows[0].get("layout_focused_pane")
-
-
-def _chat_zoom(driver, folder: Path) -> tuple[dict, dict]:
-    """An agent chat beside a terminal in a workspace of its own; Cmd-Shift-Enter on the chat, then again.
-
-    The setup says which engine shows the chat (`debug.agent_pane engine`): the regression was Chromium's alone.
-    A chat that never opened leaves both recordings as errors, which the judge reads as not measured.
-    """
-    setup: dict = {"workspace": driver.call("action.run", {"action": "workspace.newAtBottom", "focus": True}, timeout=30)}
-    driver.settle("the chat's workspace")
-    term = _focused_pane(driver)
-    setup["terminal"] = term
-
-    def opened():
-        state = driver.read("debug.agent_pane", {"action": "chat_state"}, timeout=40)
-        return state.get("pane") if isinstance(state, dict) and "error" not in state else None
-
-    pane = None
-    for _ in range(3):  # a first chat under load can take the action without opening: ask again
-        driver.call("action.run", {"action": "palette.newAgentChat", "target": f"pane:{term}" if term else None,
-                                   "focus": True}, timeout=60)
-        pane = driver.until(opened, "an agent chat opening beside the terminal", 45, 0.5)
-        if pane:
-            break
-    error = {"error": "the agent chat never opened"}
-    if not pane:
-        return setup, {"chat_zoom": error, "chat_unzoom": error}
-    setup["pane"] = pane
-    setup["engine"] = driver.call("debug.agent_pane", {"action": "engine", "pane": pane}, timeout=30).get("engine")
-    driver.call("debug.mouse", {"pane": pane, "action": "click"})
-    driver.settle("the chat at rest", seconds=20)
-    setup["focused"] = _focused_pane(driver) == pane
-    runs: dict[str, dict] = {}
-    for name in ("chat_zoom", "chat_unzoom"):
-        report = _compact(_strip(driver, folder / name, "return", ["command", "shift"]))
-        if "error" not in report:
-            report["steps"] = late_frames(report.get("frames") or [])
-        runs[name] = report
-        driver.settle(f"the window after {name}")
-    return setup, runs
 
 
 def late_frames(frames: list[dict], tolerance: float = TOLERANCE) -> int | None:
@@ -265,8 +213,6 @@ def judge(data: dict, refresh: float) -> dict:
             blank = sum(1 for row in after if row.get("blank"))
             late = late_frames(frames)
             rows[label] = {"frames": len(after), "blank": blank, "late": late}
-            if name.startswith("chat_"):
-                rows[label]["engine"] = ((data.get("setup") or {}).get("chat") or {}).get("engine")
             if blank:
                 first = next(row for row in after if row.get("blank"))
                 problems.append(f"{label}: {blank} blank frame(s), the first {first.get('ms'):g} ms after the key "

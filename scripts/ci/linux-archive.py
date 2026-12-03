@@ -75,7 +75,6 @@ RestartSec=2
 [Install]
 WantedBy=multi-user.target
 """
-POSTINST = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linux-postinst.sh")
 UNIT_PATH = "/usr/lib/systemd/system/cmux-host.service"
 # The package entries a release file names per target, beside the binaries (design section 2).
 PACKAGES = ("deb", "rpm")
@@ -161,11 +160,8 @@ def write_nfpm_config(release, target, binaries_dir, out):
         # write-once upload of the package accepts it.
         "mtime": datetime.datetime.fromtimestamp(release["committed_at"], datetime.timezone.utc)
                  .strftime("%Y-%m-%dT%H:%M:%SZ"),
-        # nfpm maps arch to each format (amd64 -> x86_64 for rpm). A fresh install starts nothing;
-        # `systemctl enable --now cmux-host` (or the Cloud bake) turns the daemon on. An upgrade's
-        # postinst starts the drain (`cmux host package-upgraded`): restart once idle, else
-        # "update pending"; never a kill under a live turn.
-        "scripts": {"postinstall": POSTINST},
+        # nfpm maps arch to each format (amd64 -> x86_64 for rpm). No scripts: installing the package
+        # starts nothing; `systemctl enable --now cmux-host` (or the Cloud bake) turns the daemon on.
     }
     # JSON is YAML, so nfpm reads this file as is.
     with open(out, "w") as f:

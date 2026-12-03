@@ -26,9 +26,6 @@ With --scenarios all, also (Leo, 2026-11-16: "opening closing tabs and workspace
 states before but like / testing it under actual extreme load is the point and seeing what oddities arise is
 meaningful"):
   webkit-return      a WebKit page shown, switch to the terminal and back
-  chat-chat-return   two chats in the pane: the long chat shown, switch to a second (shorter) chat, and back; each
-                     switch judged against the last frame of the chat it lands on (Leo, 2026-11-29: "when i click to
-                     and from agent chat tabs, they load fine but there's a brief flicker each time")
   new-workspace      `workspace new` from the measured workspace: the settled frame, the sidebar's insert and end
   switch-workspace   back to the measured workspace (against its last frame), then to the new one again
   close-workspace    close the new workspace: against the measured workspace's last frame when it is the one shown
@@ -637,7 +634,7 @@ class Harness:
                     return workspace.get("id")
         return None
 
-    def build(self, chat_session, second_session=None):
+    def build(self, chat_session):
         before = set(self.workspace_ids())
         reply = self.c.action("workspace new")
         if reply.get("error"):
@@ -660,14 +657,6 @@ class Harness:
                 self.wait_tabs(2)
                 order.append("chat")
                 time.sleep(4)  # test script: the long transcript loads
-                if second_session:
-                    reply = self.c.action("agent.openSessionTab", session=second_session)
-                    if reply.get("error"):
-                        self.chat2_note = f"agent.openSessionTab (second chat): {reply['error']}"
-                    else:
-                        self.wait_tabs(len(order) + 1)
-                        order.append("chat2")
-                        time.sleep(3)  # test script: the second transcript loads
         page = os.path.join(self.root, "page.html")
         with open(page, "w") as handle:
             handle.write(page_html())
@@ -724,13 +713,6 @@ class Harness:
                 self.chat_note = "the chat tab shows the same pixels as the terminal (its page not in the capture?)"
             else:
                 self.refs["chat"] = chat
-        if "chat2" in self.index and "chat" in self.refs:
-            second = shown["chat2"]
-            cfirst, csecond = (judge.crop(f, self.rec.w, self.content) for f in (self.refs["chat"], second))
-            if judge.diff_share(cfirst, csecond) <= self.args.tolerance:
-                self.chat2_note = "the two chat tabs show the same pixels (the second chat's page not in the capture?)"
-            else:
-                self.refs["chat2"] = second
 
     def chrome_rect(self):
         chrome = self.c.call("debug.pane_chrome", timeout=10)
@@ -885,22 +867,6 @@ class Harness:
         self.select("terminal")
         self.calibrate()
 
-    def pane_of_tab(self, tab_id):
-        """The id of the pane holding tab `tab_id`, or None."""
-        for workspace in self.c.topology().get("workspaces") or []:
-            for screen in workspace.get("screens") or []:
-                for pane in screen.get("panes") or []:
-                    if tab_id and any(t.get("id") == tab_id for t in pane.get("tabs") or []):
-                        return pane.get("id")
-        return None
-
-    def pane_layout(self):
-        """Every pane by workspace and screen with its tabs' ids and kinds: the log line a missed split prints."""
-        return [{"ws": w.get("id"), "screen": s.get("id"), "pane": p.get("id"),
-                 "tabs": [[t.get("id"), t.get("kind")] for t in p.get("tabs") or []]}
-                for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
-                for p in s.get("panes") or []]
-
     def all_panes(self):
         return [p.get("id") for w in self.c.topology().get("workspaces") or [] for s in w.get("screens") or []
                 for p in s.get("panes") or []]
@@ -1010,26 +976,12 @@ class Harness:
         self.select("terminal")
         self.wait_selected("terminal")
         time.sleep(self.args.settle)  # sleep-ok: --settle, the recorded span before the leave flip (its last AMBIENT_S are the ambient baseline)
-        # The measured pane by its terminal tab: a split may leave the pane under a new id (round 1 of 2d321396 on
-        # NIGHTLY 4624602551001 split, then rounds 2-5 got "No pane matches" for the old id).
-        self.pane_id = self.pane_of_tab(self.ids.get("terminal")) or self.pane_id
         before = set(self.all_panes())
-        layout0 = self.pane_layout()
         self.flip3(label)
         reply = self.c.action("splitBrowserRight", target=f"pane:{self.pane_id}")
         time.sleep(self.args.record + 0.3)  # sleep-ok: --record, the recording window after the action
         self.rec.flip(f"{label}:end")
         made = [p for p in self.all_panes() if p not in before]
-        if not made and not reply.get("error"):
-            # A split the daemon echoes late still closes after (it is not judged: its frames fell past the window).
-            wait_until(lambda: [p for p in self.all_panes() if p not in before], "the split's pane", timeout=5,
-                       raise_on_timeout=False)
-            late = [p for p in self.all_panes() if p not in before]
-            say(f"  {label}: no new pane in the record window; late={late} reply={json.dumps(reply)[:400]}")
-            say(f"    panes before {json.dumps(layout0)[:900]}")
-            say(f"    panes after  {json.dumps(self.pane_layout())[:900]}")
-            for pane in late:
-                self.c.action("closePane", target=f"pane:{pane}")
         error = f"splitBrowserRight: {reply['error']}" if reply.get("error") else (None if made else "no new pane after splitBrowserRight")
         for pane in made:
             self.c.action("closePane", target=f"pane:{pane}")
@@ -1230,11 +1182,6 @@ class Harness:
             scenarios = [s for s in scenarios if s != "chat-long-return"]
             for load in loads:
                 notes[("chat-long-return", load)] = self.chat_note or "no chat"
-        if "chat-chat-return" in scenarios and not ("chat" in self.refs and "chat2" in self.refs):
-            scenarios = [s for s in scenarios if s != "chat-chat-return"]
-            for load in loads:
-                notes[("chat-chat-return", load)] = (getattr(self, "chat2_note", None) or self.chat_note
-                                                     or "no second chat")
         if "webkit-return" in scenarios and "webkit" not in self.refs:
             scenarios = [s for s in scenarios if s != "webkit-return"]
             for load in loads:
@@ -1267,11 +1214,6 @@ class Harness:
                                                ("webkit-return", ("webkit", "terminal"))):
                         if name in scenarios:
                             pending.append((name, self.returning(shown, via, f"{name}/{load} round {r}")))
-                    if "chat-chat-return" in scenarios:
-                        # Both directions: to the second chat from the long one, and back.
-                        for shown, via, way in (("chat2", "chat", "to"), ("chat", "chat2", "from")):
-                            pending.append(("chat-chat-return",
-                                            self.returning(shown, via, f"chat-chat-return/{load} round {r} {way}")))
                     if "new-tab" in scenarios or "close-tab" in scenarios:
                         new, close = self.new_and_close(f"new-tab/{load} round {r}", f"close-tab/{load} round {r}")
                         pending.append(("new-tab", new))
@@ -1444,16 +1386,12 @@ def main(argv=None):
         app.launch()
         # The chat and the chat loads are optional: a setup fault in either leaves the terminal and page scenarios
         # measured, and names the fault on the rows it cost.
-        agents, session, second, sessions, setup = None, None, None, [], {}
+        agents, session, sessions, setup = None, None, [], {}
         try:
             agents = Agents(app, bundle)
             session, seed_s = agents.long_chat(args.chat_turns)
             say(f"long chat {session}: {args.chat_turns} turns in {seed_s} s")
             extra["seed_s"] = seed_s
-            if "chat-chat-return" in scenarios:
-                second_turns = max(2, min(40, args.chat_turns // 5))
-                second, second_s = agents.long_chat(second_turns)
-                say(f"second chat {second}: {second_turns} turns in {second_s} s")
         except Exception as error:  # noqa: BLE001 - reported on the chat's rows
             setup["chat"] = f"chat setup: {type(error).__name__}: {error}"[:600]
             say(setup["chat"])
@@ -1476,7 +1414,7 @@ def main(argv=None):
         harness.watch = watch
         harness.chat_note = setup.get("chat")
         harness.long_session = session
-        harness.build(session, second)
+        harness.build(session)
         if scale:
             made = matrix.open_scale_workspaces(harness, scale_ids, scale[1], say)
             extra["scale"]["workspaces_shown"] = len(harness.workspace_ids())

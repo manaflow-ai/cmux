@@ -224,13 +224,6 @@ jobs:
       # shared cmux-linux: on 2026-11-25 04:26Z this gate queued 44 min behind PR CI, the queued-run supersede then
       # cancelled the run, and that window published no tree, so the nightly-next tick refused every newer commit.
       runner: ${{ github.run_attempt == 1 && 'cmux-gcp-nightly-x64' || '' }}
-      # (contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json'))ABILITIES_BUILD_NOW: a push that changes plans/cmux-next/daemon-capabilities.json builds its tree now, even
-      # inside a taken window, and keeps a preflight and build group of its own (below), not the feat-push queue.
-      # nightly-next takes no older tree across a capabilities change (scripts/cmux-next/older-tree-for-tip.sh), so on
-      # 2026-11-29 the 02:06Z push 32256f06c waited for the 03:00Z window, whose darwin build then queued 50 min in
-      # feat-push behind the 02:00Z one: nightly-next sat at dddad3eb about 3 h. The push payload names each commit's
-      # changed files, so this costs no API call.
-      run_now: ${{ (contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json')) }}
 
   # A run that claimed its window (or re-runs a failed one) and failed marks it, so the window's next push builds again
   # instead of the whole window building nothing (base-coalesce.yml's header; 2026-11-25: one failed 01:31Z build
@@ -315,8 +308,6 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
-          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
-          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
         run: python3 scripts/ci/cmux_tui_superseded_push.py --event "$EVENT_NAME" --ref "$REF" --sha "$SHA"
       # BRANCH-INPUTS-GATE: a pull request head whose tree key equals its merge base's (it changes no
       # tree-key input) builds nothing: no musl, macOS or daemon-test leg (interim-coord, 2026-11-21:
@@ -405,7 +396,7 @@ jobs:
     # still gets the tree of its exact commit. supersede-feat-runs below ends the older queued runs
     # this group cannot reach; cmux-tui-artifacts-retry skips a run a newer push superseded.
     concurrency:
-      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && !(contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json')) && 'cmux-tui-feat-push-preflight' || format('cmux-tui-preflight-{0}-{1}', github.run_id, github.run_attempt) }}
+      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && 'cmux-tui-feat-push-preflight' || format('cmux-tui-preflight-{0}-{1}', github.run_id, github.run_attempt) }}
       cancel-in-progress: false
     timeout-minutes: 10
     env:
@@ -582,8 +573,6 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
-          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
-          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
           # Set (a sha or 'unknown') only when this push is its coalescing window's one build.
           COALESCE_BASE: ${{ needs.coalesce.outputs.base }}
@@ -726,7 +715,7 @@ jobs:
           STALE: ${{ steps.stale.outputs.stale }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
         run: |
           set -euo pipefail
           superseded=false
@@ -1250,7 +1239,7 @@ jobs:
           DAEMON_TESTED: ${{ needs.tree-preflight.outputs.daemon_tested }}
           # Only defer to a publisher queued on a current daemon-test runner: the nightly path takes the one-job JIT
           # label, anything else follows the Linux overflow switch.
-          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', 'cmux-linux') }}
+          DAEMON_POOL: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || format('{0},cmux-gcp-nightly-jit-x64', vars.CI_OVERFLOW_LINUX || 'cmux-linux') }}
           # How long a live owner holds its key before a feat-cmux-next push
           # takes it over. On 2026-10-28 a healthy owner published about 20
           # minutes after it started, and owners hung for up to an hour in a Zig
@@ -1798,7 +1787,7 @@ jobs:
     # had already moved past (a newer head's dispatch on the same branch). The
     # look of an older head is stale anyway: the newer head gets its own look.
     concurrency:
-      group: cmux-tui-build-${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && needs.tree-owner-wait.outputs.takeover != 'true' && !(contains(toJSON(github.event.commits.*.modified), 'plans/cmux-next/daemon-capabilities.json') || contains(toJSON(github.event.commits.*.added), 'plans/cmux-next/daemon-capabilities.json'))) && 'feat-push' || (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
+      group: cmux-tui-build-${{ (github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && github.run_attempt == 1 && needs.tree-owner-wait.outputs.takeover != 'true') && 'feat-push' || (((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-')) && format('ref-{0}', github.ref) || format('{0}-{1}', needs.tree-preflight.outputs.key, github.run_id)) }}
       cancel-in-progress: ${{ (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref != 'refs/heads/main' && github.ref != 'refs/heads/feat-cmux-next' && github.ref != 'refs/heads/nightly-next' && github.ref != 'refs/heads/release-next' && !startsWith(github.ref, 'refs/heads/feat-cmux-next-') && !startsWith(github.ref, 'refs/heads/next-batch/') && !startsWith(github.ref, 'refs/heads/rc/') && !startsWith(github.ref, 'refs/heads/cmux-tui-pin-') }}
     permissions:
       contents: read
@@ -1997,7 +1986,7 @@ jobs:
       - name: Move a rate-limited gh call to the next pool
         env:
           GH_BUDGET_WAIT_MAX_SECONDS: '0'
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 5
+        run: bash scripts/ci/gh_budget_wait.sh --install
 
       - name: Find the macOS targets the build left without artifacts
         id: plan
@@ -2026,17 +2015,7 @@ jobs:
               exit 0
             fi
           fi
-          # ARTIFACTS_UNREAD_STILL_FALLS_BACK: run 46179078616's plan died on "API rate limit exceeded for
-          # installation" reading the artifacts (both CI pool tokens 401, github.token spent), so the tree
-          # its nightly waited on never got its macOS build. A failed read now plans the whole macOS set on
-          # a Mac and skips the Linux-leg refusal it cannot read: publish still waits on build-linux, so
-          # nothing ships without the Linux targets; the cost is at most one Mac build the read would have
-          # spared.
-          unread=""
-          if ! names="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')"; then
-            unread=1; names=""
-            echo "::warning title=macOS fallback without the artifacts read::this run's artifacts could not be read (see the gh error above); planning every macOS target on a Mac. Publish still waits on build-linux"
-          fi
+          names="$(gh api --paginate "repos/$REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[].name')"
           # A target is built when all three of its artifacts are there. The Linux
           # ones are build's (fat); build-linux's are named machine-channel-*.
           have() { for kind in cmux-tui cmux-relay chatmux-relay; do grep -qx "$kind-$1" <<<"$names" || return 1; done; }
@@ -2048,7 +2027,6 @@ jobs:
           # A jobs read that fails or finds no such leg refuses, as before.
           legs=""; legs_read=""
           for linux in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
-            [[ -n "$unread" ]] && break
             have "$linux" && continue
             if [[ -z "$legs_read" ]]; then
               legs_read=1
@@ -2286,7 +2264,7 @@ jobs:
     # Blacksmith. 2026-11-28 08:30-11:40Z: every overflow PR missed (a cold 20 min), and every push's job on the pool
     # was cut by a runner shutdown 18-23 min in (cmuxterm-hq#36618) before its save, so pool PRs kept restoring the
     # 04:00Z save with 686-887 files changed and compiled 28-40 min.
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || 'cmux-linux' }}
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/nightly-next' || github.ref == 'refs/heads/feat-cmux-next') && 'cmux-gcp-nightly-jit-x64' || vars.CI_OVERFLOW_LINUX || 'cmux-linux' }}
     # 60 was the green run's whole length: job 137409209815 (7d439038, 2026-11-23,
     # cmux-runner-pool) took 59:56: setup 11 min (runner 2:20, checkout 2,
     # supersede check 1:40, Zig packages 2:16), the test compile 22:40 on a
@@ -2363,8 +2341,6 @@ jobs:
           CMUX_TUI_BRANCH_ON_REQUEST: ${{ vars.CMUX_TUI_BRANCH_ON_REQUEST || '1' }}
           # A rate-limited (403/429) dispatch lookup is no request: the head builds nothing. '1' keeps it (scripts/ci/cmux_tui_superseded_push.py).
           CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN: ${{ vars.CMUX_TUI_ON_REQUEST_LOOKUP_FAIL_OPEN }}
-          # A feat-cmux-next-* push no pull request reads builds nothing; '0' undoes it (scripts/ci/cmux_tui_superseded_push.py).
-          CMUX_TUI_INTEGRATION_ON_REQUEST: ${{ vars.CMUX_TUI_INTEGRATION_ON_REQUEST }}
           RUN_ATTEMPT: ${{ github.run_attempt }}
         run: |
           set -euo pipefail
@@ -2377,7 +2353,7 @@ jobs:
           # nightly-next stalled. A rerun (attempt 2+) always tests, and any
           # failure to read the head or the tree tests as before.
           if [[ "$REF" == refs/heads/feat-cmux-next && "$RUN_ATTEMPT" == 1 ]] \
-             && git fetch --no-recurse-submodules --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next 2>/dev/null; then
+             && git fetch --quiet --no-tags --depth=1 origin refs/heads/feat-cmux-next 2>/dev/null; then
             head_sha="$(git rev-parse FETCH_HEAD)"
             head_key="$(scripts/cmux-next/pin-cmux-tui.sh key --rev FETCH_HEAD 2>/dev/null || true)"
             if [[ "$head_sha" != "$SHA" && "$head_key" =~ ^[0-9a-f]{40}$ && "$head_key" != "$KEY" ]] \
@@ -2637,7 +2613,7 @@ jobs:
           name: ${{ needs.tree-preflight.outputs.reuse_key }}
           path: ${{ runner.temp }}/ci-job-pass
           if-no-files-found: error
-          retention-days: 3
+          retention-days: 7
           overwrite: true
 
   publish-ref-notice:
@@ -3408,7 +3384,7 @@ jobs:
             if [[ "$write_once" == "true" ]]; then
               upload_args+=(--write-once --conflict-exit-code 75)
             fi
-            python3 scripts/ci/upload-r2-object.py ${upload_args[@]+"${upload_args[@]}"} \
+            python3 scripts/ci/upload-r2-object.py "${upload_args[@]}" \
               --file "$file" \
               --endpoint-url "$R2_ENDPOINT" \
               --bucket cmux-binaries \
@@ -3674,7 +3650,7 @@ jobs:
               if [[ "$write_once" == "true" ]]; then
                 upload_args+=(--write-once)
               fi
-              python3 scripts/ci/upload-r2-object.py ${upload_args[@]+"${upload_args[@]}"} \
+              python3 scripts/ci/upload-r2-object.py "${upload_args[@]}" \
                 --file "$file" \
                 --endpoint-url "$R2_ENDPOINT" \
                 --bucket cmux-binaries \
@@ -6425,7 +6401,7 @@ jobs:
           permission-actions: write
 
       - name: Send gh calls through the budget wrapper
-        run: bash scripts/ci/gh_budget_wait.sh --install --job-minutes 15
+        run: bash scripts/ci/gh_budget_wait.sh --install
 
       - name: Request nightly-next promotion on main
         env:

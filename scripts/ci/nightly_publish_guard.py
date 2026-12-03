@@ -198,40 +198,12 @@ def build_commit(repo: str, build: str) -> str:
     raise RuntimeError(f"build {build}'s commit is unreadable")
 
 
-def local_history(commits: list[str]) -> Optional[str]:
-    """The first local repository (NIGHTLY_KNOWN_BAD_GIT_DIRS, colon-separated; default the host's mirror, then
-    the job's checkout) that is not shallow and holds every commit, else None. A shallow one could call a
-    listed commit absent, so it is never used."""
-    default = f"/Users/Shared/cmux-build-fleet/git/cmux.git:{os.environ.get('GITHUB_WORKSPACE', '')}"
-    for path in os.environ.get("NIGHTLY_KNOWN_BAD_GIT_DIRS", default).split(":"):
-        if not path or not os.path.isdir(path):
-            continue
-        try:
-            shallow = subprocess.run(["git", "-C", path, "rev-parse", "--is-shallow-repository"],
-                                     capture_output=True, text=True, timeout=30)
-            if shallow.returncode != 0 or shallow.stdout.strip() != "false":
-                continue
-            present = subprocess.run(["git", "-C", path, "cat-file", "--batch-check"],
-                                     input="".join(f"{c}^{{commit}}\n" for c in sorted(set(commits))),
-                                     capture_output=True, text=True, timeout=30)
-        except (subprocess.SubprocessError, OSError):
-            continue
-        if present.returncode == 0 and "missing" not in present.stdout:
-            return path
-    return None
-
-
 class Ancestry:
     """Whether a commit is in sha's history, from the commit graph alone (a treeless fetch, no API call), else
     GitHub's compare API. None when neither can tell."""
 
     def __init__(self, repo: str, sha: str, commits: list[str]):
-        self.repo, self.sha, self.dir, self.owned = repo, sha, None, False
-        # A local full history that already holds every commit answers at once. Run 46228924625's treeless
-        # github.com fetch took 151 s on the nightly's critical path; the host's mirror needs no fetch.
-        self.dir = local_history([sha, *commits])
-        if self.dir:
-            return
+        self.repo, self.sha, self.dir = repo, sha, None
         url = os.environ.get("NIGHTLY_KNOWN_BAD_GIT_URL", f"https://github.com/{repo}.git")
         if not url:
             return
@@ -240,7 +212,7 @@ class Ancestry:
             subprocess.run(["git", "init", "-q", "--bare", holder], check=True, capture_output=True, timeout=30)
             subprocess.run(["git", "-C", holder, "-c", "protocol.version=2", "fetch", "-q", "--no-tags", "--filter=tree:0",
                             url, sha, *sorted(set(commits))], check=True, capture_output=True, timeout=GIT_SECONDS)
-            self.dir, self.owned = holder, True
+            self.dir = holder
         except (subprocess.SubprocessError, OSError):
             shutil.rmtree(holder, ignore_errors=True)
 
@@ -258,7 +230,7 @@ class Ancestry:
         return {"ahead": True, "identical": True, "behind": False, "diverged": False}.get(status)
 
     def close(self) -> None:
-        if self.dir and self.owned:
+        if self.dir:
             shutil.rmtree(self.dir, ignore_errors=True)
 
 

@@ -102,7 +102,6 @@ import hashlib
 import itertools
 import json
 import os
-import re
 from pathlib import Path
 import shutil
 import signal
@@ -435,19 +434,10 @@ def no_link_at(entry: Path) -> None:
         entry.unlink()
 
 
-def owned_runner(runner: str) -> bool:
-    """A runner on an owned Mac: a standing glaeda runner, or the fleet scheduler's per-job runner
-    (<node>-cv2-<stamp>-<hex>, hq mini-ops/sched-mac-asker.py), which runs a trusted job in a reused
-    workspace (JOBS/ws-<k>) so a kept build matches its path. Before, only glaeda counted, and a scheduler job
-    built CmuxNext from nothing: the tip Swift suite ran 95 minutes on one and hit its 135-minute timeout on
-    another (runs 46228845392, 46233165323, 2026-11-29); 25-40 minutes on a glaeda runner."""
-    return "-glaeda" in runner or re.search(r"-cv2-\d", runner) is not None
-
-
 def link(workspace: Path, store: Path, runner: str, fingerprint: str | None = None,
          verdict: dict[str, object] | None = None) -> list[str]:
     """VERDICT, when given, gets the warm-start state, reason and kept bytes."""
-    if not owned_runner(runner) or not store.is_dir():
+    if "-glaeda" not in runner or not store.is_dir():
         return []
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -701,7 +691,7 @@ def lease(workspace: Path, store: Path, runner: str, verdict: dict[str, object] 
     build in one root; glaeda-disk and prune see it held. Roots are numbered and a job takes the lowest free
     one, so the mini keeps as many as jobs ran at once, as far as free disk above the reserve allows.
     FINGERPRINTS (tests) names root k's directory instead of shared_fingerprint(..., k)."""
-    if not owned_runner(runner) or not store.is_dir():
+    if "-glaeda" not in runner or not store.is_dir():
         return None
     scratch = store / SCRATCH
     scratch_existed = scratch.is_dir() and any(scratch.iterdir())
@@ -819,13 +809,6 @@ SEED_WORKSPACE = Path("/Users/runner/_work/cmux/cmux")
 # this path too (its blacksmith-root2 pool). vars.CI_FAST_TIER_SECOND_SEED_ROOT "0" turns it off.
 SECOND_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-2/cmux")
 SECOND_SEED_SETTING = "CMUX_FAST_TIER_SECOND_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
-# The third seed root, tried only while other fast-tier jobs hold the first two. A mini takes it only where
-# provisioning marked /Users/runner/_work/cmux-3 (SEED_MARKER; hq build-fleet/mini-fleet.json seedRoots), so the
-# light minis keep two. ultra2 refused 118 fast-tier jobs in 7 d to 2026-11-29 with "every fast-tier seed root
-# here is held" while 20 of its 30 job cores sat idle (ci-dash jobs.csv). Leo, 2026-11-29: "they need to be able
-# to take a lot more jobs than they do". Its seed: blacksmith-root3. vars.CI_FAST_TIER_THIRD_SEED_ROOT "0" turns it off.
-THIRD_SEED_WORKSPACE = Path("/Users/runner/_work/cmux-3/cmux")
-THIRD_SEED_SETTING = "CMUX_FAST_TIER_THIRD_SEED_ROOT"  # "0" from cmux-next.yml when the variable is "0"
 SEED_LOCK = ".cmux-seed-root.lock"
 # Provisioning writes this in the seed root's parent. The nightly-next builder's runner works in
 # /Users/runner/_work/cmux/cmux too, so the directory alone does not make the path ours.
@@ -987,7 +970,7 @@ def seed_lease(workspace: Path, seed_workspace: Path, runner: str,
     /Users/runner/_work/cmux and marks it with SEED_MARKER), another job holding it, or no room above
     glaeda's floor (seed_fits) even after make_seed_room dropped the idle SwiftPM scratch it may.
     The packages' .build stay real directories there: the job restores the seed into them."""
-    if not owned_runner(runner) or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
+    if "-glaeda" not in runner or os.path.realpath(workspace) == os.path.realpath(seed_workspace):
         return None
     parent = seed_workspace.parent
     if (not parent.is_dir() or parent.is_symlink() or not os.access(parent, os.W_OK)
@@ -1041,8 +1024,6 @@ def seed_roots(environ: Mapping[str, str] = os.environ) -> list[tuple[Path, obje
     roots: list[tuple[Path, object]] = [(SEED_WORKSPACE, seed_fits)]
     if environ.get(SECOND_SEED_SETTING) != "0":
         roots.append((SECOND_SEED_WORKSPACE, second_seed_fits))
-    if environ.get(THIRD_SEED_SETTING) != "0":
-        roots.append((THIRD_SEED_WORKSPACE, second_seed_fits))  # a kept build beside the others, as the second's
     return roots
 
 

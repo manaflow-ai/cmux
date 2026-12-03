@@ -97,7 +97,7 @@ jobs:
       - name: Setup Node
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version-22
+          node-version: "22"
 
       - name: Check Cloudflare secrets
         env:
@@ -181,11 +181,7 @@ jobs:
     uses: ./.github/workflows/mobile-old-phones.yml
     with:
       api: staging
-    # The bot App key only mints a read-only (actions: read) token for the phone list, on the App's own quota.
-    # The test account must be passed too: a secret declared under workflow_call and not passed reads empty in the
-    # called job even though its environment holds it (run 46199225010: "CMUX_DOGFOOD_STACK_EMAIL/_PASSWORD missing
-    # for the staging API"). Passed, the called job's environment value wins, as in cmux-machine-channel.yml.
+    # The called job's environment holds the test account it reads; the bot App key only mints a read-only
+    # (actions: read) token for the phone list, on the App's own quota.
     secrets:
       CMUX_BOT_APP_KEY: ${{ secrets.CMUX_BOT_APP_KEY }}
-      CMUX_DOGFOOD_STACK_EMAIL: ${{ secrets.CMUX_DOGFOOD_STACK_EMAIL }}
-      CMUX_DOGFOOD_STACK_PASSWORD: ${{ secrets.CMUX_DOGFOOD_STACK_PASSWORD }}

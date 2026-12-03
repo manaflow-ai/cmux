@@ -488,10 +488,6 @@ export async function runResumeMatrix(deps: ResumeDeps, pauses: number[], n: num
             }
             const pausedAt = now();
             await sleep(pause_s * 1000);
-            // The account's Stack token lives about an hour (RESIGN_AFTER_MS): a 3600 s hold always outlives it, so
-            // sign in again before the hold's read and the wake, or the read 401s and the sample reads `unread`
-            // (runs 46183236460 and 46183263817: 7 of 7 long-pause samples).
-            await deps.refreshAuth?.();
             if (deps.status) {
               const st = await deps.status().catch((e: Error) => `unread (${e.message})`);
               if (st !== "paused") { s.cause = "pause"; throw new Error(`pause did not hold: the machine read ${st} after the ${pause_s} s hold`); }

@@ -57,10 +57,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout: |
-            /.github/actions/fleet-client/
-            /scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
+          sparse-checkout: .github/actions/fleet-client
 
       - uses: ./.github/actions/fleet-client
         with:
@@ -96,16 +93,17 @@ jobs:
           mkdir -p "$out"
           args=()
           if [ -n "$BUILD" ]; then args+=("--arg=build=$BUILD"); fi
-          # Every readback is urgent: the exclusive display queue's p90 wait (517-846 min, line ~45) outlasts the
-          # 3 h queue wait, so an ordinary step never starts (exit 75): dispatched runs 46145802408 and 46163427711,
-          # then push run 46208592783 (ordinary because "this file changed"), whose red then stood on base.
+          # A dispatched readback is a Leo ask's receipt: the exclusive display queue's p90 wait (517-764 min,
+          # line ~45) outlasts the 3 h queue wait, so runs 46145802408 and 46163427711 never started (exit 75).
           # --urgent takes the urgent display hold after 5 min (hq docs/handbook/urgent-step-waits-behind-a-hold.md).
-          # A push runs only when this file changes, so it adds about one urgent step per workflow edit.
-          args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt (${GITHUB_EVENT_NAME:-?} by $GITHUB_ACTOR)")
+          # Push runs (this file changed) stay ordinary.
+          if [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+            args+=(--urgent --reason "chat move NIGHTLY readback: a Leo ask receipt, dispatched by $GITHUB_ACTOR")
+          fi
           status=0
           "$client" run --class exclusive --display --sign-in agent \
             --script scripts/measure/chat-move-nightly-readback.sh --ref "$REF_SHA" --repo manaflow-ai/cmux \
-            --key "chat-move-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" ${args[@]+"${args[@]}"} \
+            --key "chat-move-readback-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "${args[@]}" \
             --artifact .build/chat-move-nightly-readback/report.tgz \
             --timeout 2400 --queue-timeout 10800 2>&1 | tee "$out/step.log" || status=${PIPESTATUS[0]}
           step="$(grep -o -E 'step [0-9a-f]{24}' "$out/step.log" | head -1 | cut -d' ' -f2 || true)"
@@ -139,4 +137,4 @@ jobs:
           name: chat-move-nightly-readback
           path: ${{ runner.temp }}/chat-move-nightly-readback
           if-no-files-found: warn
-          retention-days: 3
+          retention-days: 14

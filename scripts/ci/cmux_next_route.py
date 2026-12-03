@@ -163,8 +163,6 @@ SWIFT_JOB_INPUTS = (
     "tests/test_check_app_personalities.sh",
     ".github/actions/setup-cmux-tui-rust/",
     ".github/actions/runner-cargo-home/",
-    # The warm target dir the sidebar layout reducer's cargo test sources on a self-hosted Mac (#66891).
-    "scripts/ci/fleet-rust-cache.sh",
     # check-app-ffi-pin.sh's sources (the pinned CCmuxAppFFI release) and the
     # sidebar layout reducer's cargo test.
     "cmux-tui/crates/cmux-app-ffi/",
@@ -172,7 +170,6 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-cloud-start-core/",
     "cmux-tui/crates/cmux-tab-discard/",
     "cmux-tui/crates/cmux-browser-rules/",
-    "cmux-tui/crates/cmux-app-closed-tabs/",
     "cmux-tui/crates/cmux-app-workspace-creation/",
     "cmux-tui/crates/cmux-cloud-config/",
     "cmux-tui/crates/cmux-cloud-environment/",
@@ -192,7 +189,6 @@ SWIFT_JOB_INPUTS = (
     "cmux-tui/crates/cmux-chat-markdown/",
     "cmux-tui/crates/cmux-acpmux-remote-wire/",
     "cmux-tui/crates/cmux-screenshots/",
-    "cmux-tui/crates/cmux-screen-stream/",
     "cmux-tui/crates/cmux-local-auth/",
     "cmux-tui/crates/cmux-imessage/",
     "cmux-tui/crates/cmux-layout-reducer/",
@@ -206,10 +202,6 @@ SWIFT_JOB_INPUTS = (
     # CmuxNextAgentPane's relay policy tables are generated from it at build time (AgentPanePolicyPlugin).
     "cmux-tui/crates/cmux-agent-pane-policy/policy.json",
     "scripts/cmux-next/gen-agent-pane-policy-swift.py",
-    # CmuxNextWindowRules' FFI wire types are generated from its Rust source at build time
-    # (WindowRulesWireTypesPlugin), so a Rust type edit changes the Swift build without a repin.
-    "cmux-tui/crates/cmux-window-rules/src/",
-    "cmux-tui/bindings/codegen/swift_ffi/",
     "cmux-tui/rust-toolchain.toml",
     "scripts/cmux-next/build-app-ffi.sh",
 )
@@ -317,8 +309,6 @@ BUNDLE_INPUTS = (
     "scripts/cmux-next/build-agent-activity-web.sh",
     "scripts/cmux-next/build-optchat-inspector-web.sh",
     "scripts/cmux-next/build-web-bundles.sh", "scripts/cmux-next/web-bundle-key.py",
-    # The Node pin the bundles build on (web-bundle-key.py INPUTS).
-    ".node-version",
     # Files outside webviews/ that webviews sources import (web-bundle-key.py --inputs;
     # tests/test_web_bundle_key_inputs.sh keeps this list complete).
     "web/data/model-catalog/*", "Resources/markdown-viewer/viewer-navigation.js", "config/vite-plus/*",
@@ -327,8 +317,6 @@ BUNDLE_INPUTS = (
     "schemas/layout-grid/layout-grid.json",
     # The cloud catalog's wire types the Cloud page imports (src/pages/cloud/ops.ts).
     "clients/ts/cloud/src/generated.ts",
-    # The upstream-error vocabulary the failure card imports (src/agent-session/acpmux/failureCopy.ts, #62023).
-    "web/services/upstreamError.ts",
     "schemas/type-scale/type-scale.json",
     # The design scale the shared tooltip tokens import (src/ui/tooltipTokens.ts).
     "schemas/design-scale/design-scale.json",
@@ -1302,9 +1290,7 @@ HOT_WEB_NEEDS_APP = ("webviews/src/web-abi.json",)
 # The Route fields hot_only turns off: every app compile and package test tier. `daemon` stays.
 HOT_ONLY_OFF = ("native", "scheme", "webview", "swift", "generated", "mac_release", "swift_canary", "cmuxnext_swift",
                 "package_build", "fast_reads", "fast_package", "fast_registry", "all_tests", "ffi_repin")
-# What `--hot-only` writes. On a hot-only pull request cmux-next-guards.yml keeps tooling-tests off the minis (it
-# still runs, on Linux) and fleet-test-compile.yml compiles no Swift test target: both read this router's verdict on
-# the same merge-commit diff, never a copy of its rule.
+# What `--hot-only` writes for consumers of this router's verdict on the merge-commit diff.
 HOT_ONLY_OUTPUTS = ("hot_only", "hot_layers")
 # A part of the rest that keeps hot_only off: any of these tiers.
 APP_TIERS = ("native", "scheme", "webview", "swift", "generated", "mac_release", "swift_canary", "cmuxnext_swift")

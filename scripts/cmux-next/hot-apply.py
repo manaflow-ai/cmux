@@ -207,7 +207,7 @@ COMMIT_BASE = os.environ.get("CMUX_HOT_APPLY_COMMIT_BASE") or TUI_BASE.rsplit("/
 # The executables the app bundles beside bin/cmux from the same build (bundle-cmux-tui.sh
 # place_companion): (the published artifact, the file in bin/). The daemon runs each sibling of
 # its own executable, so they go in with bin/cmux, or go away when the build has none, as there.
-COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud-plugin"), ("browser-host", "cmux-browser-host"),
+COMPANIONS = (("app-host", "cmux-app-host"), ("cloud-server", "cmux-cloud"), ("browser-host", "cmux-browser-host"),
               ("host", "cmux-tui-host"), ("holder", "cmux-holder"),
               ("agent-screen-detection", "cmux-agent-screen-detection"))
 WEB_BASE = os.environ.get("CMUX_WEB_BUNDLES_BASE") or "https://files.cmux.com/cmux-next-web"
@@ -313,16 +313,14 @@ def git(repo: Path, *args: str, check: bool = True) -> str:
 
 
 def have_commit(repo: Path, sha: str) -> bool:
-    """SHA is in REPO, fetched when it is not yet: from origin, else the public repository (fetch_remotes), one commit
-    deep in a shallow checkout. A fleet step's source is shallow with no origin, so an origin-only fetch never found
-    a commit there (ui-proof-look.sh, 2026-11-29); a fetch without a depth into it pulls the whole history behind SHA."""
+    """SHA is in REPO, fetched from origin when it is not yet."""
     def present() -> bool:
         return subprocess.run(["git", "-C", str(repo), "cat-file", "-e", f"{sha}^{{commit}}"],
                               capture_output=True).returncode == 0
     if present():
         return True
-    depth = ["--depth=1"] if git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true" else []
-    return any(git_fetch(repo, "--no-tags", *depth, remote, sha) and present() for remote in fetch_remotes(repo))
+    git_fetch(repo, "origin", sha)
+    return present()
 
 
 def is_ancestor(repo: Path, older: str, newer: str) -> bool:
@@ -484,12 +482,9 @@ BUNDLE_COMMIT_FILES = ("cmux-tui.version", "acpmux.version")
 
 def git_fetch(repo: Path, *args: str) -> bool:
     """`git fetch -q ARGS` in REPO, bounded by FETCH_SECONDS: False when it failed or hung. Not `fetch`: that name is
-    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py).
-    Auto-gc off: a fetch's detached `gc --auto` rewrites a shallow checkout's .git/shallow while the caller's next
-    fetch reads it, which then dies "shallow file has changed since we read it" (scripts/measure/fetch-commit.sh)."""
+    the HTTP read fetch_kept uses, and a second def of it replaced the first (tests/test_hot_apply_fetch_names.py)."""
     try:
-        return subprocess.run(["git", "-C", str(repo), "-c", "gc.auto=0", "-c", "maintenance.auto=false",
-                               "fetch", "-q", *args], capture_output=True,
+        return subprocess.run(["git", "-C", str(repo), "fetch", "-q", *args], capture_output=True,
                               timeout=FETCH_SECONDS).returncode == 0
     except subprocess.TimeoutExpired:
         return False
@@ -507,17 +502,6 @@ def bundle_commit(app: Path, short: str) -> str | None:
             if key.strip() == "commit" and SHA.fullmatch(value.strip()) and value.strip().startswith(short):
                 return value.strip()
     return None
-
-
-PUBLIC_REPO_URL = "https://github.com/manaflow-ai/cmux.git"
-
-
-def fetch_remotes(repo: Path) -> list[str]:
-    """Where a bounded fetch of feat-cmux-next is tried, in order: REPO's origin when it has one, then the public
-    repository (CMUX_PUBLIC_REPO_URL overrides it), each once."""
-    remotes = ["origin"] if git(repo, "remote", "get-url", "origin", check=False) else []
-    public = os.environ.get("CMUX_PUBLIC_REPO_URL") or PUBLIC_REPO_URL
-    return remotes + ([public] if public not in remotes else [])
 
 
 def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> dict:
@@ -544,16 +528,11 @@ def resolve_app_commit(app: Path, repo: Path = ROOT, may_fetch: bool = True) -> 
         return {"commit": recorded, "resolved": True, "via": "bundle"}
     # A short sha cannot be fetched by itself: the branch the nightly was cut from can. A nightly is at most a
     # day of merges behind it (LIVE_FROM_MAX), so a shallow checkout deepens by that much, not --unshallow.
-    # A fleet step's source has no origin remote at all (step cf62c1fe, 2026-11-29: "'origin' does not appear to
-    # be a git repository"), so the public repository is the second place to fetch the branch from.
     shallow = git(repo, "rev-parse", "--is-shallow-repository", check=False) == "true"
-    fetched = False
-    for remote in fetch_remotes(repo) if may_fetch else ():
-        if git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), remote, "feat-cmux-next"):
-            fetched = True
-            full = resolve()
-            if SHA.fullmatch(full):
-                return {"commit": full, "resolved": True, "via": "fetch"}
+    fetched = may_fetch and git_fetch(repo, *([f"--depth={LIVE_FROM_MAX}"] if shallow else []), "origin", "feat-cmux-next")
+    full = resolve()
+    if SHA.fullmatch(full):
+        return {"commit": full, "resolved": True, "via": "fetch"}
     where = "a shallow checkout" if shallow else "this checkout"
     tried = ("the fetch of feat-cmux-next brought no such commit" if fetched else
              f"feat-cmux-next could not be fetched within {FETCH_SECONDS} s" if may_fetch else "no fetch was asked")
@@ -887,68 +866,6 @@ def plan(repo: Path, app: Path, sha: str, branch: bool = False, base: str | None
 LIVE_FROM_MAX = 400  # a NIGHTLY is at most a day of merges behind feat-cmux-next
 
 
-WORKSPACE_LOCK = "cmux-tui/Cargo.lock"
-
-
-def lock_closure(repo: Path, rev: str, roots: set[str]) -> set | None:
-    """The resolved packages of cmux-tui/Cargo.lock at REV that ROOTS reach, with their edges; None when unreadable."""
-    import tomllib
-    try:
-        lock = tomllib.loads(git(repo, "show", f"{rev}:{WORKSPACE_LOCK}"))
-    except (RuntimeError, tomllib.TOMLDecodeError):
-        return None
-    packages = lock.get("package", [])
-    by_name: dict[str, list[dict]] = {}
-    for package in packages:
-        by_name.setdefault(package.get("name", ""), []).append(package)
-
-    def resolve(entry: str) -> list[dict]:
-        name, *rest = entry.split(" ")
-        found = by_name.get(name, [])
-        return [p for p in found if p.get("version") == rest[0]] if rest and len(found) > 1 else found
-
-    seen: dict[tuple, dict] = {}
-    queue = [p for name in roots for p in by_name.get(name, []) if "source" not in p]
-    while queue:
-        package = queue.pop()
-        key = (package.get("name"), package.get("version"), package.get("source"))
-        if key in seen:
-            continue
-        seen[key] = package
-        for entry in package.get("dependencies", []):
-            queue.extend(resolve(entry))
-    return {(*key, package.get("checksum"), tuple(sorted(package.get("dependencies", []))))
-            for key, package in seen.items()}
-
-
-def helper_lock_roots(repo: Path, rev: str) -> set[str] | None:
-    """The workspace package names of the helper crates the app builds from cmux-tui (helper_rust's crate dirs)."""
-    import cmux_next_route as route
-    names = set()
-    for path in route.scheme_phase_rust_inputs(repo):
-        parts = path.rstrip("/").split("/")
-        if parts[:2] != ["cmux-tui", "crates"] or len(parts) < 3:
-            continue
-        crate = "/".join(parts[:3])
-        manifest = git(repo, "show", f"{rev}:{crate}/Cargo.toml", check=False)
-        if not manifest:
-            continue
-        match = re.search(r'^\[package\][^\[]*?^name\s*=\s*"([^"]+)"', manifest, re.M | re.S)
-        if not match:
-            return None
-        names.add(match.group(1))
-    return names
-
-
-def helper_lock_moved(repo: Path, parent: str, commit: str) -> bool:
-    """Whether COMMIT's lockfile change moves any package the bundled helpers resolve; unreadable counts as moved."""
-    roots = helper_lock_roots(repo, commit)
-    if roots is None or roots != helper_lock_roots(repo, parent):
-        return True
-    before, after = lock_closure(repo, parent, roots), lock_closure(repo, commit, roots)
-    return before is None or after is None or before != after
-
-
 def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str]:
     """The paths of COMMIT's own change that alter what the app links.
 
@@ -963,23 +880,13 @@ def pins_daemon(repo: Path, commit: str, *, whole_app: bool = False) -> list[str
     daemon = sorted(set(files.get("daemon", [])))
     uncarried = []
     if whole_app:
-        uncarried = [path for kind in ("swift-live", "rebuild") for path in files.get(kind, [])]
-        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so it
-        # floors the list only when its native interface moved (web-abi.json): such a bundle waits for an app.
-        # Web outside webviews/ has no channel and still floors it.
-        web = files.get("web-live", [])
-        web_abi_moved = WEB_ABI_PATH in web or abi_at(repo, parent) != abi_at(repo, commit)
-        uncarried.extend(path for path in web if web_abi_moved or not under(path, ["webviews"]))
+        uncarried = [path for kind in ("swift-live", "rebuild", "web-live") for path in files.get(kind, [])]
         # Cargo.lock can classify as no-app even though a helper build consumes it. Include the
         # complete diff for matching explicit helper inputs, while leaving unrelated no-app files
         # out of the floor.
         uncarried.extend(helper_rust(repo, daemon + files.get("no-app", [])))
         # The separately bundled helpers share the workspace dependency graph.
         uncarried.extend(path for path in daemon if path in ("cmux-tui/Cargo.toml", "cmux-tui/Cargo.lock"))
-        # A lockfile edit only reaches a helper when it moves a package those helpers build from; one that
-        # moves another package's edges (a Linux-only allocator, a crate only the daemon links) is carried by bin/.
-        if WORKSPACE_LOCK in uncarried and not helper_lock_moved(repo, parent, commit):
-            uncarried = [path for path in uncarried if path != WORKSPACE_LOCK]
         # What the bundle copies or builds beside bin/ (the code-mode runner and other bundled scripts, the diff
         # sidecar's sources, cmux-mobile-host and the crates it links) classifies as no-app, ios-only or daemon,
         # yet an older app keeps its own copy of it.

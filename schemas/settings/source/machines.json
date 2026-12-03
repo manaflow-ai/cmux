@@ -652,17 +652,17 @@
         {
           "key": "cloud.useMyGitHubLogin",
           "name": "useMyGitHubLogin",
-          "note": "On by default (cmux#66109): a Cloud start carries this Mac's GitHub CLI login to the person's own machine, so git push and gh pr create there work as on this Mac; the cmux GitHub App stays the fallback and the repository picker's source. Only the person's own settings file turns it off or on; an administrator may only turn it off.",
+          "note": "Cloud starts use the cmux GitHub App by default. Only an explicit opt-in carries this Mac's personal GitHub CLI login.",
           "title": {
             "key": "settings.cloud.useMyGitHubLogin",
             "text": "Use My GitHub Login on Cloud Machines"
           },
           "help": {
             "key": "settings.cloud.useMyGitHubLogin.help",
-            "text": "Cloud machines you start use this Mac’s GitHub CLI login for git and gh, so pushing and opening pull requests work as they do here. Turn this off to use only the cmux GitHub App. To remove a shared login, run cmux github login forget on that machine."
+            "text": "Cloud machines use the cmux GitHub App by default. Turn this on to share this Mac’s personal GitHub CLI login with machines you start. To remove a shared login, run cmux github login forget on that machine."
           },
           "kind": "toggle",
-          "default": true,
+          "default": false,
           "keywords": [
             "cloud",
             "github",

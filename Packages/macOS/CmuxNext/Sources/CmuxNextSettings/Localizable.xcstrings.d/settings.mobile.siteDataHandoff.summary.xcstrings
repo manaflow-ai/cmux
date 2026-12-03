@@ -13,13 +13,13 @@
         "ar" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "مشاركة ملفات تعريف الارتباط وبيانات المواقع مع iPhone"
+            "value" : "مشاركة ملفات تعريف الارتباط وبيانات الموقع عند الفتح على iPhone"
           }
         },
         "bs" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Dijeli kolačiće i podatke web-mjesta s iPhoneom"
+            "value" : "Dijeli kolačiće i podatke web-mjesta pri otvaranju na iPhoneu"
           }
         },
         "da" : {
@@ -43,7 +43,7 @@
         "fr" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Partage cookies et données du site à l’ouverture sur iPhone"
+            "value" : "Partage les cookies et les données du site lors de l’ouverture sur l’iPhone"
           }
         },
         "it" : {
@@ -73,13 +73,13 @@
         "nb" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Deler informasjonskapsler og nettstedsdata med iPhone"
+            "value" : "Deler informasjonskapsler og nettstedsdata ved åpning på iPhone"
           }
         },
         "pl" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Udostępnia pliki cookie i dane witryny na iPhonie"
+            "value" : "Udostępnia pliki cookie i dane witryny przy otwieraniu na iPhonie"
           }
         },
         "pt-BR" : {
@@ -109,7 +109,7 @@
         "uk" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Передає файли cookie та дані сайту на iPhone"
+            "value" : "Передає файли cookie та дані сайту під час відкриття на iPhone"
           }
         },
         "vi" : {

@@ -8,7 +8,6 @@ name: cmux-next sidebar bench
 #   SidebarChiefLagTests       SidebarLagBench ticks and SidebarScrollBench with SidebarChiefFixture (1104 rows,
 #                              5 Chiefs owning every chat, a ~160 KB settings file), before and after lines
 #   ChiefFaceFlushBenchTests   one full sidebar flush at that scale (run once its file is on the head)
-#   SidebarBridgeBytesPerRowTests  bytes Swift hands Rust per sidebar row (BridgeByteMeter, cmux#63912), 2 KB a row
 # The benches take seconds; the fleet build of CmuxNext is most of the job.
 #
 # The Mac run is a fleet step submitted from a Linux runner by the cmux-ci client (as cmux-next-fast-tier-batch.yml
@@ -53,11 +52,8 @@ jobs:
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/fleet-client
-            /scripts/ci/fleet_client_fetch.py
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChiefLagTests.swift
             Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBenchTests.swift
-            Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytesPerRowTests.swift
-            .gitmodules
           sparse-checkout-cone-mode: false
 
       - uses: ./.github/actions/fleet-client
@@ -81,29 +77,16 @@ jobs:
           # A filter that runs no test fails the lane, so a bench whose file is not on the head is left out.
           suites=()
           tests=Packages/macOS/CmuxNext/Tests/CmuxNextAppTests
-          for suite in SidebarChiefLagTests ChiefFaceFlushBenchTests SidebarBridgeBytesPerRowTests; do
+          for suite in SidebarChiefLagTests ChiefFaceFlushBenchTests; do
             if [[ -f "$tests/$suite.swift" ]]; then suites+=("$suite"); else echo "$suite is not on $REF: skipped"; fi
           done
           if [[ ${#suites[@]} -eq 0 ]]; then echo "no sidebar bench on $REF"; exit 0; fi
-          filter="$(IFS=,; echo "${suites[*]-}")"
+          filter="$(IFS=,; echo "${suites[*]}")"
           status=0
-          # Detached: the controller posts the check run "Sidebar bench (fleet)" on $REF when the step ends (success,
-          # failure, or neutral for no verdict; report_check.go), so the verdict survives the light queue. Waiting with
-          # --queue-timeout 1200 against that queue's 76-116 min p90 cancelled the step unrun and left this job green:
-          # its only run, 46141002045 (step f2775bfa, cancelled), measured nothing (ask-de9083cb60).
-          detach=()
-          if [[ "$("$client" run --help 2>/dev/null || true)" == *--detach* ]]; then
-            detach=(--report-check "Sidebar bench (fleet)" --detach)
-          fi
           "$client" run --class light --script scripts/ci/package-test-lane.sh --ref "$REF" \
             --arg=suite --arg=Packages/macOS/CmuxNext --arg="$filter" --no-supersede \
-            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 ${detach[@]+"${detach[@]}"} \
+            --env=CMUX_SWIFT_PACKAGE_TEST_TIMEOUT_SECONDS=600 \
             --timeout 1500 --queue-timeout 1200 > "$RUNNER_TEMP/sidebar-bench.log" 2>&1 || status=$?
-          if [[ "$status" == 0 && ${#detach[@]} -gt 0 ]] && grep -q ') detached; check run' "$RUNNER_TEMP/sidebar-bench.log"; then
-            cat "$RUNNER_TEMP/sidebar-bench.log"
-            echo "$filter submitted at $REF; the check \"Sidebar bench (fleet)\" carries the verdict" | tee -a "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
           step_re='^cmux-ci: step ([0-9a-f]{6,64}) '
           state_re='"state": *"([a-z_]*)"'
           code_re='"exit_code": *(-?[0-9]+)'
@@ -111,7 +94,7 @@ jobs:
           while IFS= read -r line || [[ -n "$line" ]]; do
             printf '%s\n' "$line"
             if [[ -z "$id" && "$line" =~ $step_re ]]; then id="${BASH_REMATCH[1]}"; fi
-            if [[ "$line" == *SIDEBAR-CHIEF-* || "$line" == *SIDEBAR-BRIDGE-BYTES* ]]; then printf '    %s\n' "${line#*SIDEBAR-}" >> "$GITHUB_STEP_SUMMARY"; fi
+            if [[ "$line" == *SIDEBAR-CHIEF-* ]]; then printf '    %s\n' "${line#*SIDEBAR-}" >> "$GITHUB_STEP_SUMMARY"; fi
           done < "$RUNNER_TEMP/sidebar-bench.log"
           if [[ -n "$id" ]] && json="$("$client" status "$id" 2>&1)"; then
             if [[ "$json" =~ $state_re ]]; then state="${BASH_REMATCH[1]}"; fi

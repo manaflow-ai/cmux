@@ -78,11 +78,6 @@ WATCHED_NAMES = ("Cargo.lock",)
 SKIPPED_DIRS = {"target", ".git", "node_modules", "dist", "vendor"}
 POLL_SECS = 0.05
 SETTLE_SECS = 0.08
-# With file events (FileEvents, macOS): a save is settled once no event came for this long, the wait for
-# the first event is EVENT_WAIT_SECS, and the whole tree is scanned again every RESCAN_SECS (a safety net).
-EVENT_SETTLE_SECS = 0.015
-EVENT_WAIT_SECS = 1.0
-RESCAN_SECS = 30.0
 KEEP_BUILDS = 3
 START_TIMEOUT_SECS = 300  # the first sync of a whole tree to a build host
 # A cmux app runs its daemon from here; the app's reconnect re-runs `server ensure` from this file.
@@ -159,86 +154,6 @@ def scan_all(root: Path) -> dict[str, int]:
             except OSError:
                 pass
     return found
-
-
-class FileEvents:
-    """The paths the kernel reports changed under some folders (macOS FSEvents, per file, no coalescing
-    latency), so a save is seen in milliseconds and the loop restats only what changed, not a 13,000-file
-    tree every POLL_SECS: on a loaded fleet Mac that scan made the daemon loop's fs_event stage 374 ms
-    p50 against an 11 ms floor (dev-loop-ceiling run 2e520216). `take` returns the paths gathered so far,
-    or None when the stream asks for a rescan (dropped events, a folder's own event). Elsewhere, or when
-    the stream cannot start, `start` returns None and the loop polls as before."""
-
-    MUST_SCAN = 0x00000001 | 0x00000002 | 0x00000004 | 0x00000020  # MustScanSubDirs, User/KernelDropped, RootChanged
-
-    def __init__(self):
-        self.cond = threading.Condition()
-        self.paths: list[str] = []
-        self.rescan = False
-
-    @classmethod
-    def start(cls, folders: list[Path]) -> "FileEvents | None":
-        if sys.platform != "darwin" or os.environ.get("CMUX_RUST_LIVE_POLL"):
-            return None
-        try:
-            events = cls()
-            events._start_fsevents([os.path.realpath(f) for f in folders if f.exists()])
-            return events
-        except (OSError, AttributeError, RuntimeError) as error:
-            log(f"file events unavailable ({error}); polling every {POLL_SECS} s")
-            return None
-
-    def _start_fsevents(self, folders: list[str]) -> None:
-        cs = ctypes.CDLL("/System/Library/Frameworks/CoreServices.framework/CoreServices")
-        cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-        system = ctypes.CDLL("/usr/lib/libSystem.dylib")
-        vp = ctypes.c_void_p
-        cf.CFStringCreateWithCString.restype = vp
-        cf.CFStringCreateWithCString.argtypes = [vp, ctypes.c_char_p, ctypes.c_uint32]
-        cf.CFArrayCreate.restype = vp
-        cf.CFArrayCreate.argtypes = [vp, ctypes.POINTER(vp), ctypes.c_long, vp]
-        callback_type = ctypes.CFUNCTYPE(None, vp, vp, ctypes.c_size_t, ctypes.POINTER(ctypes.c_char_p),
-                                         ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint64))
-        cs.FSEventStreamCreate.restype = vp
-        cs.FSEventStreamCreate.argtypes = [vp, callback_type, vp, vp, ctypes.c_uint64, ctypes.c_double, ctypes.c_uint32]
-        cs.FSEventStreamSetDispatchQueue.argtypes = [vp, vp]
-        cs.FSEventStreamStart.restype = ctypes.c_bool
-        cs.FSEventStreamStart.argtypes = [vp]
-        system.dispatch_queue_create.restype = vp
-        system.dispatch_queue_create.argtypes = [ctypes.c_char_p, vp]
-
-        def on_events(_stream, _info, count, paths, flags, _ids):
-            with self.cond:
-                for i in range(count):
-                    if flags[i] & self.MUST_SCAN:
-                        self.rescan = True
-                    else:
-                        self.paths.append(os.fsdecode(paths[i]))
-                self.cond.notify_all()
-
-        self._callback = callback_type(on_events)  # kept alive as long as the stream
-        utf8 = 0x08000100
-        strings = (vp * len(folders))(*[cf.CFStringCreateWithCString(None, os.fsencode(f), utf8) for f in folders])
-        array = cf.CFArrayCreate(None, strings, len(folders), ctypes.addressof(vp.in_dll(cf, "kCFTypeArrayCallBacks")))
-        since_now = 0xFFFFFFFFFFFFFFFF
-        file_events_no_defer = 0x00000010 | 0x00000002
-        stream = cs.FSEventStreamCreate(None, self._callback, None, array, since_now, 0.0, file_events_no_defer)
-        if not stream:
-            raise RuntimeError("FSEventStreamCreate failed")
-        cs.FSEventStreamSetDispatchQueue(stream, system.dispatch_queue_create(b"rust-live-events", None))
-        if not cs.FSEventStreamStart(stream):
-            raise RuntimeError("FSEventStreamStart failed")
-        self._stream = stream
-
-    def take(self, timeout: float) -> list[str] | None:
-        """The paths reported since the last take, waiting up to `timeout` s for the first (an empty list:
-        none came). None: the stream dropped events or reported a folder, so the caller scans."""
-        with self.cond:
-            if not self.paths and not self.rescan:
-                self.cond.wait(timeout)
-            paths, rescan = self.paths, self.rescan
-            self.paths, self.rescan = [], False
-        return None if rescan else paths
 
 
 def changes(before: dict[str, int], after: dict[str, int]) -> tuple[list[str], list[str]]:
@@ -474,10 +389,6 @@ PROFILE = os.environ.get("CMUX_RUST_LIVE_PROFILE") or "dev"
 # CMUX_RUST_LIVE_CODEGEN_UNITS="" leaves the profile's own.
 CODEGEN_UNITS = os.environ.get("CMUX_RUST_LIVE_CODEGEN_UNITS", "1024")
 EDITED_CRATES = ("cmux-tui-core", "cmux-tui")
-# More `cargo --config` values for this build only, `;`-separated (CMUX_RUST_LIVE_CARGO_CONFIG), e.g.
-# `profile.dev.package."*".opt-level="s"`: how scripts/measure/dev-loop/daemon_ab.sh tries a build setting
-# against the daemon_restart loop before it becomes a default. Unset: nothing changes.
-EXTRA_CONFIG = [c.strip() for c in os.environ.get("CMUX_RUST_LIVE_CARGO_CONFIG", "").split(";") if c.strip()]
 
 
 def cargo_args(daemons: list[str], target: str | None) -> list[str]:
@@ -485,8 +396,6 @@ def cargo_args(daemons: list[str], target: str | None) -> list[str]:
     if CODEGEN_UNITS:
         for crate in EDITED_CRATES:
             argv += ["--config", f'profile.{PROFILE}.package."{crate}".codegen-units={int(CODEGEN_UNITS)}']
-    for value in EXTRA_CONFIG:
-        argv += ["--config", value]
     if target:
         argv += ["--target", target]
     for package in daemons:
@@ -673,31 +582,6 @@ class Builder:
 # ---------------------------------------------------------------- swapping
 
 
-def executable_of(pid: int) -> Path | None:
-    """The file process `pid` runs, or None. Linux: /proc. macOS: libproc's proc_pidpath, a system call
-    (lsof, the fallback, took seconds on a loaded fleet Mac: it walks every open file of the process)."""
-    try:
-        # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
-        # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
-        exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
-    except OSError:
-        exe = None
-        if sys.platform == "darwin":
-            try:
-                libproc = ctypes.CDLL("/usr/lib/libproc.dylib", use_errno=True)
-                buf = ctypes.create_string_buffer(4096)  # PROC_PIDPATHINFO_MAXSIZE
-                if libproc.proc_pidpath(int(pid), buf, ctypes.sizeof(buf)) > 0:
-                    exe = Path(os.fsdecode(buf.value))
-            except (AttributeError, OSError):
-                exe = None
-        if exe is None:
-            # lsof names the process's executable (its "txt" file) by full path.
-            out = run(["lsof", "-a", "-p", str(pid), "-d", "txt", "-Fn"])
-            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
-            exe = Path(names[0]) if names else None
-    return exe if exe and exe.is_absolute() and exe.is_file() else None
-
-
 class Swapper:
     """Swaps a session's running daemons for new builds, keeping their work."""
 
@@ -743,15 +627,7 @@ class Swapper:
 
     def owner(self, cli: Path, timeout: float = 60) -> tuple[int, Path] | None:
         """The running owner's pid and executable, from `server status`; None when none answers in
-        `timeout` seconds. Once the owner's socket is known (`owner_sock`), its own `identify` names the pid,
-        a millisecond: `server status` is a CLI start of a debug cmux-tui, and on macOS the executable then
-        came from lsof, together 2.7 s of a 7.1 s swap p50 (dev-loop-ceiling step 2e5202168283826e8d6f9ade,
-        a fleet Mac at load 12.6)."""
-        if self.owner_sock:
-            pid = self.identify_pid(self.owner_sock, min(timeout, 1.0))
-            exe = executable_of(pid) if pid else None
-            if pid and exe:
-                return pid, exe
+        `timeout` seconds."""
         try:
             # JSON: the text form pads its columns (`pid         4242`), and its layout is not a contract.
             status = self.cli(cli, "--json", "server", "status", timeout=max(timeout, 0.1))
@@ -766,8 +642,16 @@ class Swapper:
             sock = sock.group(1) if sock else self.sock
             if sock and self.identify_pid(sock, 1.0) == int(pid):
                 self.owner_sock = sock
-        exe = executable_of(int(pid))
-        return (int(pid), exe) if exe else None
+        try:
+            # Linux names a file renamed over since the process started "PATH (deleted)", as an app's
+            # owner's is right after a swap renames the new build over it; the owner still runs PATH's.
+            exe = Path(os.readlink(f"/proc/{pid}/exe").removesuffix(" (deleted)"))
+        except OSError:
+            # macOS has no /proc: lsof names the process's executable (its "txt" file) by full path.
+            out = run(["lsof", "-a", "-p", pid, "-d", "txt", "-Fn"])
+            names = [line[1:] for line in out.stdout.splitlines() if line.startswith("n/")]
+            exe = Path(names[0]) if names else Path("")
+        return (int(pid), exe) if exe.is_absolute() and exe.is_file() else None
 
     @staticmethod
     def identify_pid(sock: str, timeout: float) -> int | None:
@@ -1031,7 +915,7 @@ class Loop:
         with open(self.state / "history.jsonl", "a") as history:
             history.write(json.dumps(entry) + "\n")
         if entry.get("outcome") == "swapped" and not self.on_swap:
-            live_frames.built("rust", tree=self.tree)  # the chat's frames show the swapped daemon, not the save
+            live_frames.built("rust")  # the chat's frames show the swapped daemon, not the save
         if self.on_swap:
             self.on_swap(entry)
 
@@ -1090,96 +974,32 @@ class Loop:
         self.prune()
         return entry
 
-    def keys_for(self, paths: list[str]) -> list[str]:
-        """The `scan` keys of the files a file event names (an event for anything else is dropped)."""
-        keys = []
-        for path in paths:
-            for base, prefix in self.event_roots:
-                if not path.startswith(base + os.sep):
-                    continue
-                rel = path[len(base) + 1:]
-                parts = rel.split(os.sep)
-                if any(p in SKIPPED_DIRS or p.startswith(".") for p in parts[:-1]):
-                    break
-                if not prefix:
-                    if parts[-1].endswith(WATCHED_SUFFIXES) or parts[-1] in WATCHED_NAMES:
-                        keys.append(rel)
-                    break
-                keys.append(f"../{prefix}/{rel}" if rel else f"../{prefix}")
-                break
-        return sorted(set(keys))
-
-    def watch_events(self) -> "FileEvents | None":
-        """File events for cmux-tui/ and every outside input, or None (the loop polls)."""
-        roots: list[tuple[str, str]] = []
-        for entry in self.outside:
-            path = self.tree / entry
-            # A file's own event names it: its folder is watched, and only that path maps to its key.
-            roots.append((os.path.realpath(path if path.is_dir() else path.parent), entry if path.is_dir() else ""))
-        self.event_files = {os.path.realpath(self.tree / e): f"../{e}" for e in self.outside if not (self.tree / e).is_dir()}
-        self.event_roots = sorted([(os.path.realpath(self.root), ""), *[(b, p) for b, p in roots if p]],
-                                  key=lambda bp: -len(bp[0]))
-        folders = [self.root, *[Path(b) for b, _ in roots]]
-        return FileEvents.start(folders)
-
-    def event_keys(self, paths: list[str]) -> list[str]:
-        return sorted(set(self.keys_for(paths)) | {self.event_files[p] for p in paths if p in self.event_files})
-
     def run(self) -> None:
         log(f"watching {self.root} (build: {self.builder.host or 'here'})")
-        events = self.watch_events()  # before the first scan: a save after it is an event
         files = self.scan()  # before the sync: a save during a slow first sync is still seen
         check_out_submodules(self.tree, self.builder.outside or [])
         self.builder.sync([], [])
         self.watching.set()
         (self.state / "watch.ready").write_text(f"{os.getpid()}\n")
-        last_scan = time.monotonic()
         while not self.stop_event.is_set():
-            if events is None:
-                time.sleep(POLL_SECS)
-                now = self.scan()
-            else:
-                paths = events.take(EVENT_WAIT_SECS)
-                if paths is None or time.monotonic() - last_scan > RESCAN_SECS:
-                    # A dropped event, or the safety net: the whole tree, as polling reads it.
-                    now, last_scan = self.scan(), time.monotonic()
-                else:
-                    now = self.restat(files, self.event_keys(paths)) if paths else files
+            time.sleep(POLL_SECS)
+            now = self.scan()
             changed, removed = changes(files, now)
             if not (changed or removed):
                 continue
-            if events is not None:
-                # An editor's save can be several writes: settle on the events, not a fixed wait. The
-                # changed files are stat'ed again once no event came for EVENT_SETTLE_SECS.
-                while True:
-                    more = events.take(EVENT_SETTLE_SECS)
-                    keys = self.event_keys(more) if more else []
-                    if more is None:
-                        later = self.scan()
-                    elif keys:  # another write to a watched file: wait again (other paths' events do not count)
-                        changed = sorted(set(changed) | set(keys))
-                        later = self.restat(now, keys)
-                    else:
-                        later = self.restat(now, changed)
-                    if later == now and not keys:
-                        break
-                    now = later
-            else:
-                # Polling: wait for the writes to settle. Only the changed files are looked at again (a
-                # stat each), not the tree: a whole scan is 13,000 files, 0.4 s on a loaded 8 vCPU lane VM,
-                # and it was a second scan on every save (the daemon loop's fs_event stage, 459 ms against a
-                # 12 ms floor on a fleet Mac). A file saved meanwhile is the next scan's.
-                while True:
-                    time.sleep(SETTLE_SECS)
-                    later = self.restat(now, changed)
-                    if later == now:
-                        break
-                    now = later
+            # An editor's save can be several writes: wait for them to settle. Only the changed files are
+            # looked at again (a stat each), not the tree: a whole scan is 13,000 files, 0.4 s on a loaded
+            # 8 vCPU lane VM, and it was a second scan on every save (the daemon loop's fs_event stage,
+            # 459 ms against a 12 ms floor on a fleet Mac). A file saved meanwhile is the next scan's.
+            while True:
+                time.sleep(SETTLE_SECS)
+                later = self.restat(now, changed)
+                if later == now:
+                    break
+                now = later
             changed, removed = changes(files, now)
             files = now
-            if not (changed or removed):
-                continue
-            saved_at = max((now[p] for p in changed if p in now), default=time.time_ns()) / 1e9
+            saved_at = max((now[p] for p in changed), default=time.time_ns()) / 1e9
             detected_at = time.time()
             try:
                 entry = self.once(changed, removed, saved_at, detected_at)

@@ -315,8 +315,7 @@ jobs:
             --ios-version "$IOS_VERSION" \
             --device-family "$DEVICE_FAMILY" \
             --swift-package "$SWIFT_PACKAGE" \
-            --seed-cache "$SEED_CACHE" \
-            --held-waits "$NEXT_LANE")"
+            --seed-cache "$SEED_CACHE")"
           echo "$route" >> "$GITHUB_OUTPUT"
           echo "$route"
           # The picker's re-run route, kept for a bot's re-run (the owned-pool

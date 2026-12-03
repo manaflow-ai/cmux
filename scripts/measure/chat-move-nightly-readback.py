@@ -35,48 +35,17 @@ class Rig(Exception):
     pass
 
 
-class NoChat(Exception):
-    """`cmux chat` started nothing on the copy; app_health says whose failure it is."""
-
-
-# The step's own acpmux names (a runner's ACPMUX_HOME under _work/_temp) are never the copy's: with them the CLI
-# asked a daemon the copy never started. Run 46212427562 (a display Mac): "cannot start the chat: no acpmux
-# daemon at /tmp/acpmux-501/<hash>.sock".
-FOREIGN_KEYS = ("CMUX_CI_SIGNIN_FILE", "ACPMUX_HOME", "ACPMUX_SOCKET", "ACPMUX_SESSION_ID")
-
-
-def cli_of(app: Path, control_socket: str = "") -> tuple[str, dict]:
-    """The copy's bundled `cmux` and the environment a terminal inside the copy would give it.
-
-    CMUX_SOCKET_PATH is the copy's control socket (side-instance.sh's CMUX_NEXT_SOCKET_PATH, which the CLI does not
-    read): through it `cmux chat` asks the copy's app which acpmux its chats use (`agent.acpmux`) instead of
-    deriving one where the copy's daemon may not listen.
-    """
+def cli_of(app: Path) -> tuple[str, dict]:
     cli = app / "Contents" / "Resources" / "bin" / "cmux"
     if not cli.is_file():
         raise Rig(f"no bundled CLI at {cli}")
     with open(app / "Contents" / "Info.plist", "rb") as handle:
         info = plistlib.load(handle)
-    env = {k: v for k, v in os.environ.items() if k not in FOREIGN_KEYS}
-    lsenv = {k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()}
-    env.update({k: v for k, v in lsenv.items() if k not in FOREIGN_KEYS})
+    env = {k: v for k, v in os.environ.items() if k != "CMUX_CI_SIGNIN_FILE"}
+    env.update({k: str(v) for k, v in (info.get("LSEnvironment") or {}).items()})
     env["CMUX_BUNDLE_ID"] = info["CFBundleIdentifier"]
-    socket = control_socket or lsenv.get("CMUX_NEXT_SOCKET_PATH", "")
-    if socket:
-        env["CMUX_SOCKET_PATH"] = socket
+    env.pop("ACPMUX_SESSION_ID", None)
     return str(cli), env
-
-
-def app_health(cli: str, env: dict, out: Path) -> tuple[bool, str]:
-    """`cmux app health --json` of the copy: whether its app answered, and what it says about its acpmux."""
-    code, answer, text = call(cli, env, ["app", "health", "--json"], timeout=90)
-    (out / "app-health.json").write_text(text + "\n")
-    body = payload(answer)
-    checks = body.get("checks") if isinstance(body.get("checks"), list) else []
-    failed = [f"{c.get('name')}: {c.get('reason')} {str(c.get('detail') or '')[:200]}".strip()
-              for c in checks if isinstance(c, dict) and not c.get("ok")]
-    answered = code != 3 and bool(checks)
-    return answered, ("; ".join(failed) or f"exit {code}") if answered else f"no app answered (exit {code}): {text[-300:]}"
 
 
 def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, dict, str]:
@@ -95,77 +64,26 @@ def call(cli: str, env: dict, words: list, timeout: float = 660) -> tuple[int, d
 def payload(answer: dict) -> dict:
     """The answer itself, under a `result`/`data` envelope or not."""
     for key in ("result", "data"):
-        if isinstance(answer.get(key), dict) and ("status" in answer[key] or "chat" in answer[key]
-                                                  or "session_id" in answer[key]):
+        if isinstance(answer.get(key), dict) and ("status" in answer[key] or "session_id" in answer[key]):
             return answer[key]
     return answer
 
 
-CHAT_NAME = "chat-move-readback"
-FIRST_START_TIMEOUT_S = 240  # a slow create gets its own number instead of a retry that finds the name taken
-START_DEADLINE_S = 300
-
-
-def session_named(cli: str, env: dict, name: str, out: Path) -> str:
-    """The id of the copy's session called NAME, from its own `cmux agent list --json` (rows carry name)."""
-    code, answer, text = call(cli, env, ["agent", "list", "--limit", "500", "--json"], timeout=60)
-    (out / "start-lookup.json").write_text(text + "\n")
-    rows = []
-    for key in ("agents", "sessions", "items", "value", "result", "data"):
-        if isinstance(answer.get(key), list):
-            rows = answer[key]
-            break
-    for row in rows:
-        if isinstance(row, dict) and name in (row.get("name"), row.get("title")):
-            sid = row.get("session_id") or row.get("sessionId") or row.get("id")
-            if sid:
-                return str(sid)
-    return ""
-
-
-def attempt_line(receipt: dict) -> str:
-    """Each start attempt's time and exit, the first on its own so a slow create shows as its number."""
-    tries = receipt.get("start_attempts") or []
-    return ", ".join(f"attempt {a['attempt']} {a['ms']} ms exit {a['exit']}" for a in tries) or "no attempt"
-
-
-def start_chat(cli: str, env: dict, folder: str, out: Path, receipt: dict) -> str:
-    """Start the journey's chat here. Every attempt is saved (start-N.json) and timed (receipt start_attempts)."""
-    words = ["chat", "--on", "here", "--cwd", folder, "--name", CHAT_NAME, "--json",
+def start_chat(cli: str, env: dict, folder: str, out: Path) -> str:
+    words = ["chat", "--on", "here", "--cwd", folder, "--name", "chat-move-readback", "--json",
              "--mode", "bypassPermissions", "--prompt", "Reply with only the word ready."]
-    deadline = time.monotonic() + START_DEADLINE_S
-    attempts = receipt.setdefault("start_attempts", [])
-    last = first_text = ""
-    n = 0
+    deadline = time.monotonic() + 180
+    last = ""
     while time.monotonic() < deadline:
-        n += 1
-        limit = FIRST_START_TIMEOUT_S if n == 1 else max(30.0, min(120.0, deadline - time.monotonic()))
-        t0 = time.monotonic()
-        code, answer, text = call(cli, env, words, timeout=limit)
-        took = round((time.monotonic() - t0) * 1000)
-        (out / f"start-{n}.json").write_text(f"exit {code}\n{text}\n")
+        code, answer, text = call(cli, env, words, timeout=120)
         (out / "start.json").write_text(text + "\n")
-        attempts.append({"attempt": n, "exit": code, "ms": took, "timeout_s": round(limit)})
         body = payload(answer)
-        # `chat new --json` names its chat `result.chat` (cli/agents/chat_control.rs, action chat.new); run
-        # 46231548372 started a chat on all 53 tries and read none of them, looking only for session_id/id.
-        sid = body.get("chat") or body.get("session_id") or body.get("sessionId") or body.get("id")
+        sid = body.get("session_id") or body.get("sessionId") or body.get("id")
         if code == 0 and sid:
             return str(sid)
-        if code == 0 and answer.get("action") == "chat.new":
-            # A chat started and its answer names no id: another try only starts another chat.
-            raise NoChat(f"chat.new answered with no chat id: {text[-500:]}")
-        if "is taken" in text:
-            # An earlier attempt timed out on our side while the copy went on to make the chat.
-            sid = session_named(cli, env, CHAT_NAME, out)
-            if sid:
-                first = attempts[0]
-                print(f"CMV start: attempt 1 timed out after {first['ms'] / 1000:.0f}s but created {sid}")
-                return sid
-        first_text = first_text or text
-        last = text if n == 1 else f"try 1: {first_text[-280:]} | try {n}: {text[-280:]}"
+        last = text
         time.sleep(3)  # the copy's daemon may still be starting
-    raise NoChat(last[-600:])
+    raise Rig(f"no chat started on the copy: {last[-600:]}")
 
 
 def read_place(cli: str, env: dict, sid: str, place: str) -> tuple[str, dict]:
@@ -204,58 +122,6 @@ def move(cli: str, env: dict, sid: str, frm: str, to: str, out: Path, n: int, ag
     if not step["ok"]:
         step["why"] = f"read back {status} from={read.get('from')} after {LAND_DEADLINE_S}s"
     return step
-
-
-def turn(cli: str, env: dict, sid: str, place: str, out: Path, word: str) -> dict:
-    """One prompt and its reply while the chat is on PLACE: the reply must carry WORD."""
-    t0 = time.monotonic()
-    code, answer, text = call(cli, env, ["chat", "send", sid, "--wait", "--timeout", "300s", "--json",
-                                         f"Reply with only the word {word}."], timeout=330)
-    (out / f"turn-{place}-{word}.json").write_text(text + "\n")
-    step = {"turn": place, "word": word, "exit": code, "reply_ms": round((time.monotonic() - t0) * 1000)}
-    step["ok"] = code == 0 and word in (json.dumps(answer) if answer else text).lower()
-    if not step["ok"]:
-        step["why"] = f"exit {code}: {text[-600:]}"
-    return step
-
-
-def lifecycle(cli: str, env: dict, sid: str, verb: str, out: Path) -> dict:
-    """`cmux chat pause|resume SESSION --json` (cmux#67127): the chat's AutoCloud machine stops or wakes.
-
-    Answers {status: "paused"|"resumed", session_id, machine, vm} exit 0; {status: "not_on_machine", ...} exit 1
-    when the chat's row names no machine; an error envelope exit 1 when the machine refuses; exit 2 on usage.
-    """
-    want = {"pause": "paused", "resume": "resumed"}[verb]
-    t0 = time.monotonic()
-    code, answer, text = call(cli, env, ["chat", verb, sid, "--json"], timeout=330)
-    (out / f"{verb}.json").write_text(text + "\n")
-    body = payload(answer)
-    step = {"step": verb, "exit": code, "status": body.get("status"), "machine": body.get("machine"),
-            "ms": round((time.monotonic() - t0) * 1000)}
-    step["ok"] = code == 0 and body.get("status") == want
-    if not step["ok"]:
-        step["why"] = f"exit {code}: {(body.get('why') or text)[-600:]}"
-    return step
-
-
-def pause_resume(cli: str, env: dict, sid: str, out: Path) -> tuple[bool, list]:
-    """Pause the AutoCloud chat, resume it, and ask a prompt that must get its reply after the wake."""
-    steps = []
-    for verb in ("pause", "resume"):
-        step = lifecycle(cli, env, sid, verb, out)
-        steps.append(step)
-        if not step["ok"]:
-            print(f"CMV FAIL {verb} on A: {step['why']}")
-            return False, steps
-        print(f"CMV PASS {verb} on A: {step['status']} machine {step['machine']} in {step['ms']} ms")
-    said = turn(cli, env, sid, "auto", out, "resumed")
-    said["step"] = "turn after resume"
-    steps.append(said)
-    if not said["ok"]:
-        print(f"CMV FAIL turn on A after resume: {said['why']}")
-        return False, steps
-    print(f"CMV PASS turn on A after resume: replied in {said['reply_ms']} ms")
-    return True, steps
 
 
 def agent_move(cli: str, env: dict, sid: str, to: str, out: Path) -> tuple[int, dict, str]:
@@ -310,7 +176,6 @@ def main() -> int:
     parser.add_argument("--folder", required=True)
     parser.add_argument("--dmg", default="")
     parser.add_argument("--out", required=True)
-    parser.add_argument("--control-socket", default="", help="side-instance.sh socket NAME")
     args = parser.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -321,23 +186,14 @@ def main() -> int:
             info = plistlib.load(handle)
         receipt.update(build=info.get("CFBundleVersion"), commit=info.get("CMUXCommit"))
         print(f"CMV app build {receipt['build']} commit {receipt['commit']}")
-        cli, env = cli_of(app, args.control_socket)
+        cli, env = cli_of(app)
         _, ver, vtext = call(cli, env, ["version"], timeout=30)
         print(f"CMV cli {vtext.splitlines()[0] if vtext else '?'}")
         t0 = time.monotonic()
-        try:
-            sid = start_chat(cli, env, args.folder, out, receipt)
-        except NoChat as none:
-            answered, health = app_health(cli, env, out)
-            receipt["app_health"] = health
-            if not answered:
-                raise Rig(f"no chat started on the copy: {none}; app health: {health}") from None
-            # The copy's app answers on its socket, so the chat it could not start is the product's.
-            print(f"CMV FAIL start: no chat started on the copy: {none}; app health: {health}; {attempt_line(receipt)}")
-            return finish(receipt, out, 1)
+        sid = start_chat(cli, env, args.folder, out)
         receipt["session"] = sid
         receipt["start_ms"] = round((time.monotonic() - t0) * 1000)
-        print(f"CMV chat {sid} started here in {receipt['start_ms']} ms; {attempt_line(receipt)}")
+        print(f"CMV chat {sid} started here in {receipt['start_ms']} ms")
         status, read = read_place(cli, env, sid, "local")
         if not (status == "already" and read.get("from") == "local"):
             print(f"CMV FAIL start: the new chat does not read local ({status} {json.dumps(read)[:300]})")
@@ -346,7 +202,7 @@ def main() -> int:
     except Rig as rig:
         print(f"CMV FAIL rig: {rig}")
         return finish(receipt, out, 3)
-    failed, paused = False, False
+    failed = False
     for n, (frm, to) in enumerate(DIRECTIONS, 1):
         step = move(cli, env, sid, frm, to, out, n)
         receipt["steps"].append(step)
@@ -354,24 +210,6 @@ def main() -> int:
         if step["ok"]:
             print(f"CMV PASS {label} {step['status']} answered {step['answered_ms']} ms, reads {step['read_back']} "
                   f"at {step['landed_ms']} ms ({step['polls']} reads)")
-            if to == "auto":
-                # AutoCloud is only done when a prompt there gets its reply (autocloud-rc journey).
-                said = turn(cli, env, sid, to, out, f"pong{n}")
-                receipt["steps"].append(said)
-                if said["ok"]:
-                    print(f"CMV PASS turn on A after {label}: replied in {said['reply_ms']} ms")
-                else:
-                    failed = True
-                    print(f"CMV FAIL turn on A after {label}: {said['why']}")
-                    break
-                if not paused:
-                    # The journey pauses and resumes the first AutoCloud chat it reaches (autocloud-rc).
-                    paused = True
-                    woke, steps = pause_resume(cli, env, sid, out)
-                    receipt["steps"].extend(steps)
-                    if not woke:
-                        failed = True
-                        break
         else:
             failed = True
             print(f"CMV FAIL {label}: {step.get('why')}")

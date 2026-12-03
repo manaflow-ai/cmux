@@ -99,10 +99,6 @@ on:
       - "docs/ci/health-report.md"
       - "docs/privacy.md"
       - "docs/network-requirements.md"
-      - "docs/ci/cmux-next-workflow-notes.md"
-      - "docs/benches/coverage-map.md"
-      - "README.md"
-      - "README.ja.md"
       - "**/notices/**"
       - "vendor/stack-auth-swift-sdk-prerelease/README.cmux.md"
       - "cmux-tui/README.md"
@@ -145,11 +141,6 @@ jobs:
     # The checkout below fetches every branch's commit graph and trees (no blobs): 4-5 minutes on the 2 vCPU pool on
     # 2026-11-03, so a 5-minute limit cancelled 27 of the last 40 runs inside actions/checkout.
     timeout-minutes: 15
-    # gh_budget_wait.sh waits 3600 s by default; a job this short is killed mid-sleep and reads as a cancelled red
-    # (cmux#39287's comment job, 2026-11-29). tests/test_ci_gh_wait_within_job_timeout.py checks every such job.
-    env:
-      GH_HTTP_DEADLINE_S: "840"  # gh_http gives up loudly before timeout-minutes
-      GH_BUDGET_WAIT_MAX_SECONDS: '300'
     permissions:
       contents: read
       pull-requests: read
@@ -269,10 +260,6 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
-            scripts/ci/ci_pool_tokens.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
-            scripts/ci/gh_budget_wait.sh
           )
           git ls-tree -r --format='%(objecttype) %(objectname)' "$BASE_SHA" -- scripts/cmux-next "${ci_helpers[@]}" | awk '$1 == "blob" { print $2 }' |
             git -c fetch.negotiationAlgorithm=noop fetch --quiet --no-tags --no-write-fetch-head --recurse-submodules=no \
@@ -308,36 +295,12 @@ jobs:
           [[ -x "$checker" ]] || checker="$GITHUB_WORKSPACE/scripts/cmux-next/check-generator-inputs.sh"
           "$checker" --base-ref "$BASE_SHA" --merge-ref HEAD
 
-      # Changed areas reads the files API when the merge commit listed nothing.
-      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
-      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
-      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
-      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
-      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
-      # gets no secrets and keeps github.token alone, waiting within the job.
-      - name: Mint the CI pool's tokens
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
-        run: python3 "$RUNNER_TEMP/autofix/scripts/ci/ci_pool_tokens.py"
-      - name: Wait through GitHub API rate limits in this job's gh calls
-        run: |
-          if [[ -f "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" ]]; then bash "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" --install --job-minutes 15
-          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       # The same paths as repair's Changed areas step (the files API, an
       # autofix head repairs nothing); only the actions and settings keys are used.
       - name: Changed areas
         id: areas
         env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          # Every pool spent: wait for a reset within the job (15 min), not past it.
-          GH_BUDGET_WAIT_MAX_SECONDS: '600'
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           LISTED: ${{ steps.changed.outputs.listed }}
@@ -405,10 +368,6 @@ jobs:
             scripts/ci/pr_router.json
             scripts/ci/job-inputs-always.json
             scripts/ci/same_tree_reuse.json
-            scripts/ci/ci_pool_tokens.py
-            scripts/ci/gh_http.py
-            scripts/ci/deadline_http.py
-            scripts/ci/gh_budget_wait.sh
           )
           for helper in "${ci_helpers[@]}"; do
             mkdir -p "$context/$(dirname "$helper")"
@@ -657,9 +616,8 @@ jobs:
     steps:
       # git before the checkout, or it downloads a tarball with no history to fetch the pin's commit into.
       - name: Install git, python3 and curl
-        # Each apt-get is bounded at 80 s, so three tries plus their waits fit in 9 minutes.
-        timeout-minutes: 9
-        run: for try in 1 2 3; do timeout 80 apt-get update -qq -o Acquire::Retries=3 -o Acquire::http::Timeout=20 && timeout 80 apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 -o Acquire::http::Timeout=20 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
+        timeout-minutes: 5
+        run: for try in 1 2 3; do apt-get update -qq -o Acquire::Retries=3 && apt-get install -y -qq --no-install-recommends -o Acquire::Retries=3 git python3 curl ca-certificates && break; [ "$try" = 3 ] && exit 1; echo "apt try $try failed (a mirror mid-sync?), updating again"; sleep 15; done
 
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -920,8 +878,6 @@ jobs:
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
         run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore bun 1.4.4 || true
 
       - name: Setup Bun
@@ -933,18 +889,16 @@ jobs:
       - name: Give this job its own bun
         run: scripts/cmux-next/private-bun.sh
 
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         shell: bash
         continue-on-error: true
-        env:
-          TOOLCHAIN_R2_ALL: "1"
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         timeout-minutes: 5
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: Source key of the web bundles
         id: web-bundle-key
@@ -1212,10 +1166,6 @@ jobs:
               scripts/ci/pr_router.json
               scripts/ci/job-inputs-always.json
               scripts/ci/same_tree_reuse.json
-              scripts/ci/ci_pool_tokens.py
-              scripts/ci/gh_http.py
-              scripts/ci/deadline_http.py
-              scripts/ci/gh_budget_wait.sh
             )
             {
               awk -F '\t' '$2 ~ /^scripts\/cmux-next\// { print $2 }' "$base_manifest"
@@ -1272,37 +1222,10 @@ jobs:
           [[ -x "$checker" ]] || checker="$GITHUB_WORKSPACE/scripts/cmux-next/check-generator-inputs.sh"
           "$checker" --base-ref "$BASE_SHA" --merge-ref HEAD
 
-      # Changed areas reads the files API when the merge commit listed nothing.
-      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
-      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
-      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
-      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
-      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
-      # gets no secrets and keeps github.token alone, waiting within the job.
-      - name: Mint the CI pool's tokens
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
-        run: python3 "$RUNNER_TEMP/autofix/scripts/ci/ci_pool_tokens.py"
-      - name: Wait through GitHub API rate limits in this job's gh calls
-        env:
-          # The job's timeout-minutes, as above: no rate-limit wait runs past it.
-          JOB_MINUTES: ${{ (github.event_name != 'pull_request' || !(startsWith(github.event.pull_request.base.ref, 'feat-cmux-next') || startsWith(github.event.pull_request.base.ref, 'lane/')) || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0'))) && 40 || 25 }}
-        run: |
-          if [[ -f "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" ]]; then bash "$RUNNER_TEMP/autofix/scripts/ci/gh_budget_wait.sh" --install --job-minutes "$JOB_MINUTES"
-          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       - name: Changed areas
         id: areas
         env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          # Every pool spent: wait for a reset within the job, not past it.
-          GH_BUDGET_WAIT_MAX_SECONDS: '600'
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
           LISTED: ${{ steps.changed.outputs.listed }}
@@ -1355,11 +1278,11 @@ jobs:
       # to the base autofix (the Repair step says which), as the bounded Swift dump above does; the other repairs
       # still run. Node is for vp fmt only: the strings repair is a no-op since #22042 (page strings are build
       # output), yet every Packages/ change installed Node for it.
-      - name: Restore pinned Node from the CI cache bucket
+      - name: Restore pinned Node 24.22.1 from the CI cache bucket
         if: steps.areas.outputs.webviews == 'true'
         shell: bash
         continue-on-error: true
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node "$(tr -d '[:space:]' < .node-version)" || true
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/toolchain-r2.sh" restore node 24.22.1 || true
 
       - name: Setup Node
         id: node
@@ -1368,7 +1291,7 @@ jobs:
         timeout-minutes: 4
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
         with:
-          node-version-file: .node-version
+          node-version: "24.22.1"
 
       - name: Restore pinned Bun 1.4.4 from the CI cache bucket
         if: steps.areas.outputs.shortcuts == 'true' || steps.areas.outputs.apphost == 'true' || needs.action-exports.outputs.exports == 'true' || needs.generated-exports.outputs.exports == 'true' || steps.areas.outputs.cloud == 'true' || steps.areas.outputs.webviews == 'true'
@@ -1508,7 +1431,6 @@ jobs:
           FMT: ${{ steps.areas.outputs.fmt }}
           JOB_INPUTS: ${{ steps.areas.outputs.jobinputs }}
           IOSFFI: ${{ steps.areas.outputs.iosffi }}
-          PHONEAPI: ${{ steps.areas.outputs.phoneapi }}
           CLIPPY: ${{ steps.areas.outputs.clippy }}
           WEBVIEWS: ${{ steps.areas.outputs.webviews }}
           RUST_SETUP: ${{ steps.rust.outcome }}
@@ -1562,13 +1484,6 @@ jobs:
           if [[ "${IOSFFI:-}" == true ]] && grep -q -- '--ios-ffi)' "$AUTOFIX/base-autofix.sh"; then
             if [[ "${RUST_SETUP:-}" == failure ]]; then left "the iPhone app's uniffi Swift bindings" Rust; else args+=(--ios-ffi); fi
           fi
-          # The phone's API contract (phone-api.json, base-autofix.sh 5b2), once the base's script takes --phone-api: the
-          # pull request that changes its inputs carries the regenerated file, so a merge never leaves feat-cmux-next stale
-          # and every open pull request red on committed_contract_is_generated_and_compatible (#54186, then #59376 at
-          # 65a872b1 and b6f7f3ed). The base autofix stays the backstop for merges that cross.
-          if [[ "${PHONEAPI:-}" == true ]] && grep -q -- '--phone-api)' "$AUTOFIX/base-autofix.sh"; then
-            if [[ "${RUST_SETUP:-}" == failure ]]; then left "the phone API contract" Rust; else args+=(--phone-api); fi
-          fi
           [[ "${JOB_INPUTS:-}" == true ]] && grep -q -- '--job-inputs)' "$AUTOFIX/base-autofix.sh" && args+=(--job-inputs)
           [[ -s "$RUNNER_TEMP/webviews-fmt.patch" ]] && args+=(--webviews-fmt-patch "$RUNNER_TEMP/webviews-fmt.patch")
           [[ "$FMT" == true ]] || args+=(--no-fmt)
@@ -1618,10 +1533,10 @@ jobs:
             fi
           done
           : > "$RUNNER_TEMP/pr-autofix.patch"
-          if (( ${#tracked[@]} )); then git diff --binary -- ${tracked[@]+"${tracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"; fi
+          if (( ${#tracked[@]} )); then git diff --binary -- "${tracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"; fi
           if (( ${#untracked[@]} )); then
-            git add -A -- ${untracked[@]+"${untracked[@]}"}
-            git diff --cached --binary -- ${untracked[@]+"${untracked[@]}"} >> "$RUNNER_TEMP/pr-autofix.patch"
+            git add -A -- "${untracked[@]}"
+            git diff --cached --binary -- "${untracked[@]}" >> "$RUNNER_TEMP/pr-autofix.patch"
           fi
           cp "$RUNNER_TEMP/autofix.txt" "$RUNNER_TEMP/pr-autofix.txt"
           if [[ ! -s "$RUNNER_TEMP/pr-autofix.patch" ]]; then
@@ -1664,8 +1579,6 @@ jobs:
     needs: [action-areas]
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-linux' }}
     timeout-minutes: 5
-    env:
-      GH_HTTP_DEADLINE_S: "240"  # gh_http gives up loudly before timeout-minutes
     # A pull request into feat-cmux-next runs ci/steps.toml's generated-drift step in pr-pipeline.yml's linux job
     # instead; this job keeps its docs-only fallback runs.
     if: ${{ ((github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'full-ci') && (github.event.pull_request.base.ref != 'feat-cmux-next' || (github.event.action == 'labeled' && github.event.label.name == 'full-ci') || (vars.CI_FULL_CI_ONE_SHOT || '1') == '0')) || (github.event.pull_request.draft == true && (vars.CI_DRAFT_CHEAP_TIER || '1') == '0') || (github.event.pull_request.draft != true && ((contains(github.event.pull_request.labels.*.name, 'ready-to-land') && vars.CI_LAND_FULL_PER_PR == '1') || github.event.pull_request.base.ref != 'feat-cmux-next' || github.event.pull_request.head.repo.full_name != github.repository || (vars.CI_LAND_TIER || '1') == '0'))) && (!cancelled() && !contains(github.event.pull_request.labels.*.name, 'generated-drift-ok') && needs.action-areas.outputs.generated != 'false') && !(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'feat-cmux-next' && (github.event.action == 'labeled' && !contains(fromJSON('["full-ci","ready-to-land"]'), github.event.label.name) || github.event.action == 'unlabeled')) && (github.event_name != 'pull_request' || github.base_ref != 'feat-cmux-next' || github.workflow == 'docs-only fallback')) && (github.event_name != 'pull_request' || needs.action-areas.result == 'success' || needs.action-areas.result == 'skipped') }}
@@ -1677,41 +1590,12 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
-          sparse-checkout: |
-            /scripts/cmux-next/
-            /scripts/ci/ci_pool_tokens.py
-            /scripts/ci/gh_http.py
-            /scripts/ci/deadline_http.py
-            /scripts/ci/gh_budget_wait.sh
-          sparse-checkout-cone-mode: false
+          sparse-checkout: scripts/cmux-next
+          sparse-checkout-cone-mode: true
 
-      # This job reads the files API when the areas job handed it no list.
-      # The read went out on github.token alone: one bucket shared by every workflow's job token in the repository, so
-      # a spent hour turned this job red with nothing judged (cmuxterm-hq docs/handbook/
-      # shared-ci-credential-quota-reds-every-pr.md). It goes out on a CI pool App first (quota-goblin-N, each its own
-      # installation hour), then github.token, and a rate-limited call moves to the next pool at once
-      # (scripts/ci/ci_pool_tokens.py, gh_budget_wait.sh GH_TOKEN_SPARES; the base's copies). A fork's pull request
-      # gets no secrets and keeps github.token alone, waiting within the job.
-      - name: Mint the CI pool's tokens
-        if: github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 1
-        env:
-          CI_POOL_APPS: ${{ vars.CMUX_CI_POOL_APPS }}
-          CI_POOL_KEYS: ${{ secrets.CMUX_CI_POOL_KEYS }}
-          CI_POOL_TOKENS: ${{ secrets.CI_POOL_TOKEN_1 }} ${{ secrets.CI_POOL_TOKEN_2 }}
-          CI_POOL_PERMISSIONS: '{"contents":"read","pull_requests":"read"}'
-        run: python3 "$GITHUB_WORKSPACE/scripts/ci/ci_pool_tokens.py"
-      - name: Wait through GitHub API rate limits in this job's gh calls
-        run: |
-          if [[ -f "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" ]]; then bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 5
-          else echo "::warning::the base has no gh_budget_wait.sh; gh calls in this job do not move pools or wait"; fi
       - name: Generated files this pull request did not cause
         env:
-          GH_TOKEN: ${{ env.CI_POOL_GH_TOKEN || github.token }}
-          GH_TOKEN_SPARES: ${{ env.CI_POOL_GH_TOKEN_SPARES }} ${{ github.token }}
-          # Every pool spent: wait for a reset within the job (5 min), not past it.
-          GH_BUDGET_WAIT_MAX_SECONDS: '180'
+          GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           CHANGED: ${{ needs.action-areas.outputs.changed }}
         run: |
@@ -1743,7 +1627,7 @@ jobs:
     # push after a cancelled areas job (its fetch timing out) or failed exports
     # would leave the exports stale for every later run (#21814, run 39315375602).
     if: ${{ github.event_name != 'pull_request' && !cancelled() && needs.action-areas.result == 'success' && (needs.action-exports.result == 'success' || needs.action-exports.result == 'skipped') && needs.repair.result == 'success' && needs.repair.outputs.patch == 'true' && github.event.pull_request.head.repo.full_name == github.repository }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'ubuntu-24.04' || 'cmux-gcp-secret-jit-x64' }} # ephemeral-required: holds a contents write token for a pull request branch
+    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || (github.event_name != 'pull_request') && vars.CI_REPAIR_SKIP_FLEET != '1' && 'cmux-gcp-repair-jit-x64' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'blacksmith-2vcpu-ubuntu-2404' || 'blacksmith-4vcpu-ubuntu-2404') }} # ephemeral-required: holds a contents write token for a pull request branch; ephemeral Blacksmith VM
     timeout-minutes: 10
     permissions:
       contents: read

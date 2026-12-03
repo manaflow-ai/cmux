@@ -57,13 +57,6 @@
 # tree long after the signing Mac should have moved on. 2026-11-28, NIGHTLY 46146914237 (59518be6, job
 # 140986654345) read "failed build-linux" at 13:58:48Z, read it again at 14:03:22Z, then bundled the
 # fallback tree: 254 s of the signing Mac for a second look at a completed, failed run.
-# CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1 (app-bundle-cmux-tui-client.sh sets it with a fallback tree)
-# ends the wait at the first check that reads the publisher still compiling (pin-cmux-tui.sh
-# run-progress "compiling": a preflight or build job unfinished). A tree run takes 27 to 109 min, so
-# one still compiling is at least a build and a publish away, past the 240 s the signer waits; only a
-# run whose builds are done (publishing) keeps the wait. 2026-11-29: NIGHTLY 46207768934 (48c3f00f,
-# job 141177004420) read "building tree 78556a30" at 01:03:08Z, waited to 01:07:24Z, then bundled
-# the fallback tree; that tree's artifacts run 46207769022 was compiling and failed at 01:52Z.
 #
 # Usage: await-tree-client.sh <tree key> <candidate commit>...
 # Env: CMUX_TUI_PIN_BASE (default https://files.cmux.com/cmux-tui), GH_TOKEN
@@ -89,8 +82,6 @@ unreadable_limit="${CMUX_TUI_TREE_CLIENT_UNREADABLE_CHECKS:-0}"
 unreadable_limit=$((10#$unreadable_limit))
 rebuild_ends="${CMUX_TUI_TREE_CLIENT_REBUILD_ENDS:-0}"
 [[ "$rebuild_ends" == 0 || "$rebuild_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_REBUILD_ENDS must be 0 or 1" >&2; exit 2; }
-compiling_ends="${CMUX_TUI_TREE_CLIENT_COMPILING_ENDS:-0}"
-[[ "$compiling_ends" == 0 || "$compiling_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_COMPILING_ENDS must be 0 or 1" >&2; exit 2; }
 failed_ends="${CMUX_TUI_TREE_CLIENT_FAILED_ENDS:-0}"
 [[ "$failed_ends" == 0 || "$failed_ends" == 1 ]] || { echo "error: CMUX_TUI_TREE_CLIENT_FAILED_ENDS must be 0 or 1" >&2; exit 2; }
 [[ "$wait_seconds" =~ ^[0-9]+$ ]] || { echo "error: CMUX_TUI_TREE_CLIENT_WAIT_SECONDS must be whole seconds" >&2; exit 2; }
@@ -147,17 +138,16 @@ while :; do
     # limit (2026-11-18: owner 44240874997's Linux build failed and the takeover run's Linux
     # builds sat queued on Blacksmith while nightly 44243166776 waited blind).
     # pin-cmux-tui.sh tree-publisher is the reading resolve-tree-pending.sh also uses.
-    publisher="" stuck="" rebuilding=false compiling=false
+    publisher="" stuck="" rebuilding=false
     # Its notes (a rate limit, a failed read) go to a file: an unknown answer prints the last one,
     # so the log says why the runs could not be read (nightly 46095639816 printed only "waiting on").
     publisher_notes="$(mktemp "${TMPDIR:-/tmp}/await-tree-notes.XXXXXX")"
-    found="$(CMUX_TUI_TREE_REPORT_COMPILING="$compiling_ends" bash "$script_dir/pin-cmux-tui.sh" tree-publisher "$key" "$@" 2>"$publisher_notes" || echo unknown)"
+    found="$(bash "$script_dir/pin-cmux-tui.sh" tree-publisher "$key" "$@" 2>"$publisher_notes" || echo unknown)"
     publisher_why="$(grep -v '^$' "$publisher_notes" | tail -1 || true)"
     rm -f "$publisher_notes"
     case "$found" in
       building\ *) publisher="${found#building }" ;;
       rebuilding\ *) publisher="${found#rebuilding }" rebuilding=true ;;
-      compiling\ *) publisher="${found#compiling }" compiling=true ;;
       stuck\ *) stuck="${found#stuck }" ;;
       ended|none) ;;
       *) publisher=unknown ;;
@@ -190,10 +180,6 @@ while :; do
         idle_checks=0 unreadable_checks=0
         if [[ "$rebuilding" == true && "$rebuild_ends" == 1 ]]; then
           echo "error: the cmux-tui artifacts run of ${publisher:0:12} is rebuilding its failed primary macOS leg for tree $key after $elapsed s; that lands the tree about 30 min late, so not holding this job for it (CMUX_TUI_TREE_CLIENT_REBUILD_ENDS=1)" >&2
-          exit 1
-        fi
-        if [[ "$compiling" == true ]]; then
-          echo "error: the cmux-tui artifacts run of ${publisher:0:12} is still compiling tree $key after $elapsed s; a build and a publish land it well past this wait, so not holding this job for it (CMUX_TUI_TREE_CLIENT_COMPILING_ENDS=1)" >&2
           exit 1
         fi
         if [[ "$rebuilding" == true ]]; then

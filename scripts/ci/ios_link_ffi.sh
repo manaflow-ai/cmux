@@ -9,8 +9,7 @@
 # Where: an owned Mac submits with its cmux-ci client (the pull request head when the merge commit has the same FFI
 # inputs, so reruns reuse it, else the merge commit). A hosted Mac has no client and asks the controller's public
 # route with the job's OIDC token (scripts/ci/fleet_ios_build.py, the run's own commit). A run with neither (a
-# fork's pull request gets no OIDC token), CI_IOS_FFI_FLEET=0, or a fleet that gives no verdict (timeout, unreachable,
-# no output; its red still fails the step) builds on this Mac, logged "Mac fallback".
+# fork's pull request gets no OIDC token), or CI_IOS_FFI_FLEET=0, is the one Mac build left, logged "Mac fallback".
 #
 # A copy is marked with its input key (scripts/ci/ios_link_ffi_key.py, in RUNNER_TEMP): the job's next step with the
 # same inputs reuses it instead of building again.
@@ -25,7 +24,7 @@ tmp="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 mark="$tmp/link-ffi-fleet.key"  # this job's steps only
 key="$(python3 -I scripts/ci/ios_link_ffi_key.py 2>/dev/null)" || key=""
 
-# Only where the fleet cannot be asked or gives no answer (see above).
+# Only where the fleet cannot be asked (see above).
 mac_build() {
   echo "::notice title=Mac fallback::CmuxMobileLinkFFI.xcframework built on this Mac: $1"
   rm -f "$mark"
@@ -70,14 +69,10 @@ fi
 if [[ "$status" != 0 || ! -f "$out/CmuxMobileLinkFFI.xcframework/Info.plist" ]]; then
   if [[ "$status" == 1 ]]; then
     echo "::error title=CmuxMobileLinkFFI.xcframework::the build fleet's build failed (its reason is above). A 'bindings' failure is CmuxMobileLinkFFI.swift drift: run cmux-next-ios/rust/scripts/build-xcframework.sh and commit the result (the base autofix, scripts/ios-ffi-bindings.sh, does it too)"
-    exit 1
+  else
+    echo "::error title=CmuxMobileLinkFFI.xcframework::no answer from the build fleet (exit $status). Re-run the job; CI_IOS_FFI_FLEET=0 builds it on this Mac instead"
   fi
-  # No verdict (a queue or run timeout, an unreachable controller, no output): a fleet outage, not this change's red.
-  # Re-running met the same outage (cmux#59376, run 46198306598 attempts 1 and 2: the fleet job never started), so
-  # this job builds it here instead of failing before any test runs.
-  echo "::warning title=CmuxMobileLinkFFI.xcframework::no answer from the build fleet (exit $status after $((SECONDS - start)) s); building on this Mac instead"
-  mac_build "no answer from the build fleet (exit $status)"
-  exit
+  exit 1
 fi
 mkdir -p "$dest"
 rm -rf "$xcf"

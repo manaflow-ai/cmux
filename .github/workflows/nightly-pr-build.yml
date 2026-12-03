@@ -33,13 +33,6 @@ on:
 
 permissions: {}
 
-# A tip push keys on its sha and never cancels: the window's first push must run (base-coalesce.yml decides the
-# skips), and a pending run replaced by a newer one would drop that window. A pr-router.yml call is held by the
-# caller's group (whose same-head handoffs queue on purpose), so it takes its own run's group here.
-concurrency:
-  group: nightly-pr-build-${{ github.workflow == 'nightly pr build' && github.event_name == 'push' && github.sha || format('{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: false
-
 jobs:
   # One run per 30-minute window on the tip: the first push of each window runs the jobs below over every commit
   # since the last tip this ran on (needs.coalesce.outputs.base); the window's other pushes skip them, no runner
@@ -88,7 +81,7 @@ jobs:
         run: |
           base='HEAD^1'
           if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != 0000000000000000000000000000000000000000 ]] &&
-            git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$BASE"; then
+            git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$BASE"; then
             base="$BASE"
           fi
           python3 scripts/ci/nightly_pr_build.py route --base "$base" --rev HEAD | tee -a "$GITHUB_OUTPUT"
@@ -100,7 +93,7 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           RECIPE_SHA: ${{ github.sha }}
         run: |
-          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$HEAD_SHA"
+          git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$HEAD_SHA"
           python3 scripts/ci/nightly_pr_build.py keys --rev "$HEAD_SHA" --recipe-rev "$RECIPE_SHA" | tee -a "$GITHUB_OUTPUT"
 
   # The gateway runner's hook takes only job ids ending in -fleet; `swift` was refused (run 45799805163).
@@ -148,15 +141,6 @@ jobs:
       CONTROLLER: ${{ vars.CMUX_FLEET_CONTROLLER }}
       LOCAL_CLIENT_ONLY: ${{ vars.CI_NIGHTLY_PR_BUILD_LOCAL_CLIENT || '0' }}
     steps:
-      # The shared fleet client fetch (scripts/ci/fleet_client_fetch.py), one file: Python's urllib, no curl on the image,
-      # and a loud error naming why a fetch failed instead of a silent fallback.
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          fetch-depth: 1
-          sparse-checkout: |
-            scripts/ci/fleet_client_fetch.py
-          sparse-checkout-cone-mode: false
       - name: Look up a pass with the same inputs
         id: cache
         uses: actions/cache/restore@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
@@ -216,7 +200,20 @@ jobs:
           if [[ "$DETACH" != 0 && "$usage" != *--detach* && "$LOCAL_CLIENT_ONLY" != 1 && -n "$CONTROLLER" ]]; then
             fresh="$RUNNER_TEMP/fleet-client"
             mkdir -p "$fresh"
-            if python3 -I "$GITHUB_WORKSPACE/scripts/ci/fleet_client_fetch.py" fetch "$fresh" "$CONTROLLER"; then
+            if curl -fsS -m 30 "$CONTROLLER/v1/client/manifest" -o "$fresh/manifest.json" &&
+              python3 -I - "$fresh" "$CONTROLLER" <<'PY'
+          import hashlib, json, sys, urllib.request
+          from pathlib import Path
+          root, controller = Path(sys.argv[1]), sys.argv[2]
+          for name, digest in json.loads((root / "manifest.json").read_text())["files"].items():
+              if "/" in name or name.startswith("."):
+                  raise SystemExit(f"bad client file name {name!r}")
+              data = urllib.request.urlopen(f"{controller}/v1/client/files/{name}", timeout=30).read()
+              if hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit(f"{name}: sha256 mismatch")
+              (root / name).write_bytes(data)
+          PY
+            then
               printf '#!/bin/sh\nexec python3 -I %q "$@"\n' "$fresh/ci-client.py" > "$fresh/cmux-ci"
               chmod +x "$fresh/cmux-ci"
               fresh_usage="$("$fresh/cmux-ci" run --help 2>/dev/null || true)"
@@ -269,10 +266,6 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: |
           client="${CMUX_CI_CLIENT:-$HOME/.local/bin/cmux-ci}"
-          if ! [[ -x "$client" ]]; then
-            echo "no client here, so no fleet step to cancel"
-            exit 0
-          fi
           log="$RUNNER_TEMP/nightly-pr-build-$ARCH.log"
           step="$(grep -o -E 'step [0-9a-f]{24}' "$log" 2>/dev/null | head -1 | cut -d' ' -f2 || true)"
           if [[ -x "$client" && -n "$step" ]]; then
@@ -282,7 +275,7 @@ jobs:
         if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true') }}
+        if: ${{ steps.compile.outputs.passed == 'true' || steps.verdict.outputs.passed == 'true' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass
@@ -317,7 +310,7 @@ jobs:
         env:
           RECIPE_SHA: ${{ github.sha }}
         run: |
-          git -c protocol.version=2 fetch --no-recurse-submodules --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
+          git -c protocol.version=2 fetch --no-tags --depth=1 --filter=blob:none origin "$RECIPE_SHA"
           git checkout "$RECIPE_SHA" -- scripts/ci/nightly_pr_build.py
       - name: Install Linux build dependencies
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
@@ -332,7 +325,7 @@ jobs:
         if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         run: mkdir -p "$RUNNER_TEMP/nightly-pr-build-pass" && echo "$KEY" > "$RUNNER_TEMP/nightly-pr-build-pass/key"
       - name: Save the pass
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feat-cmux-next' && (steps.cache.outputs.cache-hit != 'true') }}
+        if: ${{ steps.cache.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@27d5ce7f107fe9357f9df03efb73ab90386fccae # v5.0.5
         with:
           path: ${{ runner.temp }}/nightly-pr-build-pass

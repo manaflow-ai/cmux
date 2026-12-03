@@ -19,7 +19,10 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
     private var crashWatch: Task<Void, Never>?
     private var closed = false
 
-    init(tab: CEFTab, pageID: String) { self.tab = tab; self.pageID = pageID }
+    init(tab: CEFTab, pageID: String) {
+        self.tab = tab
+        self.pageID = pageID
+    }
 
     var contentView: NSView { tab.contentView }
 
@@ -31,12 +34,12 @@ final class CEFPageChromiumPage: PageChromiumPage, BrowserTabDelegate {
 
     /// The tab's page window clip (`CEFTab.pageWindowClip`, window coordinates).
     var windowClip: CGPath? { tab.pageWindowClip }
-    /// The tab's page shows in a `CALayerHost` in the window's tree (`CEFTab.pageDrawsInHostLayer`).
-    var drawsInHostLayer: Bool { tab.pageDrawsInHostLayer }
     var dockedDevTools: (page: CGRect, devTools: CGRect)? { tab.dockedDevToolsFrames }
     func devToolsImage() async -> CGImage? { try? await tab.devToolsSnapshot() }
 
-    var onEvent: ((PageChromiumEvent) -> Void)? { didSet { listen() } }
+    var onEvent: ((PageChromiumEvent) -> Void)? {
+        didSet { listen() }
+    }
 
     var resources: (@MainActor (URL, String?) async -> PageChromiumResponse)? {
         didSet {

@@ -137,7 +137,7 @@ jobs:
       # on the open-PR lookup's "API rate limit exceeded" before baking, and a
       # push run is not rerun by lanes, so the bake waited for the next input push.
       - name: Make gh wait out a rate limit
-        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install --job-minutes 360
+        run: bash "$GITHUB_WORKSPACE/scripts/ci/gh_budget_wait.sh" --install
 
       # Read-only, for the open-PR lookup; the job's own token stays contents: read.
       - name: Mint the lookup token
@@ -160,7 +160,7 @@ jobs:
           set -euo pipefail
           args=()
           if [ "$FORCE" = "true" ]; then args+=(--force); fi
-          bun scripts/devbox-rebake.ts plan ${args[@]+"${args[@]}"} > "$RUNNER_TEMP/plan.env"
+          bun scripts/devbox-rebake.ts plan "${args[@]}" > "$RUNNER_TEMP/plan.env"
           cat "$RUNNER_TEMP/plan.env" | tee -a "$GITHUB_OUTPUT"
           key="$(sed -n 's/^key=//p' "$RUNNER_TEMP/plan.env")"
           branch="devbox-rebake/${key:0:12}"
@@ -353,11 +353,11 @@ jobs:
           set -euo pipefail
           args=()
           for branch in feat-cmux-next main; do
-            git fetch --no-recurse-submodules --quiet origin "$branch"
+            git fetch --quiet origin "$branch"
             git show "origin/$branch:web/services/vms/images/manifest.json" > "$RUNNER_TEMP/manifest-$branch.json"
             args+=(--also-manifest "$RUNNER_TEMP/manifest-$branch.json")
           done
-          bun scripts/devbox-rebake.ts prune --keep "$KEEP" ${args[@]+"${args[@]}"}
+          bun scripts/devbox-rebake.ts prune --keep "$KEEP" "${args[@]}"
 
       - name: Upload the promotion receipt
         if: always() && steps.plan.outputs.go == 'true'

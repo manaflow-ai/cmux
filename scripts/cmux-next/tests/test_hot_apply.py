@@ -155,7 +155,7 @@ class HotApplyRust(unittest.TestCase):
         """cmux-tui-team-signed.yml's set for the tree: FILES (bin file -> bytes) signed by TEAM, each under its
         sha256, and the completion.json naming them; every other companion the build has none of."""
         signed = self.tmp / "tree" / self.key / "team-signed"
-        entries = {file: None for file in ("cmux", "cmux-app-host", "cmux-cloud-plugin", "cmux-browser-host",
+        entries = {file: None for file in ("cmux", "cmux-app-host", "cmux-cloud", "cmux-browser-host",
                                            "cmux-tui-host", "cmux-holder", "cmux-agent-screen-detection")}
         for file, body in files.items():
             digest = hashlib.sha256(body).hexdigest()
@@ -174,7 +174,7 @@ class HotApplyRust(unittest.TestCase):
         adhoc = macho("cmux_tui-8cc59fe5f00f9770", adhoc=True, pad=4096)
         self.publish(adhoc, hashlib.sha256(adhoc).hexdigest())
         (self.app / "Contents/Resources/bin/cmux-holder").write_bytes(b"the app's holder")
-        signed = self.publish_team_signed({"cmux": macho("cmux", TEAM), "cmux-cloud-plugin": macho("cmux-cloud-plugin", TEAM)})
+        signed = self.publish_team_signed({"cmux": macho("cmux", TEAM), "cmux-cloud": macho("cmux-cloud", TEAM)})
         done = subprocess.run([sys.executable, str(SCRIPT), "plan", FIX, "--app", str(self.app)],
                               capture_output=True, text=True, env=self.env)
         self.assertEqual(done.returncode, 0, done.stderr)
@@ -188,7 +188,7 @@ class HotApplyRust(unittest.TestCase):
         self.assertEqual(receipt["steps"]["build"], f"team-signed ({TEAM})")
         self.assertEqual(self.sha(), signed["cmux"])
         bin_ = self.app / "Contents/Resources/bin"
-        self.assertEqual(hashlib.sha256((bin_ / "cmux-cloud-plugin").read_bytes()).hexdigest(), signed["cmux-cloud-plugin"])
+        self.assertEqual(hashlib.sha256((bin_ / "cmux-cloud").read_bytes()).hexdigest(), signed["cmux-cloud"])
         self.assertFalse((bin_ / "cmux-holder").exists())  # the signed build has none, as the tree's has none
         code, receipt, err = self.hot("rollback", "--app", str(self.app))
         self.assertEqual(code, 0, err)
@@ -237,7 +237,7 @@ class HotApplyRust(unittest.TestCase):
         built = self.tmp / "commits" / FIX
         built.mkdir(parents=True, exist_ok=True)
         triple = self.name.removeprefix("cmux-tui-")
-        artifacts = {"cmux-app-host": "app-host", "cmux-cloud-plugin": "cloud-server", "cmux-holder": "holder"}
+        artifacts = {"cmux-app-host": "app-host", "cmux-cloud": "cloud-server", "cmux-holder": "holder"}
         binaries = {}
         for file, body in bodies.items():
             asset = f"cmux-tui-{artifacts[file]}-{triple}"
@@ -428,18 +428,18 @@ class HotApplyRust(unittest.TestCase):
         holder = self.app / "Contents/Resources/bin/cmux-holder"
         app_host.write_bytes(b"old host")
         holder.write_bytes(b"old holder")
-        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud-plugin": b"new cloud"})
+        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud": b"new cloud"})
         code, receipt, err = self.hot("apply", FIX, "--app", str(self.app))
         self.assertEqual(code, 0, err)
         self.assertEqual(app_host.read_bytes(), b"new host")
         self.assertFalse(holder.exists())
-        self.assertEqual((self.app / "Contents/Resources/bin/cmux-cloud-plugin").read_bytes(), b"new cloud")
+        self.assertEqual((self.app / "Contents/Resources/bin/cmux-cloud").read_bytes(), b"new cloud")
         self.assertTrue((self.app / "Contents/Resources/bin/cmux-tui").is_symlink(), "a link is left alone")
         code, receipt, err = self.hot("rollback")
         self.assertEqual(code, 0, err)
         self.assertEqual(app_host.read_bytes(), b"old host")
         self.assertEqual(holder.read_bytes(), b"old holder")
-        self.assertFalse((self.app / "Contents/Resources/bin/cmux-cloud-plugin").exists())
+        self.assertFalse((self.app / "Contents/Resources/bin/cmux-cloud").exists())
         self.assertEqual(self.sha(), self.old)
 
     def test_a_binary_brings_the_companions_beside_it(self):
@@ -548,7 +548,7 @@ class HotApplyRust(unittest.TestCase):
 
     def test_a_companion_that_does_not_hash_leaves_nothing_kept(self):
         # The build's files download at once: one that is not its sha256 fails the run, and no copy of it stays.
-        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud-plugin": b"new cloud"})
+        self.publish_companions({"cmux-app-host": b"new host", "cmux-cloud": b"new cloud"})
         built = self.tmp / "commits" / FIX
         next(built.glob("cmux-tui-cloud-server-*")).write_bytes(b"tampered")
         code, receipt, _ = self.hot("apply", FIX, "--app", str(self.app))
@@ -1109,6 +1109,7 @@ class LiveFromWholeApp(unittest.TestCase):
         for path, content in (
             ("Packages/macOS/CmuxNext/Sources/CmuxNextViews/Panel.swift", "struct Panel {}\n"),
             ("Packages/macOS/CmuxNext/Resources/config.json", "{}\n"),
+            ("webviews/src/main.tsx", "export const panel = 1;\n"),
             ("cmux-tui/frontends/web/src/main.ts", "export const panel = 1;\n"),
         ):
             with self.subTest(path=path):
@@ -1119,21 +1120,6 @@ class LiveFromWholeApp(unittest.TestCase):
                 self.assertEqual(out["floor"], native)
                 self.assertIn(path, out["floor_paths"])
                 self.assertEqual(self.hot.pins_daemon(self.repo, native), [])
-
-    def test_webviews_ride_the_web_channel_unless_the_web_abi_moves(self):
-        # webviews/ reaches a running NIGHTLY on the web update channel (plans/cmux-next/web-ota.md), so a
-        # web-only merge keeps the whole-app list going; a web-abi.json bump needs native code and floors it.
-        self.commit("webviews/src/web-abi.json", '{"abi": 9}\n')
-        web = self.commit("webviews/src/main.tsx", "export const panel = 1;\n")
-        daemon = self.commit("cmux-tui/crates/cmux-wg/src/lib.rs", web)
-        out = self.hot.live_from(self.repo, daemon, 3)
-        self.assertEqual(out["live_from"][:2], [daemon, web])
-        self.assertNotEqual(out["floor"], web)
-        bumped = self.commit("webviews/src/web-abi.json", '{"abi": 10}\n')
-        with_web = self.commit("webviews/src/main.tsx", "export const panel = 2;\n")
-        out = self.hot.live_from(self.repo, with_web, 3)
-        self.assertEqual((out["live_from"], out["floor"]), ([with_web, bumped], bumped))
-        self.assertIn("webviews/src/web-abi.json", out["floor_paths"])
 
     def test_daemon_from_walks_past_the_whole_app_floor(self):
         # The nightly-live channel swaps only the daemon: an app built before a Swift or web change can still
@@ -1176,30 +1162,6 @@ class LiveFromWholeApp(unittest.TestCase):
                 out = self.hot.live_from(self.repo, head, 2)
                 self.assertEqual(out["live_from"], [head])
                 self.assertIn(path, out["floor_paths"])
-
-    def test_a_lock_edit_outside_the_helpers_dependencies_stays_live(self):
-        self.commit("cmux-tui/crates/cmux-git/Cargo.toml", '[package]\nname = "cmux-git"\n')
-
-        def lock(daemon_deps, git_deps):
-            return ('version = 4\n\n'
-                    '[[package]]\nname = "cmux-git"\nversion = "0.1.0"\ndependencies = [%s]\n\n'
-                    '[[package]]\nname = "cmux-tui"\nversion = "0.1.0"\ndependencies = [%s]\n\n'
-                    '[[package]]\nname = "libc"\nversion = "0.2.0"\n'
-                    'source = "registry+https://github.com/rust-lang/crates.io-index"\n\n'
-                    '[[package]]\nname = "mimalloc"\nversion = "0.1.0"\n'
-                    'source = "registry+https://github.com/rust-lang/crates.io-index"\n'
-                    % (git_deps, daemon_deps))
-        base = self.commit("cmux-tui/Cargo.lock", lock('"libc"', '"libc"'))
-        # Only the daemon gains an edge: bin/ carries it, so the floor stays where it was.
-        daemon = self.commit("cmux-tui/Cargo.lock", lock('"libc", "mimalloc"', '"libc"'))
-        out = self.hot.live_from(self.repo, daemon, 3)
-        self.assertEqual(out["live_from"][:2], [daemon, base])
-        self.assertNotIn("cmux-tui/Cargo.lock", self.hot.pins_daemon(self.repo, daemon, whole_app=True))
-        # The helper crate gains one: an older app keeps its old helper, so this commit floors.
-        helper = self.commit("cmux-tui/Cargo.lock", lock('"libc", "mimalloc"', '"libc", "mimalloc"'))
-        out = self.hot.live_from(self.repo, helper, 3)
-        self.assertEqual(out["live_from"], [helper])
-        self.assertIn("cmux-tui/Cargo.lock", out["floor_paths"])
 
     def test_diff_sidecar_source_floors_the_published_list(self):
         path = "Native/DiffSidecar/src/lib.rs"
@@ -2446,10 +2408,6 @@ class AppCommitOnAShallowSource(unittest.TestCase):
         self.assertEqual(git(self.clone, "rev-parse", "--is-shallow-repository"), "true")
         # GitHub 403s the office IP: the origin is unreachable.
         git(self.clone, "remote", "set-url", "origin", str(self.tmp / "unreachable"))
-        # Nor is the public repository: no test reaches GitHub.
-        patcher = mock.patch.dict(os.environ, {"CMUX_PUBLIC_REPO_URL": str(self.tmp / "unreachable-public")})
-        patcher.start()
-        self.addCleanup(patcher.stop)
         self.app = self.tmp / "cmux NIGHTLY.app"
         (self.app / "Contents/Resources/bin").mkdir(parents=True)
         with open(self.app / "Contents/Info.plist", "wb") as handle:
@@ -2486,14 +2444,6 @@ class AppCommitOnAShallowSource(unittest.TestCase):
         subprocess.run(["git", "-C", str(self.clone), "remote", "set-url", "origin",
                         f"file://{self.tmp / 'upstream'}"], check=True)
         found = self.hot.resolve_app_commit(self.app, self.clone)
-        self.assertEqual((found["commit"], found["via"]), (self.nightly, "fetch"))
-
-    def test_a_source_with_no_origin_fetches_the_branch_from_the_public_repository(self):
-        """Step cf62c1fe (2026-11-29): the look's source had no origin remote, `fetch origin` failed, and the
-        look died on "UPL cannot fetch 90570a1"."""
-        subprocess.run(["git", "-C", str(self.clone), "remote", "remove", "origin"], check=True)
-        with mock.patch.dict(os.environ, {"CMUX_PUBLIC_REPO_URL": f"file://{self.tmp / 'upstream'}"}):
-            found = self.hot.resolve_app_commit(self.app, self.clone)
         self.assertEqual((found["commit"], found["via"]), (self.nightly, "fetch"))
 
     def test_the_cli_prints_it_for_shell_callers(self):

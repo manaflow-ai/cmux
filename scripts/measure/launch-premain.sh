@@ -30,10 +30,6 @@
 #   e2  as e with 63 s of idle in place of Calculator (e's control)
 #   x   as a, B exec'd to main (no LaunchServices)
 #   f   as x, B started suspended under `sample` (root, 1 ms), so the 600 ms are attributed
-#   p   A short, then the staged-update pre-warm's Chromium start (the executable with --cmux-prewarm-chromium, which
-#       keeps the code-sign clone on); B: the first launch after an update, which launch-tti's update row reads ~1.4 s
-#   q   as p, then the clone's cleanup awaited (the executable's link count back, at most 10 s) and the executable run
-#       once more with --cmux-prewarm-launch (exits at the top of main); B: whether that last exec pays the hold
 # Rep 1 of arms a and h also records 8 s of fs_usage (disk I/O with PAGE_IN, file-system calls; root) across B.
 # Every B also records the executable's link count and seconds since its ctime before it (role B), and the CPU
 # syspolicyd, XprotectService, amfid and trustd spent across it (role checkers).
@@ -185,7 +181,7 @@ parse_args() {
     esac
   done
   [[ "$REPS" =~ ^([1-9]|1[0-2])$ ]] || { echo "reps= must be 1 to 12" >&2; exit 2; }
-  [[ "$ARMS" =~ ^(h|a|b|c|g|d|k|e|e2|x|f|t1|t3|t6|p|q)(,(h|a|b|c|g|d|k|e|e2|x|f|t1|t3|t6|p|q))*$ ]] || { echo "arms= takes h,a,b,c,g,d,k,e,e2,x,f,t1,t3,t6,p,q" >&2; exit 2; }
+  [[ "$ARMS" =~ ^(h|a|b|c|g|d|k|e|e2|x|f|t1|t3|t6)(,(h|a|b|c|g|d|k|e|e2|x|f|t1|t3|t6))*$ ]] || { echo "arms= takes h,a,b,c,g,d,k,e,e2,x,f,t1,t3,t6" >&2; exit 2; }
   [[ "$SETTLE" =~ ^[01]$ ]] || { echo "settle= takes 0 or 1" >&2; exit 2; }
   [[ -z "$BYTES" || "$BYTES" =~ ^[0-9]{1,3}(,[0-9]{1,3})*$ ]] || { echo "bytes= takes MB counts, 0 to 999, comma separated" >&2; exit 2; }
   [[ "$FILLER" =~ ^(res|macho)(,(res|macho))*$ ]] || { echo "filler= takes res,macho" >&2; exit 2; }
@@ -436,8 +432,6 @@ pair() {
     e2) launch exec X && sleep 63 && measured exec ;;  # sleep-ok: e2's 63 s of idle is the condition under test (e's control)
     x) launch open A 60 quit && ended && measured exec ;;
     f) launch open A 60 quit && ended && measured sampled ;;
-    p) launch open A 0 term && ended && prewarm chromium && ended && measured open ;;
-    q) launch open A 0 term && ended && prewarm chromium && prewarm settle && prewarm launch && ended && measured open ;;
   esac
 }
 
@@ -465,27 +459,6 @@ relink() {
   record relink "LP-RUN $(python3 -I -c 'import json,sys; print(json.dumps({"relink_by": sys.argv[1], "nlink_before": int(sys.argv[2]), "nlink_after": int(sys.argv[3]), "direct_error": sys.argv[4][-300:], "console_error": sys.argv[5][-300:]}))' \
     "$by" "$nlink" "$(stat -f %l "$EXE")" "$direct" "$console")"
   [[ "$by" != none ]]
-}
-
-# prewarm chromium|settle|launch: one step of the staged-update pre-warm on the copy, as the console user the app runs
-# as (StagedUpdatePrewarm's runs): chromium, the executable with --cmux-prewarm-chromium (code-sign clone on); launch,
-# with --cmux-prewarm-launch; settle, the clone's cleanup awaited: the link count back to its value before the
-# chromium step, at most 10 s. Its row (role prewarm) has the step, exit, ms, and the executable's nlink after it.
-prewarm() {
-  local step="$1" started status=0 i
-  started="$(python3 -I -c 'import time; print(time.monotonic())')"
-  case "$step" in
-    chromium) PREWARM_NLINK="$(stat -f %l "$EXE")"
-      console /bin/sh -c '"$1" --cmux-prewarm-chromium >/dev/null 2>&1' sh "$EXE" >>"$OUT/probe.log" 2>&1 || status=$? ;;
-    launch) console /bin/sh -c '"$1" --cmux-prewarm-launch >/dev/null 2>&1' sh "$EXE" >>"$OUT/probe.log" 2>&1 || status=$? ;;
-    settle) for ((i = 0; i < 100; i++)); do
-        (($(stat -f %l "$EXE") <= ${PREWARM_NLINK:-1})) && break
-        sleep 0.1  # sleep-ok: a bounded wait (10 s) for Chromium's code-sign-clone cleanup helper to unlink its copy
-      done ;;
-  esac
-  record prewarm "LP-RUN $(python3 -I -c 'import json,sys,time; print(json.dumps({"step": sys.argv[1], "exit": int(sys.argv[2]), "ms": round((time.monotonic() - float(sys.argv[3])) * 1000, 1), "nlink_after": int(sys.argv[4]), "nlink_before_chromium": int(sys.argv[5])}))' \
-    "$step" "$status" "$started" "$(stat -f %l "$EXE")" "${PREWARM_NLINK:-0}")"
-  return 0
 }
 
 # measured open|exec|sampled: the measured launch B (open: SIGTERM at its first window; settle=1: at its settle, as

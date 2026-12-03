@@ -46,8 +46,7 @@
  * Environment: CLOUDFLARE_API_TOKEN (read: scripts, versions, deployments, secret names),
  * GITHUB_TOKEN or GH_TOKEN and GITHUB_REPOSITORY (read: Actions runs; issues for --issue),
  * CMUX_NEXT_PRODUCTION_HOLD (G6: unset, empty or "released" releases every candidate, the default;
- * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose, which lapses at its
- * `until:<ISO>`, or with none HOLD_NO_END_HOURS after production's last code deploy). Runs from the repo root, except
+ * "released:<40 hex>" only that commit; any other value is a hold a person set on purpose). Runs from the repo root, except
  * `config`, which reads the approvals next to this file.
  */
 import { execFileSync } from "node:child_process"
@@ -77,38 +76,6 @@ export const holdReleases = (hold: string | undefined, sha: string | undefined):
 export const holdPinned = (hold: string | undefined): string | undefined => /^released:([0-9a-f]{40})$/.exec(hold ?? "")?.[1]
 /** A hold value as safe log text: no workflow commands, no newlines. */
 export const holdText = (v: string | undefined) => (v ?? "<unset>").replace(/[^A-Za-z0-9 ._()'-]/g, "?").slice(0, 120)
-/**
- * A hold with no end is stale (hq docs/handbook/hold-waits-for-absent-person.md): a hand-set value with no
- * `until:<ISO>`, or one whose until has passed, held production 52 h on 11-25..28 while everyone waited for the
- * person they guessed set it, then again from 11-27 to 11-29 (cmux#61249, 47 backend commits behind). Naming it
- * did not get it cleared, so a stale hold also lapses (holdLapsed). Returns the reason, or undefined (off, a
- * one-shot release, or an until still ahead).
- */
-export const holdStale = (hold: string | undefined, now: number): string | undefined => {
-  if (holdOff(hold) || holdPinned(hold)) return undefined
-  const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
-  const at = until ? Date.parse(until) : NaN
-  if (!until || Number.isNaN(at)) return `hold "${holdText(hold)}" names no end (until:<ISO>); a hold with no end is stale and lapses ${HOLD_NO_END_HOURS} h after production's last code deploy: give it an until to hold longer`
-  if (at <= now) return `hold "${holdText(hold)}" ended at ${until}; it no longer holds`
-  return undefined
-}
-/**
- * A hold with no end holds at most this long past production's last code deploy. After a promote the clock
- * restarts, so a forgotten hold slows production to one promote per this many hours instead of freezing it.
- */
-export const HOLD_NO_END_HOURS = 24
-/**
- * Whether a stale hold (holdStale) has lapsed and releases every candidate as if unset: its until has passed,
- * or it names no end and production's code is older than HOLD_NO_END_HOURS (unknown deploy time: still holds).
- * A hold with an until still ahead never lapses; to hold longer than a day, write `until:<ISO>`.
- */
-export const holdLapsed = (hold: string | undefined, now: number, codeDeployedAt: number | undefined): boolean => {
-  if (holdStale(hold, now) === undefined) return false
-  const until = /\buntil:(\d{4}-\d{2}-\d{2}T[0-9:.]+Z)/.exec(hold ?? "")?.[1]
-  const at = until ? Date.parse(until) : NaN
-  if (until && !Number.isNaN(at)) return at <= now
-  return codeDeployedAt !== undefined && now - codeDeployedAt >= HOLD_NO_END_HOURS * 3600_000
-}
 /** G1: a candidate's staging deploy must be this old, with no red staging deploy after it in that window. */
 export const SOAK_MINUTES = 60
 /** At most one promotion per this many hours. */
@@ -413,8 +380,7 @@ export const stagingRunsGraphql = async (limit = 30): Promise<Array<StagingRun>>
   let after: string | null = null
   let listed = 0
   for (let page = 0; page < GRAPHQL_RUN_PAGES && listed < limit; page++) {
-    // Annotated: `after` is read in this initializer and assigned from `runs` below (TS7022 otherwise).
-    const runs: any = (await ghGraphql(STAGING_RUNS_QUERY, { id: BACKEND_WORKFLOW_NODE, after }))?.node?.runs
+    const runs = (await ghGraphql(STAGING_RUNS_QUERY, { id: BACKEND_WORKFLOW_NODE, after }))?.node?.runs
     if (!runs) throw new Error("GitHub GraphQL: backend.yml's runs are missing")
     for (const run of runs.nodes as Array<any>) {
       const suite = run?.checkSuite
@@ -574,23 +540,12 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
       return 2
     }
     const pinned = holdPinned(holdValue)
-    const now = Date.now()
-    let prod: Awaited<ReturnType<typeof serving>> | undefined
-    // G6 first: a live hold a person set stops everything, even the reads. A one-shot release names its one commit.
-    // A stale hold (no until, or a past one) reads production's deploy time and holds only until it lapses.
-    if (!holdOff(holdValue) && !pinned) {
-      const staleHold = holdStale(holdValue, now)
-      if (!staleHold) return hold("G6", `hold switch: ${holdText(holdValue)}`)
-      prod = await serving(PRODUCTION)
-      if (!holdLapsed(holdValue, now, prod.codeDeployedAt)) {
-        console.log(`prod-promote: STALE HOLD ${staleHold}`)
-        return hold("G6", `hold switch: ${holdText(holdValue)}`)
-      }
-      console.log(`prod-promote: LAPSED HOLD ${staleHold}; production code is from ${prod.codeDeployedAt ? new Date(prod.codeDeployedAt).toISOString() : "an unknown time"}, so the gates run as if it were released`)
-    }
+    // G6 first: a hold a person set stops everything, even the reads. A one-shot release names its one commit.
+    if (!holdOff(holdValue) && !pinned) return hold("G6", `hold switch: ${holdText(holdValue)}`)
     if (pinned && asked !== undefined && asked !== pinned) return hold("G6", `the hold releases only ${pinned.slice(0, 12)}, not ${asked.slice(0, 12)}`)
     const want = asked ?? pinned
-    prod ??= await serving(PRODUCTION)
+    const now = Date.now()
+    const prod = await serving(PRODUCTION)
     if (!prod.sourceTag) return hold("source", `production version ${prod.version} has no source tag; the first promotion is the hand rail with Lawrence's go`)
     // After the off switch (or a rollback whose removed code is unknown) only an exact-SHA promote (--candidate)
     // moves production forward. After a rollback, a commit newer than the rolled-back one does (checked below).
@@ -631,13 +586,10 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
   if (cmd === "recheck") {
     const hold = (why: string) => (console.log(`prod-promote recheck: HOLD ${why}`), 3)
     const cand = opt("--candidate")
-    const holdValue = process.env.CMUX_NEXT_PRODUCTION_HOLD
-    // A live hold stops before any read; a stale one reads production and holds unless it has lapsed (as in gates).
-    if (!holdReleases(holdValue, cand) && holdStale(holdValue, Date.now()) === undefined) return hold(`hold switch: ${holdText(holdValue)}`)
+    if (!holdReleases(process.env.CMUX_NEXT_PRODUCTION_HOLD, cand)) return hold(`hold switch: ${holdText(process.env.CMUX_NEXT_PRODUCTION_HOLD)}`)
     // Exactly 40 lowercase hex, nothing else (the value came through a workflow output).
     if (cand === undefined || !/^[0-9a-f]{40}$/.test(cand)) return hold("--candidate must be exactly 40 lowercase hex")
     const prod = await serving(PRODUCTION)
-    if (!holdReleases(holdValue, cand) && !holdLapsed(holdValue, Date.now(), prod.codeDeployedAt)) return hold(`hold switch: ${holdText(holdValue)}`)
     if (!prod.sourceTag) return hold(`production version ${prod.version} has no source tag`)
     if (prod.codeDeployedAt && Date.now() - prod.codeDeployedAt < SPACING_HOURS * 3600_000) return hold(`production code changed less than ${SPACING_HOURS} h ago`)
     const prodSha = fullSha(prod.sourceTag)
@@ -702,9 +654,6 @@ export const main = async (argv: ReadonlyArray<string>): Promise<number> => {
       else [state, reason] = ["unknown", "no green staging run in the window to compare with"]
     }
     const stale = state !== "current" && state !== "unknown"
-    // A stale production behind a hold with no end: name the hold, so the issue reaches someone who clears it.
-    const staleHold = stale ? holdStale(process.env.CMUX_NEXT_PRODUCTION_HOLD, now) : undefined
-    if (staleHold) [state, reason] = [`${state}:hold-stale`, `${reason}; ${staleHold}`]
     console.log(`prod-promote: ${stale ? "STALE" : state.toUpperCase()} ${reason}`)
     if (rest.includes("--issue")) {
       const marker = `<!-- prod-stale state: ${state} -->`

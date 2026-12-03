@@ -47,33 +47,6 @@ struct AgentPaneCloudSetUpTests {
         #expect(Self.code(await other.needsConnectionReply("not routed", setup: CloudSetup())) == "cloud_start_failed")
     }
 
-    /// cmux#66059: a start that reached its machine with no connection while one of this Mac's served its agent ended
-    /// with "aren't routed through the Cloud service"; it runs once more on that connection (`servedNow`).
-    @Test func aStartServedByAConnectionNowRunsAgainOnIt() async throws {
-        let token = CloudSetup.Connection(id: "claude-token", families: ["claude"], kind: "claude-token")
-        let setup = CloudSetup(read: { .init(personal: [token], organization: []) })
-        let start = try #require(AgentPaneCloudStart(params: ["task": "whats in this folder", "key": UUID().uuidString, "home": true, "harness": "claude"]))
-        #expect(await setup.plannerReadiness(for: start).choice.connectionID == "claude-token")
-        #expect(await start.servedNow(setup: setup))
-        #expect(await start.runsAgainOnConnection(after: CloudMachineRouteStub(), rerun: false, setup: setup))
-        #expect(!(await start.runsAgainOnConnection(after: CloudMachineRouteStub(), rerun: true, setup: setup)))
-        // Nothing served, unread, or a machine's own login: no rerun.
-        #expect(!(await start.servedNow(setup: CloudSetup(read: { .init(personal: [], organization: []) }))))
-        #expect(!(await start.servedNow(setup: CloudSetup())))
-        var held = start
-        held.usesMachineLogin = true
-        #expect(!(await held.servedNow(setup: setup)))
-    }
-
-    private struct CloudMachineRouteStub: Error {}
-
-    /// cmux#66059: the connections read waits out a loaded Mac's acpmux instead of giving up with readiness and the
-    /// read under one 5 s deadline.
-    @Test func theConnectionsReadWaitsOutALoadedDaemon() {
-        #expect(AcpmuxHost.cloudConnectionsReadyWait >= .seconds(30))
-        #expect(AcpmuxHost.cloudConnectionsReadDeadline >= .seconds(10))
-    }
-
     @Test func aSetUpClickKeepsItsClickForTheStartOnceAConnectionServes() async {
         let model = AgentPaneModel(host: NoHost(), sessionId: nil)
         var starts: [AgentPaneCloudStart] = []

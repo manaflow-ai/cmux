@@ -73,7 +73,7 @@ permissions: {}
 # The roll's own commits change the lock and so start a push run here; that run does nothing and takes a group
 # of its own, so it never replaces a waiting roll.
 concurrency:
-  group: "${{ github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen ')) && format('cloud-vm-image-roll-own-{0}', github.run_id) || 'cloud-vm-image-roll' }}"
+  group: "${{ github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') || startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ')) && format('cloud-vm-image-roll-own-{0}', github.run_id) || 'cloud-vm-image-roll' }}"
   cancel-in-progress: false
 
 env:
@@ -153,14 +153,13 @@ jobs:
     if: >-
       github.repository == 'manaflow-ai/cmux' && github.ref == 'refs/heads/feat-cmux-next' &&
       !(github.event_name == 'push' && (startsWith(github.event.head_commit.message, 'cmux-vm: image roll ') ||
-      startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ') || startsWith(github.event.head_commit.message, 'cmux-vm: image widen ')))
+      startsWith(github.event.head_commit.message, 'cmux-vm: image rollback ')))
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 10
     permissions:
       contents: read
     outputs:
       roll: ${{ steps.plan.outputs.roll }}
-      outcome: ${{ steps.plan.outputs.outcome }}
       pin: ${{ steps.plan.outputs.pin }}
       dry_run: ${{ steps.plan.outputs.dry_run }}
       plan: ${{ steps.plan.outputs.plan }}
@@ -209,7 +208,7 @@ jobs:
           unshallow=()
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
           for try in 1 2 3; do
-            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none "${unshallow[@]}" origin \
               +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
             echo "history fetch try $try failed; retrying"; sleep $((try * 15))
           done
@@ -246,8 +245,8 @@ jobs:
           # A pin off the branch (a hand pin of a lane build) is fetched with its history; a pin that cannot be
           # fetched fails the plan, never skips the guard. A build commit off the branch is "not on the tip" anyway.
           pinned="$(jq -r '.programs[] | select(.name == "cmux-tui") | .version' images/cmux-vm/inputs.lock.json)"
-          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$pinned"; fi
-          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch --no-recurse-submodules -q --filter=blob:none origin "$COMMIT" || true; fi
+          if ! git cat-file -e "$pinned^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$pinned"; fi
+          if [ -n "$COMMIT" ] && ! git cat-file -e "$COMMIT^{commit}" 2> /dev/null; then git fetch -q --filter=blob:none origin "$COMMIT" || true; fi
           bun images/cmux-vm/auto-roll.ts plan --event "$EVENT" --commit "$COMMIT" --before "${BEFORE:-}" --dry-run "$DRY_RUN" --tip HEAD > "$RUNNER_TEMP/plan.json"
           cat "$RUNNER_TEMP/plan.json"
           {
@@ -255,23 +254,10 @@ jobs:
             echo "pin=$(jq -r .pin "$RUNNER_TEMP/plan.json")"
             echo "dry_run=$(jq -r .dryRun "$RUNNER_TEMP/plan.json")"
             echo "plan=$(jq -c . "$RUNNER_TEMP/plan.json")"
-            echo "outcome=$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
           } >> "$GITHUB_OUTPUT"
-          # A plan that rolls nothing still ends green (a no-op is legitimate), so say so where people and tools look:
-          # the summary's first line and an annotation; "stuck" (a pin or commit list failed) warns, a routine no-op notes.
-          outcome="$(jq -r .outcome "$RUNNER_TEMP/plan.json")"
-          reason="$(jq -r .reason "$RUNNER_TEMP/plan.json" | tr '\n' ' ')"
-          case "$outcome" in
-            stuck) echo "::warning title=Cloud VM image roll: NOT ROLLED (stuck)::$reason" ;;
-            not-rolled) echo "::notice title=Cloud VM image roll: not rolled::$reason" ;;
-          esac
           {
             echo "### Cloud VM image roll: plan"
             echo
-            case "$outcome" in
-              stuck) echo "**NOT ROLLED (stuck):** $reason"; echo ;;
-              not-rolled) echo "**NOT ROLLED:** $reason"; echo ;;
-            esac
             echo "$(jq -r '"Roll: \(.roll) (\(.reason)). Dry run: \(.dryRun)."' "$RUNNER_TEMP/plan.json")"
             echo
             jq -r '.fixes[] | "- `\(.sha[0:12])` \(.mergedAt) \(.subject)"' "$RUNNER_TEMP/plan.json"
@@ -355,7 +341,7 @@ jobs:
           unshallow=()
           if [ "$(git rev-parse --is-shallow-repository)" = true ]; then unshallow=(--unshallow); fi
           for try in 1 2 3; do
-            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none ${unshallow[@]+"${unshallow[@]}"} origin \
+            git -c protocol.version=2 fetch --no-tags --no-recurse-submodules --filter=blob:none "${unshallow[@]}" origin \
               +refs/heads/feat-cmux-next:refs/remotes/origin/feat-cmux-next && exit 0
             echo "history fetch try $try failed; retrying"; sleep $((try * 15))
           done
@@ -457,9 +443,6 @@ jobs:
           PLATFORM_CHECKOUT: ${{ vars.CMUX_VM_DEPLOY_ENABLED != '1' && format('{0}/cmux-platform', github.workspace) || '' }}
           PIN: ${{ needs.plan.outputs.pin }}
           REVISION: ${{ needs.bake.outputs.revision }}
-          # RFD 0224 phase 4 (staged %): unset (the default) lists the image for every team, as before; set, the new
-          # first production entry boots for that share of teams (auto-roll.ts approve --rollout-pct) and widen steps it.
-          CLOUD_VM_IMAGE_FIRST_PCT: ${{ vars.CLOUD_VM_IMAGE_FIRST_PCT }}
           DRY_RUN: ${{ needs.plan.outputs.dry_run == 'true' && '--dry-run' || '' }}
         run: |
           set -euo pipefail
@@ -467,7 +450,7 @@ jobs:
           platform_args=()
           if [ -n "$PLATFORM_CHECKOUT" ]; then platform_args+=(--platform-checkout "$PLATFORM_CHECKOUT"); fi
           images/cmux-vm/image-roll-push.sh roll --candidate "$RUNNER_TEMP/candidate.json" --revision "$REVISION" \
-            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN ${platform_args[@]+"${platform_args[@]}"} \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" --pin "$PIN" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN "${platform_args[@]}" \
             --platform-wrangler "$GITHUB_WORKSPACE/cmux-platform-pins/wrangler.jsonc" | tee "$RUNNER_TEMP/push.out"
           tail -1 "$RUNNER_TEMP/push.out" | sed 's/^/Promotion: /' >> "$GITHUB_STEP_SUMMARY"
       - name: Upload the roll commit's diff
@@ -489,83 +472,9 @@ jobs:
   # The kept candidate snapshot is the one promote rolls; scripts/ci/vm-image-qcow2-publish.sh boots one VM from it
   # and writes cmux-vm-image/<revision>/cmux-vm-<revision>.qcow2 and .qcow2.sha256 to the private
   # cmux-fleet-artifacts bucket (no r2.dev, no custom domain; hosts fetch with presigned GET URLs).
-  # No key in cmux-next-vm-image-dev can write cmux-fleet-artifacts (403 AccessDenied on every roll since 11-25), and
-  # the export needs that environment's Freestyle key. So this job, in billing-e2e (the environment that mints R2
-  # tokens for repo-archive-store.yml), mints a token with Object Read and Write on that bucket only that expires
-  # after 4 h, and hands the qcow2 job presigned URLs for exactly the five objects it writes or reads, never a key.
-  # qcow2-revoke deletes the token when the export ends.
-  qcow2-grant:
-    needs: [plan, bake]
-    if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != '' && github.ref == 'refs/heads/feat-cmux-next'
-    continue-on-error: true
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 10
-    environment: billing-e2e
-    permissions:
-      contents: read
-    outputs:
-      urls: ${{ steps.presign.outputs.urls }}
-      token_id: ${{ steps.mint.outputs.token_id }}
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/r2-ephemeral-token.py
-            scripts/ci/r2-presign.py
-            scripts/ci/deadline_http.py
-          sparse-checkout-cone-mode: false
-      - name: Mint an expiring write token for cmux-fleet-artifacts
-        id: mint
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
-          TAG: ${{ needs.bake.outputs.revision }}
-        run: |
-          set -euo pipefail
-          [[ "$TAG" =~ ^ci-[0-9]+-[0-9]+$ ]] || { echo "::error title=qcow2 grant::bad revision '$TAG'"; exit 1; }
-          python3 scripts/ci/r2-ephemeral-token.py mint --bucket cmux-fleet-artifacts --ttl-minutes 240 \
-            --name "cmux-vm-image-qcow2-$TAG-run-$GITHUB_RUN_ID" --probe-key "cmux-vm-image/$TAG/probe"
-      - name: Presign the export's objects
-        id: presign
-        env:
-          TAG: ${{ needs.bake.outputs.revision }}
-        run: |
-          set -euo pipefail
-          prefix="cmux-vm-image/$TAG" name="cmux-vm-$TAG.qcow2" urls='{}'
-          for pair in "probe PUT" "rootfs.tar.zst PUT" "rootfs.tar.zst GET" "$name PUT" "$name.sha256 PUT"; do
-            url="$(python3 scripts/ci/r2-presign.py --endpoint-url "$R2_ENDPOINT" --bucket cmux-fleet-artifacts \
-              --key "$prefix/${pair% *}" --method "${pair##* }" --expires 14400)"
-            urls="$(jq -c --arg k "$pair" --arg v "$url" '.[$k] = $v' <<<"$urls")"
-          done
-          echo "urls=$urls" >> "$GITHUB_OUTPUT"
-
-  qcow2-revoke:
-    needs: [qcow2-grant, qcow2]
-    if: ${{ always() && needs.qcow2-grant.outputs.token_id != '' }}
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-linux' }}
-    timeout-minutes: 5
-    environment: billing-e2e
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          sparse-checkout: |
-            scripts/ci/r2-ephemeral-token.py
-            scripts/ci/deadline_http.py
-          sparse-checkout-cone-mode: false
-      - name: Revoke the export's token
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: 0c1675e0def6de1ab3a50a4e17dc5656
-          TOKEN_ID: ${{ needs.qcow2-grant.outputs.token_id }}
-        run: python3 scripts/ci/r2-ephemeral-token.py revoke --id "$TOKEN_ID"
-
   qcow2:
-    needs: [plan, bake, qcow2-grant]
-    if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != '' && needs.qcow2-grant.outputs.urls != ''
+    needs: [plan, bake]
+    if: needs.plan.outputs.roll == 'true' && needs.bake.result == 'success' && needs.bake.outputs.candidate != ''
     continue-on-error: true
     runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
     timeout-minutes: 75
@@ -623,8 +532,10 @@ jobs:
         env:
           CANDIDATE: ${{ needs.bake.outputs.candidate }}
           FREESTYLE_API_KEY: ${{ secrets.FREESTYLE_API_KEY }}
-          # Presigned by qcow2-grant: this environment's own R2 key gets 403 on cmux-fleet-artifacts.
-          R2_PRESIGNED_URLS: ${{ needs.qcow2-grant.outputs.urls }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CF_R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CF_R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: "https://${{ secrets.CF_R2_ACCOUNT_ID }}.r2.cloudflarestorage.com"
           R2_BUCKET: cmux-fleet-artifacts
         run: |
           set -euo pipefail
@@ -656,86 +567,10 @@ jobs:
             cmux-vm-image-out/*.qcow2.sha256
             cmux-vm-image-out/qcow2-export*
           if-no-files-found: ignore
-          retention-days: 3
+          retention-days: 30
 
   # The record and, on a red gate or promotion, the loud part: an ::error, the summary and a comment on the
   # one open cloud-image-roll issue. The GITHUB_TOKEN writes both; its push to the record branch starts nothing.
-  # RFD 0224 phase 4 (staged %): on the cadence tick (newest), steps production's staged first image 1 -> 10 -> 50 ->
-  # 100% of teams (auto-roll.ts widen), held until that image's roll record (branch cloud-image-rolls, written by
-  # cmux-vm.yml's image-roll-settle) shows it green in production; a red one is rolled back there, not widened. Off
-  # until vars.CLOUD_VM_IMAGE_FIRST_PCT is set (then approve stages each roll), and only where cmux deploys production
-  # from its own wrangler.jsonc (vars.CMUX_VM_DEPLOY_ENABLED == '1'), whose Worker reads rolloutPct. A tick that rolls
-  # a new image skips it: that roll stages its own image.
-  widen:
-    needs: [plan]
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.newest && vars.CLOUD_VM_IMAGE_FIRST_PCT != '' &&
-      vars.CMUX_VM_DEPLOY_ENABLED == '1' && needs.plan.outputs.roll != 'true'
-    runs-on: ${{ github.repository_owner != 'manaflow-ai' && 'ubuntu-24.04' || 'cmux-gcp-deploy-jit-x64' }}
-    timeout-minutes: 10
-    environment: cmux-vm-production
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          persist-credentials: false
-          ref: refs/heads/feat-cmux-next
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: "1.4.4"
-          no-cache: true
-      - name: Read the staged image and its production record
-        id: staged
-        run: |
-          set -euo pipefail
-          bun images/cmux-vm/auto-roll.ts widen --hold "reading only" --dry-run > "$RUNNER_TEMP/staged.json"
-          cat "$RUNNER_TEMP/staged.json"
-          image="$(jq -r .image "$RUNNER_TEMP/staged.json")"
-          echo "staged=$(jq -r '.from != null' "$RUNNER_TEMP/staged.json")" >> "$GITHUB_OUTPUT"
-          # cloud-native-auto-<cmux-tui 8>-<run id>-<attempt> (auto-roll.ts rolledImage): the record is rolls/<run id>.json.
-          roll="$(printf '%s' "$image" | sed -nE 's/^cloud-native-auto-[0-9a-f]{8}-([0-9]+)-[0-9]+$/\1/p')"
-          hold=""
-          if [ -z "$roll" ]; then
-            hold="$image is not an auto-rolled image"
-          elif ! git fetch --no-recurse-submodules -q --depth 1 origin refs/heads/cloud-image-rolls; then
-            hold="the roll records (cloud-image-rolls) did not fetch"
-          elif [ "$(git show "FETCH_HEAD:rolls/${roll}.json" 2>/dev/null | jq -r '.production.green // false')" != true ]; then
-            hold="roll ${roll} is not green in production yet"
-          fi
-          echo "hold=$hold" >> "$GITHUB_OUTPUT"
-          echo "roll=$roll" >> "$GITHUB_OUTPUT"
-      - name: Mint the push token
-        id: push-token
-        if: steps.staged.outputs.staged == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3.2.0
-        with:
-          app-id: ${{ secrets.CMUX_PR_AUTOFIX_APP_ID }}
-          private-key: ${{ secrets.CMUX_PR_AUTOFIX_APP_KEY }}
-          owner: ${{ github.repository_owner }}
-          repositories: ${{ github.event.repository.name }}
-          permission-contents: write
-      - name: Widen the staged image
-        if: steps.staged.outputs.staged == 'true'
-        env:
-          TOKEN: ${{ steps.push-token.outputs.token }}
-          HOLD: ${{ steps.staged.outputs.hold }}
-          ROLL: ${{ steps.staged.outputs.roll }}
-          DRY_RUN: ${{ needs.plan.outputs.dry_run == 'true' && '--dry-run' || '' }}
-        run: |
-          set -euo pipefail
-          step="$(bun images/cmux-vm/auto-roll.ts widen --hold "$HOLD" --dry-run | jq -r .reason)"
-          {
-            echo "cmux-vm: image widen ${step}"
-            echo
-            echo "RFD 0224 phase 4 (staged %): roll ${ROLL} is green in production, so its image boots for the next share of teams."
-            echo
-            echo "Image-Roll-Run: ${ROLL}"
-          } > "$RUNNER_TEMP/message.txt"
-          # shellcheck disable=SC2086
-          images/cmux-vm/image-roll-push.sh widen --hold "$HOLD" --message-file "$RUNNER_TEMP/message.txt" $DRY_RUN | tee "$RUNNER_TEMP/widen.out"
-          tail -1 "$RUNNER_TEMP/widen.out" | sed 's/^/Widen: /' >> "$GITHUB_STEP_SUMMARY"
-
   report:
     needs: [plan, bake, promote]
     if: ${{ !cancelled() && needs.plan.outputs.roll == 'true' }}

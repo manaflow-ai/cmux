@@ -91,7 +91,7 @@ public final class OnboardingModel {
         // Computer Use: Return is the window's one primary action: the next
         // row's Allow, Restart for a helper that did not answer, or Done.
         case .computerUse where !computerUse.allGranted:
-            if computerUse.permissions.helperFailed { computerUse.restart() } else { computerUse.personAllowsNext() }
+            if computerUse.permissions.helperFailed { computerUse.restart() } else { computerUse.allowNext() }
             return
         default:
             finish(completed: true)

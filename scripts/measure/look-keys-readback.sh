@@ -68,7 +68,6 @@ python3 scripts/measure/look-keys-readback.py prepare --config "$config" || exit
 app="$("$side" path "$name")"
 # --skip-onboarding: a fresh profile opens Make cmux Yours over the main window. Step 640558b0 (cmux12s) shot the
 # menu-tokens case under that sheet: the model menu never drew, 0 #ff00ff pixels. Same flag as customizer-toggle-readback.sh.
-eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
 "$side" launch "$name" --front -- --skip-onboarding >&2 || exit 3
 python3 scripts/measure/look-keys-readback.py run --app "$app" --pid-file "$CMUX_SIDE_ROOT/$name/pid" \
   --control-socket "$("$side" socket "$name")" --config "$config" --cases "$cases" --only "$only" \

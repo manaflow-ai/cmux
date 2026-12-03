@@ -52,8 +52,7 @@ What stays warm under --state:
   swift/         a worktree of it holding Prototypes/UiLayerHost's `.build` (the UI shell, cmux-ui-layer): a changed
                  file in a shell module is an incremental `swift build` (5.8 s in the ui-shell ceiling run), never
                  the app. The same warm `.build` holds the heavy modules' scene hosts (HEAVY_SCENES: cmux-ui-home
-                 for CmuxNextHomeEngine, cmux-ui-agentpane, -screen, -browser and -layout for the view modules),
-                 each built only for a push to its module
+                 for CmuxNextHomeEngine), each built only for a push to its module
   web/           a worktree of it with webviews' node_modules and the live gallery (`bun run gallery:dev`, vite with
                  hot reload) running over it: a checkout of another commit is picked up by the dev server's watcher,
                  so a web look is a checkout plus a headless shot (ui-preview-shoot.mjs), no gallery build
@@ -125,64 +124,34 @@ SHELL_PACKAGE = "Prototypes/UiLayerHost"
 SHELL_PRODUCT = "cmux-ui-layer"
 # The shell's scenes (UiShellShoot.swift scenes()) by the module whose views each draws. A module the scenes all
 # lean on (the design system, its tokens and icons) shoots them all. Other modules the shell links (Settings, Compat,
-# the preview leaf) draw in no scene: a change there has nothing to show here. `sidebar` and `updated-card` are the
-# real SidebarView over a fixed model (UiShellSidebarScene.swift), `toasts` the Toast Playground. Each scene's
-# variants (`--variant`) and both looks (`--appearance light,dark`) are `cmux-ui-layer --list`'s and
-# scripts/ci/ui-shell-shoot.sh's; scripts/cmux-next/check-ui-shell-scenes.py holds these tables to the hosts.
-SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps", "sidebar", "updated-card", "toasts")
+# the preview leaf) draw in no scene: a change there has nothing to show here.
+SHELL_SCENES = ("tabs", "sidebar-states", "all-themes", "keycaps")
 # The heavy modules' scenes, by the UiLayerHost product that draws them. Each host links one heavy module (and what it
 # needs), so a push to it is that module's incremental build plus the host's link, on the warm .build the leaf shell
 # shares (ui-preview-heavy-rebuild.sh, one-module rebuilds: a per-module build 7.0 s median for AgentPane, the app
-# library 31.2 s), and a leaf push never builds them. AgentPane's chat is a web page (the web gallery's looks); its
-# scene draws the pane's native parts (Session Info, the act-as-me card). Each view module's scene is a DEBUG enum in
-# the module (LayoutUiScene, BrowserUiScene, AgentPaneUiScene, MacScreenUiScene), so any file in it, logic or view,
-# gets a before and after of the module's real views.
+# library 31.2 s), and a leaf push never builds them. AgentPane draws in WKWebView: its looks are the web gallery's.
 # CmuxNextApp has no public view to draw, and a scene hook there grows the App (the arch ratchet's app_lines row):
 # it stays needs_build until a playground of its own moves out to a domain package.
 HEAVY_SCENES = {
     "chief-teleport": "cmux-ui-home",  # CmuxNextHomeEngine: ChiefTeleportPlayground
-    "agentpane-native": "cmux-ui-agentpane",  # CmuxNextAgentPane: AgentPaneUiScene
-    "mac-screen-home": "cmux-ui-screen",  # CmuxNextMacScreen: MacScreenUiScene
-    "browser-chrome": "cmux-ui-browser",  # CmuxNextBrowser: BrowserUiScene
-    "layout-columns": "cmux-ui-layout",  # CmuxNextLayout: LayoutUiScene
     "density-overlay": "cmux-ui-settings",  # CmuxNextSettingsWindow: DensityOverlayPlaygroundWindow
     "env-secrets": "cmux-ui-cloud",  # CmuxNextCloudUI: EnvSecretsPlayground
 }
-HEAVY_HOST_SOURCES = {
-    "UiHomeHost": ("chief-teleport",),
-    "UiAgentPaneHost": ("agentpane-native",),
-    "UiScreenHost": ("mac-screen-home",),
-    "UiBrowserHost": ("browser-chrome",),
-    "UiLayoutHost": ("layout-columns",),
-    "UiSettingsHost": ("density-overlay",),
-    "UiCloudHost": ("env-secrets",),
-}
+HEAVY_HOST_SOURCES = {"UiHomeHost": ("chief-teleport",), "UiSettingsHost": ("density-overlay",),
+                      "UiCloudHost": ("env-secrets",)}
 ALL_SWIFT_SCENES = SHELL_SCENES + tuple(HEAVY_SCENES)
 SWIFT_SCENES = {
     "CmuxNextTabs": ("tabs",),
-    "CmuxNextSidebar": ("sidebar-states", "sidebar", "updated-card"),
+    "CmuxNextSidebar": ("sidebar-states",),
     "CmuxNextDesign": SHELL_SCENES,
     "CmuxNextDesignTokens": SHELL_SCENES,
     "CmuxNextIcons": SHELL_SCENES,
     "CmuxNextHomeEngine": ("chief-teleport",),
-    "CmuxNextAgentPane": ("agentpane-native",),
-    "CmuxNextMacScreen": ("mac-screen-home",),
-    "CmuxNextBrowser": ("browser-chrome",),
-    "CmuxNextLayout": ("layout-columns",),
     "CmuxNextSettingsWindow": ("density-overlay",),
     "CmuxNextCloudUI": ("env-secrets",),
 }
-# A Swift module whose screen is a bundled web page (build-web-bundles.sh copies webviews/ into its Resources): the
-# page is the module's picture, so a push to it gets that page's gallery entries (touched.ts over these web files),
-# not a needs_build miss. AgentActivityHostView is a WKWebView over webviews/src/agent-activity; its Swift is the
-# socket source, the model and the bridge. The gallery draws the page over fixtures, so a Swift-only change shows
-# the screen it feeds with no visible change, which the note says (web_page_of). CmuxNextPages bundles many pages,
-# one per file name: not tabled until a file-to-page map exists.
-SWIFT_WEB_PAGES = {
-    "CmuxNextAgentActivity": ("webviews/src/agent-activity/agent-activity.gallery.tsx",),
-}
 # A host that links CmuxNext's CmuxGhosttyKit binary target needs the prebuilt GhosttyKit.xcframework at the tree's
-# root (HomeEngine's, AgentPane's, MacScreen's, Browser's and Layout's closures do not).
+# root (HomeEngine's closure does not).
 GHOSTTY_PRODUCTS: set[str] = set()
 GHOSTTY_STAMP = ".ui-preview-ghostty-sha"
 SHELL_LINKED = {"CmuxNextUiLayerPreview", "CmuxNextSettings", "CmuxNextCompat"}
@@ -202,13 +171,12 @@ GALLERIES = 2
 # prewarm shoots up to PREWARM_ENTRIES of the entries looks shot most in KEEP_H at each new feat-cmux-next tip, one
 # entry at a time and only while no look runs, on a gallery no look holds.
 CONTENT_CACHE_MB = 4096
-CONTENT_SCHEMA = "ui-preview-content/3"  # in every key: a change to what a shot depends on starts a new cache
+CONTENT_SCHEMA = "ui-preview-content/2"  # in every key: a change to what a shot depends on starts a new cache
 # The web shot cache's folder under shots/. A change to how a web shot is taken names a new one, so a before cached
 # under the old way is never paired with an after taken the new way. web-settled: shots wait for every finite
-# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms. web-warmed: no
-# shot is an entry's first frame on a fresh vite (Gallery.warm_up); shots/web-settled held cold preshoot befores.
-WEB_SHOTS = "web-warmed"
-OLD_WEB_SHOTS = ("web", "web-settled")
+# animation to end (ui-preview-settle.mjs); shots/web held frames caught mid-fade at a fixed 300 ms.
+WEB_SHOTS = "web-settled"
+OLD_WEB_SHOTS = ("web",)
 PREWARM_ENTRIES = 8
 KEEP_H = 36
 # The published census copy (ui-preview/HOST.json on now-census) goes through the broker's state_put, which refuses a
@@ -534,8 +502,6 @@ def plan(files: list[str]) -> dict:
     web = False
     needs_build: list[str] = []
     nothing: list[str] = []
-    web_pages: list[str] = []
-    web_page_of: list[str] = []
     for path in files:
         if path.startswith(WEB_PREFIXES):
             web = True
@@ -546,10 +512,6 @@ def plan(files: list[str]) -> dict:
             module = path[len(SWIFT_ROOT):].split("/", 1)[0]
             if module in SWIFT_SCENES:
                 swift.extend(SWIFT_SCENES[module])
-            elif module in SWIFT_WEB_PAGES:
-                web = True
-                web_pages.extend(SWIFT_WEB_PAGES[module])
-                web_page_of.append(module)
             elif module in SHELL_LINKED:
                 nothing.append(path)
             elif path.endswith(".swift") or "/" in path[len(SWIFT_ROOT):]:
@@ -559,12 +521,8 @@ def plan(files: list[str]) -> dict:
             (needs_build if path.endswith("Package.swift") else nothing).append(path)
         else:
             nothing.append(path)
-    out = {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
-           "nothing": nothing}
-    if web_pages:
-        out["web_pages"] = list(dict.fromkeys(web_pages))
-        out["web_page_of"] = list(dict.fromkeys(web_page_of))
-    return out
+    return {"swift": [s for s in ALL_SWIFT_SCENES if s in swift], "web": web, "needs_build": needs_build,
+            "nothing": nothing}
 
 
 def screen_map(files: list[str]) -> dict:
@@ -619,8 +577,6 @@ class Gallery:
         self.strings_hash: str | None = None
         self.shooter: subprocess.Popen | None = None
         self.shooter_lines: "queue.Queue[str | None]" = queue.Queue()
-        # The entries this vite has drawn once (a throwaway shot, Gallery.warm_up): cleared when the vite stops.
-        self.warmed: set[str] = set()
         suffix = "" if name == "web" else f"-{name}"
         self.log_path = worker.state / f"gallery-dev{suffix}.log"
         self.shooter_log = worker.state / f"shooter{suffix}.log"
@@ -733,7 +689,6 @@ class Gallery:
         if self.proc is not None and self.proc.poll() is None and self.up():
             return
         self.stop()
-        self.warmed.clear()
         self.seed_deps()
         logf = open(self.log_path, "ab")
         self.proc = subprocess.Popen([self.worker.bun(), "run", "gallery:dev"], cwd=self.tree / "webviews",
@@ -755,31 +710,6 @@ class Gallery:
             with _suppress():
                 self.proc.wait(10)
         self.proc = None
-        self.warmed.clear()
-
-    def warm_up(self, entries: list[str], out: Path) -> None:
-        """One throwaway shot of each of ENTRIES this vite has not drawn yet, before the measured one. An entry's first
-        page on a fresh vite marks ready while its modules, fonts and styles still arrive, so that frame is not the
-        one a warm page draws: the preshoot's agent-pane.access-offer, shot first on a cold vite and cached as the
-        next push's before, differed from every warm after by 7.91% though neither side changed it (#65743,
-        11-28; 0 px across warm head and base shots, job b85317d29211d429e3baacf4). The frame is discarded; a
-        warm-up that fails leaves the measured shot to the usual path."""
-        cold = [e for e in entries if e not in self.warmed]
-        if not cold:
-            return
-        scratch = out.with_name(f".{out.name}.warm")
-        shutil.rmtree(scratch, ignore_errors=True)
-        scratch.mkdir(parents=True)
-        spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(scratch),
-                "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
-                "shots": [{"name": e, "entry": e} for e in cold]}
-        try:
-            shots, _ = self.collect(self.shoot_resident(spec), scratch)
-            self.warmed.update(shots)
-        except LookError as err:
-            log(f"gallery {self.name}: the warm-up shot of {len(cold)} entries: {err}")
-        finally:
-            shutil.rmtree(scratch, ignore_errors=True)
 
     def scenes(self, files: list[str]) -> list[str]:
         """The gallery entries touched.ts ranks first for FILES, at the tree's checkout."""
@@ -829,7 +759,6 @@ class Gallery:
             shutil.rmtree(out)
         out.mkdir(parents=True)
         absent = absent or {}
-        self.warm_up([e for e in entries if e not in absent], out)
         spec = {"base": f"http://127.0.0.1:{self.port}/gallery/", "scheme": "dark", "out": str(out),
                 "try_ms": SHOT_TRY_S * 1000, "bound_ms": SHOT_BOUND_S * 1000,
                 "shots": [{"name": e, "entry": e, **({"absent": absent[e][:12]} if e in absent else {})}
@@ -846,9 +775,7 @@ class Gallery:
             self.stop_shooter()
             self.stop()
             self.start()
-            self.warm_up([e for e in entries if e not in absent], out)
             shots, errors = self.collect(self.shoot_once(spec, out), out)
-        self.warmed.update(shots)
         if not shots and entries:
             raise LookError(f"the gallery shoot took no shot: {tail('; '.join(errors)) or 'no answer'}")
         return shots
@@ -1916,7 +1843,6 @@ class Worker:
                             g.stop()
                             g.stop_shooter()
                         web_files = [f for f in req["ui_files"] if f.startswith(WEB_PREFIXES)]
-                        web_files += [f for f in planned.get("web_pages", []) if f not in web_files]
                         touched = g.scene_plan(web_files, base=base)
                         entries = touched["entries"]
                         if not entries and any(EVERY_SCREEN.match(f) for f in web_files):
@@ -2110,11 +2036,6 @@ class Worker:
             lines.append(f"- {s['kind']} {s['scene']}{mark}: before {before}  after {after}")
             if s.get("diff"):
                 lines.append(f"  diff: {diff_text(s['diff'])}")
-        page_of = (receipt.get("plan") or {}).get("web_page_of")
-        if page_of:
-            lines.append(f"{', '.join(page_of)} draws a bundled web page: its web scenes are that page over the "
-                         "gallery's fixtures, so Swift-only changes there (source, model, bridge) show no visible "
-                         "change.")
         if receipt.get("error"):
             lines.append(f"Partly: {receipt['error']}")
         if receipt.get("swift_late") and not receipt.get("swift_sent_to") and all(s["kind"] != "swift" for s in scenes):

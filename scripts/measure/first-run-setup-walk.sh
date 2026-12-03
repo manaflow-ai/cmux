@@ -158,7 +158,6 @@ for which in on off; do
   copy="$("$side" path "$name")"
   bid="$(pb "$copy" CFBundleIdentifier)"
   flag=(); [[ $which == on ]] && flag=(--onboarding)
-  eval "$("$side" cli-env "$name")"  # the copy's CLI at the copy, not the runner's acpmux
   "$side" launch "$name" --front -- ${flag[@]+"${flag[@]}"} >>"$log" 2>&1 || { echo "FRSW side=$which setup failed (launch)"; status=3; continue; }
   sock="$("$side" socket "$name")"
   waited=0

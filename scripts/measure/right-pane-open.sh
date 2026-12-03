@@ -16,8 +16,6 @@
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 root="$(pwd)"
-# measure_remove_scratch: a build tree here holds a read-only Go module cache, which a bare rm -rf cannot remove.
-. scripts/measure/remove-scratch.sh
 tag="rpopen"
 out="$(mktemp -d)"
 # Remove the scratch folder on every exit (a failed build, a TERM), not only at the end: a leaked one holds two builds.
@@ -25,7 +23,7 @@ out="$(mktemp -d)"
 cleanup_out() {
   git -C "$root" worktree remove --force "$out/before" 2>/dev/null || true
   git -C "$root" worktree remove --force "$out/after" 2>/dev/null || true
-  measure_remove_scratch "$out"
+  rm -rf -- "$out"
 }
 trap cleanup_out EXIT
 trap 'exit 130' INT

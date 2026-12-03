@@ -27,7 +27,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import deadline_http  # noqa: E402
-from github_refusal import refusal  # noqa: E402
 
 JOB = "ios macos"
 RED = {"failure", "timed_out", "cancelled"}
@@ -83,9 +82,9 @@ def state(env: dict, read=None) -> str:
                 "Authorization": f"Bearer {token}",
                 "X-GitHub-Api-Version": "2022-11-28",
             })
-            status, body, headers = deadline_http.request(req, deadline=deadline)
+            status, body, _ = deadline_http.request(req, deadline=deadline)
             if status != 200:
-                raise RuntimeError(f"GET {path}: HTTP {status} ({refusal(body, headers)})")
+                raise RuntimeError(f"GET {path}: HTTP {status}")
             return json.loads(body)
     try:
         return verdict(leg_job(read_jobs(env, read)))

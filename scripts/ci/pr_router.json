@@ -30,7 +30,6 @@
     "**/Cargo.lock",
     "webviews/**",
     "web/data/**",
-    "web/services/upstreamError.ts",
     "schemas/**",
     "scripts/cmux-next/**",
     "release-notes/next/**",
@@ -77,7 +76,6 @@
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
-    "schemas/theme/app-theme-vectors.json",
     "design/icons/source/**",
     "scripts/ci/swift-linux-packages.txt",
     "scripts/ci/swift-linux-targets.txt",
@@ -118,7 +116,6 @@
     "cmux-next-ios/verify/agent-cli-hybrid/**",
     "schemas/deeplinks/agent-link.json",
     "schemas/notice-timing/notice-timing.json",
-    "schemas/theme/app-theme-vectors.json",
     "design/icons/source/**",
     "scripts/ci/swift-linux-packages.txt",
     "scripts/ci/swift-linux-targets.txt",
@@ -302,7 +299,6 @@
     "labeled"
    ],
    "affects": [
-    ".node-version",
     "webviews/**",
     "cmux-tui/crates/acpmux/spec/acpmux-protocol.json",
     "schemas/**",
@@ -317,8 +313,7 @@
     "examples/**",
     "clients/ts/**",
     "config/vite-plus/**",
-    "web/data/**",
-    "web/services/upstreamError.ts"
+    "web/data/**"
    ],
    "draft": true,
    "paths-ignore": [
@@ -514,30 +509,6 @@
    "land_affected_why": "A pull request that touches a motion area's files gets its frames run on the affected landing tier too (Leo, 2026-11-27: \"These run only when Cmd+W, the palette or split zoom are touched\"): before this, only the hourly full tier ran it, so the PR that changed a gesture never measured it. It costs one 5-minute Linux dispatcher; the Mac run starts only while an owned Mac is free and gates nothing (fail open).",
    "skip_docs_only": true
   },
-  "cmux-next-pane-transport-bench.yml": {
-   "types": [
-    "opened",
-    "synchronize",
-    "reopened",
-    "ready_for_review"
-   ],
-   "paths": [
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift",
-    ".github/workflows/cmux-next-pane-transport-bench.yml"
-   ],
-   "affects": [
-    "Packages/macOS/CmuxNext/Sources/CmuxNextAgentPane/**",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBudgets.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AcpmuxPaneInboundScanBench.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAgentPaneTests/AgentPaneTransportBenchParse.swift",
-    ".github/workflows/cmux-next-pane-transport-bench.yml"
-   ],
-   "affects_why": "AgentPaneTransportBudgets times the agent pane's transport (CmuxNextAgentPane: the inbound scan, request ids and key check, the page host's chat tail) through AcpmuxPaneInboundScanBench's and AgentPaneTransportBenchParse's fixtures; a change touching none of them moves no PANE-BUDGET number.",
-   "skip_docs_only": true
-  },
   "cmux-next-sidebar-bench.yml": {
    "types": [
     "opened",
@@ -554,11 +525,6 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
-    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
    "affects": [
@@ -570,42 +536,9 @@
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/Sidebar*Bench*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarChief*.swift",
     "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/ChiefFaceFlushBench*.swift",
-    "Packages/macOS/CmuxNext/Tests/CmuxNextAppTests/SidebarBridgeBytes*.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextCompat/BridgeByteMeter.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSettings/SettingsRust.swift",
-    "Packages/macOS/CmuxNext/Sources/CmuxNextSidebar/Logic/RustSidebarClient.swift",
-    "Packages/macOS/CmuxNext/app-ffi-pin.json",
     ".github/workflows/cmux-next-sidebar-bench.yml"
    ],
-   "affects_why": "SidebarChiefLagTests, ChiefFaceFlushBenchTests and SidebarBridgeBytesPerRowTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, the bridge's metered choke points (BridgeByteMeter, SettingsRust, RustSidebarClient), the app FFI pin a cmux-home-rules or cmux-app-ffi change reaches Swift through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG or SIDEBAR-BRIDGE-BYTES number.",
-   "skip_docs_only": true
-  },
-  "cmux-next-ui-shells.yml": {
-   "types": [
-    "opened",
-    "synchronize",
-    "reopened",
-    "ready_for_review"
-   ],
-   "paths": [
-    "Packages/macOS/CmuxNext/Sources/**",
-    "Prototypes/UiLayerHost/**",
-    "scripts/ci/ui-shell-shoot.sh",
-    "scripts/cmux-next/check-ui-shell-scenes.py",
-    "scripts/cmux-next/ui-preview-worker.py",
-    "tests/test_check_ui_shell_scenes.py",
-    ".github/workflows/cmux-next-ui-shells.yml"
-   ],
-   "affects": [
-    "Packages/macOS/CmuxNext/Sources/**",
-    "Prototypes/UiLayerHost/**",
-    "scripts/ci/ui-shell-shoot.sh",
-    "scripts/cmux-next/check-ui-shell-scenes.py",
-    "scripts/cmux-next/ui-preview-worker.py",
-    "tests/test_check_ui_shell_scenes.py",
-    ".github/workflows/cmux-next-ui-shells.yml"
-   ],
-   "affects_why": "The UI shell hosts (Prototypes/UiLayerHost) link the CmuxNext UI modules and draw their scenes; a change to a CmuxNext source, the shell, its shoot script or the worker's scene tables can break a host build or a scene the tables name. A change touching none of them builds the same hosts.",
+   "affects_why": "SidebarChiefLagTests and ChiefFaceFlushBenchTests read the sidebar row feed and bridge (Sources/**/Sidebar*), the Chief faces and pet settings (*Chief*), the Home rules and engine they flush through, and the bench files themselves; a change touching none of them moves no SIDEBAR-CHIEF-LAG number.",
    "skip_docs_only": true
   },
   "bench-relevance-pr.yml": {

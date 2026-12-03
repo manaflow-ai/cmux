@@ -1,4 +1,4 @@
-import CmuxNextCloud
+import CmuxInstallAuthCore
 import CryptoKit
 import Foundation
 

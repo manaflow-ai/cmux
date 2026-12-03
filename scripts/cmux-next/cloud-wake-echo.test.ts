@@ -1,25 +1,5 @@
 import { expect, test } from "bun:test";
-import {
-  acceptance,
-  causeOf,
-  timingInvalid,
-  pauseHeld,
-  streakStop,
-  IDLE_STREAK,
-  earlyResume,
-  pauseWithReconciliation,
-  phasesOf,
-  restoreParts,
-  restoreSplit,
-  runWakeEcho,
-  settle,
-  startWithRetry,
-  summarize,
-  wakeEchoMarkdown,
-  runnerNow,
-  type WakeCycle,
-  senderOf,
-} from "./cloud-wake-echo.ts";
+import { acceptance, causeOf, timingInvalid, pauseHeld, streakStop, IDLE_STREAK, earlyResume, pauseWithReconciliation, phasesOf, restoreParts, restoreSplit, runWakeEcho, settle, startWithRetry, summarize, wakeEchoMarkdown, type WakeCycle } from "./cloud-wake-echo.ts";
 
 const cycle = (i: number, ok: boolean, marks: WakeCycle["marks_ms"]): WakeCycle => ({
   i, ok, error: ok ? "" : "boom", at: "", paused_ms: 1, answered_ms: 1, first_exec_ms: 1, offset_ms: 0, offset_rtt_ms: 1, offset_pre_ms: 0,
@@ -242,14 +222,6 @@ test("a pause held shows a gap of the hold since the arm; run 46176743563 cycle 
   expect(pauseHeld(short, null, 4_500)).toBe("");
   // With the clock offset and wake_at: where the gap sat against the start (guest = runner + offset).
   expect(pauseHeld(short, armedAt, 4_500, { offset: 500, wakeAt: armedAt + 3_000 })).toContain("stopped -1612 and resumed -500 ms from wake_at");
-  // Run 46208581520 (120 s hold): the guest ran again 3.4 s after it stopped; the probe names the flow that got data then.
-  const woken = JSON.stringify({ resumed_wall: armedAt + 3_000, wall_gap: 3_362, woke_by: [{ peer: "10.0.0.1:443", proc: 'users:(("cmuxd",pid=7,fd=9))', rcv_after_resume_ms: -40 }] });
-  expect(pauseHeld(woken, armedAt, 119_500)).toContain('data in at the resume: 10.0.0.1:443 users:(("cmuxd",pid=7,fd=9)) -40 ms');
-  // The sniffer's line for that resume: an inbound packet ahead of the guest's first send is the waker.
-  const sniffed = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "in", "tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0"], [1, "out", "tcp 10.0.0.2:5000>1.2.3.4:443 len 52 eth0"]] });
-  expect(pauseHeld([woken, sniffed].join("\n"), armedAt, 119_500)).toContain("in before any out: tcp 1.2.3.4:443>10.0.0.2:5000 len 60 P eth0");
-  const own = JSON.stringify({ resumed_wall: armedAt + 3_100, gap_ms: 3_300, pkts: [[0, "out", "tcp 10.0.0.2:5000>169.254.169.254:80 len 60 S eth0"]] });
-  expect(pauseHeld([woken, own].join("\n"), armedAt, 119_500)).toContain("none in before the guest's first send");
 });
 
 test("no-wake cycles do not count toward the failure streak; a long run of them still stops", () => {
@@ -339,20 +311,4 @@ test("acceptance is p95 over every asked cycle: failed, invalid or unrun cycles 
   const md2 = wakeEchoMarkdown([ok(0, 900)], { asked: 1, deploy: { platform_before: { commit: "a803e20f0000ffff", commit_unavailable: null }, api_before: { commit: null, commit_unavailable: "/v1/health names 0.1.0, not a deploy commit" } } });
   expect(md2).toContain("platform a803e20f0000 before, unread (not read) after; API unread (/v1/health names 0.1.0, not a deploy commit)");
   expect(md2).toContain("p95 0.90 s +- 0.04 s, 1 valid of 1: **met**");
-  expect(md2).not.toContain("Updater swap");
-  const md3 = wakeEchoMarkdown([ok(0, 900)], { asked: 1, daemon_before: "c6cd14b", daemon_after: "d788eb8" });
-  expect(md3).toContain("**Updater swap during the run**: daemon c6cd14b -> d788eb8");
-});
-
-test("runnerNow only moves forward and sits on the epoch", () => {
-  const a = runnerNow();
-  const b = runnerNow();
-  expect(b).toBeGreaterThanOrEqual(a);
-  expect(Math.abs(a - Date.now())).toBeLessThan(60_000);
-});
-
-test("senderOf names the process on an outbound packet's local port", () => {
-  expect(senderOf([3, "out", "tcp 169.254.77.2:34652>172.67.222.87:443 len 52 eth0"], { "34652": "cmux-tui" })).toBe(" (cmux-tui)");
-  expect(senderOf([3, "in", "tcp 172.67.222.87:443>169.254.77.2:34652 len 52 eth0"], { "34652": "cmux-tui" })).toBe("");
-  expect(senderOf([3, "out", "tcp 169.254.77.2:1>x:443"], undefined)).toBe("");
 });

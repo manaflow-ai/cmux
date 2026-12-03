@@ -44,14 +44,6 @@ public struct NotificationSoundImport {
         gate.preview(name, volume: gate.volume)
     }
 
-    /// The Settings page wrote or reset `key`: Volume's release, its field's Return or its reset plays
-    /// what an agent finishing plays under `prefs` (the reloaded settings), at the level just set
-    /// (https://github.com/manaflow-ai/cmux/issues/66101).
-    public func wrote(_ key: String, _ prefs: NotificationPreferences) {
-        guard key == NotificationSoundPreferences.volumeKey else { return }
-        gate.previewVolume(prefs)
-    }
-
     /// The Settings page's Custom Sound…: the picked file's sound name, nil when the person left
     /// the panel.
     ///

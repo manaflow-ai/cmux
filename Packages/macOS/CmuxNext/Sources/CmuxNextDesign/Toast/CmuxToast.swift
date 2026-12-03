@@ -64,20 +64,6 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     /// The toast shows for exactly ``duration``: it echoes a live change (a zoom percent, a density
     /// level) and would linger past it. Every other toast shows longer (``CmuxToastTuning``).
     public var keepsDuration: Bool
-    /// Who raised it (``Cause``); nil: the center asks its ``CmuxToastCenter/causeOfUntagged`` (the app reads the
-    /// action run in progress: a run that is not the person's own is ``Cause/background``).
-    public var cause: Cause?
-
-    /// Who raised a toast. A ``background`` one (an agent, a script, the CLI, a daemon event, a launch) shows only
-    /// with a real action (``hasRealAction``); without one it goes to the log and ``CmuxToastCenter/notices``,
-    /// never over what the person is doing (Leo, 2026-11-28: "i just dont think toasts all the time popping up is
-    /// really that useful/interesting/actionable. and it's also kinda ugly and non parseable").
-    public nonisolated enum Cause: String, Sendable, Equatable {
-        /// The person's own click, key, menu or palette run in this app.
-        case person
-        /// Anything else: an agent, a script, the CLI or socket, a daemon event, a timer, a launch.
-        case background
-    }
 
     /// A duration that never times out: the toast stays until its action or close button
     /// (the server-update prompt, which asks for a decision).
@@ -86,9 +72,8 @@ public nonisolated struct CmuxToast: Equatable, Sendable {
     public init(id: String, kind: String? = nil, message: String, detail: String? = nil, action: Action? = nil,
                 secondaryAction: Action? = nil, duration: Duration = .seconds(6), tone: CmuxToastTone? = nil,
                 oneWindow: Bool = false, keepsDuration: Bool = false, style: CmuxToastStyle? = nil,
-                working: Bool = false, cause: Cause? = nil) {
+                working: Bool = false) {
         self.id = id
-        self.cause = cause
         self.secondaryAction = secondaryAction
         self.tone = tone ?? (id == Self.refusalID ? .error : .neutral)
         self.style = style
@@ -112,14 +97,6 @@ extension CmuxToast {
     }
 }
 
-extension CmuxToast {
-    /// The toast offers the person something to do: an action that is not Details (Undo, Retry, Reopen, Open,
-    /// Restart), or a prompt's second choice. Don't Show Again and Details are not.
-    public var hasRealAction: Bool {
-        (action != nil && action?.revealsDetails != true) || secondaryAction != nil
-    }
-}
-
 /// Why a toast ended.
 public nonisolated enum CmuxToastDismissReason: String, Equatable, Sendable {
     /// Its time ran out.
@@ -137,24 +114,19 @@ public nonisolated struct CmuxToastStack: Equatable, Sendable {
     public static let limit = 3
     public private(set) var serials: [Int] = []
     private var ids: [Int: String] = [:]
-    /// The kind of each notice showing (a toast with no real action), for one card per kind.
-    private var noticeKinds: [Int: String] = [:]
     private var undo: Set<Int> = []
 
     public init() {}
 
     /// Adds toast `serial`; returns the serials it replaces (same id, then
     /// the oldest over the limit). With `keepsSlot` it takes the slot of the toast with its id (a working
-    /// toast's result, ``CmuxToastTone/working``) instead of resting newest. With `noticeKind` (a notice: no
-    /// real action) it also replaces every notice of that kind: one card per kind, never a stack of them
-    /// (Leo, 2026-11-28, on a stack of "… was not saved for restore" toasts).
-    public mutating func push(serial: Int, id: String, undo isUndo: Bool, keepsSlot: Bool = false, noticeKind: String? = nil) -> [Int] {
+    /// toast's result, ``CmuxToastTone/working``) instead of resting newest.
+    public mutating func push(serial: Int, id: String, undo isUndo: Bool, keepsSlot: Bool = false) -> [Int] {
         let slot = keepsSlot ? serials.firstIndex { ids[$0] == id } : nil
-        var removed = serials.filter { ids[$0] == id || (noticeKind != nil && noticeKinds[$0] == noticeKind) }
+        var removed = serials.filter { ids[$0] == id }
         for old in removed { remove(old) }
         serials.insert(serial, at: slot ?? serials.endIndex)
         ids[serial] = id
-        noticeKinds[serial] = noticeKind
         if isUndo { undo.insert(serial) }
         while serials.count > Self.limit {
             let oldest = serials[0]
@@ -167,7 +139,6 @@ public nonisolated struct CmuxToastStack: Equatable, Sendable {
     public mutating func remove(_ serial: Int) {
         serials.removeAll { $0 == serial }
         ids[serial] = nil
-        noticeKinds[serial] = nil
         undo.remove(serial)
     }
 

@@ -42,10 +42,6 @@ jobs:
     permissions:
       actions: write # starts cmux-next-frame-pacing.yml on this pull request's branch
     steps:
-      - name: Record the job's deadline for rate-limit waits
-        # JOB_END_EPOCH (scripts/ci/job_deadline.sh): the job's timeout-minutes from now; no wait sleeps past it.
-        run: '[ -n "${JOB_END_EPOCH:-}" ] || echo "JOB_END_EPOCH=$(( $(date +%s) + 20 * 60 ))" >> "$GITHUB_ENV"'
-
       # The dispatch goes out on the cmux-bot App's token, as pr-router.yml's land tier status post does: the job's
       # GITHUB_TOKEN draws on the repository's shared budget, which was spent at each reset on cmux#63849
       # (2026-11-28 03:36-03:50Z). The GITHUB_TOKEN stays the fallback when the App is not set up or minting fails.
@@ -95,12 +91,6 @@ jobs:
             [ "$wait_s" -le "$MOTION_FRAMES_RESET_WAIT_S" ] \
               || not_measured "rate limit spent; it resets in ${wait_s}s, past the ${MOTION_FRAMES_RESET_WAIT_S}s bound"
             echo "Rate limit spent; waiting ${wait_s}s for its reset, then dispatching once more."
-            # The job's deadline (JOB_END_EPOCH, scripts/ci/job_deadline.sh): a wait the runner would cut off is a named red, not a cancel.
-            if [ -n "${JOB_END_EPOCH:-}" ] && [ "${wait_s:-0}" -gt $((JOB_END_EPOCH - 90 - $(date +%s))) ]; then
-              until_z="$(date -u -d "@$(($(date +%s) + wait_s))" +%H:%MZ 2>/dev/null || date -u -r "$(($(date +%s) + wait_s))" +%H:%MZ)"
-              echo "::error title=GitHub rate limit::rate-limited until $until_z; not waiting ${wait_s}s: the job ends first (JOB_END_EPOCH). Rerun after $until_z."
-              exit 1
-            fi
             [ "$wait_s" -le 0 ] || sleep "$wait_s"
             dispatch || not_measured "rate limit still refused after waiting ${wait_s}s for its reset"
           fi
