@@ -100,6 +100,11 @@ pub(crate) const HANDOFF_DEADLINE: std::time::Duration = std::time::Duration::fr
 
 /// How long a host whose binary was replaced waits for no turn to run: it
 /// still works, so only a turn that never ends brings the cut.
+/// How far a deadline may move before the brain's timer is armed again, and
+/// how long after a deadline the awake-clock backstop wait ends
+/// (`Brain::run`).
+const TIMER_SLACK: Duration = Duration::from_millis(250);
+
 pub(crate) const BINARY_REPLACED_WAIT: std::time::Duration =
     std::time::Duration::from_secs(24 * 60 * 60);
 
@@ -1779,7 +1784,10 @@ impl Brain {
         // during a sleep came late by the whole sleep. Where the platform has
         // no such clock, the wait falls back to `recv_timeout`.
         let tick = self.tx.clone();
-        let timer = match crate::sleep_clock::Timer::start(move || tick.send(Input::Tick).is_ok()) {
+        let mut timer = match crate::sleep_clock::Timer::start(
+            move || tick.send(Input::Tick).is_ok(),
+            self.log.clone(),
+        ) {
             Ok(timer) => Some(timer),
             Err(e) => {
                 (self.log)(&format!(
@@ -1812,29 +1820,40 @@ impl Brain {
             .into_iter()
             .flatten()
             .min();
-            let input = match (&timer, deadline) {
-                (Some(timer), _) => {
-                    if deadline != armed {
-                        let set = match deadline {
-                            Some(at) => timer.arm(at.saturating_duration_since(Instant::now())),
-                            None => timer.disarm(),
-                        };
-                        if let Err(e) = set {
-                            return format!("arming the brain's timer: {e}");
-                        }
-                        armed = deadline;
-                    }
-                    match rx.recv() {
-                        Ok(Input::Tick) => {
+            // Arm the timer for a new deadline. The wall-clock deadlines are
+            // made again on each pass, a few microseconds apart: only a move
+            // past TIMER_SLACK re-arms it.
+            if let Some(t) = &timer {
+                let moved = match (deadline, armed) {
+                    (Some(a), Some(b)) => a.max(b) - a.min(b) > TIMER_SLACK,
+                    (a, b) => a.is_some() != b.is_some(),
+                };
+                if moved {
+                    let set = match deadline {
+                        Some(at) => t.arm(at.saturating_duration_since(Instant::now())),
+                        None => t.disarm(),
+                    };
+                    match set {
+                        Ok(()) => armed = deadline,
+                        Err(e) => {
+                            (self.log)(&format!(
+                                "arming the timer that counts sleep failed ({e}): waiting on the awake clock from now on"
+                            ));
+                            timer = None;
                             armed = None;
-                            Input::Tick
                         }
-                        Ok(input) => input,
-                        Err(_) => return "input channel closed".into(),
                     }
                 }
-                (None, Some(at)) => {
-                    match rx.recv_timeout(at.saturating_duration_since(Instant::now())) {
+            }
+            // The timer's tick wakes this wait, at the deadline or as the Mac
+            // wakes past it. The awake-clock timeout stays as a backstop, a
+            // little after the deadline, so a lost tick never stalls the
+            // timers; without the timer it is the only wait.
+            let backstop = if timer.is_some() { TIMER_SLACK } else { Duration::ZERO };
+            let input = match deadline {
+                Some(at) => {
+                    let wait = at.saturating_duration_since(Instant::now()) + backstop;
+                    match rx.recv_timeout(wait) {
                         Ok(input) => input,
                         Err(RecvTimeoutError::Timeout) => Input::Tick,
                         Err(RecvTimeoutError::Disconnected) => {
@@ -1842,11 +1861,15 @@ impl Brain {
                         }
                     }
                 }
-                (None, None) => match rx.recv() {
+                None => match rx.recv() {
                     Ok(input) => input,
                     Err(_) => return "input channel closed".into(),
                 },
             };
+            if matches!(input, Input::Tick) {
+                // A one-shot timer that fired holds no deadline.
+                armed = None;
+            }
             self.observe_sleep(now_ms());
             self.step(input);
         }

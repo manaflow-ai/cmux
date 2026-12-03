@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use cmux_conversation::{Op, Part, PartRef};
 use common::*;
-use optchat_chief::brain::Settings;
+use optchat_chief::brain::{Input, Settings};
 use optchat_chief::subagents::{Spawner, SubagentSettings};
 use optchat_chief::tools::{Call, Orchestrator, SendCall, SleepCall};
 use serde_json::json;
@@ -1055,26 +1055,13 @@ fn turn_tools_the_brain_loop_fires_a_due_wake_from_its_own_timer() {
         owner,
         tx,
     } = h;
-    // The loop runs until the test process ends (the brain holds its own
-    // sender, so its channel never closes).
-    std::thread::spawn(move || brain.run(rx));
-    let deadline = std::time::Instant::now() + Duration::from_secs(20);
-    loop {
-        let fired = agents
-            .inner
-            .lock()
-            .unwrap()
-            .prompts
-            .iter()
-            .any(|p| serde_json::to_string(p).unwrap().contains("[wake] the timer fired"));
-        if fired {
-            break;
-        }
-        assert!(
-            std::time::Instant::now() < deadline,
-            "the loop did not fire the due wake"
-        );
-        std::thread::sleep(Duration::from_millis(20));
-    }
-    drop((dir, chat, owner, tx));
+    // The loop takes its inputs on its own thread; a shutdown ends it.
+    let looping = std::thread::spawn(move || brain.run(rx));
+    agents.wait_prompts(1);
+    let prompt = serde_json::to_string(agents.inner.lock().unwrap().prompts.last().unwrap()).unwrap();
+    assert!(prompt.contains("[wake] the timer fired"), "{prompt}");
+    tx.send(Input::Shutdown { signal: 15 }).unwrap();
+    let fatal = looping.join().unwrap();
+    assert!(fatal.contains("signal 15"), "{fatal}");
+    drop((dir, chat, owner));
 }

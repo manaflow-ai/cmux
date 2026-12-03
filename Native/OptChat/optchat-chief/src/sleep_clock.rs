@@ -31,9 +31,12 @@ pub fn slept_ms() -> u64 {
     let (with_sleep, without) = (libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC);
     #[cfg(any(target_vendor = "apple", target_os = "linux"))]
     {
-        // The awake clock is read first: a read between the two can only make
-        // the difference smaller, never invent sleep.
-        let (Some(awake), Some(total)) = (read_ms(without), read_ms(with_sleep)) else {
+        // The clock that counts sleep is read first: time between the two
+        // reads then makes the difference smaller, never invents sleep.
+        let Some(total) = read_ms(with_sleep) else {
+            return 0;
+        };
+        let Some(awake) = read_ms(without) else {
             return 0;
         };
         total.saturating_sub(awake)
@@ -59,7 +62,11 @@ fn read_ms(clock: libc::clockid_t) -> Option<u64> {
 
 /// The sleeps the brain has seen, as wall-clock spans (ms since the epoch).
 /// Each read of the sleep clock that grew by a second or more adds the span
-/// that ends at that read; the newest few are kept.
+/// that ends at that read; the newest few are kept. The end is the read, not
+/// the wake: the brain reads at each input and at its timer's tick, which
+/// comes as the Mac wakes when a deadline passed during the sleep, so a span
+/// that explains a late wake ends at that wake. Another read may come later
+/// than the wake and move its span later by that much.
 #[derive(Default)]
 pub struct Sleeps {
     /// The sleep clock at the last read; None before the first.
@@ -150,8 +157,13 @@ struct Inner {
 
 impl Timer {
     /// Starts the timer's thread. `fire` returns false once nobody listens:
-    /// the thread ends. Err where the platform has no such clock.
-    pub fn start(fire: impl Fn() -> bool + Send + 'static) -> io::Result<Timer> {
+    /// the thread ends. Err where the platform has no such clock. `log`
+    /// hears when the thread ends on an error (the brain's awake-clock
+    /// backstop then keeps its timers going).
+    pub fn start(
+        fire: impl Fn() -> bool + Send + 'static,
+        log: Arc<dyn Fn(&str) + Send + Sync>,
+    ) -> io::Result<Timer> {
         let inner = Arc::new(Inner {
             os: os::Clock::new()?,
             stop: AtomicBool::new(false),
@@ -161,7 +173,14 @@ impl Timer {
             .name("chief-sleep-clock".into())
             .spawn(move || {
                 loop {
-                    if waiter.os.wait().is_err() || waiter.stop.load(Ordering::SeqCst) {
+                    let waited = waiter.os.wait();
+                    if waiter.stop.load(Ordering::SeqCst) {
+                        return;
+                    }
+                    if let Err(e) = waited {
+                        log(&format!(
+                            "the timer that counts sleep stopped ({e}): a wake due while the Mac sleeps comes late"
+                        ));
                         return;
                     }
                     if !fire() {
