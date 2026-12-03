@@ -326,7 +326,7 @@ final class PaneController: SurfacePresenter, PresentablePane {
                 // The room's browser profile, not the room: a room switch wakes no tab item (space-switch-fast).
                 item.profileBadge = state.map { services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, roomBrowserProfile: $0.roomBrowserProfileID) }
                     ?? services.browserProfiles.tabBadge(for: tab, workspaceID: ownWorkspace?.id, room: nil)
-                let requests = services.cache.pageRequests, loading = { services.cache.existingBrowser(tab.id)?.tab.state.isLoading == true }
+                let cache = services.cache, requests = cache.pageRequests, loading = { cache.existingBrowser(tab.id)?.tab.state.isLoading == true }
                 if requests.titleAttention.marks(tab.id, url: tab.url, title: tab.titleText, selected: stripSelection == tab.id, loading: loading) { item.isUnread = true }
                 if let link = requests.linkTitles.title(for: tab.url, showing: item.title, untitled: Strings.untitledBrowser), loading() { item.title = link }
             }
