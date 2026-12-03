@@ -241,7 +241,11 @@
         ".github/workflows/pr-pipeline.yml",
         ".github/workflows/cmux-next-pr-pipeline-mac-batch.yml",
         "ci/steps.d/lifecycle-accounts-walk.toml",
-        "scripts/lifecycle/accounts-walk.*"
+        "scripts/lifecycle/accounts-walk.*",
+        "ci/steps.d/head-compile-verdicts-macos.toml",
+        "scripts/ci/head-compile.sh",
+        "scripts/ci/cmux-tui-compile-beside.sh",
+        "tests/test_head_compile.py"
       ],
       "jobs": {"mac": "mac"}
     },
@@ -374,6 +378,7 @@
         "!webviews/src/**/*.test.ts",
         "!webviews/src/**/*.test.tsx",
         "!webviews/src/**/*.md",
+        "!webviews/src/pages/settings/testDom.ts",
         "webviews/src/gallery/fixtures/**",
         "webviews/dev-server/**",
         "webviews/scripts/gallery/entries.ts",
@@ -543,6 +548,7 @@
         "scripts/ci/cmux_tui_manifest_sweep.py",
         "scripts/ci/cmux_tui_tree_handoff.py",
         "scripts/ci/deadline_http.py",
+        "scripts/ci/job_deadline.py",
         "scripts/ci/gh_pages.py",
         "scripts/ci/verify_cmux_tui_publication.py",
         "tests/test_cmux_tui_headless_debug_workflow.py",

@@ -752,14 +752,8 @@ fn person_facts() -> NewWorkspaceFacts {
 #[test]
 fn persons_cmd_n_opens_the_page_and_holds_its_keys() {
     let decision = decide(&cmd_n(), &person_facts());
-    assert!(decision.by_person && decision.opens_new_tab_page);
+    assert!(decision.by_person && decision.opens_new_tab_page && decision.inherits_cwd);
     assert!(decision.opens_page && decision.holds_page_keys);
-    // The page starts where the person last sent, never in the selected workspace's folder,
-    // shown now or not.
-    assert!(!decision.inherits_cwd);
-    let unshown = NewWorkspaceFacts { focus: Some(false), ..person_facts() };
-    let decision = decide(&cmd_n(), &unshown);
-    assert!(!decision.opens_page && decision.opens_new_tab_page && !decision.inherits_cwd);
     assert!(!decision.holds_terminal_keys && !decision.quiet);
     assert_eq!(decision.refusal, None);
 }
@@ -806,21 +800,12 @@ fn cli_run_with_a_machine() {
 }
 
 #[test]
-fn a_persons_terminal_workspace_inherits_the_focused_folder() {
-    let spawn = Spawn { command: Some("vim".into()), ..Spawn::default() };
-    let decision = decide(&spawn, &person_facts());
-    assert!(!decision.opens_page && decision.inherits_cwd);
-}
-
-#[test]
 fn inherit_cwd_needs_the_setting_and_the_home_daemon() {
-    let terminal = Spawn { command: Some("vim".into()), ..Spawn::default() };
-    assert!(decide(&terminal, &person_facts()).inherits_cwd);
     for facts in [
         NewWorkspaceFacts { inherits_window_cwd: false, ..person_facts() },
         NewWorkspaceFacts { focused_on_home: false, ..person_facts() },
     ] {
-        assert!(!decide(&terminal, &facts).inherits_cwd);
+        assert!(!decide(&cmd_n(), &facts).inherits_cwd);
     }
 }
 

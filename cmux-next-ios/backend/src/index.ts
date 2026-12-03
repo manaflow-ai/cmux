@@ -180,6 +180,7 @@ export const spaceOf = (req: Request, env: Pick<Env, "ENVIRONMENT">): string => 
 const limit = async (binding: RateLimit | undefined, key: string, what: string) => {
   if (!binding) return
   const { success } = await binding.limit({ key })
+  // retry-prompt-ok: a one-minute rate-limit window the caller waits out, its reset named.
   if (!success) throw new HttpError(429, "rate_limited", `too many ${what}; try again in a minute`)
 }
 
@@ -727,6 +728,8 @@ const routes = async (req: Request, env: Env, ctx: ExecutionContext): Promise<Re
       const ttl = b.hold === undefined ? MAILBOX_TTL_MS : Math.min((b.hold as number) * 1000, Math.max(limits.holdMaxMs, MAILBOX_TTL_MS))
       const r = await userHub(env, caller).mailboxPost(who, { id, mac: deviceId, from, sealed: b.sealed }, ttl, limits)
       if ("error" in r) {
+        // retry-prompt-ok: store-and-forward limits the person waits out (the Mac drains its mailbox when it wakes, the
+        // daily count resets tomorrow); sending again re-sends their message, so it stays their choice.
         if (r.error === "full") throw new HttpError(429, "rate_limited", "this Mac has too many replies waiting; try again later")
         if (r.error === "daily") throw new HttpError(429, "rate_limited", "too many held messages today; try again tomorrow")
         throw new HttpError(409, "conflict", "another reply already has this id")

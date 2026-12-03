@@ -772,9 +772,18 @@ export function MenuPopup({
         positionMethod={positionMethod}
         anchor={pointPlace?.anchor ?? anchor}
         side={pointPlace?.side ?? side}
+        // A nested submenu stays on its inline axis: Base UI's default `fallbackAxisSide: "end"` drops a
+        // narrow-pane submenu onto `bottom`/`top` right over its parent menu when neither side has full
+        // width. `align: "flip"` keeps `flip` ahead of `shift` so wide panes still flip to `inline-start`,
+        // while `sticky` enables cross-axis shift to clamp the submenu inside narrow panes without clipping.
         collisionAvoidance={
-          itemAligned ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const) : popupCollision(flip)
+          itemAligned
+            ? ({ side: "none", align: "shift", fallbackAxisSide: "none" } as const)
+            : nested && flip === true
+              ? ({ side: "flip", align: "flip", fallbackAxisSide: "none" } as const)
+              : popupCollision(flip)
         }
+        sticky={nested && flip === true ? true : undefined}
         collisionPadding={atPointer ? 0 : padding}
         {...(collisionBoundary ? { collisionBoundary } : {})}
         align={align}
