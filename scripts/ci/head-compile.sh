@@ -75,7 +75,8 @@ fi
 # cmux_tui_linux_retry_plan.py). A stale lock is cargo-locks' own "stale: ...Cargo.lock: does not match its
 # manifests" line; its exit 1 alone is not, since an uncaught exception exits 1 too.
 linux_verdict() {
-  awk -v locks=" ${HEAD_COMPILE_LOCKS:-} " 'BEGIN { gsub(/[[:space:]]+/, " ", locks) }
+  # The list comes from ENVIRON, not -v: macOS awk refuses a newline in a -v value ("newline in string", exit 2).
+  awk 'BEGIN { locks = " " ENVIRON["HEAD_COMPILE_LOCKS"] " "; gsub(/[[:space:]]+/, " ", locks) }
     { sub(/^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9:.]*Z /, "") }
     /^cmux-ci: the step restarted; its log starts again$/ {
       red = source = stale = summary = failed = checked = 0; elsewhere = ""
