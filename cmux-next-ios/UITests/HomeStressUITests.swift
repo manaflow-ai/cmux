@@ -17,6 +17,8 @@ final class HomeStressUITests: XCTestCase {
     @MainActor func testDownSlowHomeLive() { stress("down", .slow, "homelive") }
     @MainActor func testDownMediumHomeLive() { stress("down", .medium, "homelive") }
     @MainActor func testDownFastHomeLive() { stress("down", .fast, "homelive") }
+    /// I9-4: 5000 rows, no live Mac: the windowed model's moves under fast flings, alone.
+    @MainActor func testDownFastHome5000() { stress("down", .fast, "home5000", count: 5000, hz: 0) }
 
     /// At the top, a Chief that posts slides in at the top of the rows (the list's spring, more than
     /// one frame); scrolled away, the newest pill counts the rows that arrived and its tap goes back.
@@ -41,11 +43,11 @@ final class HomeStressUITests: XCTestCase {
     // MARK: The run
 
     @MainActor
-    private func launch(hz: Int = 20) -> PagedLabDriver {
+    private func launch(count: Int = 300, hz: Int = 20) -> PagedLabDriver {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_LIST_SCREEN"] = "home"
-        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = "300"
+        app.launchEnvironment["CMUX_MOBILE_LIST_COUNT"] = String(count)
         app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_HZ"] = String(hz)
         app.launchEnvironment["CMUX_MOBILE_LIST_LIVE_ROWS"] = "3"
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "0"
@@ -63,8 +65,8 @@ final class HomeStressUITests: XCTestCase {
 
     /// Scrolls down Home's rows and back under the live Mac, then keeps the measurement and judges it.
     @MainActor
-    private func stress(_ direction: String, _ speed: PagedLabDriver.Speed, _ load: String) {
-        let lab = launch()
+    private func stress(_ direction: String, _ speed: PagedLabDriver.Speed, _ load: String, count: Int = 300, hz: Int = 20) {
+        let lab = launch(count: count, hz: hz)
         let name = "STRESS-\(direction)-\(speed.rawValue)-\(load)"
         XCTAssertTrue(lab.list.cells.firstMatch.waitForExistence(timeout: 20), "\(name): no rows")
         let gestures = speed == .slow ? 14 : 12
@@ -77,7 +79,7 @@ final class HomeStressUITests: XCTestCase {
         lab.record(name, #"{"direction":"\#(direction)","speed":"\#(speed.rawValue)","load":"\#(load)","window":null,"hud":\#(reading.json)}"#)
         XCTAssertEqual(lab.app.state, .runningForeground, "\(name): the app stopped")
         XCTAssertGreaterThan(reading.samples, 30, "\(name): the frame-shift measure sampled \(reading.samples) layout passes")
-        XCTAssertGreaterThan(reading.changes, 0, "\(name): the live Mac changed nothing")
+        if hz > 0 { XCTAssertGreaterThan(reading.changes, 0, "\(name): the live Mac changed nothing") }
         XCTAssertLessThanOrEqual(reading.frameShift, 0.5,
                                  "\(name): a row being read moved \(reading.frameShift) pt in a frame the scroll does not explain (\(reading.shiftedFrames) frames)")
         XCTAssertLessThanOrEqual(reading.maxShift, 0.5, "\(name): a landing moved the reader \(reading.maxShift) pt")
