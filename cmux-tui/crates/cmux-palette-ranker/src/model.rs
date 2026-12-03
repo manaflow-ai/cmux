@@ -83,9 +83,10 @@ pub fn word_highlights(title: &str, words: &[String]) -> Vec<usize> {
         }
         let mut start = 0;
         while start + needle.len() <= scalars.len() {
-            if scalars[start..start + needle.len()] == needle[..] {
-                marked[start..start + needle.len()].iter_mut().for_each(|mark| *mark = true);
-                start += needle.len();
+            let end = start + needle.len();
+            if scalars.get(start..end) == Some(&needle[..]) {
+                marked.iter_mut().take(end).skip(start).for_each(|mark| *mark = true);
+                start = end;
             } else {
                 start += 1;
             }
@@ -135,7 +136,9 @@ fn query_sections(request: &QuerySectionsRequest) -> Vec<QuerySection> {
             order.push(QuerySection { section: section.clone(), rows: Vec::new() });
             order.len() - 1
         });
-        order[at].rows.push(row);
+        if let Some(block) = order.get_mut(at) {
+            block.rows.push(row);
+        }
     }
     order
 }
@@ -187,7 +190,7 @@ fn unranked(request: &UnrankedRequest) -> Vec<UnrankedSection> {
         }
     }
     let mut sections: Vec<usize> = rows.keys().copied().collect();
-    sections.sort_by_key(|&index| (request.section_orders[index], index));
+    sections.sort_by_key(|&index| (request.section_orders.get(index).copied(), index));
     sections
         .into_iter()
         .map(|section_index| UnrankedSection {
@@ -312,13 +315,13 @@ struct SelectionAfterRemovingRequest {
 /// previous row of its section, else none (repeated Cmd-W never walks into another section).
 pub fn selection_after_removing(removed: &str, rows: &[PlacedRow]) -> Option<String> {
     let index = rows.iter().position(|row| row.id == removed)?;
-    let section = &rows[index].section;
+    let section = &rows.get(index)?.section;
     if let Some(next) = rows.get(index + 1).filter(|row| row.section == *section) {
         return Some(next.id.clone());
     }
     index
         .checked_sub(1)
-        .map(|before| &rows[before])
+        .and_then(|before| rows.get(before))
         .filter(|row| row.section == *section)
         .map(|row| row.id.clone())
 }
@@ -377,7 +380,12 @@ struct SelectableRowsRequest {
 pub fn selectable_rows(shown: &[String], navigable: Option<&[String]>) -> Vec<usize> {
     let Some(navigable) = navigable else { return (0..shown.len()).collect() };
     let ids: HashSet<&str> = navigable.iter().map(String::as_str).collect();
-    (0..shown.len()).filter(|&index| ids.contains(shown[index].as_str())).collect()
+    shown
+        .iter()
+        .enumerate()
+        .filter(|(_, id)| ids.contains(id.as_str()))
+        .map(|(index, _)| index)
+        .collect()
 }
 
 // MARK: The Actions menu
