@@ -309,9 +309,11 @@ public final class LocalhostForwarder {
         }
         // Register before awaiting readiness so suspend/stop cancels a bind in flight.
         route.listener = listener
+        let cancelled = CancelSignal.register(listener)
         let result = await withCheckedContinuation { (continuation: CheckedContinuation<Result<UInt16, Failure>, Never>) in
             let once = OnceFlag()
             listener.stateUpdateHandler = { [weak listener] state in
+                if case .cancelled = state { cancelled.fire() }
                 switch state {
                 case .ready where once.take():
                     continuation.resume(returning: .success(listener?.port?.rawValue ?? 0))
@@ -373,15 +375,19 @@ public final class LocalhostForwarder {
     }
 
     /// Cancels a listener and returns once it gave up its address.
+    ///
+    /// It waits on the cancel signal the listener's one state handler fires, never swapping that
+    /// handler. Before, it read the state and then installed a handler of its own. A `.cancelled`
+    /// already queued to the old handler (by `suspend()`'s cancel) went there and was gone, so
+    /// nothing resumed this wait. The port's `closing` never ended, and every later bind of the
+    /// route waited on it for good (ios macos run 46344262185 timed out at 2700 s;
+    /// LocalhostForwarderTests' privateProxyConcurrentCallersKeepPublishedEndpointAcrossResume hung
+    /// 2 of 3 full kit runs, run 46490792864, and once in 20 with the handler swap moved onto the
+    /// listener's queue, run 46501945866).
     nonisolated static func closed(_ listener: NWListener) async {
-        if case .cancelled = listener.state { return }
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            let once = OnceFlag()
-            listener.stateUpdateHandler = { state in
-                if case .cancelled = state, once.take() { continuation.resume() }
-            }
-            listener.cancel()
-        }
+        guard let signal = CancelSignal.of(listener) else { return }
+        listener.cancel()
+        await signal.wait()
     }
 
     /// Whether this app listened on the port within `heldFor`.
@@ -494,9 +500,11 @@ public final class LocalhostForwarder {
                 await self.serve(connection, port: port)
             }
         }
+        let cancelled = CancelSignal.register(listener)
         let ready = await withCheckedContinuation { (continuation: CheckedContinuation<NWError?, Never>) in
             let once = OnceFlag()
             listener.stateUpdateHandler = { [weak listener] state in
+                if case .cancelled = state { cancelled.fire() }
                 switch state {
                 case .ready:
                     if once.take() { continuation.resume(returning: nil) }
@@ -745,6 +753,53 @@ public final class LocalhostForwarder {
 }
 
 /// True the first time only (a listener reports several states; one resumes the wait).
+/// A listener's cancellation, fired by the one state handler it ever has, so a wait for it
+/// can never miss the event. Registered when the listener is made; fired (and dropped) on
+/// `.cancelled`. A listener with no signal left has already been cancelled.
+private final class CancelSignal: @unchecked Sendable {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var live: [ObjectIdentifier: CancelSignal] = [:]
+
+    private let lock = NSLock()
+    private let id: ObjectIdentifier
+    private var done = false
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    private init(_ id: ObjectIdentifier) { self.id = id }
+
+    static func register(_ listener: NWListener) -> CancelSignal {
+        let signal = CancelSignal(ObjectIdentifier(listener))
+        lock.withLock { live[signal.id] = signal }
+        return signal
+    }
+
+    /// The listener's signal, or nil once it was cancelled.
+    static func of(_ listener: NWListener) -> CancelSignal? {
+        lock.withLock { live[ObjectIdentifier(listener)] }
+    }
+
+    func fire() {
+        Self.lock.withLock { if Self.live[id] === self { Self.live[id] = nil } }
+        let woken: [CheckedContinuation<Void, Never>] = lock.withLock {
+            done = true
+            defer { waiters = [] }
+            return waiters
+        }
+        for waiter in woken { waiter.resume() }
+    }
+
+    func wait() async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            let now: Bool = lock.withLock {
+                if done { return true }
+                waiters.append(continuation)
+                return false
+            }
+            if now { continuation.resume() }
+        }
+    }
+}
+
 private final class OnceFlag: @unchecked Sendable {
     private let lock = NSLock()
     private var taken = false
