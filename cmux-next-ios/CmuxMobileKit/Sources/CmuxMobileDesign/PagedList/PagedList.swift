@@ -453,7 +453,8 @@ public struct PagedList<Item: Identifiable & Equatable, Row: View, Empty: View>:
 
     /// Rows drawn in UIKit by the screen (a plain list only; an `.insetGrouped` list keeps `row`):
     /// `content` is each row's content configuration (its content view is reused in place as rows
-    /// scroll), `height` its height at a width (nil: measured by Auto Layout). No hosting view and no
+    /// scroll), `height` its height at the row's full width (nil: measured by Auto Layout; a row showing
+    /// its delete control while the list edits is always measured). No hosting view and no
     /// SwiftUI sizing pass per row: for rows the screen lays out itself, off the main thread (the
     /// Feed). `row` is not used for them, and the rows draw their own pressed state.
     public func pagedUIKitRows(_ content: @escaping (Item) -> any UIContentConfiguration,

@@ -44,13 +44,37 @@ struct PagedListFocusTests {
         let model = await windowed(1000)
         #expect(model.items.first?.id == 0)
         #expect(!model.items.contains { $0.id == 700 }, "row 700 should be on disk before the focus")
+        let shown = model.items.map(\.id)
         #expect(model.focus(on: 700))
+        // Until the new window comes back from disk, the rows shown stay (never an empty list).
+        #expect(model.items.map(\.id) == shown, "the list emptied or changed before row 700 landed")
+        #expect(model.edge == .loading)
         await drain(model)
         #expect(model.items.first { $0.id == 700 } == Row(id: 700), "row 700's value did not come back from disk")
         let at = model.items.firstIndex { $0.id == 700 }
         #expect(at == 60, "row 700 at \(String(describing: at)) of a window of 120, not its middle")
         #expect(model.readingID == 700)
         #expect(model.valuesInMemory <= 120)
+    }
+
+    /// I7-1: after a focus, the list's reports of other rows (the old rows it still showed, the new
+    /// window's first row) don't move the window off the focused row until the list reports it.
+    @Test func aFocusedRowHoldsTheWindowUntilTheListReportsIt() async {
+        let model = await windowed(1000)
+        model.reading(10)
+        #expect(model.focus(on: 700))
+        model.reading(12)
+        await drain(model)
+        #expect(model.items.contains { $0.id == 700 }, "a report of an old row moved the window back")
+        let first = model.items.first?.id ?? -1
+        model.reading(first)
+        await drain(model)
+        #expect(model.items.contains { $0.id == 700 }, "the new window's first row moved it off row 700")
+        #expect(model.readingID == 700)
+        // The list reports the row: the hold ends, and the reader is the list's again.
+        model.reading(700)
+        model.reading(first)
+        #expect(model.readingID == first)
     }
 
     /// I7-1: a row the model hasn't read is refused, and nothing moves.
@@ -184,6 +208,44 @@ struct PagedListFocusTests {
         controller.onDragBegan = view.onDragBegan
         controller.scrollViewWillBeginDragging(controller.collectionView)
         #expect(began == 1)
+    }
+
+    /// The three modifiers reach the list through a real SwiftUI host (PagedListConfig.apply and
+    /// the representable's update): the drag hook, UIKit rows, the bottom room.
+    @Test func theModifiersReachTheListThroughSwiftUI() throws {
+        final class Count { var began = 0 }
+        let count = Count()
+        let view = PagedList(direction: .down, items: Host.rows(0 ..< 30), phase: .loaded, edge: .end,
+                             loadMore: {}, retry: {}, row: { RowView(row: $0) }, empty: { EmptyView() })
+            .pagedIdentifier("portHooks.list")
+            .pagedOnDragBegan { count.began += 1 }
+            .pagedUIKitRows({ row in
+                var content = UIListContentConfiguration.cell()
+                content.text = "UIKit \(row.id)"
+                return content
+            }, height: { _, _ in 64 })
+            .pagedBottomInset(88)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = UIHostingController(rootView: view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        for _ in 0 ..< 10 {
+            window.layoutIfNeeded()
+            CATransaction.flush()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.03))
+        }
+        func find(_ view: UIView) -> UICollectionView? {
+            if let list = view as? UICollectionView, list.accessibilityIdentifier == "portHooks.list" { return list }
+            for sub in view.subviews { if let hit = find(sub) { return hit } }
+            return nil
+        }
+        let list = try #require(find(window), "no list in the hosted PagedList")
+        #expect(list.contentInset.bottom == 88, "the room is not the list's bottom inset: \(list.contentInset.bottom)")
+        let cell = try #require(list.visibleCells.first { $0.contentConfiguration is UIListContentConfiguration },
+                                "no row drawn with the screen's UIKit content")
+        #expect(abs(cell.frame.height - 64) < 0.5)
+        list.delegate?.scrollViewWillBeginDragging?(list)
+        #expect(count.began == 1)
     }
 
     // MARK: I8-1
