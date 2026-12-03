@@ -244,8 +244,16 @@ final class ShellModel {
         offlineCreation = UnavailableWorkspaceCreationBackend()
         #endif
         // New Task's drafts: on disk for a signed-in account, in memory on sample data.
-        creator = WorkspaceCreator(store: store, backend: offlineCreation,
-                                   taskDrafts: TaskDraftStore(directory: mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)))
+        #if DEBUG
+        // `CMUX_MOBILE_TASK_DRAFTS_ON_DISK=N`: N saved drafts in a folder (the drafts list's
+        // captures and memory checks with thousands of drafts; at most a window of them in memory).
+        let draftsFolder = ProcessInfo.processInfo.environment["CMUX_MOBILE_TASK_DRAFTS_ON_DISK"].flatMap(Int.init)
+            .flatMap { $0 > 0 ? TaskDraftStore.sampleFolder(drafts: $0) : nil }
+            ?? (mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id))
+        #else
+        let draftsFolder = mockMode ? nil : Self.taskDraftsFolder(account: auth.user?.id)
+        #endif
+        creator = WorkspaceCreator(store: store, backend: offlineCreation, taskDrafts: TaskDraftStore(directory: draftsFolder))
         terminalTabs.mockDataEnabled = mockMode || reviewDemo
         terminalTabs.reviewDemo = reviewDemo
         terminalTabs.macName = { [weak store] workspace in

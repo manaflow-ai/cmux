@@ -13,8 +13,7 @@ final class TopBarGalleryUITests: XCTestCase {
             app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore",
                                     "-cmux-mobile-topbar-variant", variant]
             app.launch()
-            let choose = app.scrollViews["setup.teams.choose"]
-            if choose.waitForExistence(timeout: 10) { app.buttons["Manaflow"].tap() }
+            app.passFirstRunSetup()
             let row = app.buttons["workspace.row.ws-cmux"]
             XCTAssertTrue(row.waitForExistence(timeout: 30), "\(variant): row")
             row.tap()
@@ -22,10 +21,10 @@ final class TopBarGalleryUITests: XCTestCase {
             shot(app, "\(variant)-chat")
             var field = app.textViews.firstMatch.exists ? app.textViews.firstMatch : app.textFields.firstMatch
             if !field.waitForExistence(timeout: 3) {
-                // An agent chat on this tree shows its composer collapsed ("Reply to …"); a tap opens the field.
-                let capsule = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+                // An agent chat on this tree shows its composer collapsed (`agentChat.composer.collapsed`); a tap opens the field.
+                let capsule = app.descendants(matching: .any)["agentChat.composer.collapsed"]
                 if capsule.waitForExistence(timeout: 5) { capsule.tap() }
-                field = app.textViews.matching(NSPredicate(format: "label BEGINSWITH 'Reply to'")).firstMatch
+                field = app.textViews["chat.composer.field"]
             }
             if field.waitForExistence(timeout: 10), field.isHittable {
                 field.tap()
