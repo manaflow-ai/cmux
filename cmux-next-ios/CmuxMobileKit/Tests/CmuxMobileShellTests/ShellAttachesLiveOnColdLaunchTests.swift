@@ -19,7 +19,7 @@ import UIKit
 @MainActor @Suite struct ShellAttachesLiveOnColdLaunchTests {
     /// Never dials: the test needs the coordinator handed over, not a link.
     struct NoDial: MacLinkDialer {
-        func dial(_ endpoint: LinkEndpoint, transport: TransportKind, accessToken: String) async throws -> any MacLink {
+        func dial(_ endpoint: LinkEndpoint, transport: CmuxMobileTransport.TransportKind, accessToken: String) async throws -> any MacLink {
             throw LinkError(code: "timeout", message: "")
         }
     }
