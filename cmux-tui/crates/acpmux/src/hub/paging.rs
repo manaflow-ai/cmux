@@ -243,19 +243,19 @@ impl EventFilter {
     /// Whether a page reads only kinds the log keeps copies of (`store/kind_index.rs`
     /// `INDEXED_KINDS`): exact kinds, none a group (`transcript`, `mux`, `wire`, `all`), and no
     /// subagent. Such a page is read with `Store::scan_back_indexed` (`Hub::events_page`).
-    /// The exact kinds of a page [`Self::reads_indexed_kinds`] holds, as `Store::scan_kinds_after`
-    /// takes them; None for every other page.
-    fn indexed_kinds(&self) -> Option<Vec<&str>> {
-        self.reads_indexed_kinds()
-            .then(|| self.kinds.iter().flatten().map(String::as_str).collect())
-    }
-
     fn reads_indexed_kinds(&self) -> bool {
         self.subagent.is_none()
             && self.kinds.as_ref().is_some_and(|kinds| {
                 !kinds.is_empty()
                     && kinds.iter().all(|k| crate::store::INDEXED_KINDS.contains(&k.as_str()))
             })
+    }
+
+    /// The exact kinds of a page [`Self::reads_indexed_kinds`] holds, as `Store::scan_kinds_after`
+    /// takes them; None for every other page.
+    fn indexed_kinds(&self) -> Option<Vec<&str>> {
+        self.reads_indexed_kinds()
+            .then(|| self.kinds.iter().flatten().map(String::as_str).collect())
     }
 
     pub fn is_all(&self) -> bool {
