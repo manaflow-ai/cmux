@@ -38,6 +38,9 @@ mod credential_restart;
 mod credential_withdrawal;
 #[path = "support/daemon_env.rs"]
 mod daemon_env;
+#[cfg(target_os = "linux")]
+#[path = "durable_agents/daemon_turn_scope.rs"]
+mod daemon_turn_scope;
 #[path = "durable_agents/grant_cleared.rs"]
 mod grant_cleared;
 #[path = "durable_agents/handoff_gap.rs"]
