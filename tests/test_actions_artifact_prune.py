@@ -195,8 +195,8 @@ class Workflow(unittest.TestCase):
         workflow = yaml.safe_load((ROOT / ".github/workflows/storage-maintenance.yml").read_text())
         routes = {
             "actions-artifacts": ("37 * * * *", "actions-artifacts"),
-            "r2-cache": ("23 5 * * *", "r2-cache"),
-            "r2-binaries": ("53 7 * * *", "r2-binaries"),
+            "r2-cache": ("23 * * * *", "r2-cache"),
+            "r2-binaries": (("53 7 * * *", "53 1,4,10,13,16,19,22 * * *"), "r2-binaries"),
             "r2-census-binaries": ("41 6 * * 1", "r2-census"),
             "r2-census-cef": ("41 6 * * 1", "r2-census"),
             "r2-census-ci-cache": ("41 6 * * 1", "r2-census"),
@@ -207,8 +207,12 @@ class Workflow(unittest.TestCase):
             guard = "github.ref == 'refs/heads/main'"
             if job_id == "pr-media":
                 guard = "github.repository_owner == 'manaflow-ai' && " + guard
+            crons = (cron,) if isinstance(cron, str) else cron
+            schedule = " || ".join("github.event.schedule == '" + c + "'" for c in crons)
+            if len(crons) > 1:
+                schedule = "(" + schedule + ")"
             expected = ("${{ (" + guard + ") && ((github.event_name == 'schedule' && "
-                        "github.event.schedule == '" + cron + "') || "
+                        + schedule + ") || "
                         "(github.event_name == 'workflow_dispatch' && inputs.task == '" + task + "')) }}")
             with self.subTest(job=job_id):
                 self.assertEqual(workflow["jobs"][job_id]["if"], expected)

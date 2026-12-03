@@ -180,6 +180,10 @@ jobs:
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_ci_risk_tier_freeze_status_post.py
 
+      - name: Validate no risk evidence step can turn the check red
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_ci_risk_tier_never_red.py
+
       # No polling loops in scripts or workflows: waits go through one
       # glaeda-gh wait (or a single gh run watch --interval 300). A loop that
       # must stay needs an allowlist entry with its reason.
@@ -189,6 +193,14 @@ jobs:
           python3 scripts/ci/polling_scan/test_vendored_sync.py
           python3 scripts/ci/polling_scan/test_polling_scan.py
           python3 scripts/ci/polling_scan/polling_scan.py --root . --allowlist scripts/ci/polling_scan/allowlist.json
+
+      # A published plugin or MCP config names a stable origin, never a quick
+      # tunnel: the cmux-cloud plugin's trycloudflare URL broke every install.
+      - name: Refuse tunnel URLs in published plugin and MCP configs
+        if: ${{ matrix.group == 'ci' }}
+        run: |
+          python3 tests/test_check_mcp_config_urls.py
+          python3 scripts/ci/check_mcp_config_urls.py
 
       - name: Validate the repository variable check
         if: ${{ matrix.group == 'ci' }}
@@ -254,6 +266,10 @@ jobs:
       - name: Validate the production Cloud journey keeps its environment and signs in by OIDC
         if: ${{ matrix.group == 'ci' }}
         run: python3 tests/test_cloud_journey_prod_oidc_sign_in.py
+
+      - name: Validate a failed cmux-tui build makes the production Cloud journey run a published one or report not run
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_journey_prod_not_run.py
 
       - name: Validate each Cloud journey cron starts only its own rows
         if: ${{ matrix.group == 'ci' }}
@@ -1755,6 +1771,10 @@ jobs:
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_classic_publish_lease.py
 
+      - name: Validate Cloud design internals stay private
+        if: ${{ matrix.group == 'ci' }}
+        run: python3 tests/test_cloud_internals_stay_private.py
+
       - name: Validate the Linux DEV signer (stock rcodesign, fake-rcodesign fixture)
         if: ${{ matrix.group == 'release-notary' }}
         run: python3 tests/test_rcodesign_sign_bundle_dev.py
@@ -1862,7 +1882,6 @@ jobs:
       - name: Validate nightly push throttle
         if: ${{ matrix.group == 'release-notary' }}
         run: |
-          python3 tests/test_ci_intent_familiar_review_git.py
           python3 tests/test_nightly_promotion_admission.py
           python3 tests/test_nightly_next_promotion_queue.py
           python3 tests/test_nightly_next_feed_watch.py

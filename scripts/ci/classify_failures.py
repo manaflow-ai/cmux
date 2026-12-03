@@ -80,9 +80,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from github_job_log import log_sections  # noqa: E402
 from guard_attribution import (  # noqa: E402
-    ANSI,
-    TIMESTAMP,
     GitHub,
     Writer,
     cap,
@@ -182,40 +181,6 @@ SIGNATURES = (
     sig("unittest-failure", CODE, r"^(?:FAIL|ERROR): test\w* \(", "a Python test failed"),
     sig("bun-test-failure", CODE, r"^\(fail\) ", "a web test failed"),
 )
-
-
-def log_sections(text: str) -> list[tuple[str, bool, list[str]]]:
-    """The log's steps as (command, failed, output lines), without timestamps, colors or echoed scripts.
-
-    A step starts with `##[group]Run <command>`, and GitHub prints its script
-    (colored), or an action's `with:` inputs, inside that group, so a signature
-    spelled in a script (an `echo "::error::..."` branch never taken) must not
-    count. A group a step prints itself may also be titled "Run ..."; its first
-    line is output, not script, and it stays. A step failed when it printed an
-    `##[error]` line. The command is what follows `Run ` (`actions/download-artifact@<sha>`
-    for an action), "" before the first step.
-    """
-    steps: list[tuple[str, bool, list[str]]] = [("", False, [])]
-    raw_lines = text.splitlines()
-    in_header = False
-    for index, raw in enumerate(raw_lines):
-        line = ANSI.sub("", TIMESTAMP.sub("", raw.lstrip("\ufeff")))
-        if line.startswith("##[group]Run "):
-            following = raw_lines[index + 1] if index + 1 < len(raw_lines) else ""
-            following_text = TIMESTAMP.sub("", following)
-            if "\x1b[36;1m" in following or following_text.startswith("with:"):
-                steps.append((line.removeprefix("##[group]Run ").strip(), False, []))
-                in_header = True
-                continue
-        if in_header:
-            if line.startswith("##[endgroup]"):
-                in_header = False
-            continue
-        command, failed, lines = steps[-1]
-        if line.startswith("##[error]"):
-            steps[-1] = (command, True, lines)
-        lines.append(line.removeprefix("##[error]"))
-    return steps
 
 
 def log_steps(text: str) -> list[tuple[bool, list[str]]]:
@@ -1298,6 +1263,38 @@ def bare_report(run: Mapping) -> dict:
             "conclusion": run.get("conclusion"), "jobs": [], "macos_ran": False, "macos_blocked": ""}
 
 
+def gate(gh: GitHub | None, run: Mapping) -> tuple[bool, str]:
+    """Whether `act` could write anything for this run, read on the job's own GITHUB_TOKEN: no App key, so the
+    gate job runs on the warm Linux pool and `attribute` (which holds the cmux-bot key and so runs on a one-job
+    secret JIT VM) is started only when it could. Most sampled attribute runs said "skipped: nothing reported on
+    this pull request": a green run into NEXT_BASE whose pull request has no comment of this bot's (act()'s reports_only_where_commented branch, green_next_report()).
+
+    Only that case says False, decided by the same rule act() uses (a comment by pr_status.BOTS holding MARKER),
+    with one comments read (gh.comments, as act() makes). Anything else, or anything unread, says True."""
+    if run.get("conclusion") != "success":
+        return True, f"concluded {run.get('conclusion')}: attribute reads the failures"
+    repo = gh.repo if gh else os.environ.get("GITHUB_REPOSITORY", "")
+    base = run_base(run, repo)
+    if base != NEXT_BASE:
+        return True, f"base {base or '(none)'}, not {NEXT_BASE}: attribute reads the jobs (the macOS jobs may not have run)"
+    # The event's own pull request only (pr_number's REST lookup is attribute's to make).
+    pr = next((int(p["number"]) for p in run.get("pull_requests") or []
+               if str(((p.get("base") or {}).get("repo") or {}).get("url", "")).lower().endswith(f"/repos/{repo.lower()}")),
+              None)
+    if not pr:
+        return True, "no pull request in the event: attribute looks it up"
+    if gh is None:
+        return True, "no token: attribute reads the comments"
+    try:
+        comments = gh.comments(pr)
+    except Exception as error:  # noqa: BLE001 - any failure to read means attribute decides
+        return True, f"#{pr}'s comments unreadable ({code(error)}): attribute reads them"
+    if any(MARKER in str(c.get("body") or "") and (c.get("user") or {}).get("login") in pr_status.BOTS
+           for c in comments):
+        return True, f"#{pr} has this bot's comment: attribute updates it"
+    return False, f"green into {NEXT_BASE} and #{pr} has no comment of this bot's ({len(comments)} comments)"
+
+
 def act_requested(gh: GitHub, writer: Writer, run: Mapping) -> dict:
     """A CI run started for a new head: an existing comment about an older head says pending.
     Metadata only: the PR, its head and the bot's comments; no log, nothing of the PR runs."""
@@ -1339,6 +1336,7 @@ def main(argv: list[str]) -> int:
     classify.add_argument("--run-id", type=int)
     classify.add_argument("--log", action="append", default=[],
                           help="classify these saved job logs instead of a run (repeatable)")
+    sub.add_parser("gate", help="whether act could write anything for the workflow_run event (GITHUB_OUTPUT need=)")
     run_act = sub.add_parser("act", help="classify, then write the summary and PR comment and re-run machine failures")
     run_act.add_argument("--run-id", type=int, help="default: the workflow_run event")
     run_act.add_argument("--dry-run", action="store_true", help="print the writes instead of making them")
@@ -1352,6 +1350,17 @@ def main(argv: list[str]) -> int:
     # READ_TOKEN (an App's, with its own budget) makes the reads; writes, the re-run above all,
     # stay on GH_TOKEN (guard_attribution.GitHub).
     gh = GitHub(args.repo, token, read_token=os.environ.get("READ_TOKEN") or "") if token else None
+    if args.command == "gate":
+        try:
+            need, why = gate(gh, load_run(None, None))
+        except (SystemExit, Exception) as error:  # noqa: BLE001 - the gate never fails: attribute decides
+            need, why = True, f"could not read the event ({code(error)})"
+        output = os.environ.get("GITHUB_OUTPUT")
+        if output:
+            with open(output, "a", encoding="utf-8") as handle:
+                handle.write(f"need={'true' if need else 'false'}\n")
+        print(f"need={'true' if need else 'false'}: {why}", flush=True)
+        return 0
     run = load_run(gh, args.run_id)
     if gh is None:
         raise SystemExit("set GH_TOKEN")

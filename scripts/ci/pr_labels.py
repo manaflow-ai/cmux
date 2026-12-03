@@ -151,21 +151,26 @@ def wanted_labels(cfg):
 
 # ---------------------------------------------------------------- GitHub
 
-def gh(args, stdin=None):
-    for attempt in range(4):
+# gh's "unexpected end of JSON input" is GitHub's empty body when a GraphQL page times out server-side
+# (3 scheduled reds on 12-01: 01:58Z, 03:57Z, 05:54Z); it is as transient as a 502.
+TRANSIENT = re.compile(r"50[234]|timeout|timed out|secondary rate|unexpected end of JSON|unexpected EOF|connection reset", re.I)
+
+
+def gh(args, stdin=None, tries=4):
+    for attempt in range(tries):
         r = subprocess.run(["gh", *args], capture_output=True, text=True, input=stdin)
         if r.returncode == 0:
             return r.stdout
-        if attempt == 3 or not re.search(r"502|504|timeout|secondary rate", r.stderr, re.I):
+        if attempt == tries - 1 or not TRANSIENT.search(r.stderr):
             raise RuntimeError(f"gh {args[:2]} failed: {r.stderr.strip()[:500]}")
         time.sleep(10 * (attempt + 1))
     return ""
 
 
-PRS = """query($owner:String!,$name:String!,$c:String){ repository(owner:$owner,name:$name){
-  pullRequests(first:%d, after:$c, states:OPEN){ pageInfo{hasNextPage endCursor}
+PRS = """query($owner:String!,$name:String!,$c:String,$n:Int!){ repository(owner:$owner,name:$name){
+  pullRequests(first:$n, after:$c, states:OPEN){ pageInfo{hasNextPage endCursor}
     nodes{ number title body baseRefName author{ login __typename } labels(first:50){ nodes{ name } }
-      files(first:100){ nodes{ path } } } } } }""" % PAGE
+      files(first:100){ nodes{ path } } } } } }"""
 
 
 def flat(node):
@@ -175,14 +180,23 @@ def flat(node):
             "files": [f["path"] for f in (node.get("files") or {}).get("nodes", [])]}
 
 
-def fetch_prs(owner, name):
-    out, cur = [], None
+def fetch_prs(owner, name, page=PAGE):
+    """Every open PR. A page that fails twice is asked again at half the size (a heavy page of
+    big PRs is what times out), down to 1; only a 1-PR page that fails raises."""
+    out, cur, n = [], None, page
     while True:
-        args = ["api", "graphql", "-f", "query=" + PRS, "-f", f"owner={owner}", "-f", f"name={name}"]
+        args = ["api", "graphql", "-f", "query=" + PRS, "-f", f"owner={owner}", "-f", f"name={name}", "-F", f"n={n}"]
         if cur:
             args += ["-f", f"c={cur}"]
-        d = json.loads(gh(args))["data"]["repository"]["pullRequests"]
-        out += [flat(n) for n in d["nodes"]]
+        try:
+            d = json.loads(gh(args, tries=2))["data"]["repository"]["pullRequests"]
+        except RuntimeError as e:
+            if n == 1 or not TRANSIENT.search(str(e)):
+                raise
+            n = max(1, n // 2)
+            print(f"pr-labels: page failed ({str(e)[:120]}); asking again {n} a page", file=sys.stderr)
+            continue
+        out += [flat(node) for node in d["nodes"]]
         if not d["pageInfo"]["hasNextPage"]:
             return out
         cur = d["pageInfo"]["endCursor"]
