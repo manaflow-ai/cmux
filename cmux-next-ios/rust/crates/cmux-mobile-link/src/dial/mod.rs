@@ -270,6 +270,27 @@ pub fn turn_url_count(servers: &[IceServer]) -> usize {
         .count()
 }
 
+/// The peer address a direct path's bytes go to, for telling the LAN from the internet:
+/// `None` on a relayed path, before a route, or where the transport does not say.
+pub type PeerAddr = watch::Receiver<Option<std::net::IpAddr>>;
+
+/// A peer address on this network: private, link-local or loopback (IPv4, or IPv6 unique-local
+/// and link-local). Tailnet and CGNAT addresses are routed, so they are not.
+pub fn is_lan(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {
+            Some(v4) => is_lan(std::net::IpAddr::V4(v4)),
+            None => {
+                let first = v6.segments()[0];
+                v6.is_loopback()
+                    || (first & 0xffc0) == 0xfe80
+                    || ((first & 0xfe00) == 0xfc00 && !is_cgnat(ip))
+            }
+        },
+    }
+}
+
 /// Whether `ip` is in 100.64.0.0/10 (Tailscale and other CGNAT overlays).
 pub fn is_cgnat(ip: std::net::IpAddr) -> bool {
     match ip {
@@ -279,6 +300,25 @@ pub fn is_cgnat(ip: std::net::IpAddr) -> bool {
         }
         // Tailscale's IPv6 range, fd7a:115c:a1e0::/48.
         std::net::IpAddr::V6(v6) => v6.segments()[..3] == [0xfd7a, 0x115c, 0xa1e0],
+    }
+}
+
+/// Where a direct path's peer address is, as one word: `lan` (on this network, [`is_lan`]),
+/// `tailnet` (100.64.0.0/10 or Tailscale's IPv6 range, [`is_cgnat`]: a tailnet, or a carrier's
+/// CGNAT), `wan` (any other routed address) or empty (relayed, no route yet, or unknown). The
+/// phone's DEBUG hand-off receipt names it, so a dev link over Tailscale is never taken for the
+/// LAN or internet path a user without Tailscale gets.
+pub fn peer_scope(peer: Option<std::net::IpAddr>) -> &'static str {
+    // An IPv4-mapped IPv6 peer is its IPv4 address.
+    let peer = peer.map(|ip| match ip {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(ip, std::net::IpAddr::V4),
+        ip => ip,
+    });
+    match peer {
+        Some(ip) if is_cgnat(ip) => "tailnet",
+        Some(ip) if is_lan(ip) => "lan",
+        Some(_) => "wan",
+        None => "",
     }
 }
 
@@ -301,6 +341,7 @@ pub struct TunnelKeys {
 pub struct Dialed {
     pub stream: Box<dyn LinkStream>,
     pub path: watch::Receiver<LinkPath>,
+    pub peer: PeerAddr,
     /// Holds the peer connection or tunnel open.
     pub guard: Box<dyn Any + Send>,
     /// The input lane's stream, when both sides negotiated one. It may open
@@ -478,6 +519,8 @@ pub struct Connected {
     pub link: Link,
     pub transport: TransportKind,
     pub path: watch::Receiver<LinkPath>,
+    /// The peer address of a direct path ([`peer_scope`]).
+    pub peer: PeerAddr,
     pub session_id: String,
     /// Both sides agreed on a WebRTC media session beside this (WireGuard)
     /// link; the phone opens it on demand ([`crate::hybrid`]).
@@ -534,6 +577,7 @@ pub async fn connect(
         link,
         transport: kind,
         path: dialed.path,
+        peer: dialed.peer,
         session_id,
         webrtc_media: dialed.webrtc_media,
         tunnel_keys: dialed.tunnel_keys,
@@ -578,6 +622,7 @@ pub async fn answer(
         link,
         transport: kind,
         path: dialed.path,
+        peer: dialed.peer,
         session_id,
         webrtc_media: dialed.webrtc_media,
         tunnel_keys: dialed.tunnel_keys,
@@ -587,6 +632,27 @@ pub async fn answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_peer_is_on_this_network_a_tailnet_or_the_internet() {
+        let ip = |text: &str| Some(text.parse::<std::net::IpAddr>().unwrap());
+        // A Mac on the phone's own wifi or ethernet.
+        assert_eq!(peer_scope(ip("192.168.1.23")), "lan");
+        assert_eq!(peer_scope(ip("10.0.0.5")), "lan");
+        assert_eq!(peer_scope(ip("fe80::1")), "lan");
+        assert_eq!(peer_scope(ip("::ffff:192.168.1.23")), "lan");
+        // Tailscale (and a carrier's CGNAT), IPv4, IPv4-mapped and IPv6: never the LAN.
+        assert_eq!(peer_scope(ip("100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("100.64.0.1")), "tailnet");
+        assert_eq!(peer_scope(ip("::ffff:100.101.102.103")), "tailnet");
+        assert_eq!(peer_scope(ip("fd7a:115c:a1e0::1")), "tailnet");
+        // A hole-punched public address.
+        assert_eq!(peer_scope(ip("203.0.113.9")), "wan");
+        assert_eq!(peer_scope(ip("100.128.0.1")), "wan");
+        assert_eq!(peer_scope(ip("2001:db8::1")), "wan");
+        // A relayed path, or no route yet.
+        assert_eq!(peer_scope(None), "");
+    }
 
     fn error(session_id: Option<&str>) -> SignalingEvent {
         SignalingEvent::Error {
