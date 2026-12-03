@@ -267,9 +267,7 @@ pub type DaemonRead =
 pub fn daemon_read(client: Arc<crate::client::Client>) -> DaemonRead {
     Arc::new(move |params| {
         let client = client.clone();
-        Box::pin(async move {
-            client.request(crate::rpc::method::MUX_GITHUB_READ, params).await
-        })
+        Box::pin(async move { client.request(crate::rpc::method::MUX_GITHUB_READ, params).await })
     })
 }
 
