@@ -260,6 +260,40 @@ import Testing
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in AfterFrameCommit().run { done.resume() } }
     }
 
+    /// `debug.window_snapshot` paints Chromium's image of each page over the page's area, and with the mode on the
+    /// overlays are views of the window under that paint: the App Store's install card
+    /// (`cmux.dialog.pageConfirmation`) was missing from every shot of a page it showed over. The host names where
+    /// its in-window overlays show, so the snapshot leaves them uncovered: the card, never the whole window.
+    @Test func theInWindowOverlaysNameWhereTheyShowForAWindowImage() throws {
+        try Self.inTree {
+            let window = Self.window()
+            defer { window.close() }
+            let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+            let install = CmuxDialogSpec(title: "Install Weather?", lines: ["Reaches api.open-meteo.com."],
+                                         buttons: [.cancel("Cancel"), CmuxDialogButton(id: "confirm", title: "Install")],
+                                         identifier: "cmux.dialog.pageConfirmation")
+            let id = center.present(install, in: .window(window)) { _ in }
+            defer { center.dismiss(id) }
+            let card = try #require(center.dialog(id)?.view)
+            card.layoutSubtreeIfNeeded()
+            let rects = WindowOverlayHost.inWindowOverlayRects(of: window)
+            #expect(rects.contains { $0.contains(Self.middle(of: card)) }, "the card is under the page's paint: \(rects)")
+            #expect(!rects.contains { $0.contains(NSPoint(x: 5, y: 5)) }, "the page beside the card keeps its paint: \(rects)")
+        }
+    }
+
+    /// With the mode off the overlays are in the panel, which a window image composites over the pages already.
+    @Test func withTheModeOffNoOverlayIsUnderAPagesPaint() throws {
+        try Self.inTree(false) {
+            let window = Self.window()
+            defer { window.close() }
+            let center = CmuxDialogCenter(host: CmuxDialogOverlayHost(activate: {}, isAppActive: { true }))
+            let id = center.present(Self.spec, in: .window(window)) { _ in }
+            defer { center.dismiss(id) }
+            #expect(WindowOverlayHost.inWindowOverlayRects(of: window).isEmpty)
+        }
+    }
+
     /// With the mode off the dialog shows in the overlay panel, as today.
     @Test func withTheModeOffTheDialogShowsInThePanel() throws {
         try Self.inTree(false) {

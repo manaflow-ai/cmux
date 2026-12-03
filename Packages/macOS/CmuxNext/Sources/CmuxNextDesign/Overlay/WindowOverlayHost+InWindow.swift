@@ -82,6 +82,9 @@ extension WindowOverlayHost {
         return view.isDescendant(of: host.panel.root)
     }
 
+    /// Where `window`'s in-window overlays show (window coordinates); empty with the overlays in the panel.
+    public static func inWindowOverlayRects(of window: NSWindow) -> [NSRect] { [] }
+
     /// The newest modal overlay shown on `window` itself (in-window), if any.
     public static func inWindowModalContent(of window: NSWindow) -> NSView? {
         guard let host = existingHost(for: window), host.isRootInWindow else { return nil }
