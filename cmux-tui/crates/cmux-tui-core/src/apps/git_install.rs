@@ -638,6 +638,8 @@ impl Supervisor {
                 origin,
                 installed: Some(true),
                 grant_optional,
+                // The sheet confirmed the pinned commit's card: these are its scopes.
+                scopes_digest: Some(staged.package.facts().scopes_digest()),
                 ..SetOp::default()
             };
             self.set(client, op).map(|_| ())
