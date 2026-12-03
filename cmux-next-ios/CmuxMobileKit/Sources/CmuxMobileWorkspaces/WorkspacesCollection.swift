@@ -165,6 +165,13 @@ final class WorkspacesCollectionView: UICollectionView {
     var accessibilityRefresh: (() -> Bool)?
     /// The list came back on screen (its controller applies what it held).
     var onWindow: (() -> Void)?
+    /// After each layout pass (the controller keeps the row being read where it was).
+    var didLayout: (() -> Void)?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        didLayout?()
+    }
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
@@ -407,6 +414,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             guard let self, self.pending != nil, !self.applyScheduled else { return }
             self.applyPending()
         }
+        view.didLayout = { [weak self] in self?.holdPinnedRow() }
         view.backgroundColor = .clear
         view.alwaysBounceVertical = true
         view.keyboardDismissMode = .onDrag
@@ -611,6 +619,8 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
     private func applyOrder(_ sections: [ListSectionIDs], plan: ListApplyPlan, moved: Set<String>?, animated: Bool,
                             resting: Bool = false) {
         guard let dataSource else { return }
+        // An animated apply slides rows on purpose: nothing is held for it.
+        pinned = nil
         let anchor = animated ? nil : readingAnchor()
         if plan.orderChanged || dataSource.snapshot().numberOfSections == 0 {
             // The rows that changed place: the row kept in place is never one of them (a row that
@@ -930,6 +940,7 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
             return min(max(frame.minY - delta, minY), maxY)
         }
         var moves = 0
+        defer { pin(id) }
         for _ in 0..<Self.restorePasses {
             collectionView.layoutIfNeeded()
             guard let y = target() else { return }
@@ -955,6 +966,41 @@ final class WorkspacesListController: NSObject, UICollectionViewDelegate {
 
     /// Layout passes a restore takes at most (each sizes the rows the last one brought on screen).
     static let restorePasses = 3
+
+    /// The row an anchored apply kept, its top in content space, and until when it is held there.
+    private var pinned: (id: String, minY: CGFloat, until: CFTimeInterval)?
+    /// Layout passes that put the pinned row back (tests).
+    private(set) var pinnedCorrections = 0
+    /// How long after an anchored apply its row is held through later layout passes.
+    static let pinWindow: CFTimeInterval = 1.0
+
+    /// Holds `id` at its top in content space through the layout passes that follow an anchored
+    /// apply: rows above it that UIKit sizes a pass later (a new section's title, a row that came on
+    /// screen during the restore, estimates turning into measured heights) move it in content, and
+    /// the offset moves by as much, so it stays put on screen. A scroll moves the offset, never the
+    /// row's place in content, so the person's drag and coast are untouched (review of #72463: a row
+    /// into a new Needs You section above the reader moved it 9.3 pt under a finger).
+    private func pin(_ id: String) {
+        guard let collectionView, let indexPath = dataSource?.indexPath(for: id),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return }
+        pinned = (id, frame.minY, CACurrentMediaTime() + Self.pinWindow)
+    }
+
+    private func holdPinnedRow() {
+        guard let held = pinned, let collectionView else { return }
+        guard CACurrentMediaTime() < held.until, let indexPath = dataSource?.indexPath(for: held.id),
+              let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else {
+            pinned = nil
+            return
+        }
+        let moved = frame.minY - held.minY
+        pinned?.minY = frame.minY
+        guard abs(moved) > 0.25 else { return }
+        // At the top nothing is read (a new row shows there).
+        guard collectionView.contentOffset.y + collectionView.adjustedContentInset.top > 0.5 else { return }
+        pinnedCorrections += 1
+        collectionView.contentOffset.y += moved
+    }
     /// Restores whose row was still off its place after `restorePasses` passes (tests).
     private(set) var unsettledRestoreCount = 0
 
