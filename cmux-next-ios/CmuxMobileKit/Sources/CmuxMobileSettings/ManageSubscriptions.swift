@@ -1,6 +1,7 @@
 #if os(iOS)
 // Its own file: StoreKit's `AppStore` would clash with CmuxMobileModel's
 // `AppStore` in files that import both.
+import CmuxMobileModel
 import StoreKit
 import UIKit
 
@@ -19,6 +20,10 @@ func openAppStoreSubscriptionManagement(fallback: URL) async {
             return
         } catch {}
     }
+    #if DEBUG
+    // `-cmux-hold-external-opens` (UI tests): held, not handed to Safari.
+    if ExternalOpenHold.shared.hold(fallback) { return }
+    #endif
     await UIApplication.shared.open(fallback)
 }
 #endif

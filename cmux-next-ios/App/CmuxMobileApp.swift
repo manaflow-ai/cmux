@@ -177,6 +177,8 @@ struct CmuxMobileApp: App {
             .overlay(alignment: .bottomTrailing) { OpenMarksProbe() }
             // `CMUX_MOBILE_LOAD_PROBE=1`: placeholder and layout-shift frames for LoadShiftsUITests.
             .overlay(alignment: .bottomTrailing) { LoadFrameProbeLabel() }
+            // `-cmux-hold-external-opens`: the links a tap would hand off, for AppReviewGateUITests.
+            .overlay(alignment: .bottomTrailing) { ExternalOpenHoldProbe() }
             #endif
             .modifier(ChiefCallCover(
                 controller: ChiefVoice.controller,
@@ -191,6 +193,9 @@ struct CmuxMobileApp: App {
             // `-cmux-mobile-kbd-pin-trace` for every root, not only RootView's (TerminalDemoRoot's
             // terminal for the keyboard motion bench); it starts once.
             .task { KeyboardPinTrace.startIfRequested() }
+            // `-cmux-hold-external-opens`: links are held, not handed to Safari (ExternalOpenHold);
+            // outermost, so Chief's cover and every sheet read it too.
+            .holdingExternalOpens()
             #endif
         }
     }

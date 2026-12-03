@@ -77,6 +77,9 @@ final class AccountDeletionAppStoreUITests: XCTestCase {
             || app.staticTexts["Cannot Connect"].exists
             || app.staticTexts["Apple Account Sign in Requested"].exists
             || safari.state == .runningForeground
+            // Apple's page, held in the app (`-cmux-hold-external-opens`).
+            || app.otherElements["debug.external-opens"].exists
+            || app.staticTexts["debug.external-opens"].exists
             // A full-screen system sheet over the page: Delete Account is covered.
             || !app.buttons["settings.deleteAccount"].isHittable
         capture("manage-subscription", .light)
@@ -96,6 +99,9 @@ final class AccountDeletionAppStoreUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-AppleLanguages", "(en)", "-AppleLocale", "en_US", "-cmux-mobile-no-restore",
                                 "-cmuxMobile.setupComplete", "YES",
+                                // Apple's subscriptions page is held in the app, not opened in
+                                // Safari, which crashes on the slim simulators (ExternalOpenHold).
+                                "-cmux-hold-external-opens",
                                 "-cmux-mobile-tab", "settings", "-cmux-mobile-settings-page", "account",
                                 // The app's own Appearance setting (Settings > Appearance) wins
                                 // over the device's, so each capture sets it.

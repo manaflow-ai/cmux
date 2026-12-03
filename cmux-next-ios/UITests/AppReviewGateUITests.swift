@@ -466,9 +466,11 @@ final class AppReviewGateUITests: XCTestCase {
         for (offset, control) in controls.prefix(limit).enumerated() {
             if offset > 0 {
                 app.terminate()
-                // A link the last control opened left Safari in front (beside
-                // cmux on iPad); closed, so this control's link shows anew.
-                XCUIApplication(bundleIdentifier: "com.apple.mobilesafari").terminate()
+                // Links are held in the app (`-cmux-hold-external-opens`), so
+                // Safari should not be running; one a system path opened anyway
+                // is closed, so this control's tap is judged on its own.
+                let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+                if safari.state != .notRunning { safari.terminate() }
                 app = reach()
             }
             let target = resolve(control, in: app)
@@ -642,6 +644,11 @@ final class AppReviewGateUITests: XCTestCase {
         // same commit (a row's "12:41 AM", a spinner's angle).
         app.launchArguments += ["-cmux-mobile-fixed-now", "1790976000", "-cmux-stills"]
         app.launchEnvironment["TZ"] = "America/Los_Angeles"
+        // A link a tap opens is held in the app and shown in `debug.external-opens` instead of
+        // handed to Safari (ExternalOpenHold): Safari crashes on the slim simulators this gate
+        // runs on, and the crash failed testSettingsHaveNoDeadControls on every PR. The walk
+        // still sees a live link change the screen, and a link that opens nothing stays dead.
+        app.launchArguments += ["-cmux-hold-external-opens"]
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         if signedIn {
             app.launchArguments += ["-cmuxMobile.setupComplete", setupComplete ? "YES" : "NO"]
