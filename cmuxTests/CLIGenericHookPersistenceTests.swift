@@ -5885,6 +5885,39 @@ extension CLINotifyProcessIntegrationRegressionTests {
         XCTAssertEqual(endRecord["agentLifecycle"] as? String, "idle")
         XCTAssertEqual(endRecord["turnSettled"] as? Bool, true)
         XCTAssertNil(endRecord["activePromptDepth"])
+
+        // A turn-ID-bearing Stop must also reset prompt depth cleanly even if an older store
+        // carried stacked turn IDs / inflated depth.
+        var mutatedSessions = endSessions
+        var inflatedRecord = endRecord
+        inflatedRecord["activePromptDepth"] = 2
+        inflatedRecord["activePromptTurnId"] = "turn-1"
+        inflatedRecord["activePromptTurnIds"] = ["turn-1"]
+        inflatedRecord["agentLifecycle"] = "running"
+        inflatedRecord["turnSettled"] = false
+        mutatedSessions[sessionId] = inflatedRecord
+        var mutatedJSON = endJSON
+        mutatedJSON["sessions"] = mutatedSessions
+        try JSONSerialization.data(withJSONObject: mutatedJSON, options: [.sortedKeys]).write(to: storeURL)
+
+        let turnStopCommandStart = state.commands.count
+        let turnStop = runAntigravityHook(
+            "stop",
+            input: #"{"conversationId":"\#(sessionId)","turn_id":"turn-1","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":true}"#
+        )
+        XCTAssertFalse(turnStop.timedOut, turnStop.stderr)
+        XCTAssertEqual(turnStop.status, 0, turnStop.stderr)
+        XCTAssertTrue(
+            Array(state.commands.dropFirst(turnStopCommandStart)).contains { $0.contains("set_status antigravity Idle") },
+            "Antigravity Stop with turn_id must reset stacked depth and settle to Idle"
+        )
+        let afterTurnStopJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let afterTurnStopSessions = try XCTUnwrap(afterTurnStopJSON["sessions"] as? [String: Any])
+        let afterTurnStopRecord = try XCTUnwrap(afterTurnStopSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(afterTurnStopRecord["agentLifecycle"] as? String, "idle")
+        XCTAssertEqual(afterTurnStopRecord["turnSettled"] as? Bool, true)
+        XCTAssertNil(afterTurnStopRecord["activePromptDepth"])
+        XCTAssertNil(afterTurnStopRecord["activePromptTurnIds"])
     }
 
     func testAntigravityInProcessSubagentDoesNotHijackParentResumeBinding() throws {
@@ -6033,13 +6066,36 @@ extension CLINotifyProcessIntegrationRegressionTests {
         let storeURL = root.appendingPathComponent("antigravity-hook-sessions.json", isDirectory: false)
         let storeJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
         let sessions = try XCTUnwrap(storeJSON["sessions"] as? [String: Any])
-        if let subRecord = sessions[subagentNoTranscriptId] as? [String: Any] {
-            XCTAssertEqual(
-                subRecord["isRestorable"] as? Bool,
-                false,
-                "Subagent record must be marked non-restorable so RestorableAgentSessionIndex never picks it over parent"
-            )
-        }
+        let subRecord = try XCTUnwrap(sessions[subagentNoTranscriptId] as? [String: Any])
+        XCTAssertEqual(
+            subRecord["isRestorable"] as? Bool,
+            false,
+            "Subagent record must be marked non-restorable so RestorableAgentSessionIndex never picks it over parent"
+        )
+        XCTAssertEqual(subRecord["isSubagent"] as? Bool, true)
+
+        // 2b. Parent finishes foreground work while background subagent work is still active (fullyIdle: false).
+        // A late-arriving in-process subagent (no transcript yet) must still be caught and not hijack resume binding.
+        XCTAssertEqual(
+            runAntigravityHook(
+                "stop",
+                input: #"{"conversationId":"\#(parentId)","cwd":"\#(root.path)","hookEventName":"Stop","fullyIdle":false}"#
+            ).status,
+            0
+        )
+        let bgSubagentId = "agy-bg-sub-\(UUID().uuidString.prefix(8))"
+        let bgSubIndex = state.commands.count
+        XCTAssertEqual(
+            runAntigravityHook(
+                "session-start",
+                input: #"{"conversationId":"\#(bgSubagentId)","cwd":"\#(root.path)","hookEventName":"SessionStart"}"#
+            ).status,
+            0
+        )
+        XCTAssertTrue(
+            resumeCheckpointIDs(since: bgSubIndex).isEmpty,
+            "Subagent arriving while parent has active background work (fullyIdle:false) must not hijack resume binding"
+        )
 
         // 3. Parent finishes cleanly -> Idle.
         let parentStopIndex = state.commands.count
@@ -6055,7 +6111,22 @@ extension CLINotifyProcessIntegrationRegressionTests {
             "Parent Stop after subagent finishes must mark pane Idle"
         )
 
-        // 4. Transcript-identified subagent (even if parent already idle) must still not hijack resume binding.
+        // 4. Transcript-identified subagent (even if parent already idle, and even if previously
+        // persisted with sticky isRestorable: true) must not hijack resume binding and must flip to non-restorable.
+        var preTxStore = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        var preTxSessions = try XCTUnwrap(preTxStore["sessions"] as? [String: Any])
+        preTxSessions[subagentTranscriptId] = [
+            "sessionId": subagentTranscriptId,
+            "workspaceId": workspaceId,
+            "surfaceId": surfaceId,
+            "cwd": root.path,
+            "isRestorable": true,
+            "startedAt": Date().timeIntervalSince1970 - 10,
+            "updatedAt": Date().timeIntervalSince1970 - 5,
+        ]
+        preTxStore["sessions"] = preTxSessions
+        try JSONSerialization.data(withJSONObject: preTxStore, options: [.sortedKeys]).write(to: storeURL)
+
         let txSubIndex = state.commands.count
         XCTAssertEqual(
             runAntigravityHook(
@@ -6067,6 +6138,15 @@ extension CLINotifyProcessIntegrationRegressionTests {
         XCTAssertTrue(
             resumeCheckpointIDs(since: txSubIndex).isEmpty,
             "Antigravity subagent with SYSTEM_MESSAGE step-0 transcript must not overwrite resume binding"
+        )
+        let postTxStore = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let postTxSessions = try XCTUnwrap(postTxStore["sessions"] as? [String: Any])
+        let postTxRecord = try XCTUnwrap(postTxSessions[subagentTranscriptId] as? [String: Any])
+        XCTAssertEqual(postTxRecord["isSubagent"] as? Bool, true)
+        XCTAssertEqual(
+            postTxRecord["isRestorable"] as? Bool,
+            false,
+            "Classifying a previously restorable record as a subagent must clear sticky isRestorable"
         )
 
         // 5. After parent is Idle, a real new top-level conversation (/new) on the same PID DOES take over resume binding.
@@ -6172,6 +6252,59 @@ extension CLINotifyProcessIntegrationRegressionTests {
             updatedRecord["pid"] as? Int,
             livePID,
             "Resumed Antigravity session must update stale mapped PID to live inferred PID"
+        )
+
+        // When CMUX_ANTIGRAVITY_PID is absent and mappedPID is a live process (> 1), keep mappedPID
+        // instead of overwriting it with a generic ancestor PID.
+        let sleeper = Process()
+        sleeper.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        sleeper.arguments = ["30"]
+        try sleeper.run()
+        defer {
+            if sleeper.isRunning {
+                sleeper.terminate()
+                sleeper.waitUntilExit()
+            }
+        }
+        let keptLivePID = Int(sleeper.processIdentifier)
+        XCTAssertGreaterThan(keptLivePID, 1)
+        XCTAssertNotEqual(keptLivePID, livePID)
+        let liveSeeded: [String: Any] = [
+            "sessions": [
+                sessionId: [
+                    "sessionId": sessionId,
+                    "workspaceId": workspaceId,
+                    "surfaceId": surfaceId,
+                    "cwd": root.path,
+                    "pid": keptLivePID,
+                    "agentLifecycle": "idle",
+                    "runtimeStatus": "idle",
+                    "startedAt": now - 60,
+                    "updatedAt": now - 10,
+                ]
+            ]
+        ]
+        try JSONSerialization.data(withJSONObject: liveSeeded, options: [.sortedKeys]).write(to: storeURL)
+
+        var envWithoutExplicitPID = environment
+        envWithoutExplicitPID.removeValue(forKey: "CMUX_ANTIGRAVITY_PID")
+        let genericResult = runProcess(
+            executablePath: cliPath,
+            arguments: ["hooks", "antigravity", "prompt-submit"],
+            environment: envWithoutExplicitPID,
+            standardInput: #"{"conversationId":"\#(sessionId)","cwd":"\#(root.path)","hookEventName":"PreInvocation","invocationNum":1}"#,
+            timeout: 5
+        )
+        XCTAssertFalse(genericResult.timedOut, genericResult.stderr)
+        XCTAssertEqual(genericResult.status, 0, genericResult.stderr)
+
+        let keptJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: storeURL)) as? [String: Any])
+        let keptSessions = try XCTUnwrap(keptJSON["sessions"] as? [String: Any])
+        let keptRecord = try XCTUnwrap(keptSessions[sessionId] as? [String: Any])
+        XCTAssertEqual(
+            keptRecord["pid"] as? Int,
+            keptLivePID,
+            "Without CMUX_ANTIGRAVITY_PID, a live mappedPID must not be replaced by a generic ancestor PID"
         )
     }
 }

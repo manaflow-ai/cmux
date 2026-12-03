@@ -1302,7 +1302,8 @@ final class ClaudeHookSessionStore {
         runtimeStatus: AgentHookRuntimeStatus? = nil,
         updateRuntimeStatus: Bool = false,
         autoNameMessages: [AutoNamingTranscriptMessage] = [],
-        resetDepthOnStop: Bool = false
+        resetDepthOnStop: Bool = false,
+        preserveActiveTurn: Bool = false
     ) throws -> Bool {
         let normalized = normalizeSessionId(sessionId)
         guard !normalized.isEmpty else { return false }
@@ -1316,7 +1317,14 @@ final class ClaudeHookSessionStore {
                 now: now
             )
             let depthBeforeStop = max(0, record.activePromptDepth ?? 0)
-            let depthAfterStop = resetDepthOnStop ? 0 : max(0, depthBeforeStop - 1)
+            let depthAfterStop: Int
+            if preserveActiveTurn {
+                depthAfterStop = depthBeforeStop > 0 ? 1 : 0
+            } else if resetDepthOnStop {
+                depthAfterStop = 0
+            } else {
+                depthAfterStop = max(0, depthBeforeStop - 1)
+            }
             let settlesTurn = depthAfterStop == 0
             record.turnSettled = settlesTurn
             update(
@@ -1340,6 +1348,27 @@ final class ClaudeHookSessionStore {
             )
             appendAutoNameMessages(autoNameMessages, to: &record)
             let normalizedTurnId = normalizeOptional(turnId)
+            if resetDepthOnStop {
+                if let normalizedTurnId {
+                    markPromptTurnTerminal(normalizedTurnId, on: &record)
+                }
+                record.activePromptDepth = nil
+                record.activePromptTurnId = nil
+                record.activePromptTurnIds = nil
+                state.sessions[normalized] = record
+                return false
+            }
+            if preserveActiveTurn {
+                if depthAfterStop == 0 {
+                    record.activePromptDepth = nil
+                    record.activePromptTurnId = nil
+                    record.activePromptTurnIds = nil
+                } else {
+                    record.activePromptDepth = depthAfterStop
+                }
+                state.sessions[normalized] = record
+                return false
+            }
             if let normalizedTurnId {
                 var turnStack = activePromptTurnStack(from: record)
                 var totalDepthBeforeStop = max(depthBeforeStop, turnStack.count)
@@ -2177,6 +2206,9 @@ final class ClaudeHookSessionStore {
         if let isSubagent {
             record.isSubagent = isSubagent || record.isSubagent == true
         }
+        if record.isSubagent == true {
+            record.isRestorable = false
+        }
         if let agentLifecycle {
             record.agentLifecycle = agentLifecycle
         }
@@ -2419,7 +2451,7 @@ final class ClaudeHookSessionStore {
         let excluded = normalizeSessionId(excludingSessionId)
         guard !excluded.isEmpty else { return false }
         let incomingIdentity = processStartIdentity(pid: pid)
-        return try withLockedState { state in
+        return try withLockedState(persist: false) { state in
             for record in state.sessions.values {
                 guard record.sessionId != excluded,
                       record.isSubagent != true,
@@ -39013,7 +39045,8 @@ export default {
             return preferredAgentHookEventPID(
                 agentName: def.name,
                 mappedPID: mapped?.pid,
-                inferredPID: inferredPID
+                inferredPID: inferredPID,
+                observedPID: observedPID
             )
         }
         func localTranscriptPath(mapped: ClaudeHookSessionRecord?) -> String? {
@@ -39940,7 +39973,8 @@ export default {
             let pid = preferredAgentHookEventPID(
                 agentName: def.name,
                 mappedPID: mapped?.pid,
-                inferredPID: inferredPID
+                inferredPID: inferredPID,
+                observedPID: observedPID
             )
             let launchCommand = (def.name == "cursor" ? mapped?.launchCommand : nil)
                 ?? agentLaunchCommandFromEnvironment(
@@ -40616,7 +40650,7 @@ export default {
                     client: client
                 )
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
             let launchCommand = agentLaunchCommandFromEnvironment(env, fallbackPID: pid, fallbackKind: def.name, cwd: hookCwd ?? mapped?.cwd)
             let transcriptPathForStore = localTranscriptPath(mapped: mapped)
             let resumeLaunchCommand = preferredAgentHookResumeLaunchCommand(
@@ -41089,7 +41123,7 @@ export default {
             if def.name != "cursor" {
                 sendAgentFeedTelemetry(workspaceId: workspaceId, surfaceId: surfaceId)
             }
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
             let codexFailure: CodexHookFailureSummary?
             if def.name == "codex" {
                 codexFailure = summarizeCodexHookFailure(parsedInput: input, sessionId: sessionId, env: env)
@@ -41280,7 +41314,8 @@ export default {
                         client: client,
                         workspaceId: workspaceId
                     ),
-                    resetDepthOnStop: def.name == "antigravity"
+                    resetDepthOnStop: def.name == "antigravity" && !hasActiveBackgroundWork,
+                    preserveActiveTurn: def.name == "antigravity" && hasActiveBackgroundWork
                 )) ?? false
             } else {
                 nestedPromptStop = false
@@ -41688,7 +41723,7 @@ export default {
             let workspaceId = target.workspaceId
             let surfaceId = target.surfaceId
             sendAgentFeedTelemetryUnlessSuppressed(workspaceId: workspaceId, surfaceId: surfaceId)
-            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+            let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
             let launchCommand = agentLaunchCommandFromEnvironment(
                 env,
                 fallbackPID: pid,
@@ -42068,7 +42103,7 @@ export default {
             }
 
             if !sessionId.isEmpty, !idleReminderAfterSessionEnd {
-                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID)
+                let pid = preferredAgentHookEventPID(agentName: def.name, mappedPID: mapped?.pid, inferredPID: inferredPID, observedPID: observedPID)
                 let launchCommand = agentLaunchCommandFromEnvironment(
                     env,
                     fallbackPID: pid,
@@ -42117,7 +42152,8 @@ export default {
                             client: client,
                             workspaceId: workspaceId
                         ),
-                        resetDepthOnStop: def.name == "antigravity"
+                        resetDepthOnStop: def.name == "antigravity" && lifecycle != .running,
+                        preserveActiveTurn: def.name == "antigravity" && lifecycle == .running
                     )
                 } else {
                     _ = try? store.upsert(
@@ -42184,7 +42220,8 @@ export default {
                 let notificationEventPID = preferredAgentHookEventPID(
                     agentName: def.name,
                     mappedPID: mapped?.pid,
-                    inferredPID: inferredPID
+                    inferredPID: inferredPID,
+                    observedPID: observedPID
                 )
                 let isNestedAgentSession = nestedAgentSessionDetected(
                     currentAgentPID: liveAgentPID(notificationEventPID),
