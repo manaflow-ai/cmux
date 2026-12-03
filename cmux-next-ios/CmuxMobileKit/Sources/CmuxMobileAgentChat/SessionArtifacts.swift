@@ -80,12 +80,20 @@ public struct SessionArtifacts: Sendable {
                 let (a, b) = (Self.tier(lhs.artifact, lhs.weight), Self.tier(rhs.artifact, rhs.weight))
                 return a != b ? a < b : lhs.artifact.order > rhs.artifact.order
             }
-            let artifacts = ranked.enumerated().map { index, entry in
+            // MEM-CAP: at most `TerminalArtifact.heldLimit`, the most relevant (a chat that
+            // listed a whole tree in tool output named thousands of paths).
+            let held = ranked.count > TerminalArtifact.heldLimit ? Array(ranked.prefix(TerminalArtifact.heldLimit)) : ranked
+            let artifacts = held.enumerated().map { index, entry in
                 var artifact = entry.artifact
-                artifact.order = ranked.count - 1 - index
+                artifact.order = held.count - 1 - index
                 return artifact
             }
-            return SessionArtifacts(artifacts: artifacts, inline: inline, onDisk: onDisk)
+            guard held.count < ranked.count else {
+                return SessionArtifacts(artifacts: artifacts, inline: inline, onDisk: onDisk)
+            }
+            let kept = Set(artifacts.map(\.reference))
+            return SessionArtifacts(artifacts: artifacts, inline: inline.filter { kept.contains($0.key) },
+                                    onDisk: onDisk.filter { kept.contains($0.key) })
         }
 
         static func tier(_ artifact: TerminalArtifact, _ weight: Weight) -> Int {
