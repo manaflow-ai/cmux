@@ -1,4 +1,5 @@
 import CmuxWorkspaces
+import SQLite3
 import XCTest
 
 #if canImport(cmux_DEV)
@@ -175,6 +176,73 @@ final class PiVaultAgentPersistenceTests: XCTestCase {
             filtered.first?.copyResumeCommand,
             "cd -- '/tmp/antigravity repo' 2>/dev/null || [ ! -d '/tmp/antigravity repo' ] && 'agy' '--conversation' 'conversation-b'"
         )
+    }
+
+    func testBuiltInAntigravityRegistrationLabelsConversationsWithTheirSummaryTitle() async throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cmux-antigravity-vault-summary-title-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let historyURL = tempDir.appendingPathComponent("history.jsonl", isDirectory: false)
+        try """
+        {"display":"look into the router","timestamp":1779262970000,"workspace":"/tmp/antigravity repo","conversationId":"conversation-a"}
+        {"display":"/usage","timestamp":1779262980000,"workspace":"/tmp/antigravity repo","conversationId":"conversation-a"}
+        {"display":"next step?","timestamp":1779262990000,"workspace":"/tmp/antigravity repo","conversationId":"conversation-b"}
+        """.write(to: historyURL, atomically: true, encoding: .utf8)
+        try writeAntigravitySummaries(
+            at: tempDir.appendingPathComponent("conversation_summaries.db", isDirectory: false),
+            titles: ["conversation-a": "Router upload investigation", "conversation-b": "  "]
+        )
+
+        var registration = CmuxVaultAgentRegistration.builtInAntigravity
+        registration.sessionDirectory = tempDir.path
+        let entries = await SessionIndexStore.loadRegisteredAgentEntries(
+            registration: registration,
+            needle: "",
+            cwdFilter: nil,
+            offset: 0,
+            limit: 10
+        )
+
+        XCTAssertEqual(entries.map(\.sessionId), ["conversation-b", "conversation-a"])
+        // conversation-b has a blank summary title, so it keeps its prompt.
+        XCTAssertEqual(entries.map(\.title), ["next step?", "Router upload investigation"])
+
+        let filtered = await SessionIndexStore.loadRegisteredAgentEntries(
+            registration: registration,
+            needle: "router upload",
+            cwdFilter: nil,
+            offset: 0,
+            limit: 10
+        )
+        XCTAssertEqual(filtered.map(\.sessionId), ["conversation-a"])
+    }
+
+    private func writeAntigravitySummaries(at url: URL, titles: [String: String]) throws {
+        var db: OpaquePointer?
+        guard sqlite3_open(url.path, &db) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            throw NSError(domain: "AntigravitySummaries", code: 1)
+        }
+        defer { sqlite3_close(db) }
+        let create = "CREATE TABLE conversation_summaries (conversation_id text PRIMARY KEY, title text NOT NULL DEFAULT '')"
+        guard sqlite3_exec(db, create, nil, nil, nil) == SQLITE_OK else {
+            throw NSError(domain: "AntigravitySummaries", code: 2)
+        }
+        for (id, title) in titles {
+            var stmt: OpaquePointer?
+            guard sqlite3_prepare_v2(db, "INSERT INTO conversation_summaries VALUES (?1, ?2)", -1, &stmt, nil) == SQLITE_OK else {
+                throw NSError(domain: "AntigravitySummaries", code: 3)
+            }
+            defer { sqlite3_finalize(stmt) }
+            let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+            sqlite3_bind_text(stmt, 1, id, -1, transient)
+            sqlite3_bind_text(stmt, 2, title, -1, transient)
+            guard sqlite3_step(stmt) == SQLITE_DONE else {
+                throw NSError(domain: "AntigravitySummaries", code: 4)
+            }
+        }
     }
 
     func testRegisteredAgentJSONLWorkspaceKeyIsSharedCWDMetadata() async throws {
