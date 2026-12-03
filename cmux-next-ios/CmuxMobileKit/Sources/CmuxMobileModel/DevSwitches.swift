@@ -67,10 +67,6 @@ public enum DevSwitches {
         DevSwitch("tabs.history", title: "Tab History", default: "dock", [
             "dock": "Thumb Dock", "today": "Today", "split": "Split Back", "address": "Address Pill", "hold": "Hold Back",
         ]),
-        // Whether a pane's tabs stack in one card in the tab grid (drawn tabs lane).
-        DevSwitch("tabs.paneStacks", title: "Pane Stacks", default: "on", [
-            "on": "On", "off": "Off",
-        ]),
         // Neighbor tabs stay live while sliding between tabs, or show snapshots.
         DevSwitch("tabs.liveNeighbors", title: "Live Neighbor Tabs", default: "on", [
             "on": "On", "off": "Off (snapshots)",
@@ -78,6 +74,11 @@ public enum DevSwitches {
         // The new-tab chip opens a menu, or the old chip that stops at the last tab.
         DevSwitch("tabs.newTabMenu", title: "New Tab Menu", default: "on", [
             "on": "Chip menu", "off": "Old chip (stops at last tab)",
+        ]),
+        // A pick in the New Tab menu opens its tab here at once and the Mac's tab takes it over,
+        // or waits for the Mac's tab (WorkspaceTabsSource.newTabNowKey; paged strip lane).
+        DevSwitch("tabs.newTabNow", title: "Instant New Tab", default: "on", [
+            "on": "Open at once", "off": "Wait for the Mac",
         ]),
     ]
 

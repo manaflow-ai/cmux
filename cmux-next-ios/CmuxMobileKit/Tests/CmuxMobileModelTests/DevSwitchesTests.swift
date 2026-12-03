@@ -76,8 +76,8 @@ import Testing
         #expect(DevSwitches.named("tabs.liveNeighbors")?.defaultValue == "on")
         #expect(DevSwitches.named("tabs.newTabMenu")?.options.map(\.value) == ["on", "off"])
         #expect(DevSwitches.named("tabs.newTabMenu")?.defaultValue == "on")
-        #expect(DevSwitches.named("tabs.paneStacks")?.options.map(\.value) == ["on", "off"])
-        #expect(DevSwitches.named("tabs.paneStacks")?.defaultValue == "on")
+        // The drawn-tabs lane (pane stacks) was dropped: the grid is the base's.
+        #expect(DevSwitches.named("tabs.paneStacks") == nil)
     }
 
     @Test func applyStoresResetsAndRefuses() throws {

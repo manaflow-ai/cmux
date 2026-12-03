@@ -65,6 +65,8 @@ public struct WorkspaceScreen: View {
     /// Developer switch `devswitch.shell.toolbarPlacement`: one toolbar at the top, or the bottom thumb row.
     @AppStorage(CmuxMobilePreferences.Key.toolbarPlacement) private var toolbarPlacementName = CmuxMobilePreferences.defaultToolbarPlacement
     private var toolbarPlacement: WorkspaceToolbarPlacement { .named(toolbarPlacementName) }
+    /// Settings › Horizontal tabs: the top bar's paged strip of the active tab's pane.
+    @AppStorage(CmuxMobilePreferences.Key.horizontalTabs) private var horizontalTabs = CmuxMobilePreferences.defaultHorizontalTabs
     #if DEBUG
     private let director = WorkspaceDemoDirector.shared
     #endif
@@ -94,6 +96,7 @@ public struct WorkspaceScreen: View {
     private var tabsTheme: TabsKitTheme {
         var theme = TabsKitTheme.mobile
         theme.metrics.controlsEdge = toolbarPlacement.controlsEdge
+        theme.metrics.toolbarStyle = horizontalTabs ? .pagedTabs : .address
         return theme
     }
 
