@@ -594,6 +594,9 @@ import Testing
                 UserDefaults.standard.removeObject(forKey: remoteTmuxKey)
             }
         }
+        // What a developer's ~/.config/cmux/cmux.json with the multiplexer beta on writes into
+        // the app host's defaults.
+        UserDefaults.standard.set(true, forKey: SettingCatalog().betaFeatures.remoteTmuxMultiplexer.userDefaultsKey)
 
         let harness = try RemoteTmuxMirrorCloseDetachTests.Harness()
         var targetWindowID: UUID?
@@ -688,6 +691,9 @@ import Testing
                 UserDefaults.standard.removeObject(forKey: remoteTmuxKey)
             }
         }
+        // What a developer's ~/.config/cmux/cmux.json with the multiplexer beta on writes into
+        // the app host's defaults.
+        UserDefaults.standard.set(true, forKey: SettingCatalog().betaFeatures.remoteTmuxMultiplexer.userDefaultsKey)
 
         let harness = try RemoteTmuxMirrorCloseDetachTests.Harness()
         var targetWindowID: UUID?
