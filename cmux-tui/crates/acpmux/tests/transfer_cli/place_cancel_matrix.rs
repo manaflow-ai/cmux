@@ -844,7 +844,11 @@ mod driver_cut {
         match live[..] {
             [one] => Ok(Some(one)),
             [] => Ok(None),
-            _ => Err(format!("the chat is live on both sides: {seen:?}")),
+            _ => Err(format!(
+                "the chat is live on both sides: {seen:?}; rows {}{}",
+                rows(sides, id).await,
+                move_logs(sides)
+            )),
         }
     }
 
