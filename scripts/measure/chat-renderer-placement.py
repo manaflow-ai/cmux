@@ -175,6 +175,7 @@ def wait_for_renderer(path, role, tab, timeout=20):
     """Wait for the selected tab to own a page with a live renderer, not for exclusivity."""
     deadline = time.monotonic() + timeout
     delay = 0.15
+    last_report = "no renderer report"
     while (left := deadline - time.monotonic()) > 0:
         report = rpc(path, "renderers.list", {"interval_ms": 0}, timeout=min(left, 5))
         live_clients = {helper["client"] for helper in report["helpers"]
@@ -183,9 +184,13 @@ def wait_for_renderer(path, role, tab, timeout=20):
         owned = [page for page in report["pages"] if (page.get("owner") or {}).get("tab") == tab]
         if len(owned) == 1 and live_clients.intersection(owned[0]["renderer_clients"]):
             return owned[0]["browser"]
+        owned_clients = {client for page in owned for client in page["renderer_clients"]}
+        last_report = (f"owned browsers={[page['browser'] for page in owned]}; "
+                       f"unowned pages={sum(not (page.get('owner') or {}).get('tab') for page in report['pages'])}; "
+                       f"owned clients={sorted(owned_clients)}; live owned clients={sorted(live_clients & owned_clients)}")
         time.sleep(max(0, min(delay, deadline - time.monotonic())))
         delay = min(delay * 2, 1.5)
-    raise RuntimeError(f"{role} tab never reported a live renderer after focus")
+    raise RuntimeError(f"{role} tab never reported a live renderer after focus ({last_report})")
 
 
 def wait_for_document(path, role, params, browser, previous=None, timeout=20):

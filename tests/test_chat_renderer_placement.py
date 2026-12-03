@@ -231,12 +231,21 @@ class StreamingTests(unittest.TestCase):
             self.assertEqual(PROBE.wait_for_renderer("/scratch/socket", "long", "target"), 2)
         self.assertEqual(read.call_count, 3)
 
-    def test_refuses_a_tab_that_never_gets_a_renderer(self):
-        reports = {"pages": [page(1, "other", 10)], "helpers": [helper(10, 100)]}
-        with patch.object(PROBE, "rpc", return_value=reports), patch.object(PROBE.time, "sleep"), \
-                patch.object(PROBE.time, "monotonic", side_effect=[0, 1, 2, 3]):
-            with self.assertRaisesRegex(RuntimeError, "long tab never reported a live renderer after focus"):
-                PROBE.wait_for_renderer("/scratch/socket", "long", "target", timeout=3)
+    def test_renderer_timeout_distinguishes_missing_page_from_missing_pid(self):
+        for pages, diagnostic in (
+            ([page(1, "other", 10), page(2, None, 20)],
+             "owned browsers=[]; unowned pages=1; owned clients=[]; live owned clients=[]"),
+            ([page(1, "other", 10), page(2, "target", 20)],
+             "owned browsers=[2]; unowned pages=0; owned clients=[20]; live owned clients=[]"),
+            ([page(1, "target", 10), page(2, "target", 20)],
+             "owned browsers=[1, 2]; unowned pages=0; owned clients=[10, 20]; live owned clients=[10]"),
+        ):
+            report = {"pages": pages, "helpers": [helper(10, 100), helper(20, 0)]}
+            with self.subTest(pages=pages), patch.object(PROBE, "rpc", return_value=report), \
+                    patch.object(PROBE.time, "sleep"), patch.object(PROBE.time, "monotonic", side_effect=[0, 1, 2, 3]):
+                with self.assertRaisesRegex(RuntimeError, "long tab never reported a live renderer after focus") as failure:
+                    PROBE.wait_for_renderer("/scratch/socket", "long", "target", timeout=3)
+                self.assertIn(diagnostic, str(failure.exception))
 
     def test_hydrates_each_tab_before_snapshot_and_returns_to_composer(self):
         chats = {role: {"session": role} for role in PROBE.ROLES}
