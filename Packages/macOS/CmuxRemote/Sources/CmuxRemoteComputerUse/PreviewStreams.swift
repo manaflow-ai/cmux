@@ -135,6 +135,11 @@ final class WindowStream: NSObject, SCStreamOutput, SCStreamDelegate, @unchecked
                 configuration.showsCursor = false
                 configuration.capturesAudio = false
                 configuration.ignoreShadowsSingleWindow = true
+                // Only the window: child windows (an app's popovers and tips, as Calculator's Mode Menu
+                // tip) are included by default, and they widen the captured content past the window,
+                // which then shrinks into the window-sized frame with empty space around it and the
+                // agent's cursor (a fraction of the window) lands off.
+                if #available(macOS 14.2, *) { configuration.includeChildWindows = false }
                 configuration.queueDepth = 3
                 configuration.pixelFormat = kCVPixelFormatType_32BGRA
                 let stream = SCStream(filter: filter, configuration: configuration, delegate: self)

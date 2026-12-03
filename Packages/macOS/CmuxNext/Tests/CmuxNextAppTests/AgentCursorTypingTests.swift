@@ -36,7 +36,7 @@ struct AgentCursorTypingTests {
     /// A window slot behind a bridge that holds the lease of target T.
     private func wired() -> (AgentCursorInputBridge, AgentCursorWindowSlot, CALayer) {
         let layer = CALayer()
-        let slot = AgentCursorWindowSlot(resolver: Visible(), color: { _ in CGColor(gray: 1, alpha: 1) }) { layer }
+        let slot = AgentCursorWindowSlot(resolver: Visible()) { layer }
         let bridge = AgentCursorInputBridge(publisher: { _ in slot.publisher }, publishers: { [slot.publisher] })
         bridge.onTyping = { event, typing in slot.noteTyping(typing, for: event) }
         bridge.leaseChanged(target: "T", session: "s", wireState: "driving")
@@ -52,10 +52,10 @@ struct AgentCursorTypingTests {
         #expect(bridge.counts.published == 2)
         #expect(bridge.counts.rejected == 0)
         let cursor = try #require(slot.stack?.host.cursorLayer(for: "s"))
-        #expect(cursor.captionText.string as? String == "hello")
-        #expect(cursor.caption.opacity == 1)
+        #expect(cursor.captionString == "hello")
+        #expect(cursor.chipFrame != nil, "the chip shows what is typed")
         // The field center goes through the view transform: compare to within a rounding error.
-        #expect(abs(cursor.root.position.x - 250) < 0.001 && abs(cursor.root.position.y - 215) < 0.001, "the cursor went to the field")
+        #expect(abs(cursor.tip.x - 250) < 0.001 && abs(cursor.tip.y - 215) < 0.001, "the cursor went to the field")
     }
 
     @Test func typingOnAPointerEventOrAnInvalidTypingRejectsTheEvent() {

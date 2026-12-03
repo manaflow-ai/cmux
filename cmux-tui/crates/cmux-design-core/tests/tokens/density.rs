@@ -128,7 +128,7 @@ fn cozy_tokens_pinned() {
     assert_eq!(t("browserRowHeight"), 30.0);
     assert_eq!(t("browserRowGap"), 5.0);
     assert_eq!(t("tabStripHeight"), 40.0);
-    assert_eq!(d.token("omnibarRowGap"), None);
+    assert_eq!(t("omnibarRowGap"), 6.0);
     assert_eq!(t("omnibarHeight"), 34.0);
     assert_eq!(t("omnibarCornerRadius"), 9.5);
     assert_eq!(t("omnibarButtonSize"), 28.0);
@@ -154,7 +154,7 @@ fn other_presets_pinned() {
     assert_eq!(c.token("sidebarRowHeight"), Some(26.0));
     assert_eq!(c.token("browserRowGap"), Some(2.5));
     assert_eq!(c.token("tabStripHeight"), Some(33.0));
-    assert_eq!(c.token("tabToOmnibarGap"), None);
+    assert_eq!(c.token("tabToOmnibarGap"), Some(3.5));
     assert_eq!(c.token("tabCornerRadius"), Some(8.0));
     assert_eq!(c.token("omnibarHeight"), Some(28.0));
     assert_eq!(c.token("omnibarRowGap"), None);
@@ -167,7 +167,7 @@ fn other_presets_pinned() {
     let s = tokens(DensityPreset::Spacious);
     assert_eq!(s.token("browserRowGap"), Some(6.5));
     assert_eq!(s.token("tabStripHeight"), Some(49.0));
-    assert_eq!(s.token("omnibarRowGap"), None);
+    assert_eq!(s.token("omnibarRowGap"), Some(7.5));
     assert_eq!(s.token("sidebarRowHeight"), Some(33.5));
 
     let u = tokens(DensityPreset::UltraCompact);
@@ -178,7 +178,7 @@ fn other_presets_pinned() {
     let m = tokens(DensityPreset::Comfortable);
     assert_eq!(m.token("browserRowGap"), Some(5.5));
     assert_eq!(m.token("tabStripHeight"), Some(43.0));
-    assert_eq!(m.token("omnibarRowGap"), None);
+    assert_eq!(m.token("omnibarRowGap"), Some(6.5));
     assert_eq!(m.token("sidebarRowHeight"), Some(30.0));
 }
 
@@ -241,7 +241,7 @@ fn density_ops() {
     assert_eq!(p["name"], "Compact");
     assert_eq!(p["scaleFactor"], 0.9);
     assert_eq!(p["omnibarScaleFactor"], 0.9);
-    assert!(p["tokens"]["tokens"].get("tabToOmnibarGap").is_none());
+    assert_eq!(p["tokens"]["tokens"]["tabToOmnibarGap"], 3.5);
     assert_eq!(
         op(
             "density_resolve",
