@@ -538,3 +538,7 @@ impl Hub {
         Ok(())
     }
 }
+
+#[cfg(test)]
+#[path = "set_model_starting_tests.rs"]
+mod set_model_starting_tests;

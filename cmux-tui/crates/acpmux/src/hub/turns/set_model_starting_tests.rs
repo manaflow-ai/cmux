@@ -6,6 +6,7 @@
 //! agent restarts on the new model once quiet, and the next prompt waits for that restart.
 
 use super::*;
+use crate::hub::NewRequest;
 use std::sync::atomic::Ordering;
 
 #[tokio::test]
