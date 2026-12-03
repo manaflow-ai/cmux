@@ -3,7 +3,7 @@ import Foundation
 
 /// What a workspace row says about its workspace, highest priority first
 /// (SPEC 11.1 status rules).
-public enum WorkspaceStatus: Int, Comparable, Hashable, Sendable {
+public enum WorkspaceStatus: Int, Comparable, Hashable, Sendable, Codable {
     /// Being created on its Mac (optimistic row).
     case creating
     /// Its Mac is offline: the agent state is stale and not shown.
