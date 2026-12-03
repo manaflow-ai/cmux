@@ -20,6 +20,14 @@ describe("a chat opens", () => {
     expect(rig.mountedIds()).not.toContain("row-0");
   });
 
+  test("a chat with no rows waits for no frame", () => {
+    const rig = makeRig({ rows: [] });
+    rig.render();
+    for (let frame = 0; frame < 3; frame += 1) rig.advance(16);
+    expect(rig.pendingFrames).toBe(0);
+    expect(rig.frame.window).toEqual({ first: 0, last: 0 });
+  });
+
   test("a chat shorter than the view rests at the top and does not scroll", () => {
     const rig = makeRig({ rows: makeRows(3) });
     rig.render();
@@ -130,6 +138,19 @@ describe("following", () => {
     expect(rig.scroller.scrollTop).toBe(END + 5 * 58);
     expect(rig.engine.following).toBe(true);
     rig.scroll(0, false);
+    expect(rig.engine.following).toBe(true);
+  });
+
+  test("a pane that hid and showed again with no size report follows again", () => {
+    const rows = makeRows(100);
+    const rig = makeRig({ rows });
+    rig.render();
+    // Hidden for a moment at the same size: the scroll event reads no box, and no size report comes.
+    rig.scroller.hidden = true;
+    rig.scroll(0, false);
+    rig.scroller.hidden = false;
+    rig.update({ rows: [...rows, ...makeRows(5, 100)] });
+    expect(rig.scroller.scrollTop).toBe(END + 5 * 58);
     expect(rig.engine.following).toBe(true);
   });
 
@@ -262,17 +283,56 @@ describe("the reader scrolled up", () => {
     expect(rig.scroller.scrollTop).toBe(END + 40);
   });
 
-  test("a scroll renders only when the mounted window must change", () => {
+  test("a scroll mounts a few rows a frame, and every row in view is mounted in its frame", () => {
     const { rig } = scrolledUp();
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    let most = 0;
+    for (let step = 0; step < 60; step += 1) {
+      const before = new Set(rig.mountedIds());
+      rig.scroll(-60);
+      rig.advance(16);
+      most = Math.max(most, rig.mountedIds().filter((id) => !before.has(id)).length);
+      const shown = rig.engine.onScreen()!;
+      for (let index = shown.first; index < shown.last; index += 1)
+        expect(rig.screenY(shown.rows[index]!.id)).toBeDefined();
+    }
+    // 60 px a frame is about one row: the step is a few rows, never a viewport of them.
+    expect(most).toBeLessThanOrEqual(4);
+  });
+
+  test("a far move (a thumb drag) mounts the rows in view, then a few rows a frame", () => {
+    const rig = makeRig({ rows: makeRows(400) });
+    rig.render();
+    for (let frame = 0; frame < 30; frame += 1) rig.advance(16);
+    rig.scroll(-15000, false);
+    const landed = rig.mountedIds().length;
+    const shown = rig.engine.onScreen()!;
+    for (let index = shown.first; index < shown.last; index += 1)
+      expect(rig.screenY(shown.rows[index]!.id)).toBeDefined();
+    // The view and half a viewport each side is 14 rows; a step is at most half a viewport of rows, 4 a side.
+    expect(landed).toBeLessThanOrEqual(14 + 2 * 4);
+    let most = 0;
+    for (let frame = 0; frame < 30; frame += 1) {
+      const before = rig.mountedIds().length;
+      rig.advance(16);
+      most = Math.max(most, rig.mountedIds().length - before);
+    }
+    expect(most).toBeLessThanOrEqual(2 * 4);
+    // The window still reaches its margin: a viewport and a half each side of [7815, 8215).
+    expect(rig.frame.window.first).toBeLessThanOrEqual(124);
+    expect(rig.frame.window.last).toBeGreaterThanOrEqual(152);
+  });
+
+  test("at rest the window grows to a viewport and a half each side, then renders no more", () => {
+    const { rig } = scrolledUp();
+    for (let frame = 0; frame < 40; frame += 1) rig.advance(16);
+    // The view is [4415, 4815): the margin [3815, 5415) holds rows 65 to 93, and rows mounted on the
+    // way here stay within a viewport more (from row 58).
+    expect(rig.frame.window).toEqual({ first: 58, last: 94 });
     const renders = rig.renders;
-    // The window holds half a viewport past each side of the view.
-    rig.scroll(-60);
-    rig.scroll(-60);
+    for (let frame = 0; frame < 10; frame += 1) rig.advance(16);
+    rig.scroll(-30);
     expect(rig.renders).toBe(renders);
-    // 3,600 px more: a few windows, each mounted ahead of the scroll, not one render a tick.
-    for (let step = 0; step < 60; step += 1) rig.scroll(-60);
-    expect(rig.renders).toBeGreaterThan(renders);
-    expect(rig.renders).toBeLessThan(renders + 8);
   });
 
   test("near the first loaded row, older history is asked for once per page", () => {
@@ -380,6 +440,18 @@ describe("a row the reader opens something in", () => {
     const before = rig.screenY("row-97");
     rig.resize("row-97", 400);
     expect(rig.screenY("row-97")).toBe(before);
+  });
+
+  test("a second toggle while a row is held keeps the view where it is", () => {
+    const rig = makeRig({ rows: makeRows(100) });
+    rig.render();
+    rig.engine.holdRow("row-97");
+    rig.resize("row-97", 400);
+    const before = rig.screenY("row-96");
+    // The end is 350 px under the view now: this hold follows nothing.
+    rig.engine.holdRow("row-96");
+    rig.resize("row-99", 60);
+    expect(rig.screenY("row-96")).toBe(before);
   });
 
   test("goes on following when what it opened changed no height", () => {

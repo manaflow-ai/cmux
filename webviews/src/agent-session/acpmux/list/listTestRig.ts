@@ -242,6 +242,10 @@ export function makeRig(given: Partial<ListInput> & { rows: readonly AcpmuxRow[]
     get renders() {
       return renders;
     },
+    /// Animation frames the engine waits for.
+    get pendingFrames() {
+      return frames.size;
+    },
     render,
     /// New rows or a new view, rendered.
     update(change: Partial<Omit<ListInput, "revision">>) {

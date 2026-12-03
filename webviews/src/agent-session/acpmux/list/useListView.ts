@@ -2,6 +2,7 @@
 // bottom stack reaches over it, and the chat's Retry target.
 
 import { useLayoutEffect, useMemo, useState } from "react";
+import { flushSync } from "react-dom";
 import { dockClearSpans, dockClearStops } from "../conversation/dockClear";
 import { type RetryScan, retryScanOf } from "../conversation/turns";
 import type { AcpmuxRow } from "../model";
@@ -16,25 +17,38 @@ let lastBox: ListBox = { height: 600, width: 760, lane: 0, paneWidth: 760 };
 const sameBox = (a: ListBox, b: ListBox) =>
   a.height === b.height && a.width === b.width && a.lane === b.lane && a.paneWidth === b.paneWidth;
 
+/// A size report is drawn in the frame it arrives in: a state update from an observer would render after
+/// that frame's paint, and the rows would sit one frame at the place of the old size (a taller composer
+/// over the last row, a shorter view's end below its foot). An effect's own update is drawn at once already.
+function drawNow(update: () => void, fromObserver: boolean) {
+  if (fromObserver) flushSync(update);
+  else update();
+}
+
 /// The scroller's box, measured before paint and on every resize.
 export function useListBox(ref: React.RefObject<HTMLElement | null>): ListBox {
   const [box, setBox] = useState(() => lastBox);
   useLayoutEffect(() => {
     const node = ref.current;
     if (!node) return;
-    const measure = () => {
+    // This list's own last box: `lastBox` is the last one of any list, and another pane's is no measure
+    // of whether this one changed.
+    let own: ListBox | undefined;
+    const measure = (fromObserver: boolean) => {
       // No layout box at all (a hidden view): keep the last box, or every row would be measured again on show.
       if (node.getClientRects().length === 0 || node.clientHeight <= 0) return;
       const lane = Math.max(0, node.offsetWidth - node.clientWidth);
       const width = node.clientWidth + lane;
       const shell = node.closest<HTMLElement>(".acpmux-shell")?.clientWidth;
       const next = { height: node.clientHeight, width, lane, paneWidth: shell && shell > 0 ? shell : width };
+      const changed = !own || !sameBox(own, next);
+      own = next;
       lastBox = next;
-      setBox((before) => (sameBox(before, next) ? before : next));
+      drawNow(() => setBox((before) => (sameBox(before, next) ? before : next)), fromObserver && changed);
     };
-    measure();
+    measure(false);
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure(true));
     observer.observe(node);
     return () => observer.disconnect();
   }, [ref]);
@@ -56,21 +70,27 @@ export function useListDock(dock: HTMLElement | null | undefined, ref: React.Ref
       setMeasured(NO_DOCK);
       return;
     }
-    const measure = () => {
+    let last = NO_DOCK;
+    const measure = (fromObserver: boolean) => {
       const stack = dock.getBoundingClientRect();
       const box = view.getBoundingClientRect();
       const space = stack.height > 0 ? Math.max(0, Math.min(stack.height, box.bottom - stack.top)) : 0;
       const holes = space > 0 ? dockClearStops(dockClearSpans(dock, box.bottom)) : "";
       const height = Math.max(0, stack.height);
-      setMeasured((before) =>
-        before.space === space && before.height === height && before.holes === holes
-          ? before
-          : { space, height, holes },
+      const changed = last.space !== space || last.height !== height || last.holes !== holes;
+      if (changed) last = { space, height, holes };
+      const next = last;
+      drawNow(
+        () =>
+          setMeasured((before) =>
+            before.space === next.space && before.height === next.height && before.holes === next.holes ? before : next,
+          ),
+        fromObserver && changed,
       );
     };
-    measure();
+    measure(false);
     if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(() => measure(true));
     observer.observe(dock);
     observer.observe(view);
     return () => observer.disconnect();

@@ -18,10 +18,12 @@ import {
 
 /// How near the end a view counts as at the end, in px.
 export const PIN_SLOP = 2;
-/// Viewports mounted past each edge of the view when the window is drawn again.
+/// Viewports past each edge of the view that the mounted window grows to.
 const WINDOW_MARGIN = 1.5;
-/// Viewports past each edge that must stay mounted: nearer than this, the window is drawn again.
-const WINDOW_NEED = 0.5;
+/// Viewports past each edge whose rows mount in the frame that needs them, whatever the step.
+const WINDOW_MUST = 0.5;
+/// Viewports past the wanted window that stay mounted before they are let go.
+const WINDOW_KEEP = 1;
 /// Scroll events of lead mounted ahead of a moving view, and its cap in viewports.
 const LEAD_EVENTS = 8;
 const LEAD_MAX = 4;
@@ -138,10 +140,11 @@ export const rowsAcross = (geometry: LayoutGeometry, from: number, to: number): 
 });
 
 /**
- * The rows to mount for a view at `top` (the geometry's offsets) of `height`. The mounted window
- * holds while it covers the view and half a viewport each side, so most scroll events and most
- * measurements change no mounted row. A moving view (`delta` px per scroll event) mounts further
- * ahead of itself.
+ * The rows to mount for a view at `top` (the geometry's offsets) of `height`, from the rows `mounted`
+ * now. The window grows toward the view and a margin each side (further ahead of a view moving
+ * `delta` px per scroll event) by at most `step` rows a side per call, so one frame never draws a
+ * whole viewport of text. Rows within half a viewport of the view mount at once. Rows far outside
+ * are let go as slowly. The default step is no limit: the whole wanted window.
  */
 export function windowFor(
   geometry: LayoutGeometry,
@@ -149,17 +152,32 @@ export function windowFor(
   height: number,
   mounted?: RowWindow,
   delta = 0,
+  step = Infinity,
 ): RowWindow {
-  if (geometry.count === 0 || height <= 0) return { first: 0, last: 0 };
-  const need = rowsAcross(geometry, top - WINDOW_NEED * height, top + (1 + WINDOW_NEED) * height);
-  if (mounted && mounted.first <= need.first && mounted.last >= need.last && mounted.last <= geometry.count)
-    return mounted;
+  // No rows or no view: the same window object while nothing is mounted, so a caller sees no change.
+  if (geometry.count === 0 || height <= 0)
+    return mounted && mounted.first === 0 && mounted.last === 0 ? mounted : { first: 0, last: 0 };
+  const must = rowsAcross(geometry, top - WINDOW_MUST * height, top + (1 + WINDOW_MUST) * height);
   const lead = Math.min(LEAD_MAX * height, Math.abs(delta) * LEAD_EVENTS);
-  return rowsAcross(
-    geometry,
-    top - WINDOW_MARGIN * height - (delta < 0 ? lead : 0),
-    top + (1 + WINDOW_MARGIN) * height + (delta > 0 ? lead : 0),
-  );
+  const up = delta < 0 ? lead : 0;
+  const down = delta > 0 ? lead : 0;
+  const want = rowsAcross(geometry, top - WINDOW_MARGIN * height - up, top + (1 + WINDOW_MARGIN) * height + down);
+  // Rows that went from the end (a turn taken back) leave the rest of the window mounted.
+  const had = mounted && {
+    first: Math.min(mounted.first, geometry.count),
+    last: Math.min(mounted.last, geometry.count),
+  };
+  // Mounted rows away from the view (a jump) are no start: the window begins again at the view.
+  const apart = !had || had.last <= must.first || had.first >= must.last;
+  let first = apart ? must.first : Math.min(had.first, must.first);
+  let last = apart ? must.last : Math.max(had.last, must.last);
+  if (first > want.first) first = Math.max(want.first, first - step);
+  if (last < want.last) last = Math.min(want.last, last + step);
+  const far = WINDOW_MARGIN + WINDOW_KEEP;
+  const keep = rowsAcross(geometry, top - far * height - up, top + (1 + far) * height + down);
+  if (first < keep.first) first = Math.min(keep.first, first + step);
+  if (last > keep.last) last = Math.max(keep.last, last - step);
+  return mounted && mounted.first === first && mounted.last === last ? mounted : { first, last };
 }
 
 /// The reader's place: a row and how far the view's top lies under that row's top (invariant 2).

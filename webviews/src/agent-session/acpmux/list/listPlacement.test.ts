@@ -21,12 +21,30 @@ describe("windowFor", () => {
     expect(windowFor(flat, 2000, 400)).toEqual({ first: 28, last: 61 });
   });
 
-  test("keeps the mounted window while it covers the view and half a viewport each side", () => {
-    const mounted = windowFor(flat, 2000, 400);
-    // Half a viewport is 200 px: a scroll of up to 400 px either way needs no new row.
-    expect(windowFor(flat, 1650, 400, mounted)).toBe(mounted);
-    expect(windowFor(flat, 2390, 400, mounted)).toBe(mounted);
-    expect(windowFor(flat, 1500, 400, mounted)).not.toBe(mounted);
+  test("with no step, keeps the mounted rows and adds only the ones the view needs at once", () => {
+    const mounted = { first: 36, last: 53 };
+    // View [2000, 2400) and half a viewport each side, [1800, 2600], is rows 36 to 52.
+    expect(windowFor(flat, 2000, 400, mounted, 0, 0)).toBe(mounted);
+    // 300 px up: [1500, 2300] needs rows 30 to 35 too.
+    expect(windowFor(flat, 1700, 400, mounted, 0, 0)).toEqual({ first: 30, last: 53 });
+  });
+
+  test("grows toward the margin by the step a side, then holds", () => {
+    let mounted = windowFor(flat, 2000, 400, undefined, 0, 0);
+    expect(mounted).toEqual({ first: 36, last: 53 });
+    mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
+    expect(mounted).toEqual({ first: 33, last: 56 });
+    for (let frame = 0; frame < 10; frame += 1) mounted = windowFor(flat, 2000, 400, mounted, 0, 3);
+    expect(mounted).toEqual({ first: 28, last: 61 });
+    expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toBe(mounted);
+  });
+
+  test("lets go of rows far from the view by the step, and starts again at the view after a jump", () => {
+    const mounted = { first: 0, last: 61 };
+    // A viewport past the margin stays: [1000, 3400). Rows before 20 go, 3 a call.
+    expect(windowFor(flat, 2000, 400, mounted, 0, 3)).toEqual({ first: 3, last: 61 });
+    // The view jumped away from every mounted row.
+    expect(windowFor(flat, 4000, 400, mounted, 0, 3)).toEqual({ first: 73, last: 96 });
   });
 
   test("a moving view mounts further ahead of itself, never behind", () => {
@@ -42,6 +60,18 @@ describe("windowFor", () => {
   test("mounts nothing for no rows or a view with no height", () => {
     expect(windowFor(geometryFromHeights([]), 0, 400)).toEqual({ first: 0, last: 0 });
     expect(windowFor(flat, 0, 0)).toEqual({ first: 0, last: 0 });
+  });
+
+  test("with nothing to mount and nothing mounted, hands back the same window: no change to draw", () => {
+    const none = windowFor(geometryFromHeights([]), 0, 400);
+    expect(windowFor(geometryFromHeights([]), 0, 400, none)).toBe(none);
+    expect(windowFor(flat, 0, 0, none)).toBe(none);
+  });
+
+  test("a row taken from the end leaves the other mounted rows in place", () => {
+    // 99 rows, the view at the end [4550, 4950): it needs rows 87 to 98, and rows 64 to 86 stay.
+    const shorter = geometryFromHeights(new Float64Array(99).fill(50));
+    expect(windowFor(shorter, 4550, 400, { first: 64, last: 100 }, 0, 0)).toEqual({ first: 64, last: 99 });
   });
 
   test("a mounted window past the rows' end is drawn again", () => {
