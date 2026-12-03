@@ -373,6 +373,22 @@
       ]
     },
     {
+      "id": "composer-draft-scroll-gestures",
+      "title": "A drag through a long composer draft scrolls the draft and keeps the keyboard up; at the draft's top or on a short draft the swipe lowers the keyboard; the back swipe stays off text being edited",
+      "source": ["pr:55894", "pr:52373"],
+      "kit": ["CmuxMobileAgentChatTests/ChatDraftDragClaimTests"],
+      "ui": ["GestureConflictUITests"],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatComposerField.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatDraftDragClaim.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/ChatKeyboardDock.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileAgentChat/AgentChatScreen.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileDesign/NavigationPopExclusion.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileWorkspaces/WorkspaceScreen.swift",
+        "cmux-next-ios/UITests/GestureConflictUITests.swift"
+      ]
+    },
+    {
       "id": "workspace-groups-follow-document",
       "title": "Workspace groups sit in the Workspaces list where the Mac's sidebar document puts them, row for row, with the document's name, color and fold",
       "source": ["pr:73210"],
