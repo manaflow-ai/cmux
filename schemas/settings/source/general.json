@@ -694,30 +694,6 @@
             "type": "CmuxConfigSnapshot",
             "prefixed": true
           }
-        },
-        {
-          "key": "app.menuBarLoad",
-          "note": "Off when unset or invalid. Shows this Mac's processor and memory use beside the menu bar icon, read every 10 seconds while on.",
-          "title": {
-            "key": "settings.app.menuBarLoad",
-            "text": "Show CPU and Memory in Menu Bar"
-          },
-          "kind": "toggle",
-          "default": false,
-          "keywords": [
-            "menu bar",
-            "status item",
-            "menubar",
-            "cpu",
-            "memory",
-            "ram",
-            "load",
-            "usage"
-          ],
-          "swift_owner": {
-            "type": "CmuxConfigSnapshot",
-            "prefixed": true
-          }
         }
       ]
     },

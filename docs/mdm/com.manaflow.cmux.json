@@ -1463,12 +1463,6 @@
       "title" : "Language",
       "type" : "string"
     },
-    "app.menuBarLoad" : {
-      "default" : false,
-      "description" : "Show CPU and Memory in Menu Bar",
-      "title" : "Show CPU and Memory in Menu Bar",
-      "type" : "boolean"
-    },
     "app.quitBehavior" : {
       "default" : "keep",
       "description" : "Terminals run in cmux-tui and keep running after cmux quits unless you end them.",

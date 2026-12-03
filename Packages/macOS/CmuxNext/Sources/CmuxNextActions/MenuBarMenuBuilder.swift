@@ -101,45 +101,12 @@ public import AppKit
         }
     }
 
-    /// A chat row's identifier: ``updateChats(in:state:chatImage:)`` finds the row by its chat.
-    public static func chatRowIdentifier(_ id: String) -> NSUserInterfaceItemIdentifier {
-        NSUserInterfaceItemIdentifier("cmux.menuBar.chat.\(id)")
-    }
-
-    /// Words `row` for `chat`: the name and workspace on top, the agent, state and where under it
-    /// with the time it last changed, the full name as its tooltip.
+    /// Words `row` for `chat`: its name and workspace (Rust's ``MenuBarMenuState/Chat/title``),
+    /// the full chat name as its tooltip.
     static func show(_ chat: MenuBarMenuState.Chat, on row: NSMenuItem, image: NSImage?) {
         row.title = chat.title
-        row.identifier = chatRowIdentifier(chat.id)
         row.image = image
-        let second = [chat.detail, chat.at.map(time)].compactMap { $0 }.joined(separator: " · ")
-        // `subtitle` draws the second line in the menu's secondary style (macOS 14.4 and later); an
-        // older menu keeps the one line and shows the rest in the tooltip.
-        if #available(macOS 14.4, *) { row.subtitle = second.isEmpty ? nil : second }
-        let tip = [chat.name.flatMap { $0.isEmpty ? nil : $0 } ?? chat.title, second].filter { !$0.isEmpty }.joined(separator: "\n")
-        row.toolTip = tip // tooltip-native-allow: an NSMenuItem (commands.item returns one), native to menus
-    }
-
-    /// When a chat last changed, as its row says it: the time today, else the day.
-    static func time(_ date: Date) -> String {
-        Calendar.current.isDateInToday(date) ? date.formatted(date: .omitted, time: .shortened)
-            : date.formatted(.dateTime.month(.abbreviated).day())
-    }
-
-    /// Rewords the open menu's chat rows for `state` (a chat was renamed, changed state or moved
-    /// while the menu is open). Returns false, changing nothing, when the rows would not be the
-    /// same chats in the same places: the caller then refills the menu.
-    @discardableResult
-    public func updateChats(in menu: NSMenu, state: MenuBarMenuState, chatImage: (MenuBarMenuState.Chat) -> NSImage? = { _ in nil }) -> Bool {
-        let chats = spec.items(for: state, isBound: { registry.action(for: $0) != nil }).compactMap { item -> MenuBarMenuState.Chat? in
-            if case .chat(let chat) = item { chat } else { nil }
-        }
-        let rows = menu.items.filter { $0.identifier?.rawValue.hasPrefix("cmux.menuBar.chat.") == true }
-        guard rows.map(\.identifier) == chats.map({ Self.chatRowIdentifier($0.id) }) else { return false }
-        for (row, chat) in zip(rows, chats) {
-            Self.show(chat, on: row, image: chatImage(chat))
-        }
-        return true
+        row.toolTip = chat.name.flatMap { $0.isEmpty ? nil : $0 } ?? chat.title // tooltip-native-allow: an NSMenuItem (commands.item returns one), native to menus
     }
 
     /// Open cmux shows Show/Hide All Windows' system-wide key, as Raycast's Open Raycast shows ⌥Space.

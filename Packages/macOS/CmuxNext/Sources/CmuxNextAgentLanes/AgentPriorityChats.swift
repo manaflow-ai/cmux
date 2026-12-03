@@ -182,15 +182,10 @@ public final class AgentPriorityChats {
         AgentPriorityRanking.running(indexed(\.working), marks: marks.state, now: now)
     }
 
-    /// The menu bar's chats: ``unread(now:)``, or for its Active list the chats that wait on the
-    /// person (``needingInput(now:)``) and those that run (``running(now:)``), each once. Each
-    /// carries the sidebar's title and harness, its workspace's name (`workspaceName`, by
-    /// workspace id), its folder, state and machine, and when it last changed; Rust words the
-    /// rows and sorts them newest first (cmux-action-catalog `chat_rows`).
+    /// ``unread(now:)`` and ``running(now:)`` as the menu bar's rows: the sidebar's title and
+    /// harness, the chat's workspace by name (`workspaceName`, by workspace id) and its folder.
     public func menuBarChats(running: Bool, workspaceName: (String) -> String? = { _ in nil }) -> [MenuBarMenuState.Chat] {
-        var seen = Set<String>()
-        let lanes = running ? (needingInput() + self.running()).filter { seen.insert($0.id).inserted } : unread()
-        return lanes.map { menuBarChat($0, workspaceName: workspaceName) }
+        (running ? self.running() : unread()).map { menuBarChat($0, workspaceName: workspaceName) }
     }
 
     /// ``menuBarChats(running:workspaceName:)`` with each chat's workspace named as `store`'s
@@ -202,9 +197,7 @@ public final class AgentPriorityChats {
     /// One lane as a menu bar chat (``menuBarChats(running:workspaceName:)``).
     public func menuBarChat(_ lane: AgentActivityLane, workspaceName: (String) -> String?) -> MenuBarMenuState.Chat {
         MenuBarMenuState.Chat(id: lane.id, title: lane.title, harness: lane.harness,
-                              harnessName: lane.harness.flatMap { harness in AgentBrandCatalog.agents.first { $0.id == harness.lowercased() }?.name },
-                              workspace: lane.workspaceID.flatMap(workspaceName), project: lane.project, state: lane.state.rawValue,
-                              machine: lane.peer.map { machines.peer($0) ?? $0 }, at: lane.updatedAt ?? lane.since)
+                              workspace: lane.workspaceID.flatMap(workspaceName), project: lane.project)
     }
 
     /// A menu bar chat row's harness mark (the sidebar's), the sidebar's person mark for an unknown harness.

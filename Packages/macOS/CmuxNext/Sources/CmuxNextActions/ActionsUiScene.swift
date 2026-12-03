@@ -132,22 +132,7 @@ final class MenuSheetView: NSView {
         title.textColor = enabled ? .labelColor : .tertiaryLabelColor
         title.lineBreakMode = .byTruncatingTail
         title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        let subtitle = Self.subtitle(item)
-        if let subtitle {
-            // A row with a second line (a chat's agent, state and place), as the menu draws `subtitle`.
-            let second = NSTextField(labelWithString: subtitle)
-            second.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
-            second.textColor = .secondaryLabelColor
-            second.lineBreakMode = .byTruncatingTail
-            second.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-            let lines = NSStackView(views: [title, second])
-            lines.orientation = .vertical
-            lines.alignment = .leading
-            lines.spacing = 1
-            row.addArrangedSubview(lines)
-        } else {
-            row.addArrangedSubview(title)
-        }
+        row.addArrangedSubview(title)
         let spacer = NSView()
         spacer.setContentHuggingPriority(.init(1), for: .horizontal)
         row.addArrangedSubview(spacer)
@@ -158,13 +143,7 @@ final class MenuSheetView: NSView {
             key.textColor = .tertiaryLabelColor
             row.addArrangedSubview(key)
         }
-        return padded(row, height: subtitle == nil ? rowHeight : rowHeight + 16)
-    }
-
-    /// The row's second line, nil without one (or before macOS 14.4, which has no menu subtitles).
-    private static func subtitle(_ item: NSMenuItem) -> String? {
-        guard #available(macOS 14.4, *), let text = item.subtitle, !text.isEmpty else { return nil }
-        return text
+        return padded(row, height: rowHeight)
     }
 
     private static func padded(_ view: NSView, height: CGFloat) -> NSView {

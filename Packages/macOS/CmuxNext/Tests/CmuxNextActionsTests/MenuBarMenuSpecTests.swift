@@ -309,72 +309,40 @@ struct MenuBarMenuSpecTests {
 }
 
 /// The chat rows (Leo, 2026-12-01: "we need to be able to actually surface the names of the chats
-/// and/or workspaces"): the fields the app sends Rust, the row's second line and tooltip, and a
-/// chat renamed while the menu is open. What Rust words is checked in cmux-action-catalog's
-/// `status_menus` tests (names, fallbacks, middle truncation, 0, 1 and 50 chats).
+/// and/or workspaces"): the fields the app sends Rust and the row's title and tooltip. What Rust
+/// words is checked in cmux-action-catalog's `status_menus` tests (names, fallbacks, middle truncation).
 @MainActor
 struct MenuBarChatRowTests {
-    /// Every field of a chat reaches Rust; an unset one is left out.
+    /// A chat's name, workspace and folder reach Rust; an unset one is left out.
     @Test func chatFieldsReachRust() throws {
-        let at = Date(timeIntervalSince1970: 1_700_000_000)
-        let chat = MenuBarMenuState.Chat(id: "c1", title: "fix-login", harness: "claude", harnessName: "Claude Code",
-                                         workspace: "acme-web", project: "cmux", state: "input", machine: "studio", cloud: true, at: at)
+        let chat = MenuBarMenuState.Chat(id: "c1", title: "fix-login", harness: "claude", workspace: "acme-web", project: "cmux")
         let json = MenuBarMenuState(running: .init([chat])).json
         let running = try #require(json["running"] as? [String: Any])
         let sent = try #require((running["shown"] as? [[String: Any]])?.first)
         #expect(sent["title"] as? String == "fix-login")
         #expect(sent["workspace"] as? String == "acme-web")
-        #expect(sent["harnessName"] as? String == "Claude Code")
         #expect(sent["project"] as? String == "cmux")
-        #expect(sent["state"] as? String == "input")
-        #expect(sent["machine"] as? String == "studio")
-        #expect(sent["cloud"] as? Bool == true)
-        #expect(sent["at"] as? Double == 1_700_000_000)
+        #expect(sent["harness"] as? String == "claude")
         let bare = try #require(((MenuBarMenuState(unread: .init([.init(id: "c2", title: "")])).json["unread"] as? [String: Any])?["shown"]
                 as? [[String: Any]])?.first)
-        #expect(Set(bare.keys) == ["id", "title"], "no workspace, state or place is sent as empty")
+        #expect(Set(bare.keys) == ["id", "title"], "no workspace or folder is sent as empty")
     }
 
-    /// A row shows its name and workspace, then the agent, state and place with the time it
-    /// changed; the tooltip holds the whole name. A row with nothing more keeps one line.
-    @Test func rowShowsItsSecondLineAndWholeName() {
+    /// Rust's row reaches the menu: the title names the chat and its workspace, the tooltip holds
+    /// the whole name; a row without a name of its own keeps its title as the tooltip.
+    @Test func rowShowsNameAndWorkspace() throws {
+        let item = try #require(MenuBarMenuSpec.Item(row: ["chat": ["id": "c1", "title": "fix-the-login-r…-retry · acme-web",
+                                                                     "name": "fix-the-login-redirect-loop-retry", "harness": "claude"]]))
+        guard case .chat(let chat) = item else { Issue.record("not a chat row: \(item)"); return }
+        #expect(chat.name == "fix-the-login-redirect-loop-retry")
         let row = NSMenuItem()
-        let today = Date()
-        MenuBarMenuBuilder.show(.init(id: "c1", title: "fix-the-login-r…-retry · acme-web", at: today,
-                                      detail: "Claude Code · Waiting on you · This Mac", name: "fix-the-login-redirect-loop-retry"),
-                                on: row, image: nil)
-        let time = MenuBarMenuBuilder.time(today)
+        MenuBarMenuBuilder.show(chat, on: row, image: nil)
         #expect(row.title == "fix-the-login-r…-retry · acme-web")
-        #expect(row.identifier == MenuBarMenuBuilder.chatRowIdentifier("c1"))
-        if #available(macOS 14.4, *) { #expect(row.subtitle == "Claude Code · Waiting on you · This Mac · \(time)") }
-        #expect(row.toolTip == "fix-the-login-redirect-loop-retry\nClaude Code · Waiting on you · This Mac · \(time)")
+        #expect(row.toolTip == "fix-the-login-redirect-loop-retry")
 
         let plain = NSMenuItem()
-        MenuBarMenuBuilder.show(.init(id: "c2", title: "acme-web"), on: plain, image: nil)
-        if #available(macOS 14.4, *) { #expect(plain.subtitle == nil) }
+        MenuBarMenuBuilder.show(.init(id: "c2", title: "acme-web", name: ""), on: plain, image: nil)
+        #expect(plain.title == "acme-web")
         #expect(plain.toolTip == "acme-web")
-    }
-
-    /// A chat renamed while the menu is open: its row is reworded in place and no other row moves;
-    /// a different set of chats asks for a refill instead.
-    @Test func chatRenamedWhileTheMenuIsOpen() throws {
-        let registry = ActionRegistry.standard()
-        registry.bind("quit") {}
-        let builder = MenuBarMenuBuilder(registry: registry)
-        let menu = NSMenu()
-        let before = MenuBarMenuState(unread: .init([.init(id: "a", title: "first name"), .init(id: "b", title: "other")]))
-        builder.fill(menu, state: before, commands: MenuBarCommandTarget { _ in })
-        let rowsBefore = menu.items.map(\.identifier)
-        let a = try #require(menu.items.first { $0.identifier == MenuBarMenuBuilder.chatRowIdentifier("a") })
-        #expect(a.title == "first name")
-
-        let renamed = MenuBarMenuState(unread: .init([.init(id: "a", title: "second name"), .init(id: "b", title: "other")]))
-        #expect(builder.updateChats(in: menu, state: renamed))
-        #expect(a.title == "second name", "the same row, reworded")
-        #expect(menu.items.map(\.identifier) == rowsBefore, "no row moves")
-
-        let different = MenuBarMenuState(unread: .init([.init(id: "c", title: "new chat")]))
-        #expect(!builder.updateChats(in: menu, state: different), "other chats: the caller refills")
-        #expect(a.title == "second name", "a refused update changes nothing")
     }
 }

@@ -2,7 +2,7 @@ public import AppKit
 public import CmuxNextActions
 
 /// What the menu bar item reads from the App each time its menu opens (``MenuBarExtra``): Computer
-/// Use, the Unread and Active chats, the account, the agents, the updater and the global key
+/// Use, the Unread and Running chats, the account, the agents, the updater and the global key
 /// setting. Read only on open, so the item costs nothing while the menu is closed.
 @MainActor
 public protocol MenuBarExtraHost: AnyObject {
@@ -27,8 +27,7 @@ public protocol MenuBarExtraHost: AnyObject {
     var menuBarComputerUseSessions: [MenuBarMenuState.ComputerUse.Session] { get }
     /// The agent chats with a result nobody has read, newest first, from the unread index.
     var menuBarUnread: [MenuBarMenuState.Chat] { get }
-    /// The agent chats waiting on the person or running a turn (the Active list), from the
-    /// waiting and working indexes; Rust puts the newest first.
+    /// The agent chats running a turn, newest first, from the working index.
     var menuBarRunning: [MenuBarMenuState.Chat] { get }
     /// A chat row's harness mark at menu row size.
     func menuBarChatImage(_ chat: MenuBarMenuState.Chat) -> NSImage?

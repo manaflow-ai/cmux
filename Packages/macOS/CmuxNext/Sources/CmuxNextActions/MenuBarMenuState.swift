@@ -1,7 +1,5 @@
-public import Foundation
-
 /// What the menu bar menu shows besides its fixed rows, read each time it opens: Computer Use,
-/// the Unread and Active chats, who is signed in, whether cmux keeps the Mac awake, how many
+/// the Unread and Running chats, who is signed in, whether cmux keeps the Mac awake, how many
 /// agents work or wait, and whether a downloaded update waits.
 ///
 /// The App fills it from Cloud auth, the daemon store and the updater (`MenuBarExtraHost`); tests
@@ -32,50 +30,31 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
         }
     }
 
-    /// One agent chat in the Unread or Active list (Leo, 2026-12-01: "we need to be able to
+    /// One agent chat in the Unread or Running list (Leo, 2026-12-01: "we need to be able to
     /// actually surface the names of the chats and/or workspaces"). The app fills the chat's own
-    /// fields; Rust (cmux-action-catalog `chat_rows`) words the row from them: its first line (the
-    /// name and workspace, ``title`` on a row), its second (``detail``) and the full name (``name``).
+    /// fields; Rust (cmux-action-catalog `chat_rows`) words the row from them: its name and
+    /// workspace (``title`` on a row) and the full name (``name``, the row's tooltip).
     public struct Chat: Sendable, Hashable {
         /// The acpmux session id; a click opens the chat in its workspace.
         public var id: String
-        /// The chat's title, as the sidebar names it; on a row, the row's first line.
+        /// The chat's title, as the sidebar names it; on a row, its name and workspace.
         public var title: String
         /// The harness id (`claude-code`, `codex`), whose mark the row shows; nil draws the fallback.
         public var harness: String?
-        /// The agent's display name ("Claude Code"), nil when the brand catalog has none.
-        public var harnessName: String?
         /// The workspace the chat is in, by its sidebar name; nil when it is in none.
         public var workspace: String?
         /// The chat's folder name, what the row names when the chat has no name and no workspace.
         public var project: String?
-        /// acpmux's lane state: `working`, `input`, `idle`, `failed` or `lost`.
-        public var state: String?
-        /// The other machine it runs on, by its sidebar name; nil on this Mac.
-        public var machine: String?
-        /// It runs in cmux Cloud.
-        public var cloud: Bool
-        /// When it last changed.
-        public var at: Date?
-        /// A row's second line: the agent, the state and where it runs (from Rust).
-        public var detail: String?
         /// A row's full chat name, for its tooltip (from Rust).
         public var name: String?
 
-        public init(id: String, title: String, harness: String? = nil, harnessName: String? = nil, workspace: String? = nil,
-                    project: String? = nil, state: String? = nil, machine: String? = nil, cloud: Bool = false, at: Date? = nil,
-                    detail: String? = nil, name: String? = nil) {
+        public init(id: String, title: String, harness: String? = nil, workspace: String? = nil, project: String? = nil,
+                    name: String? = nil) {
             self.id = id
             self.title = title
             self.harness = harness
-            self.harnessName = harnessName
             self.workspace = workspace
             self.project = project
-            self.state = state
-            self.machine = machine
-            self.cloud = cloud
-            self.at = at
-            self.detail = detail
             self.name = name
         }
     }
@@ -91,8 +70,7 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
             self.more = more
         }
 
-        /// The first `limit` of `chats` and the count of the rest. Rust sorts a list newest first
-        /// before it caps it again, so a list sent whole (`limit: .max`) shows its newest.
+        /// The first `limit` of `chats` and the count of the rest.
         public init(_ chats: [Chat], limit: Int = MenuBarMenuSpec.chatLimit) {
             self.init(shown: Array(chats.prefix(limit)), more: max(0, chats.count - limit))
         }
@@ -164,7 +142,7 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
     public var keepingAwake: KeepingAwake?
     /// The agent chats with a result nobody has read, newest first.
     public var unread: Chats
-    /// The agent chats waiting on the person or running a turn (the Active list), newest first.
+    /// The agent chats running a turn, newest first.
     public var running: Chats
     /// Nil when signed out: the menu offers Sign In instead.
     public var account: Account?
@@ -187,7 +165,7 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
     ///   - showsGlobalKey: Open cmux shows the system-wide key.
     ///   - computerUse: Computer Use's row, nil for none.
     ///   - unread: The Unread list; empty hides the section.
-    ///   - running: The Active list (waiting or running); empty hides the section.
+    ///   - running: The Running list; empty hides the section.
     ///   - keepingAwake: cmux keeps the Mac awake; nil hides the line.
     ///   - signInBackend: What Sign In signs in to, shown under it while signed out; nil hides it.
     public init(account: Account? = nil, agentsWorking: Int = 0, agentsNeedingInput: Int = 0,
@@ -204,21 +182,5 @@ public nonisolated struct MenuBarMenuState: Sendable, Hashable {
         self.agentsNeedingInput = agentsNeedingInput
         self.updateReady = updateReady
         self.showsGlobalKey = showsGlobalKey
-    }
-}
-
-/// This Mac's numbers the compact load beside the menu bar icon shows (`app.menuBarLoad`): the
-/// 1-minute load average, the cores it is judged against and the share of memory available.
-/// Rust words them (``MenuBarMenuSpec/loadTitle(_:)``).
-public nonisolated struct MenuBarLoadSample: Sendable, Hashable {
-    public var load1: Double
-    public var cores: Int
-    /// 0 to 1; nil when the system does not say.
-    public var availableRAM: Double?
-
-    public init(load1: Double, cores: Int, availableRAM: Double?) {
-        self.load1 = load1
-        self.cores = cores
-        self.availableRAM = availableRAM
     }
 }

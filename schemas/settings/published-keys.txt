@@ -179,7 +179,6 @@ app.hideDockIconWithoutWindows
 app.internalDeveloperMode
 app.keyStyle
 app.language
-app.menuBarLoad
 app.quitBehavior
 app.sendAnonymousTelemetry
 app.shortcutLayout

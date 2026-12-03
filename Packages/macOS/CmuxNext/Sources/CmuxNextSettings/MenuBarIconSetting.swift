@@ -15,13 +15,3 @@ nonisolated extension CmuxConfigSnapshot {
         return [SettingsDiagnostic(kind: .invalidValue, path: showMenuBarIconPath.joined(separator: "."), message: "expected true or false")]
     }
 }
-
-/// `app.menuBarLoad`: this Mac's processor and memory use beside the menu bar icon ("42% CPU · 71%
-/// Mem", ``MenuBarExtra/showsLoad``). Off when unset or invalid: a readout nobody asked for stays
-/// off until the person turns it on.
-nonisolated extension CmuxConfigSnapshot {
-    /// `app.menuBarLoad`.
-    public var menuBarLoad: Bool {
-        root.value(at: Self.menuBarLoadPath)?.boolValue ?? Self.menuBarLoadDefault
-    }
-}

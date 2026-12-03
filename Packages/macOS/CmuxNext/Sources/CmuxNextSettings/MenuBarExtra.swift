@@ -5,14 +5,14 @@ import CmuxNextDesign
 
 /// The cmux item in the macOS menu bar (`app.showMenuBarIcon`, on by default; user 2026-10-27,
 /// after Raycast's): a template cmux icon, with a dot while an agent acts through Computer Use
-/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows the Unread and Active chats
-/// (each by its name and workspace), opens cmux, shows the account and the agents that work or wait,
-/// and offers help, cmux's community, updates, logs and Quit. Active Computer Use controls live
-/// exclusively in the dedicated ``ComputerUseStatusItem`` so Computer Use never appears in two menu
-/// bars at once. Every fixed row runs a registry action.
+/// (``computerUseActive``), whose menu (``MenuBarMenuSpec``) shows the Unread and Running chats,
+/// opens cmux, shows the account and the agents that work or wait, and offers help, cmux's
+/// community, updates, logs and Quit. Active Computer Use controls live exclusively in the
+/// dedicated ``ComputerUseStatusItem`` so Computer Use never appears in two menu bars at once.
+/// Every fixed row runs a registry action.
 ///
 /// The menu is built as it opens (`menuNeedsUpdate`) from ``MenuBarExtraHost``, so nothing is read
-/// or observed while it is closed; while open, its chat rows follow the chats. The App's services own one; it shows while the setting is on.
+/// or observed while it is closed. The App's services own one; it shows while the setting is on.
 /// Background mode (``BackgroundActivation``) uses this item instead of adding a second one.
 @MainActor
 public final class MenuBarExtra: NSObject, NSMenuDelegate {
@@ -27,13 +27,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
     private var following: Task<Void, Never>?
     /// The chat rows' target (a row holds it weakly).
     private lazy var commands = MenuBarCommandTarget { [weak self] command in self?.run(command) }
-    /// The open menu (its chat rows follow the chats), nil while closed.
-    private weak var openMenu: NSMenu?
-    /// Follows the chats while the menu is open (``followChats(in:)``), so a chat renamed,
-    /// answered or finished while the menu shows reads right at once; nil while it is closed.
-    private var chatFollowing: Task<Void, Never>?
-    /// The compact load beside the icon (`app.menuBarLoad`).
-    private let load = MenuBarLoadReadout()
     /// An agent acts through Computer Use now (it acted within the last 2 s): the icon shows its dot.
     /// Set by the App from the daemon's `computer-use-activity`; swapping the image is the whole cost.
     public var computerUseActive = false {
@@ -119,32 +112,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
                 background?.menuBarItemDidChange()
             }
         }
-        followingLoad?.cancel()
-        // task-owner: replaced by the next follow; ends with this item (the App's services)
-        followingLoad = Task { [weak self, weak settings] in
-            guard let settings else { return }
-            await settings.waitForLoad(atLeast: 1)
-            for await on in ObservationStream({ settings.snapshot.menuBarLoad }) {
-                guard let self else { return }
-                self.showsLoad = on
-            }
-        }
-    }
-
-    private var followingLoad: Task<Void, Never>?
-
-    /// The compact load beside the icon (`app.menuBarLoad`, off by default): this Mac's processor
-    /// and memory use, read every ``MenuBarLoadReadout/interval`` while it is on and the item shows.
-    public var showsLoad = false {
-        didSet {
-            guard showsLoad != oldValue else { return }
-            syncLoad()
-        }
-    }
-
-    /// Starts or stops the readout for ``showsLoad`` and whether the item shows.
-    private func syncLoad() {
-        load.follow(showsLoad ? item?.button : nil)
     }
 
     /// Puts the item in the menu bar or takes it out (idempotent).
@@ -164,13 +131,11 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         item = statusItem
-        syncLoad()
     }
 
     private func hide() {
         if let item { NSStatusBar.system.removeStatusItem(item) }
         item = nil
-        syncLoad()
     }
 
     /// The menu is about to open: its rows for the state now.
@@ -179,43 +144,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         MenuBarMenuBuilder(registry: registry).fill(menu, state: state, avatar: host?.menuBarAvatar, commands: commands,
                                                     chatImage: { [weak host] in host?.menuBarChatImage($0) },
                                                     extensionRows: host?.menuBarExtensionRows() ?? [])
-    }
-
-    public func menuWillOpen(_ menu: NSMenu) {
-        openMenu = menu
-        followChats(in: menu)
-    }
-
-    public func menuDidClose(_ menu: NSMenu) {
-        openMenu = nil
-        chatFollowing?.cancel()
-        chatFollowing = nil
-    }
-
-    /// While `menu` is open, a change to its chats (a rename, a new state, a chat that starts or
-    /// stops waiting) rewords their rows in place, or refills the menu when the rows are no longer
-    /// the same chats. Event-driven: Observation of the lane stores the host reads, nothing polls.
-    private func followChats(in menu: NSMenu) {
-        chatFollowing?.cancel()
-        // task-owner: the open menu; cancelled in menuDidClose (and by the next open)
-        chatFollowing = Task { [weak self, weak menu] in
-            var shown: [[MenuBarMenuState.Chat]]?
-            for await chats in ObservationStream({ [weak self] in self?.chatLists() ?? [] }) {
-                guard let self, let menu, openMenu === menu else { return }
-                defer { shown = chats }
-                guard let shown, shown != chats else { continue }
-                let builder = MenuBarMenuBuilder(registry: registry)
-                if !builder.updateChats(in: menu, state: state(), chatImage: { [weak host] in host?.menuBarChatImage($0) }) {
-                    menuNeedsUpdate(menu)
-                }
-            }
-        }
-    }
-
-    /// The Unread and Active chats as the host has them now (what ``followChats(in:)`` watches).
-    private func chatLists() -> [[MenuBarMenuState.Chat]] {
-        guard let host else { return [] }
-        return [host.menuBarUnread, host.menuBarRunning]
     }
 
     /// A chat row opens its chat in front; the Computer Use item's rows (``ComputerUseStatusItem``) run here too.
@@ -240,9 +168,6 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
         }
     }
 
-    /// The most chats of one list the menu sends Rust, which shows the newest ``MenuBarMenuSpec/chatLimit``.
-    public static let listLimit = 100
-
     /// What the menu shows now (also what a test or the CLI's dump would read).
     public func state() -> MenuBarMenuState {
         guard let host else { return MenuBarMenuState() }
@@ -250,8 +175,7 @@ public final class MenuBarExtra: NSObject, NSMenuDelegate {
                                 agentsNeedingInput: host.menuBarAgentsNeedingInput, updateReady: host.menuBarUpdateReady,
                                 showsGlobalKey: host.menuBarShowsGlobalKey,
                                 computerUse: nil,
-                                // Whole lists (up to `listLimit`): Rust sorts each newest first, then caps it.
-                                unread: .init(host.menuBarUnread, limit: Self.listLimit), running: .init(host.menuBarRunning, limit: Self.listLimit),
+                                unread: .init(host.menuBarUnread), running: .init(host.menuBarRunning),
                                 keepingAwake: keepingAwake, signInBackend: host.menuBarSignInBackend)
     }
 }
