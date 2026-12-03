@@ -767,6 +767,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
                     #endif
                     self.applyScheduled = true
                     self.applyPending()
+                    // A page request skipped while this batch ran goes now.
+                    self.checkEdgePages()
                 }
             }
         }
@@ -2262,14 +2264,42 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
             if cell.shownRead != item.isRead { cell.redraw(item) }
             if CACurrentMediaTime() - cell.timeDrawnAt > 30 { cell.refreshTime() }
         }
-        // Near the end: the events that left memory come back from disk before the person gets there.
-        if indexPath.section != 0, store.olderOnDisk > 0,
-           indexPath.row >= tableView.numberOfRows(inSection: indexPath.section) - Self.loadOlderLead {
-            store.loadOlder()
-        }
+        // Near either edge: the events that left memory come back from disk before the person gets there.
+        if indexPath.section != 0 { requestEdgePages(top: indexPath.row, end: indexPath.row) }
         #if DEBUG
         if FeedCellTiming.enabled { FeedCellTiming.logger.notice("FEEDCELL willDisplay \(indexPath.row, privacy: .public) y=\(Int(tableView.contentOffset.y), privacy: .public)") }
         #endif
+    }
+
+    /// Near the end, the next older page of spilled events; near the top while newer events wait on
+    /// disk (the reader went deep, MEM-CAP), the next newer page, which lands above the reader while
+    /// their row stays put (the apply keeps the anchor off the top). Only while the list shows what
+    /// the store holds now: a page that landed and has not shown yet, or one held for rest, would let
+    /// each new edge row slide the window another page, past the rows the reader is on.
+    private func requestEdgePages(top: Int, end: Int) {
+        guard let view = collectionView, view.numberOfSections > 1, store.olderOnDisk > 0 || store.newerOnDisk > 0 else { return }
+        let rows = view.numberOfRows(inSection: 1)
+        // A page that grows the window without sliding it moves nothing above the reader: it loads
+        // during a fling too, as before the cap.
+        if end >= rows - Self.loadOlderLead, store.olderOnDisk > 0, store.olderPageFits {
+            store.loadOlder()
+            return
+        }
+        guard !heldUntilRest, !applyScheduled, !batchInFlight, latest.first?.id == store.visibleItems.first?.id,
+              latest.last?.id == store.visibleItems.last?.id else { return }
+        // A list where one screen can reach both edges' triggers (few rows: folded, filtered) reads
+        // back up to the store's cap and stops; sliding there would read back and forth between them.
+        let short = rows < 2 * Self.loadOlderLead + (view.indexPathsForVisibleRows?.count ?? 0) + 1
+        if end >= rows - Self.loadOlderLead, store.olderOnDisk > 0 { store.loadOlder(slides: !short) }
+        if top < Self.loadOlderLead, !short, store.newerOnDisk > 0 { store.loadNewer() }
+    }
+
+    /// At rest: the edges are checked again (a request skipped while the list was behind the store).
+    private func checkEdgePages() {
+        guard let view = collectionView, !isMoving(view) else { return }
+        let rows = (view.indexPathsForVisibleRows ?? []).filter { $0.section == 1 }.map(\.row)
+        guard let low = rows.min(), let high = rows.max() else { return }
+        requestEdgePages(top: low, end: high)
     }
 
     // MARK: Scrolling
@@ -2279,7 +2309,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         FeedShiftProbe.shared.scrolled(scrollView)
         #endif
         if !restoringOffset { lastMotion = CACurrentMediaTime() }
-        // Back at the top: what scrolling brought back from disk goes back there.
+        // Back at the top: what scrolling brought back from disk goes back there, and with newer
+        // events on disk the Feed shows its newest again (`FeedStore.restoreWindow`).
         if syncAtTop(), !scrollView.isTracking { store.restoreWindow() }
         #if DEBUG
         // A jump moves only toward the top: a step away from it is something else moving the list.
@@ -2390,6 +2421,9 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         releasing = true
         applyHeldHeights()
         releasing = false
+        // Every way to rest ends here (the end callbacks and the rest timer): the edges are checked
+        // again, for a page request skipped while the list was behind the store.
+        defer { checkEdgePages() }
         guard heldUntilRest else { return }
         trace("released at rest")
         dropHold()

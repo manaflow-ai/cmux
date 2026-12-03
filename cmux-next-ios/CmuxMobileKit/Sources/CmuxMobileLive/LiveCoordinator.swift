@@ -855,6 +855,9 @@ public final class LiveCoordinator {
         guard let pending = feedSaveTask else { return }
         pending.cancel()
         feedSaveTask = nil
+        // While the reader is deep in history the Feed's rows are old ones (its newest wait on disk,
+        // MEM-CAP): the archive keeps the last save from the top until the Feed is back there.
+        guard feedStore.newerOnDisk == 0 else { return }
         feedArchive?.saveInBackground(feedStore.items)
     }
 
