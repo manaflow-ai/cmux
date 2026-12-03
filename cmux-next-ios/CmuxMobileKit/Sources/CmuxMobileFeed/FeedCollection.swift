@@ -417,6 +417,7 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
         followMinuteClock()
         #if DEBUG
         if FeedStressRig.shared.config.autoscrollPasses != nil { FeedScreenRig.scroller.attach(view) }
+        if FeedReturnProbe.nonce != nil { FeedReturnProbe.attach(self) }
         #endif
         return view
     }
