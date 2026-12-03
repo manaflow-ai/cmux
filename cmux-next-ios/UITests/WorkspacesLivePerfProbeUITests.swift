@@ -14,6 +14,8 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
     /// (d): each window-move edit alternates diff and reload (`CMUX_MOBILE_PL_RELOAD_AB=1`), same run.
     @MainActor func testWs2000ReloadAB() { run(count: 2000, liveHz: 0, name: "ws-2000-ab", reloadAB: true) }
     @MainActor func testWs10000ReloadAB() { run(count: 10000, liveHz: 0, name: "ws-10000-ab", passes: 1, speed: 8000, seconds: 75, reloadAB: true) }
+    /// One pass down and up at listperf's default speed, the up pass waiting at the window's top.
+    @MainActor func testWs2000ReadAhead() { run(count: 2000, liveHz: 0, name: "ws-2000-ra", passes: 1, seconds: 100, reloadAB: true) }
     @MainActor func testWs500Live8ReloadAB() { run(count: 500, liveHz: 8, name: "ws-500-live8-ab", reloadAB: true) }
 
     @MainActor private func run(count: Int, liveHz: Int, name: String, passes: Int = 6, speed: Int? = nil, seconds: TimeInterval = 22, reloadAB: Bool = false) {
@@ -26,6 +28,8 @@ final class WorkspacesLivePerfProbeUITests: XCTestCase {
         app.launchEnvironment["CMUX_MOBILE_LIST_PASSES"] = "\(passes)"
         if let speed { app.launchEnvironment["CMUX_MOBILE_LIST_SPEED"] = "\(speed)" }
         if reloadAB { app.launchEnvironment["CMUX_MOBILE_PL_RELOAD_AB"] = "1" }
+        // The up pass waits at the window's top for the rows read back (the rig's top wait).
+        app.launchEnvironment["CMUX_MOBILE_LIST_TOP_WAIT"] = "1"
         app.launchArguments += ["-cmuxMobile.setupComplete", "YES", "-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore"]
         app.launch()
         let choose = app.scrollViews["setup.teams.choose"]

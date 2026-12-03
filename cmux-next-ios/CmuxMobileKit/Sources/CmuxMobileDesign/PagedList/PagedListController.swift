@@ -207,6 +207,35 @@ enum PagedListEnd: Sendable {
 /// and measured on its way into view, a reconfigure, a text-size change. UIKit's own layout moves
 /// the rows under the reader by the difference (the "jump while scrolling up" every chat list has).
 /// PROBE: calls and time of the layout's per-item work, by name (an edit reads them around its pass).
+/// PROBE: a windowed model's disk reads: how far ahead of the reader each is issued (rows shown
+/// between the reader and that edge), how long it takes, and how far the reader still was when it landed.
+@MainActor enum PLProbeRead {
+    static var stats: [String: (n: Int, sum: Double, min: Double, max: Double)] = [:]
+    static func now() -> Double { CACurrentMediaTime() }
+    static func add(_ key: String, _ value: Double) {
+        var s = stats[key] ?? (0, 0, .infinity, -.infinity)
+        s.n += 1; s.sum += value; s.min = Swift.min(s.min, value); s.max = Swift.max(s.max, value)
+        stats[key] = s
+    }
+    static func issued(newer: Bool, rows: Int, lead: Int) {
+        let side = newer ? "N" : "O"
+        add("rd\(side).lead", Double(lead))
+        add("rd\(side).rows", Double(rows))
+    }
+    static func landed(newer: Bool, ms: Double, leadLeft: Int) {
+        let side = newer ? "N" : "O"
+        add("rd\(side).ms", ms)
+        add("rd\(side).leftAtLand", Double(leadLeft))
+        if leadLeft <= 0 { add("rd\(side).late", 1) }
+    }
+    static var line: String {
+        stats.keys.sorted().map { key in
+            let s = stats[key]!
+            return "\(key)=n\(s.n)/avg\(String(format: "%.0f", s.sum / Double(max(s.n, 1))))/min\(String(format: "%.0f", s.min))/max\(String(format: "%.0f", s.max))"
+        }.joined(separator: " ")
+    }
+}
+
 @MainActor enum PLProbeL {
     static var counts: [String: Int] = [:]
     static var ms: [String: Double] = [:]
@@ -1214,7 +1243,7 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
                 probeLast = now
                 let line = probeCounts.keys.sorted().map { "\($0)=\(probeCounts[$0]!)/\(String(format: "%.1f", probeMs[$0]!))ms" }.joined(separator: " ")
                 let elapsed = now - (probeStart ?? now)
-                let text = "FRAMELOG PLPROBE t=\(String(format: "%.1f", elapsed)) rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) resized=\(resizedValueApplies) heldAbove=\(heldArrivalsAbove) measures=\(rowMeasures) shapeHits=\(shapeHits) \(line)"
+                let text = "FRAMELOG PLPROBE t=\(String(format: "%.1f", elapsed)) rows=\(order.count) rested=\(restedReorders) full=\(fullApplies) edits=\(membershipApplies) restores=\(restores) resized=\(resizedValueApplies) heldAbove=\(heldArrivalsAbove) measures=\(rowMeasures) shapeHits=\(shapeHits) \(PLProbeRead.line) \(line)"
                 os.Logger(subsystem: "dev.cmux.mobile", category: "frames").log("\(text, privacy: .public)")
                 collectionView.accessibilityValue = text
             }

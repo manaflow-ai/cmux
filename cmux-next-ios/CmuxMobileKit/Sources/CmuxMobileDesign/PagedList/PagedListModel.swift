@@ -508,11 +508,20 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
 
         // Into the window from disk.
         let missing = ids.filter { values[$0] == nil && !reads.contains($0) }
+        var probeIssued: (t: Double, newer: Bool, count: Int)?
         if !missing.isEmpty {
             reads.formUnion(missing)
             let run = readGeneration
+            // PROBE: which side the read is for (rows before the reader in the window: the newer side).
+            let readerAt = reader.flatMap { ids.firstIndex(of: $0) } ?? 0
+            let newer = (ids.firstIndex(of: missing[0]) ?? 0) < readerAt
+            let issuedAt = PLProbeRead.now()
+            probeIssued = (issuedAt, newer, missing.count)
             spill?.read(missing) { [weak self] found in
                 guard let self, run == self.readGeneration else { return }
+                // PROBE: the read's latency, and how many rows the reader still had before the edge it read.
+                let lead = self.probeLead(newer: newer)
+                PLProbeRead.landed(newer: newer, ms: (PLProbeRead.now() - issuedAt) * 1000, leadLeft: lead)
                 self.landRead(missing, found)
             }
         }
@@ -542,6 +551,15 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         newerEdge = headShown || order.isEmpty ? .end : (reads.isEmpty ? .more : .loading)
         edge = tailShown || order.isEmpty ? sourceEdge : (reads.isEmpty ? .more : .loading)
         if headShown { unseenNewest = 0 }
+        if let probeIssued {
+            PLProbeRead.issued(newer: probeIssued.newer, rows: probeIssued.count, lead: probeLead(newer: probeIssued.newer))
+        }
+    }
+
+    /// PROBE: rows shown between the reader and the shown run's newer (or older) end.
+    private func probeLead(newer: Bool) -> Int {
+        guard let reader, let at = newestFirst.firstIndex(where: { $0.id == reader }) else { return -1 }
+        return newer ? at : newestFirst.count - 1 - at
     }
 
     /// A disk read's answer: the rows still wanted take their values; a row changed while the read
