@@ -1339,7 +1339,8 @@ class MainTests(unittest.TestCase):
             self.assertEqual((files["8/drag.mp4"], files["8/after.png"]), (MP4, PNG))
             self.assertNotIn("8/drag.gif", files)
             self.assertIn("uploaded 8/drag.mp4", out)
-            self.assertNotIn("drag.gif", out)  # no Markdown links the gif that never went up
+            self.assertNotIn("pr-media/8/drag.gif", out)  # no Markdown links the gif that never went up
+            self.assertIn("pr-media/8/drag.mp4", out)
             self.assertIn("killed by signal 9", err)
 
     def test_an_upload_over_an_existing_clip_needs_force_and_says_what_it_replaces(self):
