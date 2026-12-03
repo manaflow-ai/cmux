@@ -236,7 +236,8 @@ async fn an_ids_only_page_is_its_ids_in_order_and_no_row() {
 /// `ids` (the phone's capped link hub, paging-design 3.5): the rows of the chats named, newest
 /// first, this daemon's and a peer's, built as a list page builds them, with the ids that have
 /// none as `missing` in the order asked, and no cursor. `localOnly` leaves the peer's out. At most
-/// 64 ids, and no page, other filter or tools; a watch refuses it.
+/// 64 ids, and no page, other filter (`archived: false` is one: the chats not archived) or tools;
+/// a watch refuses it.
 #[tokio::test]
 async fn an_ids_read_is_those_rows_and_the_ids_with_none() {
     let hub = hub_with_a_mirrored_row().await;
@@ -255,6 +256,7 @@ async fn an_ids_read_is_those_rows_and_the_ids_with_none() {
             json!({"ids": [OWN], "withTools": true}),
             json!({"ids": [OWN], "query": "own"}),
             json!({"ids": [OWN], "pendingOnly": true}),
+            json!({"ids": [OWN], "archived": false}),
             json!({"ids": [3]}),
             json!({"ids": OWN}),
         ],

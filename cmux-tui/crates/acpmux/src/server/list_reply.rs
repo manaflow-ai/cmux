@@ -57,9 +57,14 @@ fn list_method(method: &str) -> Option<&'static str> {
     [MUX_SESSIONS, MUX_WATCH, SESSION_LIST].into_iter().find(|known| *known == method)
 }
 
-/// List filters absent, null or empty: the whole list.
+/// List filters absent, null, empty or a flag sent false (which asks for nothing, as
+/// `refuse_watch_filters` reads it): the whole list.
 fn whole(params: &Value) -> bool {
-    let unset = |k: &str| params.get(k).is_none_or(|v| v.is_null() || v.as_str() == Some(""));
+    let unset = |k: &str| {
+        params.get(k).is_none_or(|v| {
+            v.is_null() || v.as_str() == Some("") || (k != "archived" && *v == Value::Bool(false))
+        })
+    };
     [
         "limit",
         "cursor",
@@ -289,9 +294,10 @@ async fn by_ids(hub: &Hub, conn: &Conn, params: &Value) -> Result<Value, RpcErro
         "archived",
         "idsOnly",
     ];
-    // A flag sent false asks for nothing.
-    let set = |v: &Value| !v.is_null() && *v != Value::Bool(false);
-    if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(set)) {
+    // A flag sent false asks for nothing; `archived: false` is a scope (only the chats not
+    // archived), which a read by id does not take.
+    let set = |k: &str, v: &Value| !v.is_null() && (k == "archived" || *v != Value::Bool(false));
+    if let Some(name) = OTHERS.into_iter().find(|k| params.get(*k).is_some_and(|v| set(k, v))) {
         return Err(RpcError::invalid_params(format!("ids takes no {name}")));
     }
     let ids = asked_ids(params)?;
@@ -691,7 +697,14 @@ mod tests {
             assert_eq!(reply_line(&id, &result.to_string()), line);
         }
         assert!(whole(&json!({"limit": null, "peer": "", "enabled": true})));
-        for p in [json!({"limit": 5}), json!({"cursor": "k1.2"}), json!({"status": 3})] {
+        assert!(whole(&json!({"idsOnly": false, "localOnly": false, "topLevelOnly": false})));
+        for p in [
+            json!({"limit": 5}),
+            json!({"cursor": "k1.2"}),
+            json!({"status": 3}),
+            json!({"archived": false}),
+            json!({"idsOnly": true}),
+        ] {
             assert!(!whole(&p), "{p}");
         }
     }

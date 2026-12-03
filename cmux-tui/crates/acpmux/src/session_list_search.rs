@@ -68,7 +68,7 @@ impl ListSearch {
     pub(crate) fn admits_summary(&self, summary: &Value) -> bool {
         let text = |key: &str| summary.get(key).and_then(Value::as_str);
         self.admits(
-            summary_archived(summary),
+            summary_archived(summary, crate::store::now_ms()),
             text("title"),
             text("lastPrompt"),
             text("cwd").unwrap_or_default(),
@@ -79,8 +79,12 @@ impl ListSearch {
     /// [`Self::admits`] for this daemon's chat, from its metadata (no row built): an archive in
     /// force at `now` counts.
     pub(crate) fn admits_meta(&self, meta: &SessionMeta, now: u64) -> bool {
-        let archived =
-            meta.tags.get(ARCHIVED_TAG).is_some_and(|tag| tag.expires_at.is_none_or(|at| at > now));
+        // As [`summary_archived`] reads the row this chat lists as.
+        let archived = meta.tags.get(ARCHIVED_TAG).is_some_and(|tag| {
+            tag.expires_at.is_none_or(|at| at > now)
+                && !tag.value.is_empty()
+                && tag.value != "false"
+        });
         self.admits(
             archived,
             meta.title.as_deref(),
@@ -91,10 +95,25 @@ impl ListSearch {
     }
 }
 
-/// Whether a list row says its chat is archived: an `archived` tag (the phone reads it so too).
-pub(crate) fn summary_archived(summary: &Value) -> bool {
-    summary.get("tags").and_then(|tags| tags.get(ARCHIVED_TAG)).is_some_and(|tag| !tag.is_null())
-        || summary.get("archived") == Some(&Value::Bool(true))
+/// Whether a list row says its chat is archived at `now`, as [`ListSearch::admits_meta`] reads this
+/// daemon's chats and the phone reads a row (`LiveAgentChats.listing`): an `archived` tag valued
+/// anything but empty or `false` (a string, or a listed tag's `value`; `acpmux ls --archived` reads
+/// it so too), and not past its `expires_at`; or `archived: true`.
+pub(crate) fn summary_archived(summary: &Value, now: u64) -> bool {
+    if summary.get("archived") == Some(&Value::Bool(true)) {
+        return true;
+    }
+    let Some(tag) = summary.get("tags").and_then(|tags| tags.get(ARCHIVED_TAG)) else {
+        return false;
+    };
+    let expired = tag.get("expires_at").and_then(Value::as_u64).is_some_and(|at| at <= now);
+    let value = match tag {
+        Value::Null => return false,
+        Value::Bool(archived) => return *archived,
+        Value::Object(_) => tag.get("value").and_then(Value::as_str),
+        other => other.as_str(),
+    };
+    !expired && value.is_none_or(|value| !value.is_empty() && value != "false")
 }
 
 #[cfg(all(test, acpmux_tests_rest))]

@@ -640,9 +640,10 @@ impl PageRow for BuiltRow {
     fn searched(&self, search: &crate::session_list_search::ListSearch) -> bool {
         match self {
             Self::Tree(row) => search.admits_summary(row),
-            Self::Peer(text, _) => {
-                serde_json::from_str::<Value>(text).is_ok_and(|row| search.admits_summary(&row))
-            }
+            // The peer's whole mirrored row, as `ListRows::mark_search` reads it, not the text
+            // this page writes for it.
+            Self::Peer(_, r) => serde_json::from_str::<Value>(&r.summary.text())
+                .is_ok_and(|row| search.admits_summary(&row)),
         }
     }
 }

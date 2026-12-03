@@ -11,6 +11,9 @@ public struct AgentChatSearch: Hashable, Sendable {
     /// Archived chats only (true), or only the others (false).
     public var archived: Bool
 
+    /// The most characters acpmux takes in a query (`chats::search::MAX_QUERY`).
+    public static let mostCharacters = 256
+
     public init(query: String, archived: Bool) {
         self.query = query
         self.archived = archived
@@ -19,7 +22,14 @@ public struct AgentChatSearch: Hashable, Sendable {
     /// The search a list of `scope` with `query` typed shows; nil for the Chats list with no words,
     /// which reads its own pages.
     public init?(query: String, scope: AgentChatScope) {
-        let words = query.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        // The whole words that fit in what acpmux takes (`chats::search` MAX_QUERY): a longer
+        // query is refused there, which would leave the search failed for as long as it is typed.
+        var words = ""
+        for word in query.split(whereSeparator: \.isWhitespace) {
+            let next = words.isEmpty ? String(word) : words + " " + word
+            guard next.count <= Self.mostCharacters else { break }
+            words = next
+        }
         guard !words.isEmpty || scope == .archived else { return nil }
         self.init(query: words, archived: scope == .archived)
     }

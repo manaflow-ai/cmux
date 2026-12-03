@@ -124,7 +124,9 @@ public final class AgentChatsModel {
         interruptedSince = nil
         retryAttempt = 0
         await loadFirstPage(pulled: pulled)
-        if shownSearch != nil { await searchOnMac(refresh: true) }
+        // The search shown is asked again only when it was answered (or failed): one on its way
+        // (the screen's own ask, typed while the first page loaded) is not asked twice.
+        if shownSearch != nil, searchingFor == nil, found != nil { await searchOnMac(refresh: true) }
     }
 
     private func loadFirstPage(pulled: Bool) async {
@@ -378,8 +380,12 @@ public final class AgentChatsModel {
         return nextCursor == nil ? .end : .more
     }
 
-    /// The chats working now (Stop All Agents' count).
-    public var activeChats: [AgentChatListing] { chats.filter { $0.isActive && !$0.archived } }
+    /// The chats working now (Stop All Agents' count): the list's rows and the Mac's matches for
+    /// the search shown, once each, so a working match past the pages read is stopped too.
+    public var activeChats: [AgentChatListing] {
+        var seen = Set<String>()
+        return (chats + (found?.chats ?? [])).filter { $0.isActive && !$0.archived && seen.insert($0.id).inserted }
+    }
 
     /// The last Stop All Agents' result (its toast).
     public var stopResult: AgentChatsStopResult?
@@ -458,10 +464,16 @@ public final class AgentChatsModel {
         if !refresh, !search.query.isEmpty {
             do { try await pause(Self.typingPause) } catch { return }
         }
+        // Changes told while the page is read are laid over it once it lands (as the list's own).
+        let revision = backend.agentChatsRevision(on: macID)
         do {
             let page = try await backend.agentChats(on: macID, matching: search, cursor: nil)
             guard generation == searchGeneration else { return }
             found = AgentChatsFound(search: search, chats: page.chats, nextCursor: page.nextCursor)
+            let told = backend.agentChatChanges(on: macID, since: revision)
+            if told.revision != revision {
+                patchFound(told.revision > revision ? told.ids : nil, backend: backend)
+            }
         } catch is CancellationError {
         } catch {
             guard generation == searchGeneration else { return }

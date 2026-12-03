@@ -288,10 +288,64 @@ import Testing
         #expect(model.visible.map(\.id) == shown.filter { $0 != match })
     }
 
+    /// A chat told changed while the search's first page is on its way takes that state once the
+    /// page lands: the list's live follower consumed the change before there was a match to patch.
+    @Test func aChangeToldWhileTheSearchIsAskedLandsOnItsMatch() async throws {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        mac.held = ["needle"]
+        model.query = "needle"
+        let asking = Task { await model.searchOnMac() }
+        for _ in 0..<1000 where mac.gates["needle"] == nil { await Task.yield() }
+        let gate = try #require(mac.gates["needle"])
+        mac.tell("c9990", AgentChatLive(id: "c9990", title: "Find the Needle", status: "running", updatedAt: nil,
+                                        lastPrompt: nil, archived: false, local: true))
+        model.liveChanged()
+        gate.resume()
+        await asking.value
+        #expect(model.visible.map(\.id) == ["c9990"])
+        #expect(model.visible.first?.status == "running", "the match shows the state from before the change")
+    }
+
+    /// The list opened again (or retried) while the screen's search is on its way asks the Mac once.
+    @Test func aLoadWhileTheSearchIsAskedDoesNotAskItTwice() async throws {
+        let mac = Self.mac()
+        let model = await Self.opened(mac)
+        mac.held = ["needle"]
+        model.query = "needle"
+        let asking = Task { await model.searchOnMac() }
+        for _ in 0..<1000 where mac.gates["needle"] == nil { await Task.yield() }
+        let gate = try #require(mac.gates["needle"])
+        await model.load()
+        gate.resume()
+        await asking.value
+        #expect(mac.searchReads.count == 1)
+        #expect(model.visible.map(\.id) == ["c9990"])
+        // A pull once it was answered asks it again.
+        mac.held = []
+        await model.load(pulled: true)
+        #expect(mac.searchReads.count == 2)
+    }
+
+    /// Stop All Agents counts a working match the Mac found past the pages the list read.
+    @Test func stopAllCountsAWorkingMatchPastThePagesRead() async {
+        let mac = Self.mac()
+        mac.chats[9_990].status = "running"
+        let model = await Self.opened(mac)
+        #expect(model.activeChats.isEmpty)
+        model.query = "needle"
+        await model.searchOnMac()
+        #expect(model.activeChats.map(\.id) == ["c9990"])
+    }
+
     @Test func theSearchShown() {
         #expect(AgentChatSearch(query: "  ", scope: .chats) == nil)
         #expect(AgentChatSearch(query: "", scope: .archived) == AgentChatSearch(query: "", archived: true))
         #expect(AgentChatSearch(query: " fix \n the  build ", scope: .chats) == AgentChatSearch(query: "fix the build", archived: false))
+        // Past what acpmux takes, the whole words that fit are asked (a longer query is refused).
+        let long = AgentChatSearch(query: String(repeating: "word ", count: 100), scope: .chats)
+        #expect(long?.query.count == 254)
+        #expect(AgentChatSearch(query: String(repeating: "x", count: 300), scope: .chats) == nil)
     }
 }
 #endif

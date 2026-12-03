@@ -107,6 +107,24 @@ fn a_search_is_read_as_asked() {
     assert!(crate::hub::session_pages::refuse_watch_filters(&json!({"query": ""})).is_ok());
 }
 
+/// A row's archive is read as this daemon reads its own chats' and the phone reads a row: an
+/// expired tag, or one valued empty or `false`, is no archive.
+#[test]
+fn a_rows_archive_is_one_in_force() {
+    let now = 1_000;
+    let archived = |tags: Value| summary_archived(&json!({"tags": tags}), now);
+    assert!(archived(json!({"archived": "1700000000000"})));
+    assert!(archived(json!({"archived": {"value": "1"}})));
+    assert!(archived(json!({"archived": {"value": "1", "expires_at": 2_000}})));
+    assert!(!archived(json!({"archived": {"value": "1", "expires_at": 1_000}})));
+    assert!(!archived(json!({"archived": ""})));
+    assert!(!archived(json!({"archived": "false"})));
+    assert!(!archived(json!({"archived": {"value": "false"}})));
+    assert!(!archived(json!({"archived": null})));
+    assert!(!archived(json!({})));
+    assert!(summary_archived(&json!({"archived": true}), now));
+}
+
 /// Case folds as the palette's search folds it (Greek final sigma too); no archived scope finds
 /// both scopes.
 #[test]
@@ -179,9 +197,14 @@ async fn the_hub_searches_its_own_chats_before_the_page() {
             false,
         )
         .unwrap();
-    for row in ids_only {
-        let BuiltRow::Tree(row) = row else { panic!("own row") };
-        assert!(row.get("title").is_none() && row.get("lastPrompt").is_none(), "{row}");
-    }
+    let ids_only: Vec<String> = ids_only
+        .into_iter()
+        .map(|row| {
+            let BuiltRow::Tree(row) = row else { panic!("own row") };
+            assert!(row.get("title").is_none() && row.get("lastPrompt").is_none(), "{row}");
+            row["sessionId"].as_str().expect("an id-only row names its chat").to_owned()
+        })
+        .collect();
+    assert_eq!(ids_only, ["s008", "s007"]);
     hub.shutdown_all().await;
 }
