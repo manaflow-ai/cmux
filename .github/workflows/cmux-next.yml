@@ -3994,7 +3994,7 @@ jobs:
     steps:
       # Why: note-219
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: 2026-12-02-checkout.md
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -4268,7 +4268,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: &reject-missing-built-web-bundles ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -4278,7 +4278,7 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from web-bundles-out
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: &build-web-bundles-locally ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
         run: scripts/cmux-next/build-web-bundles.sh
 
       - name: Build package and tests
@@ -4463,11 +4463,11 @@ jobs:
           retention-days: 3  # retention-class: report
       # Why: note-54
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: &save-test-pass ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *save-test-pass
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4480,7 +4480,7 @@ jobs:
   # Why: note-55
   # Why: 2026-11-29-daemon-test-fleet.md
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: 2026-12-02-checkout.md
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: &drop-mirror-git-dir |
@@ -4549,7 +4549,7 @@ jobs:
     steps:
       # Why: note-246
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: 2026-12-02-checkout.md
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -4781,7 +4781,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *reject-missing-built-web-bundles
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -4792,7 +4792,7 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *build-web-bundles-locally
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
@@ -4975,11 +4975,11 @@ jobs:
 
       # Why: 2026-11-25-daemon-reuse.md
       - name: Record this pass for the same inputs
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *save-test-pass
         run: *record-this-pass-for-the-same-inputs-run
 
       - name: Save the pass
-        if: ${{ success() && steps.reuse-key.outputs.key != '' && steps.reuse.outputs.hit != 'true' && (env.CMUX_NEXT_FOLD_GENERATED != 'true' || steps.generated-files-verdict.outputs.verdict == 'fresh') && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
+        if: *save-test-pass
         continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -4991,7 +4991,7 @@ jobs:
 
   # Why: 2026-11-24-daemon-test-2.md, note-556
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: 2026-12-02-checkout.md
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: *drop-mirror-git-dir
@@ -5226,7 +5226,7 @@ jobs:
     steps:
       # Why: note-267
       - name: Bring the mirror-checkout action from the host's git mirror
-        # Leo's checkout-429 order: 0 github.com git fetches. The action's own files come from the same mirror.
+        # Why: 2026-12-02-checkout.md
         id: mirror-action
         continue-on-error: true
         timeout-minutes: 1
@@ -5475,7 +5475,7 @@ jobs:
           path: web-bundles-out
 
       - name: Fail when the built web bundles could not be delivered
-        if: ${{ github.event_name == 'pull_request' && needs.web-bundles.result == 'success' && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *reject-missing-built-web-bundles
         run: |
           echo "::error::web-bundles completed but R2, GitHub cache, and the run artifact all missed; refusing a duplicate local build"
           exit 1
@@ -5486,7 +5486,7 @@ jobs:
         run: scripts/cmux-next/build-web-bundles.sh --from "$GITHUB_WORKSPACE/web-bundles-out"
 
       - name: Build the web bundles
-        if: ${{ (github.event_name != 'pull_request' || needs.web-bundles.result == 'skipped') && steps.web-bundle-r2.outputs.cache-hit != 'true' && steps.web-bundle-cache.outputs.cache-hit != 'true' && steps.web-bundle-artifact.outcome != 'success' && steps.reuse.outputs.hit != 'true' }}
+        if: *build-web-bundles-locally
         working-directory: ${{ steps.spm-root.outputs.root || github.workspace }}
         run: scripts/cmux-next/build-web-bundles.sh
 
@@ -5616,7 +5616,7 @@ jobs:
 
   # Why: note-63
       - name: Drop the mirror-borrowing git store
-        # Served or not: a step timeout can kill the mirror checkout before its own cleanup.
+        # Why: 2026-12-02-checkout.md
         if: always() && steps.mirror-action.outputs.ready == 'true'
         shell: bash
         run: *drop-mirror-git-dir
@@ -7413,7 +7413,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
-      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      # Why: 2026-12-02-checkout.md
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
@@ -7481,7 +7481,7 @@ jobs:
           filter: blob:none
           sparse-checkout: |
             scripts/ci
-      # A blob-filtered checkout retries once from a fresh repository (tests/test_cmux_next_checkout_retry.py).
+      # Why: 2026-12-02-checkout.md
       - name: Drop the failed checkout's repository
         if: steps.checkout.outcome == 'failure'
         run: rm -rf "$GITHUB_WORKSPACE/.git"; sleep 15
