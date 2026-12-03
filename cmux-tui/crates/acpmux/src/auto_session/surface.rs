@@ -13,7 +13,11 @@
 //! - `_acpmux/auto_session/move {sessionId, to}` with `to` one of `cloud`, `local` ->
 //!   `{autoSession}`: the chat moves now, also in the middle of a turn. Answered once the
 //!   Cloud took the move; a refusal is the request's error, one plain sentence with the
-//!   Cloud's code as `data.reason`, and changes nothing.
+//!   Cloud's code as `data.reason`, and changes nothing. With `ifAuto: true` (the app's Move to
+//!   Cloud, which runs a session move for any other chat) the answer decides for the caller and
+//!   is never an error: `{autoSession: null}` for a chat with Auto off or no Auto running here
+//!   (the caller's session move runs), `{autoSession: null, refused}` with the refusal's
+//!   sentence (nothing moved), else `{autoSession}` as above (`move_if_auto`).
 //! - `_acpmux/auto_session/leftover {sessionId, action}`: `show` -> `{files, patch?}`; `apply`
 //!   and `discard` -> `{autoSession}`. `apply` that meets a conflict is refused
 //!   `auto.leftover_conflict` and changes nothing.
@@ -175,9 +179,29 @@ async fn move_now(
 ) -> Result<Value, RpcError> {
     let to = word(params, "to", "cloud or local", MoveTo::parse)?
         .ok_or_else(|| RpcError::invalid_params("to must be cloud or local"))?;
-    let Some(holder) = hub.auto_holder.get() else { return Err(not_running()) };
-    let row = holder.move_to(&session.id, to).await?;
-    Ok(json!({ "autoSession": row }))
+    let moved = match hub.auto_holder.get() {
+        Some(holder) => holder.move_to(&session.id, to).await,
+        None => Err(not_running()),
+    };
+    match params.get("ifAuto").and_then(Value::as_bool) {
+        Some(true) => Ok(move_if_auto(moved)),
+        _ => moved.map(|row| json!({ "autoSession": row })),
+    }
+}
+
+/// The `ifAuto` answer to a move (see the module doc): the app does what it says and decides
+/// nothing itself. A chat that is not Auto here (`auto.off`, `auto.unavailable`) is the
+/// caller's own move; any other refusal is its sentence, and nothing moved.
+fn move_if_auto(moved: Result<Value, RpcError>) -> Value {
+    let error = match moved {
+        Ok(row) => return json!({ "autoSession": row }),
+        Err(error) => error,
+    };
+    let reason = error.data.as_ref().and_then(|data| data.get("reason")).and_then(Value::as_str);
+    match reason {
+        Some("auto.off" | "auto.unavailable") => json!({ "autoSession": null }),
+        _ => json!({ "autoSession": null, "refused": error.message }),
+    }
 }
 
 /// `_acpmux/auto_session/leftover`: the changes this machine kept aside when the Cloud took

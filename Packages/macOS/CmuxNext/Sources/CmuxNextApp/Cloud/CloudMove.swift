@@ -98,7 +98,7 @@ struct CloudMove {
         if let machineID = left?.machineID, invocation["machine"] == nil { invocation.arguments["machine"] = .string(machineID) }
         let cli = CloudMoveCLI(binary: binary, timeout: services.cloud.move.timeout)
         perform(tab: tab, invocation: invocation, session: session) { [invocation, services] progress in
-            if let moved = try await AcpmuxEnvironment.moveAutoChatToCloud(session: session, build: services.environment.build) { services.cloud.chatMoves.end(tab: tab.id); return moved.machine.map { services.machines.machineName($0) ?? $0 } ?? CloudMoveStrings.cloud }  // an Auto chat
+            if let auto = await AcpmuxEnvironment.resolvedApp(build: services.environment.build, mock: false)?.moveAutoChatToCloud(session: session) { if let refused = auto.refused { throw Failure(message: refused) }; services.cloud.chatMoves.end(tab: tab.id); return auto.machine.map { services.machines.machineName($0) ?? $0 } ?? CloudMoveStrings.cloud }  // an Auto chat: the Cloud store moved it, or acpmux said why not
             return try await Self.updatingFirst(invocation) { invocation in
                 try await run(tab: tab, in: pane, record: record, session: session, cli: cli, invocation: invocation, progress: progress)
             }

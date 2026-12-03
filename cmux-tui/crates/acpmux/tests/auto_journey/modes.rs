@@ -4,7 +4,8 @@
 //! - Cloud: the chat is moved to the machine now and stays there with the laptop back.
 //! - This machine only: the chat comes home, Auto goes off, and the Cloud never takes it.
 //! - A refused move answers with one plain sentence and leaves the chat as it was. So does
-//!   Cloud asked for a chat with Auto off: Auto is off for it again.
+//!   Cloud asked for a chat with Auto off: Auto is off for it again. With `ifAuto` (the app's
+//!   Move to Cloud) the refusal is the answer, and a chat with Auto off answers no row.
 //! - This machine only, with a prompt sent while the chat comes home: the prompt runs here
 //!   before Auto goes off.
 //! - This machine only, then Cloud picked on another device before the chat came home: the
@@ -166,6 +167,11 @@ async fn a_move_with_no_cloud_machine_says_so_and_changes_nothing() {
     let message = refused["message"].as_str().unwrap_or_default();
     assert_eq!(message, NO_MACHINE);
     assert!(plain(message), "{message}");
+    // The app's Move to Cloud asks `ifAuto`: the same refusal, as its answer, so the app shows it
+    // and runs no session move of its own.
+    let ask = json!({"sessionId": id, "to": "cloud", "ifAuto": true});
+    let answer = laptop.request(MOVE, ask).await.expect("ifAuto answers a refusal");
+    assert_eq!(answer, json!({"autoSession": null, "refused": NO_MACHINE}));
 
     // Nothing changed: in the store, on the row, and the chat runs here as before.
     let view = world.view(&id);
@@ -230,6 +236,13 @@ async fn cloud_asked_for_a_chat_with_auto_off_that_cannot_move_leaves_auto_off()
     assert_eq!(off["auto"], false, "{off}");
     assert_eq!(off["mode"], "local", "{off}");
     assert!(world.phone.peek(&id).is_none(), "the store has no such chat");
+
+    // The app's Move to Cloud asks `ifAuto`: not an Auto chat, so the answer leaves the move to
+    // the app's own session move, and nothing changed here.
+    let ask = json!({"sessionId": id, "to": "cloud", "ifAuto": true});
+    let answer = laptop.request(MOVE, ask).await.expect("ifAuto answers a chat with Auto off");
+    assert_eq!(answer, json!({"autoSession": null}));
+    assert_eq!(laptop.row(&id), off);
 
     // Cloud is asked for it. Registering needs no machine, moving does: the request is refused
     // in the move's words.

@@ -121,8 +121,8 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
 
     var calls: [[String]] { lock.withLock { recorded } }
 
-    /// `refusals`: a method's JSON-RPC `error` object (raw JSON) it answers instead of the status.
-    init(socketPath: String, home: String? = nil, agentHosts: Bool = true, refusals: [String: String] = [:]) throws {
+    /// `replies`: a method's JSON-RPC reply members (raw JSON, `{"result": …}` or `{"error": …}`) it answers instead of the status.
+    init(socketPath: String, home: String? = nil, agentHosts: Bool = true, replies: [String: String] = [:]) throws {
         path = socketPath
         descriptor = socket(AF_UNIX, SOCK_STREAM, 0)
         var address = sockaddr_un()
@@ -144,12 +144,12 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
                 guard client >= 0 else { return }
                 let connection = lock.withLock { recorded.append([]); return recorded.count - 1 }
                 let record: @Sendable (String) -> Void = { [self] method in lock.withLock { recorded[connection].append(method) } }
-                Thread.detachNewThread { Self.serve(client, home: home, agentHosts: agentHosts, refusals: refusals, record: record) }
+                Thread.detachNewThread { Self.serve(client, home: home, agentHosts: agentHosts, replies: replies, record: record) }
             }
         }
     }
 
-    private static func serve(_ client: Int32, home: String?, agentHosts: Bool, refusals: [String: String], record: @Sendable (String) -> Void) {
+    private static func serve(_ client: Int32, home: String?, agentHosts: Bool, replies: [String: String], record: @Sendable (String) -> Void) {
         defer { close(client) }
         var buffer = Data()
         var chunk = [UInt8](repeating: 0, count: 4096)
@@ -164,8 +164,8 @@ nonisolated final class FakeDaemon: @unchecked Sendable {  // the fd is written 
                       let id = object["id"] else { continue }
                 let method = object["method"] as? String ?? ""
                 record(method)
-                if let refusal = refusals[method], let error = try? JSONSerialization.jsonObject(with: Data(refusal.utf8)),
-                   var data = try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "error": error] as [String: Any]) {
+                if let reply = replies[method], let members = (try? JSONSerialization.jsonObject(with: Data(reply.utf8))) as? [String: Any],
+                   var data = try? JSONSerialization.data(withJSONObject: members.merging(["jsonrpc": "2.0", "id": id]) { $1 }) {
                     data.append(0x0A)
                     _ = data.withUnsafeBytes { send(client, $0.baseAddress, data.count, 0) }
                     continue
