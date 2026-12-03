@@ -189,11 +189,20 @@ describe("keyed fork resend (handbook keyed-call-sent-once; run 46648485339)", (
     expect(k.call_ms).toBe(2 * 10_000 + 1_000);
   });
 
-  test("machine.unavailable is sent once", async () => {
-    const r = rig([unavailable, ok]);
+  test("machine.unavailable is sent again for a short bound, timed from the send that was admitted (run 47170033032 run 1)", async () => {
+    const r = rig([unavailable, unavailable, ok], 5_000);
     const k = await sendKeyed(r.send, r.opts);
+    expect(k.answer).toBe(ok);
+    expect(k.unavailable_retries).toBe(2);
+    expect(k.pending_retries).toBe(0);
+    expect(k.call_ms).toBe(5_000);
+  });
+
+  test("machine.unavailable past its bound is the platform's answer", async () => {
+    const r = rig([unavailable], 50_000);
+    const k = await sendKeyed(r.send, { ...r.opts, unavailableMs: 120_000 });
     expect(k.answer).toBe(unavailable);
-    expect(r.sent.length).toBe(1);
+    expect(r.sent.length).toBeLessThanOrEqual(4);
   });
 
   test("a fork pending past the bound stops with the pending answer", async () => {

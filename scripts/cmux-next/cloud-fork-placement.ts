@@ -88,8 +88,17 @@ export function retrySameKey(status: number, body: any): boolean {
   return [502, 503, 504].includes(status) && (body?.code === "mutation.indeterminate" || body?.code === "owner.unreachable");
 }
 
+/**
+ * 503 machine.unavailable ("machine service unavailable"): the platform's machine service refused this send before
+ * admitting it. Run 47170033032's run 1 got it once and failed the run; the same keyed send is safe to repeat, so it
+ * is asked again for a short bound (unavailableMs), counted apart, and a longer outage still fails the run.
+ */
+export function unavailable(status: number, body: any): boolean {
+  return status === 503 && body?.code === "machine.unavailable";
+}
+
 export type KeyedAnswer = { status: number; body: any };
-export type Keyed = { answer: KeyedAnswer; call_ms: number; not_found_retries: number; pending_retries: number };
+export type Keyed = { answer: KeyedAnswer; call_ms: number; not_found_retries: number; pending_retries: number; unavailable_retries: number };
 
 /**
  * Send one keyed fork until it answers for good, the same body and clientKey on every send. A 404
@@ -99,7 +108,7 @@ export type Keyed = { answer: KeyedAnswer; call_ms: number; not_found_retries: n
  */
 export async function sendKeyed(
   send: () => Promise<KeyedAnswer>,
-  opts: { notFoundMs?: number; pendingMs?: number; pauseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
+  opts: { notFoundMs?: number; pendingMs?: number; unavailableMs?: number; pauseMs?: number; now?: () => number; sleep?: (ms: number) => Promise<void> } = {},
 ): Promise<Keyed> {
   const now = opts.now ?? Date.now;
   const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
@@ -109,9 +118,19 @@ export async function sendKeyed(
   let admitted: number | null = null;
   let notFoundRetries = 0;
   let pendingRetries = 0;
+  let unavailableUntil: number | null = null;
+  let unavailableRetries = 0;
   for (;;) {
     const t0 = now();
     const answer = await send();
+    if (unavailable(answer.status, answer.body) && admitted === null) {
+      unavailableUntil ??= t0 + (opts.unavailableMs ?? 120_000);
+      if (now() <= unavailableUntil) {
+        unavailableRetries++;
+        await sleep(Math.max(pause, 10_000));
+        continue;
+      }
+    }
     if (notFound(answer.status, answer.body) && admitted === null && now() <= notFoundUntil) {
       notFoundRetries++;
       await sleep(pause);
@@ -126,7 +145,7 @@ export async function sendKeyed(
         continue;
       }
     }
-    return { answer, call_ms: now() - admitted, not_found_retries: notFoundRetries, pending_retries: pendingRetries };
+    return { answer, call_ms: now() - admitted, not_found_retries: notFoundRetries, pending_retries: pendingRetries, unavailable_retries: unavailableRetries };
   }
 }
 
@@ -154,6 +173,10 @@ export type RunRow = {
   fork_not_found_retries?: number;
   /** How many times the fork answered "pending, retry with the same client key" before it answered for good. */
   fork_pending_retries?: number;
+  /** How many times the fork answered 503 machine.unavailable before it answered for good. */
+  fork_unavailable_retries?: number;
+  /** Parents the platform never brought up (deleted or failed while booting) before this run's parent; not a fork. */
+  parent_lost?: string[];
   /** --risky only: the step's exit on the parent and whether the copy kept what it dropped. */
   risky?: { step_exit: number; parent_lost_work: boolean; copy_kept_work: boolean } | null;
   /** --merge only: the copy's work brought back to the parent (RFD 0168 row 7). */
@@ -521,9 +544,25 @@ async function main(): Promise<number> {
     try {
       if (run > 1) await renewToken();
       const t0 = Date.now();
-      const created = await api.op("cloud.machine.create", { name: `cloud fork placement ${tag} ${run}`, size: CHAT_START_SIZE }, `${tag}-parent-${run}`);
-      row.parent = String(created?.machine?.id ?? created?.machine ?? created?.id);
-      await waitMachine(api, row.parent, (m) => m?.status === "running" && Boolean(m?.host), 300_000);
+      // Run 47170033032's run 7: staging deleted the fresh parent while it booted (status deleting, then
+      // cloud.machine.not_found) and the run failed before any fork. The parent is setup, not what this drill
+      // measures: one more parent with a new key, the lost one named in parent_lost and deleted.
+      for (let attempt = 0; ; attempt++) {
+        const created = await api.op("cloud.machine.create", { name: `cloud fork placement ${tag} ${run}`, size: CHAT_START_SIZE }, attempt ? `${tag}-parent-${run}-${attempt}` : `${tag}-parent-${run}`);
+        row.parent = String(created?.machine?.id ?? created?.machine ?? created?.id);
+        try {
+          await waitMachine(api, row.parent, (m) => m?.status === "running" && Boolean(m?.host), 300_000);
+          break;
+        } catch (e) {
+          if (attempt >= 1) throw e;
+          const lost = row.parent;
+          (row.parent_lost ??= []).push(`${lost}: ${scrub(String((e as Error).message), secrets).slice(0, 200)}`);
+          await api.deleteMachine(lost, `${tag}-parent-lost-${run}`).then(
+            () => row.cleanup.push(`lost parent ${lost} deleted`),
+            (err: unknown) => row.cleanup.push(`lost parent ${lost} NOT deleted: ${String((err as Error)?.message ?? err).slice(0, 120)}`),
+          );
+        }
+      }
       const parentExec = directExec(api, row.parent, journey);
       await firstExec(parentExec, 120_000);
       row.parent_ready_ms = Date.now() - t0;
@@ -555,6 +594,7 @@ async function main(): Promise<number> {
       const forked = keyed.answer;
       row.fork_not_found_retries = keyed.not_found_retries;
       row.fork_pending_retries = keyed.pending_retries;
+      row.fork_unavailable_retries = keyed.unavailable_retries;
       row.fork_call_ms = keyed.call_ms;
       row.fork_status = forked.status;
       if (forked.status !== 200 || typeof forked.body?.id !== "string") throw new Error(`fork: HTTP ${forked.status} ${JSON.stringify(forked.body).slice(0, 300)}`);
