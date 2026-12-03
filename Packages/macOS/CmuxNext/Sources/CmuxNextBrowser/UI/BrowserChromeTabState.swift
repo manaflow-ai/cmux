@@ -205,6 +205,7 @@ struct BrowserChromeTabSwitch {
         }
         if let notice = chrome.currentNotice, !notice.isDismissing {
             state.pendingNotice = (notice.text, notice.action)
+            notice.stopTimer()  // its full time starts over when its tab shows again
             chrome.pageOverlays.remove(notice)
         }
         // The cookie import offer waits, hidden, for its tab (it shows once per launch).
