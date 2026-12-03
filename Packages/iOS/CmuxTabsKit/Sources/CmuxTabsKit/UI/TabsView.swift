@@ -162,7 +162,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
     @Environment(\.tabsKitTheme) private var theme
     @Environment(\.tabsKitOverviewColumns) private var overviewColumns
     @Environment(\.tabsKitStacksEnabled) private var stacksEnabled
-    @Environment(\.tabsKitStackControl) private var stackControl
 
     private var fullRect: CGRect { CGRect(origin: .zero, size: size) }
     private var tabs: [TabsKitTab] { source.tabs }
@@ -175,10 +174,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
         guard stacksEnabled else { return TabStackPlan() }
         return TabStackPlan(ids: tabs.map(\.id), stack: { source.stack(of: $0) }, active: activeID, open: openStacks,
                      pinned: source.pinnedTabIDs)
-    }
-    /// Room above every card row for the stacks' folder tabs (variant C), when the grid has stacks.
-    private var stackHeadroom: CGFloat {
-        stackControl == .folderTab && !stackPlan.stacks.isEmpty ? StackControlMetrics.folderTabHeadroom : 0
     }
     /// The grid's cards in order: every tab, less those a folded stack hides.
     private var gridTabs: [TabsKitTab] { gridTabs(stackPlan) }
@@ -210,7 +205,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     private var overviewLayout: OverviewLayout {
         let grid = gridTabs.map(\.id)
         return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: newTabSlot?.cardCount(in: grid) ?? grid.count,
-                       pinned: pinnedCount, columns: overviewColumns, stackHeadroom: stackHeadroom)
+                       pinned: pinnedCount, columns: overviewColumns)
     }
 
     private var toolbarLayout: ToolbarLayout {
@@ -333,16 +328,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 .mask { BarCutout(bar: overviewLayout.barRect, shown: overviewShown) }
 
             // On the grid, and while a zoom heads there (the other cards'
-            // chevrons fade in with their close buttons; the zooming card's
+            // badges fade in with their close buttons; the zooming card's
             // rides the page above until the grid settles).
             if zoomState.phase == .overview || (overviewVisible && zoomState.headingToOverview) {
                 let plan = stackPlan
                 if !plan.stacks.isEmpty {
-                    StackChevronLayer(stacks: plan.stacks, cardIDs: plan.visible, layout: overviewLayout, scroll: gridScroll,
+                    StackBadgeLayer(stacks: plan.stacks, cardIDs: plan.visible, layout: overviewLayout, scroll: gridScroll,
                                       excluding: zoomState.phase == .overview ? nil : activeID,
                                       swipes: cardSwipes, opacity: zoomDriver.chrome.closeOpacity,
                                       topLimit: gridSafeTop + 4 + theme.metrics.overviewTopControl,
-                                      interactive: zoomState.gridInteractive, control: stackControl, onToggle: toggleStack)
+                                      interactive: zoomState.gridInteractive, onToggle: toggleStack)
                         .animation(gridMotion, value: plan.visible)
                 }
             }
@@ -548,19 +543,6 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Not on a settled page: it is invisible there (opacity 0) and
             // its `accessibilityHidden` did not keep it out of the page's
             // accessibility tree (full verify 2026-10-19 D7, T-TABS-14).
-            // A stack's first card keeps its close button, left of its
-            // chevron. The chevron rides the zoom here; on the settled grid
-            // the chevron layer above draws it (it stays in its slot while
-            // the stack opens), so this copy is gone there: an invisible one
-            // still showed in the accessibility tree (fleet run 84fd97fe).
-            let stack = activeLeadsStack
-            if let stack, stackControl == .cornerChevron, zoomTabId != TabsScreenSpace.newTabMarker, !settled, phase != .overview, let id = activeID {
-                StackChevron(isOpen: stack.isOpen, count: stack.members.count, title: stack.title, action: {})
-                    .opacity(close)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-                    .id(id)
-            }
             if zoomTabId != TabsScreenSpace.newTabMarker || phase == .overview, !settled, let id = activeID {
                 Button {
                     if !UIAccessibility.isReduceMotionEnabled { cardSwipes.holdCountForTapClose(max(1, tabs.count)) }
@@ -569,19 +551,22 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     CardCloseGlyph().padding(4).contentShape(.rect)
                 }
                 .buttonStyle(.plain)
-                .offset(x: stack == nil || stackControl != .cornerChevron ? 0 : -StackChevron.closeInset)
                 .opacity(settled ? 0 : close)
                 .allowsHitTesting(phase == .overview && close > 0.5)
                 .accessibilityHidden(phase != .overview)
                 .accessibilityLabel("Close \(activeTab?.title ?? "")")
             }
         }
-        // Variant D's badge rides the zooming card's top leading corner, as the chevron rides its trailing one.
+        // A stack's count badge rides the zooming card's top leading corner, as
+        // the close button rides its trailing one. On the settled grid the
+        // badge layer above draws it (it stays in its slot while the stack
+        // opens), so this copy is gone there: an invisible one still showed in
+        // the accessibility tree (fleet run 84fd97fe).
         .overlay(alignment: .topLeading) {
-            if stackControl == .countBadge, let stack = activeLeadsStack, zoomTabId != TabsScreenSpace.newTabMarker, !settled,
-               phase != .overview, let id = activeID {
+            if let stack = activeLeadsStack, zoomTabId != TabsScreenSpace.newTabMarker, !settled, phase != .overview, let id = activeID {
                 StackCountBadge(isOpen: stack.isOpen, count: stack.members.count, title: stack.title, action: {})
-                    .offset(x: 2)
+                    .offset(x: StackBadgeMetrics.inset.width - StackBadgeMetrics.hitPad,
+                            y: StackBadgeMetrics.inset.height - StackBadgeMetrics.hitPad)
                     .opacity(close)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
@@ -614,7 +599,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     /// The active tab's card in the grid's content coordinates.
     private var activeCardContentRect: CGRect {
         let index = gridActiveIndex ?? 0
-        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(gridTabs.count, index + 1), pinned: pinnedCount, columns: overviewColumns, stackHeadroom: stackHeadroom).card(index)
+        return OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(gridTabs.count, index + 1), pinned: pinnedCount, columns: overviewColumns).card(index)
     }
 
     /// The tab beside the page during a toolbar swipe (its card content at
@@ -689,7 +674,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         } else {
             index = zoomTabId.flatMap { id in cards.firstIndex { $0.id == id } } ?? (gridActiveIndex ?? 0)
         }
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(cards.count, index + 1), pinned: pinnedCount, columns: overviewColumns, stackHeadroom: stackHeadroom)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: max(cards.count, index + 1), pinned: pinnedCount, columns: overviewColumns)
         return grid.zoomScaled(grid.zoomEndpoint(index, contentOrigin: gridContentOrigin, fallbackOffset: overviewScroll), shown: overviewShown)
     }
 
@@ -747,7 +732,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         source.overviewWillAppear()
         // Safari: before the page shrinks into its card, the grid jumps (no
         // animation) so the card is fully on screen.
-        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount, columns: overviewColumns, stackHeadroom: stackHeadroom)
+        let grid = OverviewLayout(size: size, safeTop: gridSafeTop, safeBottom: gridSafeBottom, count: count, pinned: pinnedCount, columns: overviewColumns)
         let offset = grid.offset(revealing: index, from: overviewScroll)
         if abs(offset - overviewScroll) > 0.5 {
             var t = Transaction()
@@ -981,7 +966,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
         zoomDriver.release(toOverview: BarSwipe.releaseToOverviewOnCancel(progress: progress))
     }
 
-    /// The chevron (or the encasement) of stack `id`: opens it in place, or
+    /// The count badge (or the encasement) of stack `id`: opens it in place, or
     /// folds it back under its front card. The folded cards are put under
     /// the front card first, without animation, so on the next frame the
     /// morph moves them out from it; the same spring then carries the

@@ -22,9 +22,6 @@ struct OverviewLayout: Equatable, Sendable {
     /// Card columns: two on a phone; an unfolded foldable's wider page takes
     /// more (the host's `tabsKitOverviewColumns`). At least two.
     var columns: Int = 2
-    /// Extra space above every card row: room for a stack's folder tab
-    /// (`TabsKitStackControl.folderTab`), 0 otherwise.
-    var stackHeadroom: CGFloat = 0
 
     static let pinnedHeight: CGFloat = 30
 
@@ -73,9 +70,9 @@ struct OverviewLayout: Equatable, Sendable {
     }
     /// 18 pt at 177 pt wide, scaled with the card.
     var cardRadius: CGFloat { Self.baseCardRadius * cardWidth / 177 }
-    var pitch: CGFloat { cardHeight + Self.titleRow + Self.rowGap + stackHeadroom }
+    var pitch: CGFloat { cardHeight + Self.titleRow + Self.rowGap }
     /// Card top of the first row (122 on a 62 pt safe area).
-    var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) + stackHeadroom }
+    var top: CGFloat { pinnedTop + CGFloat(pinnedRows) * (Self.pinnedHeight + Self.rowGap) }
     /// The pinned area's first row (where the grid starts without pins).
     var pinnedTop: CGFloat { safeTop + 60 }
     var pinnedRows: Int { (pinned + columnCount - 1) / columnCount }
@@ -85,7 +82,7 @@ struct OverviewLayout: Equatable, Sendable {
     }
     var bottomPadding: CGFloat { size.height - barRect.minY + 12 }
     var rows: Int { (count - pinned + columnCount - 1) / columnCount }
-    var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap - stackHeadroom + bottomPadding }
+    var contentHeight: CGFloat { top + CGFloat(rows) * pitch - Self.rowGap + bottomPadding }
     var maxOffset: CGFloat { max(0, contentHeight - size.height) }
 
     /// Card frame in content coordinates.

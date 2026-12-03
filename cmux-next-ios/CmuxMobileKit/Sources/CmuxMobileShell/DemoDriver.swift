@@ -26,7 +26,7 @@ struct DemoDriver {
     let shell: ShellModel
 
     /// The demos `run(_:)` knows.
-    nonisolated static let names: Set<String> = Set(["home-pull-refresh", "ws-agent-idle", "ws-browser-idle", "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline"]).union(feedClosedTabsNames)
+    nonisolated static let names: Set<String> = Set(["home-pull-refresh", "ws-agent-idle", "ws-browser-idle", "tailscale-phone-off", "tailscale-mac-off", "tailscale-unreachable", "tailscale-no-answer", "tailscale-fallback", "tailscale-tour", "drawer", "settings", "settings-bottom", "settings-middle", "states", "retry-workspaces", "retry-first-launch", "retry-first-launch-offline", "retry-first-launch-failed", "retry-refresh-failed", "retry-first-launch-handoff", "retry-feed", "retry-terminal", "retry-home-offline", "retry-home-failed", "retry-home-unreachable-empty", "retry-home-asleep-empty", "editor", "rubber", "workspaces", "workspaces-reopen", "chief", "chief-parity", "chief-open", "chief-settings", "home-showcase", "live", "workspace-new", "connect-mac", "connect-mac-no-account", "connect-mac-elsewhere", "relay-only", "approve", "disclosure-chat", "kbd-chat", "offline-send", "offline-held", "kbd-tab", "kbd-new", "kbd-feed", "kbd-empty", "kbd-chat-empty", "ws-terminal-idle", "ws-terminal-saved-copy", "ws-terminal-composer", "ws-terminal-cancel-send", "ws-terminal-kbd-toggles", "ws-terminal-armed", "large-preview", "large-preview-low-space", "voice-chat", "voice-terminal", "workspace-open-top-left", "new-message", "new-message-mac-only", "new-message-forward", "live-terminal", "live-screens", "live-attach", "chief-list", "chief-list-placed", "chief-list-cloud-only", "switcher-retry", "switcher-retry-chat", "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "pane-stacks-adj-2", "pane-stacks-adj-3", "pane-stacks-adj-4", "pane-stacks-adj-6", "pane-stacks-adj-8", "pane-stacks-mixed", "pane-stacks-adj-page", "retry-feed-empty", "retry-feed-filtered-empty", "retry-feed-connecting", "retry-feed-offline"]).union(feedClosedTabsNames)
 
     func run(_ name: String) async {
         try? await Task.sleep(for: .seconds(1.2))
@@ -272,7 +272,7 @@ struct DemoDriver {
             // Opens Chief and leaves it to real touches (verify/imsg-parity.sh).
             shell.tab = .home
             shell.homePath.append(ChiefRoute())
-        case "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches": await paneStacks(name)
+        case "pane-stacks", "pane-stacks-page", "pane-stacks-lone", "pane-stacks-many", "pane-stacks-switches", "pane-stacks-adj-2", "pane-stacks-adj-3", "pane-stacks-adj-4", "pane-stacks-adj-6", "pane-stacks-adj-8", "pane-stacks-mixed", "pane-stacks-adj-page": await paneStacks(name)
         case "ws-terminal": await workspaceTerminal()
         case "ws-terminal-saved-copy":
             // Leo, 2026-11-30 (TestFlight, Kumquat "Connecting…"): "this is still the fucked up version of
@@ -1210,6 +1210,44 @@ struct DemoDriver {
         typealias Pane = WorkspaceLayout.Pane
         var tabs: [WorkspaceTab]
         var panes: [Pane]
+        // Every pane holds two or more tabs (Aziz, 2026-12-02: "all 4 adjacent tab panes 2+
+        // tab panes"): `pane-stacks-adj-N` is N panes of two to four tabs side by side, so every
+        // card in the grid is a stack; `pane-stacks-mixed` puts panes of 2, 9, 2, 120 ("99+"),
+        // 3 and 12 next to each other; `pane-stacks-adj-page` is four panes, left on a page
+        // inside the second (the zoom to the grid).
+        let adjacent: [Int]? = switch variant {
+        case "pane-stacks-mixed": [2, 9, 2, 120, 3, 12]
+        case "pane-stacks-adj-page": [2, 3, 2, 4]
+        default: variant.hasPrefix("pane-stacks-adj-") ? Int(variant.dropFirst("pane-stacks-adj-".count)).map { n in
+            (0..<n).map { [2, 3, 2, 4][$0 % 4] }
+        } : nil
+        }
+        if let adjacent {
+            var all: [WorkspaceTab] = []
+            var list: [Pane] = []
+            for (p, size) in adjacent.enumerated() {
+                let ids = (0..<size).map { "t-ps-p\(p)-\($0)" }
+                for (i, id) in ids.enumerated() {
+                    all.append(i % 2 == 0 ? terminal(id, "p\(p + 1) zsh \(i + 1)") : page(id, "p\(p + 1) docs \(i + 1)", "developer.apple.com"))
+                }
+                list.append(Pane(id: p + 1, name: "Pane \(p + 1)", tabIDs: ids, activeTabID: ids[0], isFocused: p == 0))
+            }
+            let active = variant == "pane-stacks-adj-page" ? "t-ps-p1-0" : "t-ps-p0-0"
+            ws.tabs = all
+            ws.activeTabID = active
+            ws.layout = WorkspaceLayout(screens: [WorkspaceLayout.Screen(id: 1, isActive: true, panes: list, root: .pane(list[0].id))])
+            store.workspaces = store.workspaces.map { $0.id == ws.id ? ws : $0 }
+            store.requestOpen(tabID: active, in: ws.id)
+            shell.tab = .workspaces
+            await pause(1.0)
+            step("open")
+            shell.workspacesPath = [ws]
+            guard variant != "pane-stacks-adj-page" else { return }
+            await pause(2.5)
+            step("grid")
+            WorkspaceDemoDirector.shared.post(.showGrid(true))
+            return
+        }
         switch variant {
         case "pane-stacks-lone":
             tabs = [page("t-ps-docs", "Swift docs", "developer.apple.com"), terminal("t-ps-zsh", "zsh"), terminal("t-ps-build", "build")]
@@ -1245,19 +1283,17 @@ struct DemoDriver {
         step("grid")
         WorkspaceDemoDirector.shared.post(.showGrid(true))
         guard variant == "pane-stacks-switches" else { return }
-        // The dev switches flipped live on the open grid, as Settings › Developer › Switches
-        // writes them: each variant, then stacks off and on again, with no relaunch.
+        // The dev switch flipped live on the open grid, as Settings › Developer › Switches
+        // writes it: stacks off, on, off and on again, with no relaunch.
         let defaults = UserDefaults.standard
-        let tabsKey = CmuxMobilePreferences.Key.devPaneTabs, stacksKey = CmuxMobilePreferences.Key.devPaneStacks
-        defaults.removeObject(forKey: tabsKey)
+        let stacksKey = CmuxMobilePreferences.Key.devPaneStacks
         defaults.removeObject(forKey: stacksKey)
         await pause(4.0)
-        for (key, value) in [(tabsKey, "b"), (tabsKey, "c"), (tabsKey, "d"), (stacksKey, "off"), (stacksKey, "on"), (tabsKey, "a")] {
-            step("switch \(key)=\(value)")
-            defaults.set(value, forKey: key)
+        for value in ["off", "on", "off", "on"] {
+            step("switch \(stacksKey)=\(value)")
+            defaults.set(value, forKey: stacksKey)
             await pause(4.0)
         }
-        defaults.removeObject(forKey: tabsKey)
         defaults.removeObject(forKey: stacksKey)
     }
 

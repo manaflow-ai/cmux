@@ -1,4 +1,8 @@
+#if canImport(CoreGraphics)
 import CoreGraphics
+#else
+import Foundation
+#endif
 
 /// Which cards the grid shows when some tabs are stacked (`TabsKitStack`):
 /// a folded stack is one card, its front tab, in the slot of the stack's
