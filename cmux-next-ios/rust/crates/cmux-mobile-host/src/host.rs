@@ -53,6 +53,27 @@ const QUICK_RECONNECT: Duration = Duration::from_millis(150);
 const ICE_BUDGET: Duration = Duration::from_secs(5);
 
 impl IceSource {
+    /// cmux's WebSocket relay for an answer of `device_id` (PROTOCOL.md
+    /// "WebSocket relay"): on the backend this source asks for ICE servers,
+    /// with a current access token at each join. `None` for fixed servers
+    /// (tests, tools) and when `CMUX_MOBILE_RELAY=0` turns it off.
+    pub fn relay(&self, device_id: &str) -> Option<cmux_mobile_link::dial::relay::RelayEndpoint> {
+        let Self::Api { base_url, build_space, tokens, .. } = self else { return None };
+        if std::env::var("CMUX_MOBILE_RELAY").is_ok_and(|value| value == "0") {
+            return None;
+        }
+        let tokens = Arc::clone(tokens);
+        Some(cmux_mobile_link::dial::relay::RelayEndpoint::new(
+            base_url.clone(),
+            build_space.clone(),
+            device_id,
+            move || {
+                let tokens = Arc::clone(&tokens);
+                Box::pin(async move { tokens.access_token().await.ok() })
+            },
+        ))
+    }
+
     pub fn api(base_url: String, build_space: Option<BuildSpace>, tokens: Arc<Tokens>) -> Self {
         Self::Api { base_url, build_space, tokens, cache: Arc::new(IceCache::new()) }
     }
@@ -129,13 +150,36 @@ fn registration_lookup(
     })
 }
 
-/// Run until the process is stopped, reconnecting with backoff. Returns `Ok` only when
-/// the owner removed this Mac (`removed`): registering again would undo that.
-pub async fn run(config: HostConfig) -> Result<()> {
+/// Why [`run`] returned: hostd stops for good and exits with the matching status.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stopped {
+    /// The owner removed this Mac (`removed`): registering again would undo that ([`EXIT_REMOVED`]).
+    Removed,
+    /// The service refused this Mac's device id: another account registered it (`403 not_owner`).
+    /// Retrying with the same id never helps; the app makes a new id ([`EXIT_NOT_OWNED`]).
+    DeviceNotOwned,
+}
+
+impl Stopped {
+    /// The process exit status a supervisor reads.
+    pub fn exit_status(self) -> i32 {
+        match self {
+            Self::Removed => EXIT_REMOVED,
+            Self::DeviceNotOwned => EXIT_NOT_OWNED,
+        }
+    }
+}
+
+/// Run until the process is stopped, reconnecting with backoff. Returns only when
+/// retrying cannot help ([`Stopped`]).
+pub async fn run(config: HostConfig) -> Result<Stopped> {
     run_with_changes(config, crate::netwatch::changes()).await
 }
 
-async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::Receiver<u64>) -> Result<()> {
+async fn run_with_changes(
+    config: HostConfig,
+    mut changes: tokio::sync::watch::Receiver<u64>,
+) -> Result<Stopped> {
     let tokens = Arc::new(Tokens::new(config.tokens.clone()));
     let mut services = config.services.clone();
     if let Some(pairing) = services.pairing.as_mut() {
@@ -228,7 +272,7 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 // Registering again would undo the owner's removal: stop for good.
                 tracing::warn!(reason, "this Mac was removed from the account's devices; stopping");
                 control::emit(&Event::Removed);
-                return Ok(());
+                return Ok(Stopped::Removed);
             }
             Ok(reason) => {
                 tracing::warn!(reason, "signaling ended; reconnecting");
@@ -238,6 +282,13 @@ async fn run_with_changes(config: HostConfig, mut changes: tokio::sync::watch::R
                 backoff =
                     if started.elapsed() > LONG_LIVED { QUICK_RECONNECT } else { Duration::from_secs(1) };
                 reason
+            }
+            Err(error) if not_owner(&error) => {
+                // Another account registered this device id (an id an older build kept for
+                // whoever signed in first, say): the same id is refused every time.
+                tracing::warn!("the service says another account owns this Mac's device id; stopping");
+                control::emit(&Event::DeviceNotOwned);
+                return Ok(Stopped::DeviceNotOwned);
             }
             Err(error) => {
                 tracing::warn!("connection attempt failed: {error:#}");
@@ -352,6 +403,10 @@ impl Drop for ConnectionLifetime {
 /// hostd's exit status after the owner removed this Mac (`removed`): a supervisor must not restart it.
 pub const EXIT_REMOVED: i32 = 78;
 
+/// hostd's exit status after the service refused this Mac's device id (`not_owner`): the app
+/// forgets that id for the account and starts hostd with a new one.
+pub const EXIT_NOT_OWNED: i32 = 79;
+
 /// Whether the signaling socket closed because the owner removed this device
 /// (`DELETE /v1/devices/:id` closes it with 4002 `removed`, PROTOCOL.md). Only that
 /// reason: a hub before 2026-11-29 also closed a Mac it had not heard from in a while
@@ -359,6 +414,17 @@ pub const EXIT_REMOVED: i32 = 78;
 /// it as one stopped hostd for good and left the Mac offline until Allow Again.
 pub fn removed(reason: &str) -> bool {
     reason.trim_end() == "signaling closed by server: 4002 removed"
+}
+
+/// Whether registering this device was refused because another account owns its id
+/// (`POST /v1/devices` answered `403 not_owner`, PROTOCOL.md).
+pub fn not_owner(error: &anyhow::Error) -> bool {
+    error.chain().any(|cause| {
+        matches!(
+            cause.downcast_ref::<cmux_mobile_link::api::ApiError>(),
+            Some(cmux_mobile_link::api::ApiError::Status { status: 403, body }) if body.contains("\"not_owner\"")
+        )
+    })
 }
 
 /// Whether `error` is the backend refusing the access token (HTTP 401 from the API or
@@ -572,6 +638,7 @@ async fn answer_session(
     timeline.mark(if cached { "ice_servers_cached" } else { "ice_servers_fetched" });
     let options = DialOptions {
         ice_servers,
+        relay: context.ice.relay(signaling.device_id()),
         include_loopback: context.include_loopback,
         exclude_cgnat: context.exclude_cgnat,
         timeline: timeline.clone(),
@@ -587,6 +654,16 @@ async fn answer_session(
         // video while it works (media_session.rs; CMUX_MOBILE_WEBRTC_MEDIA=0 turns
         // it off).
         webrtc_media: std::env::var("CMUX_MOBILE_WEBRTC_MEDIA").map_or(true, |v| v != "0"),
+        // The corporate network simulations, as on the phone (PROTOCOL.md
+        // "Corporate networks"): CMUX_MOBILE_DEV_DROP_WIREGUARD=1 drops every
+        // WireGuard-shaped UDP datagram, CMUX_MOBILE_DEV_PROXY_ONLY=1 lets
+        // TURN over TLS out only through the system's proxy.
+        drop_wireguard_udp: std::env::var_os("CMUX_MOBILE_DEV_DROP_WIREGUARD").is_some(),
+        egress: cmux_mobile_link::egress::Egress {
+            require_proxy: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
+            ..Default::default()
+        },
+        block_udp: std::env::var_os("CMUX_MOBILE_DEV_PROXY_ONLY").is_some(),
         ..DialOptions::default()
     };
     let connected = match dial::answer(&signaling, first, events, &options, LinkConfig::default()).await {
@@ -694,6 +771,26 @@ mod tests {
         assert!(!removed("signaling closed by server: 4001 moved"));
         assert!(!removed("signaling read failed: 4002"));
         assert!(!removed("signaling socket closed"));
+    }
+
+    #[test]
+    fn only_a_not_owner_refusal_of_the_registration_stops_hostd() {
+        let refused = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_owner","message":"this deviceId belongs to another user"}}"#
+                .into(),
+        })
+        .context("POST /v1/devices");
+        assert!(not_owner(&refused));
+        let member = anyhow::Error::new(cmux_mobile_link::api::ApiError::Status {
+            status: 403,
+            body: r#"{"error":{"code":"not_member","message":"not a member"}}"#.into(),
+        })
+        .context("POST /v1/devices");
+        assert!(!not_owner(&member));
+        assert!(!not_owner(&anyhow::anyhow!("signaling connect")));
+        assert_eq!(Stopped::DeviceNotOwned.exit_status(), 79);
+        assert_eq!(Stopped::Removed.exit_status(), 78);
     }
 
     #[test]

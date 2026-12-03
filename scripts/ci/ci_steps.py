@@ -421,10 +421,16 @@ def nightly_gate_steps(table: Table, paths: list[str] | None, jobs: tuple[str, .
 
 def route(table: Table, paths: list[str] | None, label: str | None = None,
           pr_scope: bool = False, tier: str = "full") -> dict[str, list[str]]:
-    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"`; "full" keeps every step."""
+    """Each job's routed steps. TIER "pr" leaves out the steps marked `tier = "push"` but not a `land_gate` one; "full"
+    keeps every step.
+
+    A land_gate step is the merge's check, so the pr tier keeps it: cmux#70405's landing head found the step table
+    unreadable on the router's sparse checkout, ran the whole linux route with no --only list at `--tier pr`, and so
+    never ran webviews-checks (push tier, land_gate); it merged 15 unused string keys onto feat-cmux-next
+    (tests/test_ci_step_table.py LandGateStepsInThePrTierTest)."""
     jobs: dict[str, list[str]] = {}
     for step in table.steps.values():
-        if tier == "pr" and step.tier == "push":
+        if tier == "pr" and step.tier == "push" and not step.land_gate:
             continue
         if label is not None and label not in step.labels:
             continue
