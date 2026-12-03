@@ -51,6 +51,24 @@ unsafe extern "C" {
     fn clonefile(src: *const libc::c_char, dst: *const libc::c_char, flags: u32) -> libc::c_int;
 }
 
+/// The pids of the copies paused now: they answer no accessibility request
+/// until resumed, so the window list reads only the window server for them
+/// (an AX request would wait its whole timeout per paused copy).
+static PAUSED: Mutex<Vec<i32>> = Mutex::new(Vec::new());
+
+/// Whether `pid` is a paused app copy's.
+pub(super) fn paused(pid: i32) -> bool {
+    PAUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&pid)
+}
+
+fn mark_paused(pid: u32, on: bool) {
+    let mut paused = PAUSED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    paused.retain(|p| *p != pid as i32);
+    if on {
+        paused.push(pid as i32);
+    }
+}
+
 struct Running {
     child: cmux_process::OwnedChild,
     dir: PathBuf,
@@ -219,6 +237,7 @@ impl CopyHost for MacCopyHost {
 
     fn pause(&self, copy: &CopyProc) -> bool {
         self.with_running(copy, |run| {
+            mark_paused(copy.app.pid, true);
             let paused = run.child.signal_group(libc::SIGSTOP).is_ok();
             // The group's watchdog (its leader) keeps running, so the copy
             // still ends with this worker while it is paused.
@@ -229,7 +248,9 @@ impl CopyHost for MacCopyHost {
     }
 
     fn resume(&self, copy: &CopyProc) -> bool {
-        self.with_running(copy, |run| run.child.signal_group(libc::SIGCONT).is_ok())
+        let resumed = self.with_running(copy, |run| run.child.signal_group(libc::SIGCONT).is_ok());
+        mark_paused(copy.app.pid, false);
+        resumed
     }
 
     fn alive(&self, copy: &CopyProc) -> bool {
@@ -247,6 +268,7 @@ impl CopyHost for MacCopyHost {
             return;
         };
         let _ = run.child.signal_group(libc::SIGCONT);
+        mark_paused(copy.app.pid, false);
         run.child.shutdown(QUIT_GRACE);
         drop(run.child);
         unregister(&run.dir);

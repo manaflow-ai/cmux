@@ -490,7 +490,8 @@ impl MacDesktop {
             // A window without a known app has no identity the policy can
             // match (deny list, approvals): leave it out rather than guess.
             let Some(app) = apps.get(&w.pid) else { continue };
-            let needs_ax = !w.on_screen || w.title.is_empty();
+            // A paused app copy cannot answer (app_copy.rs): its window server data only.
+            let needs_ax = (!w.on_screen || w.title.is_empty()) && !app_copy::paused(w.pid);
             let state = if needs_ax {
                 ax_states
                     .entry(w.pid)
