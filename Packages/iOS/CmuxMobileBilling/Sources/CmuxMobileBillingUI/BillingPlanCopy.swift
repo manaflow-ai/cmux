@@ -14,6 +14,15 @@ public struct BillingPlanCopy: Equatable {
         self.planID = planID
     }
 
+    /// The notice for a web subscription whose latest renewal failed
+    /// (``BillingModel/paymentPastDue``), the Mac Cloud page's sentence.
+    static var paymentPastDue: String {
+        L10n.string(
+            "mobile.billing.paymentPastDue",
+            defaultValue: "Your latest payment failed. Update your payment method to keep your plan active."
+        )
+    }
+
     /// The localized plan name; an unknown plan shows its capitalized id.
     public var name: String {
         switch planID {
