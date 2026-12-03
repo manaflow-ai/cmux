@@ -1137,3 +1137,193 @@ fn a_kill_in_the_middle_of_writes_loses_nothing_acknowledged() {
 fn is_in_flight(_name: &str, _uncertain: &BTreeSet<String>) -> bool {
     false
 }
+
+// ---------------------------------------------------------------------------------------------
+// Retention: files made and deleted leave nothing behind, in the overlay's tables or in memory.
+// ---------------------------------------------------------------------------------------------
+
+/// Gives freed heap back, so RSS counts what the process still holds.
+fn trim() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: malloc_trim has no preconditions.
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// One cycle of a file's life: create, write, move across folders, read, open, delete while
+/// open, read through the handle, close.
+fn life(overlay: &Overlay, dirs: [u64; 2], name: &str, rng: &mut Rng) {
+    let (attr, handle) = overlay.create(dirs[0], name, 0o644, me()).unwrap();
+    let data = rng.bytes(2048);
+    overlay.write_handle(handle, attr.ino, 0, &data).unwrap();
+    overlay.release(handle);
+    let moved = format!("{name}b");
+    overlay.rename(dirs[0], name, dirs[1], &moved, 0).unwrap();
+    let there = overlay.lookup(dirs[1], &moved).unwrap();
+    assert_eq!(overlay.read(there.ino, 0, 4096).unwrap(), data);
+    let reader = overlay.open_handle(there.ino, libc::O_RDONLY).unwrap();
+    overlay.unlink(dirs[1], &moved).unwrap();
+    assert_eq!(overlay.read_handle(reader, there.ino, 0, 4096).unwrap(), data);
+    overlay.release(reader);
+}
+
+#[test]
+fn deleted_files_leave_nothing_in_the_overlay_across_reopens() {
+    let _serial = serial();
+    let rounds = env_u64("STRESS_ROUNDS", 14) as usize;
+    let cycles = env_u64("STRESS_CYCLES", 3000) as usize;
+    let threads = threads();
+    let spec: Vec<(String, usize)> = (0..4).map(|i| (format!("a/l{i}"), 3000)).collect();
+    let folder = folder(&spec, &["a".to_string(), "b".to_string()], 0);
+    let state = tempfile::tempdir().unwrap();
+    let mut rss = Vec::new();
+    let mut tables = Vec::new();
+    let started = Instant::now();
+    for round in 0..rounds {
+        let overlay = open(&folder, state.path());
+        let dirs = [
+            overlay.lookup(overlay.root(), "a").unwrap().ino,
+            overlay.lookup(overlay.root(), "b").unwrap().ino,
+        ];
+        std::thread::scope(|scope| {
+            for n in 0..threads {
+                let overlay = &overlay;
+                scope.spawn(move || {
+                    let mut rng = Rng::new(seed() + (round * 100 + n) as u64);
+                    for j in 0..cycles {
+                        life(overlay, dirs, &format!("r{round}t{n}c{j}"), &mut rng);
+                    }
+                });
+            }
+        });
+        let held = overlay.retained();
+        tables.push(held);
+        // Every file made this round is deleted: what is left is the folders and lower files.
+        assert!(
+            held.names <= 16 && held.paths <= 16 && held.disk_numbers <= 16 && held.handles == 0,
+            "round {round}: tables hold {held:?} after every file was deleted"
+        );
+        drop(overlay);
+        trim();
+        rss.push(rss_kb());
+    }
+    eprintln!(
+        "STRESS {{\"test\":\"retention_reopens\",\"rounds\":{rounds},\"cycles\":{},\"secs\":{:.1},\"rss_kb\":{rss:?},\"last_tables\":\"{:?}\"}}",
+        rounds * threads * cycles,
+        started.elapsed().as_secs_f64(),
+        tables.last().unwrap()
+    );
+    let warm = rss[2.min(rss.len() - 1)];
+    let last = *rss.last().unwrap();
+    assert!(last <= warm + 12 * 1024, "RSS grew from {warm} to {last} kB over {rounds} reopens");
+}
+
+#[test]
+fn deleted_files_leave_nothing_in_one_long_lived_overlay() {
+    let _serial = serial();
+    let rounds = env_u64("STRESS_ROUNDS", 14) as usize;
+    let cycles = env_u64("STRESS_CYCLES", 3000) as usize;
+    let threads = threads();
+    let spec: Vec<(String, usize)> = (0..4).map(|i| (format!("a/l{i}"), 3000)).collect();
+    let folder = folder(&spec, &["a".to_string(), "b".to_string()], 0);
+    let state = tempfile::tempdir().unwrap();
+    let overlay = open(&folder, state.path());
+    let dirs = [
+        overlay.lookup(overlay.root(), "a").unwrap().ino,
+        overlay.lookup(overlay.root(), "b").unwrap().ino,
+    ];
+    let mut rss = Vec::new();
+    for round in 0..rounds {
+        std::thread::scope(|scope| {
+            for n in 0..threads {
+                let overlay = &overlay;
+                scope.spawn(move || {
+                    let mut rng = Rng::new(seed() + (round * 100 + n) as u64);
+                    for j in 0..cycles {
+                        life(overlay, dirs, &format!("r{round}t{n}c{j}"), &mut rng);
+                    }
+                });
+            }
+        });
+        let held = overlay.retained();
+        assert!(
+            held.names <= 16 && held.paths <= 16 && held.disk_numbers <= 16 && held.handles == 0,
+            "round {round}: tables hold {held:?} after every file was deleted"
+        );
+        trim();
+        rss.push(rss_kb());
+    }
+    eprintln!(
+        "STRESS {{\"test\":\"retention_one_overlay\",\"rounds\":{rounds},\"rss_kb\":{rss:?},\"tables\":\"{:?}\"}}",
+        overlay.retained()
+    );
+    let warm = rss[2.min(rss.len() - 1)];
+    let last = *rss.last().unwrap();
+    assert!(last <= warm + 12 * 1024, "RSS grew from {warm} to {last} kB over {rounds} rounds");
+}
+
+// ---------------------------------------------------------------------------------------------
+// The rename race, aimed: renames, creates and deletes of two names, then one story.
+// ---------------------------------------------------------------------------------------------
+
+#[test]
+fn racing_renames_over_two_names_leave_names_and_numbers_agreeing() {
+    let _serial = serial();
+    let spec: Vec<(String, usize)> = vec![("d/x".to_string(), 100), ("d/y".to_string(), 200)];
+    let folder = folder(&spec, &["d".to_string()], 0);
+    let state = tempfile::tempdir().unwrap();
+    let overlay = open(&folder, state.path());
+    let dir = overlay.lookup(overlay.root(), "d").unwrap().ino;
+    let batches = env_u64("STRESS_BATCHES", 60);
+    for batch in 0..batches {
+        std::thread::scope(|scope| {
+            for n in 0..6u64 {
+                let overlay = &overlay;
+                scope.spawn(move || {
+                    let mut rng = Rng::new(seed() + batch * 10 + n);
+                    for _ in 0..1500 {
+                        let (a, b) = if rng.below(2) == 0 { ("x", "y") } else { ("y", "x") };
+                        let _ = match rng.below(5) {
+                            0 | 1 => overlay.rename(dir, a, dir, b, 0),
+                            2 => {
+                                overlay.create(dir, a, 0o644, me()).map(|(_, h)| overlay.release(h))
+                            }
+                            3 => overlay.unlink(dir, a),
+                            _ => overlay
+                                .lookup(dir, a)
+                                .and_then(|attr| overlay.read(attr.ino, 0, 64).map(|_| ())),
+                        };
+                    }
+                });
+            }
+        });
+        for name in ["x", "y"] {
+            if let Ok(attr) = overlay.lookup(dir, name) {
+                let by_ino = overlay.getattr(attr.ino).unwrap_or_else(|error| {
+                    panic!("batch {batch}: {name} has ino {} that answers {error}", attr.ino)
+                });
+                assert_eq!(by_ino.size, attr.size, "batch {batch}: {name}");
+                assert_eq!(overlay.read(attr.ino, 0, 4096).unwrap().len() as u64, attr.size);
+            }
+        }
+        let listed: BTreeSet<String> = overlay
+            .readdir(dir)
+            .unwrap()
+            .into_iter()
+            .map(|(_, _, name)| name)
+            .filter(|name| name != "." && name != "..")
+            .collect();
+        for name in ["x", "y"] {
+            assert_eq!(
+                overlay.lookup(dir, name).is_ok(),
+                listed.contains(name),
+                "batch {batch}: {name}"
+            );
+        }
+        // Two names never share a number.
+        if let (Ok(x), Ok(y)) = (overlay.lookup(dir, "x"), overlay.lookup(dir, "y")) {
+            assert_ne!(x.ino, y.ino, "batch {batch}: x and y share a number");
+        }
+    }
+}

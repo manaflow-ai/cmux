@@ -139,6 +139,19 @@ impl Type {
     }
 }
 
+/// Sizes of the overlay's growing tables ([`Overlay::retained`]).
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Retained {
+    pub names: usize,
+    pub paths: usize,
+    pub disk_numbers: usize,
+    pub dead: usize,
+    pub whiteouts: usize,
+    pub handles: usize,
+    pub to_invalidate: usize,
+}
+
 /// One path's attributes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Attr {
@@ -2122,6 +2135,22 @@ impl Overlay {
     #[must_use]
     pub fn seal(&self, timeout: Duration) -> bool {
         self.mutation.seal(timeout)
+    }
+
+    /// How many entries each of the overlay's growing tables holds, for a test that runs it for
+    /// a long time and checks that deleted files leave nothing behind.
+    #[doc(hidden)]
+    pub fn retained(&self) -> Retained {
+        let inner = self.lock();
+        Retained {
+            names: inner.inos.len(),
+            paths: inner.paths.len(),
+            disk_numbers: inner.by_upper.len(),
+            dead: inner.dead.len(),
+            whiteouts: inner.whiteouts.len(),
+            handles: self.handles().len(),
+            to_invalidate: self.to_invalidate.lock().unwrap_or_else(PoisonError::into_inner).len(),
+        }
     }
 
     /// Whether [`Overlay::seal`] was called.
