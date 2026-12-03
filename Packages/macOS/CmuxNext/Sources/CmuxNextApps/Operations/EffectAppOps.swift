@@ -1,6 +1,7 @@
-import AppKit
+public import AppKit
 import CmuxNextCompat
 import CmuxNextDesign
+public import CoreGraphics
 import Foundation
 
 /// The `effect` family (`cmux.effect.*`, scope `effect:write`): short visual effects the app runs for
@@ -118,9 +119,9 @@ public struct EffectShownTerminal {
     /// Its `term_…` id, read only when a call names a terminal.
     public var terminal: () -> String?
     /// Its cursor in `view`'s coordinates, read only for the one that plays.
-    public var cursor: () -> NSRect?
+    public var cursor: () -> CGRect?
 
-    public init(window: NSWindow, view: NSView, isFrontFocus: Bool, terminal: @escaping () -> String?, cursor: @escaping () -> NSRect?) {
+    public init(window: NSWindow, view: NSView, isFrontFocus: Bool, terminal: @escaping () -> String?, cursor: @escaping () -> CGRect?) {
         self.window = window
         self.view = view
         self.isFrontFocus = isFrontFocus
