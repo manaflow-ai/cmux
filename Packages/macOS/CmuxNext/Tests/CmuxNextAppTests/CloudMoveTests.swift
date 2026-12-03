@@ -584,13 +584,10 @@ struct CloudMoveTests {
 
     // MARK: The harness
 
-    /// One move's world: this Mac's daemon with a live chat tab, a Cloud machine on a second
-    /// daemon, and the stand-in CLI.
+    /// One move's world: this Mac's daemon with a live chat tab, a Cloud machine on a second daemon, and the stand-in CLI.
     @MainActor
     final class Move {
-        /// The machine every move names: a move that names none makes a new machine (0f6b52ae, "every new Cloud chat makes
-        /// its own machine"), and these tests have no Cloud to make one in.
-        nonisolated static let machineID = "vm-move"
+        nonisolated static let machineID = "vm-move"  // Every move names it: one naming none makes a new machine (0f6b52ae).
         private(set) var services: AppServices
         private(set) var machine: CloudMachineSession
         /// Builds the relaunched app: a second app on the same daemons and defaults.
@@ -682,12 +679,10 @@ struct CloudMoveTests {
         /// `action` as the chat's own agent runs it from its shell: the CLI names the agent's session
         /// as the caller (`CMUX_AGENT_SESSION`) and no target. Its error when it was refused.
         func runAsAgent(_ action: String = "cloud move") async -> ControlError? {
-            // The chat's folder, as this Mac's acpmux reports it for the chat's session.
+            // The chat's folder, as this Mac's acpmux reports it for the chat's session. Only `cloud move` takes a machine.
             services.agentTabs.localSessionHost = SessionFolderHost(folder: project.path)
             return await send(["action": .string(action), "cli": .bool(true), "origin": .string("cli"), "wait": .bool(true),
-                        "caller": .object(["agent_session": .string("chat-live")]),
-                        // Only `cloud move` takes a machine; `cloud bring-back` refuses any argument it lacks.
-                        "args": .object(action == "cloud move" ? ["machine": .string(Self.machineID)] : [:])])
+                        "caller": .object(["agent_session": .string("chat-live")]), "args": .object(action == "cloud move" ? ["machine": .string(Self.machineID)] : [:])])
         }
 
         /// The chat's page's tool cards as the page gets them (its `toolCards` event), once there are
@@ -721,12 +716,10 @@ struct CloudMoveTests {
             await CloudCLIActionRun(services: services)(params)
         }
 
-        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's
-        /// file requests, polled on their own: ``CloudBringBackTests``).
+        /// The stand-in CLI's calls so far, each as its arguments; not `link access` (a moved chat's file requests, polled
+        /// on their own: ``CloudBringBackTests``) or the folder's preflight (a read before a machine is picked, ba7e643b).
         func calls() -> [[String]] {
-            let lines = (try? String(contentsOf: log, encoding: .utf8)) ?? ""
-            // The folder's preflight is a read before any machine is picked (ba7e643b, `CloudMove.run`): not a step of the move.
-            return lines.split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
+            return ((try? String(contentsOf: log, encoding: .utf8)) ?? "").split(separator: "\n").map { $0.split(separator: "\u{1f}").map(String.init) }
                 .filter { $0.prefix(2) != ["link", "access"] && $0.prefix(3) != ["link", "start-chat", "preflight"] }
         }
 

@@ -121,8 +121,7 @@ struct CloudStartSessionTests {
             Issue.record("the signed-out fallback started without a connection")
         } catch let failure as ActionFailure {
             #expect(failure.message.contains("settings/cloud/claude?machine=\(session.machineID)"))
-            // No machine and no name: the command names the empty name, as it has since it was written (start_session.rs `command`).
-            #expect(failure.message.contains("`cmux cloud start-session --name '' --agent claude`"))
+            #expect(failure.message.contains("`cmux cloud start-session --name '' --agent claude`"))  // no machine, no name: start_session.rs writes --name ''
             #expect(session.daemon.connection == nil)
         }
     }
@@ -143,8 +142,7 @@ struct CloudStartSessionTests {
         identity.capabilities.append(AgentSessionAttachClient.startEndpointCredentialsCapability)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == nil)
         identity.capabilities.append(AgentSessionAttachClient.boundCredentialsCapability)
-        // opencode needs no subscription either (8178b4d6, "all Capy.ai model providers").
-        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini", "opencode"])
+        #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: false) == ["gemini", "opencode"])  // opencode too (8178b4d6)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == nil)
         identity.capabilities.append(AgentSessionAttachClient.startSubscriptionCredentialsCapability)
         #expect(CloudMachine.confirmedCredentialHarnesses(identity: identity, subscription: true) == ["gemini", "opencode"])
