@@ -127,6 +127,10 @@ pub struct Lease {
     pub since_ms: u64,
     /// The lease state machine's state (plans/cmux-next/automation-lease.md).
     pub state: LeaseState,
+    /// The holder has a call waiting for the person to hand the tab back
+    /// (`paused` or `user_driving`): the app shows the agent's request.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
 }
 
 /// `driving | paused | user_driving` (automation lease contract).

@@ -713,6 +713,10 @@ mod tests;
 mod lease_tests;
 
 #[cfg(test)]
+#[path = "provider_engine_takeover_tests.rs"]
+mod takeover_tests;
+
+#[cfg(test)]
 #[path = "provider_engine_input_tests.rs"]
 mod input_tests;
 

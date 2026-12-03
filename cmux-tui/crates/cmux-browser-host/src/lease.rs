@@ -293,6 +293,7 @@ fn new_record(caller: &LeaseCaller, now_ms: u64) -> LeaseRecord {
             terminal: caller.terminal.clone(),
             since_ms: now_ms,
             state: LeaseState::Driving,
+            waiting: false,
         },
         needs_fresh_observe: false,
     }
