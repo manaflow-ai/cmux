@@ -822,7 +822,7 @@ pub(super) fn shell_gone(pid: i32) -> bool {
     }
     // SAFETY: signal 0 only checks that the process exists.
     let missing = unsafe { libc::kill(pid, 0) } != 0
-        && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        && io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
     missing || zombie(pid)
 }
 
