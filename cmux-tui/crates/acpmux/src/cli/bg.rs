@@ -104,10 +104,24 @@ fn shell_quote(word: &str) -> String {
     }
 }
 
+/// What this command tells the daemon of who runs it beside a subagent's mark
+/// (`server/bg_tasks.rs` `caller_of`): `(callerLead, callerUnknown)`. A Codex thread is the lead
+/// only when it matched the session's own thread; one that could not be matched (no proven
+/// session, or the info call did not answer in 2 s) says so, so it acts on no one's tasks rather
+/// than the lead's (a1435's review, 2026-12-03).
+pub(crate) fn caller_flags(sending: &crate::cli::sender::SendingAs) -> (bool, bool) {
+    use crate::cli::sender::CodexThread;
+    if sending.subagent.is_some() {
+        return (false, false);
+    }
+    (sending.codex == CodexThread::Lead, sending.codex == CodexThread::Unknown)
+}
+
 pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
     let session = current_session()?;
-    let caller_subagent =
-        crate::cli::sender::sending_as_on(client, None).await.subagent.map(|s| s.to_value());
+    let sending = crate::cli::sender::sending_as_on(client, None).await;
+    let caller_subagent = sending.subagent.as_ref().map(|s| s.to_value());
+    let (caller_lead, caller_unknown) = caller_flags(&sending);
     let (method, params) = match cmd {
         BgCmd::Start { command, argv, cwd, description, notify } => {
             if command.is_empty() {
@@ -131,6 +145,8 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                     "description": description,
                     "notify": notify,
                     "callerSubagent": caller_subagent,
+                    "callerLead": caller_lead,
+                    "callerUnknown": caller_unknown,
                 }),
             )
         }
@@ -140,6 +156,8 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 "sessionId": session,
                 "all": all,
                 "callerSubagent": caller_subagent,
+                "callerLead": caller_lead,
+                "callerUnknown": caller_unknown,
             }),
         ),
         BgCmd::Output { id, from_byte, max_bytes } => (
@@ -150,6 +168,8 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 "fromByte": from_byte,
                 "maxBytes": max_bytes,
                 "callerSubagent": caller_subagent,
+                "callerLead": caller_lead,
+                "callerUnknown": caller_unknown,
             }),
         ),
         BgCmd::Stop { id } => (
@@ -158,6 +178,8 @@ pub async fn run(client: &Client, cmd: BgCmd, json_out: bool) -> Result<()> {
                 "sessionId": session,
                 "id": id,
                 "callerSubagent": caller_subagent,
+                "callerLead": caller_lead,
+                "callerUnknown": caller_unknown,
             }),
         ),
     };
