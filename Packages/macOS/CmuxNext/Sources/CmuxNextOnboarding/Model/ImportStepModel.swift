@@ -1,4 +1,5 @@
 public import CmuxNextBrowserImport
+import CmuxNextWindowRules
 import Foundation
 public import Observation
 
@@ -53,8 +54,7 @@ public final class ImportStepModel {
     /// Selected profile ids (`BrowserSourceProfile.id`).
     public private(set) var selectedProfiles: Set<String> = []
     /// What to bring from every selected profile.
-    public private(set) var kinds: Set<ImportDataKind> = Set(ImportStepModel.offeredKinds)
-        .subtracting(ImportStepModel.optInKinds)
+    public private(set) var kinds: Set<ImportDataKind> = Set(ImportStepModel.offeredKinds).subtracting(ImportStepModel.optInKinds)
     /// The kinds a caller opened the step on (the cookie import card: cookies
     /// only); detection then leaves passwords unchecked unless they are among them.
     @ObservationIgnored private var presetKinds: Set<ImportDataKind>?
@@ -103,11 +103,8 @@ public final class ImportStepModel {
     private var accessReturnPhase: Phase = .ready
 
     /// The progress bar over the explainers: allow access is half way, the
-    /// Keychain explainer three quarters (find browsers, then import, around them).
-    public var explainerProgress: Double? {
-        if explainingAccess != nil { return 0.5 }
-        return isConfirmingPasswords ? 0.75 : nil
-    }
+    /// Keychain explainer three quarters (Rust's rule, op `onboarding_import`).
+    public var explainerProgress: Double? { rules.explainerProgress }
 
     /// Cancel on the explainer: back to the list, or to the finished import it came from.
     public func cancelAccess() {
@@ -155,29 +152,68 @@ public final class ImportStepModel {
     /// passwords this build cannot read (export only), the Keychain
     /// confirmation did not finish, or an import could not read them. The
     /// CSV is the browser's own export and needs no Keychain.
-    public var offersPasswordCSV: Bool {
-        let exportOnly = profiles.contains {
-            if case .unsupported = $0.availability(of: .passwords) { true } else { false }
-        }
-        switch phase {
-        case .idle, .detecting, .importing, .explainingAccess: return false
-        case .confirmingPasswords: return authorizationDenied
-        case .finished(let summary): return exportOnly || summary.batches.contains { $0.passwordError != nil }
-        case .ready, .cancelled, .failed: return exportOnly
-        }
-    }
+    public var offersPasswordCSV: Bool { rules.offersPasswordCsv }
 
     public func importPasswordsFromCSV() { services.importPasswordsFromCSV(into: mergeTarget) }
 
-    /// The kinds every profile row is shown for.
-    public static let offeredKinds: [ImportDataKind] = [.bookmarks, .history, .openTabs, .extensions, .cookies, .searchEngines]
-    /// Offered unchecked: the search engine is one setting for every profile, and open tabs and
-    /// extensions open a workspace per profile (its pages, its extensions' store pages), so each
-    /// happens only when asked.
-    public static let optInKinds: Set<ImportDataKind> = [.openTabs, .extensions, .searchEngines]
+    /// The kinds every profile row is shown for, the opt-ins (offered unchecked: the search engine is
+    /// one setting for every profile, and open tabs and extensions open a workspace per profile) and
+    /// the one line of checkboxes (passwords too when this build can save them): Rust's rules
+    /// (op `onboarding_kinds`).
+    public var kindChoices: [ImportDataKind] { passwordStore ? Self.choicesWithPasswords : Self.offeredKinds }
 
-    /// The one line of checkboxes: passwords too when this build can save them.
-    public var kindChoices: [ImportDataKind] { passwordStore ? Self.offeredKinds + [.passwords] : Self.offeredKinds }
+    /// The rule's table is fixed: asked once.
+    public static let offeredKinds: [ImportDataKind] = kinds(passwordStore: false).choices
+    public static let optInKinds: Set<ImportDataKind> = Set(offeredKinds).subtracting(kinds(passwordStore: false).defaults)
+    private static let choicesWithPasswords: [ImportDataKind] = kinds(passwordStore: true).choices
+
+    private struct Kinds: Decodable { var choices: [ImportDataKind], defaults: [ImportDataKind], preset: [ImportDataKind] }
+
+    private static func kinds(passwordStore: Bool, preset: Set<ImportDataKind> = []) -> Kinds {
+        struct Request: Encodable { var passwordStore: Bool, preset: [ImportDataKind] }
+        let request = Request(passwordStore: passwordStore, preset: preset.sorted { $0.rawValue < $1.rawValue })
+        return WindowRules().call("onboarding_kinds", request, as: Kinds.self) ?? Kinds(choices: [], defaults: [], preset: [])
+    }
+
+    /// What the import step's facts mean (op `onboarding_import`): edits, start, the CSV offer, the bar.
+    private struct Rules: Decodable {
+        var canEditSelection = false, canStart = false, offersPasswordCsv = false
+        var explainerProgress: Double?
+    }
+
+    private var rules: Rules {
+        WindowRules().call("onboarding_import", facts, as: Rules.self) ?? Rules()
+    }
+
+    /// The step's facts as the Rust rules read them.
+    var facts: Facts {
+        let exportOnly = profiles.contains {
+            if case .unsupported = $0.availability(of: .passwords) { true } else { false }
+        }
+        let passwordError = summary?.batches.contains { $0.passwordError != nil } ?? false
+        return Facts(phase: phaseName, justStarted: justStarted, hasPlan: !plan.items.isEmpty, requestingAccess: requestingAccess,
+                     authorizing: authorizing, authorizationDenied: authorizationDenied, exportOnlyPasswords: exportOnly,
+                     passwordError: passwordError)
+    }
+
+    struct Facts: Encodable {
+        var phase: String, justStarted: Bool, hasPlan: Bool, requestingAccess: Bool, authorizing: Bool
+        var authorizationDenied: Bool, exportOnlyPasswords: Bool, passwordError: Bool
+    }
+
+    private var phaseName: String {
+        switch phase {
+        case .idle: "idle"
+        case .detecting: "detecting"
+        case .ready: "ready"
+        case .explainingAccess: "explainingAccess"
+        case .confirmingPasswords: "confirmingPasswords"
+        case .importing: "importing"
+        case .finished: "finished"
+        case .cancelled: "cancelled"
+        case .failed: "failed"
+        }
+    }
 
     init(services: any OnboardingServices) {
         self.services = services
@@ -255,12 +291,14 @@ public final class ImportStepModel {
     }
 
     /// Edge leads, stable before its channels (the browser people most
-    /// often come from on a work Mac); the rest keep detection order.
+    /// often come from on a work Mac); the rest keep detection order (Rust's
+    /// rule, op `onboarding_edge_first`).
     nonisolated static func edgeFirst(_ sources: [BrowserSource]) -> [BrowserSource] {
-        let edge: [ImportBrowser] = [.edge, .edgeBeta, .edgeDev, .edgeCanary]
-        let edges = sources.filter { edge.contains($0.browser) }
-            .sorted { (edge.firstIndex(of: $0.browser) ?? 0) < (edge.firstIndex(of: $1.browser) ?? 0) }
-        return edges + sources.filter { !edge.contains($0.browser) }
+        struct Request: Encodable { var browsers: [String] }
+        struct Reply: Decodable { var order: [Int] }
+        guard let reply = WindowRules().call("onboarding_edge_first", Request(browsers: sources.map(\.browser.rawValue)), as: Reply.self),
+              reply.order.count == sources.count, reply.order.allSatisfy(sources.indices.contains) else { return sources }
+        return reply.order.map { sources[$0] }
     }
 
     public func isSelected(_ profile: BrowserSourceProfile) -> Bool { selectedProfiles.contains(profile.id) }
@@ -300,7 +338,7 @@ public final class ImportStepModel {
     public func preset(kinds preset: Set<ImportDataKind>, into target: String? = nil) {
         guard !isImporting, !isConfirmingPasswords else { return }
         presetKinds = preset
-        kinds = preset.filter { $0 != .passwords || passwordStore }
+        kinds = Set(Self.kinds(passwordStore: passwordStore, preset: preset).preset)
         mergeTarget = target
     }
 
@@ -336,12 +374,7 @@ public final class ImportStepModel {
         if kinds.remove(kind) == nil { kinds.insert(kind) }
     }
 
-    public var canEditSelection: Bool {
-        switch phase {
-        case .ready, .cancelled, .failed: true
-        default: false
-        }
-    }
+    public var canEditSelection: Bool { rules.canEditSelection }
 
     /// The checked profiles and kinds; passwords only from profiles the
     /// user agreed to on the consent screen.
@@ -372,9 +405,7 @@ public final class ImportStepModel {
 
     public var isConfirmingPasswords: Bool { phase == .confirmingPasswords }
 
-    public var canStart: Bool {
-        (canEditSelection && !plan.items.isEmpty) || (isConfirmingPasswords && !authorizing)
-    }
+    public var canStart: Bool { rules.canStart }
 
     /// Touch ID (or the Mac's password) is up, before any Keychain read.
     public private(set) var authorizing = false

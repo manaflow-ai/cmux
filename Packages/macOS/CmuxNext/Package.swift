@@ -348,6 +348,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextLayout",
                 "CmuxNextSidebar",
                 "CmuxNextWakeups",
+                "CmuxNextWindowRules",
             ],
             swiftSettings: daemonSwiftSettings
         ),
@@ -924,6 +925,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextPages",
                 "CmuxNextSettings",
                 "CmuxNextWakeups",
+                "CmuxNextWindowRules",
             ],
             resources: [
                 .process("Resources"),
@@ -1382,6 +1384,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 // CCmuxAppFFI: the files lister client (cmux-app-ffi src/files_lister.rs).
                 "CCmuxAppFFI",
                 "CmuxNextCompat",
+                "CmuxNextWindowRules",
             ],
             swiftSettings: daemonSwiftSettings
         ),
@@ -2541,6 +2544,7 @@ let packageTargets: [Target] = uiLayerPreviewTargets + [
                 "CmuxNextIcons",
                 "CmuxNextResources",
                 "CmuxNextWakeups",
+                "CmuxNextWindowRules",
                 .product(name: "CmuxAgentBrands", package: "CmuxAgentBrands"),
             ],
             resources: [

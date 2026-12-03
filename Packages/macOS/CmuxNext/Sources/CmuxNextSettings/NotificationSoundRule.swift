@@ -1,6 +1,6 @@
 /// One level's sound choices (a workspace, a group, an agent kind): every field nil inherits from the
 /// level above. In cmux.json: `{"sound": "Glass", "volume": 0.5, "events": {"needsInput": "Ping"}}`.
-public nonisolated struct NotificationSoundRule: Hashable, Sendable {
+public nonisolated struct NotificationSoundRule: Hashable, Sendable, Encodable {
     /// The sound of every event at this level: a sound name, a file path, `"default"` or `"none"`
     /// (mute this level). Nil inherits.
     public var sound: String?

@@ -1,6 +1,7 @@
 public import CmuxNextBridge
 public import CmuxNextDaemon
 public import CmuxNextLayout
+import CmuxNextWindowRules
 
 /// What a link dropped on a layout target does (a ``LinkDragItem`` over a pane drop zone): the
 /// same zones a dragged tab has. The center of a pane adds a tab there; an edge makes a split on
@@ -17,18 +18,42 @@ public enum LinkDropPlan: Equatable {
     case dock(screen: LayoutScreenID, edge: CmuxNextLayout.DockEdge)
 
     /// The plan for a drop on `target`; `takesTabs` says whether a pane can hold a new tab
-    /// (its strip shows the New Tab button).
+    /// (its strip shows the New Tab button). The rule is Rust's (cmux-layout-reducer
+    /// `drop_rules::link_plan`, op `drop_link_plan`).
     public init?(_ target: LayoutDropTarget, takesTabs: (LayoutPaneID) -> Bool) {
-        switch target {
-        case .pane(let pane, .center):
-            guard takesTabs(pane) else { return nil }
-            self = .tab(in: pane)
-        case .pane(let pane, .left): self = .split(pane, edge: .left)
-        case .pane(let pane, .right): self = .split(pane, edge: .right)
-        case .pane(let pane, .top): self = .split(pane, edge: .top)
-        case .pane(let pane, .bottom): self = .split(pane, edge: .bottom)
-        case .newColumn(let screen, let after): self = .column(screen: screen, after: after)
-        case .newDock(let screen, let edge): self = .dock(screen: screen, edge: edge)
+        struct Request: Encodable { var target: LinkTarget, takesTabs: Bool }
+        struct Reply: Decodable { var plan: String, edge: String? }
+        let (wire, pane): (LinkTarget, LayoutPaneID?) = switch target {
+        case .pane(let id, .center): (.paneCenter, id)
+        case .pane(let id, let zone): (.paneEdge(zone.rawValue), id)
+        case .newColumn: (.newColumn, nil)
+        case .newDock: (.newDock, nil)
+        }
+        let takes = pane.map(takesTabs) ?? false
+        guard let reply = WindowRules().call("drop_link_plan", Request(target: wire, takesTabs: takes), as: Reply.self) else { return nil }
+        switch (reply.plan, target) {
+        case ("tab", .pane(let id, _)): self = .tab(in: id)
+        case ("split", .pane(let id, _)):
+            guard let edge = reply.edge.flatMap(PaneEdge.init(rawValue:)) else { return nil }
+            self = .split(id, edge: edge)
+        case ("column", .newColumn(let screen, let after)): self = .column(screen: screen, after: after)
+        case ("dock", .newDock(let screen, let edge)): self = .dock(screen: screen, edge: edge)
+        default: return nil
+        }
+    }
+
+    /// A layout target as `drop_link_plan` reads it.
+    private enum LinkTarget: Encodable {
+        case paneCenter, paneEdge(String), newColumn, newDock
+
+        func encode(to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            switch self {
+            case .paneCenter: try container.encode("paneCenter")
+            case .paneEdge(let edge): try container.encode(["paneEdge": edge])
+            case .newColumn: try container.encode("newColumn")
+            case .newDock: try container.encode("newDock")
+            }
         }
     }
 }

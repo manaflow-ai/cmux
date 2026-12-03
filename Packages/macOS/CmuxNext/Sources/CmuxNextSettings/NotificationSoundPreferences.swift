@@ -18,7 +18,7 @@ import CmuxNextWindowRules
 ///   }
 /// }
 /// ```
-public nonisolated struct NotificationSoundPreferences: Hashable, Sendable {
+public nonisolated struct NotificationSoundPreferences: Hashable, Sendable, Encodable {
     /// Master volume, 0 to 1; every level's volume is a share of it.
     public var volume: Double = Self.volumeDefault
     /// Each sound cmux plays itself stops after this many seconds; 0 plays it to its end.
@@ -44,10 +44,10 @@ public nonisolated struct NotificationSoundPreferences: Hashable, Sendable {
     /// it (nil). The volume is the most specific level's that sets one, times the master volume.
     /// Rust's rule (op `window_notifications_sound_choice`).
     public func choice(for event: NotificationSoundEvent, in scope: NotificationSoundScope, fallback: String) -> NotificationSoundChoice? {
-        struct Request: Encodable { var sounds: Wire, event: String, scope: NotificationSoundScope.Wire, fallback: String }
+        struct Request: Encodable { var sounds: NotificationSoundPreferences, event: NotificationSoundEvent, scope: NotificationSoundScope, fallback: String }
         struct Choice: Decodable { var name: String, volume: Double, level: String }
         struct Reply: Decodable { var choice: Choice? }
-        let request = Request(sounds: Wire(self), event: event.rawValue, scope: NotificationSoundScope.Wire(scope), fallback: fallback)
+        let request = Request(sounds: self, event: event, scope: scope, fallback: fallback)
         guard let choice = WindowRules().call("window_notifications_sound_choice", request, as: Reply.self)?.choice else { return nil }
         return NotificationSoundChoice(name: choice.name, volume: choice.volume, level: choice.level)
     }

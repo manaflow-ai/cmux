@@ -1,4 +1,5 @@
 public import CmuxNextAgentIntegrations
+import CmuxNextWindowRules
 public import CmuxNextDesign
 public import Foundation
 public import Observation
@@ -44,90 +45,87 @@ public final class OnboardingModel {
         computerUse.onFinished = { [weak self] in self?.finish(completed: true) }
     }
 
+    /// The footer the Rust rules give this window's facts (cmux-window-rules `onboarding`, op
+    /// `onboarding_footer`): the primary button's title and action, Skip, Back, whether the window can
+    /// advance, the bar over the explainers.
+    private struct Footer: Decodable {
+        var primaryTitle = "done", primary = "finish", skipImporting = false, back: String?
+        var canAdvance = true, flowProgress: Double?, skipLeavesConsent = false, skipRevertsChoices = false
+    }
+
+    private var footer: Footer {
+        struct ComputerUse: Encodable { var allGranted: Bool, helperFailed: Bool }
+        struct Request: Encodable { var step: String, `import`: ImportStepModel.Facts, computerUse: ComputerUse }
+        let request = Request(step: step.rawValue, import: importer.facts,
+                              computerUse: ComputerUse(allGranted: computerUse.allGranted, helperFailed: computerUse.permissions.helperFailed))
+        return WindowRules().call("onboarding_footer", request, as: Footer.self) ?? Footer()
+    }
+
     /// The primary button: Find Browsers on the import step before a person
     /// asked for them, Import while it has a checked choice it has not run,
     /// else Done.
     public var primaryTitle: String {
-        if step == .importData, importer.phase == .detecting { return OnboardingStrings.detecting }
-        if step == .importData, importer.phase == .idle { return OnboardingStrings.findBrowsers }
-        if step == .importData, importer.explainingAccess != nil { return OnboardingStrings.continueTitle }
-        if step == .importData, importer.isConfirmingPasswords { return OnboardingStrings.beginImporting }
-        if step == .importData, importer.canStart { return OnboardingStrings.importButton }
-        if step == .agents || step == .makeItYours { return OnboardingStrings.continueTitle }
-        return OnboardingStrings.done
+        switch footer.primaryTitle {
+        case "detecting": OnboardingStrings.detecting
+        case "findBrowsers": OnboardingStrings.findBrowsers
+        case "continue": OnboardingStrings.continueTitle
+        case "beginImporting": OnboardingStrings.beginImporting
+        case "import": OnboardingStrings.importButton
+        default: OnboardingStrings.done
+        }
     }
 
     /// The primary button. On the import step with a choice to run it
     /// starts the import and stays, so the rows show it; otherwise it ends
-    /// the window (a running import keeps going in the background).
+    /// the window (a running import keeps going in the background). Return on
+    /// Computer Use is the next row's Allow, Restart for a helper that did not
+    /// answer, or Done.
     public func next() {
-        switch step {
-        case .importData where importer.justStarted:
-            return
-        case .importData where importer.phase == .idle:
-            importer.detect()
-            return
-        case .importData where importer.phase == .detecting:
-            // Detection is already in flight. Do not let a slow privacy or
-            // filesystem probe turn Return into an accidental Done action.
-            return
-        case .importData where importer.explainingAccess != nil:
-            importer.continueAccess()
-            return
-        // Begin Importing; while Touch ID is up it waits, never ends the window.
-        case .importData where importer.isConfirmingPasswords:
-            if importer.canStart { importer.start() }
-            return
-        case .importData where importer.canStart:
-            importer.start()
-            return
-        // Computer Use: Return is the window's one primary action: the next
-        // row's Allow, Restart for a helper that did not answer, or Done.
-        case .computerUse where !computerUse.allGranted:
-            if computerUse.permissions.helperFailed { computerUse.restart() } else { computerUse.allowNext() }
-            return
-        default:
-            finish(completed: true)
+        switch footer.primary {
+        case "none": return
+        case "detect": importer.detect()
+        case "continueAccess": importer.continueAccess()
+        case "startImport": importer.start()
+        case "restartHelper": computerUse.restart()
+        case "allowNext": computerUse.allowNext()
+        default: finish(completed: true)
         }
     }
 
     /// The footer's Skip: Skip Importing on the Keychain explainer, where it
     /// leaves without reading anything.
     public var skipTitle: String {
-        step == .importData && importer.isConfirmingPasswords ? OnboardingStrings.skipImporting : OnboardingStrings.skip
+        footer.skipImporting ? OnboardingStrings.skipImporting : OnboardingStrings.skip
     }
 
     /// The footer's Back: shown on the folder and Keychain explainers, off
     /// while the open panel or the Touch ID sheet is up.
-    public var canGoBack: Bool {
-        guard step == .importData else { return false }
-        if importer.explainingAccess != nil { return !importer.requestingAccess }
-        return importer.isConfirmingPasswords && !importer.authorizing
-    }
+    public var canGoBack: Bool { footer.back != nil }
 
-    /// Whether the footer's primary action can run now. Browser detection is
-    /// started as soon as the import tool opens, so its transient state must
-    /// not offer a misleading Done action while the scan is still running.
-    public var canAdvance: Bool {
-        !(step == .importData && importer.phase == .detecting)
-    }
+    /// Whether the footer's primary action can run now: not while browser
+    /// detection runs, so its transient state never offers a misleading Done.
+    public var canAdvance: Bool { footer.canAdvance }
 
     /// Back: from either explainer to the list, nothing read.
     public func goBack() {
-        guard canGoBack else { return }
-        if importer.explainingAccess != nil { importer.cancelAccess() } else { importer.backFromConsent() }
+        switch footer.back {
+        case "cancelAccess": importer.cancelAccess()
+        case "backFromConsent": importer.backFromConsent()
+        default: return
+        }
     }
 
-    /// The bar over the explainers (`ImportStepModel.explainerProgress`); nil elsewhere.
-    public var flowProgress: Double? { step == .importData ? importer.explainerProgress : nil }
+    /// The bar over the explainers; nil elsewhere.
+    public var flowProgress: Double? { footer.flowProgress }
 
     /// Skip (Escape): ends the window; a running import finishes. Skip
     /// Importing on the Keychain explainer reads nothing, even when Touch ID
-    /// answers after the window is gone.
+    /// answers after the window is gone. Make cmux Yours' Skip keeps the
+    /// person's settings: the picks it made live are put back.
     public func skipStep() {
-        if step == .importData, importer.isConfirmingPasswords { importer.backFromConsent() }
-        // Make cmux Yours' Skip keeps the person's settings: the picks it made live are put back.
-        if step == .makeItYours { makeItYours.revert() }
+        let footer = footer
+        if footer.skipLeavesConsent { importer.backFromConsent() }
+        if footer.skipRevertsChoices { makeItYours.revert() }
         finish(completed: false)
     }
 

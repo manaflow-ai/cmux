@@ -2,7 +2,7 @@ public import CmuxNextDesign
 
 /// Where a notification came from; `notifications.sources.<source>` can
 /// override the defaults per source.
-public nonisolated enum NotificationSource: String, Hashable, Sendable, CaseIterable {
+public nonisolated enum NotificationSource: String, Hashable, Sendable, CaseIterable, Codable, CodingKeyRepresentable {
     /// `cmux notify` and the `notification.create*` socket methods.
     case cli
     /// A terminal program: OSC 9, OSC 777 or OSC 99.

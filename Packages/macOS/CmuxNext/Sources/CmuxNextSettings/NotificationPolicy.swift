@@ -47,7 +47,7 @@ public nonisolated struct NotificationPolicy: Sendable {
     }()
 
     /// What the app knows when a notification arrives.
-    public struct Arrival: Hashable, Sendable {
+    public struct Arrival: Hashable, Sendable, Encodable {
         public var source: NotificationSource
         public var workspaceMuted = false
         /// The pane is the focused pane of the key window and cmux is active.
@@ -70,7 +70,7 @@ public nonisolated struct NotificationPolicy: Sendable {
         }
     }
 
-    public struct Decision: Hashable, Sendable {
+    public struct Decision: Hashable, Sendable, Decodable {
         /// Acknowledge at once: it is already seen.
         public var acknowledge = false
         /// Draw the pane attention ring.
@@ -96,8 +96,7 @@ public nonisolated struct NotificationPolicy: Sendable {
     }
 
     public func decide(_ arrival: Arrival) -> Decision {
-        struct Request: Encodable { var prefs: NotificationPreferences.Wire, arrival: Arrival.Wire }
-        let request = Request(prefs: NotificationPreferences.Wire(prefs), arrival: Arrival.Wire(arrival))
-        return WindowRules().call("window_notifications_decide", request, as: Decision.Wire.self)?.decision ?? Decision()
+        struct Request: Encodable { var prefs: NotificationPreferences.Wire, arrival: Arrival }
+        return WindowRules().call("window_notifications_decide", Request(prefs: NotificationPreferences.Wire(prefs), arrival: arrival), as: Decision.self) ?? Decision()
     }
 }

@@ -1,6 +1,7 @@
 import CmuxNextBridge
 import CmuxNextDesign
 import CmuxNextSidebar
+import CmuxNextWindowRules
 import CoreGraphics
 
 /// Where a sidebar workspace drag lands inside a window.
@@ -33,7 +34,9 @@ enum WorkspaceDragOutcome: Hashable {
     case cancel
 }
 
-/// Pure outcome resolution for workspace drags (tested without windows).
+/// Outcome resolution for workspace drags (tested without windows): the rule is Rust's
+/// (cmux-layout-reducer `drop_rules::workspace_outcome`, op `drop_workspace_outcome`); this keeps the
+/// app's targets (the sidebar slot or group it hit, the pane kind) and maps the answer back to them.
 enum WorkspaceDragResolver {
     /// - Parameters:
     ///   - windowID: the frontmost window under the pointer, nil outside all.
@@ -50,28 +53,58 @@ enum WorkspaceDragResolver {
     static func outcome(windowID: String?, sidebarHit: WorkspaceDropTarget?, layoutHit: TabDropKind? = nil, placesBeside: Bool = false,
                         sourceWindowID: String?, draggingAllOfSource: Bool, isGroup: Bool, screenPoint: CGPoint,
                         besideEdge: TabDropEdge? = nil) -> WorkspaceDragOutcome {
-        guard let windowID else {
-            return draggingAllOfSource ? .moveWindow(screenPoint: screenPoint) : .newWindow(screenPoint: screenPoint)
+        struct PaneHit: Encodable { var splitEdge: String? }
+        struct Request: Encodable {
+            var window: String?, sidebarHit: String?, layoutHit: PaneHit?, placesBeside: Bool, sourceWindow: String?
+            var draggingAllOfSource: Bool, isGroup: Bool, besideEdge: String?
         }
-        // A group keeps its members together: it joins the window as a
-        // whole, where its own position in the daemon order puts it.
-        let beside = placesBeside ? besideEdge.map(WorkspaceDropTarget.beside) : nil
-        let target: WorkspaceDropTarget = isGroup ? .window : sidebarHit ?? layoutHit.map { pane(target: $0, placesBeside: placesBeside) } ?? beside ?? .window
-        if windowID == sourceWindowID {
-            // Back home: only a sidebar slot (a reorder) or a pane (a
-            // merge) means something.
-            switch target {
-            case .position, .merge, .beside: break
-            case .intoGroup, .window: return .cancel
+        struct Target: Decodable { var kind: String, edge: String? }
+        struct Reply: Decodable { var outcome: String, id: String?, target: Target? }
+        let sidebar: String? = switch sidebarHit {
+        case .position?: "position"
+        case .intoGroup?: "intoGroup"
+        case nil: nil
+        default: "window"
+        }
+        let pane = layoutHit.map { kind -> PaneHit in
+            if case let .newSplit(_, edge) = kind { PaneHit(splitEdge: name(edge)) } else { PaneHit(splitEdge: nil) }
+        }
+        let request = Request(window: windowID, sidebarHit: sidebar, layoutHit: pane, placesBeside: placesBeside,
+                              sourceWindow: sourceWindowID, draggingAllOfSource: draggingAllOfSource, isGroup: isGroup,
+                              besideEdge: besideEdge.map(name))
+        guard let reply = WindowRules().call("drop_workspace_outcome", request, as: Reply.self) else { return .cancel }
+        switch reply.outcome {
+        case "newWindow": return .newWindow(screenPoint: screenPoint)
+        case "moveWindow": return .moveWindow(screenPoint: screenPoint)
+        case "window":
+            guard let id = reply.id, let target = reply.target else { return .cancel }
+            switch target.kind {
+            case "position", "intoGroup": guard let sidebarHit else { return .cancel }; return .window(id: id, target: sidebarHit)
+            case "merge": guard let layoutHit else { return .cancel }; return .window(id: id, target: .merge(layoutHit))
+            case "beside": guard let edge = target.edge.flatMap(edge(named:)) else { return .cancel }; return .window(id: id, target: .beside(edge))
+            default: return .window(id: id, target: .window)
             }
+        default: return .cancel
         }
-        return .window(id: windowID, target: target)
     }
 
-    /// A pane target: a split edge places the workspace beside the shown one when `placesBeside`; the rest merge.
-    static func pane(target kind: TabDropKind, placesBeside: Bool) -> WorkspaceDropTarget {
-        guard placesBeside, case let .newSplit(_, edge) = kind else { return .merge(kind) }
-        return .beside(edge)
+    private static func name(_ edge: TabDropEdge) -> String {
+        switch edge {
+        case .left: "left"
+        case .right: "right"
+        case .top: "top"
+        case .bottom: "bottom"
+        }
+    }
+
+    private static func edge(named name: String) -> TabDropEdge? {
+        switch name {
+        case "left": .left
+        case "right": .right
+        case "top": .top
+        case "bottom": .bottom
+        default: nil
+        }
     }
 
     static func target(for drop: SidebarTabDrop) -> WorkspaceDropTarget {
