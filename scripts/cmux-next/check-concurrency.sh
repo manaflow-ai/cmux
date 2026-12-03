@@ -63,6 +63,14 @@
 #   workspace opens: `NSWorkspace.shared.open(url)` and the Finder reveal
 #               calls block the main thread in LaunchServices (cx-050n); only
 #               CmuxNextCompat/NSWorkspace+Background.swift makes them.
+#   workspace app opens: an NSWorkspace open or launch that takes a
+#               configuration, `open(_:withApplicationAt:configuration:)`,
+#               `open(_:configuration:)` and `openApplication(at:configuration:)`,
+#               on any receiver and across lines. Only NSWorkspace+Background.swift
+#               makes them: its helpers (`openInBackground(_:withApplicationAt:)`,
+#               `openAwaitingResult`, `openApplicationInBackground(at:)`) refuse in
+#               a test process, so no `swift test` run opens another app (cmux#73000;
+#               tests/test_check_concurrency_app_opens.py).
 #   pipe reads: `availableData` inside a `readabilityHandler` closure. A
 #               failed read(2) (EBADF, EIO) raises an Objective-C exception
 #               Swift cannot catch, which aborts the app (cmuxterm-hq#4753);
@@ -81,8 +89,8 @@
 #               hits when the rule landed, with their counts (shrink only: more
 #               hits fail, fewer print a note to lower the count).
 #   CHECK_CONCURRENCY_ONLY=crash-class runs only the isolated-deinit,
-#               generic-class deinit, task-local, workspace-open and pipe-read
-#               rules; CI blocks on it.
+#               generic-class deinit, task-local, workspace-open, workspace
+#               app-open and pipe-read rules; CI blocks on it.
 #   task-local bindings: only `$local.withValueInTask` (CmuxNextActions/
 #               TaskLocal+InTask.swift) calls `.withValue(`. Bound where no task
 #               is current, a task local lives in the thread's fallback storage,
@@ -264,6 +272,48 @@ TASK_LOCAL_HELPER = "CmuxNextActions/TaskLocal+InTask.swift"
 # NSWorkspace.shared.open(x) with one argument, and the Finder reveal calls.
 WORKSPACE_SYNC = re.compile(r"NSWorkspace\.shared\.(open\((?:[^,()]|\([^()]*\))*\)|activateFileViewerSelecting\(|selectFile\(|openFile\(|launchApplication\()")
 WORKSPACE_HELPER = "CmuxNextCompat/NSWorkspace+Background.swift"
+# NSWorkspace's opens and launches that take a configuration (`open(_:withApplicationAt:configuration:)`,
+# `open(_:configuration:)`, `openApplication(at:configuration:)`), on any receiver: `.shared`, an injected `workspace`,
+# `self` in an extension. An app's own opener protocols (`open(_:withApplicationAt:)`, no configuration) are not
+# NSWorkspace's and do not match; nor do the helpers, whose names differ, nor a `func open(` declaration.
+WORKSPACE_APP_OPEN_CALL = re.compile(r"(?<!func )(?<![\w])(open|openApplication)\s*\(")
+WORKSPACE_APP_OPEN_RULE = ("NSWorkspace app open or launch outside NSWorkspace+Background.swift (its helpers refuse in a "
+                           "test process, cmux#73000); use openInBackground(_:withApplicationAt:), openAwaitingResult "
+                           "or openApplicationInBackground(at:)")
+# How many lines one call's arguments may span.
+WORKSPACE_APP_OPEN_WINDOW = 8
+
+
+def workspace_app_open(code, lines, index):
+    """Whether `code` (line `index`) starts an NSWorkspace open or launch with a configuration: an `open(` whose
+    arguments have a top-level `configuration:`, or an `openApplication(at:` that has one. The arguments are read to
+    their closing parenthesis, across up to WORKSPACE_APP_OPEN_WINDOW lines."""
+    for match in WORKSPACE_APP_OPEN_CALL.finditer(code):
+        text = code[match.end():]
+        following = index + 1
+        while True:
+            depth, top, closed = 1, [], False
+            for ch in text:
+                if ch in "([{":
+                    depth += 1
+                elif ch in ")]}":
+                    depth -= 1
+                    if depth == 0:
+                        closed = True
+                        break
+                if depth == 1:
+                    top.append(ch)
+            if closed or following >= len(lines) or following > index + WORKSPACE_APP_OPEN_WINDOW:
+                break
+            text += "\n" + lines[following].split("//", 1)[0]
+            following += 1
+        arguments = "".join(top)
+        if not re.search(r"(?:^|[,\s])configuration\s*:", arguments):
+            continue
+        if match.group(1) == "openApplication" and not re.match(r"\s*at\s*:", arguments):
+            continue
+        return True
+    return False
 ALLOW = re.compile(r"//\s*concurrency-allow:\s*\S")
 # The pipe-write rule above, through another name: a write end bound to a name in the same file
 # (`let writer = pipe.fileHandleForWriting`, `$0.input = input.fileHandleForWriting`, then
@@ -462,6 +512,8 @@ def crash_class_hits(code, lines, index, default_main, main_lines, relative, gen
     if WORKSPACE_SYNC.search(code) and relative != WORKSPACE_HELPER and not allowed(lines, index):
         hits.append("synchronous NSWorkspace open or reveal (LaunchServices and Finder calls block the main "
                     "thread until the watchdog fires, cx-050n); use openInBackground / revealInBackground")
+    if relative != WORKSPACE_HELPER and workspace_app_open(code, lines, index) and not allowed(lines, index):
+        hits.append(WORKSPACE_APP_OPEN_RULE)
     if handler_code[index] is not None and AVAILABLE_DATA.search(handler_code[index]) \
             and not allowed(lines, index, PIPE_READ_ALLOW):
         hits.append("availableData in a readabilityHandler (a failed read raises an Objective-C exception Swift "
