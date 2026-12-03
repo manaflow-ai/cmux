@@ -259,7 +259,13 @@ import UIKit
         // The first row shows right under the bar (and the banner).
         let first = try #require(collection.layoutAttributesForItem(at: IndexPath(item: 0, section: 0)))
         let firstTop = collection.convert(first.frame.origin, to: nil).y
-        #expect(abs(firstTop - (bar + bannerHeight)) <= 0.5, "the first row's top is at \(firstTop), the bar and banner end at \(bar + bannerHeight)")
+        // Where each part of the top edge stood (frame, safe area, insets, offset), for a failure.
+        let frameTop = collection.convert(CGPoint.zero, to: nil).y
+        let dump = "listFrameTop=\(frameTop) listHeight=\(collection.bounds.height) safeTop=\(collection.safeAreaInsets.top) "
+            + "contentInsetTop=\(collection.contentInset.top) adjustedTop=\(collection.adjustedContentInset.top) "
+            + "offsetY=\(collection.contentOffset.y) insetBehavior=\(collection.contentInsetAdjustmentBehavior.rawValue) "
+            + "hostSafeTop=\(host.view.safeAreaInsets.top) barMaxY=\(bar) barHeight=\(navigationBar.bounds.height) firstRowY=\(firstTop)"
+        #expect(abs(firstTop - (bar + bannerHeight)) <= 0.5, "the first row's top is at \(firstTop), the bar and banner end at \(bar + bannerHeight): \(dump)")
     }
 
     private static func navigationBar(in view: UIView) -> UINavigationBar? {
