@@ -49,7 +49,39 @@ public actor WorkspaceProjection {
         var index: Int
     }
 
-    private var rows: [Row] = []
+    private enum Placement {
+        /// A listed row added or moved to `position` in `order`.
+        case row(String, position: Int)
+        case closed(String)
+    }
+
+    /// Where a placed row goes among the listed workspaces: first, or after the tree index of
+    /// the nearest listed row before it in `order`.
+    private enum Anchor {
+        case first
+        case after(Int)
+
+        /// The index the row takes, the row itself first taken out of `from` (a move).
+        func target(movingFrom from: Int? = nil) -> Int {
+            switch self {
+            case .first: return 0
+            case .after(let index): return (from.map { index > $0 } == true ? index - 1 : index) + 1
+            }
+        }
+    }
+
+    /// Each row under an ID it keeps while it lives (`rowID`), and the rows' order as a list of
+    /// those IDs. The key, handle and surface indexes name row IDs, not positions, so a workspace
+    /// added, closed or moved changes its own entries and one ID in `order`; it does not rebuild
+    /// every row's entries (RFD 0227 fix 5).
+    private var rows: [Int: Row] = [:]
+    private var order: [Int] = []
+    private var nextRowID = 0
+    /// No two rows share a key, a handle or a surface, so every index entry is the only row with
+    /// it and a removed row's entries can simply go. A collision (a re-key, a surface listed by
+    /// two rows) makes every topology change rebuild the indexes, as before, until the next
+    /// rebuild finds none.
+    private var indexesUnique = true
     private var tree: DaemonTree?
     private var macID = ""
     private var agents = AgentStates()
@@ -60,7 +92,7 @@ public actor WorkspaceProjection {
     private var metadata: [String: RowMetadata] = [:]
     private var removedMetadata: [String: RowMetadata] = [:]
     private var surfaceRows: [Int: Int] = [:]
-    /// Row positions by key and by daemon handle (the first row with it), so a
+    /// Row IDs by key and by daemon handle (the first row in order with it), so a
     /// delta finds its row without reading the list.
     private var keyRows: [String: Int] = [:]
     private var handleRows: [Int: Int] = [:]
@@ -71,11 +103,24 @@ public actor WorkspaceProjection {
     private var treeSlots: [String: TreeSlot] = [:]
     /// The rows' order or membership changed since the tree was last ordered.
     private var rowsReordered = false
+    /// What the last add, close or move did to a tree that was in `order`'s order: `publish`
+    /// puts that one workspace in place and fixes the slots it shifted, without `reorder` or a
+    /// slot rebuild (RFD 0227 fix 5c). Nil for every other change.
+    private var placement: Placement?
+    /// Off, every add, close and move reorders the tree and rebuilds its slots, as before fix 5c:
+    /// the cost test's before number, measured in the same harness.
+    private var placesIncrementally = true
+    /// Rows a topology change read or wrote to put the tree in order: `reorder`'s pass, slot
+    /// rebuilds and fix-ups, and scans of the tree for a row's place (RFD 0227 fix 5c).
+    private(set) var placedRows = 0
     /// Rows read by whole-list passes (list scans, index rebuilds, reorders,
     /// the arrangement) since this projection was made: the work a delta adds
     /// beyond its own row. `WorkspaceProjectionCostTests` holds a one-row
     /// delta's share of it the same at 1,000 workspaces as at 200.
     private(set) var scannedRows = 0
+    /// Rows written into the key, handle and surface indexes by whole rebuilds. A workspace
+    /// added, closed or moved adds none (RFD 0227 fix 5).
+    private(set) var reindexedRows = 0
     /// What this projection holds of the daemon's tree, sent back as `known`
     /// (`list-workspaces-known-v1`): the identity and revisions of the last
     /// whole list that carried a `tree_revision`. Nil until one did.
@@ -104,13 +149,16 @@ public actor WorkspaceProjection {
               Set(nextRows.map(\.key)).count == nextRows.count else { throw ProjectionError.malformedSnapshot }
         var parsed = try DaemonTree(reply: snapshot, macID: macID, previous: previous, agents: agents, activity: activity)
         parsed.apply(arrangement)
-        rows = nextRows
+        rows = [:]
+        order = []
+        for row in nextRows { order.append(insertRow(row)) }
         metadata = [:]
         sessionSurfaces = [:]
-        for row in rows { setMetadata(Self.metadata(for: row.value), for: row.key) }
+        for row in nextRows { setMetadata(Self.metadata(for: row.value), for: row.key) }
         removedMetadata = [:]
         rebuildRowIndexes()
         rowsReordered = false
+        placement = nil
         rebuildTreeSlots(parsed)
         self.macID = macID
         self.agents = agents
@@ -132,6 +180,7 @@ public actor WorkspaceProjection {
         reorder(&current)
         current.apply(arrangement)
         rowsReordered = false
+        placement = nil
         rebuildTreeSlots(current)
         tree = current
         return current
@@ -152,7 +201,7 @@ public actor WorkspaceProjection {
                 return try publish(changed: changed.ids, topology: changed.topology)
             case .titleChanged(let surface, let title):
                 guard let rowIndex = rowIndex(surface: surface) else { throw ProjectionError.needsSnapshot }
-                rows[rowIndex].setTitle(surface: surface, title: title)
+                rows[rowIndex]!.setTitle(surface: surface, title: title)
                 let id = try rowID(at: rowIndex)
                 return try publish(changed: [id], topology: false)
             case .agentChanged(let surface, _, _, _, _):
@@ -205,6 +254,7 @@ public actor WorkspaceProjection {
     // MARK: Delta patching
 
     private func apply(_ delta: DaemonTreeDelta) throws -> (ids: Set<String>, topology: Bool) {
+        placement = nil
         if let eventRegistry = delta.registryID, let registryID, eventRegistry != registryID {
             throw ProjectionError.needsSnapshot
         }
@@ -231,16 +281,16 @@ public actor WorkspaceProjection {
             // Close events need no entity; all other events do.
             guard delta.kind.isClose else { throw ProjectionError.needsSnapshot }
             let id = try rowID(at: workspaceIndex)
-            let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: nil)
-            if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
-            refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
+            let changed = try patchNested(delta, in: &rows[workspaceIndex]!.value, entity: nil)
+            if changed { removedMetadata[id] = metadata[id] }
+            refreshMetadata(for: id, at: workspaceIndex)
             if !changed { return ([], false) }
             return (Set([id]), changed)
         }
         let id = try rowID(at: workspaceIndex)
-        let changed = try patchNested(delta, in: &rows[workspaceIndex].value, entity: entity)
-        if changed { removedMetadata[rows[workspaceIndex].key] = metadata[rows[workspaceIndex].key] }
-        refreshMetadata(for: rows[workspaceIndex].key, at: workspaceIndex)
+        let changed = try patchNested(delta, in: &rows[workspaceIndex]!.value, entity: entity)
+        if changed { removedMetadata[id] = metadata[id] }
+        refreshMetadata(for: id, at: workspaceIndex)
         if !changed && (delta.kind.isAdd || delta.kind.isClose) { return ([], false) }
         // Renames keep structure intact. Changed entities may replace children
         // or change tab kind, so retain the full consumer reconciliation there.
@@ -256,11 +306,12 @@ public actor WorkspaceProjection {
             }
             guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
             let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
-            let index = min(max(delta.index ?? rows.count, 0), rows.count)
-            rows.insert(row, at: index)
+            let index = min(max(delta.index ?? order.count, 0), order.count)
+            let added = insertRow(row)
+            order.insert(added, at: index)
+            if !rowsReordered { placement = .row(row.key, position: index) }
             setMetadata(Self.metadata(for: row.value), for: row.key)
-            // Insertion shifts every later row's index.
-            rebuildRowIndexes()
+            indexAdded(added)
             return (Set([row.key]), true)
         }
         guard let index = rowIndex(workspace: delta.workspace, key: delta.workspaceKey) else {
@@ -269,24 +320,28 @@ public actor WorkspaceProjection {
         }
         let oldID = try rowID(at: index)
         if delta.kind == .workspaceClosed {
+            let surfaces = metadata[oldID]?.surfaces ?? []
+            let inOrder = !rowsReordered
             removedMetadata[oldID] = setMetadata(nil, for: oldID)
-            rows.remove(at: index)
-            rebuildRowIndexes()
+            removeRow(index, surfaces: surfaces)
+            if inOrder { placement = .closed(oldID) }
             return (Set([oldID]), true)
         }
         guard let entity = delta.entity.flatMap(Self.object) else { throw ProjectionError.needsSnapshot }
         let row = Row(value: entity, key: Self.rowKey(entity), handle: entity["id"] as? Int)
-        let oldHandle = rows[index].handle
+        let oldHandle = rows[index]!.handle
         rows[index] = row
         removedMetadata[oldID] = metadata[oldID]
         if row.key != oldID { setMetadata(nil, for: oldID) }
         refreshMetadata(for: row.key, at: index)
-        if delta.kind == .workspaceMoved, let target = delta.index {
-            let moved = rows.remove(at: index)
-            rows.insert(moved, at: min(max(target, 0), rows.count))
+        if row.key != oldID || row.handle != oldHandle {
+            if delta.kind == .workspaceMoved, let target = delta.index { moveRow(index, to: target) }
             rebuildRowIndexes()
-        } else if row.key != oldID || row.handle != oldHandle {
-            rebuildRowIndexes()
+        } else if delta.kind == .workspaceMoved, let target = delta.index {
+            let inOrder = !rowsReordered
+            if let position = moveRow(index, to: target), inOrder { placement = .row(row.key, position: position) }
+            // The first row with a shared key or handle can change with the order.
+            if !indexesUnique { rebuildRowIndexes() }
         }
         return (Set([oldID, row.key]), true)
     }
@@ -396,22 +451,30 @@ public actor WorkspaceProjection {
     /// is not copied). The whole list is read again only when its order,
     /// membership or arrangement inputs changed.
     private func publish(changed IDs: Set<String>, topology: Bool) throws -> Update? {
+        let placement = placesIncrementally ? self.placement : nil
+        self.placement = nil
         guard var current = tree, !IDs.isEmpty else { return nil }
         var changed = Set<String>()
         // The tree's membership or order changed, so its slots are stale.
         var reshaped = false
         // A replaced row's pin or arrangement inputs changed.
         var rearranged = false
+        // The add, move or close put its workspace where `order` has it and fixed the slots.
+        var placed = false
         for id in IDs {
             guard let index = rowIndex(key: id) else {
                 // A closed row is removed from the current tree below.
                 continue
             }
-            let slot = slot(of: id, in: current)
+            var anchor: Anchor?
+            if case .row(id, position: let position)? = placement { anchor = self.anchor(before: position, in: current) }
+            // The slots name every workspace in the tree, so an added row without one is new.
+            let slot = anchor != nil && treeSlots[id] == nil ? nil : slot(of: id, in: current)
             let old = slot.map { Self.workspace(at: $0, in: current) }
-            let parsed = try parseRow(rows[index], previous: old)
-            switch replace(parsed, id: id, old: old, slot: slot, in: &current) {
+            let parsed = try parseRow(rows[index]!, previous: old)
+            switch replace(parsed, id: id, old: old, slot: slot, anchor: anchor, in: &current) {
             case .inPlace(let sameArrangement): if !sameArrangement { rearranged = true }
+            case .placed: placed = true
             case .moved:
                 reshaped = true
                 rebuildTreeSlots(current)
@@ -424,17 +487,26 @@ public actor WorkspaceProjection {
         // every other tree workspace still has its row.
         for id in IDs where rowIndex(key: id) == nil {
             guard let slot = slot(of: id, in: current) else { continue }
-            remove(Self.workspace(at: slot, in: current), from: &current)
             changed.insert(id)
+            if case .closed(id)? = placement, !slot.home {
+                remove(Self.workspace(at: slot, in: current), from: &current, listedAt: slot.index)
+                treeSlots.removeValue(forKey: id)
+                fixSlots(current, from: slot.index, through: current.workspaces.count - 1)
+                placed = true
+                continue
+            }
+            remove(Self.workspace(at: slot, in: current), from: &current)
             reshaped = true
             rebuildTreeSlots(current)
         }
         if topology, reshaped || rearranged || rowsReordered {
-            reorder(&current)
+            // Placed alone, the tree already has `order`'s order and every slot.
+            let inOrder = placed && !reshaped
+            if !inOrder { reorder(&current) }
             current.apply(arrangement)
             scannedRows += current.workspaces.count
             rowsReordered = false
-            rebuildTreeSlots(current)
+            if !inOrder { rebuildTreeSlots(current) }
         }
         current.revision = revision
         current.registryID = registryID
@@ -457,13 +529,23 @@ public actor WorkspaceProjection {
         case inPlace(sameArrangement: Bool)
         /// Added, removed, or moved between the home and listed workspaces.
         case moved
+        /// Added or moved to its anchor, its slot and the slots it shifted fixed.
+        case placed
     }
 
-    private func replace(_ parsed: DaemonTree, id: String, old: Workspace?, slot: TreeSlot?,
+    private func replace(_ parsed: DaemonTree, id: String, old: Workspace?, slot: TreeSlot?, anchor: Anchor?,
                          in current: inout DaemonTree) -> Replacement {
         guard var replacement = parsed.workspaces.first ?? parsed.homeWorkspaces.first else {
             if let old { remove(old, from: &current) }
             return .moved
+        }
+        if old == nil, !replacement.isHome, let anchor {
+            // Added where `order` has it: only the workspaces after it move.
+            let target = anchor.target()
+            current.workspaces.insert(replacement, at: target)
+            fixSlots(current, from: target, through: current.workspaces.count - 1)
+            Self.merge(parsed, into: &current)
+            return .placed
         }
         guard let old, let slot, replacement.isHome == slot.home else {
             // New, or between home and the list: remove and insert, as a
@@ -471,6 +553,7 @@ public actor WorkspaceProjection {
             let oldHomeIndex = old.flatMap { old in current.homeWorkspaces.firstIndex { $0.id == old.id } }
             let oldIndex = old.flatMap { old in current.workspaces.firstIndex { $0.id == old.id } }
             scannedRows += current.workspaces.count + current.homeWorkspaces.count
+            placedRows += current.workspaces.count + current.homeWorkspaces.count
             if let old {
                 remove(old, from: &current)
                 Self.keepArrangement(of: old, in: &replacement)
@@ -506,6 +589,16 @@ public actor WorkspaceProjection {
         let wasPinned = current.legacyPinned.contains(id)
         if wasPinned, !parsed.legacyPinned.contains(id) { current.legacyPinned.remove(id) }
         for pinned in parsed.legacyPinned where !current.legacyPinned.contains(pinned) { current.legacyPinned.insert(pinned) }
+        if let anchor, !slot.home {
+            // Moved where `order` has it: only the workspaces between its two places move.
+            let target = anchor.target(movingFrom: slot.index)
+            if target != slot.index {
+                let moved = current.workspaces.remove(at: slot.index)
+                current.workspaces.insert(moved, at: target)
+                fixSlots(current, from: min(slot.index, target), through: max(slot.index, target))
+            }
+            return .placed
+        }
         return .inPlace(sameArrangement: old.resourceID == replacement.resourceID && wasPinned == current.legacyPinned.contains(id))
     }
 
@@ -537,10 +630,16 @@ public actor WorkspaceProjection {
         for (key, value) in new where dict[key] != value { dict[key] = value }
     }
 
-    private func remove(_ workspace: Workspace, from tree: inout DaemonTree) {
-        scannedRows += tree.workspaces.count + tree.homeWorkspaces.count
-        tree.workspaces.removeAll { $0.id == workspace.id }
-        tree.homeWorkspaces.removeAll { $0.id == workspace.id }
+    /// `listedAt`: the workspace's index in the listed workspaces, when its slot gave it.
+    private func remove(_ workspace: Workspace, from tree: inout DaemonTree, listedAt: Int? = nil) {
+        if let listedAt {
+            tree.workspaces.remove(at: listedAt)
+        } else {
+            scannedRows += tree.workspaces.count + tree.homeWorkspaces.count
+            placedRows += tree.workspaces.count + tree.homeWorkspaces.count
+            tree.workspaces.removeAll { $0.id == workspace.id }
+            tree.homeWorkspaces.removeAll { $0.id == workspace.id }
+        }
         // A changed row has already refreshed `metadata`; consume the
         // previous membership captured by apply so removed tabs and groups
         // are purged from the derived dictionaries.
@@ -562,10 +661,12 @@ public actor WorkspaceProjection {
     }
 
     private func reorder(_ tree: inout DaemonTree) {
-        scannedRows += rows.count + tree.workspaces.count + tree.homeWorkspaces.count
+        scannedRows += order.count + tree.workspaces.count + tree.homeWorkspaces.count
+        placedRows += order.count + tree.workspaces.count + tree.homeWorkspaces.count
         let byID = Dictionary((tree.workspaces + tree.homeWorkspaces).map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
-        tree.workspaces = rows.filter { !$0.isHome }.compactMap { byID[$0.key] }
-        tree.homeWorkspaces = rows.filter(\.isHome).compactMap { byID[$0.key] }
+        let ordered = order.compactMap { rows[$0] }
+        tree.workspaces = ordered.filter { !$0.isHome }.compactMap { byID[$0.key] }
+        tree.homeWorkspaces = ordered.filter(\.isHome).compactMap { byID[$0.key] }
     }
 
     // MARK: Raw lookup helpers
@@ -575,17 +676,22 @@ public actor WorkspaceProjection {
     private func rowIndex(workspace: Int?, key: String?) -> Int? {
         let byKey = key.flatMap { keyRows[$0] }
         let byHandle = workspace.flatMap { handleRows[$0] }
-        // The indexes are rebuilt with every insert, remove, move and re-key;
-        // one that disagrees with the rows falls back to reading them.
-        let stale = byKey.map { !rows.indices.contains($0) || rows[$0].key != key } == true
-            || byHandle.map { !rows.indices.contains($0) || rows[$0].handle != workspace } == true
+        // The indexes follow every insert, remove, move and re-key; one that
+        // disagrees with the rows falls back to reading them.
+        let stale = byKey.map { rows[$0]?.key != key } == true
+            || byHandle.map { rows[$0]?.handle != workspace } == true
         if stale {
-            scannedRows += rows.count
-            return rows.firstIndex { row in
-                (key != nil && row.key == key) || (workspace != nil && row.handle == workspace)
+            scannedRows += order.count
+            return order.first { id in
+                guard let row = rows[id] else { return false }
+                return (key != nil && row.key == key) || (workspace != nil && row.handle == workspace)
             }
         }
-        if let byKey, let byHandle { return min(byKey, byHandle) }
+        if let byKey, let byHandle, byKey != byHandle {
+            // Two rows: the one a scan meets first.
+            scannedRows += order.count
+            return order.first { $0 == byKey || $0 == byHandle }
+        }
         return byKey ?? byHandle
     }
 
@@ -598,8 +704,8 @@ public actor WorkspaceProjection {
     }
 
     private func rowID(at index: Int) throws -> String {
-        guard rows.indices.contains(index) else { throw ProjectionError.needsSnapshot }
-        return rows[index].key
+        guard let row = rows[index] else { throw ProjectionError.needsSnapshot }
+        return row.key
     }
 
     private static func rowKey(_ row: [String: Any]) -> String {
@@ -637,20 +743,100 @@ public actor WorkspaceProjection {
     /// Rebuilds the key, handle and surface indexes after rows were inserted,
     /// removed, moved or re-keyed, from the cached row metadata.
     private func rebuildRowIndexes() {
-        scannedRows += rows.count
+        scannedRows += order.count
+        reindexedRows += order.count
         keyRows = [:]
         handleRows = [:]
         surfaceRows = [:]
-        for (index, row) in rows.enumerated() {
-            if keyRows[row.key] == nil { keyRows[row.key] = index }
-            if let handle = row.handle, handleRows[handle] == nil { handleRows[handle] = index }
-            for surface in metadata[row.key]?.surfaces ?? [] { surfaceRows[surface] = index }
+        indexesUnique = true
+        for id in order {
+            guard let row = rows[id] else { continue }
+            if keyRows[row.key] == nil { keyRows[row.key] = id } else { indexesUnique = false }
+            if let handle = row.handle {
+                if handleRows[handle] == nil { handleRows[handle] = id } else { indexesUnique = false }
+            }
+            for surface in metadata[row.key]?.surfaces ?? [] {
+                if surfaceRows[surface] != nil { indexesUnique = false }
+                surfaceRows[surface] = id
+            }
         }
         rowsReordered = true
     }
 
+    /// Stores a row under a new row ID, not yet in `order` or the indexes.
+    private func insertRow(_ row: Row) -> Int {
+        let id = nextRowID
+        nextRowID += 1
+        rows[id] = row
+        return id
+    }
+
+    /// Indexes a row just placed in `order`: its own entries when it shares nothing with
+    /// another row, else a rebuild (which row comes first, or last, depends on the order).
+    private func indexAdded(_ id: Int) {
+        rowsReordered = true
+        guard indexesUnique, let row = rows[id] else { return rebuildRowIndexes() }
+        let surfaces = metadata[row.key]?.surfaces ?? []
+        guard keyRows[row.key] == nil, row.handle.map({ handleRows[$0] == nil }) ?? true,
+              surfaces.allSatisfy({ surfaceRows[$0] == nil }) else { return rebuildRowIndexes() }
+        keyRows[row.key] = id
+        if let handle = row.handle { handleRows[handle] = id }
+        for surface in surfaces { surfaceRows[surface] = id }
+    }
+
+    /// Drops a row (its metadata already removed) from `order`, the rows and the indexes.
+    private func removeRow(_ id: Int, surfaces: Set<Int>) {
+        let row = rows.removeValue(forKey: id)
+        if let position = order.firstIndex(of: id) { order.remove(at: position) }
+        guard indexesUnique, let row else { return rebuildRowIndexes() }
+        rowsReordered = true
+        if keyRows[row.key] == id { keyRows.removeValue(forKey: row.key) }
+        if let handle = row.handle, handleRows[handle] == id { handleRows.removeValue(forKey: handle) }
+        for surface in surfaces where surfaceRows[surface] == id { surfaceRows.removeValue(forKey: surface) }
+    }
+
+    /// Moves a row to `target` in `order`, clamped as an insert clamps it. The indexes name row
+    /// IDs, so they stay.
+    @discardableResult
+    private func moveRow(_ id: Int, to target: Int) -> Int? {
+        guard let position = order.firstIndex(of: id) else { return nil }
+        order.remove(at: position)
+        let placed = min(max(target, 0), order.count)
+        order.insert(id, at: placed)
+        rowsReordered = true
+        return placed
+    }
+
+    /// Sets the slots of the listed workspaces `start...end`, the ones a placement shifted.
+    private func fixSlots(_ tree: DaemonTree, from start: Int, through end: Int) {
+        guard start <= end, end < tree.workspaces.count else { return }
+        for index in start...end {
+            treeSlots[tree.workspaces[index].id] = TreeSlot(home: false, index: index)
+        }
+        placedRows += end - start + 1
+    }
+
+    /// Where the row at `position` in `order` goes in the listed workspaces, read from the
+    /// nearest listed row before it. Nil when that row has no slot in `tree` (a row with no
+    /// workspace): then `reorder` places it.
+    private func anchor(before position: Int, in tree: DaemonTree) -> Anchor? {
+        var index = min(position, order.count) - 1
+        while index >= 0 {
+            guard let row = rows[order[index]] else { return nil }
+            index -= 1
+            if row.isHome { continue }
+            guard let slot = treeSlots[row.key], !slot.home, slot.index < tree.workspaces.count,
+                  tree.workspaces[slot.index].id == row.key else { return nil }
+            return .after(slot.index)
+        }
+        return .first
+    }
+
+    func setPlacesIncrementally(_ on: Bool) { placesIncrementally = on }
+
     private func rebuildTreeSlots(_ tree: DaemonTree) {
         scannedRows += tree.workspaces.count + tree.homeWorkspaces.count
+        placedRows += tree.workspaces.count + tree.homeWorkspaces.count
         treeSlots = [:]
         for (index, workspace) in tree.workspaces.enumerated() where treeSlots[workspace.id] == nil {
             treeSlots[workspace.id] = TreeSlot(home: false, index: index)
@@ -669,6 +855,7 @@ public actor WorkspaceProjection {
         }
         // Not indexed (a new row) or stale: read the lists.
         scannedRows += tree.workspaces.count + tree.homeWorkspaces.count
+        placedRows += tree.workspaces.count + tree.homeWorkspaces.count
         if let index = tree.workspaces.firstIndex(where: { $0.id == id }) { return TreeSlot(home: false, index: index) }
         return tree.homeWorkspaces.firstIndex { $0.id == id }.map { TreeSlot(home: true, index: $0) }
     }
@@ -678,12 +865,17 @@ public actor WorkspaceProjection {
     }
 
     private func refreshMetadata(for id: String, at index: Int) {
-        let old = setMetadata(Self.metadata(for: rows[index].value), for: id)
+        guard let row = rows[index] else { return }
+        let old = setMetadata(Self.metadata(for: row.value), for: id)
         let next = metadata[id]
         for surface in old?.surfaces ?? [] where next?.surfaces.contains(surface) == false {
             surfaceRows.removeValue(forKey: surface)
         }
-        for surface in next?.surfaces ?? [] { surfaceRows[surface] = index }
+        for surface in next?.surfaces ?? [] {
+            // Another row lists it too: which one a rebuild names depends on the order.
+            if let holder = surfaceRows[surface], holder != index { indexesUnique = false }
+            surfaceRows[surface] = index
+        }
     }
 
     /// Sets (or with nil removes) a row's metadata and keeps the session

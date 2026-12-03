@@ -343,6 +343,119 @@ private struct ProjectionTruth {
                 "a one-row delta read \(large.scanned / ops) rows of 1,000 workspaces against \(small.scanned / ops) of 200")
     }
 
+    /// RFD 0227 fix 5: a workspace added, closed or moved changes its own index entries and one
+    /// row ID in the order, so it reindexes no rows at any size. Before, each one rebuilt the
+    /// key, handle and surface indexes from every row (`reindexed` was the row count per op).
+    /// The tree still equals a fresh snapshot's, and a title on every row still finds its row.
+    @Test func aTopologyChangeReindexesNoRowsAtAnySize() async throws {
+        let ops = 300
+        for workspaces in [200, 1_000] {
+            var truth = ProjectionTruth(workspaces: workspaces)
+            let projection = WorkspaceProjection()
+            var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+            let reindexedBefore = await projection.reindexedRows
+            let scannedBefore = await projection.scannedRows
+            let clock = ContinuousClock()
+            let start = clock.now
+            for op in 0..<ops {
+                let count = truth.rows.count
+                let index = (op &* 7_919) % count
+                let event: DaemonEvent
+                switch op % 3 {
+                case 0: event = try truth.add(at: index)
+                case 1: event = try truth.close(index)
+                default: event = try truth.move(index, to: (index + count / 2) % count)
+                }
+                if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
+            }
+            let wall = clock.now - start
+            let reindexed = await projection.reindexedRows - reindexedBefore
+            let scanned = await projection.scannedRows - scannedBefore
+            let micros = Int(Double(wall.components.attoseconds) / 1e12 + Double(wall.components.seconds) * 1e6)
+            let line = "MATRIX cell=projection_topology_cost workspaces=\(workspaces) ops=\(ops) reindexed_rows=\(reindexed) "
+                + "reindexed_before_fix=\(ops * workspaces) scanned_per_op=\(scanned / ops) wall_us_per_op=\(micros / ops)"
+            print(line)
+            Attachment.record(line + "\n", named: "MATRIX-projection_topology_cost-\(workspaces).txt")
+            #expect(reindexed == 0, "\(workspaces) workspaces: a topology change rebuilt the indexes")
+            let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
+                                                              previous: tree.workspaces + tree.homeWorkspaces)
+            #expect(tree.workspaces == fresh.workspaces, "\(workspaces) workspaces")
+            #expect(tree.surfaces == fresh.surfaces, "\(workspaces) workspaces")
+            for index in truth.rows.indices.filter({ $0 % 37 == 0 }) {
+                let update = try await projection.apply(truth.retitle(index, to: "after \(index)"), agents: AgentStates(), activity: [:])
+                let id = "w\(truth.rows[index].id)"
+                #expect(update?.changedWorkspaceIDs == [id], "\(workspaces) workspaces: row \(index)")
+                #expect(update?.tree.workspaces.first { $0.id == id }?.tabs.first?.title == "after \(index)")
+            }
+        }
+    }
+
+    /// RFD 0227 fix 5c: an add, close or move puts its one workspace where the row order has it
+    /// and fixes the slots of the workspaces it shifted. Before, each one reordered the whole
+    /// tree and rebuilt every slot (twice for an add or close). The same ops on the old path give
+    /// the before number in this harness; both trees equal a fresh snapshot's.
+    @Test func aTopologyChangePlacesOnlyTheRowsItShifts() async throws {
+        let ops = 300
+        for workspaces in [200, 1_000] {
+            var placed: [Bool: Int] = [:]
+            var micros: [Bool: Int] = [:]
+            for incremental in [false, true] {
+                var truth = ProjectionTruth(workspaces: workspaces)
+                let projection = WorkspaceProjection()
+                await projection.setPlacesIncrementally(incremental)
+                var tree = try await projection.reset(snapshot: truth.snapshot(), macID: "m")
+                let placedBefore = await projection.placedRows
+                let clock = ContinuousClock()
+                let start = clock.now
+                for op in 0..<ops {
+                    let count = truth.rows.count
+                    let index = (op &* 7_919) % count
+                    let event: DaemonEvent
+                    switch op % 3 {
+                    case 0: event = try truth.add(at: index)
+                    case 1: event = try truth.close(index)
+                    default: event = try truth.move(index, to: (index + count / 2) % count)
+                    }
+                    if let update = try await projection.apply(event, agents: AgentStates(), activity: [:]) { tree = update.tree }
+                }
+                let wall = clock.now - start
+                placed[incremental] = await projection.placedRows - placedBefore
+                micros[incremental] = Int(Double(wall.components.attoseconds) / 1e12 + Double(wall.components.seconds) * 1e6)
+                let fresh = try await WorkspaceProjection().reset(snapshot: truth.snapshot(), macID: "m",
+                                                                  previous: tree.workspaces + tree.homeWorkspaces)
+                #expect(tree.workspaces == fresh.workspaces, "\(workspaces) workspaces, incremental \(incremental)")
+                #expect(tree.surfaces == fresh.surfaces, "\(workspaces) workspaces, incremental \(incremental)")
+                // Every row's slot still finds it: a title on it changes that row.
+                for index in truth.rows.indices.filter({ $0 % 37 == 0 }) {
+                    let update = try await projection.apply(truth.retitle(index, to: "after \(index)"), agents: AgentStates(), activity: [:])
+                    let id = "w\(truth.rows[index].id)"
+                    #expect(update?.changedWorkspaceIDs == [id], "\(workspaces) workspaces: row \(index)")
+                    #expect(update?.tree.workspaces.first { $0.id == id }?.tabs.first?.title == "after \(index)")
+                }
+            }
+            let before = placed[false] ?? 0, after = placed[true] ?? 0
+            let line = "MATRIX cell=projection_placement_cost workspaces=\(workspaces) ops=\(ops) "
+                + "placed_per_op_before=\(before / ops) placed_per_op_after=\(after / ops) "
+                + "wall_us_per_op_before=\((micros[false] ?? 0) / ops) wall_us_per_op_after=\((micros[true] ?? 0) / ops)"
+            print(line)
+            Attachment.record(line + "\n", named: "MATRIX-projection_placement_cost-\(workspaces).txt")
+            #expect(after * 4 < before, "\(line)")
+        }
+    }
+
+    /// Two rows listing one surface: the indexes are not unique, so a close rebuilds them and the
+    /// surface's title goes to the row that still lists it.
+    @Test func aCloseWithASharedSurfaceRebuildsTheIndexes() async throws {
+        let snapshot = Data(#"{"ok":true,"data":{"workspace_revision":1,"workspaces":[{"id":1,"key":"one","screens":[{"id":1,"panes":[{"id":1,"tabs":[{"surface":4,"kind":"pty","title":"one"}]}]}]},{"id":2,"key":"two","screens":[{"id":2,"panes":[{"id":2,"tabs":[{"surface":4,"kind":"pty","title":"two"}]}]}]}]}}"#.utf8)
+        let projection = WorkspaceProjection()
+        _ = try await projection.reset(snapshot: snapshot, macID: "m")
+        let close = DaemonEvent.delta(DaemonTreeDelta(kind: .workspaceClosed, workspace: 2, workspaceRevision: 2))
+        _ = try await projection.apply(close, agents: AgentStates(), activity: [:])
+        let update = try await projection.apply(.titleChanged(surface: 4, title: "kept"), agents: AgentStates(), activity: [:])
+        #expect(update?.changedWorkspaceIDs == ["one"])
+        #expect(update?.tree.workspaces.map(\.id) == ["one"])
+    }
+
     /// Every delta kind, applied as it arrives, leaves the tree a fresh
     /// snapshot of the Mac's rows gives: order, titles, pins and their
     /// places, and every index map.
