@@ -381,9 +381,8 @@ import UIKit
 
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
     /// streams below them. The layout's own correction and PagedList's anchor both run then.
-    /// Known library miss: 2 of 30 pinned runs on aws-m4pro-7 moved the reader 1.67 pt inside
-    /// PagedList's own update (its landing probe), filed to the library as I10-4
-    /// (cmuxterm-hq artifacts/infinite-lists/lib-requests/I10-4.md). A red here at 1.67 pt is that one.
+    /// Known PagedList miss, see #73143 "Known miss": 2 of 30 pinned runs on aws-m4pro-7 moved the
+    /// reader 1.67 pt inside PagedList's own update (its landing probe). A red here at 1.67 pt is that one.
     @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
