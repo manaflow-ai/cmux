@@ -156,11 +156,14 @@ fn an_act_lease_types_on_its_site() {
 #[test]
 fn a_commit_lease_is_spent_by_one_action() {
     let (gate, _) = signed_in_gate();
-    gate.set_leases(Some(tiered(Tier::Commit))).unwrap();
+    // One row, sent twice: two `tiered` calls a millisecond apart differ in `expires_at_ms` (`far`
+    // reads the clock), and a different row is a new lease, not the spent one (flaky until 2026-12-03).
+    let row = tiered(Tier::Commit);
+    gate.set_leases(Some(row.clone())).unwrap();
     assert!(!forbidden(&gate, "input.key", key()), "the one approved action");
     assert!(forbidden(&gate, "input.key", key()), "spent");
     // The daemon pushing the same row again does not revive it.
-    gate.set_leases(Some(tiered(Tier::Commit))).unwrap();
+    gate.set_leases(Some(row)).unwrap();
     assert!(forbidden(&gate, "input.key", key()), "still spent");
 }
 
