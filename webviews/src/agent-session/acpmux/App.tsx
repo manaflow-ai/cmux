@@ -2179,19 +2179,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     pending: authPending,
     recheck: recheckSession,
   } = useSessionAuth(authQuery, readAuth, authEpoch, healthRecheck, authObservation);
-  const targetSignInHealth: HarnessHealth | undefined =
-    !snapshot.sessionId &&
-    !!healthHarness &&
-    sessionAuth.state === "signedOut" &&
-    sessionAuth.harness === healthHarness &&
-    sessionAuth.login?.kind === "terminal" &&
-    !!sessionAuth.login.command
-      ? {
-          id: healthHarness,
-          auth: "signedOut",
-          login: sessionAuth.login.command,
-        }
-      : undefined;
   useEffect(() => {
     settleRoute(snapshot.sessionId, authPending);
   }, [authPending, settleRoute, snapshot.sessionId]);
@@ -11310,7 +11297,6 @@ function AcpmuxPane({ initialChat }: { initialChat?: InitialChat }) {
     connectMachine,
     chooseWorkspaceFolder,
     machineName,
-    targetSignInHealth,
     harnessHealth,
     healthHarness,
     recheckHealth,

@@ -202,7 +202,6 @@ export type PaneComposerDeps = {
   connectMachine: (kind: ConnectKind) => undefined;
   chooseWorkspaceFolder: (request?: BrowseRequest) => Promise<string | undefined>;
   machineName: string | undefined;
-  targetSignInHealth: HarnessHealth | undefined;
   harnessHealth: HarnessHealth | undefined;
   healthHarness: string | undefined;
   recheckHealth: () => void;
@@ -479,7 +478,6 @@ export function drawPaneComposer({
   connectMachine,
   chooseWorkspaceFolder,
   machineName,
-  targetSignInHealth,
   harnessHealth,
   healthHarness,
   recheckHealth,
@@ -825,7 +823,8 @@ export function drawPaneComposer({
             )}
             {!harnessCard && (
               <HarnessHealthNotice
-                health={targetSignInHealth ?? harnessHealth}
+                // A sign-in is the model menu's account card's alone: this line keeps updates only.
+                health={harnessHealth && { ...harnessHealth, login: null }}
                 harness={healthHarness}
                 name={catalog.find((entry) => entry.id === healthHarness)?.name ?? healthHarness ?? ""}
                 {...(snapshot.summary?.cwd ? { cwd: snapshot.summary.cwd } : {})}

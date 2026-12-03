@@ -1472,30 +1472,58 @@ const cases: { name: string; auth: SessionAuth; words: string; actions: string[]
     actions: [CHECK_AGAIN],
   },
 ];
+// A sign-in shows in one place, for every harness: the account card under the avatar, on the chat's
+// own harness. Never a strip over the lists, and never on another harness's tab.
+const blocksSend = (auth: SessionAuth) => auth.state !== "peerUnreachable" && auth.state !== "routeUnreachable";
 for (const { name, auth, words, actions } of cases)
-  test(`${name}: the readiness row says why and offers its actions, also during a search`, async () => {
+  test(`${name}: ${blocksSend(auth) ? "the account card says why and offers its fix" : "the readiness row says why"}, also during a search`, async () => {
     const calls = await openMenu(undefined, undefined, auth);
-    for (const query of ["", "sol"]) {
-      if (query) await search(query);
-      expect(authRow()?.textContent, `${name} with "${query}"`).toContain(words);
-      expect(authRow()?.querySelector("span")?.textContent).toBe(authText(auth));
-      expect(authActions()).toEqual(actions);
+    if (!blocksSend(auth)) {
+      for (const query of ["", "sol"]) {
+        if (query) await search(query);
+        expect(authRow()?.textContent, `${name} with "${query}"`).toContain(words);
+        expect(authRow()?.querySelector("span")?.textContent).toBe(authText(auth));
+        expect(authActions()).toEqual(actions);
+      }
+      // Another harness's tab shows the chat's readiness still: it is the chat's, not the tab's.
+      await search("");
+      await click(tab("Codex"));
+      expect(authRow()?.textContent).toContain(words);
+      await click([...authRow()!.querySelectorAll("button")].find((button) => button.textContent === CHECK_AGAIN)!);
+      expect(calls.refreshes).toBe(1);
+      expect(calls.open).toBe(true);
+      return;
     }
-    // Another harness's tab shows the chat's readiness still: it is the chat's, not the tab's.
+    expect(authRow()).toBeNull();
+    await search("sol");
+    expect(authRow()).toBeNull();
     await search("");
-    await click(tab("Codex"));
-    expect(authRow()?.textContent).toContain(words);
-    const check = [...authRow()!.querySelectorAll("button")].find((button) => button.textContent === CHECK_AGAIN)!;
-    await click(check);
+    await openCard();
+    const card = accountCard()!;
+    expect(card.querySelector(".acpmux-cols-card-head .acpmux-cols-detail")?.textContent).toBe(authText(auth));
+    const signIn = card.querySelector<HTMLElement>(".acpmux-cols-signin");
+    expect(!!signIn).toBe(actions.includes(SIGN_IN_CLAUDE));
+    const check = [...card.querySelectorAll<HTMLElement>("[role=button]")].find(
+      (node) => node.textContent === CHECK_AGAIN,
+    );
+    expect(check).toBeDefined();
+    await click(check!);
     expect(calls.refreshes).toBe(1);
-    expect(calls.open).toBe(true);
-    const signIn = [...authRow()!.querySelectorAll("button")].find((button) => button.textContent === SIGN_IN_CLAUDE);
     if (signIn) {
       await click(signIn);
       expect(calls.logins).toBe(1);
       expect(calls.open).toBe(false);
     }
   });
+
+test("another harness's tab never shows the chat's sign-in, nor does the model chip", async () => {
+  await openMenu(undefined, undefined, cases[0]!.auth);
+  await click(tab("Codex"));
+  expect(authRow()).toBeNull();
+  await openCard();
+  expect(accountCard()?.textContent ?? "").not.toContain(translate("auth.login.expired", { agent: "Claude Code" }));
+  expect(document.querySelector("button[data-menu='model']")?.textContent ?? "").not.toContain(SIGN_IN_CLAUDE);
+});
 
 test("an unknown verdict draws no readiness row, before or during a search", async () => {
   await openMenu(undefined, undefined, { state: "unknown", source: "none", evidenceAt: null });
@@ -1504,10 +1532,10 @@ test("an unknown verdict draws no readiness row, before or during a search", asy
   expect(authRow()).toBeNull();
 });
 
-test("a harness this Mac does not have keeps its Install row beside the chat's readiness", async () => {
+test("a harness this Mac does not have keeps its Install row while the chat is signed out", async () => {
   await openMenu(undefined, undefined, cases[0]!.auth);
   await click(tab("Antigravity"));
-  expect(authRow()?.textContent).toContain(translate("auth.login.expired", { agent: "Claude Code" }));
+  expect(authRow()).toBeNull();
   expect(
     [...popup().querySelectorAll("[role=listbox] [role=button]")].some(
       (row) => row.textContent === translate("harnesses.install"),
