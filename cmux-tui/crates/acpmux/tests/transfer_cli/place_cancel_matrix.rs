@@ -862,6 +862,21 @@ mod driver_cut {
         Value::Array(rows)
     }
 
+    /// Each daemon's log lines about moves, for a failure to show what each side did.
+    fn move_logs(sides: &[Side; 2]) -> String {
+        let mut out = String::new();
+        for (n, side) in sides.iter().enumerate() {
+            let log = std::fs::read_to_string(side.daemon.home.with_extension("stderr"))
+                .unwrap_or_default();
+            let lines: Vec<&str> = log
+                .lines()
+                .filter(|l| l.contains("move") || l.contains("transfer") || l.contains("target"))
+                .collect();
+            out.push_str(&format!("\n--- side {n} log:\n{}", lines[lines.len().saturating_sub(12)..].join("\n")));
+        }
+        out
+    }
+
     /// Waits for one live chat and nothing frozen; the time it took.
     async fn settle(sides: &[Side; 2], id: &str) -> Result<(usize, Duration), String> {
         let started = Instant::now();
@@ -871,8 +886,9 @@ mod driver_cut {
             }
             if started.elapsed() > SETTLE {
                 return Err(format!(
-                    "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}",
-                    rows(sides, id).await
+                    "no live chat {SETTLE:?} after the cut (lost or stuck moving); rows {}{}",
+                    rows(sides, id).await,
+                    move_logs(sides)
                 ));
             }
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -1061,8 +1077,9 @@ mod driver_cut {
             finish(spawn_move(&sides[from], &sides[to], &id), Duration::from_secs(90)).await
         {
             return Err(format!(
-                "{outcome}, then the resume failed: {why}; rows {}",
-                rows(sides, &id).await
+                "{outcome}, then the resume failed: {why}; rows {}{}",
+                rows(sides, &id).await,
+                move_logs(sides)
             ));
         }
         let resume = resumed.elapsed();
