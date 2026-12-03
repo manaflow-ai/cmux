@@ -3886,6 +3886,77 @@
             }
           },
           "response": "CloudConversationOpResult"
+        },
+        "cloud-conversation-runs": {
+          "name": "CloudConversationRunsRequest",
+          "doc": [
+            "Persisted runs of one hosted Chief; the brain lists newest first."
+          ],
+          "order": [
+            "conversation",
+            "agent",
+            "before_started_at"
+          ],
+          "fields": {
+            "limit": {
+              "type": "Int",
+              "optional": false,
+              "encode": "always",
+              "default": "100"
+            }
+          },
+          "response": "ConversationRunsRequest.Response"
+        },
+        "cloud-requests-list": {
+          "name": "CloudMessageRequestsRequest",
+          "doc": [
+            "`cloud-requests-list`: the account's open message requests (the Worker's `home.requests.list`,",
+            "plans/cmux-next/home-messaging-invites/DESIGN.md 2.3): invites from people the user is not",
+            "connected to, for the verified email the app's lease is for. Answered with",
+            "`CloudConversationOp.acceptRequest` or `.dismissRequest(block:)`."
+          ],
+          "allow_unadvertised_capability": "cloud-conversations-v1",
+          "response": "CloudMessageRequests"
+        },
+        "cloud-host-replica-set": {
+          "name": "CloudHostReplicaSetRequest",
+          "doc": [
+            "`cloud-host-replica-set`: leases the install token to the publisher. The",
+            "daemon keeps it in memory only and never returns it. A lease for the same",
+            "user, install and origin is a renewal that keeps the open socket.",
+            "`description` (CloudHostReplicaRequests.swift) never prints the token."
+          ],
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "order": [
+            "api_base_url",
+            "install_token",
+            "expires_at",
+            "client_version",
+            "host_name"
+          ],
+          "response": "CloudHostReplicaState"
+        },
+        "cloud-host-replica-clear": {
+          "name": "CloudHostReplicaClearRequest",
+          "doc": [
+            "`cloud-host-replica-clear`: drops the lease. `purge` deletes the cloud",
+            "copy first; the lease goes when the cloud confirms."
+          ],
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "fields": {
+            "purge": {
+              "encode": "if_true"
+            }
+          },
+          "response": "CloudHostReplicaState"
+        },
+        "cloud-host-replica-status": {
+          "name": "CloudHostReplicaStatusRequest",
+          "doc": [
+            "`cloud-host-replica-status`."
+          ],
+          "allow_unadvertised_capability": "cloud-host-replica-v1",
+          "response": "CloudHostReplicaState"
         }
       }
     },
