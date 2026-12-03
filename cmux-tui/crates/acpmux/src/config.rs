@@ -1069,6 +1069,26 @@ pub fn derive_family(name: &str, profile: &HarnessProfile) -> String {
     name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
 }
 
+/// The agent program a profile runs, whatever `family` it declares for itself (`claude-sr2`
+/// declares `claude-sr2` and runs Claude Code): its kind, else its argv basenames, else its
+/// family. Where a moved chat lands on another machine (`hub/transfer_in.rs`): that machine's
+/// profile for the same agent, under the owner's login there.
+pub fn base_agent(name: &str, profile: &HarnessProfile) -> String {
+    let mut bare = profile.clone();
+    bare.family = None;
+    match derive_family(name, &bare) {
+        // No kind or program said which: the declared family, else the name's first word.
+        f if f == name_agent(name) => derive_family(name, profile),
+        f => f,
+    }
+}
+
+/// The agent a harness name says by its first word (`claude-sr2` -> `claude`), for a machine
+/// that knows only the name.
+pub fn name_agent(name: &str) -> String {
+    name.split(['-', '_', '.']).next().unwrap_or(name).to_lowercase()
+}
+
 /// The harness store a profile's conversations live in, which adopt reads (`adopt::find`):
 /// its family when that names one, else `claude` for any Claude Code profile (`claude-sr2`,
 /// a router's), whatever family it declares. All of those run Claude Code on one store layout.
