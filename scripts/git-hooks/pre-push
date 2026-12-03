@@ -38,7 +38,8 @@
 #    CMUX_PREPUSH_PASS_CACHE=0 judges anyway. 2026-11-22 on cosmic-gray (load 163-234 while Leo typed): 181 of 511
 #    pushes in six hours repeated a sha already tried, and each ran the whole hook again. A pass answers only the
 #    checks it was found under: when the refresh (0b) then moves the checks copy or rewrites an entry point beside it,
-#    the push is judged again, after a turn in the queue (0a) when the hit skipped it.
+#    the push is judged again, after a turn in the queue (0a) when the hit skipped it. That turn runs the hook again
+#    from the top: the extras (0) run a second time, and its hook-times line names only the second run's phases.
 # Loaded host (always): when the 1-minute load average is at CMUX_PREPUSH_DEFER_LOAD_PER_CPU [1] per core or past it,
 #    the gate leaves the layers the PR's fast-gates CI job runs with the same refusal (scanners, ast-grep, SwiftLint:
 #    the gate's --base/--head run) to that job, for a push of a branch other than feat-cmux-next, main and perf/*;
@@ -204,9 +205,10 @@ PASS_KEY=""
 PASS_HIT=""
 PASS_DIR=""
 PASS_JUDGES=""
-# What judges a push beside the hook and its web lint, all of which the refresh (0b) can replace after the lookup: the
-# checks copy the link names, and each entry point refresh_checks.py writes beside it (its ENTRY_POINTS: the gate and
-# the helpers the gate loads from beside itself). A hit remembers them; the hook compares after the refresh.
+# What the refresh (0b) can replace after the lookup: the checks copy the link names, and each entry point
+# refresh_checks.py writes beside it with the copy (its ENTRY_POINTS: the gate and three helpers it loads). The hook's
+# other files (the hook, the web lint, workflow_job_bounds.py and the rest) only the installer writes. A hit remembers
+# them; the hook compares after the refresh.
 PASS_ENTRY_POINTS=(cmux_next_prepush_gate.py git_batch.py github_release_download.py deadline_http.py)
 pass_judges() {  # pass_judges LINK: LINK, then each entry point with its blob id ("none" when it is absent)
     local name

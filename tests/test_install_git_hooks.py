@@ -2194,6 +2194,7 @@ mkdir -p node_modules/.bin
         retried = push()
         self.assertIn(f"refreshed the cmux-next checks to feat-cmux-next {newer[:12]}", retried)
         self.assertIn("judging them again", retried)
+        self.assertIn("hook times: queue ", retried, "the hit skipped the queue, and the judging run took no turn")
         self.assertNotIn("not judged again", retried)
         self.assertEqual(self.runs(log), ["gate"] * 2, "the refreshed copy did not judge the retry")
         self.assertIn("not judged again", push(), "the pass the refreshed checks recorded answers the next retry")
@@ -2202,6 +2203,7 @@ mkdir -p node_modules/.bin
         retried = push()
         self.assertIn(f"refreshed the cmux-next checks to feat-cmux-next {fixed[:12]}", retried)
         self.assertIn("judging them again", retried)
+        self.assertIn("hook times: queue ", retried)
         self.assertEqual(self.runs(log), ["gate"] * 3, "the refreshed gate did not judge the retry")
         self.assertIn("not judged again", push())
         self.assertEqual(self.runs(log), ["gate"] * 3)
@@ -2209,23 +2211,38 @@ mkdir -p node_modules/.bin
     def test_an_entry_point_rewritten_after_the_pass_lookup_judges_the_push_again(self):
         # The gate and the helpers a refresh writes beside the copy count as well as the link: whatever rewrites one
         # between the lookup and the checks, the push is judged again. A refresh rewrites them only with the copy, so a
-        # clone-local extra (it runs between the two) stands in for it here, once, with the link left as it was.
+        # clone-local extra (it runs between the two) stands in for it here, with the link left as it was: each call
+        # logs itself, and the first call after the test arms it rewrites the gate.
         hook, log, head = self.stub_checks()
-        self.assertEqual(self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="0").returncode, 0)
-        self.assertEqual(len(self.runs(log)), 2)
-        gate, once, extra = hook.parent / "cmux_next_prepush_gate.py", self.root / "rewrote", self.root / "rewrite"
-        extra.write_text(f"#!/bin/sh\n[ -e {shlex.quote(str(once))} ] && exit 0\n: > {shlex.quote(str(once))}\n"
+        settings = dict(CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        gate, armed = hook.parent / "cmux_next_prepush_gate.py", self.root / "armed"
+        calls, extra = self.root / "extra-calls", self.root / "rewrite-the-gate"
+        extra.write_text(f"#!/bin/sh\necho call >> {shlex.quote(str(calls))}\n"
+                         f"[ -e {shlex.quote(str(armed))} ] || exit 0\nrm -f {shlex.quote(str(armed))}\n"
                          f"printf '# rewritten\\n' >> {shlex.quote(str(gate))}\n")
         extra.chmod(0o755)
         self.git("config", "--add", "cmux.prePushExtra", str(extra))
-        again = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="0")
+        self.assertEqual(self.push_hook(hook, head, **settings).returncode, 0)
+        self.assertEqual(len(self.runs(log)), 2)
+        # A run whose hit skipped the queue takes its turn: the hook runs again, its extras with it.
+        armed.write_text("")
+        again = self.push_hook(hook, head, **settings)
         self.assertEqual(again.returncode, 0, again.stderr)
-        self.assertTrue(once.exists(), "the extra never rewrote the gate")
+        self.assertFalse(armed.exists(), "the extra never rewrote the gate")
         self.assertIn("judging them again", again.stderr)
+        self.assertIn("hook times: queue ", again.stderr)
         self.assertEqual(len(self.runs(log)), 4, "a gate rewritten after the lookup did not judge the push")
-        third = self.push_hook(hook, head, CMUX_PREPUSH_LOAD_FOR_TEST="0")
-        self.assertIn("not judged again", third.stderr)
+        self.assertEqual(len(self.runs(calls)), 3, "the hit's run and its queued turn each run the extras once")
+        self.assertIn("not judged again", self.push_hook(hook, head, **settings).stderr)
         self.assertEqual(len(self.runs(log)), 4)
+        self.assertEqual(len(self.runs(calls)), 4)
+        # A run that already holds a turn (the queue's child) judges in place: no second turn, no second extras call.
+        armed.write_text("")
+        held = self.push_hook(hook, head, CMUX_PREPUSH_QUEUE_HELD="0", **settings)
+        self.assertEqual(held.returncode, 0, held.stderr)
+        self.assertIn("judging them again", held.stderr)
+        self.assertEqual(len(self.runs(log)), 6, "a queued run whose hit was dropped did not judge the push")
+        self.assertEqual(len(self.runs(calls)), 5, "a queued run took another turn")
 
     def test_the_hook_watches_every_entry_point_a_refresh_writes(self):
         # pre-push compares, after the refresh, each file refresh_checks.py writes beside the copy (ENTRY_POINTS); one
@@ -2407,8 +2424,8 @@ mkdir -p node_modules/.bin
         self.assertEqual((hook_dir / "github_release_download.py").read_bytes(), helper.read_bytes())
 
     def test_refresh_leaves_lookalike_remotes_alone(self):
-        # A push to a lookalike remote, or a fetched feat-cmux-next from one, never refreshes, whatever ref it sends; the
-        # same push of any ref to the canonical remote does (a topic branch's included).
+        # A push to a lookalike remote, or a fetched feat-cmux-next from one, never refreshes, whatever ref it sends;
+        # the same push of any ref to the canonical remote does (a topic branch's included).
         self.stale_install()
         for result in (self.refresh(url="https://attacker.invalid/github.com/manaflow-ai/cmux"),
                        self.refresh(remote_ref="refs/heads/topic",
@@ -2490,10 +2507,24 @@ mkdir -p node_modules/.bin
         self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
         gate = self.common_dir() / "cmux-git-hooks" / "cmux_next_prepush_gate.py"
         self.assertEqual(gate.read_bytes(), (SOURCE / "scripts/cmux-next/prepush-gate.py").read_bytes())
-        # An install at the fetched feat-cmux-next itself stays stamped by its commit (and so keeps the never-back rule).
+        # An install at the fetched feat-cmux-next itself stays stamped by its commit (the never-back rule keeps it).
         self.git("checkout", "-q", "--detach", new)
         self.assertEqual(self.install().returncode, 0)
         self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], new)
+        # Two canonical remotes fetched at different times (review of #73151): an install at the newer one's
+        # feat-cmux-next is reviewed too, and the next push keeps it, never sending it back to the older one, which is
+        # the first remote and the one a refresh reads.
+        (self.repo / "scripts/cmux-next/compile_trailer.py").write_text("RULE = 'newest'\n")
+        newest = self.commit_all("the newest rule, fetched by the second remote only")
+        self.git("remote", "add", "upstream", "git@github.com:manaflow-ai/cmux.git")
+        self.git("update-ref", "refs/remotes/upstream/feat-cmux-next", newest)
+        self.assertEqual(self.install().returncode, 0)
+        self.assertEqual((self.installed_checks() / ".source").read_text().split()[0], newest)
+        kept = self.refresh()
+        self.assertEqual(kept.returncode, 0, kept.stderr)
+        self.assertEqual(kept.stdout + kept.stderr, "")
+        self.assertEqual((self.installed_checks() / "compile_trailer.py").read_text(), "RULE = 'newest'\n",
+                         "an install at the newer canonical remote's feat-cmux-next went back to the older one's")
 
     def test_refresh_never_goes_back_to_an_older_feat_cmux_next(self):
         old, new = self.stale_install()

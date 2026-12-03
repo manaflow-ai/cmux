@@ -95,13 +95,18 @@ def trusted_commit(repo: Path) -> str | None:
 
 
 def reviewed(repo: Path, commit: str) -> bool:
-    """True when the fetched feat-cmux-next (trusted_commit) contains COMMIT: a commit of the reviewed branch, not one
-    of a branch's own on top of it or beside it, nor one of a clone with no canonical remote. A git error is False: the
-    install is then stamped "worktree", and the next push replaces it, which never fails an install."""
+    """True when a fetched feat-cmux-next of a remote with the canonical URL contains COMMIT: a commit of the reviewed
+    branch, not one of a branch's own on top of it or beside it, nor one of a clone with no canonical remote. Any such
+    remote, as post-merge accepts, not only the first (trusted_commit): of two fetched at different times, an install at
+    the newer one's is kept, never sent back to the older one. A git error is False: the install is then stamped
+    "worktree", and the next push replaces it, which never fails an install."""
     try:
-        trusted = trusted_commit(repo)
-        return trusted is not None and ok(repo, "merge-base", "--is-ancestor", commit, trusted)
-    except (OSError, RuntimeError, subprocess.SubprocessError):
+        for remote in git(repo, "remote").decode().split():
+            url = git(repo, "remote", "get-url", remote, check=False).decode().strip()
+            if url in CANONICAL and ok(repo, "merge-base", "--is-ancestor", commit, f"refs/remotes/{remote}/{BRANCH}"):
+                return True
+        return False
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
         return False
 
 
