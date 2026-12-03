@@ -110,11 +110,18 @@ import UIKit
         var arrivedAt: Int?
         var steps = 0
         var held = 0
-        while steps < 1500 {
+        var stalled = 0
+        var lastReading: Int?
+        while steps < 1500, stalled < 20 {
             steps += 1
             let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
             host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
             try await host.frame()
+            // The row read no longer advances: the scroll is stuck (the list put it back, or the window
+            // never moved). Stop and say where.
+            let now = host.reading()
+            stalled = now == lastReading ? stalled + 1 : 0
+            lastReading = now
             held = max(held, host.model.items.count, host.list.numberOfItems(inSection: 0))
             if host.top(rows - 1) != nil, host.model.edge == .end { break }
             // Mid-way, the list rested and read: a row arrives at the newest end, above the reader.
@@ -129,7 +136,7 @@ import UIKit
                 arrivedAt = steps
             }
         }
-        #expect(host.top(rows - 1) != nil, "stopped at row \(host.reading() ?? -1) after \(steps) steps: offset \(host.list.contentOffset.y), content \(host.list.contentSize.height), rows held \(host.model.items.count)")
+        #expect(host.top(rows - 1) != nil, "stopped at row \(host.reading() ?? -1) after \(steps) steps (\(stalled) without progress): offset \(host.list.contentOffset.y), content \(host.list.contentSize.height), rows held \(host.model.items.count)")
         #expect(held <= size, "held \(held) rows, more than the window of \(size)")
         #expect(arrivedAt != nil, "the scroll never passed the middle")
     }
