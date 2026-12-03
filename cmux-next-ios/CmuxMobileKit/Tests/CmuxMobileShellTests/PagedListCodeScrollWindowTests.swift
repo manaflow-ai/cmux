@@ -120,6 +120,18 @@ import UIKit
         var held = 0
         var stalled = 0
         var progressed = Date()
+        // Each wait at the end of the rows in memory: from the step the reader reaches the bottom of
+        // the content with rows still to come, to the frame the window's next rows land (the
+        // reader's view of a window read: a spinner meanwhile).
+        var waits: [Double] = []
+        var waiting: (since: Date, last: Int)?
+        func waitSummary() -> String {
+            let sorted = waits.sorted()
+            let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2] * 1000
+            let max = (sorted.last ?? 0) * 1000
+            let open = waiting.map { String(format: ", one still waiting %.0f ms", Date().timeIntervalSince($0.since) * 1000) } ?? ""
+            return String(format: "window waits n=%ld p50=%.0f ms max=%.0f ms", sorted.count, p50, max) + open
+        }
         var furthest = -1
         // Its own budget inside the suite's minute: a slow or stuck run stops and says where.
         let started = Date()
@@ -140,6 +152,15 @@ import UIKit
             let maxY = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
             host.list.setContentOffset(CGPoint(x: 0, y: min(maxY, host.list.contentOffset.y + 300)), animated: false)
             host.frame()
+            let lastShown = host.model.items.last?.id ?? -1
+            if let wait = waiting, lastShown > wait.last {
+                waits.append(Date().timeIntervalSince(wait.since))
+                waiting = nil
+            }
+            let bottom = host.list.contentSize.height + host.list.adjustedContentInset.bottom - host.list.bounds.height
+            if waiting == nil, host.list.contentOffset.y >= bottom - 1, lastShown < rows - 1 {
+                waiting = (Date(), lastShown)
+            }
             // No row read further down than any before for 3 s: the scroll is stuck (the list put it
             // back, jumps back and forth, or the window never moved). Stop and say where.
             let now = host.reading() ?? -1
@@ -176,8 +197,11 @@ import UIKit
             }
         }
         note()
+        let summary = "PLWINDOW \(waitSummary()), \(steps) steps, \(Int(Date().timeIntervalSince(started) * 1000)) ms"
+        print(summary)
+        Attachment.record(summary, named: "plwindow-waits.txt")
         let path = trace.suffix(30).joined(separator: " | ")
-        let stop = "stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) steps and \(String(format: "%.1f", Date().timeIntervalSince(progressed))) s without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
+        let stop = "\(waitSummary()); stopped at row \(host.reading() ?? -1) (furthest \(furthest)) after \(steps) steps, \(stalled) steps and \(String(format: "%.1f", Date().timeIntervalSince(progressed))) s without progress, \(Int(Date().timeIntervalSince(started))) s: \(path)"
         #expect(host.top(rows - 1) != nil, "\(stop)")
         #expect(held <= size, "held \(held) rows, more than the window of \(size)")
         #expect(arrivedAt != nil, "the scroll never passed the middle")
