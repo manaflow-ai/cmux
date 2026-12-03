@@ -130,6 +130,9 @@ public final class WorkspaceSync {
     /// `identify`): a list then answers `unchanged` when the held tree is current. An older
     /// daemon (and the Mac lane in front of it, which refuses a field it does not know) never gets it.
     @ObservationIgnored private var listsKnown = false
+    /// The daemon pages `list-workspaces` (`list-workspaces-page-v1`): the whole tree is then read
+    /// as pages (``wholeList(params:pages:request:)``), never as one reply.
+    @ObservationIgnored private var listsPages = false
     @ObservationIgnored private var agents = AgentStates()
     /// When each surface's agent last started a turn the person prompted (Jump to Last
     /// Prompt), kept across reconnects as the Mac's `AgentRoster.lastPromptBySurface` is.
@@ -337,6 +340,7 @@ public final class WorkspaceSync {
         agents.bySurface = [:]
         arrangementStale = true
         listsKnown = false
+        listsPages = false
         self.macID = macID
         let client = prepared.client
         self.client = client
@@ -405,6 +409,7 @@ public final class WorkspaceSync {
             }
             identity = setup.identity
             listsKnown = setup.listsKnown
+            listsPages = setup.pages
             Self.setupSendsKnown.withLock { $0 = setup.listsKnown }
             ListFirstWindow.note(macID, honors: setup.pages, defaults: firstWindowDefaults)
             // A reconnect's list counts a prompt only by its own time (a turn already running
@@ -462,9 +467,10 @@ public final class WorkspaceSync {
                 next = adopted
             } else {
                 if prepared.sentHeld != nil, Self.isUnchanged(snapshot.data) {
-                    // `unchanged`, but this sync no longer holds that tree: read it whole.
+                    // `unchanged`, but this sync no longer holds that tree: read it again, the first
+                    // window when the Mac pages (the whole tree follows from `refresh()`, in pages).
                     snapshot = try await client.requestReceiving("list-workspaces", params: Self.setupListParams(
-                        sendsKnown: setup.listsKnown, firstWindow: false))
+                        sendsKnown: setup.listsKnown, firstWindow: setup.pages))
                     guard self.client === client, !Task.isCancelled else {
                         await closeFailedClient(client)
                         return
@@ -941,12 +947,16 @@ public final class WorkspaceSync {
                     // answer instead of the whole tree (1.7 MB at 1,000 workspaces).
                     let held = listsKnown ? await projection.known : nil
                     let sendsKnown = listsKnown
-                    let params = Self.listParams(known: held, sendsKnown: sendsKnown)
-                    // A whole tree (1.3 MB at 300 workspaces) over a slow link takes longer than a
-                    // fixed deadline; it counts from the last bytes received instead.
-                    let reply = try await client.requestReceiving("list-workspaces", params: params)
+                    // A big Mac's whole tree comes as pages (`WholeListPages`), each counting its
+                    // deadline from the last bytes received: one 1.3 MB line took 18-60 s over a
+                    // relay and held every other request on the link behind it.
+                    let params = try JSONSerialization.data(withJSONObject: Self.listParams(known: held, sendsKnown: sendsKnown))
+                    let reply = try await Self.wholeList(params: params, pages: listsPages) { json in
+                        let fields = (try? JSONSerialization.jsonObject(with: json)) as? [String: Any] ?? [:]
+                        return try await client.requestReceiving("list-workspaces", params: fields).data
+                    }
                     guard self.client === client, !Task.isCancelled else { return }
-                    if sendsKnown, Self.isUnchanged(reply.data) {
+                    if sendsKnown, Self.isUnchanged(reply) {
                         let next = await projection.rearrange(arrangement)
                         guard self.client === client, !Task.isCancelled else { return }
                         snapshotSequence = coveredThrough
@@ -964,7 +974,7 @@ public final class WorkspaceSync {
                         }
                         continue
                     }
-                    let next = try await projection.reset(snapshot: reply.data, macID: macID,
+                    let next = try await projection.reset(snapshot: reply, macID: macID,
                                                           previous: pendingPublication?.tree.workspaces ?? tree?.workspaces ?? [], agents: agents,
                                                           activity: activity, arrangement: arrangement)
                     // Read before the check: nothing may suspend between it and the publication below.
