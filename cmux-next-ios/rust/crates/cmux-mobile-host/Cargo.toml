@@ -55,6 +55,8 @@ name = "cmux-mobile-fake-backend"
 required-features = ["fake-backend"]
 
 [dev-dependencies]
+# Seeded-secret tests (tests/seeded_secret.rs) send to a local capture server.
+cmux-egress = { workspace = true, features = ["capture"] }
 cmux-mobile-link = { workspace = true, features = ["testing"] }
 cmux-rd-core.workspace = true
 cmux-rd-engine.workspace = true
