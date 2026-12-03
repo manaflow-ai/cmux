@@ -23,6 +23,171 @@ final class PagedTabLandingUITests: XCTestCase {
     func testLandingLight() throws { try run(appearance: "light") }
 
     @MainActor
+    func testNewTabNowDark() throws { try newTabNow(appearance: "dark") }
+
+    @MainActor
+    func testNewTabNowLight() throws { try newTabNow(appearance: "light") }
+
+    /// A pick in the New Tab menu opens its tab at once, ready to type, while the Mac makes it
+    /// (held 3 s here, `-cmux-mobile-mock-create-delay`); when the Mac's tab comes it takes the
+    /// local tab's place and nothing on screen moves (Aziz, 2026-12-02: "no delay when they open
+    /// a new tab"). Measured per kind: tap to usable (the new tab active with its input focused),
+    /// when the Mac's tab took over (the chip's id leaves `pending-`), and how much of the screen
+    /// changed across that moment (`CMUX_NEWTAB_NOW`). Then a chat prompt sent before the Mac's
+    /// chat existed is sent to it (`CMUX_NEWTAB_NOW_BUFFER`).
+    @MainActor
+    private func newTabNow(appearance a: String) throws {
+        let app = open(appearance: a, extra: ["-cmux-mobile-mock-create-delay", "3"])
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15), "strip\n\(app.debugDescription)")
+        pause(1.5)
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        // Above the keyboard, below the strip: the page and its composer or key row.
+        let page = CGRect(x: 0, y: strip.frame.maxY + 4, width: app.frame.width, height: app.frame.height * 0.5 - strip.frame.maxY)
+        for (n, option) in ["agent", "terminal", "browser"].enumerated() {
+            let opened = rollToMenu(app, center: center, menu: menu)
+            let row = app.buttons["tabs.newTabMenu.\(option)"]
+            guard opened, row.exists else {
+                XCTFail("the New Tab menu did not open for \(option)")
+                continue
+            }
+            let tapped = Date()
+            app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: row.frame.midX, dy: row.frame.midY)).tap()
+            // Usable: the new tab is the active one and its input has the keyboard.
+            var usableMs: Int?
+            var localID: String?
+            while usableMs == nil, Date().timeIntervalSince(tapped) < 3 {
+                if let id = activeID(app), id.hasPrefix("pending-"), focused(app) {
+                    localID = id
+                    usableMs = Int(Date().timeIntervalSince(tapped) * 1000)
+                } else {
+                    pause(0.02)
+                }
+            }
+            shot(app, "\(a)-newtab-\(n)-\(option)-local")
+            // Frames until the Mac's tab takes over, and 1.2 s after.
+            var frames: [(ms: Int, bound: Bool, pixels: [UInt8])] = []
+            var boundMs: Int?
+            var realID: String?
+            while Date().timeIntervalSince(tapped) < 9 {
+                let image = XCUIScreen.main.screenshot().image
+                let id = activeID(app)
+                let ms = Int(Date().timeIntervalSince(tapped) * 1000)
+                let bound = id.map { !$0.hasPrefix("pending-") } ?? false
+                if bound, boundMs == nil { boundMs = ms; realID = id }
+                frames.append((ms, bound, gray(image, region: page)))
+                if let boundMs, ms - boundMs > 1200 { break }
+            }
+            let lastLocal = frames.last { !$0.bound }
+            let after = frames.filter(\.bound)
+            let moved = lastLocal.map { local in after.map { difference($0.pixels, local.pixels) }.max() ?? 1 } ?? 1
+            let samples = frames.suffix(12).map { "\($0.ms)\($0.bound ? "b" : "l"):\(String(format: "%.3f", lastLocal.map { l in difference($0.pixels, l.pixels) } ?? 1))" }
+            record("CMUX_NEWTAB_NOW appearance=\(a) option=\(option) local=\(localID ?? "none") usableMs=\(usableMs ?? -1) real=\(realID ?? "none") boundMs=\(boundMs ?? -1) movedAtBind=\(String(format: "%.3f", moved)) focusedAfter=\(focused(app)) samples=\(samples.joined(separator: ","))")
+            shot(app, "\(a)-newtab-\(n)-\(option)-bound")
+            XCTAssertNotNil(usableMs, "\(option): its tab opened here, ready to type")
+            XCTAssertLessThanOrEqual(usableMs ?? 9999, 1000, "\(option): usable within a second of the tap")
+            XCTAssertNotNil(boundMs, "\(option): the Mac's tab took the local tab's place")
+            XCTAssertGreaterThanOrEqual(boundMs ?? 0, 2500, "\(option): the Mac's tab came after the held create")
+            // The mock terminal plays a scripted shell; its page changes with its output either way.
+            if option != "terminal" {
+                XCTAssertLessThanOrEqual(moved, 0.02, "\(option): nothing on screen moved when the Mac's tab took over")
+            }
+            // Off the keyboard before the next roll.
+            dismissKeyboard(app)
+        }
+
+        // A chat prompt sent before the Mac's chat existed goes to it.
+        guard rollToMenu(app, center: center, menu: menu) else { return XCTFail("menu for the buffered prompt") }
+        let tapped = Date()
+        app.buttons["tabs.newTabMenu.agent"].tap()
+        let field = app.descendants(matching: .any)["chat.composer.field"]
+        XCTAssertTrue(field.waitForExistence(timeout: 2), "the new chat's composer")
+        let prompt = "typed before the Mac made this chat"
+        field.typeText(prompt)
+        let typedMs = Int(Date().timeIntervalSince(tapped) * 1000)
+        let send = app.buttons.matching(NSPredicate(format: "identifier ENDSWITH 'composer.send'")).firstMatch
+        if send.exists { send.tap() } else { field.typeText("\n") }
+        let sentLocal = activeID(app)?.hasPrefix("pending-") ?? false
+        pause(0.4)
+        shot(app, "\(a)-newtab-buffer-queued")
+        var bound = false
+        while !bound, Date().timeIntervalSince(tapped) < 9 {
+            bound = activeID(app).map { !$0.hasPrefix("pending-") } ?? false
+            if !bound { pause(0.1) }
+        }
+        pause(1.5)
+        let shown = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", prompt)).count > 0
+            || app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", prompt)).count > 0
+        record("CMUX_NEWTAB_NOW_BUFFER appearance=\(a) typedMs=\(typedMs) sentWhileLocal=\(sentLocal) bound=\(bound) promptShown=\(shown) active=\(activeID(app) ?? "none")")
+        shot(app, "\(a)-newtab-buffer-sent")
+        XCTAssertTrue(sentLocal, "the prompt was sent before the Mac's chat existed")
+        XCTAssertTrue(bound, "the Mac's chat took over")
+        XCTAssertTrue(shown, "the prompt is in the Mac's chat")
+    }
+
+    /// The Mac refuses the new tab (`-cmux-mobile-mock-tab-fail`): the tab says so on itself with
+    /// Try Again; Try Again asks again and the Mac's tab takes over.
+    @MainActor
+    func testNewTabNowRetry() throws {
+        let app = open(appearance: "dark", extra: ["-cmux-mobile-mock-create-delay", "1", "-cmux-mobile-mock-tab-fail", "The Mac is busy."])
+        let strip = app.descendants(matching: .any)["tabs.strip"]
+        XCTAssertTrue(strip.waitForExistence(timeout: 15))
+        pause(1.5)
+        let center = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: app.frame.midX, dy: strip.frame.midY))
+        let menu = app.descendants(matching: .any)["tabs.newTabMenu"]
+        XCTAssertTrue(rollToMenu(app, center: center, menu: menu), "menu")
+        app.buttons["tabs.newTabMenu.terminal"].tap()
+        let failure = app.descendants(matching: .any)["newTabNow.failure"]
+        let failed = failure.waitForExistence(timeout: 4)
+        let local = activeID(app)
+        dismissKeyboard(app)
+        shot(app, "dark-newtab-failed")
+        record("CMUX_NEWTAB_NOW_FAIL failed=\(failed) active=\(local ?? "none")")
+        XCTAssertTrue(failed, "the refused tab says so\n\(app.debugDescription)")
+        XCTAssertTrue(local?.hasPrefix("pending-") ?? false, "the refused tab stays, as opened here")
+        let retry = app.buttons["newTabNow.retry"]
+        XCTAssertTrue(retry.exists, "Try Again")
+        retry.tap()
+        var bound = false
+        let start = Date()
+        while !bound, Date().timeIntervalSince(start) < 5 {
+            bound = activeID(app).map { !$0.hasPrefix("pending-") } ?? false
+            if !bound { pause(0.1) }
+        }
+        pause(0.8)
+        record("CMUX_NEWTAB_NOW_RETRY bound=\(bound) active=\(activeID(app) ?? "none") failureGone=\(!failure.exists)")
+        shot(app, "dark-newtab-retried")
+        XCTAssertTrue(bound, "Try Again made the Mac's tab")
+        XCTAssertFalse(failure.exists, "the failure went with it")
+    }
+
+    /// Flings past the last tab until the New Tab chip's menu shows.
+    private func rollToMenu(_ app: XCUIApplication, center: XCUICoordinate, menu: XCUIElement) -> Bool {
+        var tries = 0
+        while !menu.exists, tries < 10 {
+            _ = fling(center)
+            _ = menu.waitForExistence(timeout: 1.2)
+            tries += 1
+        }
+        return menu.exists
+    }
+
+    /// Something has the keyboard (a composer, a terminal, the address field).
+    private func focused(_ app: XCUIApplication) -> Bool {
+        app.descendants(matching: .any).matching(NSPredicate(format: "hasKeyboardFocus == true")).count > 0
+    }
+
+    private func dismissKeyboard(_ app: XCUIApplication) {
+        guard app.keyboards.count > 0 else { return }
+        // The address field's Cancel (the Tabs button while editing), the terminal's keyboard key.
+        let cancel = app.buttons["Cancel"].firstMatch
+        let key = app.descendants(matching: .any)["terminal.key.keyboard"]
+        if cancel.exists, cancel.isHittable { cancel.tap() } else if key.exists, key.isHittable { key.tap() }
+        pause(0.4)
+    }
+
+    @MainActor
     private func run(appearance a: String) throws {
         let app = open(appearance: a)
         let strip = app.descendants(matching: .any)["tabs.strip"]
@@ -156,13 +321,13 @@ final class PagedTabLandingUITests: XCTestCase {
     // MARK: Helpers
 
     @MainActor
-    private func open(appearance: String) -> XCUIApplication {
+    private func open(appearance: String, extra: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
         app.launchEnvironment["CMUX_MOBILE_MOCK_AUTH"] = "1"
         app.launchEnvironment["CMUX_MOBILE_MOCK_STRIP"] = "1"
         app.launchArguments += ["-cmux-mobile-tab", "workspaces", "-cmux-mobile-no-restore", "-cmux-strip-probe",
                                 "-cmuxMobile.settings.appearance", appearance,
-                                "-cmuxMobile.settings.horizontalTabs", "<true/>"]
+                                "-cmuxMobile.settings.horizontalTabs", "<true/>"] + extra
         app.launch()
         app.passFirstRunSetup()
         let row = app.buttons["workspace.row.ws-strip"]

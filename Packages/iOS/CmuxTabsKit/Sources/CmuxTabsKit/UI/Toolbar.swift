@@ -295,7 +295,7 @@ struct TabsToolbar: View {
             case .newTab: theme.colors.pageBackground
             }
             guard abs(x) < size.width, let color else { return nil }
-            return (entry.id, x, color)
+            return (entry.viewID, x, color)
         }
         return ZStack(alignment: .topLeading) {
             ForEach(pages, id: \.id) { page in

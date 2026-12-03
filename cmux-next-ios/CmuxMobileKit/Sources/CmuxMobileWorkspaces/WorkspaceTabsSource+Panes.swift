@@ -46,9 +46,16 @@ extension WorkspaceTabsSource {
     /// grid's tabs.
     public func stripTabs(for id: TabsKitTab.ID) -> [TabsKitTab] {
         let listed = tabs
-        guard let pane = layout?.panes.first(where: { $0.tabIDs.contains(id) }) else { return tabs }
+        // A tab opened here that the layout does not list yet is in the pane of the tab it was
+        // picked over (+NewTabNow), after that pane's tabs, as the Mac puts a new tab.
+        let panes = layout?.panes ?? []
+        let anchor = panes.first(where: { $0.tabIDs.contains(id) })
+            ?? newTabPane(id).flatMap { from in panes.first { $0.tabIDs.contains(from) } }
+        guard let pane = anchor else { return tabs }
         let byID = Dictionary(listed.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        let inPane = pane.tabIDs.compactMap { byID[$0] }
+        let laidOut = Set(panes.flatMap(\.tabIDs))
+        let opened = newTabsOpened(over: pane.tabIDs).filter { !laidOut.contains($0) }
+        let inPane = (pane.tabIDs + opened).compactMap { byID[$0] }
         return inPane.isEmpty ? tabs : inPane
     }
 
