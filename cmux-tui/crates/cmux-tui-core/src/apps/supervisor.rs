@@ -98,6 +98,8 @@ pub trait OpRouter: Send + Sync {
     /// `{"live": bool}` for a stream with a push channel). Called once, on the
     /// first app subscription.
     fn start_events(&self, publish: StreamPublish);
+    /// An app subscribed to `terminal.input`: arm the person-typing signal (server/activity/input_signal.rs).
+    fn input_demand(&self, _publish: crate::server::activity::input_signal::Publish) {}
     /// For a stream fed by a push channel outside this machine (`github.changed`, the Cloud's
     /// webhooks): whether that channel is live now. A new subscriber hears `{"live": bool}` first,
     /// so a watch knows whether to keep its slow re-read. `None` for every other stream.
@@ -339,6 +341,8 @@ pub(super) enum Out {
     Broadcast(Value),
     Respond(Responder, Result<Value, ApiError>),
     StartEvents,
+    /// An app subscribed to `terminal.input`: `Supervisor::arm_input_demand`, outside the lock.
+    InputDemand,
     /// Tell a new subscriber of a pushed stream whether its push channel is live
     /// (`OpRouter::stream_live`); the router is asked outside the lock.
     StreamLiveness {
@@ -939,6 +943,7 @@ impl Supervisor {
                         }
                     }));
                 }
+                Out::InputDemand => self.arm_input_demand(),
                 Out::StreamLiveness { key, sub, stream } => {
                     if let Some(live) = self.router.stream_live(&stream) {
                         self.send_liveness(&key, sub, &stream, live);
