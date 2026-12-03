@@ -96,25 +96,39 @@ final class AppReviewGateUITests: XCTestCase {
         let app = launch(setupComplete: false)
         defer { app.terminate() }
         var seen: [String] = []
-        for step in 0..<8 {
+        for step in 0..<10 {
             if app.tabBars.firstMatch.exists { break }
-            if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
+            // Each tap pushes the next page; the tapped page's controls stay in the tree while it
+            // slides out, so wait for them to leave before looking again (a second tap on the
+            // intro's Continue mid-push found nothing and failed the gate).
+            if app.buttons["setup.intro.continue"].exists {
+                seen.append("intro")
+                capture("onboarding-\(step)-intro", app)
+                app.leaveIntro()
+                _ = app.buttons["setup.intro.continue"].waitForNonExistence(timeout: 5)
+            } else if app.scrollViews["setup.teams.choose"].exists, app.buttons["Manaflow"].exists {
                 seen.append("team")
                 capture("onboarding-\(step)-team", app)
                 app.buttons["Manaflow"].tap()
+                _ = app.scrollViews["setup.teams.choose"].waitForNonExistence(timeout: 5)
             } else if app.buttons["setup.pair-mac.cta"].exists {
                 seen.append("pair-mac")
                 capture("onboarding-\(step)-pair-mac", app)
                 XCTAssertEqual(app.buttons["setup.pair-mac.cta"].label, "Not now",
                                "with no Mac online, Connect your Mac must offer Not now")
                 app.buttons["setup.pair-mac.cta"].tap()
+                _ = app.buttons["setup.pair-mac.cta"].waitForNonExistence(timeout: 5)
             } else if app.buttons["Not now"].exists {
                 seen.append("notifications")
                 capture("onboarding-\(step)-notifications", app)
                 app.buttons["Not now"].tap()
+                _ = app.buttons["Not now"].waitForNonExistence(timeout: 5)
             } else {
-                _ = waitForAny([app.tabBars.firstMatch, app.scrollViews["setup.teams.choose"],
-                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"]], timeout: 10)
+                // The team page's button, not its scroll view: the page can show before its
+                // teams load, and waiting on the page alone would spend a pass.
+                _ = waitForAny([app.tabBars.firstMatch, app.buttons["Manaflow"],
+                                app.buttons["setup.pair-mac.cta"], app.buttons["Not now"],
+                                app.buttons["setup.intro.continue"]], timeout: 10)
             }
         }
         XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10),
@@ -130,7 +144,8 @@ final class AppReviewGateUITests: XCTestCase {
     func testOnboardingHasNoDeadControls() throws {
         let dead = walkControls(screen: "onboarding", reach: {
             let app = self.launch(setupComplete: false)
-            XCTAssertTrue(self.waitForAny([app.scrollViews["setup.teams.choose"], app.buttons["setup.pair-mac.cta"]], timeout: 20),
+            XCTAssertTrue(self.waitForAny([app.buttons["setup.intro.continue"], app.scrollViews["setup.teams.choose"],
+                                           app.buttons["setup.pair-mac.cta"]], timeout: 20),
                           "onboarding must show; on screen: \(self.onScreen(app))")
             return app
         }, skip: ["setup.sign-out", "Sign out", "Sign Out"])
