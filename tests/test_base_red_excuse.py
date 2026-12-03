@@ -18982,6 +18982,11 @@ SCANNERS = {
     "test_reds.red_steps": lambda f: TR.red_steps(f.log),
     "test_reds.red_lines": lambda f: TR.red_lines(f.log),
     "test_reds.cargo_captured": lambda f: TR.cargo_captured(f.lines),
+    # HostileLog names no cargo test's output (`---- NAME stdout ----`), so after its lines one test's captured
+    # output, which the PR's test prints, holds a panic at its own site per line: each site is set against the sites
+    # already read for that test.
+    "test_reds.cargo_signatures": lambda f: TR.cargo_signatures(
+        [*f.lines, "---- m::t stdout ----", *(f"thread 't' panicked at src/a{n}.rs:1:1:" for n in range(len(f.lines)))]),
     "test_reds._cargo_closing_lists": lambda f: TR._cargo_closing_lists(f.lines),
     "test_reds.outer_lines": lambda f: TR.outer_lines(f.lines),
     "test_reds.failed_in": lambda f: TR.failed_in(f.log, []),
