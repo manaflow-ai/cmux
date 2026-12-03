@@ -74,8 +74,8 @@ extension WorkspaceTabsSource {
     }
 
     /// `tab`'s facts, as Rust reads them.
-    /// Off (Settings → Terminal → Terminal and Chat Toggle, the default), no tab offers the toggle
-    /// and nothing below reads the Mac's chats for it.
+    /// With the Terminal and Chat toggle off (`CmuxMobilePreferences.terminalChatToggle`, on by
+    /// default), no tab offers the toggle and nothing below reads the Mac's chats for it.
     func terminalChatFacts(_ tab: WorkspaceTab, in workspace: Workspace) -> TerminalChatFacts {
         let on = terminalChatToggleOn()
         switch tab.kind {
@@ -275,8 +275,8 @@ struct TerminalChatPage<Terminal: View>: View {
     let topInset: CGFloat
     let reportScroll: (CGFloat) -> Void
     @ViewBuilder let terminal: Terminal
-    /// Settings → Terminal → Terminal and Chat Toggle: read so turning it off drops a shown chat
-    /// face at once (`terminalChatFacts` reads the same key).
+    /// The Terminal and Chat toggle: read so turning it off drops a shown chat face at once
+    /// (`terminalChatFacts` reads the same key).
     @AppStorage(CmuxMobilePreferences.Key.terminalChatToggle)
     private var toggleOn = CmuxMobilePreferences.defaultTerminalChatToggle
 
