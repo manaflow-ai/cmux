@@ -141,6 +141,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
             prepareAhead()
         }
     }
+    /// The list ``prepare`` belongs to: only it takes it back (two lists over one model).
+    @ObservationIgnored weak var prepareOwner: AnyObject?
     /// Rows the list shows on screen at once (it reports them, ``PagedList``): the window keeps the
     /// screen in its middle, not only its top row. 0: unknown (the reported row alone).
     @ObservationIgnored var screenRows = 0
@@ -387,9 +389,16 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
         // shows more rows than the window's middle leaves can't get its reported row to stray.
         if let reader, let at = windowIDs.firstIndex(of: reader), let size = windowSize {
             let screen = onScreen(at, count: windowIDs.count)
+            let margin = Self.edgeMargin(size)
             let toEnd = older ? windowIDs.count - 1 - screen.upperBound : screen.lowerBound
+            let toOther = older ? screen.lowerBound : windowIDs.count - 1 - screen.upperBound
             let end = older ? windowIDs.last : windowIDs.first
-            guard toEnd <= Self.edgeMargin(size), end != (older ? order.tail : order.head) else { return }
+            let reach = PagedListMemory.readAhead(window: size)
+            // Not when both ends are near (a screen nearly as tall as the window: the list asks for
+            // both on every step, and moving to one only brings the other near), nor when the move
+            // would take a row on screen out.
+            guard toEnd <= margin, toOther > margin, end != (older ? order.tail : order.head),
+                  clampedShift(older ? reach : -reach, at, count: windowIDs.count) != 0 else { return }
             headingOlder = older
             backtrack = 0
             forcedMove = older
@@ -629,8 +638,8 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
                     // (a reader that went on while the move waited is a little past it), so the move
                     // takes only rows in memory; never past the reader.
                     let reach = PagedListMemory.readAhead(window: size)
-                    var shift = force.map { $0 ? reach : -reach } ?? (middle(at, count: ids.count) - span / 2)
-                    shift = shift > 0 ? min(shift, reach, at) : -min(-shift, reach, ids.count - 1 - at)
+                    let shift = clampedShift(force.map { $0 ? reach : -reach } ?? (middle(at, count: ids.count) - span / 2),
+                                             at, count: ids.count)
                     if shift != 0 {
                         let start = shift > 0 ? ids[shift] : order.walkBack(from: ids[0], steps: -shift)
                         windowStart = start == order.head ? nil : start
@@ -712,6 +721,14 @@ public final class PagedListModel<Item: Identifiable & Equatable & Sendable> whe
     private func onScreen(_ at: Int, count: Int) -> ClosedRange<Int> {
         let rows = max(1, screenRows)
         return direction == .down ? at ... min(count - 1, at + rows - 1) : max(0, at - rows + 1) ... at
+    }
+
+    /// `shift` (rows toward the older end, or the newer one when negative) at most the rows read ahead
+    /// and never so far that a row on screen, the reader's included, leaves the window.
+    private func clampedShift(_ shift: Int, _ at: Int, count: Int) -> Int {
+        let reach = PagedListMemory.readAhead(window: windowSize ?? count)
+        let screen = onScreen(at, count: count)
+        return shift > 0 ? min(shift, reach, screen.lowerBound) : -min(-shift, reach, count - 1 - screen.upperBound)
     }
 
     /// The middle of the screen (``onScreen(_:count:)``).

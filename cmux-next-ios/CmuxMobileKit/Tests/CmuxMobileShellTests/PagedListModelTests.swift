@@ -454,6 +454,60 @@ struct PagedListModelGuardTests {
         #expect(model.valuesInMemory <= 120)
     }
 
+    /// The same in both directions and both ways, with a screen of 30 and of 60 rows over a window
+    /// of 120 (90 shown): every row on screen stays in the list through the move (an `.up` list's
+    /// screen runs from its top row toward the newer rows, a `.down` list's toward the older).
+    @Test(arguments: [(PagedListDirection.down, 30), (.down, 60), (.up, 30), (.up, 60)])
+    func aMoveAtTheWindowsEndKeepsEveryRowOnScreen(direction: PagedListDirection, rows: Int) async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: direction, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        model.screenRows = rows
+        // The ids on screen with the reported (top) row `top`, in the window's newest-first order.
+        func screen(top: Int) -> [Int] { direction == .down ? Array(top ..< top + rows) : Array(top - rows + 1 ... top) }
+        func check(_ shown: [Int], _ what: String) {
+            let held = Set(model.items.map(\.id))
+            let gone = shown.filter { !held.contains($0) }
+            #expect(gone.isEmpty, "\(direction) \(rows) rows, \(what): rows on screen left the list: \(gone.prefix(5))")
+        }
+        // The screen at the window's older end (row 89).
+        let olderTop = direction == .down ? 90 - rows : 89
+        model.reading(olderTop)
+        await model.loadMore()
+        await drain(model)
+        #expect(model.windowMoves == 1, "\(direction) \(rows): no move toward the older rows")
+        #expect(model.items.contains { $0.id == 119 })
+        check(screen(top: olderTop), "older")
+        // Back to the window's newer end (row 30).
+        let newerTop = direction == .down ? 30 : 30 + rows - 1
+        model.reading(newerTop)
+        model.loadNewer()
+        await drain(model)
+        #expect(model.windowMoves == 2, "\(direction) \(rows): no move toward the newer rows")
+        #expect(model.items.contains { $0.id == 0 })
+        check(screen(top: newerTop), "newer")
+    }
+
+    /// A screen nearly as tall as the window has both ends near: the list's asks for both on every
+    /// step move nothing (each move would only bring the other end near).
+    @Test func aScreenNearBothEndsMovesNothingWhenTheListAsksForBoth() async {
+        let script = Script()
+        script.pages["first"] = PagedListPage(items: Self.rows(0...399), nextCursor: nil)
+        let model = PagedListModel<Row>(direction: .down, memory: .window(120)) { try await script.page($0) }
+        await model.loadFirst()
+        await drain(model)
+        model.screenRows = 80
+        model.reading(5)
+        for _ in 0 ..< 10 {
+            await model.loadMore()
+            model.loadNewer()
+            await drain(model)
+        }
+        #expect(model.windowMoves == 0, "the window moved \(model.windowMoves) times between its ends")
+    }
+
     /// The margin a waiting move keeps is counted from the screen's leading row, not its top one:
     /// with 20 rows on screen, a move due with the top row at 125 (the screen ending at 144, 5 rows
     /// from the window's end) goes at once.
