@@ -30,6 +30,8 @@ cp "$ROOT/scripts/cmux-next/pin-cmux-tui.sh" "$ROOT/scripts/cmux-next/tree-commi
 [[ -f "$ROOT/scripts/cmux-next/request-nightly-next.sh" ]] \
   && cp "$ROOT/scripts/cmux-next/request-nightly-next.sh" "$src/scripts/cmux-next/"
 cp "$ROOT/scripts/ci/cmux_tui_tree_key.py" "$src/scripts/ci/"
+cp "$ROOT/scripts/cmux-next/check_app_ffi_ops.py" "$src/scripts/cmux-next/"
+cp "$ROOT/scripts/ci/app_ffi_pin.py" "$src/scripts/ci/"
 cp "$ROOT/scripts/cmux-next/nightly_quarantine.py" "$src/scripts/cmux-next/"
 cp "$ROOT/scripts/cmux-next/cmux-tui-tree-inputs.txt" "$src/scripts/cmux-next/"
 echo reducer > "$src/scripts/cmux-next/build-layout-reducer-ffi.sh"
@@ -624,6 +626,52 @@ out=$(cd "$src" && env -u GITHUB_STEP_SUMMARY -u GITHUB_OUTPUT -u CMUX_TUI_TREE_
 [[ "$status" == 0 ]] && ! grep -q "workflow run nightly.yml" "$TMP/gh.log" \
   || fail "a reporting run without node must not fail (exit $status):" "$out"
 grep -q "not checked" <<<"$out" || fail "the report must say the strings were not checked:" "$out"
+git_q -C "$src" checkout -q --detach "$head"
+
+# A commit whose pinned CCmuxAppFFI lags the FFI sources its Swift calls fails
+# the nightly's own op-pin guard (check_app_ffi_ops.py --check-modified, in
+# app-build-release.sh) after a Mac mini's checkout and setup: never promoted.
+# nightly-next runs 47028487595 and 47031237654 (2026-12-03) failed there on
+# 5c0bdb194 and 03479e0e7, pinned to 03991e99a9f4 after #72870 and #73303
+# changed cmux-cloud-start-core, while the re-pin could not land. The walk passes
+# such a commit over for an older one whose pin carries its sources, and the
+# re-pin makes the newer one promotable.
+git_q -C "$src" checkout -q -b ffi-pin "$app"
+ffi_put() { mkdir -p "$(dirname "$src/$1")"; printf '%s\n' "$2" > "$src/$1"; }
+ffi_put cmux-tui/crates/cmux-app-ffi/Cargo.toml $'[package]\nname = "cmux-app-ffi"\n[dependencies]\ncmux-cloud-start-core = { path = "../cmux-cloud-start-core" }'
+ffi_put cmux-tui/crates/cmux-app-ffi/src/lib.rs $'use cmux_cloud_start_core::create_flow;\npub fn respond(operation: &[u8]) -> Result<String, i32> {\n    match operation {\n        b"cloud_launch_create_params" => Ok(create_flow::params()),\n        _ => Err(-2),\n    }\n}'
+ffi_put cmux-tui/crates/cmux-cloud-start-core/Cargo.toml $'[package]\nname = "cmux-cloud-start-core"'
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/create_flow.rs 'pub fn params() -> String { "v1".into() }'
+ffi_put Packages/macOS/CmuxNext/Sources/CmuxNextCloudStart/CloudStart.swift 'func run() { _ = call("cloud_launch_create_params") }'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "ffi v1"
+ffi_v1=$(git -C "$src" rev-parse HEAD)
+ffi_pin() { python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import app_ffi_pin; sys.stdout.write(app_ffi_pin.render(sys.argv[2], "a" * 64))' "$src/scripts/ci" "$1" > "$src/Packages/macOS/CmuxNext/app-ffi-pin.json"; }
+ffi_pin "$ffi_v1"; git_q -C "$src" add -A; git_q -C "$src" commit -m "pin ffi v1"
+ffi_current=$(git -C "$src" rev-parse HEAD)
+ffi_put cmux-tui/crates/cmux-cloud-start-core/src/create_flow.rs 'pub fn params() -> String { "v2".into() }'
+git_q -C "$src" add -A; git_q -C "$src" commit -m "ffi v2, the pin still on v1"
+ffi_stale=$(git -C "$src" rev-parse HEAD)
+for c in "$ffi_current" "$ffi_stale"; do publish "$c"; done
+git_q -C "$src" checkout -q --detach "$ffi_stale"
+RUN_ID=40 request --sha "$ffi_stale" --release-compile-green
+[[ "$status" == 0 ]] && ! dispatched "$ffi_stale" \
+  || fail "a commit whose app FFI pin lags its FFI sources must not be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+grep -q "not promoting ${ffi_stale:0:12}: its app FFI pin" <<<"$out" || fail "the refusal must name the lagging app FFI pin:" "$out"
+grep -q "cloud_launch_create_params" <<<"$out" || fail "the refusal must name an op the pin lags on:" "$out"
+# The tick walks the first-parent commits newest first (nightly-next-tick.yml): the older one whose pin is
+# current is promotable.
+git_q -C "$src" checkout -q --detach "$ffi_current"
+RUN_ID=41 request --sha "$ffi_current" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_current" \
+  || fail "the older commit whose app FFI pin is current must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
+git_q -C "$src" checkout -q ffi-pin
+ffi_pin "$ffi_stale"; git_q -C "$src" add -A; git_q -C "$src" commit -m "re-pin ffi v2"
+ffi_repinned=$(git -C "$src" rev-parse HEAD)
+publish "$ffi_repinned"
+git_q -C "$src" checkout -q --detach "$ffi_repinned"
+RUN_ID=42 request --sha "$ffi_repinned" --release-compile-green
+[[ "$status" == 0 ]] && dispatched "$ffi_repinned" \
+  || fail "the re-pinned commit must be promoted (exit $status):" "$out" "$(cat "$TMP/gh.log")"
 git_q -C "$src" checkout -q --detach "$head"
 
 # A tree published before its daemon tests ended (source.json daemonTests

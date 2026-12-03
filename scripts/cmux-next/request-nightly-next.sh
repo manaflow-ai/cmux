@@ -565,6 +565,21 @@ precheck() { # <sha>
   return 3
 }
 
+# ffi_pin_current <sha>: 0 when <sha>'s pinned CCmuxAppFFI carries every FFI source the app calls, by the same
+# check the nightly's Release build runs first (check_app_ffi_ops.py --check-modified, app-build-release.sh), so a
+# nightly never starts on a commit that check refuses. nightly-next runs 47028487595 and 47031237654 (2026-12-03)
+# failed there, on 5c0bdb194 and 03479e0e7: pinned to 03991e99a9f4 while #72870 and #73303 had changed
+# cmux-cloud-start-core, and the re-pin had not landed. A commit without the checker or the pin has nothing to check.
+ffi_pin_current() { # <sha>
+  ffi_pin_reason=""
+  local checker="$repo_root/scripts/cmux-next/check_app_ffi_ops.py" out
+  [[ -f "$checker" ]] || return 0
+  git cat-file -e "$1:Packages/macOS/CmuxNext/app-ffi-pin.json" 2>/dev/null || return 0
+  out="$(python3 -I "$checker" --repo "$repo_root" --rev "$1" --check-modified --report --max-findings 1 2>&1)" && return 0
+  ffi_pin_reason="its app FFI pin lags its FFI sources ($(grep -m1 '^app-ffi-op-pin: pin=' <<<"$out" || echo 'check_app_ffi_ops.py --check-modified failed'); first: $(grep -m1 -E '^red: |^app-ffi-op-pin: [a-z]' <<<"$out" | grep -v '^app-ffi-op-pin: pin=' || echo none))"
+  return 1
+}
+
 # request <sha>: 0 = requested or already on nightly-next, 1 = not promotable
 # (no gate, stale strings), 2 = the dispatch itself failed (an API error) or
 # the promoting run has no node to check the strings with (the caller exits 1).
@@ -580,6 +595,12 @@ request() { # <sha>
   fi
   if ! has_notary_gate "$1"; then
     echo "not promoting ${1:0:12}: its nightly.yml has no NIGHTLY_NEXT_NOTARY_PAUSED gate"
+    return 1
+  fi
+  # The app FFI pin, before the precheck: the nightly's own op-pin guard (app-build-release.sh) refuses a commit
+  # whose pinned CCmuxAppFFI lags the FFI sources its Swift calls, after a Mac mini's checkout and setup.
+  if ! ffi_pin_current "$1"; then
+    echo "not promoting ${1:0:12}: $ffi_pin_reason; an older commit whose pin carries its FFI sources is promoted, and the re-pin (app-ffi-release.yml, docs/ci/app-ffi-release.md) makes a later one promotable"
     return 1
   fi
   # The precheck, before anything that costs more (the strings check checks out a worktree).
