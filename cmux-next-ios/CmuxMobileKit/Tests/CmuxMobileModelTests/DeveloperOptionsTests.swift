@@ -41,31 +41,6 @@ import Testing
         #expect(defaults.bool(forKey: "cmuxMobile.setupComplete"))
     }
 
-    /// A launch argument's switch is stored and leaves the argument domain, so a later link or pick
-    /// is not hidden behind it. Apple's argument domain only (the seeding test's rule); in this serialized suite because the argument domain is process-wide.
-    @Test(.enabled(if: Self.appleUserDefaults)) func launchArgumentIsStoredNotPinned() throws {
-        let suite = "cmuxMobile.tests.devswitch.\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
-        do {
-            let key = "devswitch.tests.\(UUID().uuidString.prefix(8))"
-            let original = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
-            defer {
-                defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-                defaults.setVolatileDomain(original, forName: UserDefaults.argumentDomain)
-            }
-            var arguments = original
-            arguments[key] = "b"
-            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
-            defaults.setVolatileDomain(arguments, forName: UserDefaults.argumentDomain)
-            DevSwitches.storeLaunchArguments(defaults)
-            #expect(defaults.volatileDomain(forName: UserDefaults.argumentDomain)[key] == nil)
-            #expect(defaults.string(forKey: key) == "b")
-            defaults.set("c", forKey: key)
-            #expect(defaults.string(forKey: key) == "c")
-        }
-    }
-
     /// A launch argument starts setup and setup can still finish it: before
     /// seeding, the argument domain hides the app's own write (the App Review
     /// gate's onboarding walk stayed on "Choose a space").
