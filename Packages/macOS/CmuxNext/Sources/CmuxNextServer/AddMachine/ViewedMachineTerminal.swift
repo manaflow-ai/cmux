@@ -85,8 +85,8 @@ public struct ViewedMachineTerminal {
             line = String(format: String(localized: "viewedTerminal.unknown", defaultValue: "%@ isn’t one of your machines in cmux yet. Add it in Settings › Devices, then try again.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         case .unavailable:
-            // retry-prompt-ok: opening it makes a workspace on that machine and runs Run Command's command there; a later
-            // open is the person's call, never run on its own when the machine connects
+            // retry-prompt-ok: a later open makes a new workspace on that machine (and runs the typed command there, from
+            // Run Command), so it is the person's call, never done on its own when the machine connects
             line = String(format: String(localized: "viewedTerminal.notConnected", defaultValue: "cmux on %@ isn’t connected right now. Try again in a moment.",
                                          table: "AddMachine", bundle: .localizedModule), name)
         }
