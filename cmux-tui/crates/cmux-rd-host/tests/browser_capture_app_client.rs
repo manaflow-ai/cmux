@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use std::process::Command;
 
 fn repo() -> PathBuf {
+    // affected-reads: Packages/macOS/CmuxNext/CEFShim/src
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../..")
 }
 

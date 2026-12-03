@@ -328,6 +328,10 @@
       "kind": "publish",
       "why": "an end-to-end probe of live vault edge grants on a real Cloud VM; the push only registers it for dispatch"
     },
+    "static-analysis-daily.yml": {
+      "kind": "publish",
+      "why": "a push of its own file only registers this dispatch-only issue filer (main dispatches it each night); its job skips a push"
+    },
     "web-bundle-matrix.yml": {
       "kind": "check",
       "why": "catches breaks that only the merged base shows: two pull requests each green alone whose union breaks the web bundles"
@@ -364,9 +368,9 @@
       "kind": "publish",
       "why": "a push only registers this dispatch-only log reader; its job skips"
     },
-    "static-analysis-daily.yml": {
+    "cmux-next-ios-try-ahead.yml": {
       "kind": "publish",
-      "why": "a push of its own file only registers this dispatch-only issue filer (main dispatches it each night); its job skips a push"
+      "why": "a push of its own file only keeps this dispatch-only workflow registered; its job runs on pull_request only, so it skips"
     },
     "rivals-nightly.yml": {
       "kind": "publish",
