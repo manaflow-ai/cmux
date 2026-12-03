@@ -1,7 +1,14 @@
 #!/usr/bin/env python3
 """Read renderer placement in a scratch, signed Nightly, not CPU or memory.
 
-Run through cmux-ci on a Mac with Nightly installed. Stage the measured chats
+Run through cmux-ci on a Mac with Nightly installed. To read an exact signed
+candidate already in the fleet artifact store, use the reviewed probe ref:
+
+    cmux-ci run --class light --measurement --display \
+      --script scripts/measure/chat-renderer-placement.sh --ref SHA \
+      --arg=--dmg=sha256:HEX --arg=--reserve-measured --timeout 2400
+
+Omit --reserve-measured for the stock control. Stage the measured chats
 unfocused, then focus the composer and start four synthetic peer streams, as
 the sampler does. The peers stream through both placement reads.
 By default makes no renderer overrides. The explicit reservation canary asks
@@ -11,6 +18,7 @@ writes a performance sample.
 """
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import importlib.util
 import json
 import os
@@ -62,8 +70,26 @@ def signed_nightly(app):
 def verify_copy(copy_app, source, root, signature):
     app = copy_app(source, root)
     if signed_nightly(app) != signature:
-        raise RuntimeError("scratch Nightly code signature does not match the installed build")
+        raise RuntimeError("scratch Nightly code signature does not match the source build")
     return app
+
+
+@contextmanager
+def mounted_nightly(digest):
+    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+        raise ValueError("--dmg takes sha256:<64 lowercase hex>")
+    with tempfile.TemporaryDirectory(prefix="chat-placement-dmg-") as scratch:
+        image, mount = Path(scratch) / "candidate.dmg", Path(scratch) / "mount"
+        mount.mkdir()
+        subprocess.run(["/bin/bash", "-c", 'source "$1"; store_fetch "$2" "$3"',
+                        "chat-placement-fetch", str(HERE / "launch-premain.sh"), digest.removeprefix("sha256:"), str(image)],
+                       check=True, timeout=1500)
+        subprocess.run(["/usr/bin/hdiutil", "attach", "-readonly", "-nobrowse", "-noautoopen", "-mountpoint", str(mount),
+                        str(image)], check=True, timeout=120, stdout=subprocess.DEVNULL)
+        try:
+            yield mount / "cmux NIGHTLY.app"
+        finally:
+            subprocess.run(["/usr/bin/hdiutil", "detach", str(mount)], check=True, timeout=120, stdout=subprocess.DEVNULL)
 
 
 class RPCError(RuntimeError):
@@ -293,11 +319,20 @@ def read_tabs(path, fleet, chats, receipt, start_load, read_peers):
     snapshot("all_tabs")
 
 
-def run(fleet, receipt):
-    app = next((path for path in (Path("/Applications/cmux NIGHTLY.app"), Path.home() / "Applications/cmux NIGHTLY.app")
-                if (path / "Contents/Info.plist").is_file()), None)
-    if app is None:
-        raise RuntimeError("Nightly is not installed on this worker")
+def nightly_app(app=None):
+    if app is not None:
+        if not (app / "Contents/Info.plist").is_file():
+            raise RuntimeError("the explicit Nightly candidate has no readable Info.plist")
+        return app
+    for installed in (Path("/Applications/cmux NIGHTLY.app"), Path.home() / "Applications/cmux NIGHTLY.app"):
+        if (installed / "Contents/Info.plist").is_file():
+            return installed
+    raise RuntimeError("Nightly is not installed on this worker")
+
+
+def run(fleet, receipt, app=None):
+    app = nightly_app(app)
+    signature = signed_nightly(app)
     with (app / "Contents/Info.plist").open("rb") as handle:
         info = plistlib.load(handle)
     stamp = (info.get("CMUXCommit"), info.get("CFBundleVersion"))
@@ -313,7 +348,6 @@ def run(fleet, receipt):
         raise RuntimeError("refusing to read placement with launch overrides")
     if smoke.live_copies(info["CFBundleIdentifier"]):
         raise RuntimeError("refusing to launch beside a running Nightly")
-    signature = signed_nightly(app)
     copy_app = smoke.copy_app
 
     with tempfile.TemporaryDirectory(prefix="chat-place-") as scratch:
@@ -329,7 +363,7 @@ def run(fleet, receipt):
                 with (app_copy / "Contents/Info.plist").open("rb") as handle:
                     copied = plistlib.load(handle)
                 if (copied.get("CMUXCommit"), copied.get("CFBundleVersion")) != stamp:
-                    raise RuntimeError("installed Nightly moved before the copy was launched")
+                    raise RuntimeError("source Nightly changed before the copy was launched")
                 receipt.update(app_commit=stamp[0], app_version=stamp[1], app_signature=signature, app_pid=process.pid)
                 peers = {role: chats[role]["session"] for role in PEERS}
                 acp = base.Acp(daemon.sock, timeout=5)
@@ -355,6 +389,9 @@ def run(fleet, receipt):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--app", type=Path, help="read one explicit signed Nightly bundle instead of the installed Nightly")
+    source.add_argument("--dmg", help="read a signed Nightly from an exact sha256:<digest> fleet artifact")
     parser.add_argument("--reserve-measured", action="store_true", help="try the reservation fixture only on the scratch copy")
     args = parser.parse_args(argv)
     spec = importlib.util.spec_from_file_location("chats_felt_fleet", HERE / "chats-felt-fleet.py")
@@ -366,7 +403,10 @@ def main(argv=None):
         refusal = fleet.fleet_refusal() if sys.platform == "darwin" else "requires a macOS fleet worker"
         if refusal:
             raise RuntimeError(refusal)
-        run(fleet, receipt)
+        if args.dmg is not None:
+            receipt["dmg_digest"] = args.dmg
+        with mounted_nightly(args.dmg) if args.dmg is not None else nullcontext(args.app) as app:
+            run(fleet, receipt, app)
         no_load = [phase for phase in ("pair", "all_tabs")
                    if receipt.get(phase, {}).get("streams_advanced") is not True]
         if no_load:
@@ -380,7 +420,7 @@ def main(argv=None):
                     if tabs.get(role, {}).get("state") not in ("exclusive", "cohosted")]
         if unloaded:
             raise RuntimeError("expected chat pages not attributed: " + ", ".join(unloaded))
-    except (OSError, RuntimeError, ValueError, KeyError) as exc:
+    except (OSError, RuntimeError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         receipt["error"] = str(exc)
     print(json.dumps(receipt), flush=True)
     return 1 if "error" in receipt else 0

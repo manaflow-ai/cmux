@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
@@ -52,6 +53,47 @@ class SignedNightlyTests(unittest.TestCase):
                 PROBE.verify_copy(copier, source, root, signature)
             self.assertEqual(PROBE.verify_copy(copier, source, root, signature), copy)
         self.assertTrue(all(call.args == (copy,) for call in verify.call_args_list))
+
+    def test_explicit_candidate_does_not_fall_back_to_an_install(self):
+        with tempfile.TemporaryDirectory() as root:
+            app = Path(root) / "Explicit Nightly.app"
+            contents = app / "Contents"
+            with patch.object(PROBE, "signed_nightly", side_effect=RuntimeError("invalid seal")) as verify:
+                with self.assertRaisesRegex(RuntimeError, "explicit Nightly candidate"):
+                    PROBE.run(Mock(), {}, app)
+                verify.assert_not_called()
+                contents.mkdir(parents=True)
+                (contents / "Info.plist").write_bytes(b"")
+                with self.assertRaisesRegex(RuntimeError, "invalid seal"):
+                    PROBE.run(Mock(), {}, app)
+                verify.assert_called_once_with(app)
+
+    def test_digest_is_validated_and_mount_is_detached_when_probe_fails(self):
+        with patch.object(PROBE.subprocess, "run") as command:
+            with self.assertRaisesRegex(ValueError, "64 lowercase hex"):
+                with PROBE.mounted_nightly("https://example.invalid/candidate.dmg"):
+                    self.fail("must not mount unpinned input")
+            command.assert_not_called()
+
+            digest = "a" * 64
+            with self.assertRaisesRegex(RuntimeError, "probe failed"):
+                with PROBE.mounted_nightly("sha256:" + digest) as app:
+                    self.assertEqual(app.name, "cmux NIGHTLY.app")
+                    self.assertEqual(app.parent.name, "mount")
+                    raise RuntimeError("probe failed")
+            fetch, attach, detach = [call.args[0] for call in command.call_args_list]
+            self.assertIn(digest, fetch)
+            self.assertIn("-readonly", attach)
+            self.assertIn("-noautoopen", attach)
+            self.assertEqual(detach, ["/usr/bin/hdiutil", "detach", attach[attach.index("-mountpoint") + 1]])
+
+    def test_failed_digest_fetch_never_mounts(self):
+        failure = subprocess.CalledProcessError(1, "store_fetch")
+        with patch.object(PROBE.subprocess, "run", side_effect=failure) as command:
+            with self.assertRaises(subprocess.CalledProcessError):
+                with PROBE.mounted_nightly("sha256:" + "a" * 64):
+                    self.fail("must not mount an unverified image")
+            command.assert_called_once()
 
 
 class PlacementTests(unittest.TestCase):
@@ -116,7 +158,7 @@ class PlacementExitTests(unittest.TestCase):
             with self.subTest(phases=phases), patch.object(PROBE.sys, "platform", "darwin"), \
                     patch.object(PROBE.importlib.util, "module_from_spec") as loader, \
                     patch.object(PROBE.importlib.util, "spec_from_file_location"), \
-                    patch.object(PROBE, "run", side_effect=lambda _fleet, receipt: receipt.update(phases)), \
+                    patch.object(PROBE, "run", side_effect=lambda _fleet, receipt, _app: receipt.update(phases)), \
                     patch("sys.stdout", new_callable=io.StringIO) as stdout:
                 loader.return_value.fleet_refusal.return_value = None
                 self.assertEqual(PROBE.main([]), int(bool(error)))
