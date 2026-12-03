@@ -1,0 +1,27 @@
+ci-step startup-matrix-spare-02f80beb-swift: scripts/ci/package-test-lane.sh suite Packages/macOS/CmuxNext ChromiumWarmupTests,CEFPageSpareWindowTests at 02f80bebfd99030f39eda76cc04428f985b7c494: exit 0
+==> same-tree cmux-tui: source=published fallback_seconds=0 total_seconds=35
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m447 |[0;0m     private func recordFailure(_ key: WorkspaceKey, _ error: Error) {
+[0;36m461 |[0;0m     private func finishPopulating(_ key: WorkspaceKey, succeeded: Bool, error: Error? = nil) {
+[0;36m520 |[0;0m     static func failurePlan(_ step: FailedStep, _ error: Error) -> FailurePlan {
+[0;36m145 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m145 |[0;0m     static func interrupted(_ error: Error) -> Bool {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+[0;36m24 |[0;0m     public static func of(_ error: Error, adding details: [String: String], text: (Error) -> String) -> ActionFailure {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+[0;36m82 |[0;0m     private static func reason(_ error: any Error) -> String {
+ [0;36m35 |[0;0m     static func newWorkspaceFailed(_ name: String, _ error: Error) -> String {
+[0;36m120 |[0;0m private nonisolated func controlError(_ error: Error) -> ControlError {
+[0;36m323 |[0;0m     nonisolated static func message(for error: Error) -> String {
+✔ Test run with 12 tests in 1 suite passed after 0.027 seconds.
+✔ Test run with 5 tests in 2 suites passed after 1.224 seconds.
+ChromiumWarmupTests                              passed                       29s
+CEFPageSpareWindowTests                          passed                       24s
+All 2 suites passed.
+ci-step startup-matrix-spare-02f80beb-swift exited 0

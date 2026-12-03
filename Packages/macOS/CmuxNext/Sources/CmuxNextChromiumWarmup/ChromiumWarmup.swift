@@ -296,10 +296,7 @@ public final class ChromiumWarmup {
             }
             // One window per idle moment: the pages' spare first (a cmux page opens more often than a
             // web tab's pane); its window coming up asks for the next idle moment (`onSpareWindowNeeded`).
-            if pageSpare {
-                if self.loading.preparePageSpareWindow() { return }
-            }
-            if engine.wantsPageSpareWindow, self.loading.preparePageSpareWindow() { return }
+            if (pageSpare || engine.wantsPageSpareWindow) && self.loading.preparePageSpareWindow() { return }
             if webSpare { engine.prepareSpareWindow() }
         }
     }
