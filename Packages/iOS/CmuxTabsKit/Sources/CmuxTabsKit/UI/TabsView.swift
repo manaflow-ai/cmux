@@ -42,6 +42,15 @@ public struct TabsView<Source: TabsDataSource>: View {
 }
 
 struct TabsScreen<Source: TabsDataSource>: View {
+    /// Where page history lives (`TabsKitHistoryStyle`): the shipped dock, or a DEBUG pick.
+    @AppStorage(TabsKitHistoryStyle.defaultsKey) private var historyStyleName = ""
+    private var historyStyle: TabsKitHistoryStyle {
+        #if DEBUG
+        TabsKitHistoryStyle.named(historyStyleName)
+        #else
+        TabsKitHistoryStyle.shipped
+        #endif
+    }
     let source: Source
     let isShowingOverview: Binding<Bool>?
     let size: CGSize
@@ -144,7 +153,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
     }
 
     private var toolbarLayout: ToolbarLayout {
-        ToolbarLayout.make(metrics: theme.metrics, size: size, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
+        ToolbarLayout.make(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard, bar: chrome.bar,
                            editing: chrome.editing, splitBack: activeTab?.navigation.canGoForward == true, labelWidth: 69,
                            noBack: activeTab?.features.contains(.history) != true)
     }
@@ -208,7 +217,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     // never the held one.
                     .id(tab.id)
                 }
-                .padding(.bottom, keyboard > 0 ? keyboard : size.height - layout.capsule.minY + 8)
+                // A top bar leaves the bottom to the accessory: it rests on the home indicator's inset.
+                .padding(.bottom, keyboard > 0 ? keyboard
+                         : theme.metrics.barEdge == .top ? safeBottom : size.height - layout.capsule.minY + 8)
                 .frame(width: size.width, height: size.height)
                 .scaleEffect(z.scale, anchor: .topLeading)
                 .offset(x: z.origin.x, y: z.origin.y)
@@ -220,13 +231,16 @@ struct TabsScreen<Source: TabsDataSource>: View {
             // Out of the hierarchy on the settled grid (invisible there, and
             // accessibility tools list hidden views too).
             if zoomState.phase != .overview {
-            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeBottom: safeBottom, keyboard: keyboard,
+            TabsToolbar(chrome: chrome, tab: activeTab, size: size, safeTop: safeTop, safeBottom: safeBottom, keyboard: keyboard,
                         history: source.providesHistoryMenus ? { direction in
                             activeID.map { source.history(direction, for: $0) } ?? []
                         } : nil,
                         onHistoryItem: { item in if let id = activeID { source.goToHistoryItem(item, in: id) } },
                         onBack: { if let id = activeID { source.goBack(id) } },
                         onForward: { if let id = activeID { source.goForward(id) } },
+                        historyStyle: historyStyle,
+                        onLeave: { if let id = activeID { source.leave(id) } },
+                        onPageBack: { if let id = activeID { source.goBackInPage(id) } },
                         onReload: { if let id = activeID { source.reloadOrStop(id) } },
                         onMenu: openMenu, onTabs: openOverview, onBeginEditing: beginEditing,
                         onEndEditing: { endEditing() }, onGo: go,
@@ -244,7 +258,9 @@ struct TabsScreen<Source: TabsDataSource>: View {
             if !overviewVisible, activeTab != nil {
                 PageMenu(groups: menuGroups,
                          origin: CGRect(x: layout.capsule.minX, y: layout.capsule.minY, width: theme.metrics.control, height: theme.metrics.control),
-                         capsule: layout.capsule, topLimit: safeTop + 8, expanded: menuExpanded, contentVisible: menuContent,
+                         capsule: layout.capsule, topLimit: safeTop + 8,
+                         bottomLimit: theme.metrics.barEdge == .top ? size.height - max(keyboard, safeBottom) - 8 : nil,
+                         expanded: menuExpanded, contentVisible: menuContent,
                          onDismiss: closeMenu, onSelect: { item in
                              closeMenu()
                              item.action()
@@ -263,7 +279,8 @@ struct TabsScreen<Source: TabsDataSource>: View {
                     .padding(.vertical, 10)
                     .glassEffect(.regular, in: .rect(cornerRadius: 20))
                     .padding(.horizontal, 24)
-                    .padding(.top, safeTop + 8)
+                    // Under a top bar, not over it.
+                    .padding(.top, theme.metrics.barEdge == .top ? layout.capsule.maxY + 8 : safeTop + 8)
                     .frame(width: size.width, alignment: .top)
                     .onTapGesture { source.clearNotice() }
                     // Reduce Motion: a fade, no slide.
@@ -408,12 +425,12 @@ struct TabsScreen<Source: TabsDataSource>: View {
     // MARK: Page
 
     private var contentContext: TabsKitContentContext {
-        let expanded = ToolbarLayout.make(metrics: theme.metrics, size: size, safeBottom: safeBottom, keyboard: 0, bar: .expanded,
-                                          editing: false, splitBack: false, labelWidth: 69)
+        let barInset = ToolbarLayout.barInset(metrics: theme.metrics, size: size, safeTop: safeTop, safeBottom: safeBottom)
+        let top = theme.metrics.barEdge == .top
         let chrome = chrome, theme = theme
         return TabsKitContentContext(
             pageSize: size,
-            safeAreaInsets: EdgeInsets(top: safeTop, leading: 0, bottom: max(0, size.height - expanded.capsule.minY + 8), trailing: 0),
+            safeAreaInsets: EdgeInsets(top: top ? barInset : safeTop, leading: 0, bottom: top ? safeBottom : barInset, trailing: 0),
             isInteractive: zoomState.pageInteractive && !chrome.swiping && !chrome.editing && !chrome.menuOpen,
             isZoomGestureActive: zoomPinchActive,
             isToolbarCollapsed: chrome.bar == .collapsed,
@@ -914,6 +931,11 @@ struct TabsScreen<Source: TabsDataSource>: View {
         if !chrome.swiping { chrome.swiping = true }
         let atFirst = (activeIndex ?? 0) == 0
         chrome.swipeOffset = dx > 0 && atFirst ? dx * 0.25 : dx
+        // The tab the swipe heads to starts its content now, once per direction.
+        if case .tab(let tab)? = swipeNeighborTab(for: dx), chrome.swipeWarmed != tab.id {
+            chrome.swipeWarmed = tab.id
+            source.warmAhead(tab.id)
+        }
     }
 
     private func swipeEnded(_ dx: CGFloat, _ predicted: CGFloat) {
@@ -944,6 +966,7 @@ struct TabsScreen<Source: TabsDataSource>: View {
                 chrome.swipeOffset = 0
                 chrome.swiping = false
             }
+            chrome.swipeWarmed = nil
         }
     }
 }

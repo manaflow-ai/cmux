@@ -85,7 +85,7 @@ final class CEFSpareWindow {
     /// moment may make one (`ChromiumWarmup`).
     var onNeeded: (@MainActor () -> Void)?
     /// Tabs Chromium created in the spare's window before a tab took it.
-    private var parked: [(browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?)] = []
+    private var parked: [(browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?, url: String?)] = []
     /// The untaken spare page, the host whose window it is in (the spare's, or the pane's that took
     /// that window until its placeholder closes), how it is frozen, and whether it loaded anything (an
     /// extension navigated it, `unownedLoadEvent`). At most one.
@@ -437,12 +437,12 @@ final class CEFSpareWindow {
     }
 
     /// Chromium put `browser` into the spare's window before a tab took it.
-    func park(_ browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?) {
-        parked.append((browser, disposition, bounds))
+    func park(_ browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?, url: String? = nil) {
+        parked.append((browser, disposition, bounds, url))
     }
 
     /// The parked tabs, for the host that took the spare.
-    func takeParked() -> [(browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?)] {
+    func takeParked() -> [(browser: Int32, disposition: BrowserNewTabDisposition, bounds: CGRect?, url: String?)] {
         defer { parked.removeAll() }
         return parked
     }
@@ -500,7 +500,7 @@ extension CEFPaneHost {
     func adoptParkedTabs() {
         for parked in runtime.spareWindowServing(key)?.takeParked() ?? []
         where runtime.tabsByBrowser[parked.browser] == nil && !runtime.orphans.ledger.isClosed(parked.browser) {
-            adoptChromiumTab(browser: parked.browser, disposition: parked.disposition, bounds: parked.bounds)
+            adoptChromiumTab(browser: parked.browser, disposition: parked.disposition, bounds: parked.bounds, url: parked.url)
         }
     }
 }

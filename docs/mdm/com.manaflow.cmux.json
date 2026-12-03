@@ -3702,6 +3702,17 @@
       "title" : "Keep Neighbor Tabs Awake",
       "type" : "number"
     },
+    "browser.learnedWebKitSites" : {
+      "default" : [
+
+      ],
+      "description" : "Sites whose protected audio or video did not play in Chromium. They open in WebKit. Remove one to try Chromium again.",
+      "items" : {
+        "type" : "string"
+      },
+      "title" : "Sites Moved to WebKit",
+      "type" : "array"
+    },
     "browser.links.cmdClick" : {
       "default" : "backgroundTab",
       "description" : "In Chromium tabs, Download keeps Chrome's default.",
