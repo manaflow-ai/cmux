@@ -72,4 +72,32 @@ import Testing
         #expect(chrome.noticeText == nil && chrome.accessoryView == nil, "tab A shows none of B's")
         #expect(stateB.noticeText == "for b", "B's notice waits for B")
     }
+
+    /// Field log, 2026-12-02: a copy whose Chromium could not start showed its notice on one restored Chromium pane
+    /// only. Idle hibernation tore the others' panes down (`PaneController.teardown` drops the pane's chrome); the
+    /// rebuilt panes bound the same waiting tabs with no notice, so they stayed blank with no word why. The tab keeps
+    /// its notice: each chrome that binds it shows it, until the person closes it.
+    @Test func aTabsNoticeOutlivesItsPanesChromeUntilThePersonClosesIt() throws {
+        let page = Self.tab("x.example")
+        let state = BrowserChromeTabState()
+        state.showNotice("waits")
+        let first = BrowserPaneChrome()
+        let window = Self.shown(first.bind(page, state: state))
+        defer {
+            window.close()
+            page.close()
+        }
+        #expect(first.chrome?.noticeText == "waits")
+        first.drop()  // the workspace hibernates: its panes go
+        let rebuilt = BrowserPaneChrome()
+        let chrome = rebuilt.bind(page, state: state)
+        window.contentView = chrome
+        #expect(chrome.noticeText == "waits", "the rebuilt pane says why its page waits")
+        try #require(chrome.currentNotice).onClose?()  // the person closes it
+        rebuilt.drop()
+        let again = BrowserPaneChrome().bind(page, state: state)
+        window.contentView = again
+        #expect(again.noticeText == nil, "a notice the person closed stays closed")
+        #expect(state.noticeText == nil)
+    }
 }

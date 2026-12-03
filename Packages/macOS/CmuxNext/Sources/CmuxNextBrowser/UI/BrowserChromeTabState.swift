@@ -79,23 +79,27 @@ public final class BrowserChromeTabState: Sendable {
     public var accessory: (view: NSView, height: CGFloat)? {
         didSet { chrome?.setAccessoryView(accessory?.view, height: accessory?.height ?? 0) }
     }
-    /// A notice asked for while the tab did not show: it shows when the tab next shows.
-    var pendingNotice: (text: String, action: (title: String, run: () -> Void)?)?
+    /// The tab's notice, from ``showNotice(_:action:)`` until the person closes it (`BrowserChromeView.closeNotice`)
+    /// or its condition ends (``hideNotice(saying:)``). The tab holds it, shown or not: every chrome that binds the tab
+    /// shows it, so a chrome that goes takes none away (a pane torn down when its workspace hibernates; before, the
+    /// rebuilt pane showed a page that never loads with no word why).
+    var notice: (text: String, action: (title: String, run: () -> Void)?)?
 
-    /// Shows `text` over the tab's page now, or when the tab next shows.
+    /// Shows `text` over the tab's page now, or when the tab next shows, until the person closes it.
     public func showNotice(_ text: String, action: (title: String, run: () -> Void)? = nil) {
-        if let chrome { chrome.showNotice(text, action: action) } else { pendingNotice = (text, action) }
+        notice = (text, action)
+        chrome?.showNotice(text, action: action)
     }
 
     /// Takes the notice away, shown or waiting, while it still says `text` (a notice whose condition
     /// ended; one that says something else since stays).
     public func hideNotice(saying text: String) {
-        if pendingNotice?.text == text { pendingNotice = nil }
+        if notice?.text == text { notice = nil }
         if chrome?.noticeText == text { chrome?.hideNotice() }
     }
 
     /// The notice over the tab's page, shown or waiting (diagnostics, the import offer's check).
-    public var noticeText: String? { chrome?.noticeText ?? pendingNotice?.text }
+    public var noticeText: String? { chrome?.noticeText ?? notice?.text }
     /// The omnibar as the tab left it: its address, or the text typed and left there, with its selection.
     var omnibar: OmnibarState?
     /// The find bar showed, with this query.
@@ -203,8 +207,9 @@ struct BrowserChromeTabSwitch {
         } else {
             state.find = nil
         }
+        // The notice stays with the tab (`BrowserChromeTabState.notice`): one shown on the chrome alone is the tab's now.
         if let notice = chrome.currentNotice, !notice.isDismissing {
-            state.pendingNotice = (notice.text, notice.action)
+            state.notice = (notice.text, notice.action)
             chrome.pageOverlays.remove(notice)
         }
         // The cookie import offer waits, hidden, for its tab (it shows once per launch).

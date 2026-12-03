@@ -20,7 +20,14 @@ extension BrowserChromeView {
         syncPageOverlays()
     }
 
-    /// Removes the notice, if any.
+    /// The person closes the notice: it goes from the tab it shows for too, so no chrome shows it again
+    /// (`BrowserChromeTabState.notice`).
+    public func closeNotice() {
+        if let text = currentNotice?.text, boundState?.notice?.text == text { boundState?.notice = nil }
+        hideNotice()
+    }
+
+    /// Removes the notice, if any; the tab it shows for keeps it (``closeNotice()`` is the person's close).
     public func hideNotice() {
         guard let notice = currentNotice else { return }
         notice.isDismissing = true
@@ -52,7 +59,7 @@ extension BrowserChromeView {
 
     private func makeNotice() -> BrowserNoticeView {
         let notice = BrowserNoticeView()
-        notice.onClose = { [weak self] in self?.hideNotice() }
+        notice.onClose = { [weak self] in self?.closeNotice() }
         pageOverlays.add(notice)
         notice.alphaValue = 0
         syncPageOverlays()
