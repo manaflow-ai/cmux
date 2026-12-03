@@ -98,7 +98,7 @@ class Prune(unittest.TestCase):
         bucket.add_build("cmux-tui", sha(5), 90)
         bucket.add_build("cmux-tui-windows", sha(5), 90)
         bucket.add_build("cmux-tui-windows", sha(9), 90)
-        run(bucket, pins=[sha(2)])
+        run(bucket, pins=[sha(2), "v2-abc"])
         self.assertEqual(bucket.deleted, [])
 
     def test_a_kept_relay_keeps_its_cmux_tui_prefix(self):
@@ -112,13 +112,15 @@ class Prune(unittest.TestCase):
         run(bucket)
         self.assertEqual({key.split("/")[1] for key in bucket.deleted}, {sha(7)})
 
-    def test_other_prefixes_and_trees_are_never_touched(self):
+    def test_other_prefixes_markers_channels_and_named_trees_are_never_touched(self):
         bucket = FakeBucket(files={
             "mux/latest/cmux-mux-linux": 400, f"mux/{sha(8)}/cmux-mux-linux": 400,
             "cmux-next-web/abc/manifest.json": 400, "nightly/appcast.xml": 400,
             "cmux-tui/tree/v2-old/cmux-tui-aarch64-apple-darwin": 400,
             "cmux-tui/latest/cmux-tui-x86_64-unknown-linux-musl": 400,
-        }, bodies={"cmux-tui/latest/manifest.json": json.dumps({"commit": MAIN})})
+        }, bodies={"cmux-tui/latest/manifest.json": json.dumps({"commit": MAIN}),
+                   "cmux-tui/channels/feat-cmux-next.json": json.dumps({"key": "v2-old"}),
+                   f"cmux-tui/tree-commits/{sha(8)}.json": json.dumps({"commit": sha(8), "key": "v2-x"})})
         run(bucket)
         self.assertEqual(bucket.deleted, [])
 
@@ -237,6 +239,75 @@ class Main(unittest.TestCase):
                             "--pin-file", str(pins)])
 
 
+class TreeRule(unittest.TestCase):
+    """Until 2026-12-03 every tree was kept whole while its rule was pending, and every tree's source
+    commit kept its cmux-tui and relay prefixes."""
+
+    def tree(self, bucket, key, days, commit):
+        bucket.objects.append({"key": f"cmux-tui/tree/{key}/cmux-tui-aarch64-apple-darwin", "size": 100,
+                               "last_modified": stamp(days)})
+        bucket.objects.append({"key": f"cmux-tui/tree/{key}/source.json", "size": 1, "last_modified": stamp(days)})
+        bucket.bodies[f"cmux-tui/tree/{key}/source.json"] = json.dumps({"commit": commit, "family": "branch"})
+
+    def marker(self, bucket, commit, key, days):
+        name = f"cmux-tui/tree-commits/{commit}.json"
+        bucket.objects.append({"key": name, "size": 1, "last_modified": stamp(days)})
+        bucket.bodies[name] = json.dumps({"commit": commit, "key": key})
+
+    def test_an_old_unnamed_tree_goes_metadata_first_and_takes_its_source_commit_with_it(self):
+        bucket = FakeBucket()
+        self.tree(bucket, "t-old", 40, sha(1))
+        bucket.add_build("cmux-tui", sha(1), 40)
+        summary = run(bucket)
+        tree_keys = [key for key in bucket.deleted if "/tree/" in key]
+        self.assertEqual(tree_keys, ["cmux-tui/tree/t-old/source.json",
+                                     "cmux-tui/tree/t-old/cmux-tui-aarch64-apple-darwin"])
+        self.assertIn(f"cmux-tui/{sha(1)}/manifest.json", bucket.deleted)
+        self.assertEqual(summary["candidates"]["cmux-tui-tree"], [1, 101])
+
+    def test_recent_pinned_channel_window_and_recent_trunk_trees_stay_with_their_source_commits(self):
+        bucket = FakeBucket()
+        self.tree(bucket, "t-new", 3, sha(1))
+        self.tree(bucket, "t-pin", 90, sha(2))
+        self.tree(bucket, "t-chan", 90, sha(3))
+        self.tree(bucket, "t-ship", 90, sha(4))
+        self.tree(bucket, "t-trunk", 90, sha(5))
+        self.tree(bucket, "t-oldtrunk", 90, sha(6))
+        for n in range(1, 7):
+            bucket.add_build("cmux-tui", sha(n), 90)
+        bucket.objects.append({"key": "cmux-tui/channels/stable.json", "size": 1, "last_modified": stamp(90)})
+        bucket.bodies["cmux-tui/channels/stable.json"] = json.dumps({"tree": {"key": "t-chan"}})
+        self.marker(bucket, sha(40), "t-ship", 90)      # a shipped nightly-next build's commit, in a window
+        self.marker(bucket, trunk(7), "t-trunk", 10)    # a trunk commit marked 10 days ago
+        self.marker(bucket, trunk(8), "t-oldtrunk", 60)  # marked 60 days ago: protects nothing
+        run(bucket, pins=["t-pin"], windows=[[sha(40)]])
+        gone = {key.split("/")[2] if "/tree/" in key else key.split("/")[1] for key in bucket.deleted}
+        self.assertEqual(gone, {"t-oldtrunk", sha(6)})
+
+    def test_the_manifest_lists_every_planned_key_before_any_delete(self):
+        bucket = FakeBucket()
+        self.tree(bucket, "t-old", 40, sha(1))
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "deletes.jsonl"
+            written_first = []
+            real = bucket.delete
+            bucket.delete = lambda key: (written_first.append(out.exists()), real(key))
+            prune.prune(bucket, NOW, trunk=TRUNK, pins=set(), delete=True, windows=[], manifest_out=out)
+            rows = [json.loads(line) for line in out.read_text().splitlines()]
+        self.assertEqual({row["key"] for row in rows}, set(bucket.deleted))
+        self.assertTrue(written_first and all(written_first))
+
+    def test_past_the_deadline_no_new_prefix_starts(self):
+        bucket = FakeBucket()
+        for n in range(1, 4):
+            bucket.add_build("cmux-relay", sha(n), 20 + n)
+        summary = prune.prune(bucket, NOW, trunk=TRUNK, pins=set(), delete=True, windows=[],
+                              delete_seconds=-1)
+        self.assertTrue(summary["capped"])
+        self.assertEqual(bucket.deleted, [])
+        self.assertEqual(summary["deleted_objects"], 0)
+
+
 class Parallel(unittest.TestCase):
     """Run 46123449617 (2026-11-28) and most daily runs since 2026-10-17 hit the 75-minute timeout
     with every R2 request one at a time; runs 44262972486 and 44483583581 stopped on one 500 or
@@ -262,7 +333,7 @@ class Parallel(unittest.TestCase):
         for n in range(1, 31):
             bucket.add_build("cmux-tui", sha(n), 90)
         bucket.add_build("cmux-tui", sha(99), 90)
-        run(bucket)
+        run(bucket, pins=[f"v2-{n}" for n in range(1, 31)])
         self.assertEqual({key.split("/")[1] for key in bucket.deleted}, {sha(99)})
 
     def test_a_failed_delete_stops_the_run(self):
