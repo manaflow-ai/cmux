@@ -737,6 +737,10 @@ path = "tests/test_ci_macos_stubs.py"
 lane = "linux-guard"
 
 [[test]]
+path = "tests/test_ci_macos_tailnet_keeps_dns.py"
+lane = "linux-guard"
+
+[[test]]
 path = "tests/test_ci_macos_xcode_selection.py"
 lane = "linux-guard"
 
