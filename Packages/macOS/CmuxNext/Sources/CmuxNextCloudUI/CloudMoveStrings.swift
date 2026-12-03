@@ -202,13 +202,14 @@ public struct CloudMoveStrings {
 /// An app-server refusal a person can act on reads as its own sentence wherever an error is put in plain words
 /// (`PlainErrorText.personal`): a create at the machine limit or one sent too often says so, not "Something went
 /// wrong" (cmux#45774: a Cloud start refused `cloud.rate_limited` read "Couldn't move the chat. Something went wrong.").
-/// Any other code has no description here and keeps the caller's wording.
+/// Any other code reads as its own sentence (``CloudAppOpFailure/description``, cmux#55057: an environment ensure's
+/// failure read "Something went wrong"). The only conformance: CmuxNextCloud declares none, so this mapping is not shadowed.
 extension CloudAppOpFailure: LocalizedError {
     public var errorDescription: String? {
         switch code {
         case CloudMoveStrings.machineLimitCode: CloudMoveStrings.machineLimit
         case CloudMoveStrings.rateLimitedCode: CloudMoveStrings.rateLimited
-        default: nil
+        default: description
         }
     }
 }

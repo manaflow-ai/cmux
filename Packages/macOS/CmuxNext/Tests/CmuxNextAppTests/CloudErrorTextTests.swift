@@ -64,7 +64,8 @@ struct CloudErrorTextTests {
         let refusal = CloudAppOpFailure(code: "cmux.cloud.vm_limit", message: "cloud.quota.vm_limit")
         #expect(CloudStrings.errorText(refusal) == CloudMoveStrings.machineLimit)
         #expect(CloudStrings.errorText(refusal) != PlainErrorText.generic)
-        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "x")) == PlainErrorText.generic)
+        // Any other refusal reads as its own sentence (cmux#55057), not "Something went wrong".
+        #expect(CloudStrings.errorText(CloudAppOpFailure(code: "cmux.cloud.other", message: "x")) == "x")
     }
 
     /// A Cloud request the app server refused as sent too often says to wait, not "Something went wrong" (cmux#45774).
