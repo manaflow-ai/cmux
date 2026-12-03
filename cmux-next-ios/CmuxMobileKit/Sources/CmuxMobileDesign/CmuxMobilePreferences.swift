@@ -30,6 +30,11 @@ public enum CmuxMobilePreferences {
         public static let followUp = "cmuxMobile.settings.followUp"
         /// Workspaces → one line per workspace (the Mac's Compact Workspace List).
         public static let compactWorkspaceList = "cmuxMobile.settings.compactWorkspaceList"
+        /// Settings → Advanced → Keep Sends While Offline (off by default until tested on a real
+        /// phone): a chat send made with the Mac out of reach is kept on this phone, across an
+        /// app kill, and goes once, in order, when any link is back, instead of coming back to the
+        /// composer after 30 s (Leo, 2026-12-01: "you can just type and you can just send").
+        public static let keepSendsOffline = "cmuxMobile.settings.keepSendsOffline"
         /// Long-press menu items the person hid (Settings → Long-Press Menus), by item id.
         public static let hiddenMenuItems = "cmuxMobile.settings.hiddenMenuItems"
     }
@@ -44,6 +49,8 @@ public enum CmuxMobilePreferences {
     public static let defaultTerminalJumpToBottom = true
     public static let defaultTerminalChatToggle = true
     public static let defaultDismissKeyboardAfterSend = true
+    /// On by default (Leo, 2026-12-01: "you can just type and you can just send"; his asks ship on).
+    public static let defaultKeepSendsOffline = true
     /// `FollowUpBehavior.steer.rawValue`: a message sent while the agent works
     /// interrupts it instead of waiting for the turn to end.
     public static let steerFollowUp = "steer"
@@ -108,6 +115,11 @@ public enum CmuxMobilePreferences {
 
     /// `FollowUpBehavior.queue.rawValue`.
     public static let queueFollowUp = "queue"
+
+    /// Whether chat sends are kept while the Mac is out of reach (off by default).
+    public static func keepSendsOffline(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.object(forKey: Key.keepSendsOffline) == nil ? defaultKeepSendsOffline : defaults.bool(forKey: Key.keepSendsOffline)
+    }
 
     public static func compactWorkspaceList(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: Key.compactWorkspaceList)

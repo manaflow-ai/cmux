@@ -38,6 +38,7 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
     private let callPreferences = VoiceCallPreferences.shared
     private let accentTheme = CmuxMobileAccentTheme.shared
     @Bindable private var macTheme = CmuxMobileMacTheme.shared
+    @AppStorage(CmuxMobilePreferences.Key.keepSendsOffline) private var keepSendsOffline = CmuxMobilePreferences.defaultKeepSendsOffline
     @State private var confirmsSignOut = false
     @State private var editingTeam: Team?
     /// One device list for the "Devices" count here and the Devices page.
@@ -175,8 +176,15 @@ public struct SettingsScreen<Leading: ToolbarContent>: View {
                     NavigationLink(value: SettingsRoute.transport) {
                         SettingsLabel("Transport", symbol: "antenna.radiowaves.left.and.right", value: transportValue)
                     }
+                    // On by default: sends wait for the Mac instead of coming back.
+                    Toggle(isOn: $keepSendsOffline) {
+                        SettingsLabel("Keep Sends While Offline", symbol: "tray.and.arrow.up")
+                    }
+                    .accessibilityIdentifier("settings.keepSendsOffline")
                 } header: {
                     Text("Advanced")
+                } footer: {
+                    Text("Messages you send while your Mac is out of reach wait on this iPhone and go when it is back, even after cmux is closed.")
                 }
                 #if DEBUG
                 DeveloperSection(auth: auth, store: store)
