@@ -72,6 +72,25 @@ class WebTestsLandGateTest(unittest.TestCase):
         self.assertFalse([n for n in routed if n.startswith("web-tests-")])
 
 
+class FastGateCheckPathsLandTest(unittest.TestCase):
+    def test_fast_gate_registry_changes_run_the_check_at_land(self) -> None:
+        table = ci_steps.load()
+        step = "fast-gate-check-paths"
+        # #65009 added a gate without listing its script. tt-check-paths caught it only after merge.
+        for path in (
+            "ci/steps.d/fast-gate-check-paths.toml",
+            "scripts/ci/check-paths.txt",
+            "scripts/ci/cmux_next_fast_gates.py",
+            "scripts/ci/new_red_only.sh",
+            "tests/test_check_paths.py",
+        ):
+            with self.subTest(path=path):
+                self.assertIn(step, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+        for path in ("webviews/src/app.ts", "scripts/ci/ios_fast_verdict.sh"):
+            with self.subTest(path=path):
+                self.assertNotIn(step, ci_steps.nightly_gate_steps(table, [path], ["linux"]))
+
+
 class VmImagePinsLandGateTest(unittest.TestCase):
     """A change a web test reads runs that test on its landing head (vm-image-pins, land_gate). 11-28: #64653,
     #64833 and #63946 landed with every web check skipped, and vm-image-manifest / vm-image-cmux-vm-lock went red in
