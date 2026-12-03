@@ -745,9 +745,10 @@ FORK_WRAPPED_POOL_READ = re.compile(
 # to that branch so the detector does not mistake the guarded owner route for
 # an unguarded fork path. Since #43860 the fallback of some routes starts with
 # the switch's `pr-rescue` read: that clause is optional here, as an exact text.
+# The fork's label is Blacksmith or, since #68244 retired those, GitHub-hosted macos-NN.
 FORK_WRAPPED_GUARDED_POOL_READ = re.compile(
     r"\((github\.event_name == 'pull_request' && github\.event\.pull_request\.head\.repo\.full_name != "
-    r"github\.repository && 'blacksmith-[^']+') \|\| "
+    r"github\.repository && '(?:blacksmith-[^']+|macos-\d+)') \|\| "
     r"\((?:\(vars\.CI_BLACKSMITH_MACOS != 'pr-rescue' \|\| github\.run_attempt < 2 \|\| "
     r"github\.event_name != 'pull_request' && \(github\.event_name != 'workflow_dispatch' \|\| "
     r"!contains\(fromJSON\('\[\"github-actions\[bot\]\",\"cmux-bot\[bot\]\"\]'\), github\.triggering_actor\) \|\| "
