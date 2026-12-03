@@ -23,6 +23,10 @@ import Foundation
 ///   rig scrolls to the top, as a reader who left it).
 /// - `CMUX_MOBILE_LIST_PASSES=N`: top to bottom and back N times at `CMUX_MOBILE_LIST_SPEED` pt/s
 ///   (default 2400), one frame-interval window per direction (needs `CMUX_MOBILE_FRAMELOG=1`).
+/// - `CMUX_MOBILE_LIST_TOP_WAIT=1` (workspaces): an up pass waits at the list's top for the rows a
+///   windowed list reads back, as a down pass waits at its end, so it travels the whole list; each
+///   pass logs its edge waits (`FRAMELOG list-stress edge`). Off by default: listperf's cases keep
+///   their numbers.
 /// - `CMUX_MOBILE_LIST_PAN=1`: pan sideways instead (the diff's unwrapped code), one window per
 ///   direction (`<screen>-right-N`, `<screen>-left-N`).
 /// - `CMUX_MOBILE_LIST_WRAP=1`, `CMUX_MOBILE_LIST_SPLIT=1`: the diff screen wraps lines, or shows Split
@@ -80,6 +84,8 @@ public struct ListStressSettings: Equatable, Sendable {
     /// (the chat without the diff screen's load).
     public var largeDiff: Bool
     public var pans: Bool
+    /// `CMUX_MOBILE_LIST_TOP_WAIT=1`: an up pass waits at the top for rows read back (workspaces).
+    public var waitsAtTop = false
     public var wraps: Bool
     public var splits: Bool
     public var holdX: Double?
@@ -142,6 +148,7 @@ public struct ListStressSettings: Equatable, Sendable {
         exitsWhenDone = environment["CMUX_MOBILE_LIST_EXIT_WHEN_DONE"] == "1"
         largeDiff = environment["CMUX_MOBILE_LIST_LARGE_DIFF"] != "0"
         pans = environment["CMUX_MOBILE_LIST_PAN"] == "1"
+        waitsAtTop = environment["CMUX_MOBILE_LIST_TOP_WAIT"] != "0"  // scratch: on for listperf
         wraps = environment["CMUX_MOBILE_LIST_WRAP"] == "1"
         splits = environment["CMUX_MOBILE_LIST_SPLIT"] == "1"
         holdX = environment["CMUX_MOBILE_LIST_HOLD_X"].flatMap(Double.init)

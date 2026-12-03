@@ -37,6 +37,19 @@ final class ListStressRig: NSObject {
     /// its bottom) is logged, and a pass ends after 90 s either way.
     private var placed: CGFloat?
     private var fights = 0
+    /// A down pass at the list's current end: what the list held there (its row count and last
+    /// row), and frames waited for a page to land (a paged list reads on as the reader nears its
+    /// end; the pass goes on when it does). A windowed list drops rows above as it reads one, so its
+    /// content need not grow: the last row it holds is what moves.
+    private var edgeMark: String?
+    private var edgeFrames = 0
+    /// Frames a down pass waits at the end for the next page before it ends there.
+    private static let pageWaitFrames = 30
+    /// `CMUX_MOBILE_LIST_TOP_WAIT=1`: the pass's waits at its edge that a page ended (ms), the one in
+    /// progress, and the list's first row when the rig began (the up pass's goal).
+    private var edgeWaits: [Double] = []
+    private var edgeWaitStart: CFTimeInterval?
+    private var firstRowAtStart: String?
     /// `CMUX_MOBILE_LIST_PAN=1`: the passes pan sideways (the diff's unwrapped code).
     private var horizontal: Bool { settings.pans }
     private var live: Task<Void, Never>?
@@ -557,6 +570,7 @@ final class ListStressRig: NSObject {
         // A transcript opens at its bottom: its first pass goes up.
         let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
         if !horizontal, scroll.contentOffset.y >= bottom - 4 { direction = -1 }
+        if settings.waitsAtTop { firstRowAtStart = Self.heldRows(scroll)?.first }
         log.notice("FRAMELOG list-stress \(self.settings.screen ?? "-", privacy: .public) scroll=\(String(describing: type(of: scroll)), privacy: .public) content=\(Int(scroll.contentSize.height), privacy: .public)x\(Int(scroll.contentSize.width), privacy: .public)")
         startPass()
     }
@@ -568,6 +582,10 @@ final class ListStressRig: NSObject {
         passStart = nil
         placed = nil
         fights = 0
+        edgeMark = nil
+        edgeFrames = 0
+        edgeWaits = []
+        edgeWaitStart = nil
         let link = CADisplayLink(target: self, selector: #selector(step(_:)))
         link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
         link.add(to: .main, forMode: .common)
@@ -595,10 +613,42 @@ final class ListStressRig: NSObject {
         if horizontal { scrollView.contentOffset.x = y } else { scrollView.contentOffset.y = y }
         placed = y
         let timedOut = link.timestamp - (passStart ?? link.timestamp) > 90
-        guard reachedEnd || timedOut else { return }
+        var atEnd = reachedEnd
+        if !reachedEnd {
+            // Room opened ahead: the next wait at the end starts over.
+            edgeMark = nil
+            edgeFrames = 0
+            if let start = edgeWaitStart {
+                edgeWaits.append((link.timestamp - start) * 1000)
+                edgeWaitStart = nil
+            }
+        } else if direction > 0 || settings.waitsAtTop, !horizontal, settings.screen == "workspaces" {
+            // The Workspaces list on PagedList reads its next page as the reader nears its end: the
+            // pass waits there a moment, goes on when the content grows, and ends when it does not.
+            // The old list (every row held) waits the same frames, once, so base and head match.
+            // An up pass (`CMUX_MOBILE_LIST_TOP_WAIT=1`) waits at the top the same way, for the rows a
+            // windowed list reads back above it.
+            let mark = Self.edgeMark(scrollView, top: direction < 0)
+            if settings.waitsAtTop, edgeWaitStart == nil { edgeWaitStart = link.timestamp }
+            if let edgeMark, mark != edgeMark {
+                self.edgeMark = mark
+                edgeFrames = 0
+                atEnd = false
+                if let start = edgeWaitStart {
+                    edgeWaits.append((link.timestamp - start) * 1000)
+                    edgeWaitStart = link.timestamp
+                }
+            } else {
+                if edgeMark == nil { edgeMark = mark }
+                edgeFrames += 1
+                atEnd = edgeFrames >= Self.pageWaitFrames
+            }
+        }
+        guard atEnd || timedOut else { return }
         link.invalidate()
         self.link = nil
         FrameIntervalLog.shared.end()
+        if settings.waitsAtTop, !horizontal, settings.screen == "workspaces" { logEdge(scrollView, y: y, top: top, now: link.timestamp) }
         if fights > 0 || timedOut {
             log.notice("FRAMELOG list-stress pass \(self.pass, privacy: .public) moved-by-list=\(self.fights, privacy: .public) timed-out=\(timedOut, privacy: .public) y=\(Int(y), privacy: .public)")
         }
@@ -619,6 +669,35 @@ final class ListStressRig: NSObject {
         if direction < 0 { pass += 1 }
         direction = -direction
         if pass >= settings.passes { finish() } else { startPass() }
+    }
+
+    /// What a list holds at its end (`top`: its top): the Workspaces list's rows (count, and last or
+    /// first) when it registered them (``ListRowsLookup``), else its content height.
+    private static func edgeMark(_ scrollView: UIScrollView, top: Bool = false) -> String {
+        if let ids = heldRows(scrollView) {
+            return "\(ids.count) \((top ? ids.first : ids.last) ?? "")"
+        }
+        return "\(Int(scrollView.contentSize.height))"
+    }
+
+    /// The rows a list holds, in its order, when it registered them (``ListRowsLookup``).
+    private static func heldRows(_ scrollView: UIScrollView) -> [String]? {
+        // The old list (every row held) registers no rows: its content height is its mark.
+        nil
+    }
+
+    /// `CMUX_MOBILE_LIST_TOP_WAIT=1`: the pass's waits at its edge for a page (count, p50 and max ms),
+    /// the last wait that ended it, and where it ended: an up pass is back at row 0 when the list's
+    /// first row is the one it held when the rig began (a list that holds every row: at its top).
+    private func logEdge(_ scrollView: UIScrollView, y: CGFloat, top: CGFloat, now: CFTimeInterval) {
+        let sorted = edgeWaits.sorted()
+        let p50 = sorted.isEmpty ? 0 : sorted[sorted.count / 2]
+        let endWait = edgeWaitStart.map { (now - $0) * 1000 } ?? 0
+        let held = Self.heldRows(scrollView)
+        let first = held?.first ?? "-"
+        let atRow0 = direction < 0 ? (y <= top + 0.5 && (held == nil || first == firstRowAtStart)) : false
+        let name = direction > 0 ? "down" : "up"
+        log.notice("FRAMELOG list-stress edge pass=\(self.pass, privacy: .public) dir=\(name, privacy: .public) waits=\(sorted.count, privacy: .public) p50ms=\(Int(p50), privacy: .public) maxms=\(Int(sorted.last ?? 0), privacy: .public) endwaitms=\(Int(endWait), privacy: .public) held=\(held?.count ?? -1, privacy: .public) first=\(first, privacy: .public) start=\(self.firstRowAtStart ?? "-", privacy: .public) row0=\(atRow0, privacy: .public)")
     }
 
     /// Resident memory (phys_footprint), as Xcode's memory gauge shows it.
