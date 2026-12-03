@@ -1421,7 +1421,22 @@ final class PagedListController<Item: Identifiable & Equatable, Row: View>: NSOb
         let delta = now - (pick.windowY + shift)
         note(order.first.map { anchor.rows[$0].id == pick.id } == true ? "r" : "r'", delta)
         guard abs(delta) > 0.25 else { return pick }
-        if deliberate { moveOffset(to: collectionView.contentOffset.y + delta) } else { correctOffset(by: delta) }
+        if deliberate {
+            moveOffset(to: collectionView.contentOffset.y + delta)
+            return pick
+        }
+        correctOffset(by: delta)
+        // UIKit can answer the correction with a move of its own inside the same set of the offset: a
+        // navigation bar whose search drawer collapses when the list's content goes under it moves
+        // the offset by the drawer's height (Home at its top mid-slide: `r+71,c+71,c+60`, the rows
+        // 60 pt off; lib request I9-3). The row is read again and put back, a few times at most.
+        for _ in 0 ..< 3 {
+            guard let again = windowY(of: pick.id, bottom: anchor.fromBottom) else { break }
+            let rest = again - (pick.windowY + shift)
+            guard abs(rest) > 0.25 else { break }
+            note("r~", rest)
+            correctOffset(by: rest)
+        }
         return pick
     }
 

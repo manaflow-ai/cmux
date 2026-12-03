@@ -149,6 +149,11 @@ there (lib request I9-3: Home measured a 120 pt shift at its top, `trail=n+60.0 
   which starts at the reader's top edge and not above it, pushed every row under it in one frame.
   Under a finger or a fling it is a row like any other.
 
+A navigation bar whose search drawer collapses as the list scrolls under it can answer the list's own
+correction inside the same set of the offset, moving it again by the drawer's height (Home mid-slide:
+`r+71,c+71,c+60`, the rows 60 pt off). The restore reads the row again after it corrects and puts it
+back (at most three times, `r~` in the trail).
+
 The trail letter `h` is a header sized at the newest end (the slide follows).
 
 ## Memory
