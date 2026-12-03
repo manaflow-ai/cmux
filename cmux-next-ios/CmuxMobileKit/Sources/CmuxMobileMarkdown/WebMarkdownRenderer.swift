@@ -18,7 +18,8 @@ import WebKit
 /// - a web view that comes free goes at once to the host waiting with the most demand, or else to a measurement,
 ///   or else waits ready (`maxIdle`), its template loaded: new content is a JS call, never a page load;
 /// - heights measured in JS (sync on render, then `ResizeObserver`) and cached by (content, style, width, text
-///   size); `prefetchHeights` measures ahead off screen with one web view, the measurer.
+///   size); `prefetchHeights` and `measure` measure ahead off screen with one web view, the measurer, so a row
+///   the Feed prefetches comes in at its height and its paint never resizes it.
 @MainActor
 public final class WebMarkdownRenderer {
     public static let shared = WebMarkdownRenderer()
@@ -131,6 +132,7 @@ public final class WebMarkdownRenderer {
     }
 
     private var measureQueue: [(String, Style, CGFloat)] = []
+    private var measureWaiters: [HeightKey: [(CGFloat) -> Void]] = [:]
     private var measuring = false
     /// Notifies cells whose height arrived from the prefetcher.
     public private(set) var heightRevision = 0
@@ -319,6 +321,26 @@ public final class WebMarkdownRenderer {
         pumpMeasure()
     }
 
+    /// Measures `markdown` at `width` off screen (the one measurer) and calls `completion` with its height:
+    /// at once when it is cached, never when it cannot be measured.
+    public func measure(_ markdown: String, style: Style, width: CGFloat, completion: @escaping (CGFloat) -> Void) {
+        guard width > 0 else { return }
+        if let height = cachedHeight(markdown: markdown, style: style, width: width) { return completion(height) }
+        let key = Self.heightKey(markdown, style, width)
+        if measureWaiters[key] == nil { measureQueue.append((markdown, style, width)) }
+        measureWaiters[key, default: []].append(completion)
+        // A fast scroll asks for more than the measurer keeps up with: the oldest asks (rows long passed) go,
+        // and those rows measure when they show.
+        while measureQueue.count > Self.measureQueueLimit {
+            let (old, oldStyle, oldWidth) = measureQueue.removeFirst()
+            measureWaiters.removeValue(forKey: Self.heightKey(old, oldStyle, oldWidth))
+        }
+        pumpMeasure()
+    }
+
+    /// The most bodies waiting to be measured ahead (about two screens of rows).
+    static let measureQueueLimit = 32
+
     private func pumpMeasure() {
         guard !measuring else { return }
         guard !measureQueue.isEmpty else {
@@ -336,18 +358,24 @@ public final class WebMarkdownRenderer {
         }
         guard let measurer else { return }
         let (markdown, style, width) = measureQueue.removeFirst()
-        if cachedHeight(markdown: markdown, style: style, width: width) != nil {
+        let key = Self.heightKey(markdown, style, width)
+        if let height = heights[key] {
+            measureWaiters.removeValue(forKey: key)?.forEach { $0(height) }
             pumpMeasure()
             return
         }
         measuring = true
         measurer.frame = CGRect(x: 0, y: 0, width: width, height: 100)
-        measurer.render(markdown: markdown, style: style) { [weak self] height in
+        // Off screen nothing lays it out: the page must have the column's width before it renders.
+        measurer.layoutIfNeeded()
+        measurer.measure(markdown: markdown, style: style) { [weak self] height in
             guard let self else { return }
             self.measuring = false
+            let waiters = self.measureWaiters.removeValue(forKey: key) ?? []
             if let height {
                 self.store(height: height, markdown: markdown, style: style, width: width)
                 self.heightRevision &+= 1
+                waiters.forEach { $0(height) }
             }
             self.pumpMeasure()
         }
@@ -580,6 +608,25 @@ final class PooledWebView: UIView, WKNavigationDelegate {
             self.webView.evaluateJavaScript(script) { result, _ in
                 let height = (result as? Double).map { CGFloat($0) } ?? (result as? Int).map { CGFloat($0) }
                 MainActor.assumeIsolated { completion?(height) }
+            }
+        }
+        if isReady { work() } else { pending = work }
+    }
+
+    /// Measures `markdown` at the view's width (no window needed): its height once the math font has loaded.
+    func measure(markdown: String, style: WebMarkdownRenderer.Style, completion: @escaping (CGFloat?) -> Void) {
+        renderedKey = nil
+        isPainted = false
+        webView.alpha = 0
+        let work = { [weak self] in
+            guard let self else { return }
+            self.webView.callAsyncJavaScript("return await cmuxMobileMeasure(markdown, compact)",
+                                             arguments: ["markdown": markdown, "compact": style == .compact],
+                                             in: nil, in: .page) { result in
+                let value = try? result.get()
+                let height = (value as? Double).map { CGFloat($0) } ?? (value as? Int).map { CGFloat($0) }
+                    ?? (value as? NSNumber).map { CGFloat($0.doubleValue) }
+                MainActor.assumeIsolated { completion(height) }
             }
         }
         if isReady { work() } else { pending = work }

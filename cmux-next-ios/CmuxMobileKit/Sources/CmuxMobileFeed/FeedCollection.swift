@@ -125,7 +125,7 @@ final class FeedCollectionView: UITableView {
 }
 
 @MainActor
-final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelegate {
+final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSourcePrefetching, FeedRowCellDelegate {
     enum Section: Hashable { case header, events }
     static let headerID = "feed.header"
     /// How many rows before the end the next page of spilled events is read.
@@ -174,6 +174,8 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     private(set) var rowsSettled = true
     /// Rows the list lets hold a web view now (`syncWebBodies`).
     private let webRows = NSHashTable<FeedRowCell>.weakObjects()
+    /// Web bodies measured ahead whose heights wait for the next run-loop turn (`measuredAhead`).
+    private var measuredAheadIDs: Set<String> = []
     private var lastScroll: CFTimeInterval = 0
     private var settleTask: Task<Void, Never>?
     private var replyChats: [String: AgentChatStore] = [:]
@@ -212,6 +214,8 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         view.sectionHeaderTopPadding = 0
         // Exact heights from the row layouts, never estimates: the table sums them as the old layout did.
         view.estimatedRowHeight = 0
+        // Rows about to scroll in measure their web bodies (`prefetchRowsAt`).
+        view.prefetchDataSource = self
         view.estimatedSectionHeaderHeight = 0
         view.estimatedSectionFooterHeight = 0
         view.sectionHeaderHeight = 0
@@ -1307,6 +1311,8 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         let maxY = max(-collectionView.adjustedContentInset.top,
                        collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let y = min(frame.minY - collectionView.adjustedContentInset.top, maxY)
+        // Moving from now: what is measured before its first frame waits too (`applyHeldHeights`).
+        if animated { markMoving() }
         collectionView.setContentOffset(CGPoint(x: 0, y: y), animated: animated)
     }
 
@@ -1317,6 +1323,44 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
         guard indexPath.section != 0 else { return headerHeight }
         guard let id = dataSource?.itemIdentifier(for: indexPath) else { return 1 }
         return shownHeights[id] ?? 1
+    }
+
+    // MARK: Prefetch
+
+    /// UIKit's prefetch (about a screen ahead in the scroll direction): the web bodies of those rows are
+    /// measured now, off screen, by the renderer's one measurer, so a row comes in at its own height and its
+    /// web view's paint does not move it (or the rows after it).
+    func tableView(_ tableView: UITableView, prefetchRowsAt indexPaths: [IndexPath]) {
+        guard let dataSource else { return }
+        let ids = indexPaths.filter { $0.section != 0 }.compactMap { dataSource.itemIdentifier(for: $0) }
+        measureAhead(ids.compactMap { id in shownKeys[id].flatMap { layouts.cached($0) } })
+    }
+
+    private func measureAhead(_ rows: [FeedRowLayout]) {
+        for layout in rows {
+            guard case .web(let markdown, _, _) = layout.body.content, layout.key.state.webHeight == nil else { continue }
+            let id = layout.key.item.id
+            WebMarkdownRenderer.shared.measure(markdown, style: .body, width: layout.body.frame.width) { [weak self] height in
+                self?.measuredAhead(id, markdown: markdown, height: height)
+            }
+        }
+    }
+
+    /// A height measured ahead. This list sizes every row from its layout when it arrives, so the row takes it
+    /// in the settle batch, with the heights its web view drew while the Feed moved (`applyHeldHeights`); the
+    /// heights measured in one run-loop turn go in together.
+    private func measuredAhead(_ id: String, markdown: String, height: CGFloat) {
+        guard let item = items[id], item.markdown == markdown, states[id]?.webHeight == nil else { return }
+        heldHeights[id] = (markdown, height)
+        measuredAheadIDs.insert(id)
+        guard measuredAheadIDs.count == 1 else { return }
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.measuredAheadIDs.removeAll()
+                self.applyHeldHeights()
+            }
+        }
     }
 
     // MARK: Web bodies
