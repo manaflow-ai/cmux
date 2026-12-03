@@ -59,7 +59,8 @@ Binary Images:
 # 4687915490001's soak saw), cancelhang (a `session cancel`, sent only in the load phase, never
 # answers), stall (answers, and its runtime stall recorder wrote a file), down (the daemon never
 # starts), slowturn (each first `new` answers in 3 s, past --call-seconds 2, as a loaded Mac's first turns
-# did in nightly run 47089471319). `daemon status --json` says a startup whose login environment took 9.9 s. A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
+# did in nightly run 47089471319), turnlost (each first `new` gives up on its turn: exit 3, as the CLI's
+# `--timeout` does when no agent answers). `daemon status --json` says a startup whose login environment took 9.9 s. A started daemon is a sleeping process of its own session, its pid in daemon.pid, as
 # acpmux writes it; a stop ends it.
 STUB = r'''#!/usr/bin/env python3
 import json, os, signal, subprocess, sys, time
@@ -99,6 +100,8 @@ if args[:1] == [hung] and os.path.exists(os.path.join(home, "restarted")):
     time.sleep(30)
 if mode == "slowturn" and args[:1] == ["new"]:
     time.sleep(3)
+if mode == "turnlost" and args[:1] == ["new"]:
+    sys.stderr.write("turn timed out\n"); sys.exit(3)
 if mode == "stall":
     os.makedirs(os.path.join(home, "stalls"), exist_ok=True)
     open(os.path.join(home, "stalls", "stall-1.txt"), "w").write("stacks")
@@ -179,9 +182,16 @@ class AcpmuxSoakTests(unittest.TestCase):
         status, report, _ = self.soak("sendhang")
         self.assertEqual(status, 1, report)
         capture = report["capture"]
-        if "startup" in capture:  # absent only when the capture found no pid or stack reader
-            self.assertEqual(capture["startup"]["agents_may_spawn_ms"], 12000)
-            self.assertIn("login environment", self.stderr)
+        # Read whatever the stacks did: `sample` may not read the stub's process.
+        self.assertEqual(capture["startup"]["agents_may_spawn_ms"], 12000, capture)
+        self.assertIn("login environment", self.stderr)
+
+    def test_a_first_turn_that_never_answers_is_a_hang(self) -> None:
+        # The longer turn bound must not let a daemon that takes chats and never starts their agents pass.
+        status, report, _ = self.soak("turnlost")
+        self.assertEqual(status, 1, report)
+        self.assertTrue(report["hangs"] and all(h.get("turn_timeout") for h in report["hangs"]), report)
+        self.assertIn("turn timed out", report["hangs"][0]["stderr"])
 
     def test_a_soak_that_passes_takes_no_capture(self) -> None:
         status, report, _ = self.soak("ok")
