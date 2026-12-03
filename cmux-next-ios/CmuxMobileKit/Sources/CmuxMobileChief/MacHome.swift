@@ -12,6 +12,12 @@ public struct MacConversationRoute: Hashable, Sendable {
     /// The Chief's agent id (a `chief` row), else nil.
     public let chief: String?
     public let title: String
+
+    public init(conversationID: String, chief: String?, title: String) {
+        self.conversationID = conversationID
+        self.chief = chief
+        self.title = title
+    }
 }
 
 /// A Cloud conversation New Message opened on this phone (a DM or group with
@@ -22,6 +28,12 @@ public struct CloudConversationRoute: Hashable, Sendable {
     public let title: String
     /// The Chief's agent id when the conversation is a Chief's.
     public let chief: String?
+
+    public init(conversationID: String, title: String, chief: String?) {
+        self.conversationID = conversationID
+        self.title = title
+        self.chief = chief
+    }
 }
 
 /// One or two letters for a name's monogram ("Build Bot" → "BB").

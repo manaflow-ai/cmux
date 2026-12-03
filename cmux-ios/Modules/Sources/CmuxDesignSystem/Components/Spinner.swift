@@ -10,7 +10,7 @@ import UIKit
 /// holds still.
 public struct Spinner: View {
     /// Share of the circle the arc covers.
-    public static let arcLength: CGFloat = 0.72
+    public nonisolated static let arcLength: CGFloat = 0.72
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let size: CGFloat
@@ -28,7 +28,7 @@ public struct Spinner: View {
     }
 
     /// The side a control size gives.
-    public static func side(for controlSize: ControlSize) -> CGFloat {
+    public nonisolated static func side(for controlSize: ControlSize) -> CGFloat {
         switch controlSize {
         case .mini: 10
         case .small: 14
@@ -38,7 +38,7 @@ public struct Spinner: View {
     }
 
     /// The stroke width at a side: 1.5 pt up to 12 pt, thicker as it grows.
-    public static func lineWidth(side: CGFloat) -> CGFloat { max(1.5, side / 8) }
+    public nonisolated static func lineWidth(side: CGFloat) -> CGFloat { max(1.5, side / 8) }
 
     public var body: some View {
         Host(tint: tint, reduceMotion: reduceMotion)

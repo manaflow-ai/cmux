@@ -219,6 +219,14 @@ public protocol WorkspaceRepository: AnyObject {
     func close(_ id: Workspace.ID) async throws(UserFacingError)
     /// How many workspaces wait on the person, for the tab's badge.
     func needsYouCount() -> AsyncStream<Int>
+    /// The tabs of one workspace, live (`WorkspaceTabs.swift`). The same object for a workspace
+    /// each time, so an open screen and a reopened one share selection and pending changes.
+    /// Nil when this source cannot show a workspace's tabs yet; the default.
+    func tabs(of workspace: Workspace) -> (any WorkspaceTabs)?
+}
+
+extension WorkspaceRepository {
+    public func tabs(of workspace: Workspace) -> (any WorkspaceTabs)? { nil }
 }
 
 /// A paged, live list of workspaces. A name for the constrained port, not a protocol of its own:

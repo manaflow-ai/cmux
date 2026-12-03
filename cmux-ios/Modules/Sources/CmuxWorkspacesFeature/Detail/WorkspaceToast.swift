@@ -140,7 +140,7 @@ struct WorkspaceToast: View {
             if let opening {
                 // A tab on its way: the grid keeps its cards until the Mac lists it.
                 HStack(spacing: Spacing.s) {
-                    Spinner(size: 16, tint: Palette.label)
+                    Spinner(.small)
                     Text(NewTabOption.openingText(opening))
                 }
                 .font(Typeface.meta.weight(.semibold))

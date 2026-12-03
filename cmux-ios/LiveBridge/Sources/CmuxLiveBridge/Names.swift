@@ -1,4 +1,5 @@
 import CmuxDomain
+import CmuxMobileChief
 import CmuxMobileModel
 import CmuxMobileTransport
 
@@ -10,9 +11,11 @@ typealias WorkspaceTab = CmuxDomain.WorkspaceTab
 typealias SignInMethod = CmuxDomain.SignInMethod
 typealias UserFacingError = CmuxDomain.UserFacingError
 typealias MacLink = CmuxDomain.MacLink
+typealias ChiefTurnFailure = CmuxDomain.ChiefTurnFailure
 
 typealias OldTeam = CmuxMobileModel.Team
 typealias OldWorkspace = CmuxMobileModel.Workspace
 typealias OldWorkspaceTab = CmuxMobileModel.WorkspaceTab
+typealias OldTurnFailure = CmuxMobileChief.ChiefTurnFailure
 /// The old layer's own rule for turning an error into a sentence a person may read.
 typealias OldErrorWords = CmuxMobileModel.UserFacingError

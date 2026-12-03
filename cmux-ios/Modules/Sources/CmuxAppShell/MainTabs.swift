@@ -35,6 +35,7 @@ struct MainTabs: View {
                         .modifier(SampleDataNotice(isShown: isSampleData))
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
+                .modifier(TabBarVisibility(isHidden: chiefsPath.contains(where: \.hidesTabBar)))
             }
             Tab("Workspaces", systemImage: "square.stack.3d.up", value: TabID.workspaces) {
                 NavigationStack(path: $workspacesPath) {
@@ -46,6 +47,7 @@ struct MainTabs: View {
                     .modifier(SampleDataNotice(isShown: isSampleData))
                     .navigationDestination(for: Route.self) { destination($0) }
                 }
+                .modifier(TabBarVisibility(isHidden: workspacesPath.contains(where: \.hidesTabBar)))
             }
             .badge(needsYou)
             Tab("Settings", systemImage: "gearshape", value: TabID.settings) {
@@ -53,6 +55,7 @@ struct MainTabs: View {
                     SettingsScreen(session: session, macs: scope.macs, build: build)
                         .navigationDestination(for: Route.self) { destination($0) }
                 }
+                .modifier(TabBarVisibility(isHidden: settingsPath.contains(where: \.hidesTabBar)))
             }
         }
         // The tab bar never shrinks into a pill on scroll: the three tabs stay one tap away.
@@ -77,12 +80,19 @@ struct MainTabs: View {
             tab = .chiefs
             chiefsPath = [.chief(chief)]
         case "workspace":
-            guard let workspace = try? await scope.workspaces.list(.all).page(after: nil).items.first else { return }
+            // `-cmux-workspace ID` picks one of the first page's workspaces; else the first.
+            guard let page = try? await scope.workspaces.list(.all).page(after: nil).items else { return }
+            let wanted = UserDefaults.standard.string(forKey: "cmux-workspace")
+            guard let workspace = page.first(where: { $0.id == wanted }) ?? page.first else { return }
             tab = .workspaces
             workspacesPath = [.workspace(workspace)]
         case "macs":
             tab = .settings
             settingsPath = [.macs]
+        case "catalog":
+            // `-cmux-catalog SECTION` shows one section of the design catalog.
+            tab = .settings
+            settingsPath = [.catalog(UserDefaults.standard.string(forKey: "cmux-catalog"))]
         default:
             break
         }
@@ -98,8 +108,16 @@ struct MainTabs: View {
             } else {
                 ChiefDetailScreen(chief: chief)
             }
-        case let .workspace(workspace): WorkspaceDetailScreen(workspace: workspace)
+        case let .workspace(workspace):
+            if let tabs = scope.workspaces.tabs(of: workspace) {
+                WorkspaceScreen(workspace: workspace, tabs: tabs)
+            } else {
+                WorkspaceDetailScreen(workspace: workspace)
+            }
         case .macs: MacsScreen(macs: scope.macs)
+        case let .catalog(section):
+            DesignCatalog(section: section)
+                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }
@@ -109,12 +127,23 @@ enum Route: Hashable {
     case chief(Chief)
     case workspace(Workspace)
     case macs
+    /// The design system's catalog, or one section of it (DEBUG launches only).
+    case catalog(String?)
+
+    /// Whether the page takes the whole screen, tab bar included (`TabBarVisibility`).
+    var hidesTabBar: Bool {
+        switch self {
+        case .chief, .workspace: true
+        case .macs, .catalog: false
+        }
+    }
 
     static func == (lhs: Route, rhs: Route) -> Bool {
         switch (lhs, rhs) {
         case let (.chief(a), .chief(b)): a.id == b.id
         case let (.workspace(a), .workspace(b)): a.id == b.id
         case (.macs, .macs): true
+        case let (.catalog(a), .catalog(b)): a == b
         default: false
         }
     }
@@ -124,6 +153,7 @@ enum Route: Hashable {
         case let .chief(chief): hasher.combine(0); hasher.combine(chief.id)
         case let .workspace(workspace): hasher.combine(1); hasher.combine(workspace.id)
         case .macs: hasher.combine(2)
+        case let .catalog(section): hasher.combine(3); hasher.combine(section)
         }
     }
 }

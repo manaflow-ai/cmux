@@ -146,17 +146,12 @@ struct ChiefListRow: View {
     }
 }
 
-/// A plain list's separator, one device pixel tall, from `leading` to the trailing edge.
+/// A plain list's separator, from `leading` to the trailing edge.
 struct ChiefRowSeparator: View {
     let leading: CGFloat
-    @Environment(\.displayScale) private var displayScale
 
     var body: some View {
-        Rectangle()
-            .fill(Palette.separator)
-            .frame(height: 1 / max(displayScale, 1))
-            .padding(.leading, leading)
-            .accessibilityHidden(true)
+        ListSeparator(leading: leading)
     }
 }
 

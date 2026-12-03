@@ -195,6 +195,7 @@ public final class FixtureWorkspaceRepository: WorkspaceRepository {
     private let macs: [Mac]
     private var lists: [WeakList] = []
     private var groups: [Mac.ID: [WorkspaceGroup]] = [:]
+    private var openTabs: [Workspace.ID: FixtureWorkspaceTabs] = [:]
 
     private struct WeakList {
         weak var list: FixtureWorkspaceList?
@@ -227,6 +228,13 @@ public final class FixtureWorkspaceRepository: WorkspaceRepository {
             recentFolders: ["~/code/cmux", "~/code/docs-site", "~/code/billing"], canOpenFolder: true, canGroup: true,
             groups: groups[macID] ?? [], hasSidebarOrder: true
         )
+    }
+
+    public func tabs(of workspace: Workspace) -> (any WorkspaceTabs)? {
+        if let open = openTabs[workspace.id] { return open }
+        let tabs = FixtureWorkspaceTabs.sample(for: workspace)
+        openTabs[workspace.id] = tabs
+        return tabs
     }
 
     public func needsYouCount() -> AsyncStream<Int> {

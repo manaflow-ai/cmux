@@ -53,9 +53,9 @@ public struct TeamRow: View {
     let isSelected: Bool
 
     /// The gap from the avatar column to the name.
-    public static let avatarGap: CGFloat = 12
+    public nonisolated static let avatarGap: CGFloat = 12
     /// The name's x from the screen edge: the side margin, the avatar column, the gap.
-    public static let textLeading: CGFloat = Spacing.xl + Sizing.teamAvatar + avatarGap
+    public nonisolated static let textLeading: CGFloat = Spacing.xl + Sizing.teamAvatar + avatarGap
 
     public init(
         name: String,

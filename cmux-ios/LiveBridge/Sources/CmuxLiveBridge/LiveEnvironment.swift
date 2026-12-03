@@ -251,22 +251,25 @@ public final class LiveAccount {
     public let macs: any MacDirectory
     public let workspaces: any WorkspaceRepository
     public let chiefs: any ChiefRepository
+    public let conversations: any ChiefConversations
 
     /// The App Review demo account: made-up Macs and workspaces from the old store, no links.
     let isReviewDemo: Bool
     private let liveMacs: LiveMacDirectory
     private let liveWorkspaces: LiveWorkspaces
     private let liveChiefs: LiveChiefs
+    private let liveConversations = LiveConversations()
 
     init(account: Account, store: AppStore, coordinator: LiveCoordinator?, isReviewDemo: Bool) {
         self.account = account
         self.isReviewDemo = isReviewDemo
         liveMacs = LiveMacDirectory(store: store, coordinator: coordinator)
         liveWorkspaces = LiveWorkspaces(store: store, coordinator: coordinator)
-        liveChiefs = LiveChiefs(store: store, coordinator: coordinator)
+        liveChiefs = LiveChiefs(store: store, coordinator: coordinator, accountID: account.id)
         macs = liveMacs
         workspaces = liveWorkspaces
         chiefs = liveChiefs
+        conversations = liveConversations
     }
 
     /// The account signed out: the adapters stop following the old state and end their streams.
@@ -274,6 +277,7 @@ public final class LiveAccount {
         liveMacs.stop()
         liveWorkspaces.stop()
         liveChiefs.stop()
+        liveConversations.stop()
     }
 }
 
@@ -296,7 +300,8 @@ public final class LiveAppEnvironment: AppEnvironment {
     /// The signed-in account's ports; a new scope for every account.
     public var scope: AccountScope? {
         live.account.map {
-            AccountScope(account: $0.account, macs: $0.macs, chiefs: $0.chiefs, workspaces: $0.workspaces)
+            AccountScope(account: $0.account, macs: $0.macs, chiefs: $0.chiefs, workspaces: $0.workspaces,
+                         conversations: $0.conversations)
         }
     }
 }

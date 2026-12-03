@@ -43,9 +43,7 @@ public struct WorkspacesScreen: View {
                     NewWorkspaceButton(target: target, choices: macs.connected, chosen: $chosenTarget, actions: actions)
                 }
             }
-            .searchable(text: $search, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-            .textInputAutocapitalization(.never)
-            .autocorrectionDisabled()
+            .pullDownSearch(text: $search)
             .modifier(WorkspacesDialogs(actions: actions) { id in
                 macs.mac(id).map { WorkspaceStamp.presence($0, now: .now) } ?? "Offline"
             })

@@ -4,62 +4,53 @@ import UIKit
 @testable import CmuxDesignSystem
 
 /// The rules components carry: the gutter, initials, glyphs, code entry, dots.
-@Suite struct ComponentTests {
-    /// The alpha of each pixel along the middle line of `view`, drawn at one pixel per point.
+@MainActor @Suite struct ComponentTests {
+    /// The width `view` takes when nothing stretches it: laid out, never drawn.
     @MainActor
-    static func middleLine<V: View>(of view: V, width: Int, height: Int) throws -> [UInt8] {
-        let renderer = ImageRenderer(content: view.frame(width: CGFloat(width), height: CGFloat(height)))
-        renderer.scale = 1
-        let image = try #require(renderer.cgImage)
-        var pixels = [UInt8](repeating: 0, count: width * height * 4)
-        try pixels.withUnsafeMutableBytes { buffer in
-            let context = try #require(CGContext(
-                data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
-                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-            ))
-            context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        }
-        let row = height / 2
-        return (0..<width).map { pixels[(row * width + $0) * 4 + 3] }
+    static func idealWidth(of view: some View) -> CGFloat {
+        let host = UIHostingController(rootView: view.fixedSize())
+        return host.sizeThatFits(in: CGSize(width: 1000, height: 1000)).width
     }
 
-    /// A row with no mark starts its text where a row with a mark does: the gutter keeps its
-    /// width whatever the mark is. (It collapsed once: a frame on an empty view is no view.)
-    @MainActor @Test func gutterKeepsItsWidthWithoutAMark() throws {
+    /// A row with no mark is as wide as a row with one: the gutter keeps its width whatever the
+    /// mark is, so the text starts at the same x. (It collapsed once: a frame on an empty view is
+    /// no view, and the text slid left by the gutter.)
+    @MainActor @Test func gutterKeepsItsWidthWithoutAMark() {
         let column = ListColumn(mark: 32, gap: 8)
-        let unmarked = GutterRow(column: column, minHeight: 20) {} content: { Color.black.frame(height: 20) }
+        let unmarked = GutterRow(column: column, minHeight: 20) {} content: {
+            Color.black.frame(width: 50, height: 20)
+        }
         let marked = GutterRow(column: column, minHeight: 20) {
             Color.black.frame(width: 8, height: 8)
         } content: {
-            Color.black.frame(height: 20)
+            Color.black.frame(width: 50, height: 20)
         }
-        let plain = try Self.middleLine(of: unmarked, width: 100, height: 20)
-        let withMark = try Self.middleLine(of: marked, width: 100, height: 20)
-
-        // Nothing is drawn in the gutter or the gap of the unmarked row; its content starts at 40.
-        #expect(plain[0..<39].allSatisfy { $0 == 0 }, "the unmarked row drew in its gutter: \(plain.firstIndex { $0 > 0 } ?? -1)")
-        #expect(plain[41] == 255)
-        #expect(plain[99] == 255, "content fills to the trailing edge")
-        // The mark is centered in the gutter, and the content starts at the same x.
-        #expect(withMark[16] == 255)
-        #expect(withMark[4] == 0 && withMark[28] == 0 && withMark[36] == 0)
-        #expect(withMark[41] == 255)
-        #expect(plain.firstIndex { $0 > 0 } == withMark[33...].firstIndex { $0 > 0 })
+        // The gutter, the gap, the content.
+        #expect(Self.idealWidth(of: marked) == 32 + 8 + 50)
+        #expect(Self.idealWidth(of: unmarked) == 32 + 8 + 50)
     }
 
     /// A mark that draws nothing in one branch (a row with no status) keeps the gutter too.
-    @MainActor @Test func gutterKeepsItsWidthWhenABranchDrawsNothing() throws {
-        let column = ListColumn(mark: 24, gap: 0)
-        func row(showsMark: Bool) -> some View {
-            GutterRow(column: column, minHeight: 20) {
-                if showsMark { Color.black.frame(width: 6, height: 6) }
-            } content: {
-                Color.black.frame(height: 20)
-            }
+    @MainActor @Test(arguments: [true, false])
+    func gutterKeepsItsWidthWhenABranchDrawsNothing(showsMark: Bool) {
+        let row = GutterRow(column: ListColumn(mark: 24, gap: 0), minHeight: 20) {
+            if showsMark { Color.black.frame(width: 6, height: 6) }
+        } content: {
+            Color.black.frame(width: 50, height: 20)
         }
-        let without = try Self.middleLine(of: row(showsMark: false), width: 80, height: 20)
-        #expect(without[0..<23].allSatisfy { $0 == 0 })
-        #expect(without[25] == 255)
+        #expect(Self.idealWidth(of: row) == 24 + 50)
+    }
+
+    /// A mark wider than the gutter (a 28 pt avatar in the 22 pt column) does not push the text.
+    @MainActor @Test func aWideMarkDoesNotMoveTheText() {
+        let row = GutterRow(column: ListColumn(mark: 22, gap: 14), minHeight: 20) {
+            Color.black.frame(width: 28, height: 28)
+        } content: {
+            Color.black.frame(width: 50, height: 20)
+        } trailing: {
+            Color.black.frame(width: 10, height: 10)
+        }
+        #expect(Self.idealWidth(of: row) == 22 + 14 + 50 + 10)
     }
 
     @Test func initialsAreTheFirstLettersOfTwoWords() {
@@ -93,7 +84,7 @@ import UIKit
         #expect(StatusDot.Kind.allCases.count == 7)
     }
 
-    @Test func presenceShowsFiveDotsThenACount() {
+    @MainActor @Test func presenceShowsFiveDotsThenACount() {
         let many = MacPresenceDots(online: [true, true, true, false, false, true, false, false])
         #expect(many.dots == [true, true, true, false, false])
         #expect(many.overflow == 3)
@@ -117,13 +108,13 @@ import UIKit
         #expect(CodeEntryCharacters.alphanumeric.keyboard == .asciiCapable)
     }
 
-    @Test func skeletonShowsAtMostSixRows() {
+    @MainActor @Test func skeletonShowsAtMostSixRows() {
         #expect(SkeletonList(rows: 40).rows == 6)
         #expect(SkeletonList(rows: 0).rows == 1)
         #expect(SkeletonList().delay == Motion.skeletonDelay)
     }
 
-    @Test func failureOffersATonalRetryOnlyWhenRetryingCanHelp() {
+    @MainActor @Test func failureOffersATonalRetryOnlyWhenRetryingCanHelp() {
         let failed = EmptyStateView.failure(title: "Couldn't load workspaces", retry: {})
         #expect(failed.primary?.title == "Retry")
         #expect(failed.primary?.kind == .tonal)

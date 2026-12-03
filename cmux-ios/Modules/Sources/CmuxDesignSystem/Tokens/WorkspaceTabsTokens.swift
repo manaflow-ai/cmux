@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 // Colors of a workspace's tabs screen (the Safari-style tab grid and its tab groups).
 
@@ -33,22 +32,5 @@ extension Palette {
             }
             return .gray
         }
-    }
-
-    /// A group color as a menu's swatch draws it: the Mac's muted palette (a hue and a relative
-    /// chroma per name), the same in both appearances because a menu's image is drawn once.
-    public static func tabGroupSwatch(_ token: String) -> UIColor {
-        let hueAndChroma: (hue: Double, chroma: Double) = switch token {
-        case "blue": (214, 1)
-        case "red": (4, 1)
-        case "yellow": (46, 1)
-        case "green": (136, 0.9)
-        case "pink": (330, 0.95)
-        case "purple": (272, 0.9)
-        case "cyan": (186, 0.9)
-        case "orange": (24, 1)
-        default: (0, 0)
-        }
-        return UIColor(hue: hueAndChroma.hue / 360, saturation: 0.42 * hueAndChroma.chroma, brightness: 0.64, alpha: 1)
     }
 }

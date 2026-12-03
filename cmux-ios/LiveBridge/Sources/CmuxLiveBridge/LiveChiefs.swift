@@ -12,6 +12,10 @@ import Observation
 ///
 /// The old layer talks to one Mac's Chiefs at a time (the focused Mac's link carries them), so
 /// the Mac Chiefs here are that Mac's, not every connected Mac's.
+///
+/// Pins and the person's Mark as Unread are the Mac's (`MacHomeFeed.setPinned`,
+/// `setMarkedUnread`), so only a Mac's Chiefs offer them. Delete from List is this phone's own
+/// (`HiddenChiefs`): nothing in the old layer hides a Chief.
 @MainActor
 final class LiveChiefs: ChiefRepository {
     typealias Item = Chief
@@ -22,16 +26,24 @@ final class LiveChiefs: ChiefRepository {
     private let home = MacHomeFeed.shared
     private let rows = LiveList<Chief>()
     private var tracking: Tracking?
+    private let hidden: HiddenChiefs
+    /// How many Chiefs the last projection kept off the list.
+    private var hiddenNow = 0
+    private var hiddenFollowers: [Int: AsyncStream<Int>.Continuation] = [:]
+    private var nextFollower = 0
 
-    init(store: AppStore, coordinator: LiveCoordinator?) {
+    init(store: AppStore, coordinator: LiveCoordinator?, accountID: String) {
         self.store = store
         self.coordinator = coordinator
+        hidden = HiddenChiefs(accountID: accountID)
         tracking = Tracking { [weak self] in self?.project() }
     }
 
     func stop() {
         tracking?.cancel()
         tracking = nil
+        for follower in hiddenFollowers.values { follower.finish() }
+        hiddenFollowers = [:]
     }
 
     // MARK: Ids
@@ -67,6 +79,8 @@ final class LiveChiefs: ChiefRepository {
 
     private func project() {
         var chiefs: [Chief] = []
+        // The person's pin order: the Mac numbers its pins; a lower number is an older pin.
+        var pinOrder: [Chief.ID: UInt64] = [:]
         let open = sources.cloudChief?.id
         for chief in sources.cloudChiefs {
             let session = chief.id == open ? sources.cloud : nil
@@ -80,7 +94,9 @@ final class LiveChiefs: ChiefRepository {
                 unreadCount: session?.unreadCount ?? 0,
                 needsYou: session?.needsYou ?? false,
                 isTyping: session?.isWorking ?? false,
-                isMuted: session?.isMuted ?? false
+                isMuted: session?.isMuted ?? false,
+                isMain: chief.isDefault,
+                avatar: session?.avatar
             ))
         }
         if let mac = home.macID ?? sources.mac.macID {
@@ -97,8 +113,13 @@ final class LiveChiefs: ChiefRepository {
                     unreadCount: row.unreadCount,
                     needsYou: row.chiefState == .waiting || (session?.needsYou ?? false),
                     isTyping: row.isWorking || (session?.isWorking ?? false),
-                    isMuted: row.isMuted
+                    isMuted: row.isMuted,
+                    isPinned: row.isPinned,
+                    // With no Cloud Chief, the Mac's own Chief is the account's main one.
+                    isMain: session != nil && sources.cloudChiefs.isEmpty,
+                    avatar: session?.avatar
                 ))
+                if row.isPinned { pinOrder[Self.macID(mac, row.id)] = row.pinPosition ?? .max }
             }
             // The Mac's list is not in yet: its own Chief is still reachable, as on the old Home.
             if home.rows == nil, let conversation = sources.mac.conversationID ?? home.macChiefID {
@@ -112,12 +133,29 @@ final class LiveChiefs: ChiefRepository {
                     unreadCount: session.unreadCount,
                     needsYou: session.needsYou,
                     isTyping: session.isWorking,
-                    isMuted: session.isMuted
+                    isMuted: session.isMuted,
+                    isMain: sources.cloudChiefs.isEmpty,
+                    avatar: session.avatar
                 ))
             }
         }
         var seen = Set<String>()
-        rows.replace(with: chiefs.filter { seen.insert($0.id).inserted }.sorted(by: Self.newestFirst))
+        let listed = chiefs.filter { seen.insert($0.id).inserted }
+        // A hidden Chief lists again once it has a newer message than when it was hidden.
+        let shown = listed.filter { !hidden.hides($0) }
+        setHiddenCount(listed.count - shown.count)
+        // The pinned ones first, in the person's pin order, then the others, newest activity first.
+        rows.replace(with: shown.sorted { a, b in
+            if a.isPinned != b.isPinned { return a.isPinned }
+            if a.isPinned, pinOrder[a.id] != pinOrder[b.id] { return (pinOrder[a.id] ?? .max) < (pinOrder[b.id] ?? .max) }
+            return Self.newestFirst(a, b)
+        })
+    }
+
+    private func setHiddenCount(_ count: Int) {
+        guard count != hiddenNow else { return }
+        hiddenNow = count
+        for follower in hiddenFollowers.values { follower.yield(count) }
     }
 
     /// Newest activity first; a Chief with no message yet after those, by name.
@@ -244,6 +282,69 @@ final class LiveChiefs: ChiefRepository {
         case .cloud(_, nil)?, nil:
             break
         }
+    }
+}
+
+extension LiveChiefs {
+    /// The conversation of a Chief in the focused Mac's list, when the list has it (the Mac takes
+    /// pins and marks only for rows it listed).
+    private func listedMacConversation(_ id: Chief.ID) -> String? {
+        guard case let .mac(conversation, _)? = place(id), home.rows?.contains(where: { $0.id == conversation }) == true else {
+            return nil
+        }
+        return conversation
+    }
+
+    func offers(_ action: ChiefListAction, for chief: Chief) -> Bool {
+        switch action {
+        case .read, .pin:
+            // The Mac keeps the person's pins and unread marks; the Cloud's list has neither.
+            return listedMacConversation(chief.id) != nil
+        case .alerts:
+            // Hide Alerts is a setting of a conversation this phone has open.
+            switch place(chief.id) {
+            case .cloud(_, _?)?, .mac(_, _?)?: return true
+            default: return false
+            }
+        case .hide:
+            return true
+        }
+    }
+
+    func markUnread(_ id: Chief.ID) async throws(UserFacingError) {
+        guard let conversation = listedMacConversation(id) else { throw UserFacingError.notAvailableYet("Marking this Chief unread") }
+        home.setMarkedUnread(true, conversation)
+    }
+
+    func setPinned(_ pinned: Bool, for id: Chief.ID) async throws(UserFacingError) {
+        guard let conversation = listedMacConversation(id) else {
+            throw UserFacingError.notAvailableYet(pinned ? "Pinning this Chief" : "Unpinning this Chief")
+        }
+        home.setPinned(pinned, conversation)
+        project()
+    }
+
+    func hide(_ id: Chief.ID) async throws(UserFacingError) {
+        guard let chief = rows.rows.first(where: { $0.id == id }) else { return }
+        hidden.hide(chief)
+        project()
+    }
+
+    func hiddenCount() -> AsyncStream<Int> {
+        let (stream, continuation) = AsyncStream.makeStream(of: Int.self)
+        nextFollower += 1
+        let id = nextFollower
+        hiddenFollowers[id] = continuation
+        continuation.onTermination = { [weak self] _ in
+            Task { @MainActor in self?.hiddenFollowers[id] = nil }
+        }
+        continuation.yield(hiddenNow)
+        return stream
+    }
+
+    func showHidden() async {
+        hidden.showAll()
+        project()
     }
 }
 

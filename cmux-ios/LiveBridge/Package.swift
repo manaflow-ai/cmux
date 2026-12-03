@@ -17,12 +17,17 @@ let package = Package(
     dependencies: [
         .package(path: "../Modules"),
         .package(path: "../../cmux-next-ios/CmuxMobileKit"),
+        // The old Chief sessions are spoken to in these two packages' types (messages, questions).
+        .package(path: "../../Packages/iOS/CmuxConversation"),
+        .package(path: "../../Packages/Shared/CmuxAgentQuestion"),
     ],
     targets: [
         .target(
             name: "CmuxLiveBridge",
             dependencies: [
                 .product(name: "CmuxDomain", package: "Modules"),
+                .product(name: "CmuxConversationCore", package: "CmuxConversation"),
+                .product(name: "CmuxAgentQuestion", package: "CmuxAgentQuestion"),
                 .product(name: "CmuxMobileAuth", package: "CmuxMobileKit"),
                 .product(name: "CmuxMobileChief", package: "CmuxMobileKit"),
                 .product(name: "CmuxMobileLive", package: "CmuxMobileKit"),

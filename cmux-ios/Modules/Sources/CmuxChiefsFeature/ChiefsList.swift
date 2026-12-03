@@ -32,7 +32,13 @@ struct ChiefsList: View {
             .pagedLabels(loading: "Loading conversations…", failure: "Couldn't load conversations")
             .pagedRefresh { await feed.refresh() }
             .pagedIdentifier("chiefs.list")
+            // Under the bars while it draws rows, so the bar follows its scrolling and the search
+            // field tucks away; its loading, failed and empty states stay between the bars.
+            .pullDownSearchList(isReady: hasRows && !isSearch, reachesUnderBars: hasRows)
     }
+
+    /// The list draws rows or tiles (not its loading, failed or empty state).
+    private var hasRows: Bool { !feed.model.items.isEmpty }
 
     /// The list with its header and footer, which it takes only when they have something to draw:
     /// a list with either never shows its loading, failure or empty state.

@@ -54,10 +54,7 @@ struct WorkspaceRow: View {
         // The list draws no separators of its own: the row's sits on its bottom edge, from the
         // text column to short of the trailing edge, and adds no height.
         .overlay(alignment: .bottom) {
-            Palette.separator.color
-                .frame(height: 1)
-                .padding(.leading, column.text)
-                .padding(.trailing, ListRowMetrics.separatorTrailing)
+            ListSeparator(leading: column.text, trailing: ListRowMetrics.separatorTrailing)
         }
         .contentShape(.rect)
         .accessibilityElement(children: .ignore)

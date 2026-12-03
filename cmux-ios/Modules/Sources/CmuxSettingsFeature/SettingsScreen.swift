@@ -133,13 +133,21 @@ private struct AppearanceSection: View {
 }
 
 #if DEBUG
-/// Developer (DEBUG builds): which commit this build is.
+/// Developer (DEBUG builds): the design system's catalog, and which commit this build is.
 private struct DeveloperSection: View {
     let build: BuildInfo
 
     var body: some View {
-        if let commit = build.commit {
-            Section {
+        Section {
+            NavigationLink {
+                DesignCatalog()
+                    .navigationTitle("Design System")
+                    .navigationBarTitleDisplayMode(.inline)
+            } label: {
+                SettingsRowLabel("Design System", symbol: "swatchpalette")
+            }
+            .accessibilityIdentifier("settings.developer.designSystem")
+            if let commit = build.commit {
                 HStack {
                     SettingsRowLabel("Commit", symbol: "number")
                     Spacer()
@@ -150,9 +158,9 @@ private struct DeveloperSection: View {
                 }
                 .accessibilityElement(children: .combine)
                 .accessibilityIdentifier("settings.developer.commit")
-            } header: {
-                Text("Developer")
             }
+        } header: {
+            Text("Developer")
         }
     }
 }

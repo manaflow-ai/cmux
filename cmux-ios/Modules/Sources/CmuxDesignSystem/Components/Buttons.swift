@@ -80,7 +80,7 @@ public struct CapsuleButtonStyle: ButtonStyle {
     }
 
     /// A size's height.
-    public static func height(_ size: CapsuleButton.Size) -> CGFloat {
+    public nonisolated static func height(_ size: CapsuleButton.Size) -> CGFloat {
         switch size {
         case .large: Sizing.ctaLarge
         case .bar: Sizing.ctaBar
@@ -329,7 +329,7 @@ public struct RetryButton: View {
     }
 
     /// The default title.
-    public static let defaultTitle = "Retry"
+    public nonisolated static let defaultTitle = "Retry"
 
     let title: String
     let style: Style

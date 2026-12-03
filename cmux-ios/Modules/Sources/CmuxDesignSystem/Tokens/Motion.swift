@@ -108,7 +108,7 @@ public struct ShakeEffect: GeometryEffect {
     }
 
     /// The x offset at `progress` through a shake (its fraction; whole numbers are at rest).
-    public static func offset(at progress: CGFloat) -> CGFloat {
+    public nonisolated static func offset(at progress: CGFloat) -> CGFloat {
         let offsets = Motion.shakeOffsets
         let fraction = progress - progress.rounded(.down)
         guard fraction > 0 else { return 0 }

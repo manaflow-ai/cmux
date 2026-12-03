@@ -153,7 +153,7 @@ public struct Avatar: View {
     }
 
     /// A name's initials: the first letters of its first two words, uppercased; "?" for no name.
-    public static func initials(of name: String) -> String {
+    public nonisolated static func initials(of name: String) -> String {
         let letters = name.split(separator: " ").prefix(2).compactMap(\.first).map(String.init).joined()
         return letters.isEmpty ? "?" : letters.uppercased()
     }
@@ -254,7 +254,7 @@ public struct TeamAvatar: View {
     }
 
     /// True for a grapheme that draws as color emoji (keycaps, flags and joined sequences included).
-    static func isEmoji(_ glyph: String) -> Bool {
+    nonisolated static func isEmoji(_ glyph: String) -> Bool {
         guard let character = glyph.first else { return false }
         let scalars = character.unicodeScalars
         if scalars.contains(where: { $0.properties.isEmojiPresentation }) { return true }

@@ -3,7 +3,7 @@ import Testing
 @testable import CmuxDesignSystem
 
 /// Spacing, radii, sizes and the list column math.
-@Suite struct MetricsTests {
+@MainActor @Suite struct MetricsTests {
     /// Spacing is a 4 pt grid; `xxs` is its one half step.
     @Test func spacingIsOnTheFourPointGrid() {
         for step in Spacing.all where step.name != "xxs" {
@@ -143,7 +143,7 @@ import Testing
 }
 
 /// Springs, loops and the shake.
-@Suite struct MotionTests {
+@MainActor @Suite struct MotionTests {
     @Test func springsAreTheAppsOwn() {
         #expect(Motion.snap == Spring(duration: 0.25, bounce: 0))
         #expect(Motion.smooth == Spring(duration: 0.35, bounce: 0))

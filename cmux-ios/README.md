@@ -90,3 +90,7 @@ A dev build is tagged: build setting `CMUX_TAG=.mytag` gives it its own bundle i
 | CmuxDesignSystem | [docs/design-system.md](docs/design-system.md) |
 | CmuxDomain and the ports | [docs/domain.md](docs/domain.md) |
 | CmuxAppShell and the app target | [docs/shell.md](docs/shell.md) |
+| CmuxChiefsFeature (list and conversation) | [docs/chiefs.md](docs/chiefs.md) |
+| CmuxWorkspacesFeature (list and tab grid) | [docs/workspaces.md](docs/workspaces.md) |
+| CmuxSessionFeature and CmuxSettingsFeature | [docs/session-and-settings.md](docs/session-and-settings.md) |
+| CmuxLiveBridge | [docs/live-bridge.md](docs/live-bridge.md) |

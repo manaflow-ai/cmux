@@ -54,11 +54,9 @@ public struct ChiefsScreen: View {
                 Task { await feed.refresh() }
             }
         }
-        // The search field, as the native drawer revealed by a pull-down.
-        .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic), prompt: "Search")
-        .textInputAutocapitalization(.never)
-        .autocorrectionDisabled()
-        .background { ChiefsPullDownSearch(isReady: feed.model.phase == .loaded && !feed.model.items.isEmpty) }
+        // The search field, as the native drawer revealed by a pull-down (the list says when its
+        // rows are up: `ChiefsList`).
+        .pullDownSearch(text: $query)
         // No visible title: the list sits right under the toolbar. The title still names the
         // screen for VoiceOver and the back menu.
         .navigationTitle("Chiefs")
