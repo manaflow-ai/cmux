@@ -590,8 +590,14 @@ is read only by the bake, verify, reachability-check and BusyBox-probe scripts, 
 commit's `https://files.cmux.com/cmux-tui/<commit>/manifest.json` instead of the rolling
 `latest`; a deployment ignores it.
 
-Cloud-created Freestyle machines explicitly set `idleTimeoutSeconds: -1`, making them
-persistent boxes rather than provider-idle workers. A user-open operation probes the live
+Production Cloud machines explicitly set `idleTimeoutSeconds: -1`, making them
+persistent boxes rather than provider-idle workers; the `vm-idle-pause` cron below pauses them.
+A dev backend or preview deployment (`VERCEL_ENV` other than `production`) instead sets
+`FREESTYLE_NON_PRODUCTION_IDLE_TIMEOUT_SECONDS` (12 h): its cron stops with the stack, so the
+provider timer is the only thing left to pause its machines, and a wake keeps that timeout.
+Staging runs with `VERCEL_ENV=production` and keeps the persistent policy. Every machine carries
+`cmuxDeployment` metadata (`production`, `staging`, `preview` or `development`) naming the
+deployment that created it. A user-open operation probes the live
 provider state even when the control-plane row still says `running`, resumes a paused/stopped
 machine, and only then mints its attach or port endpoint. Machines created before this policy
 are migrated when they are resumed: any finite legacy idle timeout is cleared best-effort.
@@ -636,9 +642,11 @@ a machine whose agent is mid-turn and quiet). The server pauses idle machines in
   from busy terminals (an agent CLI in a terminal is busy), ssh, inbound connections, CPU and
   API calls: a person sitting at an idle shell prompt for the whole timeout is paused, and
   opening the machine resumes it. Its decision reasons end in `;legacy_daemon`.
-- Freestyle's own timer stays off as well, not as a backstop: it would pause a quiet build that
-  our probe sees on CPU, and a finite `idleTimeoutSeconds` makes the health sweep skip the
-  machine (`skipped_idle`).
+- In production and staging Freestyle's own timer stays off as well, not as a backstop: it would
+  pause a quiet build that our probe sees on CPU, and a finite `idleTimeoutSeconds` makes the
+  health sweep skip the machine (`skipped_idle`). Dev and preview machines accept both costs for
+  the 12 h backstop above: the health sweep skips them, and a build with no network or exec
+  traffic for 12 h is paused.
 - A shell builtin that waits with no child process and no CPU, such as `read -t 3600` or a
   `wait` with nothing to wait on, typed into an interactive shell, reads as a shell at its
   prompt and can be paused after the timeout. On new images the typing itself is input the
