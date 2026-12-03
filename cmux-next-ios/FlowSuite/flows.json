@@ -491,9 +491,32 @@
       "ui": [],
       "paths": [
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedListPlan.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedStore.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedScreen.swift",
         "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedJumpTouchCatcher.swift"
+      ]
+    },
+    {
+      "id": "feed-web-bodies-bounded",
+      "title": "Math bodies hold at most 16 web views, lent by demand (on screen, near it, a list out of the window): an accessibility walk, a long scroll, a full XCTest snapshot or the chat transcript never grows them; a measured height goes in only once the list is still, keeping the reader's place, and a body's drawing replaces its text without moving the row",
+      "source": [
+        "pr:69446"
+      ],
+      "kit": [
+        "CmuxMobileLiveTests/FeedWebEngineBoundTests",
+        "CmuxMobileLiveTests/WebMarkdownSpeechTests",
+        "CmuxMobileAgentChatTests/ChatMathScrollFrameTests"
+      ],
+      "ui": [
+        "FeedWebEngineCensusUITests"
+      ],
+      "paths": [
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownRenderer.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/WebMarkdownSpeech.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileMarkdown/Resources/web/**",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedCollection.swift",
+        "cmux-next-ios/CmuxMobileKit/Sources/CmuxMobileFeed/FeedRowCell.swift"
       ]
     },
     {
