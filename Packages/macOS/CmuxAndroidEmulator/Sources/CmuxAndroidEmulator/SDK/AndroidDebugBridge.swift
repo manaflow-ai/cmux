@@ -53,10 +53,12 @@ public struct AndroidDebugBridge: Sendable {
             Self.terminateEscalating(process)
             exit.signal()
         }
+        // Cancellation wins over the deadline: when both happen, the timer child may finish
+        // first, but the caller asked to stop and must see `CancellationError`.
+        try Task.checkCancellation()
         if !finished {
             throw CommandError(status: -1, output: "timed out after \(timeout)")
         }
-        try Task.checkCancellation()
         let data = await output.finish()
         if process.terminationStatus != 0 {
             let message = String(decoding: await errors.finish(), as: UTF8.self)
