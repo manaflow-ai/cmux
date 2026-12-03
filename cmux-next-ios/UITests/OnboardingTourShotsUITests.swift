@@ -15,11 +15,11 @@ final class OnboardingTourShotsUITests: UIStateCaptureCase {
     func testTourScreens() {
         let g = "tour"
         capture([
-            Scene(group: g, id: "terminal", args: ["-cmux-mobile-demo", "ws-terminal-idle"], ready: .clock(6)),
-            Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], ready: .clock(6)),
-            Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], ready: .clock(6)),
+            Scene(group: g, id: "terminal", args: ["-cmux-mobile-demo", "ws-terminal-idle"], settle: 6),
+            Scene(group: g, id: "agent", args: ["-cmux-mobile-demo", "ws-agent-idle"], settle: 6),
+            Scene(group: g, id: "chief", args: ["-cmux-mobile-demo", "chief-open"], settle: 6),
             Scene(group: g, id: "browser", args: ["-cmux-mobile-demo", "ws-browser-idle"],
-                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com/?demo"], ready: .clock(6)) { app in
+                  env: ["CMUX_MOBILE_DEMO_BROWSER_URL": "https://cmux.com/?demo"], settle: 6) { app in
                 // The live page has loaded once its line under the headline shows. `?demo` holds cmux.com's
                 // typed headline on "multitasking", with no cursor, so both looks say the same.
                 let line = app.webViews.staticTexts

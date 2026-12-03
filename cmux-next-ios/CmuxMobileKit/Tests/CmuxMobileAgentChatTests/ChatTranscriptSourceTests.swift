@@ -112,15 +112,15 @@ import UIKit
         func loadEarlierHistory() {}
     }
 
-    /// The subagent transcript draws its footer through the chat's own gate: with the Mac just
+    /// The subagent transcript draws its footer through its quiet gate: with the Mac just
     /// dropped (inside the bound) the running line stays; past the bound it says "Mac offline".
-    @Test func theTranscriptFooterWaitsTheChatsGate() throws {
+    @Test func theTranscriptFooterWaitsTheQuietBound() throws {
         func footer(_ gate: QuietStatusGate) throws -> SubagentFooter {
-            let store = AgentChatStore(source: Offline(), quietStatus: gate)
+            let store = AgentChatStore(source: Offline())
             store.nextFrame = nil
             store.apply(.subagent(AgentSubagentChange(id: "s", name: "Probe", task: "t", state: .running, at: Self.at)))
             #expect(store.isOffline)
-            return try #require(ChatTranscriptSource.subagent("s", store: store).frame()?.footer)
+            return try #require(ChatTranscriptSource.subagent("s", store: store, offlineQuiet: gate).frame()?.footer)
         }
         #expect(try footer(QuietStatusGate()).text != "Mac offline", "inside the bound")
         #expect(try footer(QuietStatusGate(delay: .zero)).text == "Mac offline", "past the bound")

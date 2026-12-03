@@ -75,7 +75,6 @@ import Testing
         let data = Self.data(reply)
         #expect(data["next"] == nil && data["total"] == nil && data["tree_revision"] == nil)
         #expect(data["registry_id"] as? String == "reg")
-        #expect(ListFirstWindow.isPartial(reply) == false)
         // The projection reads it as a whole tree.
         let tree = try DaemonTree(reply: reply, macID: "mac")
         #expect(tree.workspaces.count == 295)

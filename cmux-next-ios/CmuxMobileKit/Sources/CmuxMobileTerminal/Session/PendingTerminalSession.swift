@@ -1,5 +1,4 @@
 import CmuxMobileArtifacts
-import CmuxMobileTransport
 import Foundation
 
 /// A terminal tab whose session on the Mac does not exist yet (the link or
@@ -57,14 +56,7 @@ public enum TerminalSessionChoice {
         macName: String?,
         programName: String
     ) -> any TerminalSession {
-        if let live {
-            #if os(iOS)
-            // The phone re-wraps the Mac's terminal at its own width; the Mac
-            // keeps its size (Fit to Phone, per program or in Settings → Terminal, resizes it).
-            if TerminalProjectingSession.isEnabled(for: live.programName) { return TerminalProjectingSession(inner: live) }
-            #endif
-            return live
-        }
+        if let live { return live }
         // The review demo account: the terminal opens on its last commands, ready for typing.
         if reviewDemo { return MockTerminalSession(instantIntro: true) }
         if mockDataEnabled {
@@ -74,12 +66,7 @@ public enum TerminalSessionChoice {
             if ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-fake-codex-idle") { return FakeCodexSession(idleRedraw: true) }
             // `-cmux-mobile-term-no-intro`: the prompt at once, no scripted commands (LaunchTTIUITests types into it).
             let intro = !ProcessInfo.processInfo.arguments.contains("-cmux-mobile-term-no-intro")
-            // `CMUX_MOBILE_MOCK_LINK`: slow answers each key a burst later; down is offline.
-            let link = MockLinkCondition.current
-            let roundTrip: Duration = link == .slow
-                ? max(MockLinkCondition.burst, .milliseconds(Self.mockRoundTripMilliseconds))
-                : .milliseconds(Self.mockRoundTripMilliseconds)
-            return MockTerminalSession(playsIntro: intro, roundTrip: roundTrip, offline: link == .down)
+            return MockTerminalSession(playsIntro: intro, roundTrip: .milliseconds(Self.mockRoundTripMilliseconds))
             #else
             return MockTerminalSession(instantIntro: true)
             #endif

@@ -26,6 +26,11 @@ enum FocusResponderClassifier {
                     case .chrome: return isText(view) ? .textField : .content(pane: pane.paneKey)
                     }
                 }
+                // The New Tab page's omnibar row (NewTabOmnibarRow): its field is a text input over the page, so typing
+                // there stays there (not the page's primary input).
+                if case .agent(let page)? = pane.currentContent, isText(view), let bar = page.topBar.view, view.isDescendant(of: bar) {
+                    return .textField
+                }
                 // The terminal's find bar field: a text input over the terminal.
                 if case .terminal(let entry)? = pane.currentContent, isText(view), view.isDescendant(of: entry.session.view) {
                     return .textField

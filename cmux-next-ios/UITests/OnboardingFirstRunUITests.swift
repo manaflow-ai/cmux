@@ -298,20 +298,20 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     func testCaptureSignIn() {
         let g = "A Welcome and sign-in"
         capture([
-            Scene(group: g, id: "welcome", env: Self.signedOut, signedIn: false, ready: .clock(6)),
-            Scene(group: g, id: "welcome-intro-midway", args: ["-cmux-mobile-intro-freeze", "1.4"], env: Self.signedOut, signedIn: false, ready: .clock(3)),
-            Scene(group: g, id: "welcome-error", args: ["-cmux-mobile-welcome-error"], env: Self.signedOut, signedIn: false, ready: .clock(6)),
-            Scene(group: g, id: "welcome-large-text", args: Self.largeText, env: Self.signedOut, signedIn: false, ready: .clock(6)),
-            Scene(group: g, id: "welcome-ax-text", args: Self.axText, env: Self.signedOut, signedIn: false, ready: .clock(6)),
-            Scene(group: g, id: "email", env: Self.signedOut, signedIn: false, ready: .clock(5)) { app in
+            Scene(group: g, id: "welcome", env: Self.signedOut, signedIn: false, settle: 6),
+            Scene(group: g, id: "welcome-intro-midway", args: ["-cmux-mobile-intro-freeze", "1.4"], env: Self.signedOut, signedIn: false, settle: 3),
+            Scene(group: g, id: "welcome-error", args: ["-cmux-mobile-welcome-error"], env: Self.signedOut, signedIn: false, settle: 6),
+            Scene(group: g, id: "welcome-large-text", args: Self.largeText, env: Self.signedOut, signedIn: false, settle: 6),
+            Scene(group: g, id: "welcome-ax-text", args: Self.axText, env: Self.signedOut, signedIn: false, settle: 6),
+            Scene(group: g, id: "email", env: Self.signedOut, signedIn: false, settle: 5) { app in
                 C.tap(C.label(app, contains: "Continue with email"), "Continue with email")
             },
             Scene(group: g, id: "email-code", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"],
-                  env: Self.signedOut, signedIn: false, ready: .clock(4)) { app in
+                  env: Self.signedOut, signedIn: false, settle: 4) { app in
                 C.wait(app.textFields["Code"].firstMatch, "code field")
             },
             Scene(group: g, id: "email-code-wrong", args: ["-cmux-mobile-email", "someone@example.com", "-cmux-mobile-no-restore"],
-                  env: Self.signedOut, signedIn: false, ready: .clock(4)) { app in
+                  env: Self.signedOut, signedIn: false, settle: 4) { app in
                 C.steps([
                     { C.showKeyboard(app, field: app.textFields["Code"].firstMatch, "code field") },
                     { app.typeText("111111"); return nil },
@@ -324,60 +324,60 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     func testCaptureSetup() {
         let g = "B Setup"
         capture([
-            Scene(group: g, id: "intro", args: Self.firstRun, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "intro", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
             // Each page through its dot, as a person reaches it; a miss if the strip doesn't show it.
             Scene(group: g, id: "intro-page-agent", args: Self.firstRun, env: Self.mock,
-                  signedIn: false, ready: .clock(3)) { app in self.openIntroPage(app, "agent") },
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "agent") },
             Scene(group: g, id: "intro-page-chief", args: Self.firstRun, env: Self.mock,
-                  signedIn: false, ready: .clock(3)) { app in self.openIntroPage(app, "chief") },
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "chief") },
             Scene(group: g, id: "intro-page-browser", args: Self.firstRun, env: Self.mock,
-                  signedIn: false, ready: .clock(3)) { app in self.openIntroPage(app, "browser") },
-            Scene(group: g, id: "intro-after-swipe", args: Self.firstRun, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+                  signedIn: false, settle: 3) { app in self.openIntroPage(app, "browser") },
+            Scene(group: g, id: "intro-after-swipe", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(app.scrollViews["setup.intro.tour"].firstMatch, "intro strip") },
                     { app.scrollViews["setup.intro.tour"].firstMatch.swipeLeft(); return nil },
                 ])
             },
-            Scene(group: g, id: "intro-large-text", args: Self.firstRun + Self.largeText, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "intro-large-text", args: Self.firstRun + Self.largeText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            Scene(group: g, id: "intro-ax-text", args: Self.firstRun + Self.axText, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "intro-ax-text", args: Self.firstRun + Self.axText, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(app.buttons["setup.intro.continue"], "intro")
             },
-            Scene(group: g, id: "intro-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "intro-after-continue", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue") },
                     { self.waitForSelected(app.buttons["setup.intro.dot.agent"]) ? nil : "Continue did not move to the second page" },
                 ])
             },
-            Scene(group: g, id: "team-after-skip", args: Self.firstRun, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "team-after-skip", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.intro.skip"], "intro Skip") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
             Scene(group: g, id: "team-after-last-continue", args: Self.firstRun, env: Self.mock,
-                  signedIn: false, ready: .clock(3)) { app in
+                  signedIn: false, settle: 3) { app in
                 C.steps([
                     { self.openIntroPage(app, "browser") },
                     { C.tap(app.buttons["setup.intro.continue"], "intro Continue on the last page") },
                     { C.wait(app.scrollViews["setup.teams.choose"], "team chooser") },
                 ])
             },
-            Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, ready: .clock(3)),
-            Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "notifications", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3),
+            Scene(group: g, id: "after-not-now-home", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.notifications.not-now"], "Not now") },
                     { C.wait(app.tabBars.firstMatch, "Home tab bar") },
                 ])
             },
-            Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "signout-confirm", args: Self.firstRun, env: Self.mock, signedIn: false, settle: 3) { app in
                 C.tap(C.any(app, "setup.sign-out"), "setup sign-out")
             },
             // On a pushed page: the confirmation opens from that page's Sign out, not the root's.
-            Scene(group: g, id: "signout-confirm-pushed", args: Self.at("pairMac"), env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "signout-confirm-pushed", args: Self.at("pairMac"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.tap(C.any(app, "setup.sign-out"), "setup sign-out")
             },
         ])
@@ -390,48 +390,48 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let g = "C Connect your Mac"
         capture([
             Scene(group: g, id: "pair-mac-waiting", args: Self.at("pairMac", ["-cmux-mobile-setup-no-mac"]), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-other-account", args: Self.at("pairMac", ["-cmux-mobile-setup-never-paired"]), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-connecting", args: Self.at("pairMac", Self.approval("connecting")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-asking", args: Self.at("pairMac", Self.approval("asking")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-refused", args: Self.at("pairMac", Self.approval("refused")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             // The link can't reach the Mac, and a pairing that failed for a reason (here a changed Mac key).
             Scene(group: g, id: "pair-mac-unreachable", args: Self.at("pairMac", Self.approval("unreachable")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-failed", args: Self.at("pairMac", Self.approval("failed")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-failed-retry", args: Self.at("pairMac", Self.approval("failed-retry")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-signed-out", args: Self.at("pairMac", Self.approval("signed-out")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-ready", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
-                  signedIn: false, ready: .clock(5)),
+                  signedIn: false, settle: 5),
             Scene(group: g, id: "pair-mac-two-macs-asking", args: Self.at("pairMac", Self.approval("asking,connecting")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)),
+                  signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-two-macs-one-ready", args: Self.at("pairMac", Self.approval("refused,allowed")), env: Self.mock,
-                  signedIn: false, ready: .clock(5)),
+                  signedIn: false, settle: 5),
             Scene(group: g, id: "pair-mac-two-macs-unreachable-asking", args: Self.at("pairMac", Self.approval("unreachable,asking")),
-                  env: Self.mock, signedIn: false, ready: .clock(4)),
+                  env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-failed-ax-text", args: Self.at("pairMac", Self.approval("failed") + Self.axText),
-                  env: Self.mock, signedIn: false, ready: .clock(4)),
+                  env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-asking-large-text", args: Self.at("pairMac", Self.approval("asking") + Self.largeText),
-                  env: Self.mock, signedIn: false, ready: .clock(4)),
+                  env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-asking-ax-text", args: Self.at("pairMac", Self.approval("asking") + Self.axText),
-                  env: Self.mock, signedIn: false, ready: .clock(4)),
+                  env: Self.mock, signedIn: false, settle: 4),
             Scene(group: g, id: "pair-mac-ready-ax-text", args: Self.at("pairMac", Self.approval("allowed") + Self.axText),
-                  env: Self.mock, signedIn: false, ready: .clock(5)),
+                  env: Self.mock, signedIn: false, settle: 5),
             Scene(group: g, id: "after-continue-notifications", args: Self.at("pairMac", Self.approval("allowed")), env: Self.mock,
-                  signedIn: false, ready: .clock(4)) { app in
+                  signedIn: false, settle: 4) { app in
                 C.steps([
                     { C.tap(app.buttons["setup.pair-mac.cta"], "Continue") },
                     { C.wait(app.buttons["Turn on notifications"], "notifications page") },
                 ])
             },
-            Scene(group: g, id: "after-back-pair-mac", args: Self.at("notifications"), env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "after-back-pair-mac", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(app.navigationBars.buttons.firstMatch, "Back") },
                     { C.wait(app.buttons["setup.pair-mac.cta"], "Connect your Mac") },
@@ -444,11 +444,11 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
     func testCaptureNotifications() {
         let g = "D Notifications"
         capture([
-            Scene(group: g, id: "notifications-real", args: Self.at("notifications"), env: Self.mock, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "notifications-real", args: Self.at("notifications"), env: Self.mock, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.notifications.shot"), "real notifications screenshot")
             },
-            Scene(group: g, id: "notifications-large-text", args: Self.at("notifications", Self.largeText), env: Self.mock, signedIn: false, ready: .clock(3)),
-            Scene(group: g, id: "notifications-ax-text", args: Self.at("notifications", Self.axText), env: Self.mock, signedIn: false, ready: .clock(3)),
+            Scene(group: g, id: "notifications-large-text", args: Self.at("notifications", Self.largeText), env: Self.mock, signedIn: false, settle: 3),
+            Scene(group: g, id: "notifications-ax-text", args: Self.at("notifications", Self.axText), env: Self.mock, signedIn: false, settle: 3),
         ])
     }
 
@@ -458,34 +458,34 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
         let free = Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "free"]) { $1 }
         capture([
             // Pro, yearly: what the page opens on.
-            Scene(group: g, id: "plans-pro-yearly", args: Self.at("plan"), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "plans-pro-yearly", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "plans-pro-monthly", args: Self.at("plan"), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "plans-pro-monthly", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button") },
                     { C.tap(C.any(app, "setup.plans.period.monthly"), "Monthly card") },
                 ])
             },
-            Scene(group: g, id: "plans-max", args: Self.at("plan"), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "plans-max", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button") },
                     { C.tap(app.segmentedControls.buttons["Max"], "Max tier") },
                 ])
             },
-            Scene(group: g, id: "plans-large-text", args: Self.at("plan", Self.largeText), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "plans-large-text", args: Self.at("plan", Self.largeText), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "plans-ax-text", args: Self.at("plan", Self.axText), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "plans-ax-text", args: Self.at("plan", Self.axText), env: free, signedIn: false, settle: 3) { app in
                 C.wait(C.any(app, "setup.plans.subscribe"), "Subscribe button")
             },
-            Scene(group: g, id: "after-subscribe-home", args: Self.at("plan"), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "after-subscribe-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.subscribe"), "Subscribe") },
                     { C.wait(app.tabBars.firstMatch, "Home after the purchase") },
                 ])
             },
-            Scene(group: g, id: "after-not-now-home", args: Self.at("plan"), env: free, signedIn: false, ready: .clock(3)) { app in
+            Scene(group: g, id: "after-not-now-home", args: Self.at("plan"), env: free, signedIn: false, settle: 3) { app in
                 C.steps([
                     { C.tap(C.any(app, "setup.plans.free"), "Not now") },
                     { C.wait(app.tabBars.firstMatch, "Home") },
@@ -493,7 +493,7 @@ final class OnboardingFirstRunUITests: UIStateCaptureCase {
             },
             // Billed on the web: nothing to buy here, so setup moves on by itself.
             Scene(group: g, id: "web-billed-skips", args: Self.at("plan"), env: Self.mock.merging(["CMUX_MOBILE_BILLING_DEMO": "stripe"]) { $1 },
-                  signedIn: false, ready: .clock(3)) { app in
+                  signedIn: false, settle: 3) { app in
                 C.wait(app.tabBars.firstMatch, "Home")
             },
         ])
