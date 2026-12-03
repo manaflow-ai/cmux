@@ -1294,15 +1294,16 @@ final class FeedListController: NSObject, UITableViewDelegate, FeedRowCellDelega
     /// While the person drags or the list decelerates away from the top, changes wait (FEED-15).
     /// Not during a jump to the top (it keeps no anchor) and not before the first snapshot.
     private func holdsForScroll(_ view: UITableView) -> Bool {
-        guard !releasing, view.isTracking || view.isDecelerating, !jumpingToTop,
+        guard !releasing, fingerOnList(view) || view.isDecelerating, !jumpingToTop,
               dataSource?.snapshot().numberOfSections ?? 0 > 0 else { return false }
         return !syncAtTop()
     }
 
-    /// The pill counts the held rows that are new (never shown) while they wait.
+    /// The pill counts the held rows that are new above the reader's row while they wait (the apply at
+    /// rest counts them again, with the row kept in place).
     private func countHeld(_ next: [FeedItem]) {
-        let fresh = next.reduce(0) { count, item in
-            count + (shownSet.contains(item.id) || everShown.contains(item.id) ? 0 : 1)
+        let fresh = FeedListPlan.heldNewAbove(next.map(\.id), anchor: visibleAnchor()?.id) {
+            shownSet.contains($0) || everShown.contains($0)
         }
         if fresh != heldCounted {
             control.newAbove += fresh - heldCounted

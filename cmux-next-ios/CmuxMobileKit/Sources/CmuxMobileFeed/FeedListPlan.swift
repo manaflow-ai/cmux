@@ -106,6 +106,15 @@ struct FeedListPlan: Equatable {
         return fresh
     }
 
+    /// The "N new" pill's count for rows held while the person scrolls (FEED-15): the rows of `next`
+    /// above the reader's row (`anchor`) that the list never showed (`known` is false). A row below the
+    /// reader (a page read back from disk at the end, older history) is not new to them; with no anchor
+    /// in `next`, the apply at rest counts.
+    static func heldNewAbove(_ next: [String], anchor: String?, known: (String) -> Bool) -> Int {
+        guard let anchor, let index = next.firstIndex(of: anchor) else { return 0 }
+        return next[..<index].count { !known($0) }
+    }
+
     /// New rows placed above `anchor` (the first row the person sees): the "N new" pill's count.
     func insertedAbove(anchor: String, in order: [String]) -> Int {
         guard let index = order.firstIndex(of: anchor) else { return 0 }
