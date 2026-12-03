@@ -1419,7 +1419,7 @@ export class SettingsStore {
     return this.runAction("customize.open", { draft: `/customize ${words.trim().replace(/\s+/g, " ")}` });
   }
 
-  /** Edit this view (Labs: labs.editThisView): the Customize chat opens with a request naming the
+  /** Edit this view (on by default, Settings > General: customize.editThisView): the Customize chat opens with a request naming the
    * section, its React source and `cmux live start`, so the agent's edits show in this page live and
    * end with Keep or Revert. */
   async editThisView(section: string, title: string): Promise<Reply<unknown>> {

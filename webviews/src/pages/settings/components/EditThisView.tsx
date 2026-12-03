@@ -1,4 +1,4 @@
-// "Edit this view" (wow-20 idea 16, Labs: labs.editThisView): a button beside a section's title
+// "Edit this view" (wow-20 idea 16, on by default, Settings > General: customize.editThisView): a button beside a section's title
 // that opens the Customize chat with a request naming the section, its React source
 // (webviews/src/pages/settings) and `cmux live start`, so the agent's edits show in this running
 // page and end with Keep or Revert. Leo: "you should be able to just change your app."
@@ -7,7 +7,7 @@ import { useRowState, useStore } from "../context";
 import { t } from "../strings";
 import { Tooltip } from "../../../ui/Tooltip";
 
-export const EDIT_THIS_VIEW_KEY = "labs.editThisView";
+export const EDIT_THIS_VIEW_KEY = "customize.editThisView";
 
 /** The gallery's three looks; `chip` ships. */
 export type EditThisViewLook = "chip" | "icon" | "link";

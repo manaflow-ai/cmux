@@ -1,7 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.labs.editThisView.help" : {
+    "settings.customizeChecklist.editThisView.help" : {
       "comment" : "Settings > Advanced > Labs: help under Edit This View",
       "extractionState" : "manual",
       "localizations" : {

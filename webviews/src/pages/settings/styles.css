@@ -4006,7 +4006,7 @@ button.menu-disclosure {
   opacity: 0.55;
 }
 
-/* Edit this view (EditThisView.tsx, Labs: labs.editThisView): beside the section title, the
+/* Edit this view (EditThisView.tsx, on by default, Settings > General: customize.editThisView): beside the section title, the
    title's margin moves to the row so the page below does not shift when the switch flips. */
 .section-head {
   display: flex;

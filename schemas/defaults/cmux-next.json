@@ -709,6 +709,7 @@
     "setting.customize.checklist.done": [],
     "setting.customize.checklist.enabled": true,
     "setting.customize.doctorNotice": false,
+    "setting.customize.editThisView": true,
     "setting.customize.fromTheApp": false,
     "setting.developerTools.appPages": true,
     "setting.deviceHub.url": "",

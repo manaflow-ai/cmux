@@ -1,4 +1,4 @@
-// Edit this view (wow-20 idea 16, Labs: labs.editThisView): with the switch on, every section's
+// Edit this view (wow-20 idea 16, on by default, Settings > General: customize.editThisView): with the switch on, every section's
 // title carries a button that opens the Customize chat on that section's source and the live page.
 import { afterAll, afterEach, expect, test } from "bun:test";
 import { installDom } from "./testDom";
@@ -22,8 +22,8 @@ test("Edit this view shows by default", async () => {
   expect(button(page)).not.toBeNull();
 });
 
-test("Edit this view stays hidden once labs.editThisView is turned off", async () => {
-  page = await renderPage({ path: "/settings/updates", mock: { values: { "labs.editThisView": false } } });
+test("Edit this view stays hidden once customize.editThisView is turned off", async () => {
+  page = await renderPage({ path: "/settings/updates", mock: { values: { "customize.editThisView": false } } });
   await settle();
   expect(page.container.querySelector(".section-title")).not.toBeNull();
   expect(button(page)).toBeNull();
@@ -31,7 +31,7 @@ test("Edit this view stays hidden once labs.editThisView is turned off", async (
 });
 
 test("Edit this view opens the Customize chat naming the section, its source and cmux live start", async () => {
-  page = await renderPage({ path: "/settings/updates", mock: { values: { "labs.editThisView": true } } });
+  page = await renderPage({ path: "/settings/updates", mock: { values: { "customize.editThisView": true } } });
   await settle();
   const edit = button(page)!;
   expect(edit).not.toBeNull();

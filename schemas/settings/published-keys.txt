@@ -465,6 +465,7 @@ contextMenus.showCustomizeItem
 customize.checklist.done
 customize.checklist.enabled
 customize.doctorNotice
+customize.editThisView
 customize.fromTheApp
 developerTools.appPages
 developerTools.overloadNotice
@@ -623,7 +624,6 @@ labs.chatMultiplayer
 labs.classicHome
 labs.commentThreads
 labs.connectionsUpcoming
-labs.editThisView
 labs.hostsSidebar
 labs.liveCode
 labs.liveTree

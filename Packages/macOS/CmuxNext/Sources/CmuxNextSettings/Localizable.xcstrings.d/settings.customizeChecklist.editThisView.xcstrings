@@ -1,7 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "settings.labs.editThisView" : {
+    "settings.customizeChecklist.editThisView" : {
       "comment" : "Settings > Advanced > Labs: toggle that adds an Edit this view button to each Settings section, which opens an agent on that section's source and the running page",
       "extractionState" : "manual",
       "localizations" : {

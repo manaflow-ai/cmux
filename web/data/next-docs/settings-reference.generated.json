@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "count": 896,
+  "count": 897,
   "sections": [
     {
       "id": "general",
@@ -1310,6 +1310,14 @@
           "key": "customize.checklist.enabled",
           "title": "Show the Customize cmux Checklist",
           "help": "Shows the steps for making cmux your own at the top of Settings, with how many are done.",
+          "kind": "toggle",
+          "default": true,
+          "group": "Customize cmux"
+        },
+        {
+          "key": "customize.editThisView",
+          "title": "Edit This View",
+          "help": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it.",
           "kind": "toggle",
           "default": true,
           "group": "Customize cmux"
@@ -9381,14 +9389,6 @@
           "help": "Lists Slack and Google in Connections before they can be connected.",
           "kind": "toggle",
           "default": false,
-          "group": "Labs"
-        },
-        {
-          "key": "labs.editThisView",
-          "title": "Edit This View",
-          "help": "Adds Edit this view to each Settings section: an agent changes that page live, then you keep or revert it.",
-          "kind": "toggle",
-          "default": true,
           "group": "Labs"
         },
         {

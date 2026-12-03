@@ -1,5 +1,5 @@
 // l10n-allow-file: gallery fixtures (sample section titles), not shipped UI.
-// "Edit this view" beside a Settings section's title (Labs: labs.editThisView), three looks for
+// "Edit this view" beside a Settings section's title (on by default, Settings > General: customize.editThisView), three looks for
 // the pick (rulebook: more than two versions). Shipped: `chip`. A bordered chip with the words
 // says what it does before the click and sits at the title's end, where the page has room; `icon`
 // is the quietest but needs a hover to read; `link` reads as navigation, not an action.
