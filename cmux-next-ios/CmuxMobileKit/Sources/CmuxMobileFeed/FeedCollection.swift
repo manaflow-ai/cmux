@@ -284,8 +284,8 @@ final class FeedListController: NSObject, UITableViewDelegate, UITableViewDataSo
     static func threadCPU() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e9 }
     #endif
     static let signposter = OSSignposter(subsystem: "dev.cmux.mobile", category: "feed-list")
-    /// The layout pass keeps the reader's row (``keepReader(during:)``). Off only in FeedReaderStaysTests,
-    /// to show its case moves the reader without it.
+    /// The layout pass keeps the reader's row (``keepReader(during:)``). A test turns it off to show its case
+    /// moves the reader without it.
     var keepsReaderInLayout = true
 
     init(context: FeedRowContext, swipe: FeedSwipeCoordinator, control: FeedListControl) {
