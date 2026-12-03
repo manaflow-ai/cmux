@@ -19,6 +19,9 @@ import { ComposerContext } from "./ComposerContext";
 import { setCloudMachinesForTest, setCloudMachinesForTestAccount } from "./cloudMachines";
 import type { MachineResources } from "./machineResources";
 import type { MoveTarget } from "./EnvironmentPicker";
+import looks from "virtual:cmux-gallery/looks";
+
+const materialLook = looks.looks.find((look) => look.id === "material-addon");
 
 type StageProps = {
   /// The account's record of the machine: its stage, or none (`undefined`).
@@ -131,6 +134,12 @@ export default componentEntry<StageProps>({
     awake: {
       note: "Awake: name, size, Awake; load against cores and free memory of its size, each with a bar; Continue on.",
       props: awake,
+      play: openCard,
+    },
+    "awake-material": {
+      note: "The machine card over the Material example look, with the same open popover and resource readings as awake.",
+      props: awake,
+      look: materialLook,
       play: openCard,
     },
     "busy-low-memory": {

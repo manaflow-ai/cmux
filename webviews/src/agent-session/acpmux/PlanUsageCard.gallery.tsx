@@ -10,6 +10,9 @@ import { UsageRingMenu } from "./composerChrome";
 import type { AcpmuxUsageLimits } from "./model";
 import { PlanUsageCardBody, type PlanUsageLook } from "./PlanUsageCard";
 import { planUsageLook } from "./planUsageLook.experiment";
+import looks from "virtual:cmux-gallery/looks";
+
+const materialLook = looks.looks.find((look) => look.id === "material-addon");
 
 /// The gallery's pinned clock, so the reset times read the same in every capture.
 const NOW = Date.UTC(2026, 10, 4, 3, 0);
@@ -142,6 +145,12 @@ export default componentEntry<Props>({
     "ring-plan-hover": {
       note: "The composer ring in plan mode: it draws the window closest to its cap (weekly, 90%) and hovering it opens the popover.",
       props: { limits: codex, family: "codex", ring: true },
+      play: hoverRing,
+    },
+    "ring-plan-hover-material": {
+      note: "The plan usage popover over the Material example look, using the same composer ring and hover state as ring-plan-hover.",
+      props: { limits: codex, family: "codex", ring: true },
+      look: materialLook,
       play: hoverRing,
     },
     "ring-menu": {

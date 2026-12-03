@@ -1,0 +1,74 @@
+{
+  "envs": [
+    ["light", "none"],
+    ["light", "light"],
+    ["light", "dark"],
+    ["light", "busy"],
+    ["dark", "none"],
+    ["dark", "light"],
+    ["dark", "dark"],
+    ["dark", "busy"]
+  ],
+  "shots": [
+    {
+      "name": "context-card",
+      "entry": "agent-pane.context-ring",
+      "variant": "card-claude",
+      "width": 520,
+      "height": 320,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-context-card",
+      "margin": 24
+    },
+    {
+      "name": "context-card-material",
+      "entry": "agent-pane.context-ring",
+      "variant": "card-claude-material",
+      "width": 520,
+      "height": 320,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-context-card",
+      "margin": 24
+    },
+    {
+      "name": "plan-usage-card",
+      "entry": "agent-pane.plan-usage-card",
+      "variant": "ring-plan-hover",
+      "width": 520,
+      "height": 340,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-plan-pop",
+      "margin": 24
+    },
+    {
+      "name": "plan-usage-card-material",
+      "entry": "agent-pane.plan-usage-card",
+      "variant": "ring-plan-hover-material",
+      "width": 520,
+      "height": 340,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-plan-pop",
+      "margin": 24
+    },
+    {
+      "name": "machine-card",
+      "entry": "agent-pane.machine-card",
+      "variant": "awake",
+      "width": 620,
+      "height": 460,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-env-popover",
+      "margin": 24
+    },
+    {
+      "name": "machine-card-material",
+      "entry": "agent-pane.machine-card",
+      "variant": "awake-material",
+      "width": 620,
+      "height": 460,
+      "deviceScaleFactor": 1,
+      "clip": ".acpmux-env-popover",
+      "margin": 24
+    }
+  ]
+}

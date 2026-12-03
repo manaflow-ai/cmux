@@ -11,6 +11,7 @@ import type { AcpmuxUsageLimits } from "./model";
 import { planUsageLook } from "./planUsageLook.experiment";
 import { nativeExternalUrl } from "./session-info/native/links";
 import { planCreditsLabel, planName, planPercent, planResetLabel, planUsageUrl, planWindowName } from "./usageLimits";
+import { Button } from "../../ui/Button";
 import "./planUsageCard.css";
 
 export type PlanUsageLook = "claude-bars" | "codex-rows" | "compact";
@@ -73,9 +74,15 @@ export function PlanUsageCardBody({
           )}
         </ul>
         {url && (
-          <button type="button" className="acpmux-plan-usage-link acpmux-plan-usage-foot" onClick={open}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="acpmux-plan-usage-link acpmux-plan-usage-foot"
+            onClick={open}
+          >
             {t("planUsage.manage")}
-          </button>
+          </Button>
         )}
       </div>
     );
@@ -87,7 +94,7 @@ export function PlanUsageCardBody({
           {plan ? t("planUsage.titlePlan", { plan }) : t("planUsage.title")}
         </span>
         {url && (
-          <button type="button" className="acpmux-plan-usage-link" onClick={open}>
+          <Button type="button" variant="ghost" size="sm" className="acpmux-plan-usage-link" onClick={open}>
             {t("planUsage.seeAll")}
             <svg
               width={12}
@@ -103,7 +110,7 @@ export function PlanUsageCardBody({
             >
               <path d="M3 8h10M9 4l4 4-4 4" />
             </svg>
-          </button>
+          </Button>
         )}
       </div>
       <ul className="acpmux-plan-usage-rows">

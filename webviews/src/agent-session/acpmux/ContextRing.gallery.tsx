@@ -7,6 +7,9 @@ import { ContextRing } from "./ComposerPickers";
 import { openPicker } from "./pickerOpeners";
 import { compactingUsage } from "./usageStats";
 import { contextRingLook } from "./contextRingLook.experiment";
+import looks from "virtual:cmux-gallery/looks";
+
+const materialLook = looks.looks.find((look) => look.id === "material-addon");
 
 type Props = {
   used?: number;
@@ -160,6 +163,12 @@ export default componentEntry<Props>({
     "card-claude": {
       note: "Hover on a Claude chat: the compact glass card reads 111K / 475K · 23%, shows a thin usage bar and short category summary, and keeps Details › available.",
       props: { used: 111_000, size: 475_000, setup: 21_000, details: true },
+      play: hoverCard,
+    },
+    "card-claude-material": {
+      note: "The context card over the Material example look, with the same live hover state and measurements as card-claude.",
+      props: { used: 111_000, size: 475_000, setup: 21_000, details: true },
+      look: materialLook,
       play: hoverCard,
     },
     "card-codex": {

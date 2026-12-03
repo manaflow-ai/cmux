@@ -7,6 +7,7 @@ import { useT } from "./i18n";
 import { contextBreakdown, type Breakdown } from "./session-info/contextSectionModel";
 import { compactBreakdownRows, CACHE_SOON_MS, cacheTimeLeft, useCacheTimeLeft } from "./contextCardModel";
 import { intl } from "../../ui/intl";
+import { Button } from "../../ui/Button";
 /// The prompt cache's line: a countdown while warm, then "Cache expired". acpmux sends the expiry
 /// (claude_stdio/prompt_cache.rs) only for a harness that reports its cache and a known TTL.
 function CacheLine({ expiresAt, now }: { expiresAt: number; now?: () => number }) {
@@ -86,7 +87,13 @@ export function ContextCardBody({
       </div>
       {onOpenDetails && (
         <div className="acpmux-context-card-foot">
-          <button type="button" className="acpmux-context-card-details" onClick={onOpenDetails}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="md"
+            className="acpmux-context-card-details"
+            onClick={onOpenDetails}
+          >
             {t("context.details")}
             {/* The composer's chevron-right path (ComposerPickers ChevronRightIcon), drawn as an icon so
                 its box, not a font's › glyph, centres on the label. */}
@@ -105,7 +112,7 @@ export function ContextCardBody({
             >
               <path d="m6.25 4.25 3.5 3.75-3.5 3.75" />
             </svg>
-          </button>
+          </Button>
         </div>
       )}
     </>

@@ -1,18 +1,18 @@
-/* The machine card over a Cloud chat's location popover (MachineCard.tsx). It sits on the popover's
+/* The machine card over a cloud chat's location popover (MachineCard.tsx). It sits on the popover's
    own text inset (the env heading's, composerLocation.css), so the card, Wake machine and Continue
    on line up as one menu. Type and color follow the plan usage card (planUsageCard.css), whose rows
    and bars it reuses: the name in body type, the specs and status in detail type and the muted
-   color, numbers on tabular figures. The dot is the env strip's 6 px live dot. */
+   color, numbers on tabular figures. The popover owns the floating material. */
 .acpmux-env-popover.acpmux-env-card {
-  min-width: 260px;
+  min-width: calc(var(--grid-base) * 65);
 }
 
 .acpmux-machine-card {
   --acpmux-machine-card-inset: calc(var(--cmux-menu-icon-x) - var(--ui-popup-padding));
   /* The env strip's live dot (composerLocation.css --acpmux-env-live-size) and its gap to the
      words, as the composer's machine link has them (machineLinkStatus.css). */
-  --acpmux-machine-card-dot: 6px;
-  --acpmux-machine-card-dot-gap: 6px;
+  --acpmux-machine-card-dot: calc(var(--ds-space-1) - var(--grid-half-step));
+  --acpmux-machine-card-dot-gap: calc(var(--ds-space-1) - var(--grid-half-step));
   padding: var(--ds-space-1) var(--acpmux-machine-card-inset);
   text-align: start;
 }
@@ -85,7 +85,7 @@
 .acpmux-machine-card .acpmux-machine-card-usage {
   margin-top: var(--ds-space-2);
   padding-top: var(--ds-space-2);
-  border-top: 0.5px solid color-mix(in srgb, var(--agent-text) 14%, transparent);
+  border-top: var(--cmux-hairline) solid var(--ds-color-separator);
 }
 
 .acpmux-machine-card-note {
@@ -95,19 +95,19 @@
 /* Continue on: the first place the chat can go carries the heading over it, under the hairline
    (EnvironmentPicker `data-divider`), as the plain Computer menu heads its sections. */
 .acpmux-env-popover .acpmux-menu-item:has(> .acpmux-env-row[data-card-section]) {
-  margin-top: 32px;
+  margin-top: var(--ds-space-6);
 }
 .acpmux-env-popover .acpmux-menu-item:has(> .acpmux-env-row[data-card-section])::before {
-  top: -24px;
+  top: calc(-1 * var(--ds-space-5));
 }
 .acpmux-env-popover .acpmux-env-row[data-card-section]::before {
   content: attr(data-card-section);
   position: absolute;
-  top: -16px;
+  top: calc(-1 * var(--ds-space-4));
   left: calc(var(--cmux-menu-icon-x) - var(--ui-popup-padding));
   color: var(--agent-muted);
   font-size: var(--text-caption);
-  line-height: 16px;
+  line-height: var(--text-detail--line-height);
   letter-spacing: var(--text-caption--letter-spacing);
   pointer-events: none;
 }

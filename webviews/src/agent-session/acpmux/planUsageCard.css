@@ -4,9 +4,9 @@
    bars as the context card's (the accent over a faint text-color track), a little thicker so a
    window's share reads at a glance, as Claude desktop's. */
 .acpmux-plan-pop.ui-card {
-  /* Its frame follows Text Size as its type does (--ui-px, ui/popupSurface.css). */
-  width: calc(300 * var(--ui-px, 1px));
-  max-width: min(calc(300 * var(--ui-px, 1px)), calc(100vw - 24px));
+  --acpmux-plan-pop-width: calc(var(--grid-base) * 75);
+  width: var(--acpmux-plan-pop-width);
+  max-width: min(var(--acpmux-plan-pop-width), calc(100vw - var(--ds-space-5)));
   text-align: start;
 }
 
@@ -39,14 +39,11 @@
   display: inline-flex;
   flex: none;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: var(--ds-space-1);
   margin: 0;
-  padding: 0 4px;
-  border: 0;
-  border-radius: 4px;
-  background: none;
+  padding: 0 var(--ds-space-1);
   color: var(--agent-text);
-  font: inherit;
   font-size: var(--text-detail);
   line-height: var(--text-detail--line-height);
 }
@@ -54,8 +51,8 @@
   background: var(--acpmux-pill-hover);
 }
 .acpmux-plan-usage-link:focus-visible {
-  outline: 1.5px solid var(--agent-text);
-  outline-offset: 1px;
+  outline: var(--cmux-focus-ring-width) solid var(--cmux-focus-ring-color);
+  outline-offset: var(--cmux-hairline);
 }
 .acpmux-plan-usage-link svg:dir(rtl) {
   transform: scaleX(-1);
@@ -106,12 +103,12 @@
   height: var(--ds-space-1);
   margin-top: var(--ds-space-1);
   border: 0;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--agent-text) 14%, transparent);
+  border-radius: var(--ds-radius-control);
+  background: var(--ds-surface-inset);
   overflow: hidden;
 }
 .acpmux-plan-usage-bar::-webkit-progress-bar {
-  background: color-mix(in srgb, var(--agent-text) 14%, transparent);
+  background: var(--ds-surface-inset);
 }
 .acpmux-plan-usage-bar::-webkit-progress-value {
   border-radius: inherit;
@@ -140,7 +137,7 @@
 }
 .acpmux-plan-usage[data-look="compact"] .acpmux-plan-usage-row .acpmux-plan-usage-bar {
   flex: none;
-  width: 72px;
+  width: calc(var(--grid-base) * 18);
   margin-top: 0;
 }
 .acpmux-plan-usage[data-look="compact"] .acpmux-plan-usage-name {
