@@ -98,8 +98,6 @@ Packages/macOS/CmuxUpdater  CmuxUpdaterCoreTests
 Packages/macOS/CmuxUpdater  CmuxUpdaterTestSupport
 cmux-next-ios/CmuxMobileKit  CmuxMobileAuth
 cmux-next-ios/CmuxMobileKit  CmuxMobileAuthTests
-cmux-next-ios/CmuxMobileKit  CmuxMobileDesignCore
-cmux-next-ios/CmuxMobileKit  CmuxMobileDesignCoreTests
 cmux-next-ios/CmuxMobileKit  CmuxMobileModel
 cmux-next-ios/CmuxMobileKit  CmuxMobileModelTests
 cmux-next-ios/CmuxMobileKit  CmuxMobileNotifications
