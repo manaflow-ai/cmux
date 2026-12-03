@@ -33,6 +33,23 @@ flowchart LR
     Session & MacsD & WS & Chiefs --> Words
 ```
 
+## Tab content
+
+A second target in the same package, `CmuxLiveTabContent`, gives the workspace screen what a tab
+shows. It implements the feature's `TabContentProvider` seam over the existing terminal renderer,
+so the shell and the features still never import the old code: the app target passes the provider
+in. Kinds it does not show yet fall through to the stand-in that says so.
+
+```mermaid
+flowchart LR
+    Screen["WorkspaceScreen<br/>(CmuxWorkspacesFeature)"] --> Seam(["TabContentProvider"])
+    Seam --> Live["LiveTabContent<br/>picks by tab kind"]
+    Live --> Term["terminal page, card,<br/>key bar"]
+    Live --> Pending["stand-in<br/>(browser, agent chat)"]
+    Term --> Access["TabContentAccess<br/>tab id → old terminal session"]
+    Access --> Old[("existing terminal renderer<br/>and Mac link")]
+```
+
 ## What each piece does
 
 | File | Job |

@@ -84,6 +84,10 @@ The project is generated: `xcodegen generate` in this directory, then scheme `Cm
 | `-cmux-workspace ws-1` | DEBUG, with `-cmux-open workspace`: which workspace. |
 | `-cmux-grid YES` | DEBUG. A workspace opens on its tab grid. |
 | `-cmux-catalog buttons` | DEBUG, with `-cmux-open catalog`: one section of the design catalog. |
+| `-cmux-drawer YES` | DEBUG. The team drawer is open at launch. |
+| `-cmux-teams 1` | DEBUG, with `-cmux-fixture`: the sample account has that many teams. |
+| `-cmux-email YES` | DEBUG, signed out: the email sheet is open at launch. With `-cmux-email-code ADDRESS`: its code step. |
+| `-cmux-settings account` | DEBUG, with `-cmux-tab settings`: pushes `account` or `teams`. |
 
 Without `-cmux-fixture` the app is live. Sample data is always labelled on screen.
 
@@ -111,3 +115,4 @@ A dev build is tagged: build setting `CMUX_TAG=.mytag` gives it its own bundle i
 | CmuxWorkspacesFeature (list and tab grid) | [docs/workspaces.md](docs/workspaces.md) |
 | CmuxSessionFeature and CmuxSettingsFeature | [docs/session-and-settings.md](docs/session-and-settings.md) |
 | CmuxLiveBridge | [docs/live-bridge.md](docs/live-bridge.md) |
+| The team drawer | [docs/team-drawer.md](docs/team-drawer.md) |

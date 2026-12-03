@@ -48,6 +48,9 @@ stateDiagram-v2
   system's.
 - The tab bar never shrinks on scroll, the Workspaces tab carries the needs-you count, and the tint
   is the neutral accent.
+- **The team drawer sits under the tabs.** `MainTabs` hosts it (`TeamDrawer/`): the menu button on
+  each root opens it, as does a swipe from the left edge. Its content is a small screen of its own
+  ([team-drawer.md](team-drawer.md)).
 - **One value decides the tab bar.** A route says whether its page takes the whole screen
   (`Route.hidesTabBar`: a conversation, a workspace). `TabBarVisibility`, applied outside each
   tab's stack, sets that value on SwiftUI and on the tab bar controller, because SwiftUI alone
