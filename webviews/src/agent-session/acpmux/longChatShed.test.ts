@@ -295,12 +295,16 @@ test("a shed while the view's oldest drawn row is a fold the client holds under 
   // The view's top row is a closed turn's fold (turns.ts `WORKED`), named by an id the client never made, over a
   // real row older than where the count alone cuts. A shed must keep from it, not cut by the count as with none named.
   let kept: { id: string; at: number } | undefined;
-  let shedWhileKept = false;
+  const shed = (pane: Pane) => (pane.events[0]?.seq ?? 1) > 1;
   const chat = await streamed(endedTurns, 12_000, (keepFrom, pane, snapshot) => {
-    if (kept) {
-      shedWhileKept = (pane.events[0]?.seq ?? 1) > 1;
-      return shedWhileKept;
-    }
+    // With a row named, a turn's end sheds once the view draws its fold, or `FOLD_SHED_MS` after it when the
+    // view's top row does not change (direct.ts `shedAfterFold`): stop at a shed that is due, then wait it out.
+    // Streaming on raced that timer: a fast runner streamed every record before it fired.
+    if (kept)
+      return (
+        shed(pane) ||
+        (pane.events.length > HELD_RECORDS && (pane as unknown as { foldShed?: unknown }).foldShed !== undefined)
+      );
     if (pane.events.length < HELD_RECORDS - 100) return false;
     const below = pane.events[pane.events.length - HELD_KEPT - HELD_KEPT / 5]!.at;
     const row = snapshot.rows.find((candidate) => Number(candidate.at) >= below && candidate.kind === "user");
@@ -309,6 +313,8 @@ test("a shed while the view's oldest drawn row is a fold the client holds under 
     keepFrom(`worked-${kept.id}`, kept.at);
     return false;
   });
+  const shedWhileKept = await settle(() => shed(chat.pane), 5_000);
+  chat.flush();
   try {
     expect(kept, "a row to keep from").toBeDefined();
     expect(shedWhileKept, "the chat shed while the fold was named").toBe(true);
