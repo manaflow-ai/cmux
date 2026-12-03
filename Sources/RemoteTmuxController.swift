@@ -241,12 +241,18 @@ final class RemoteTmuxController {
             return sshArgv
         }
 
+        // The preflight checks for cancellation inside each ssh command, not after its last one
+        // drains, and the deadline can land there. Its caller has already been told the attach
+        // failed, so nothing may be launched or replaced from here on.
+        try Task.checkCancellation()
         let connection = try attach(
             host: host,
             sessionName: sessionName,
             createIfMissing: createIfMissing
         )
-        guard await connection.waitUntilConnected() else {
+        // A cancelled wait answers false, but control mode can win that race. A connection the
+        // caller no longer expects must not stay cached and mirroring either.
+        guard await connection.waitUntilConnected(), !Task.isCancelled else {
             stopCachedConnectionIfCurrent(connection, host: host, sessionName: sessionName)
             try Task.checkCancellation()
             throw RemoteTmuxError.unreachable("tmux control stream ended before attach for \(host.destination)")
