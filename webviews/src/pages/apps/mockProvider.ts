@@ -98,7 +98,6 @@ export class MockAppsProvider implements PageClient {
           tagline: detail.tagline,
           contributes: detail.contributes,
           deploy: detail.deploy ?? null,
-          scopes_digest: detail.scopes_digest,
         };
         return wire as R;
       }
@@ -316,6 +315,7 @@ export class MockAppsProvider implements PageClient {
       }),
       new_tab: detail.new_tab === true,
       shelf: detail.shelf ?? "store",
+      ...(detail.scopes_digest && { scopes_digest: detail.scopes_digest }),
       install: installed
         ? {
             installed: true,
