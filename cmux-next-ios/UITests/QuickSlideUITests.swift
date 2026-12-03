@@ -76,9 +76,11 @@ final class QuickSlideUITests: XCTestCase {
         pause(1.0)
         let count = 13
         let s = strip.frame
-        let center: (Int) -> CGFloat = mode == "dock"
-            ? { i in 16 + (CGFloat(i) + 0.5) * (app.frame.width - 32) / CGFloat(count) }
-            : { i in s.minX + 10 + (CGFloat(i) + 0.5) * (s.width - 20) / CGFloat(count) }
+        // The dock's track spans the screen 16 points in from each edge; the scrubber spans the strip.
+        let trackStart: CGFloat = mode == "dock" ? 16 : s.minX + 10
+        let trackWidth: CGFloat = mode == "dock" ? app.frame.width - 32 : s.width - 20
+        let cell: CGFloat = trackWidth / CGFloat(count)
+        let center = { (i: Int) -> CGFloat in trackStart + (CGFloat(i) + 0.5) * cell }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let at = { (x: CGFloat) in origin.withOffset(CGVector(dx: x, dy: s.midY)) }
         var marks: [String: Double] = ["start": Date().timeIntervalSince1970]
@@ -153,18 +155,21 @@ final class QuickSlideUITests: XCTestCase {
         switch mode {
         case "rail":
             let rail = app.descendants(matching: .any)["tabs.quickSlide"].frame
-            let center = { (i: Int) in rail.minY + 8 + (CGFloat(i) + 0.5) * (rail.height - 16) / CGFloat(count) }
+            let cell: CGFloat = (rail.height - 16) / CGFloat(count)
+            let center = { (i: Int) -> CGFloat in rail.minY + 8 + (CGFloat(i) + 0.5) * cell }
             hold(name, press: 0.1)
             at(rail.midX, center(from)).press(forDuration: 0.1, thenDragTo: at(rail.midX, center(index)),
                                                withVelocity: 500, thenHoldForDuration: 1.0)
         case "scrub":
-            let center = { (i: Int) in strip.minX + 10 + (CGFloat(i) + 0.5) * (strip.width - 20) / CGFloat(count) }
+            let cell: CGFloat = (strip.width - 20) / CGFloat(count)
+            let center = { (i: Int) -> CGFloat in strip.minX + 10 + (CGFloat(i) + 0.5) * cell }
             hold(name, press: 0.7)
             at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
                                                   withVelocity: 400, thenHoldForDuration: 1.0)
         case "dock":
             // The dock's track runs across the screen, 16 points in from each edge.
-            let center = { (i: Int) in 16 + (CGFloat(i) + 0.5) * (app.frame.width - 32) / CGFloat(count) }
+            let cell: CGFloat = (app.frame.width - 32) / CGFloat(count)
+            let center = { (i: Int) -> CGFloat in 16 + (CGFloat(i) + 0.5) * cell }
             hold(name, press: 0.7)
             at(app.frame.midX, strip.midY).press(forDuration: 0.7, thenDragTo: at(center(index), strip.midY),
                                                   withVelocity: 400, thenHoldForDuration: 1.0)
