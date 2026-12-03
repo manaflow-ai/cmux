@@ -296,7 +296,8 @@ export default componentEntry<StageProps>({
             stepIndex: 3,
             canCancel: false,
             canRetry: true,
-            reason: "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is in the middle of a turn",
+            reason:
+              "Couldn't move the chat. acpmux refused the request: transfer.busy: the chat is in the middle of a turn",
             failure: { cause: "refused", code: "transfer.busy", said: "the chat is in the middle of a turn" },
           },
         },
