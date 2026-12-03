@@ -503,6 +503,17 @@ def machine_failures(failures: list[dict]) -> str | None:
         if not isinstance(run_id, int):
             return None
         try:
+            jobs = json.loads(output(
+                "gh", "run", "view", str(run_id), "--repo", REPO, "--json", "jobs",
+                timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,
+            )).get("jobs", [])
+            early = machine_failure.pre_test_reason(jobs)
+            if early is not None:
+                reasons.append(early)
+                continue
+        except (subprocess.SubprocessError, OSError, ValueError):
+            pass  # fall through to the log signatures
+        try:
             log = output(
                 "gh", "run", "view", str(run_id), "--repo", REPO, "--log-failed",
                 timeout=PRIOR_ATTEMPT_TIMEOUT_SECONDS,

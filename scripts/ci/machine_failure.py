@@ -54,3 +54,23 @@ def reason(log: str) -> str | None:
         if any(signature.casefold() in line for line in folded):
             return explanation
     return None
+
+
+# Jobs that run before any compile or test. A run whose only failed jobs are
+# these never asked the tests anything (run 46893653590, 2026-12-02: the
+# resolve-ref job failed at "Resolve requested revision"; the dispatcher then
+# refused every retry of that selector as "already failed").
+PRE_TEST_JOBS = ("resolve-ref",)
+
+
+def pre_test_reason(jobs: list[dict]) -> str | None:
+    """Why a run never reached its tests, from its jobs' names and conclusions.
+
+    None unless at least one job failed and every failed job is a pre-test job.
+    """
+    failed = [job for job in jobs if job.get("conclusion") == "failure"]
+    if not failed:
+        return None
+    if all(str(job.get("name", "")).startswith(PRE_TEST_JOBS) for job in failed):
+        return "the run failed before any test started (" + ", ".join(sorted({str(j.get("name")) for j in failed}))+ ")"
+    return None
