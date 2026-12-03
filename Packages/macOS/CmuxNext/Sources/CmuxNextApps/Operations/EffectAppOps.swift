@@ -47,13 +47,13 @@ public nonisolated struct EffectAppOps: AppHostCapabilityHandler {
     let clock: @MainActor @Sendable () -> CFTimeInterval
     let governor: EffectGovernor
 
-    /// `motionAllows` and `clock` are for tests: the motion settings and the render server's time.
+    /// `motionAllows` and `clock` are for tests (nil: the motion settings and the render server's time).
     public init(sparks: @escaping SparksTarget, shake: @escaping ShakeTarget,
-                motionAllows: @escaping MotionAllows = { !Motion.reduceMotion && Motion.appScenes.animatesLoops },
+                motionAllows: MotionAllows? = nil,
                 clock: @escaping @MainActor @Sendable () -> CFTimeInterval = { CACurrentMediaTime() }) {
         sparksTarget = sparks
         shakeTarget = shake
-        self.motionAllows = motionAllows
+        self.motionAllows = motionAllows ?? { !Motion.reduceMotion && Motion.appScenes.animatesLoops }
         self.clock = clock
         governor = EffectGovernor()
     }
