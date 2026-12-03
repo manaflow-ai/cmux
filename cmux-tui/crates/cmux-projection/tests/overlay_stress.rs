@@ -792,7 +792,15 @@ fn one_directory_under_racing_creates_renames_and_deletes() {
                     overlay.explain(attr.ino, &format!("shared/{name}"))
                 )
             });
-            assert_eq!(by_ino.kind, attr.kind);
+            assert_eq!(
+                by_ino.kind,
+                attr.kind,
+                "{name}: lookup says {:?}, getattr of ino {} says {:?}; tables: {}",
+                attr.kind,
+                attr.ino,
+                by_ino.kind,
+                overlay.explain(attr.ino, &format!("shared/{name}"))
+            );
             out.insert(name.clone(), (attr.kind, attr.size));
         }
         assert_eq!(out.len(), listed.len(), "a name listed twice");
