@@ -27,9 +27,11 @@ public final class CloudAutoSignals {
     /// One Auto chat as the rule reads it.
     public struct Chat: Encodable, Sendable {
         public var at: String, movedByAuto: Bool, turnRunning: Bool, turnMs: UInt64, queued: Int, idleMs: UInt64, moving: Bool
-        public init(at: String, movedByAuto: Bool, turnRunning: Bool, turnMs: UInt64, queued: Int, idleMs: UInt64, moving: Bool) {
+        /// Its agent runs on this Mac only: Rust's Auto rule never moves it to Cloud.
+        public var staysLocal: Bool
+        public init(at: String, movedByAuto: Bool, turnRunning: Bool, turnMs: UInt64, queued: Int, idleMs: UInt64, moving: Bool, staysLocal: Bool = false) {
             self.at = at; self.movedByAuto = movedByAuto; self.turnRunning = turnRunning; self.turnMs = turnMs
-            self.queued = queued; self.idleMs = idleMs; self.moving = moving
+            self.queued = queued; self.idleMs = idleMs; self.moving = moving; self.staysLocal = staysLocal
         }
     }
 

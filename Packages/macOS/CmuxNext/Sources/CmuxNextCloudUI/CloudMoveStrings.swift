@@ -178,6 +178,10 @@ public struct CloudMoveStrings {
                               table: "Cloud", bundle: .localizedModule), machine, detail)
     }
     /// The move can read the chosen connection, but cannot carry it to the machine.
+    /// Move to Cloud or a Cloud start of an Antigravity chat (`CloudMoveCore.staysLocal`), before any machine step.
+    public static var staysOnMac: String {
+        String(localized: "cloud.move.staysOnMac", defaultValue: "Antigravity chats stay on your Mac.", table: "Cloud", bundle: .localizedModule)
+    }
     package static var loginUnsupported: String {
         String(localized: "cloud.move.loginUnsupported",
                defaultValue: "This chat stays on your Mac because Move to Cloud can't carry its model connection. Choose a connection Cloud can carry to move it.",

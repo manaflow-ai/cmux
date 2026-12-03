@@ -7,9 +7,12 @@ public struct CloudPlaceChat: Sendable {
     public var id: String, session: String, title: String, onCloud: Bool, turnRunning: Bool, turnStartedAtMs: Double?, moving: Bool
     /// The prompts waiting behind its turn, as acpmux counts them (the summary's `queued`); 0 from an acpmux that names none.
     public var queued: Int
-    public init(id: String, session: String, title: String = "", onCloud: Bool, turnRunning: Bool, turnStartedAtMs: Double?, moving: Bool, queued: Int = 0) {
+    /// The chat's agent: one that stays on this Mac (`CloudMoveCore.staysLocal`) is never moved to Cloud by Evacuate or Auto.
+    public var harness: String?
+    public init(id: String, session: String, title: String = "", onCloud: Bool, turnRunning: Bool, turnStartedAtMs: Double?, moving: Bool, queued: Int = 0,
+                harness: String? = nil) {
         self.id = id; self.session = session; self.title = title; self.onCloud = onCloud; self.turnRunning = turnRunning
-        self.turnStartedAtMs = turnStartedAtMs; self.moving = moving; self.queued = queued
+        self.turnStartedAtMs = turnStartedAtMs; self.moving = moving; self.queued = queued; self.harness = harness
     }
 }
 
@@ -183,7 +186,7 @@ public final class CloudPlaceDriver {
         place.evacuateJSON(canBringBack: place.canBringBack(among: host?.placeCloudSessions() ?? []).count)
     }
 
-    struct BulkItem: Encodable { var session: String, at: String, started: Bool, turnRunning: Bool, moving: Bool }
+    struct BulkItem: Encodable { var session: String, at: String, started: Bool, turnRunning: Bool, moving: Bool, harness: String? }
     struct BulkRequest: Encodable { var chats: [BulkItem], selected: [String]?, direction: String }
     struct BulkPlan: Decodable { var moves: [String], parallel: Int }
 
@@ -191,7 +194,8 @@ public final class CloudPlaceDriver {
         // One run at a time: a second would replace the first's progress and Cancel would stop only its own moves.
         if place.evacuationRunning { return .bulkRunning }
         let all = host?.placeChats() ?? []
-        let request = BulkRequest(chats: all.map { BulkItem(session: $0.session, at: $0.onCloud ? "cloud" : "local", started: true, turnRunning: $0.turnRunning, moving: $0.moving) },
+        let request = BulkRequest(chats: all.map { BulkItem(session: $0.session, at: $0.onCloud ? "cloud" : "local", started: true, turnRunning: $0.turnRunning, moving: $0.moving,
+                                                                     harness: $0.harness) },
                                   selected: named, direction: toCloud ? "toCloud" : "toLocal")
         guard let plan = planBulk(request) else { return nil }
         let queue = plan.moves.compactMap { session in all.first { $0.session == session } }
@@ -343,7 +347,8 @@ public final class CloudPlaceDriver {
             let ask = CloudAutoSignals.Chat(at: chat.onCloud ? "cloud" : "local", movedByAuto: place.autoMoved.contains(chat.session),
                                             turnRunning: chat.turnRunning, turnMs: turnMs, queued: chat.queued,
                                             idleMs: chat.turnRunning ? 0 : ended.map { nowMs &- $0 } ?? own.idleMs ?? 0,
-                                            moving: chat.moving || place.isMoving(chat.session))
+                                            moving: chat.moving || place.isMoving(chat.session),
+                                            staysLocal: CloudMoveCore().staysLocal(harness: chat.harness))
             guard let answer = signals.decide(ask, session: chat.session, nowMs: nowMs, own: own, verdict: verdict) else { continue }
             if let line = answer.shadowLine { host.placeShadow(line) }
             switch answer.action {

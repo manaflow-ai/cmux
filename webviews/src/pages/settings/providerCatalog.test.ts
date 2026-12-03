@@ -59,6 +59,13 @@ test("subscription families resolve to their Cloud provider", () => {
   expect(cloudProviderForFamily("cursor-agent")).toBeUndefined();
 });
 
+test("Antigravity chats run on your own Mac only: no Cloud provider, still a local sign-in", () => {
+  expect(cloudProviderForFamily("antigravity")).toBeUndefined();
+  expect(canAddProvider(providerById("antigravity")!, true)).toBe(false);
+  expect(providerById("antigravity")?.cloud).toBe(false);
+  expect(providerById("antigravity-login")?.cloud).toBe(false);
+});
+
 test("Cloud Connect only offers launchable keys and plans", () => {
   const offers = (id: string, cloud: boolean) => canAddProvider(providerById(id)!, cloud);
   // Capy.ai's model providers launch in Cloud too (#69330); a custom endpoint and a local server stay on this Mac.

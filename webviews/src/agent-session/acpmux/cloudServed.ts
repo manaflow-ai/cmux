@@ -24,8 +24,18 @@ export function cloudPickerFamily(served: CloudServed | undefined, harness: stri
   );
 }
 
+/// Agents whose chats run on the person's own Mac only (cloud-start-core `moves::place::stays_local`): Cloud never
+/// offers them, whatever the host advertises.
+const LOCAL_ONLY_HARNESSES: readonly string[] = ["antigravity"];
+
+export function cloudStaysLocal(harness: string): boolean {
+  const id = harness.toLowerCase();
+  return LOCAL_ONLY_HARNESSES.some((agent) => id === agent || id.startsWith(agent + "-") || id.startsWith(agent + ":"));
+}
+
 export function cloudPickerState(served: CloudServed | undefined, harness: string) {
   if (!served) return undefined;
+  if (cloudStaysLocal(harness)) return "unsupported";
   if (served.servedHarnesses?.includes(harness)) return "ready";
   if (served.pendingHarnesses?.includes(harness)) return "pending";
   if (served.unavailableEndpointHarnesses?.includes(harness)) return "unsupported";
@@ -38,7 +48,7 @@ export function cloudPickerState(served: CloudServed | undefined, harness: strin
 }
 
 /// The families whose Cloud start the host answers with Set up Cloud (`cloud_setup_required`, CloudSetup.setupFamilies).
-const SETUP_FAMILIES: ReadonlySet<string> = new Set(["claude", "codex", "antigravity", "gemini", "grok"]);
+const SETUP_FAMILIES: ReadonlySet<string> = new Set(["claude", "codex", "gemini", "grok"]);
 
 /// Why a Cloud start on `start`'s agent cannot run now, from the same readiness the picker draws (`cloudPickerState`):
 /// the Set up Cloud card's need when its family has no connection serving Cloud, else undefined (ready, pending, or

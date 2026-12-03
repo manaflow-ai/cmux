@@ -814,6 +814,17 @@ pub(crate) fn respond(operation: &[u8], request: &[u8]) -> Result<Vec<u8>, i32> 
             let (flow, next) = place::reduce(request.flow, request.event);
             json!({ "flow": flow, "next": next })
         }
+        // Whether a chat on this agent runs on the person's own Mac only (`place::stays_local`):
+        // Move to Cloud and a Cloud start refuse it before any machine step.
+        b"cloud_move_stays_local" => {
+            #[derive(Deserialize)]
+            struct Request {
+                #[serde(default)]
+                harness: Option<String>,
+            }
+            let request: Request = read(request)?;
+            json!({ "staysLocal": place::stays_local(request.harness.as_deref()) })
+        }
         b"cloud_move_place_view" => {
             #[derive(Deserialize)]
             #[serde(rename_all = "camelCase")]

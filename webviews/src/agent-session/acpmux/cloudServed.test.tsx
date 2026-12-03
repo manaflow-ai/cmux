@@ -237,3 +237,14 @@ test("the host's endpoint support is exact and overrides family prefixes", () =>
   expect(cloudPickerState(served, "claude-local")).toBe("unsupported");
   expect(cloudPickerState(served, "claude")).toBe("ready");
 });
+
+test("an Antigravity chat is never a Cloud choice, even when the host advertises it", () => {
+  const served: CloudServed = {
+    runnableFamilies: ["claude", "antigravity"],
+    servedHarnesses: ["antigravity"],
+    families: { claude: true, antigravity: true },
+  };
+  expect(cloudPickerState(served, "antigravity")).toBe("unsupported");
+  expect(cloudPickerState(served, "Antigravity:gemini-4-neon")).toBe("unsupported");
+  expect(cloudPickerState(served, "claude")).toBe("ready");
+});

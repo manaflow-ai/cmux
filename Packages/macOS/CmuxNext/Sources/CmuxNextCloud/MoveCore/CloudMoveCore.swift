@@ -39,6 +39,15 @@ public nonisolated struct CloudMoveCore: Sendable {
         return call("rereads_record", Request(running: running, answeredAgoMs: ms.map { max(0, $0) }), as: Reply.self)?.rereads ?? true
     }
 
+    /// Whether a chat on `harness` runs on this Mac only (`moves::place::stays_local`): Move to Cloud, a Cloud
+    /// start, Auto and Evacuate leave it here. An FFI that does not answer keeps Antigravity here, as Rust does.
+    public func staysLocal(harness: String?) -> Bool {
+        struct Request: Encodable { var harness: String? }
+        struct Reply: Decodable { var staysLocal: Bool }
+        return call("stays_local", Request(harness: harness), as: Reply.self)?.staysLocal
+            ?? (harness?.lowercased().hasPrefix("antigravity") ?? false)
+    }
+
     /// Whether an answer is the machine's older daemon refusing it (`machine_outdated`, not `side` `source`).
     public func updatesBeforeCopyingAgain(ok: Bool, errorCode: String?, side: String?) -> Bool {
         struct Request: Encodable { var ok: Bool, errorCode: String?, side: String? }

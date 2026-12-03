@@ -59,12 +59,15 @@ public final class CloudPlaceFlows {
         public var branch: String?
         /// Nil when the app has no reader for it: the key is left out, never sent as 0.
         public var dirtyFiles: Int?
+        /// The chat's agent: the reducer ends a move to Cloud of one that stays on this Mac (`stays_local`) at preflight.
+        public var harness: String?
 
         var json: [String: Any] {
             var cargo: [String: Any] = ["turnRunning": turnRunning, "continuesTurn": continuesTurn, "hasDraft": hasDraft]
             if let queued { cargo["queued"] = queued }
             if let dirtyFiles { cargo["dirtyFiles"] = dirtyFiles }
             if let branch { cargo["branch"] = branch }
+            if let harness { cargo["harness"] = harness }
             return cargo
         }
     }

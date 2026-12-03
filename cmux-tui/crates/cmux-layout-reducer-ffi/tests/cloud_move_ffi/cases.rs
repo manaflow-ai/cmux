@@ -826,3 +826,13 @@ fn the_bridging_steps_of_a_moved_chat_answer_over_the_channel() {
     assert_eq!(waiting["steps"][1]["step"], "workingSet");
     assert_eq!(waiting["steps"][1]["progress"], "waiting");
 }
+
+#[test]
+fn an_antigravity_chat_stays_on_this_mac() {
+    assert_eq!(
+        ok(c"cloud_move_stays_local", json!({"harness": "antigravity"}))["staysLocal"],
+        true
+    );
+    assert_eq!(ok(c"cloud_move_stays_local", json!({"harness": "claude"}))["staysLocal"], false);
+    assert_eq!(ok(c"cloud_move_stays_local", json!({}))["staysLocal"], false);
+}

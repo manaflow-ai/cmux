@@ -115,7 +115,6 @@ test.each([
   ["claude", "claude"],
   ["codex", "chatgpt"],
   ["gemini", "gemini"],
-  ["antigravity", "antigravity"],
   ["grok", "xai"],
   ["grok-build", "xai"],
 ])("picker Connect for %s opens and focuses %s in Cloud models", async (family, provider) => {
@@ -747,7 +746,6 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   const all = choices();
   for (const id of [
     "anthropic",
-    "antigravity",
     "chatgpt",
     "claude",
     "copilot",
@@ -763,6 +761,8 @@ test("Cloud Connect offers subscriptions, API keys, coding plans, gateways, and 
   ]) {
     expect(all).toContain(id);
   }
+  // Antigravity chats run on your own Mac only: Cloud never offers it.
+  expect(all).not.toContain("antigravity");
   expect(document.querySelector('[data-models-choice="endpoint"]')).not.toBeNull();
   const search = document.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   for (const [query, expected] of [

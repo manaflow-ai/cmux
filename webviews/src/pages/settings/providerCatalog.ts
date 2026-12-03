@@ -213,7 +213,8 @@ export const providerCatalog: readonly CatalogProvider[] = [
     docsUrl: "https://antigravity.google/docs/ide/extensions/acp",
     mark: { agent: "antigravity" },
     families: ["antigravity"],
-    cloud: true,
+    // Antigravity chats run on your own Mac only: no Cloud choice (acpmux `serves_cloud`, cloud-start-core `stays_local`).
+    cloud: false,
   },
   {
     id: "gemini",
@@ -786,7 +787,6 @@ export function providerForFamily(family: string): CatalogProvider | undefined {
 
 export function cloudProviderForFamily(family: string): string | undefined {
   if (family === "codex") return "chatgpt";
-  if (family === "antigravity") return "antigravity";
   if (family === "gemini") return "gemini";
   if (["grok", "grok-cli", "grok-build"].includes(family)) return "xai";
   const provider = providerForFamily(family);

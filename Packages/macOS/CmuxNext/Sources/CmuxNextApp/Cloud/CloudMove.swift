@@ -64,6 +64,7 @@ struct CloudMove {
 
     private static func refusal(_ tab: TabModel, _ services: AppServices) -> String? {
         guard let record = tab.agentSession else { return CloudMoveStrings.notAChat }
+        if CloudMoveCore().staysLocal(harness: record.harness) { return CloudMoveStrings.staysOnMac }
         guard services.machines.daemon(forTab: tab).isLocal, !record.host.hasPrefix(ChiefHomeAcpmux.hostPrefix),
               !record.host.hasPrefix(MachineRegistry.registryHostPrefix) else { return CloudMoveStrings.alreadyRemote }
         return session(tab, services) == nil ? CloudMoveStrings.noSession : nil

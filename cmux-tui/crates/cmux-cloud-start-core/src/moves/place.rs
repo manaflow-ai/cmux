@@ -134,6 +134,26 @@ impl Step {
 /// RFD 0058's budget for both moves, start to first reply at the new place: p95 10 s.
 pub const BUDGET_MS: u64 = 10_000;
 
+/// The reason a move, Auto or Evacuate gives for a chat whose agent runs on the person's own Mac only
+/// ([`stays_local`]); the app says it as "Antigravity chats stay on your Mac".
+pub const STAYS_LOCAL: &str = "staysLocal";
+
+/// The agents whose chats run on the person's own Mac only: no Cloud start, Move to Cloud, Auto or
+/// Evacuate takes one. Antigravity chats run on your own Mac only.
+const LOCAL_ONLY_AGENTS: &[&str] = &["antigravity"];
+
+/// Whether a chat on `harness` (the picker's agent id, any case, with or without a `-`/`:` suffix)
+/// stays on the person's own Mac.
+pub fn stays_local(harness: Option<&str>) -> bool {
+    let Some(harness) = harness.map(|h| h.trim().to_ascii_lowercase()) else { return false };
+    LOCAL_ONLY_AGENTS.iter().any(|agent| {
+        harness == *agent
+            || harness
+                .strip_prefix(agent)
+                .is_some_and(|rest| rest.starts_with('-') || rest.starts_with(':'))
+    })
+}
+
 /// What the chat carries, as the app reads it before the move starts.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -151,6 +171,9 @@ pub struct Cargo {
     pub branch: Option<String>,
     /// Files with uncommitted changes (tracked and untracked), when the folder is a git checkout.
     pub dirty_files: u32,
+    /// The chat's agent (`claude`, `codex`, `antigravity`, …), when the app knows it. A move to
+    /// Cloud of one that [`stays_local`] ends at `preflight`, before any machine step.
+    pub harness: Option<String>,
 }
 
 /// How one thing travels.
@@ -301,8 +324,9 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
         (
             None | Some(Flow { outcome: Some(_), .. }),
             Event::Begin { session, direction, trigger, from, to, cargo, at_ms },
-        ) => (
-            Some(Flow {
+        ) => {
+            let refused = direction == Direction::ToCloud && stays_local(cargo.harness.as_deref());
+            let flow = Flow {
                 session,
                 direction,
                 trigger,
@@ -315,10 +339,14 @@ pub fn reduce(flow: Option<Flow>, event: Event) -> (Option<Flow>, Next) {
                 done: Vec::new(),
                 phases: Vec::new(),
                 cancel_asked: false,
-                outcome: None,
-            }),
-            Next::Go,
-        ),
+                outcome: refused.then(|| Outcome::Failed {
+                    step: Step::Preflight,
+                    reason: STAYS_LOCAL.into(),
+                    at_ms,
+                }),
+            };
+            (Some(flow), if refused { Next::Stop } else { Next::Go })
+        }
         (Some(flow), _) if flow.outcome.is_some() => (Some(flow), Next::Ignore),
         (None, _) => (None, Next::Ignore),
         // A second begin while one runs: the running move stays.
@@ -553,6 +581,8 @@ pub struct ChatState {
     pub idle_ms: u64,
     /// A move of it is running.
     pub moving: bool,
+    /// Its agent runs on the person's own Mac only ([`stays_local`]): Auto never moves it to Cloud.
+    pub stays_local: bool,
 }
 
 /// The Auto rule's thresholds.
@@ -609,7 +639,7 @@ pub fn pressure(signals: &Signals) -> Option<AutoReason> {
 /// minutes; it comes back when the person is here, this computer is fine and the chat is idle.
 /// An idle chat never moves: pausing loses it nothing.
 pub fn auto(mode: Mode, chat: &ChatState, signals: &Signals) -> AutoDecision {
-    if mode != Mode::Auto || chat.moving {
+    if mode != Mode::Auto || chat.moving || (chat.stays_local && chat.at == At::Local) {
         return AutoDecision::Stay;
     }
     let has_work = chat.turn_running || chat.queued > 0;
@@ -654,13 +684,15 @@ pub struct EvacuateChat {
     pub started: bool,
     pub turn_running: bool,
     pub moving: bool,
+    /// The chat's agent, when the app knows it: one that [`stays_local`] is skipped going to Cloud.
+    pub harness: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Skipped {
     pub session: String,
-    /// `alreadyCloud`, `alreadyLocal`, `notStarted`, `moving`.
+    /// `alreadyCloud`, `alreadyLocal`, `notStarted`, `moving`, `staysLocal` ([`STAYS_LOCAL`]).
     pub reason: &'static str,
 }
 
@@ -703,6 +735,8 @@ pub fn evacuate_toward(
             Some("alreadyCloud")
         } else if direction == Direction::ToLocal && chat.at != At::Cloud {
             Some("alreadyLocal")
+        } else if direction == Direction::ToCloud && stays_local(chat.harness.as_deref()) {
+            Some(STAYS_LOCAL)
         } else if direction == Direction::ToCloud && !chat.started {
             Some("notStarted")
         } else {

@@ -200,6 +200,7 @@ extension CloudPlaceFlows.Cargo {
         // Both moves run the agent move with a FrozenSync, which carries a running turn to where it lands; no turn, no carry.
         cargo.continuesTurn = cargo.turnRunning
         cargo.branch = tab.gitBranch
+        cargo.harness = tab.agentSession?.harness
         let tabs = services.agentTabs
         cargo.hasDraft = tabs.unsentDrafts.hasDraft(tabs.resolve(tab.id), machine: tabs.daemonListing(tab)?.machineID)
         if let ref = tab.agentSession, let queued = AgentTurnStateStore.shared.detail(for: ref)?.queued, queued > 0 { cargo.queued = queued }
@@ -234,7 +235,7 @@ extension AppServices: CloudPlaceHost {
                     found.append(CloudPlaceChat(id: tab.id, session: session, title: tab.titleText, onCloud: onCloud, turnRunning: CloudPlaceFlows.Cargo.read(tab: tab, session: session, services: self).turnRunning,
                                                 turnStartedAtMs: AgentTurnStateStore.shared.detail(for: record)?.turnStartedAtMs.map(Double.init),
                                                 moving: cloud.place.isMoving(session) || cloud.movingBack.contains(tab.id),
-                                                queued: AgentTurnStateStore.shared.detail(for: record)?.queued ?? 0))
+                                                queued: AgentTurnStateStore.shared.detail(for: record)?.queued ?? 0, harness: record.harness))
                 }
             }
         }
