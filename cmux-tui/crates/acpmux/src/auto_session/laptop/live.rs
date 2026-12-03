@@ -322,6 +322,6 @@ fn make_private_dir(dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(all(test, unix, acpmux_tests_rest))]
+#[cfg(all(test, acpmux_tests_rest, unix))]
 #[path = "live_tests.rs"]
 mod tests;
