@@ -110,10 +110,6 @@ final class CEFInTreeHosting {
 
     /// Whether the page is in the tree now.
     var isInTree: Bool { page != nil }
-    /// Whether in-tree hosting owns the page window: from its creation (no layer hosting for it), through a refused
-    /// first attach and its armed retry, until it falls back to layer hosting or the page leaves (``isInTree``: only
-    /// once attached).
-    var ownsPage: Bool { calls != nil }
 
     /// Whether in-tree hosting owns the page window: from ``pageWindowCreated(browser:calls:)`` (before its request
     /// runs, and through a refusal's retry) until a fallback or ``stop()``. The fork never orders an owned page window
