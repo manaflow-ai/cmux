@@ -369,7 +369,7 @@ import UIKit
 
     /// Review r2 of #73143, finding 6: an older page lands above a reader scrolled up while a turn
     /// streams below them. The layout's own correction and PagedList's anchor both run then.
-    @Test func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads() async throws {
+    @Test(arguments: 0 ..< 30) func anOlderPageWhileATurnStreamsBelowMovesNothingTheReaderReads(_ run: Int) async throws {
         let transcript = try await transcript(turns: 30 ..< 90, earlier: true)
         defer { transcript.window.isHidden = true }
         let list = transcript.controller.transcriptList
