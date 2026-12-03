@@ -45,7 +45,7 @@ public final class LiveWorkspaceCreationBackend: WorkspaceCreationBackend {
     }
 
     public func canCreate(on macID: String) -> Bool {
-        link.target?.macID == macID && link.phase.isConnected && sync.daemon != nil && sync.macID == macID
+        link.target?.macID == macID && link.phase.isConnected && sync.isBound && sync.macID == macID
     }
 
     /// Whether this Mac can start an agent chat: its acpmux hub is attached and either ready or
