@@ -13,7 +13,7 @@ enum SidebarWorkspacePins {
             _ = bridge?.services.registry.perform("palette.toggleWorkspacePin", invocation: invocation)
         }
         bridge.model.workspacePin = (isPinned: { [weak bridge] id in
-            bridge.flatMap { b in b.services.workspace(id: id.rawValue).map { PinCommands(context: AppActionContext(services: b.services)).isWorkspacePinned($0) } } ?? false
+            bridge.flatMap { b in b.services.workspace(id: id.rawValue).map { PinCommands(context: AppActionContext(services: b.services)).isWorkspacePinned($0) } }
         }, toggle: { run($0, nil) })
         bridge.model.workspaceSetPinned = { run($0, $1) }
     }

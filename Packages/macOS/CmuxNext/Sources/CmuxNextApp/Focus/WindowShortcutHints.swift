@@ -19,6 +19,7 @@ final class WindowShortcutHints {
     private var held: NSEvent.ModifierFlags?
     private var scrollMonitor: Any?
     private var scrollRefresh: Task<Void, Never>?
+    private var warmedHold = false
 
     init(controller: WindowController) {
         self.controller = controller
@@ -46,6 +47,7 @@ final class WindowShortcutHints {
         guard let controller else { return }
         overlay.frame = controller.root.bounds
         overlay.hints = held.map(hints(held:)) ?? []
+        if held == nil { warmedHold = false } else if !warmedHold, !overlay.hints.isEmpty { warmedHold = true; controller.prewarm.digitHold(targets: overlay.hints.compactMap(\.target)) } // once per hold
     }
 
     /// Content scrolled while chips show: re-place them once the scrolled view has taken the event
@@ -107,7 +109,7 @@ final class WindowShortcutHints {
                 guard index < 8 || index == order.count - 1 else { continue }
                 let digit = index == order.count - 1 && index >= 8 ? 9 : index + 1
                 guard digit <= 9, let text = label("selectSurfaceByNumber", digit: digit) else { continue }
-                hints.append(.init(text: text, rect: root.convert(rect, from: strip)))
+                hints.append(.init(text: text, rect: root.convert(rect, from: strip), target: "tab:\(id.rawValue)"))
             }
         }
         // Pane navigation: each pane of the focused screen shows its Focus Pane 1…9 key and the key of

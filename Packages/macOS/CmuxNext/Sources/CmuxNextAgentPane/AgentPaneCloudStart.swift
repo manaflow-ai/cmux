@@ -50,6 +50,9 @@ public nonisolated struct AgentPaneCloudStart: Sendable, Equatable {
     public var size: CloudChatSize?
     /// The bytes the folder's copy sends, as the start's preflight counted them; nil when not counted.
     public var folderBytes: Int64?
+    /// The size a projected folder's whole listing and reads want (``sized(_:local:footprintAllowed:)``), within the
+    /// plan: its machine's create asks at least its vCPUs and memory. Nil: none past the chat size.
+    public var footprint: CloudChatSize?
     /// The largest size the account's plan gives, as the page read it (`cloudMachine.list` `plan.max_size`); nil: not known.
     public var planMax: CloudChatSize?
     /// Native Send authorization reserved before waiting for the speculative lease.

@@ -1001,7 +1001,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                 PACKAGE_PATHS=()
                 while IFS=$'\t' read -r root path; do
                     [[ "$root" == "$package_root" ]] && PACKAGE_PATHS+=("$REPO_ROOT/$path")
-                done <<<"$RUST_ENTRIES"
+                done < <(printf '%s\n' "$RUST_ENTRIES")
                 # The rustfmt of the toolchain CI's cargo fmt uses for this
                 # package. rustfmt keeps a stable style across versions, so
                 # without that toolchain the PATH rustfmt still formats.
@@ -1048,7 +1048,7 @@ if (( ${#STAGED_RUST_PATHS[@]} > 0 && ! SKIP_FORMATTERS )); then
                     "$TOOL_CAT" "$RUSTFMT_OUT" >"$path"
                     "$TOOL_GIT" add -- "$path"
                 done
-            done <<<"$RUST_ROOTS"
+            done < <(printf '%s\n' "$RUST_ROOTS")
         fi
     fi
 fi

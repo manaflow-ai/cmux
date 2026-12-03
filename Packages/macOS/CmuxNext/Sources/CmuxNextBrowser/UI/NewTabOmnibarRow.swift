@@ -1,0 +1,198 @@
+public import AppKit
+public import CmuxNextDesign
+import Observation
+
+/// The New Tab page's omnibar row: a browser tab's own chrome (``BrowserChromeView``, one implementation with every
+/// browser tab: layout, density, glass, buttons, field, suggestions and keys), so the bar on a New Tab page is a browser
+/// tab's bar to the pixel. It shows only the toolbar row, with no Back, Forward or Reload (the page has no history),
+/// bound to a ``NewTabPageTab`` that stands for the page: an empty address, and a commit becomes the page's browser
+/// pick. The App puts it over the page and gives it what it needs of the app (``Actions``).
+@MainActor
+public final class NewTabOmnibarRow: NSView, ToolbarEdgeHosting {
+    /// What the row asks of the app.
+    public struct Actions {
+        /// A commit in the bar: `url` loads as the page's browser pick, in this tab, or `beside` it in a new one.
+        public var open: @MainActor (_ url: URL, _ beside: Bool) -> Void
+        /// The bar gives the keyboard back to the page (a commit, Escape).
+        public var focusPage: @MainActor () -> Void
+        /// A toolbar button that opens one of the page's menus (Browser Profile, More), under `anchor`.
+        public var press: @MainActor (_ button: BrowserToolbarButton, _ anchor: NSView) -> Void
+        /// The default profile's extensions; nil while Chromium is not running.
+        public var extensions: @MainActor () -> BrowserExtensionStore?
+
+        public init(open: @escaping @MainActor (URL, Bool) -> Void, focusPage: @escaping @MainActor () -> Void,
+                    press: @escaping @MainActor (BrowserToolbarButton, NSView) -> Void,
+                    extensions: @escaping @MainActor () -> BrowserExtensionStore?) {
+            (self.open, self.focusPage, self.press, self.extensions) = (open, focusPage, press, extensions)
+        }
+    }
+
+    public let chrome: BrowserChromeView
+    /// The page's toolbar state, as a browser tab's (`BrowserEntry`): the app sets its hooks (the toolbar's pins, the
+    /// profile badge).
+    public let entry: BrowserEntry
+    private let page: NewTabPageTab
+    private let actions: Actions
+
+    /// - Parameters:
+    ///   - key: the New Tab page's tab (``key``).
+    ///   - cardClip: the view the suggestion card opens over (the page, as under a browser tab's bar).
+    ///   - suggestions: the suggestion engine of the page's profile; `history`: its history.
+    public init(key: String, cardClip: NSView, suggestions: (any BrowserTab) -> OmniboxSuggestionEngine,
+                history: (any BrowserHistoryStore)?, actions: Actions) {
+        self.actions = actions
+        page = NewTabPageTab(id: BrowserTabID(rawValue: key), extensions: actions.extensions())
+        let engine = suggestions(page)
+        entry = BrowserEntry(tab: page, suggestionEngine: engine, history: history)
+        chrome = BrowserChromeView(tab: page, suggestionEngine: engine, navigation: false)
+        super.init(frame: .zero)
+        chrome.handlesDefaultShortcuts = false // shortcuts route through the action registry, as in a browser pane
+        chrome.cardClip = cardClip
+        chrome.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(chrome)
+        NSLayoutConstraint.activate([
+            chrome.leadingAnchor.constraint(equalTo: leadingAnchor),
+            chrome.trailingAnchor.constraint(equalTo: trailingAnchor),
+            chrome.topAnchor.constraint(equalTo: topAnchor),
+            chrome.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        let state = entry.state
+        state.tabKey = key
+        page.onNavigate = { url in actions.open(url, false) }
+        page.onFocus = { actions.focusPage() }
+        // Cmd-Return, Option-Return, Shift-Return, a modified row click: a new tab where links go; the page stays.
+        state.onOpenURL = { url, disposition in actions.open(url, disposition != .currentTab) }
+        state.onToolbarPress = { [weak self] button in self?.press(button) }
+        chrome.bind(page, state: state)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    /// The New Tab page's tab now: a spare page moves to the tab that adopts it.
+    public var key: String {
+        get { entry.state.tabKey ?? page.id.rawValue }
+        set { entry.state.tabKey = newValue }
+    }
+    /// The machine of the pane that shows the page: the app finds the page by its tab and machine.
+    public var machine: String?
+
+    /// A page made before Chromium ran (restored at launch) has no extension store yet: once Chromium runs, the row
+    /// takes the store and the Extensions button shows, as on a browser tab's bar. Call it when the page shows.
+    public func findExtensions() {
+        guard !page.hasExtensions, let store = actions.extensions() else { return }
+        page.extensions = store
+        chrome.refreshExtensionHost()
+    }
+
+    /// Focus Location Bar (Cmd-L): the field takes the keyboard, its text selected, as on a browser tab's row.
+    public func focusLocation() {
+        chrome.addressBar.focus()
+    }
+
+    private func press(_ button: BrowserToolbarButton) {
+        guard button == .profile || button == .overflow, let anchor = chrome.toolbarButtons.popupAnchor(for: button) else { return }
+        actions.press(button, anchor)
+    }
+
+    // MARK: ToolbarEdgeHosting (the row stays on top: the page under it lays out from the top)
+
+    public var toolbarPosition: ToolbarPosition {
+        get { .top }
+        set {} // swiftlint:disable:this unused_setter_value
+    }
+    public var showsToolbarRow: Bool { chrome.showsToolbarRow }
+    public var meetsTabStrip: Bool {
+        get { chrome.meetsTabStrip }
+        set { chrome.meetsTabStrip = newValue }
+    }
+}
+
+/// The New Tab page as a browser tab to its row (``NewTabOmnibarRow``): no engine and no page of its own (the page
+/// draws under the row), an empty address, and a load that becomes the page's browser pick (`onNavigate`).
+@MainActor
+@Observable
+final class NewTabPageTab: BrowserTab {
+    let id: BrowserTabID
+    let engineKind: BrowserEngineKind = .webkit
+    let profileID: BrowserProfileID = .default
+    let presentation: BrowserPresentation = .inView
+    private(set) var state: BrowserTabState
+    let favicon: NSImage? = nil
+    let pendingPrompts: [BrowserPrompt] = []
+    @ObservationIgnored weak var delegate: (any BrowserTabDelegate)?
+    @ObservationIgnored weak var keyRouter: (any BrowserKeyRouting)?
+    @ObservationIgnored let contentView = NSView()
+    @ObservationIgnored var onNavigate: ((URL) -> Void)?
+    /// The row gives the keyboard back to the page (a commit, Escape).
+    @ObservationIgnored var onFocus: (() -> Void)?
+
+    /// The default profile's extensions (the Extensions button, as on a browser tab's row); nil while Chromium is not
+    /// running, and the row then shows no Extensions button.
+    @ObservationIgnored var extensions: BrowserExtensionStore?
+    var hasExtensions: Bool { extensions != nil }
+    @ObservationIgnored var extensionActionAnchor: ((String) -> CGRect?)?
+    /// The protocol's store while Chromium is off, never shown (``showsExtensionToolbar`` is false): made on first ask.
+    @ObservationIgnored private var noExtensions: BrowserExtensionStore?
+
+    init(id: BrowserTabID, extensions: BrowserExtensionStore?) {
+        self.id = id
+        self.extensions = extensions
+        var state = BrowserTabState(url: nil, title: nil)
+        state.phase = .finished
+        self.state = state
+    }
+
+    func load(_ url: URL) { onNavigate?(url) }
+    func reload() {}
+    func goBack() {}
+    func goForward() {}
+    func stop() {}
+
+    func setFocused(_ focused: Bool) {
+        if focused { onFocus?() }
+    }
+
+    func setContentVisible(_ visible: Bool) {}
+
+    func snapshot() async throws -> CGImage { throw BrowserTabError.snapshotUnavailable }
+    func evaluate(_ script: String, world: BrowserScriptWorld, gesture: BrowserScriptGesture) async throws -> BrowserJSValue { throw BrowserTabError.closed }
+    func find(_ text: String, direction: BrowserFindDirection, caseSensitive: Bool) async -> BrowserFindResult { .none }
+    func clearFind() {}
+    func setZoom(_ zoom: Double) {}
+    func exitContentFullscreen() {}
+    func showDevTools() {}
+    func close() {}
+}
+
+/// The Extensions button on the New Tab page's row, as on a browser tab's (Chrome shows it on its New Tab page too): the
+/// menu lists the default profile's extensions. The page runs no extension action (no page to act on).
+extension NewTabPageTab: BrowserExtensionActionHosting {
+    var extensionActions: [CEFExtensionAction] { [] }
+    var openExtensionPopup: String? { nil }
+    var showsExtensionToolbar: Bool { extensions != nil }
+    var extensionStore: BrowserExtensionStore {
+        if let extensions { return extensions }
+        if let noExtensions { return noExtensions }
+        let store = BrowserExtensionStore(profile: .default, backend: NoExtensionBackend())
+        noExtensions = store
+        return store
+    }
+    func runExtensionAction(_ id: String, anchor: CGRect) {}
+    func hideExtensionPopups() {}
+    func showExtensionActionMenu(_ id: String, atScreenPoint point: CGPoint) {}
+}
+
+/// No extensions: the store behind a New Tab row while Chromium is not running.
+@MainActor
+private final class NoExtensionBackend: BrowserExtensionBackend {
+    var supportsManagement: Bool { false }
+    func snapshot() -> (extensions: [BrowserExtensionInfo], commands: [BrowserExtensionCommand])? { nil }
+    func setEnabled(_ id: String, _ enabled: Bool) -> Bool { false }
+    func uninstall(_ id: String) -> Bool { false }
+    func reload(_ id: String) -> Bool { false }
+    func setPinned(_ id: String, _ pinned: Bool) -> Bool { false }
+    func openOptions(_ id: String, from tab: (any BrowserTab)?) -> Bool { false }
+    func loadUnpacked(at path: String) -> Bool { false }
+    func runCommand(_ command: BrowserExtensionCommand, in tab: any BrowserTab) -> Bool { false }
+}

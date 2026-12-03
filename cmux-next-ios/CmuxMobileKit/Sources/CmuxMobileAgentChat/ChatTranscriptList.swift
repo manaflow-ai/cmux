@@ -56,15 +56,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     private var tops: [CGFloat] = []
     private var index: [String: Int] = [:]
     private var measured: [String: RowHeights] = [:]
-    /// Heights kept from an earlier page of this chat (`remembered`) for rows not measured here
-    /// yet, by the revision and disclosures they were asked for. Only a layout height: a cell
-    /// shown at one still measures itself (`knownHeight` does not give it out).
-    private var recalled: [String: Measured] = [:]
-    /// The kept height of each row (`ChatRowHeightMemory`) in a column this wide, in order; nil
-    /// for a row that changed or is new.
-    var remembered: (([Item], CGFloat) -> [CGFloat?])?
-    /// A cell measured `item` at a height in a column this wide (kept for the next page).
-    var didMeasure: ((Item, CGFloat, CGFloat) -> Void)?
     private var dirtyFrom: Int? = 0
     private var width: CGFloat = 0
     /// The collection view's width the column was laid out in (the column is `width`).
@@ -117,7 +108,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         }
         let old = items
         items = new
-        recall(first..<new.count)
         if heights.count > new.count { heights.removeSubrange(new.count...) }
         heights.reserveCapacity(new.count)
         for row in first..<new.count {
@@ -146,41 +136,13 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     }
 
     private func height(for item: Item) -> CGFloat {
-        guard !item.exact else { return item.estimate }
-        if let known = measured[item.id]?.height(fold: item.fold), known.width == width || width == 0 { return known.height }
-        if let kept = recalled[item.id], kept.revision == item.revision, kept.fold == item.fold, kept.width == width {
-            return kept.height
-        }
-        return item.estimate
-    }
-
-    /// Asks `remembered`, in one keyed diff, for the heights of the rows in `range` that this
-    /// layout has not measured at its width: a page built again draws them at their final
-    /// height at once instead of an estimate a cell then corrects.
-    private func recall(_ range: Range<Int>) {
-        guard let remembered, width > 0, !range.isEmpty else { return }
-        var asked: [Item] = []
-        for row in range {
-            let item = items[row]
-            guard !item.exact else { continue }
-            if let known = measured[item.id]?.height(fold: item.fold), known.width == width { continue }
-            if let kept = recalled[item.id], kept.revision == item.revision, kept.fold == item.fold, kept.width == width { continue }
-            asked.append(item)
-        }
-        guard !asked.isEmpty else { return }
-        for (item, height) in zip(asked, remembered(asked, width)) {
-            if let height {
-                recalled[item.id] = Measured(revision: item.revision, fold: item.fold, width: width, height: height)
-            } else {
-                recalled.removeValue(forKey: item.id)
-            }
-        }
+        guard !item.exact, let known = measured[item.id]?.height(fold: item.fold) else { return item.estimate }
+        return known.width == width || width == 0 ? known.height : item.estimate
     }
 
     /// Text size changed: every measured height is stale.
     func forgetHeights() {
         measured = [:]
-        recalled = [:]
         heights = items.map(\.estimate)
         markDirty(0)
         invalidateLayout()
@@ -230,7 +192,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
     /// Drops heights of rows no longer in the transcript.
     func retainMeasured(_ ids: Set<String>) {
         measured = measured.filter { ids.contains($0.key) }
-        recalled = recalled.filter { ids.contains($0.key) }
     }
 
     /// The height a cell measured for this row's current revision at this width, if any:
@@ -272,7 +233,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         let width = columnWidth(in: boundsWidth)
         if width != self.width {
             self.width = width
-            recall(0..<items.count)
             heights = items.map(height(for:))
             dirtyFrom = 0
         }
@@ -385,7 +345,6 @@ final class ChatTranscriptLayout: UICollectionViewLayout {
         }
         measured[item.id, default: RowHeights()].record(Measured(revision: item.revision, fold: item.fold, width: width,
                                                                  height: preferred.size.height))
-        didMeasure?(item, preferred.size.height, width)
         return abs(preferred.size.height - heights[row]) > 0.25
     }
 
@@ -457,14 +416,6 @@ final class ChatTranscriptCollectionView: UICollectionView {
     override func layoutSubviews() {
         super.layoutSubviews()
         didLayout?()
-        // A composer can be ready while the transcript is still empty. Mark the
-        // first frame with an actual visible transcript cell instead.
-        if visibleCells.contains(where: { cell in
-            guard cell is ChatRowCell || cell is ChatNativeRowCell else { return false }
-            return !cell.isHidden && cell.bounds.width > 0 && cell.bounds.height > 0
-        }) {
-            LaunchMarks.shared.markNextFrame("chat_first_row_frame")
-        }
     }
 }
 
@@ -564,7 +515,6 @@ enum ChatRowCost {
 /// only the rows whose content changed (the streaming block, a finished tool call).
 @MainActor
 final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollectionViewDataSourcePrefetching {
-    private static let launchLog = Logger(subsystem: "dev.cmux.mobile", category: "timing")
     let collectionView: ChatTranscriptCollectionView
     let layout: ChatTranscriptLayout
     private(set) var store: AgentChatStore
@@ -585,15 +535,9 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         set { lookup.revisions = newValue }
     }
     private var shownIDs: [String] = []
-    /// The app's kept row heights (`ChatRowHeightMemory`), and each row's content fingerprint for it.
-    private let heightMemory = ChatRowHeightMemory.shared
-    private var contentKeys: [String: UInt64] = [:]
     /// Rows to reconfigure on the next reload although their content is the same (a code
     /// card shown in full).
     private var forced: Set<String> = []
-    /// The native rows on screen when the layout environment changed (a width change): the
-    /// reload's apply lays them out on the spot, and they are weighed again after it.
-    private var reflowShown: Set<String> = []
     /// The first reload with a width lays out the newest rows on the spot (what opens on screen).
     private var primed = false
     /// Whether the transcript opens on its newest rows (primed on the main thread then). A
@@ -642,10 +586,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     private(set) var snapshotApplies = 0
     /// Native layouts made on the main thread (tests: none for a streaming row off screen).
     var layoutsMadeNow: Int { lookup.layouts.madeNow }
-    /// Native layouts made off the main thread, wanted or not when they landed (tests, the resize bench).
-    var layoutsLaidOffMain: Int { lookup.layouts.laidOffMain }
-    /// Native layouts on their way (tests: the list has settled when none is).
-    var layoutsPending: Int { lookup.layouts.pending }
     /// Native layouts made off the main thread.
     var layoutsMadeOffMain: Int { lookup.layouts.madeOffMain }
 
@@ -678,21 +618,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         collectionView.prefetchDataSource = self
         layout.followsBottom = { [weak surface] in surface?.following ?? true }
         layout.measuresSettle = { [weak self] item in self?.measureSettles(item) ?? true }
-        if heightMemory != nil {
-            layout.remembered = { [weak self] items, width in self?.rememberedHeights(items, width) ?? items.map { _ in nil } }
-            layout.didMeasure = { [weak self] item, height, width in self?.remember(item, height: height, width: width) }
-        }
-        // The layout-shift count: rows on screen, in the list's visible bounds, native and hosted
-        // cells alike. Measured in the list, so the list scaled or moved whole (the tab grid's
-        // zoom, the live page following its card) is not a shift.
-        LayoutShiftProbe.shared?.watch(collectionView, prefix: "chat.") { [weak self] in self?.probeRows() ?? [] }
-        #if DEBUG
-        if let probe = LoadFrameProbe.shared {
-            probe.watch(collectionView, rows: { [weak self] in self?.probeRows() ?? [] },
-                        role: { [weak self] id in self?.probeRole(id) ?? "other" })
-            probe.report { ChatRowHeightMemory.shared?.stats ?? [:] }
-        }
-        #endif
         collectionView.backgroundColor = .clear
         collectionView.delegate = self
         collectionView.selfSizingInvalidation = .enabledIncludingConstraints
@@ -718,7 +643,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         lookup.context = ChatRowContext(store: store, surface: surface, turns: source.turns)
         builder = ChatTranscriptBuilder(diffs: store.diffs, mode: source.mode)
         rows = [:]
-        contentKeys = [:]
         revisions.removeAll()
         lookup.layouts.reset()
         lookup.shownNative = [:]
@@ -818,32 +742,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         lookup.layouts.prepare(jobs, urgent: urgent) { [weak self] ready in self?.layoutsReady(ready) }
     }
 
-    /// `ids` with the rows nearest the middle of what the reader sees first: after a width change
-    /// every native row waits for its layout, and its batches (`ChatNativeLayouts.batch`) reach the
-    /// rows on and around the screen before the far end of the transcript.
-    private func nearestFirst(_ ids: [String]) -> [String] {
-        let middle = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
-            + max(collectionView.bounds.height - collectionView.adjustedContentInset.top - collectionView.adjustedContentInset.bottom, 0) / 2
-        guard let center = layout.firstRow(below: middle).flatMap({ layout.row(of: $0.id) }) else { return ids }
-        return Self.nearestFirst(ids, center: center) { layout.row(of: $0) }
-    }
-
-    /// `ids` ordered by their row's distance from `center` (rows above first on a tie); rows with
-    /// no place go last, all in their order.
-    static func nearestFirst(_ ids: [String], center: Int, row: (String) -> Int?) -> [String] {
-        let placed = ids.enumerated().map { (offset: $0.offset, id: $0.element, row: row($0.element)) }
-        return placed.sorted { a, b in
-            switch (a.row, b.row) {
-            case let (x?, y?):
-                let (dx, dy) = (abs(x - center), abs(y - center))
-                return dx != dy ? dx < dy : (x != y ? x < y : a.offset < b.offset)
-            case (_?, nil): return true
-            case (nil, _?): return false
-            case (nil, nil): return a.offset < b.offset
-            }
-        }.map(\.id)
-    }
-
     /// Native layouts landed: their turns' rows take the real heights.
     private func layoutsReady(_ ids: [String]) {
         // Only the landed rows are weighed again (a turn can hold thousands of rows: a subagent's
@@ -888,20 +786,10 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         // the new environment changes (native to SwiftUI and back), which `reload` reloads.
         let wereNative = shownIDs.filter { lookup.isNativeCandidate($0) }
         lookup.layouts.environment = environment
-        reflowShown = Set(wereNative)
         shownTurns = [:]
         forced.formUnion(wereNative)
         forced.formUnion(lookup.shownNative.compactMap { id, native in native != lookup.isNativeCandidate(id) ? id : nil })
         reload()
-    }
-
-    /// Row `id`'s weighing state (tests: why a row kept its estimate).
-    func layoutState(_ id: String) -> String {
-        guard let row = rows[id] else { return "\(id): no row" }
-        let item = layout.row(of: id).flatMap { $0 < layout.items.count ? layout.items[$0] : nil }
-        return "\(id): rev \(revisions[id] ?? 0) open \(lookup.expanded(id)) turn \(row.turnID) shown \(shownTurns[row.turnID] != nil) "
-            + "item(exact \(item?.exact.description ?? "-"), est \(item.map { "\($0.estimate)" } ?? "-"), rev \(item.map { "\($0.revision)" } ?? "-")) "
-            + lookup.layouts.state(id)
     }
 
     /// Whether the row is drawn natively (its layout can be made here).
@@ -1107,7 +995,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
                     if !isNew { changed.append(row.id) }
                     revisions.bump(row.id)
                     rows[row.id] = row
-                    if let heightMemory { contentKeys[row.id] = heightMemory.fingerprint(row) }
                     if loaded, isNew, !store.isReplayed(Self.storeID(row)) { fadeIn.insert(row.id) }
                     if loaded, row.turnID == runningTurn, lookup.eligible(row), !streamsOffScreen(row) {
                         lookup.layouts.makeNow(row, revision: revisions[row.id] ?? 0, expanded: lookup.expanded(row.id))
@@ -1155,7 +1042,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
         if ids.count + heldRows.count < rows.count {
             let live = Set(ids).union(heldRows)
             rows = rows.filter { live.contains($0.key) }
-            contentKeys = contentKeys.filter { live.contains($0.key) }
             revisions.retain(live)
             lookup.layouts.retain(live)
             layout.retainMeasured(live)
@@ -1224,31 +1110,8 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
             collectionView.contentOffset.y += top - anchor.top
         }
         loaded = true
-        // Launch to the chat's latest output on screen (LaunchMarks `chat_latest_output_frame`): the
-        // first frame that presents transcript rows while the list follows its end, so the newest
-        // line is the one shown. Once per process; the open-live sim mode reads it, with the line
-        // before it saying which chat that frame shows and whether its last turn was still running.
-        // A subagent's transcript is not the chat's output.
-        if !ids.isEmpty, source.mode == .chat, surface.following, !LaunchMarks.shared.has("chat_latest_output_frame") {
-            Self.launchLog.info("open-live chat \(self.store.summary.id, privacy: .public) running \(self.store.turns.last?.status == .running, privacy: .public) pid \(getpid(), privacy: .public)")
-            LaunchMarks.shared.markNextFrame("chat_latest_output_frame")
-        }
         if !heldMissing.isEmpty { prepare(heldMissing, urgent: true) }
-        if !missing.isEmpty {
-            // The snapshot apply above reconfigured the cells on screen, which laid their rows out
-            // on the spot (`configureNative`): no batch is queued for those, so nothing weighed them
-            // again and the rows the reader sees kept their estimates after a width change
-            // (`ResizeReflowTests`). They are weighed now, as a landed batch is.
-            // Only rows shown at the old width: on first open no row was, and each row is weighed once.
-            let madeMeanwhile = missing.filter { id in
-                reflowShown.contains(id) && lookup.layouts.has(id, revision: revisions[id] ?? 0, expanded: lookup.expanded(id))
-            }
-            prepare(nearestFirst(missing), urgent: false)
-            if !madeMeanwhile.isEmpty {
-                Task { @MainActor [weak self] in self?.layoutsReady(madeMeanwhile) }
-            }
-        }
-        reflowShown = []
+        if !missing.isEmpty { prepare(missing, urgent: false) }
         queueWarmUp(weighed)
         spillIfResting()
         // After the layout pass that places what this reload put in.
@@ -1393,59 +1256,6 @@ final class ChatTranscriptList: NSObject, UICollectionViewDelegate, UICollection
     }
 
     func row(_ id: String) -> ChatRow? { rows[id] }
-
-    // MARK: Kept heights
-
-    /// What the kept heights of this chat are keyed by besides the row: the chat, its text size and
-    /// code wrapping (each changes a row's height without changing the row).
-    private var memoryScope: String {
-        "\(store.summary.id)|\(collectionView.traitCollection.preferredContentSizeCategory.rawValue)|\(CmuxMobilePreferences.wrapCode())"
-    }
-
-    private func rememberedHeights(_ items: [ChatTranscriptLayout.Item], _ width: CGFloat) -> [CGFloat?] {
-        var heights = [CGFloat?](repeating: nil, count: items.count)
-        guard let heightMemory else { return heights }
-        var asked: [(id: String, content: UInt64, fold: Int)] = []
-        var at: [Int] = []
-        for (index, item) in items.enumerated() {
-            guard let content = contentKeys[item.id] else { continue }
-            asked.append((item.id, content, item.fold))
-            at.append(index)
-        }
-        for (index, height) in zip(at, heightMemory.heights(scope: memoryScope, width: width, rows: asked)) { heights[index] = height }
-        return heights
-    }
-
-    private func remember(_ item: ChatTranscriptLayout.Item, height: CGFloat, width: CGFloat) {
-        guard let heightMemory, let content = contentKeys[item.id] else { return }
-        heightMemory.record(scope: memoryScope, width: width, id: item.id, content: content, fold: item.fold, height: height)
-    }
-
-    /// The rows on screen and their frames in the list's visible bounds (`LoadFrameProbe`,
-    /// `LayoutShiftProbe`).
-    private func probeRows() -> [(String, CGRect)] {
-        let offset = collectionView.contentOffset
-        return collectionView.indexPathsForVisibleItems.compactMap { indexPath in
-            guard let id = dataSource.itemIdentifier(for: indexPath), let cell = collectionView.cellForItem(at: indexPath) else { return nil }
-            return (id, cell.frame.offsetBy(dx: -offset.x, dy: -offset.y))
-        }
-    }
-
-    #if DEBUG
-    /// A row's part in its turn, for the send trace (`LoadFrameProbe`, `CMUX_MOBILE_SEND_TRACE`).
-    private func probeRole(_ id: String) -> String {
-        guard let kind = rows[id]?.kind else { return "other" }
-        return switch kind {
-        case .prompt, .steer, .incoming: "user"
-        case .working: "work"
-        case .block: "answer"
-        case .thought: "thought"
-        case .tool, .toolGroup, .edit: "tool"
-        case .actions: "actions"
-        default: "other"
-        }
-    }
-    #endif
 
     // MARK: Warm-up
 
@@ -1671,7 +1481,7 @@ final class ChatRowLookup {
         #endif
         let context = context
         var actions = ChatNativeActions()
-        actions.openLink = { url in context.open(url) }
+        actions.openLink = { url in context.openURL(url) }
         if case .block(let messageID, _) = row.kind { actions.message = { context.messageText(messageID) } }
         let showAll = showAll
         actions.showAll = { showAll(id) }
@@ -1708,6 +1518,7 @@ final class ChatRowLookup {
         cell.contentConfiguration = UIHostingConfiguration {
             ChatRowTop {
                 ChatRowView(row: row, context: context)
+
                     // VoiceOver hears which row holds Find in Chat's current match.
                     .accessibilityAddTraits(marked ? .isSelected : [])
                     // Rows whose views keep their own state (a question's answers, a code card shown in
@@ -1780,6 +1591,7 @@ extension ChatRow {
         case .tool: "tool"
         case .toolGroup: "toolGroup"
         case .edit: "edit"
+        case .plan: "plan"
         case .permission: "permission"
         case .question: "question"
         case .subagents: "subagents"
@@ -1854,9 +1666,9 @@ extension ChatRow {
             case .math: return 60
             case .rule: return 9
             }
-        case .tool(let call) where call.hasImages: return 32 + 6 + CGFloat(min(call.images.count, ToolOutputImages.maxShown)) * (ToolOutputImages.maxHeight + 6)
         case .thought, .tool, .toolGroup, .working: return 32
         case .edit(_, let files): return files == nil ? 44 : 44 + 12 * 19 + 20
+        case .plan(let entries): return 56 + CGFloat(entries.count) * 30
         case .permission: return 120
         case .question: return 220
         case .subagents(let ids): return 45 + CGFloat(ids.count) * 52

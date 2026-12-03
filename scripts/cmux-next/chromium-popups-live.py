@@ -7,7 +7,9 @@
 Launches the tagged app (activated: real input needs the front app), opens a local page in a
 Chromium tab and drives Chromium's popup widgets with REAL input through cua-driver: clicks
 and pointer moves at screen positions (scope desktop, the window server routes them) and HID
-key presses in the app (`debug.key` to the page). No JavaScript click. Checks:
+key presses in the app (`debug.key` to the page). No JavaScript click. Those keys go to the page's child window,
+which exists only with in-tree pages off (on by default): the popup checks launch with CMUX_IN_TREE_PAGES=0
+(in_tree_mode.py) and stop when the app reports another mode. Checks:
 
   1. <datalist>: a real click on the first suggestion fills the input;
   2. <datalist>: the real pointer moved over the second suggestion, then Return, fills it (hover);
@@ -29,6 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from tag_teardown import TagTeardown  # noqa: E402
 from safe_log import safe_print  # noqa: E402  (a line in a cleanup path never skips the kill)
 from state_wait import wait_stable  # noqa: E402
+import in_tree_mode  # noqa: E402
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--tag", required=True)
@@ -370,11 +373,16 @@ teardown = TagTeardown(APP)
 teardown.install()
 if os.path.exists(SOCKET):
     os.unlink(SOCKET)
-app = subprocess.Popen([BINARY], env={
+ENV = {
     "HOME": os.environ["HOME"], "USER": os.environ.get("USER", ""), "TMPDIR": os.environ.get("TMPDIR", "/tmp"),
     "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "CMUX_NEXT_SOCKET_MODE": "automation",
     "CMUX_NEXT_TEST_WINDOW_SCREEN": "main", "CMUX_NEXT_CONFIG_FILE": CONFIG,
-    "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1100,760"},
+    "CMUX_NEXT_TEST_WINDOW_FRAME": "60,60,1100,760"}
+if not opts.idle_cpu:
+    # The popup checks type through the page's child window (page_key: debug.key target page), which exists only with
+    # in-tree pages off, and they are on by default. --idle-cpu types nothing and keeps the build's mode.
+    in_tree_mode.apply("off", ENV)
+app = subprocess.Popen([BINARY], env=ENV,
     stdout=open(os.path.join(opts.out, "app.log"), "w"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
 print(f"app pid {app.pid}, scale {SCALE}, out {opts.out}", flush=True)
 MAIN_WINDOW = None
@@ -383,6 +391,10 @@ WINDOW_ID = None
 OCCLUDED = []
 try:
     wait_for(lambda: os.path.exists(SOCKET) and "error" not in (rpc("debug.focus") or {"error": 1}), "app socket", 180)
+    if not opts.idle_cpu:
+        in_tree_problem = in_tree_mode.mismatch("off", in_tree_mode.read(rpc))
+        if in_tree_problem:
+            sys.exit(in_tree_problem)
     if not quiet_wait(lambda: (rpc("debug.surfaces") or {}).get("windows"), 30):
         rpc("action.run", {"action": "newWindow", "origin": "script"})
 
