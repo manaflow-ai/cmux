@@ -167,6 +167,14 @@ pub(super) async fn create(
     {
         return Err(refusal);
     }
+    // A model route on this host's loopback that takes no connection would kill the session at
+    // its first turn: refuse now, with the route named (`model_route_probe.rs`).
+    if !adopting
+        && let Some(refusal) =
+            crate::model_route_probe::refusal(&env, pick("harness").as_deref()).await
+    {
+        return Err(refusal);
+    }
     // No room here and a peer has some: it starts there (`hub/admission_redirect.rs`).
     // A fixed id, an adopt or a successor is this daemon's own; a start that fails
     // there starts here, warned (no start is dropped for a cap).
