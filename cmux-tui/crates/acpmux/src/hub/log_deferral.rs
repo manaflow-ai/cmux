@@ -3,6 +3,16 @@
 use super::*;
 
 impl Hub {
+    pub(crate) fn append(
+        &self,
+        session: &Session,
+        dir: &str,
+        kind: &str,
+        msg: Value,
+    ) -> EventRecord {
+        self.append_with_host_seq(session, dir, kind, msg, None)
+    }
+
     /// Appends one record under the session's append lock. A tool output snapshot a newer one may
     /// replace is stored without its content and held; the held ones a record makes due are
     /// appended before it. A copy (`at`) is never held. Clients hear every record the store

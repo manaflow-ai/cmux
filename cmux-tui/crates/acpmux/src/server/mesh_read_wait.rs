@@ -98,3 +98,18 @@ pub(super) async fn slices(
         }
     }
 }
+
+/// Keep a forward event page on the holder until its cursor has something to read.
+/// Subscribe first so a record appended during the cursor check wakes this read.
+pub(super) async fn after_event(session: &crate::hub::Session, after: u64, asked_ms: u64) {
+    let newer = async {
+        loop {
+            let changed = session.journal_changed.notified();
+            if session.read_meta(|meta| meta.last_seq) > after {
+                return;
+            }
+            changed.await;
+        }
+    };
+    let _ = tokio::time::timeout(Duration::from_millis(slice_ms(Some(asked_ms))), newer).await;
+}

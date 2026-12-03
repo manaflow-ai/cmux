@@ -602,6 +602,7 @@ pub use idle_census::{Sidecar, StoredLaunch};
 pub use key_store::{CliKeyStore, KeepAsk, KeyStore};
 pub(crate) use lane_reports::TAG as REPORTS_TO_TAG;
 pub use list_guard::{RequestHold, RequestStage};
+pub(super) use list_order::newest_first;
 pub(crate) use log_load::AdoptionReady;
 #[cfg(debug_assertions)]
 pub(crate) use log_load::test_hold;
@@ -662,7 +663,7 @@ pub(crate) use peers::{
 };
 pub use permission_groups::PERMISSION_GROUP_OPERATIONS;
 pub(crate) use permissions::drop_display_lines;
-pub(super) use session::{newest_first, prompt_text, short_text};
+pub(super) use session::{prompt_text, short_text};
 pub use shutdown::SHUTTING_DOWN;
 pub(crate) use shutdown::{
     AGENT_END_BUDGET, CREATED as REFUSED_CREATED, shutting_down_before_create,
@@ -2495,6 +2496,8 @@ impl Hub {
             // in that tail, so a client reads the log for it instead of trusting the saved one.
             meta.available_commands = None;
             session.seq.fetch_max(last, Ordering::SeqCst);
+            drop(meta);
+            session.journal_changed.notify_waiters();
         }
         // What an earlier run kept while a restore held the chat, and had not stored, is kept
         // again (review of #37284 at b7496c3f, F1). Until that list reads, the chat is not
@@ -2730,6 +2733,7 @@ impl Hub {
             open_turns: StdMutex::new(Default::default()),
             pending_acceptances: StdMutex::new(std::collections::HashMap::new()),
             accepted_seq: tokio::sync::watch::channel(0).0,
+            journal_changed: tokio::sync::Notify::new(),
             append_errors: AtomicU64::new(0),
             last_progress: AtomicU64::new(0),
             heard: AtomicU64::new(0),
@@ -3069,16 +3073,6 @@ impl Hub {
     }
 
     // ------------------------------------------------------------ logging
-
-    pub(crate) fn append(
-        &self,
-        session: &Session,
-        dir: &str,
-        kind: &str,
-        msg: Value,
-    ) -> EventRecord {
-        self.append_with_host_seq(session, dir, kind, msg, None)
-    }
 
     /// Persist one session-to-session message projection. The journal containing the copy is
     /// named by `session`; the payload keeps that id too so clients can route a replayed event.
@@ -3472,6 +3466,7 @@ impl Hub {
                 m.harness_sandbox.observe(&record.kind, &record.msg, record.at);
             }
         }
+        session.journal_changed.notify_waiters();
         // Its last replies: O(1), once a read seeded them (`reply_slot.rs`).
         reply_slot::observe(session, &record);
         // The cost ledger's index: O(1), no IO (its writer thread writes the file).

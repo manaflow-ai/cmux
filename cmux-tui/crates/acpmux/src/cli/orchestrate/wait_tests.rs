@@ -104,12 +104,9 @@ async fn matching_wait_includes_name_resolution_in_its_timeout() {
         client,
         WaitOpts {
             sessions: vec!["name".into()],
-            until: vec![],
-            all: false,
             timeout: Some(1),
-            print: false,
-            notify: false,
             matcher: Some(Matcher::Text("absent".into())),
+            ..Default::default()
         },
         true,
     )
@@ -173,12 +170,10 @@ async fn wait_timeout_reports_the_stalled_phase() {
             client,
             WaitOpts {
                 sessions: vec!["name".into()],
-                until: vec![],
-                all: false,
                 timeout: Some(1),
                 print: true,
-                notify: false,
                 matcher: match_text.then(|| Matcher::Text("absent".into())),
+                ..Default::default()
             },
             true,
         )
@@ -209,4 +204,95 @@ fn the_exit_code_never_says_failed_while_a_newer_turn_runs() {
     let done =
         json!({"status": "ready", "pendingPermissions": 0, "lastTurn": {"status": "completed"}});
     assert_eq!(session_exit_code(&done), 0);
+}
+
+/// The reply arrives after a mesh-only attach and spans two pages. There is
+/// no stream from the holder on this connection.
+#[cfg(unix)]
+#[tokio::test]
+async fn matching_wait_reads_delayed_mesh_reply_after_snapshot() {
+    matching_wait_follows_mesh_pages(false).await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn matching_wait_retries_an_empty_page_from_an_older_mesh_daemon() {
+    matching_wait_follows_mesh_pages(true).await;
+}
+
+#[cfg(unix)]
+async fn matching_wait_follows_mesh_pages(legacy: bool) {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let dir = cmux_unix_socket::short_test_dir("wait-mesh");
+    let socket = dir.path().join("s");
+    let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let (read, mut write) = stream.into_split();
+        let mut lines = BufReader::new(read).lines();
+        let mut after = 5;
+        let mut legacy_page_sent = None;
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let msg: Value = serde_json::from_str(&line).unwrap();
+            let Some(id) = msg.get("id") else { continue };
+            let result = match msg["method"].as_str().unwrap() {
+                method::INITIALIZE => json!({}),
+                method::MUX_INFO => json!({"sessionId": "s", "peer": "holder", "via": "hub"}),
+                method::MUX_ATTACH => json!({"events": [], "pageThrough": 5, "via": "hub"}),
+                method::MUX_EVENTS => {
+                    assert_eq!(msg["params"]["sessionId"], "holder/s");
+                    assert_eq!(msg["params"]["afterSeq"], after);
+                    assert!(msg["params"]["waitAfterSeqMs"].as_u64().unwrap() > 0);
+                    match (legacy && after == 5, legacy_page_sent) {
+                        (true, None) => {
+                            legacy_page_sent = Some(tokio::time::Instant::now());
+                            json!({"events": [], "pageThrough": after})
+                        }
+                        _ => {
+                            if let Some(sent) = legacy_page_sent.take() {
+                                assert!(sent.elapsed() >= std::time::Duration::from_millis(500));
+                            }
+                            let text = if after == 5 { "LATE-" } else { "REPLY" };
+                            after += 1;
+                            let mut page = json!({"pageThrough": after, "events": [{
+                                "seq": after, "dir": "in", "msg": {
+                                    "method": "session/update", "params": {"update": {
+                                        "sessionUpdate": "agent_message_chunk",
+                                        "content": {"type": "text", "text": text}
+                                    }}
+                                }
+                            }]});
+                            if !legacy {
+                                page.set("waitedForEvents", json!(true));
+                            }
+                            page
+                        }
+                    }
+                }
+                other => panic!("unexpected request: {other}"),
+            };
+            let response = json!({"jsonrpc": "2.0", "id": id, "result": result});
+            write.write_all(format!("{response}\n").as_bytes()).await.unwrap();
+            if after == 7 {
+                break;
+            }
+        }
+        assert_eq!(after, 7);
+        // Keep the socket open until the client has consumed the last response.
+        while lines.next_line().await.unwrap().is_some() {}
+    });
+    let client = Client::connect(&socket).await.unwrap();
+    let waited = wait(
+        client,
+        WaitOpts {
+            sessions: vec!["holder/s".into()],
+            timeout: Some(3),
+            matcher: Some(Matcher::Regex(regex::Regex::new("^LATE-REPLY$").unwrap())),
+            ..Default::default()
+        },
+        true,
+    )
+    .await;
+    waited.unwrap();
+    server.abort();
 }

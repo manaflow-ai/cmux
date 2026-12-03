@@ -106,6 +106,7 @@ const EVENT_PARAMS: &[&str] = &[
     "promptIndex",
     "subagent",
     "waitLogs",
+    "waitAfterSeqMs",
 ];
 
 /// The params of `m` that go across: a page's, a history's count of turns, else none.
@@ -219,9 +220,18 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
     let in_parts = body.get("parts").and_then(Value::as_bool) == Some(true);
     for key in crossing(m) {
         if let Some(value) = asked.and_then(|p| p.get(*key)) {
-            params[*key] = value.clone();
+            params.set(*key, value.clone());
         }
     }
+    let wait_for_events = if m == method::MUX_EVENTS
+        && let Some(after) = params.get("afterSeq").and_then(Value::as_u64)
+        && let Some(ms) = params.get("waitAfterSeqMs").and_then(Value::as_u64)
+    {
+        hub_wait::after_event(&session, after, ms).await;
+        true
+    } else {
+        false
+    };
     let mut budget = params
         .get("maxBytes")
         .and_then(Value::as_u64)
@@ -240,16 +250,19 @@ async fn run(hub: &Arc<Hub>, message: &InMessage, writes: bool) -> Result<String
     super::rpc_call(&tx, &mut rx, 1, method::INITIALIZE, init).await.map_err(failure)?;
     if m == method::MUX_ATTACH {
         // Seen by no one here: it neither wakes the agent nor shows as a viewer.
-        params["visible"] = json!(false);
+        params.set("visible", json!(false));
     }
     for id in 2.. {
         if pages(m) {
-            params["maxBytes"] = json!(budget);
+            params.set("maxBytes", json!(budget));
         }
         let mut reply =
             super::rpc_call(&tx, &mut rx, id, m, params.clone()).await.map_err(failure)?;
         if m == method::MUX_INFO {
             fit_info(&mut reply);
+        }
+        if wait_for_events {
+            reply.set("waitedForEvents", json!(true));
         }
         let text = reply.to_string();
         if text.len() <= MAX_READ_RESULT_BYTES {
@@ -945,3 +958,7 @@ mod tests;
 #[cfg(all(test, acpmux_tests_server))]
 #[path = "mesh_read_reach_tests.rs"]
 mod reach_tests;
+
+#[cfg(all(test, acpmux_tests_server))]
+#[path = "mesh_read_wait_tests.rs"]
+mod wait_tests;

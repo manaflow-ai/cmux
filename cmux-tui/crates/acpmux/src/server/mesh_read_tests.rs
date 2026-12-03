@@ -12,7 +12,7 @@ use std::sync::Mutex;
 
 const FAKE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fake_agent.py");
 
-fn machine_b() -> Arc<Hub> {
+pub(super) fn machine_b() -> Arc<Hub> {
     let mut config: Config = serde_json::from_value(json!({
         "harnesses": {"fake": {"argv": ["python3", FAKE]}},
         "defaultHarness": "fake",
@@ -25,7 +25,7 @@ fn machine_b() -> Arc<Hub> {
 }
 
 /// A local client of machine B, to make its session and run a turn.
-async fn call(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
+pub(super) async fn call(hub: &Arc<Hub>, m: &str, params: Value) -> Value {
     call_as(hub, Origin::Local, m, params).await
 }
 
@@ -47,7 +47,7 @@ async fn call_as(hub: &Arc<Hub>, origin: Origin, m: &str, params: Value) -> Valu
 
 /// The hub as both machines see it: a send is leased to B at once, under the person the hub
 /// stamps (`user`), and B's ack is the receipt A reads.
-struct Loopback {
+pub(super) struct Loopback {
     b: Arc<Hub>,
     hook: super::super::MeshControlHook,
     user: &'static str,
@@ -60,7 +60,7 @@ struct Loopback {
 }
 
 impl Loopback {
-    fn new(b: &Arc<Hub>, dir: &std::path::Path, user: &'static str) -> Self {
+    pub(super) fn new(b: &Arc<Hub>, dir: &std::path::Path, user: &'static str) -> Self {
         let hook = super::super::MeshControlHook::new(
             vec![MeshControlFrom::same_user()],
             Some(dir.join("mesh-controls.json")),
