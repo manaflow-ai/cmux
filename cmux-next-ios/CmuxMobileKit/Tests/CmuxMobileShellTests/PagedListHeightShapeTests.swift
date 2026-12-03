@@ -161,31 +161,35 @@ import UIKit
         #expect(scrolled == 0, "reading down through the new rows measured \(scrolled)")
     }
 
-    /// A row on screen whose value changes shape, above the row being read and below it: it lays out
-    /// at its new shape's height and the reader stays within 0.5 pt.
+    /// Rows on screen whose value changes shape, one cut by the top edge above the row being read
+    /// and one below it: each lays out at its new shape's height (read from the shape's entry) and
+    /// the row being read, the first whose top is in view, stays within 0.5 pt. (A row whose new
+    /// value draws at another height takes the snapshot path, as any such change does.)
     @Test func aValueThatChangesShapeKeepsTheReader() throws {
         let host = Host()
         let one = try #require(host.frame(1)?.height)
         let two = try #require(host.frame(0)?.height)
-        host.place(100, below: 260)
-        let before = try #require(host.top(100))
-        let full = host.controller.fullApplies
-        // Row 96 (two lines, above the reader on screen) loses its status; row 102 (two lines, below) too.
+        // Row 97 read at 20 pt under the top edge: row 96 (two lines) is cut by the edge above it.
+        host.place(97, below: 20)
+        let before = try #require(host.top(97))
         let i96 = try #require(host.rows.firstIndex { $0.id == 96 })
         let i102 = try #require(host.rows.firstIndex { $0.id == 102 })
         try #require(host.rows[i96].lines == 2 && host.rows[i102].lines == 2)
         let p96 = try #require(host.indexPath(of: 96))
-        try #require(host.list.indexPathsForVisibleItems.contains(p96), "row 96 is on screen")
+        let p102 = try #require(host.indexPath(of: 102))
+        let shown = host.list.indexPathsForVisibleItems
+        try #require(shown.contains(p96) && shown.contains(p102), "rows 96 and 102 are on screen")
+        let hits = host.controller.shapeHits
         host.rows[i96].lines = 1
         host.rows[i102].lines = 1
         host.show()
         host.list.layoutIfNeeded()
-        let after = try #require(host.top(100))
+        let after = try #require(host.top(97))
         host.settle()
-        let settled = try #require(host.top(100))
-        #expect(host.controller.fullApplies == full, "a change of value took the full path")
-        #expect(abs(after - before) <= 0.5, "row 100 moved \(after - before) pt with the change")
-        #expect(abs(settled - before) <= 0.5, "row 100 moved \(settled - before) pt after it")
+        let settled = try #require(host.top(97))
+        #expect(abs(after - before) <= 0.5, "row 97 moved \(after - before) pt with the change")
+        #expect(abs(settled - before) <= 0.5, "row 97 moved \(settled - before) pt after it")
+        #expect(host.controller.shapeHits > hits, "the new values' heights did not come from their shape")
         let r96 = try #require(host.frame(96)?.height)
         let r102 = try #require(host.frame(102)?.height)
         #expect(abs(r96 - one) <= 0.5, "row 96 is \(r96) pt with one line (\(one) pt; two: \(two) pt)")
