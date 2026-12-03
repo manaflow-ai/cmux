@@ -289,7 +289,7 @@ public struct HomeConnectionStatus: Equatable, Sendable {
     }
 
     /// The empty state when no rows show (Workspaces' `EmptyState` for the same case).
-    public struct Empty: Equatable, Sendable {
+    public struct Empty: Hashable, Sendable {
         public let symbol: String
         public let title: String
         public let message: String

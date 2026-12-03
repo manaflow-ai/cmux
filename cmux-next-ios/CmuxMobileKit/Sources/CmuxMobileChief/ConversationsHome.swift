@@ -427,10 +427,12 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
         .pagedIdentifier("home.list")
         .pagedProbe(listProbe)
         if hasHeader(tiles: tiles, searching: searching) {
-            list = list.pagedHeader { header(tiles: tiles, searching: searching) }
+            // Its id is everything the header draws, so a window move or a page landing neither draws
+            // nor measures it again (I9-4); any change of what it shows makes a new id.
+            list = list.pagedHeader(id: headerInput(tiles: tiles, searching: searching)) { header(tiles: tiles, searching: searching) }
         }
         if !footer.isEmpty {
-            list = list.pagedFooter { footerView(footer) }
+            list = list.pagedFooter(id: footer) { footerView(footer) }
         }
         if rowsShown {
             // A Chief that posts while the reader is away from the top is counted here, never moved
@@ -515,6 +517,15 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
             || sources.cloudStatus != nil || sources.changeError != nil))
     }
 
+    /// What ``header(tiles:searching:)`` reads, as the header's id.
+    private func headerInput(tiles: [HomeTile], searching: Bool) -> HomeHeaderInput {
+        HomeHeaderInput(tiles: tiles.map(HomeHeaderInput.Tile.init), searching: searching,
+                        creatingChief: sources.creatingChief, offCard: sources.offCard,
+                        cloudStatus: sources.cloudStatus, cloudAction: HomeHeaderInput.action(sources.cloudAction),
+                        changeError: sources.changeError, otherChiefs: sources.cloudChiefs.count > 1,
+                        isChanging: sources.isChanging, primaryName: primaryName)
+    }
+
     /// The pinned grid, then the one status card under it (creating, off, the Cloud status or a
     /// refused change).
     @ViewBuilder private func header(tiles: [HomeTile], searching: Bool) -> some View {
@@ -597,7 +608,7 @@ public struct ConversationsHome<Leading: ToolbarContent>: View {
     }
 
     /// What the footer shows under the rows, in order.
-    enum HomeFooterPart: Equatable {
+    enum HomeFooterPart: Hashable {
         /// Nothing kept while the list is not live: Workspaces' empty state for the same Mac.
         case problem(HomeConnectionStatus.Empty, isRetrying: Bool)
         /// The list is on its way: a spinner and a line.
@@ -1006,6 +1017,55 @@ struct CallChiefItem: View {
 /// avatar, the name (the unread dot before it, the muted bell after it),
 /// where a Chief runs, and a typing or preview bubble above the avatar. A
 /// button of its own: a tap opens this tile only.
+/// Everything Home's list header draws (the pinned tiles and the Cloud Chief's status card), as its
+/// ``PagedList`` header id: a header whose input is the same is not drawn or measured again, so a
+/// value it shows that is left out here would show late.
+struct HomeHeaderInput: Hashable {
+    struct Tile: Hashable {
+        var id: String
+        var avatar: String
+        var name: String
+        var detail: String?
+        var unread: Bool
+        var working: Bool
+        var bubble: String?
+        var muted: Bool
+
+        init(id: String, avatar: String, name: String, detail: String?, unread: Bool, working: Bool, bubble: String?, muted: Bool) {
+            self.id = id; self.avatar = avatar; self.name = name; self.detail = detail
+            self.unread = unread; self.working = working; self.bubble = bubble; self.muted = muted
+        }
+
+        init(_ tile: HomeTile) {
+            self.init(id: tile.id, avatar: tile.avatar, name: tile.name, detail: tile.detail, unread: tile.unread,
+                      working: tile.working, bubble: tile.bubble, muted: tile.muted)
+        }
+    }
+
+    /// ``ChiefSources/CloudAction`` by what the card offers (its chief is not Hashable).
+    enum Action: Hashable { case create, turnOn(String), retry }
+
+    var tiles: [Tile]
+    var searching: Bool
+    var creatingChief: String?
+    var offCard: ChiefOffCard?
+    var cloudStatus: String?
+    var cloudAction: Action?
+    var changeError: String?
+    var otherChiefs: Bool
+    var isChanging: Bool
+    var primaryName: String
+
+    static func action(_ action: ChiefSources.CloudAction?) -> Action? {
+        switch action {
+        case .create: .create
+        case .turnOn(let chief): .turnOn(chief.id)
+        case .retry: .retry
+        case nil: nil
+        }
+    }
+}
+
 struct HomeTile: View, Identifiable {
     let id: String
     let avatar: String
