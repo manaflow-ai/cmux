@@ -52,5 +52,4 @@ extension CEFTab: BrowserFreezing {
     func freezeNeverShownPage(_ browser: Int32) {
         runtime.postDevToolsFreeze(browser)
     }
-    }
 }
