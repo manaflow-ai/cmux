@@ -92,7 +92,8 @@ public nonisolated struct BrowserDRMFailureMove: Sendable, Equatable {
 /// The cookies a Chromium page carries to WebKit when its tab moves engines in place: the ones its
 /// host would be sent (host-only cookies of that host, and domain cookies of it or a parent domain),
 /// so the site stays signed in. Other sites' cookies stay in Chromium. Pure.
-public nonisolated enum BrowserEngineSwapCookies {
+public nonisolated struct BrowserEngineSwapCookies {
+    public nonisolated init() {}
     /// The cookies of `cookies` that `host` is sent.
     public static func sent(to host: String, from cookies: [BrowserCookie]) -> [BrowserCookie] {
         let host = host.lowercased()
