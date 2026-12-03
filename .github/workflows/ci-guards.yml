@@ -187,6 +187,10 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_cmux_tui_linux_retry_plan.py
 
+      - name: Validate head compile verdicts (a refused or lost step is never a compile red)
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_head_compile.py
+
       - name: Validate scripts keep full clones full
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_no_shallow_dev_fetch.py
@@ -194,6 +198,10 @@ jobs:
       - name: A local clone of the step checkout keeps its promisor, and a full checkout passes through
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 scripts/cmux-next/tests/test_clone_keeps_promisor.py
+
+      - name: The page-live probe's popup step shows the popup's own tab, by id
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_tab_popup_shown.py
 
       - name: Validate that every git fetch skips submodule pins
         if: ${{ !cancelled() && matrix.group == 'ci' }}
@@ -1910,6 +1918,14 @@ jobs:
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_next_web_bundles_gate.py
 
+      - name: The NIGHTLY gate list names each refusal the promotion script prints, once
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_nightly_next_gates.py
+
+      - name: The NIGHTLY floor check fails a strong Swift import the floor macOS does not export
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_macho_minos_floor_symbols.py
+
       - name: Validate registered nightly release downloads
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_nightly_release_downloads.py
@@ -2551,7 +2567,7 @@ jobs:
         run: python3 tests/test_ci_pr_media_privacy.py
 
       - name: Validate the warn-only PR media lint
-        if: ${{ matrix.group == 'ci' }}
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ci_pr_media_lint.py
 
       - name: Validate nightly prune Python compatibility
@@ -2714,6 +2730,10 @@ jobs:
       - name: Validate the iOS workflows' package path filters match the app's manifests
         if: ${{ !cancelled() && matrix.group == 'ci' }}
         run: python3 tests/test_ios_app_package_paths.py
+
+      - name: iOS link FFI on Linux reuses a green result only for the same inputs
+        if: ${{ !cancelled() && matrix.group == 'ci' }}
+        run: python3 tests/test_ci_ios_link_ffi_inputs_key.py
 
       - name: Validate CmuxMobileLinkFFI.xcframework reuse by input key
         if: ${{ !cancelled() && matrix.group == 'release-ios' }}
@@ -3380,6 +3400,10 @@ jobs:
       - name: Validate nightly notarization behavior
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
         run: ./tests/test_notarize_nightly_dmg.sh
+
+      - name: Validate that every timestamped signature survives Apple's timestamp service failing for a moment
+        if: ${{ !cancelled() && matrix.group == 'release-notary' }}
+        run: bash ./tests/test_codesign_timestamp_retry.sh
 
       - name: Validate the nightly-next notarization handoff
         if: ${{ !cancelled() && matrix.group == 'release-notary' }}
